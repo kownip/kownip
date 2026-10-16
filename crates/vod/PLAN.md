@@ -611,3 +611,142 @@ continuity assertions; AES-128: decrypt-and-compare like the reference's
   (fixture × protocol × gate), so "how far is the port" is one command.
 - **H7 Mutation table → Go tests** — consume `tests/mutations/cases.json` as a Go table
   test once T1 lands.
+
+---
+
+# 13. Resource index
+
+Everything a task needs, with the path or the command. Briefs reference this
+section by number; **R0 is the standing rule that keeps subagents honest.**
+
+**R0 — subagents get fresh context.** A brief must be self-contained: it names the
+files to read, the reference lines to consult, the commands to run and the
+expected output. A subagent that has to rediscover the environment is wasting the
+budget we spent building it.
+
+| # | Resource | Location / command |
+|---|---|---|
+| **R1** | The C reference (read-only) | `reference/nginx-vod-module/` @ `26f0687`. Fetch instructions in `reference/PINNED-COMMIT.txt`. Key entry points per area: MKV `vod/mkv/{ebml,mkv_format,mkv_defs}.c`; MP4 `vod/mp4/{mp4_format,mp4_parser,mp4_parser_base,mp4_defs}.c/h`; codec `vod/codec_config.c`, `vod/avc_parser.c`, `vod/hevc_parser.c`; segmenter `vod/segmenter.c`; writers `vod/mp4/{mp4_init_segment,mp4_fragment,mp4_muxer}.c`, `vod/dash/dash_packager.c`, `vod/mkv/mkv_builder.c`; HLS `vod/hls/m3u8_builder.c`, `ngx_http_vod_hls.c`; glue `ngx_http_vod_{module,request_parse}.c` |
+| **R2** | The porting map | `CONTEXT.md`. Per-area reading for the parser work: §2 (data model), §2.1 (MKV), §2.3 (MP4), §6 (parse flags), §9 (milestones), §11 (test strategy) |
+| **R3** | The frozen Go interfaces (W0, committed `1bbe357`) | `internal/media/{model,demuxer,framereader,rescale}.go`, `internal/httpx/descriptor.go`, `internal/codec/codec.go` (API frozen, bodies stubbed) |
+| **R4** | File/function inventory + dependency DAG + proposed signatures | `docs/port-map.md` (written by the inventory task). Authoritative for "what functions exist and where"; its §5 deviations and §6 uncertainties must be read before touching a package |
+| **R5** | Test harness | `tests/README.md`. Commands: `bash tests/run_checks.sh tests/oracle/ffmpeg` (expect `passed 42, failed 0`), `bash tests/run_reference.sh` (expect `passed 28, failed 0, skipped 6, known reference defects 0`), `REFERENCE_MKV=1 KNOWN_REFERENCE_DEFECTS=1 BASE=http://127.0.0.1:8002 bash tests/run_reference.sh` (expect `30 / 0 / 5 / 5`), `python3 tests/verifier/verify_timing.py <url>` for one manifest |
+| **R6** | Live oracles (already running; **do not restart or remove**) | faithful reference `http://127.0.0.1:8001` (paths `/local/{hls,hlsfmp4,dash}/content/<file>/<manifest>`, `index.m3u8` for hls/hlsfmp4, `manifest.mpd` for dash); MKV-enabled reference `http://127.0.0.1:8002` (same paths, reads `.mkv`); ffmpeg oracle files `tests/oracle/ffmpeg/<file>.<ext>/{ts,fmp4,dash}/`, also served at `http://127.0.0.1:18080/<file>.<ext>/{ts,fmp4,dash}/index.m3u8\|manifest.mpd` |
+| **R7** | Corpus | `tests/corpus/files/` (15 fixtures, regenerate with `tests/corpus/make_corpus.sh`; byte-pinned by `tests/corpus/files.sha256`) |
+| **R8** | Generated inputs already produced | `tests/mutations/cases.json` (47 malformed-INPUT cases) + `tests/mutations/make_mutations.py` (materialises 40 of them locally); `tests/selftest/` (verifier fault injection, in flight); `tests/goldens/` (manifest goldens, in flight) |
+| **R9** | Environment | Go 1.26 (`go build ./... / go vet ./... / go test ./...`), python3 (stdlib only, no third-party imports anywhere in `tests/`), docker (for the reference images), ffmpeg 8.1 + ffprobe (corpus + goldens), module path `vodserver` |
+| **R10** | Provenance rule | every ported function carries `// port of <c_fn> (<file>:<line>)`; a reviewer must be able to re-read the C and diff behaviour |
+
+## 13.1 Golden frame tables (the equivalence test for both demuxers)
+
+Frame-table goldens are **per package**, in that package's own testdata, so the
+parser workstreams own them exclusively:
+
+```
+internal/mp4/testdata/frames/<fixture>.json
+internal/mkv/testdata/frames/<fixture>.json
+```
+
+Ground truth is **ffprobe**, not the reference: it is an independent demuxer, it
+gives a packet-level view, and it is correct for Matroska where the reference is
+measurably wrong (§9 D1).
+
+Recipe (per fixture, per track):
+
+```bash
+# stream parameters (timescale = time_base denominator)
+ffprobe -v error -select_streams v:0 -show_entries stream=time_base,codec_name,width,height,start_time,nb_frames -of json <file>
+# the frame table: one entry per packet, in decode order
+ffprobe -v error -select_streams v:0 -show_entries packet=pts,dts,size,flags,duration -of json <file>
+```
+
+Schema (one file per fixture; `tracks[]` in the reference's track order —
+video tracks first when key-frame alignment sorts them, `mp4_parser.c:3232`):
+
+```json
+{"fixture": "avc_aac.mp4", "input_sha256": "...", "source": "ffprobe",
+ "tracks": [{"index":0, "media_type":"video", "codec":"h264", "time_base":"1/15360",
+   "packet_count":360, "key_frames":12, "first_dts":0, "first_pts":0,
+   "total_duration":184320, "total_size":12345678,
+   "frames":[{"dts":0,"pts":0,"size":1234,"key":1,"duration":512,"pts_delay":0}, ...],
+   "frames_sha256":"..."}]}
+```
+
+Comparison rules (so the golden is a fair test, not a trap):
+
+* **dts / pts / size / key** — exact.
+* **duration** — exact for MP4 (`stts` states it). For MKV, which has no per-frame
+  duration, compare every frame *except the last of the file* exactly, and for
+  that one assert `D1`: within one frame duration of the next cluster's timecode,
+  and **not** the reference's bogus 89100-tick value.
+* **pts_delay** — compare after the demuxer's own normalisation (non-negative),
+  i.e. the value the frame table actually carries.
+* **offset** — not compared field-by-field (it is a buffer pointer for MKV and a
+  file position for MP4); it is validated indirectly by the byte-differential and
+  by every segment the harness verifies.
+* A mismatch reports the **first differing frame index** with expected/actual, not
+  just a count.
+
+Capture + comparison live in `internal/testutil/goldens.go` (shared, written by
+T-CODEC so both demuxers use one implementation) with a `-update-goldens` flag;
+the flag is never used in CI.
+
+## 13.2 Reconciliation with `docs/port-map.md`
+
+The inventory corrected two things this plan had wrong, and they are adopted:
+
+1. **`tfhd track_ID = 1` is not universal.** Hardcoding 1 is correct only for the
+   single-track DASH fragment path (`dash_packager.c:1883`, the path HLS fMP4 also
+   reuses for a single stream). The multi-track muxer writes `index + 1`
+   (`mp4_muxer.c:671`). CONTEXT.md §5.1 gains a note; T4 must implement both.
+2. **`elst` fails open.** `mp4_parser.c:363-471` logs "unsupported edit" for more
+   than two entries, a bad two-entry list, or a negative time, and then returns
+   `VOD_OK` — i.e. the reference keeps going with a wrong timeline. Registered as
+   **D4**: we fail closed (reject the file) and pin it with a mutation case.
+
+The inventory's workstream ordering (media → {ebml, codec, segment, cache} → mkv →
+mp4 → {hls, dash} → httpx) is compatible with §4; the difference is only that this
+plan runs the two demuxers in parallel with the segmenter and treats `codec` as a
+shared seam (T-CODEC) rather than a stage. Both are acyclic; the parallel variant
+is faster and the gates are independent.
+
+## T-CODEC — codec config (foundation) · owns `internal/codec`, `internal/testutil`
+
+**Deliverables** `internal/codec/codec.go` implementations; `internal/testutil/goldens.go`
+(the golden capture/compare shared by both demuxers, per §13.1).
+**Steps** avcC (NAL length size, SPS/PPS arrays, flattened Annex-B form); hvcC
+(bit-reader per CONTEXT.md §2.2); AudioSpecificConfig (5-bit object type with the
+31-escape, 4-bit sample-rate index with the 15-explicit case, 4-bit channels);
+esds descriptor walk (tag/length varints, DecSpecificDescr); `dOps`→`OpusHead` +
+`codecDelay = padding*1e9/48000`; RFC 6381 names; transfer characteristics.
+**Gate** `go test ./internal/codec/...` green with table tests built from **bytes
+taken out of the corpus files** (extract avcC/hvcC/esds/dOps with a small python
+one-liner, paste as hex into the test); `CodecName` reproduces the exact CODECS
+strings the reference emits (get them from `curl http://127.0.0.1:8001/local/hls/content/avc_aac.mp4/master-v1-a1.m3u8`,
+`.../hevc_aac.mp4/master-v1-a1.m3u8`, `.../avc_ac3.mp4/master-v1-a1.m3u8` — quote the
+observed strings in the test as the expectation).
+**Size** ~450 LOC + tests. Unblocks T1/T2's stsd/CodecPrivate work.
+
+## T-SEGMENTER — segmenter · owns `internal/segment`
+
+As §4 W3/T3, with the matrix gate. Independent of the demuxers: build the frame
+tables for the matrix by hand (the reference's own backend does exactly this -
+`keyFrameDurations` injected into JSON), so this task needs no media at all.
+
+## T-MP4 — MP4 reader · owns `internal/mp4/*_reader*.go`, `internal/mp4/testdata/frames/`
+
+As §4 W1/T1. Additional resources: the reference's box names and structs are in
+`vod/mp4/mp4_defs.h`; the mutated inputs for the negative tests are produced by
+`python3 tests/mutations/make_mutations.py --seed tests/corpus/files/avc_aac.mp4 --out /tmp/mutants`
+(40 mutants; the 7 skips are listed in its manifest). Goldens per §13.1.
+**Note** the mutation expectations in `tests/mutations/cases.json` are transcribed
+from the reference's test table, not oracle-confirmed; assert on **status class**
+(mapping `VOD_BAD_DATA`→404 etc.), and where a case's expectation looks stale
+(`CTTS_*` are 5-tuples in the source), say so instead of coding around it.
+
+## T-MKV — EBML + MKV reader · owns `internal/ebml`, `internal/mkv/*_reader*.go`, `internal/mkv/testdata/frames/`
+
+As §4 W2/T2. Extra resources: `vod/mkv/mkv_defs.{h,c}` for element IDs and the
+codec table; the synthesized-blob constants are already implemented in
+`internal/codec`; the Cues-less fixture (`avc_aac_nocues.mkv`) must be rejected
+with the reference's error class (`segment size is unknown`).

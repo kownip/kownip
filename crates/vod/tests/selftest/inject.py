@@ -80,6 +80,8 @@ KNOWN_KINDS = [
     "no PMT in TS segment",
     "TS continuity counter error",
 ]
+# fault -> (list of expected kinds, accept_any). accept_any=True means any ONE
+# of the listed kinds is sufficient (documented in README).
 EXPECTATIONS = {
     "gap": (["in-stream DTS gap (missing media)"], False),
     "overlap": (["in-stream DTS overlap beyond pre-roll"], False),
@@ -671,19 +673,17 @@ def main():
     thread.start()
     try:
         url = "http://127.0.0.1:%d/index.m3u8" % port
-        report = os.path.join(workdir, "verifier-report.json")
+        # NOTE: no --quiet (error details go through log(), which --quiet
+        # suppresses) and no --json (--json crashes in the verifier itself:
+        # vars() on a __slots__ class; see README). Kinds are parsed from
+        # stdout by matching the exact kind strings.
         proc = subprocess.run(
             [sys.executable, args.verifier, url, "--full", "--max-segments",
-             "12", "--quiet", "--json", report],
+             "12"],
             capture_output=True, text=True, timeout=120)
-        kinds = []
-        if os.path.exists(report):
-            try:
-                kinds = [e.get("kind", "?") for e in
-                         json.load(open(report)).get("errors", [])]
-            except Exception as e:  # noqa: BLE001
-                kinds = ["<unparseable report: %s>" % e]
-        log = (proc.stdout + proc.stderr)[-3000:]
+        out = proc.stdout + proc.stderr
+        kinds = [k for k in KNOWN_KINDS if k in out]
+        log = out[-3000:]
     finally:
         server.shutdown()
         thread.join()
