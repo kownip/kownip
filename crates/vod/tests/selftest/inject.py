@@ -609,7 +609,11 @@ def apply_fault(workdir, proto, fault):
             b = ts_pes_dts_list(open(path, "rb").read(), 0xE0)
             if a and b:
                 inject_ts.nonmono_delta = (min(a) - 30000) - min(b)
-        open(path, "wb").write(inject_ts(path, fault))
+        # NOTE: read the mutation BEFORE opening for write ("wb" truncates;
+        # evaluating open() first would make inject_* read an empty file).
+        mutated = inject_ts(path, fault)
+        with open(path, "wb") as f:
+            f.write(mutated)
         return "mutated %s (%s)" % (target, fault)
     # fmp4
     if fault == "nonmonotonic":
@@ -633,7 +637,9 @@ def apply_fault(workdir, proto, fault):
         if f.startswith("init"):
             init = os.path.join(workdir, f)
     path = os.path.join(workdir, target)
-    open(path, "wb").write(inject_fmp4(path, fault, init))
+    mutated = inject_fmp4(path, fault, init)
+    with open(path, "wb") as f:
+        f.write(mutated)
     return "mutated %s (%s)" % (target, fault)
 
 
