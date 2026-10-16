@@ -67,6 +67,34 @@ class FragmentTiming:
         # instead of pretending it does not exist.
         self.exact_duration = exact_duration
 
+    def as_dict(self):
+        """Explicit serialisation.
+
+        vars()/__dict__ cannot work here: FragmentTiming uses __slots__ (it is
+        allocated once per fragment per stream, so the memory matters). Listing
+        the fields explicitly also pins the JSON schema that the goldens and the
+        progress scoreboard consume, so adding a field is a deliberate act.
+        """
+        return {
+            "url": self.url,
+            "index": self.index,
+            "key": self.key,
+            "media_type": self.media_type,
+            "source": self.source,
+            "start_dts": self.start_dts,
+            "start_pts": self.start_pts,
+            "min_pts": self.min_pts,
+            "max_pts": self.max_pts,
+            "end_dts": self.end_dts,
+            "end_pts": self.end_pts,
+            "sample_count": self.sample_count,
+            "frame_duration": self.frame_duration,
+            "exact_duration": self.exact_duration,
+            "pts_looks_absolute": self.pts_looks_absolute,
+            "declared_duration": self.declared_duration,
+            "notes": self.notes,
+        }
+
     def __repr__(self):
         return ("FragmentTiming(%s idx=%s %s dts=%s..%s pts=%s..%s)" %
                 (self.key, self.index, self.media_type, self.start_dts,

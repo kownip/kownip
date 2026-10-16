@@ -330,10 +330,40 @@ def find_trafs(buf):
                     truns.append((cpos, csize, chdr))
             yield {"moof": (mpos, msize, mhdr), "traf": (tpos, tsize, thdr),
                    "track_id": track_id, "tfdt": (tfdt_off, tfdt_sz, tfdt_ver),
-                   "truns": truns}
+                   "truns": truns,
+                   "tfhd": parse_tfhd_defaults(buf, tpos, tsize, thdr)}
+
+
+def parse_tfhd_defaults(buf, traf_pos, traf_size, traf_hdr):
+    """Minimal tfhd parse: track_id + default_sample_duration (ISO 14496-12
+    8.8.7: track_ID first, then base_data_offset / sdi / default-duration /
+    default-size / default-flags). trun flag bits below follow the same
+    spec section 8.8.8: 0x100 duration, 0x200 size, 0x400 flags, 0x800 cts."""
+    for ctyp, cpos, csize, chdr in iter_boxes(buf, traf_pos + traf_hdr,
+                                             traf_pos + traf_size):
+        if ctyp != b"tfhd":
+            continue
+        pay = cpos + chdr
+        flags = int.from_bytes(bytes(buf[pay + 1:pay + 4]), "big")
+        out = {"track_id": u32(buf, pay + 4),
+               "default_sample_duration": None}
+        q = pay + 8
+        if flags & 0x1:
+            q += 8
+        if flags & 0x2:
+            q += 4
+        if flags & 0x8:
+            out["default_sample_duration"] = u32(buf, q)
+            q += 4
+        return out
+    return {"track_id": None, "default_sample_duration": None}
 
 
 def parse_trun_layout(buf, cpos, csize, chdr):
+    """Sample-entry layout in SPEC order (duration, size, flags, cts).
+    ISO/IEC 14496-12 8.8.8: 0x100 duration, 0x200 size, 0x400 flags,
+    0x800 composition-offset. (An earlier revision of this tool had 0x100
+    and 0x200 swapped, which made it read byte-sizes as durations.)"""
     pay = cpos + chdr
     flags = int.from_bytes(bytes(buf[pay + 1:pay + 4]), "big")
     n = u32(buf, pay + 4)
@@ -347,9 +377,9 @@ def parse_trun_layout(buf, cpos, csize, chdr):
         q += 4
     entry = []
     if flags & 0x100:
-        entry.append(("size", 4))
-    if flags & 0x200:
         entry.append(("duration", 4))
+    if flags & 0x200:
+        entry.append(("size", 4))
     if flags & 0x400:
         entry.append(("flags", 4))
     if flags & 0x800:
@@ -410,19 +440,23 @@ def get_tfdt(buf, traf):
     return u64(buf, off) if sz == 8 else u32(buf, off)
 
 
-def trun_sample_durations(buf, trun):
+def trun_sample_durations(buf, traf, trun):
+    """Per-sample durations: explicit trun values, else the tfhd default
+    repeated (ffmpeg's fMP4 puts durations only in tfhd for most tracks)."""
     cpos, csize, chdr = trun
     lay = parse_trun_layout(buf, cpos, csize, chdr)
-    durs = []
     has = [name for name, _ in lay["entry"]]
-    if "duration" not in has:
-        return lay, []
-    off = [i for i, (nm, _) in enumerate(lay["entry"]) if nm == "duration"][0]
-    stride = lay["esize"]
-    pre = sum(s for nm, s in lay["entry"][:off])
-    for i in range(lay["n"]):
-        durs.append(u32(buf, lay["entries_start"] + i * stride + pre))
-    return lay, durs
+    if "duration" in has:
+        off = [i for i, (nm, _) in enumerate(lay["entry"])
+               if nm == "duration"][0]
+        stride = lay["esize"]
+        pre = sum(s for nm, s in lay["entry"][:off])
+        return lay, [u32(buf, lay["entries_start"] + i * stride + pre)
+                     for i in range(lay["n"])]
+    default = (traf.get("tfhd") or {}).get("default_sample_duration")
+    if default:
+        return lay, [default] * lay["n"]
+    return lay, []
 
 
 def inject_fmp4(path, fault, init_path):
@@ -436,7 +470,8 @@ def inject_fmp4(path, fault, init_path):
     if fault in ("gap", "overlap", "overlap1"):
         # applied to the last segment by the driver
         def first_dur(tid):
-            _, dd = trun_sample_durations(data, by_track[tid]["truns"][0])
+            traf = by_track[tid]
+            _, dd = trun_sample_durations(data, traf, traf["truns"][0])
             if dd:
                 return dd[0]
             return scales.get(tid, 90000) // 30  # ~1 frame fallback
@@ -447,7 +482,10 @@ def inject_fmp4(path, fault, init_path):
         else:  # overlap1: exactly one frame back per track
             shifts = {tid: -first_dur(tid) for tid in by_track}
         for tid, traf in by_track.items():
-            set_tfdt(data, traf, int(get_tfdt(data, traf) + shifts[tid]))
+            new_tfdt = int(get_tfdt(data, traf) + shifts[tid])
+            if new_tfdt < 0:
+                raise RuntimeError("shift underflows tfdt (track %s)" % tid)
+            set_tfdt(data, traf, new_tfdt)
         return bytes(data)
 
     if fault == "nonmonotonic":
@@ -465,90 +503,85 @@ def inject_fmp4(path, fault, init_path):
         return bytes(data)
 
     if fault == "fragdur":
+        # The reference MKV bug shape: the final sample of the last fragment
+        # carries ~0.99s (89100 ticks @90kHz) instead of one frame. The video
+        # trun here carries no per-sample durations (they live in the tfhd
+        # default), so the trun is REBUILT with an explicit duration per
+        # sample: default everywhere, 0.99s on the last sample.
         traf = by_track.get(1, trafs[0])
-        cpos, csize, chdr = traf["truns"][-1]
-        lay, durs = trun_sample_durations(data, (cpos, csize, chdr))
-        if not durs:
-            raise RuntimeError("video trun carries no per-sample durations")
         ts = scales.get(traf["track_id"], 15360)
-        new_dur = int(round(0.99 * ts))  # ~= 89100 ticks @90kHz
-        off = [i for i, (nm, _) in enumerate(lay["entry"])
-               if nm == "duration"][0]
-        pre = sum(s for nm, s in lay["entry"][:off])
-        at = lay["entries_start"] + (lay["n"] - 1) * lay["esize"] + pre
-        struct.pack_into(">L", data, at, new_dur)
-        return bytes(data)
+        lay, durs = trun_sample_durations(data, traf, traf["truns"][-1])
+        if not durs:
+            raise RuntimeError("no durations (trun or tfhd) for fragdur")
+        new_durs = list(durs[:-1]) + [int(round(0.99 * ts))]
+        return rebuild_trun(bytes(data), traf, traf["truns"][-1],
+                            new_durations=new_durs)
 
     if fault == "ptsspan":
-        return inject_cts_span(bytes(data), trafs, by_track, scales)
+        # Add per-sample composition offsets (0x800) with the LAST video
+        # sample pushed +2s, so max(pts)-min(pts) no longer matches the
+        # decode span. Durations are untouched, so only the PTS-span check
+        # can fire on this fragment.
+        traf = by_track.get(1, trafs[0])
+        ts = scales.get(traf["track_id"], 15360)
+        return rebuild_trun(bytes(data), traf, traf["truns"][0],
+                            cts_last_bump=2 * ts)
 
     raise ValueError("unknown fMP4 fault %r" % fault)
 
 
-def inject_cts_span(data, trafs, by_track, scales):
-    """Rebuild the video trun adding per-sample composition offsets (0x800),
-    with the LAST sample pushed +2s. The decode span is untouched, so only
-    the PTS-span check can fire."""
+def rebuild_trun(data, traf, trun, new_durations=None, cts_last_bump=None):
+    """Rebuild one trun box, optionally adding an explicit per-sample
+    duration array (sets 0x100) and/or per-sample composition offsets
+    (sets 0x800, all zero except the last sample += cts_last_bump).
+    Fixes trun/traf/moof sizes and the data_offset of every trun at or
+    after the edit point (mdat shifts by the growth)."""
     buf = bytearray(data)
-    traf = by_track.get(1, trafs[0])
-    ts = scales.get(traf["track_id"], 15360)
-    cpos, csize, chdr = traf["truns"][0]
+    cpos, csize, chdr = trun
     lay = parse_trun_layout(buf, cpos, csize, chdr)
-    if "duration" not in [nm for nm, _ in lay["entry"]]:
-        raise RuntimeError("video trun has no durations; cannot rebuild")
     pay = cpos + chdr
     n = lay["n"]
-    old_flags = lay["flags"]
-    new_flags = old_flags | 0x800
-    # entry field order per spec: duration, size, flags, cts
-    order = ["duration", "size", "flags", "cts"]
     old_present = [nm for nm, _ in lay["entry"]]
-    new_entry = [nm for nm in order if nm in old_present or nm == "cts"]
-
-    def field_size(nm):
-        return 4
-
     # unpack old samples
     samples = []
     for i in range(n):
         s = {}
         q = lay["entries_start"] + i * lay["esize"]
         for nm, sz in lay["entry"]:
-            if nm == "duration":
-                s["duration"] = u32(buf, q)
-            elif nm == "size":
-                s["size"] = u32(buf, q)
-            elif nm == "flags":
-                s["flags"] = u32(buf, q)
+            s[nm] = u32(buf, q)
             q += sz
         samples.append(s)
-    bump = 2 * ts
-    new_esize = sum(field_size(nm) for nm in new_entry)
+    if new_durations is not None:
+        if len(new_durations) != n:
+            raise RuntimeError("duration array length mismatch")
+        for s, d in zip(samples, new_durations):
+            s["duration"] = d
+    new_entry = [nm for nm in ("duration", "size", "flags", "cts")
+                 if (nm in old_present
+                     or (nm == "duration" and new_durations is not None)
+                     or (nm == "cts" and cts_last_bump is not None))]
+    new_flags = lay["flags"]
+    if "duration" in new_entry:
+        new_flags |= 0x100
+    if "cts" in new_entry:
+        new_flags |= 0x800
+    new_esize = 4 * len(new_entry)
     growth = n * (new_esize - lay["esize"])
-    # build new trun payload
-    head_len = lay["entries_start"] - pay
-    head = bytes(buf[pay:lay["entries_start"]])
-    # patch flags in header copy (version + flags at pay..pay+4)
     head = (bytes([buf[pay]]) + new_flags.to_bytes(3, "big")
-            + head[4:])
+            + bytes(buf[pay + 4:lay["entries_start"]]))
     body = bytearray()
     for i, s in enumerate(samples):
         for nm in new_entry:
             if nm == "cts":
-                cts = bump if i == n - 1 else 0
-                # trun version 0 uses u32 cts; version 1 uses s32
+                cts = cts_last_bump if i == n - 1 else 0
+                # trun version 1 uses s32 cts; version 0 uses u32
                 body += struct.pack(">l" if lay["version"] == 1 else ">L",
                                     cts)
-            elif nm == "duration":
-                body += struct.pack(">L", s["duration"])
-            elif nm == "size":
-                body += struct.pack(">L", s.get("size", 0))
-            elif nm == "flags":
-                body += struct.pack(">L", s.get("flags", 0))
+            else:
+                body += struct.pack(">L", s.get(nm, 0))
     new_trun = struct.pack(">L", 8 + len(head) + len(body)) + b"trun" \
         + head + body
-    assert len(new_trun) - csize == growth
-    # splice
+    assert len(new_trun) - csize == growth, (len(new_trun), csize, growth)
     buf[cpos:cpos + csize] = new_trun
     mpos, msize, mhdr = traf["moof"]
     tpos, tsize, thdr = traf["traf"]
@@ -558,11 +591,9 @@ def inject_cts_span(data, trafs, by_track, scales):
     # data_offsets of truns at/after the edit point shift by growth
     for t2 in find_trafs(buf):
         for (cc2, _, ch2) in t2["truns"]:
-            lay2 = parse_trun_layout(buf, cc2,
-                                     u32(buf, cc2), ch2)
+            lay2 = parse_trun_layout(buf, cc2, u32(buf, cc2), ch2)
             if lay2["data_off_pos"] is not None and cc2 >= cpos:
-                cur = struct.unpack_from(">l", buf,
-                                         lay2["data_off_pos"])[0]
+                cur = struct.unpack_from(">l", buf, lay2["data_off_pos"])[0]
                 struct.pack_into(">l", buf, lay2["data_off_pos"],
                                  cur + growth)
     return bytes(buf)

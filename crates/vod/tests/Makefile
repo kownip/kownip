@@ -24,6 +24,8 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
          avc_aac_2audio hevc_aac avc_ac3 vp9_opus avc_flac tiny_3s
 
 .PHONY: help corpus oracle serve stop-serve check-oracle check-url dump clean \
+        reference reference-mkv check-reference check-reference-mkv \
+        capture-goldens check-grammar check-goldens selftest \
         reference reference-mkv check-reference check-reference-mkv
 
 help:
@@ -53,6 +55,24 @@ check-oracle: oracle
 	@stale=$$(find $(CORPUS) -newer $(ORACLE) -name '*.mp4' -o -newer $(ORACLE) -name '*.mkv' 2>/dev/null | head -3); \
 	 if [ -n "$$stale" ]; then echo "note: oracle regenerated from the current corpus"; fi
 	@bash $(HERE)/run_checks.sh http://127.0.0.1:$(PORT)
+
+# Capture the manifest/init goldens. Refuses to run if the reference's metadata
+# cache may be older than the corpus (it caches by path with no mtime check).
+capture-goldens:
+	@python3 $(HERE)/tools/check_freshness.py --quiet || \
+	 (echo "refusing to capture: restart the reference container first"; exit 2)
+	@bash $(HERE)/capture_goldens.sh
+
+check-grammar:
+	@python3 $(HERE)/verifier/verify_grammar.py "http://127.0.0.1:$(REF_PORT)/local/hls/content/avc_aac.mp4/index.m3u8"
+
+check-goldens:
+	@python3 $(HERE)/tools/check_freshness.py --quiet || \
+	 (echo "restart the reference container first"; exit 2)
+	@python3 $(HERE)/verifier/verify_goldens.py http://127.0.0.1:$(REF_PORT) $(HERE)/goldens/reference
+
+selftest:
+	@bash $(HERE)/selftest/run.sh
 
 check-url:
 	@test -n "$(URL)" || (echo "usage: make check-url URL=http://host/index.m3u8"; exit 2)

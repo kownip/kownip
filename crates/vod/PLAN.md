@@ -276,6 +276,8 @@ and a test that pins the deviation.
 | D1 | MKV last-frame duration: derive from the next cluster's timecode / frame default duration, **not** `mkv_estimate_next_frame_timecode` | reference emits an 89100-tick (0.99 s) final frame, making the last fragment ~1 s long and the last segment 404 (`tests/README.md` 1b) | golden frame table for `avc_aac.mkv`; the harness checks that fired |
 | D2 | Accept Matroska input at all (the reference does not) | `media_formats[]:253` comments out `&mkv_format` | W2 gate; MKV goldens |
 | D3 | *(open)* any behaviour where the reference and ffmpeg disagree and the spec is ambiguous | to be filled per case | per-case test |
+| D4 | `elst`: fail **closed** on >2 entries / bad 2-entry list / negative time; the reference logs "unsupported edit" and continues with a wrong timeline (`mp4_parser.c:363-471`) | docs/port-map.md §5 | a mutation case per shape |
+| D5 | *(candidate)* cache invalidation: the reference keys metadata on `md5(host+path)` with no mtime. We may add mtime validation — decide before T8, and if we do, pin it with a test (the reference's own harness disables its caches for this reason) | measured: two containers disagreed on `hvcC` after a `docker cp` | `internal/cache` test + this note |
 
 ---
 
@@ -287,6 +289,7 @@ and a test that pins the deviation.
 | Corpus drift between ffmpeg versions | goldens invalidated silently | `files.sha256` check in CI; pin the ffmpeg version used to build the corpus |
 | A verifier bug misread as a port bug (happened twice) | wasted days | rule 3 (harness-under-test); reference sweep before blame; fault-injection suite proves each check fires |
 | Byte-equality not achievable for some artifact | "port" becomes "similar" | the fidelity contract is explicit per artifact; anything unproven is listed as unproven in `docs/port-map.md` §4 |
+| The reference's metadata cache hides media changes | **happened**: stale hvcC contaminated 3 goldens; every timing matched, only `stsd_sha256` differed | `tests/tools/check_freshness.py` (rc=2 when a corpus file is newer than the container), wired into `make capture-goldens`/`check-goldens`; restart the reference after any corpus change |
 | Harness tolerances encode ffmpeg-isms | false failures on valid Go output | thresholds derived per rule 2; validated against both oracles; the first integration is expected to surface 1–2 modelling gaps — treat them as model fixes, documented |
 | Scope creep into M4 features (TS, DRM, ABR) | M1 never ships | milestones are gated by tests, non-goals are explicit (§1) |
 | Concurrency bugs in a shared-`ReaderAt` design | corruption under load | `-race` in CI; W10 load pass |

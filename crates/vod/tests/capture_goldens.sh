@@ -63,7 +63,7 @@ for f in "$CORPUS"/*.mp4 "$CORPUS"/*.mkv; do
   file="$(basename "$f")"
   sha="$(shasum -a 256 "$f" | awk '{print $1}')"
   dur="$(ffprobe -v error -show_entries format=duration -of csv=p=0 "$f" 2>/dev/null || true)"
-  if [ -z "${dur:-}" ]; then
+  if [ -z "${dur:-}" ] || [ "$dur" = "N/A" ]; then
     warned=$((warned + 1))
     WARNINGS+=("$file (all protocols: cannot probe media duration)")
     printf 'WARNING: NOT capturing %s - ffprobe gives no duration\n' "$file"
@@ -81,7 +81,7 @@ for f in "$CORPUS"/*.mp4 "$CORPUS"/*.mkv; do
       url="$base/$file/$(ff_path "$proto")/$(manifest_name "$proto")"
     fi
     out="$GOLDENS/$source/$file/$proto.json"
-    printf '--- %s %s <- %s\n' "$file" "$proto" "$url"
+    printf -- '--- %s %s <- %s\n' "$file" "$proto" "$url"
     if "$PYTHON" "$HERE/verifier/verify_goldens.py" capture-one \
          --url "$url" --protocol "$proto" --source "$source" \
          --input-file "$file" --input-sha256 "$sha" \

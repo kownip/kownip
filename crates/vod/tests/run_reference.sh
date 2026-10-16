@@ -187,11 +187,11 @@ done
 printf '\n---------------------------------------------\n'
 printf 'reference: passed %d, failed %d, skipped %d, known reference defects %d\n' \
   "$pass" "$fail" "$skip" "$known"
-if [ "${#KNOWN[@]}" -gt 0 ]; then
+if [ "${#KNOWN[@]:-0}" -gt 0 ]; then
   printf 'known reference defects (our server is expected to PASS these):\n'
   for k in "${KNOWN[@]}"; do printf '  %s\n' "$k"; done
 fi
-if [ "${#SKIPPED[@]}" -gt 0 ]; then
+if [ "${#SKIPPED[@]:-0}" -gt 0 ]; then
   printf 'skipped (documented limitations, not passes):\n'
   for s in "${SKIPPED[@]}"; do printf '  %s\n' "$s"; done
 fi

@@ -60,7 +60,16 @@ FLAVORS = {
     },
 }
 
-DEFAULT_TEMPLATE = "{base}/{proto_path}/{file}/{manifest}"
+# Default URL template per flavor. Placeholders: {base} {proto_path} {proto}
+# {file} {manifest}. The reference nests file under the location
+# (/local/hls/content/<file>/...); the ffmpeg static oracle nests the
+# protocol under the file (/<file>/ts/...).
+FLAVOR_TEMPLATES = {
+    "reference": "{base}/{proto_path}/{file}/{manifest}",
+    "ffmpeg": "{base}/{file}/{proto_path}/{manifest}",
+}
+
+DEFAULT_TEMPLATE = FLAVOR_TEMPLATES["reference"]
 
 
 def build_url(template, base, flavor, protocol, input_file):
@@ -454,10 +463,13 @@ def main(argv=None):
     ap.add_argument("goldens_dir", help="goldens dir (e.g. tests/goldens/reference)")
     ap.add_argument("--flavor", default="reference", choices=tuple(FLAVORS),
                     help="URL layout of the server under test (default %(default)s)")
-    ap.add_argument("--template", default=DEFAULT_TEMPLATE,
+    ap.add_argument("--template", default=None,
                     help="URL template with {base} {proto_path} {proto} {file} "
-                         "{manifest} (default %(default)s)")
-    return cmd_verify(ap.parse_args(argv))
+                         "{manifest} (default depends on --flavor)")
+    parsed = ap.parse_args(argv)
+    if parsed.template is None:
+        parsed.template = FLAVOR_TEMPLATES[parsed.flavor]
+    return cmd_verify(parsed)
 
 
 if __name__ == "__main__":

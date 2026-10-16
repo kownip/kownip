@@ -288,11 +288,26 @@ def main():
             len(timings), len(by_stream), args.threshold))
 
     if args.json:
-        with open(args.json, "w") as f:
-            json.dump({"url": args.url, "threshold": args.threshold,
-                       "fragments": [vars(t) for t in timings],
-                       "errors": errors}, f, indent=2)
-        log("report written to %s" % args.json)
+        report = {
+            "url": args.url,
+            "threshold": args.threshold,
+            "timescale": args.timescale,
+            "start_tolerance": args.start_tolerance,
+            "fragments": [t.as_dict() for t in timings],
+            "errors": errors,
+            "skipped": SKIPPED,
+            "verdict": "FAILED" if errors else "PASSED",
+        }
+        # Atomic: write beside the target and rename. Writing straight to the
+        # target truncates it first, so a crash mid-serialisation used to
+        # destroy a previously good report (observed: a 0-byte file).
+        tmp = "%s.tmp.%d" % (args.json, os.getpid())
+        with open(tmp, "w") as f:
+            json.dump(report, f, indent=2)
+            f.write("\n")
+        os.replace(tmp, args.json)
+        log("report written to %s (%d fragments, verdict=%s)" % (
+            args.json, len(timings), report["verdict"]))
 
     return 1 if errors else 0
 

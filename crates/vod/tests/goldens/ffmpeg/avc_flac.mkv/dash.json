@@ -1,0 +1,166 @@
+{
+  "captured_from": "http://127.0.0.1:18080",
+  "input_file": "avc_flac.mkv",
+  "input_sha256": "fd92876258dfa6faa3b47e6e06e15bb735e8351df6edfc62cd4dbd643c2eb3d8",
+  "manifest_basename": "manifest.mpd",
+  "manifest_url": "http://127.0.0.1:18080/avc_flac.mkv/dash/manifest.mpd",
+  "media_duration": 12.0,
+  "protocol": "dash",
+  "representations": [
+    {
+      "codecs": "avc1.42c01e",
+      "id": "0",
+      "init": {
+        "has_mvex": true,
+        "major_brand": "iso5",
+        "stsd_sha256": {
+          "1": "c5bbe9594e5e86636d56f2720badd9d606da3f49785922aab9780eece1a4e641"
+        },
+        "tracks": [
+          {
+            "channels": null,
+            "handler": "vide",
+            "height": 360,
+            "sample_entry": "avc1",
+            "timescale": 16000,
+            "track_id": 1,
+            "width": 640
+          }
+        ],
+        "url": "init-0.mp4"
+      },
+      "init_url": "init-0.mp4",
+      "kind": "dash-mp4",
+      "mime_type": "video/mp4",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {
+            "mp4:rep0:1": {
+              "end_dts": 360000,
+              "frame_duration": 2970.0,
+              "max_pts": 357030,
+              "media_type": "video",
+              "min_pts": 0,
+              "sample_count": 120,
+              "start_dts": 0
+            }
+          },
+          "url": "chunk-0-00001.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {
+            "mp4:rep0:1": {
+              "end_dts": 720000,
+              "frame_duration": 2970.0,
+              "max_pts": 717030,
+              "media_type": "video",
+              "min_pts": 360000,
+              "sample_count": 120,
+              "start_dts": 360000
+            }
+          },
+          "url": "chunk-0-00002.m4s"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {
+            "mp4:rep0:1": {
+              "end_dts": 1080000,
+              "frame_duration": 2970.0,
+              "max_pts": 1077030,
+              "media_type": "video",
+              "min_pts": 720000,
+              "sample_count": 120,
+              "start_dts": 720000
+            }
+          },
+          "url": "chunk-0-00003.m4s"
+        }
+      ]
+    },
+    {
+      "codecs": "flac",
+      "id": "1",
+      "init": {
+        "has_mvex": true,
+        "major_brand": "iso5",
+        "stsd_sha256": {
+          "1": "f0cf1a4c97e94dc626a22dea8048364d712456c7070cc077b62c891480ca1a8c"
+        },
+        "tracks": [
+          {
+            "channels": 1,
+            "handler": "soun",
+            "height": null,
+            "sample_entry": "fLaC",
+            "timescale": 48000,
+            "track_id": 1,
+            "width": null
+          }
+        ],
+        "url": "init-1.mp4"
+      },
+      "init_url": "init-1.mp4",
+      "kind": "dash-mp4",
+      "mime_type": "audio/mp4",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.032,
+          "index": 1,
+          "streams": {
+            "mp4:rep1:1": {
+              "end_dts": 362880,
+              "frame_duration": 8640.0,
+              "max_pts": 354240,
+              "media_type": "audio",
+              "min_pts": 0,
+              "sample_count": 42,
+              "start_dts": 0
+            }
+          },
+          "url": "chunk-1-00001.m4s"
+        },
+        {
+          "declared_duration": 4.032,
+          "index": 2,
+          "streams": {
+            "mp4:rep1:1": {
+              "end_dts": 725760,
+              "frame_duration": 8640.0,
+              "max_pts": 717120,
+              "media_type": "audio",
+              "min_pts": 362880,
+              "sample_count": 42,
+              "start_dts": 362880
+            }
+          },
+          "url": "chunk-1-00002.m4s"
+        },
+        {
+          "declared_duration": 3.936,
+          "index": 3,
+          "streams": {
+            "mp4:rep1:1": {
+              "end_dts": 1080000,
+              "frame_duration": 8640.0,
+              "max_pts": 1071360,
+              "media_type": "audio",
+              "min_pts": 725760,
+              "sample_count": 41,
+              "start_dts": 725760
+            }
+          },
+          "url": "chunk-1-00003.m4s"
+        }
+      ]
+    }
+  ],
+  "source": "ffmpeg"
+}

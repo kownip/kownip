@@ -220,3 +220,45 @@ These changed the plan and are recorded in `../CONTEXT.md`:
 * **No differential byte-compare yet.** `stream_compare.py` equivalent
   (`URL1` = reference, `URL2` = Go server) is the next tier; the plumbing
   (same corpus, same config) is already in place.
+
+## Harness addendum (verified 2026-10-16)
+
+New tools, all verified against the live oracles:
+
+| Tool | What it proves | Verified result |
+|---|---|---|
+| `tests/verifier/verify_grammar.py` | the exact URL filename grammar, instead of following whatever a manifest claims | `PASS 4/4` HLS, `5/5` HLS-fMP4, `11/11` DASH on the reference; and FAILS (rc=1) on a renamed segment token and on `EXT-X-VERSION:3` with an `EXT-X-MAP` |
+| `tests/verifier/verify_goldens.py` + `tests/capture_goldens.sh` | offline golden comparison of manifests and init segments (37 goldens) | `matched 28, failed 0` (reference), `matched 9, failed 0` (ffmpeg) |
+| `tests/selftest/run.sh` | that each check actually fires: 11 byte-surgical fault injections + controls | **19/19 pass**, both controls clean, a 1-frame overlap correctly NOT flagged |
+| `tests/tools/check_freshness.py` | that the reference is not serving **stale metadata** | detects staleness (rc=2) when a corpus file is newer than the container |
+
+### The metadata cache will lie to you (measured)
+
+`nginx-vod-module` caches parsed metadata keyed on `file_key = md5(host + path)`
+with **no mtime/etag validation**. Replacing a source file under a running server
+(`docker cp` after a re-encode) leaves it serving metadata for the *previous*
+bytes. We hit this for real: two containers served byte-different init segments
+for a byte-identical `hevc_aac.mp4`, differing in exactly one byte inside `hvcC`.
+Restarting the container made them identical again — and 3 goldens had already
+been captured from the stale state (only the `stsd_sha256` field differed; every
+timing was identical, which is why the duration self-check did not catch it).
+
+Therefore: **after any corpus change, restart the reference container** and run
+`tests/tools/check_freshness.py` before capturing. The reference's own harness
+warns about the same hazard (`test/verify_test_entries.py:8`).
+
+### Still unproven by injection
+
+`no PMT in TS segment` has no injection, and `in-stream PTS gap`,
+`A/V segment start misalignment` and `A/V total duration mismatch` have only been
+observed as cascades of other faults, never isolated. `tests/selftest/README.md`
+gives a concrete injection for each.
+
+### Fixed while verifying
+
+* `verify_timing.py --json` always crashed (`vars()` on a `__slots__` class) and,
+  worse, truncated the target file to 0 bytes first — destroying a previous
+  report. Now serialised explicitly (`FragmentTiming.as_dict`) and written
+  atomically via a temp file + rename.
+* `run_reference.sh` printed `KNOWN: unbound variable` under `set -u` on an empty
+  array — a macOS bash 3.2 quirk; the `${#arr[@]:-0}` form is portable.
