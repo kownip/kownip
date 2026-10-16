@@ -11,17 +11,17 @@
    "packet_count": 360,
    "key_frames": 12,
    "first_dts": -1024,
-   "first_pts": -1024,
+   "first_pts": 0,
    "total_duration": 184320,
    "total_size": 827066,
    "frames": [
     {
      "dts": -1024,
-     "pts": -1024,
+     "pts": 0,
      "size": 7736,
      "key": 1,
      "duration": 512,
-     "pts_delay": 0
+     "pts_delay": 1024
     },
     {
      "dts": -512,
@@ -2896,7 +2896,7 @@
      "pts_delay": 1024
     }
    ],
-   "frames_sha256": "ca43a899bfc4529b4ce6ecfc0efe81b920ce6d986f0f52bd9e5d9e4b64a13d2d"
+   "frames_sha256": "23f4058e4e055f6b3994263dbb876c2213ed8806f5e48e518ce79345a23492f5"
   },
   {
    "index": 1,

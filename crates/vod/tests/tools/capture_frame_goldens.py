@@ -44,6 +44,13 @@ def ffprobe_json(args):
     return json.loads(out.stdout or "{}")
 
 
+def _int_or(value, default):
+    """int(value) unless it is missing/null; 0 is a value, not a default."""
+    if value is None:
+        return default
+    return int(value)
+
+
 def tracks_for(path):
     """Per-track golden data, in ffprobe stream order (video first is the
     demuxers' job to reorder, so keep ffprobe's order and compare per track)."""
@@ -71,12 +78,17 @@ def tracks_for(path):
 
         frames = []
         for i, p in enumerate(pkts):
-            dts = int(p.get("dts") or 0)
-            pts = int(p.get("pts") or dts)
-            nxt = int(pkts[i + 1].get("dts") or 0) if i + 1 < len(pkts) else None
-            dur = (nxt - dts) if nxt is not None else int(p.get("duration") or 0)
+            # NOTE: `p.get("pts") or dts` is WRONG - pts may legitimately be 0,
+            # and `0 or dts` silently substitutes dts, which zeroes pts_delay for
+            # exactly the frames whose pts is 0 (measured: hevc_aac.mp4 frame 0
+            # has pts=0, dts=-1024, so the true pts_delay is 1024 and the buggy
+            # form recorded 0). Always distinguish None from 0.
+            dts = _int_or(p.get("dts"), 0)
+            pts = _int_or(p.get("pts"), dts)
+            nxt = _int_or(pkts[i + 1].get("dts"), None) if i + 1 < len(pkts) else None
+            dur = (nxt - dts) if nxt is not None else _int_or(p.get("duration"), 0)
             if dur <= 0:
-                dur = int(p.get("duration") or 0)
+                dur = _int_or(p.get("duration"), 0)
             flags = p.get("flags", "")
             frames.append({
                 "dts": dts,

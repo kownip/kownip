@@ -499,7 +499,8 @@ twice — once to collect atom pointers into `trakAtomInfos`, once to interpret.
    (`data[0] == name.len - 1` → skip it) and trailing NULs trimmed.
 2. `stsd` → sample entry. Entry header is 8 bytes (`size` BE32, `format`
    **LE32**!), plus 8 more bytes when `size >= 16`. Then a fixed video
-   (78-byte, `stsd_video_t`; width/height from it; optional QuickTime palette
+   (70-byte, `stsd_video_t` — `sizeof` the struct, not the 78-byte spec body;
+  width/height from it; optional QuickTime palette
    skip) or audio (36-byte, `stsd_audio_t`; channels, bits, sample-rate is
    16.16 fixed → `>> 16`; version 1/2 extras) body is skipped, and whatever
    remains *before* the next entry is parsed for the codec atoms below.
@@ -597,10 +598,20 @@ Notes on each:
   the same `read_cache` ring (§3 Stage 5).
 - **`stss`**: 1-based sample indexes, validated strictly ascending; binary
   search (`mp4_parser_find_stss_entry`) jumps to the entry covering the
-  window start; only samples in `[first_frame, last_frame)` are marked;
-  missing `stss` → *every* sample is a key frame (all flags cleared then
-  atom optional). If `stss` has fewer entries than samples, the tail samples
-  are non-key.
+  window start; only samples in `[first_frame, last_frame)` are marked.
+  If `stss` has fewer entries than samples, the tail samples are non-key.
+
+  ⚠️ **An absent `stss` means NO key frames in the reference, not all of
+  them.** `mp4_parser_parse_stss_atom` clears every frame's key flag
+  (`mp4_parser.c:1914-1917`) and *then* returns early for the optional atom
+  (`:1919-1922`), so an all-intra file ends up with no sync samples at all.
+  Measured on the live reference: the `avc_aac_allkey.mp4` HLS-fMP4 segment
+  carries `sample_is_non_sync` on all 120 video samples (flags `0x01010000`).
+  ISO/IEC 14496-12 and ffprobe both say the opposite (no `stss` = every sample
+  is a sync sample), and the practical consequence is that key-frame alignment
+  finds nothing to align to on such a file. We follow the spec and treat an
+  absent `stss` as all-key: registered as deviation **D7** in `PLAN.md` §9 and
+  pinned by `TestAbsentStssAllKey` plus the ffprobe-derived goldens.
 
 **CENC**: the *input* path parses `saiz` and `senc` only — there is **no `saio`
 reader** (`mp4_parser.c:172-173`; the `saio_atom_t` struct at `mp4_defs.h:384`
@@ -628,7 +639,7 @@ tables. `MAX_TRACK_COUNT` = 64 per set. Duration caps: `MAX_DURATION_SEC`
 |---|---|---|
 | duration per frame | derived by sorting cluster GOPs | `stts` table |
 | pts delay | `unsorted - sorted` timecode | `ctts` (+`dts_shift` fixup) |
-| key flag | block flags / ReferenceBlock | `stss` (absent ⇒ all key) |
+| key flag | block flags / ReferenceBlock | `stss` (absent ⇒ all key per spec; the reference marks all non-sync — deviation D7) |
 | frame size | block size | `stsz`/`stz2` |
 | frame offset | pointer into parsed buffer | `stco`/`co64` + `stsc` + intra-chunk sums |
 | random access | Cues (`CueTime`/`CueClusterPosition`) | table walks (O(1) entry skips) |
@@ -1113,7 +1124,9 @@ timescale/duration are informational only.
 **`stsd`** — if the source was MP4 and `PARSE_FLAG_SAVE_RAW_ATOMS` was set, the
 original `stsd` (with encryption stripped) is reused byte-for-byte. Otherwise it
 is synthesized from `media_info` + `extra_data`:
-- video: 4CC from `media_info.format`, 78-byte visual sample entry, then avcC/hvcC
+- video: 4CC from `media_info.format`, 70-byte visual sample entry
+  (`sizeof(stsd_video_t)`; the ISO visual sample entry is 78 bytes — the C
+  struct lacks the 8 trailing bytes and the writer follows the struct), then avcC/hvcC
 - audio: mp4a entry + `esds` built from the AudioSpecificConfig
 
 This is why init-segment requests use `PARSE_BASIC_METADATA_ONLY |
