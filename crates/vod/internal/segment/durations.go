@@ -104,7 +104,6 @@ type EstimateParams struct {
 	CurClipDuration     uint64 // durations[0] on entry; advanced per clip
 	InitialSegmentIndex uint32
 	Seq                 SequenceInfo
-	ResultDuration      uint64 // result->duration preset by the caller
 }
 
 // EstimateSegmentDurations ports
@@ -286,7 +285,6 @@ func estimateForSet(conf *Conf, timing media.ClipTiming, useDiscontinuity bool, 
 			SegmentBaseTime: timing.SegmentBaseTime,
 			FirstTime:       timing.FirstTime,
 		}
-		_ = singleDurationMillis
 		result, err := EstimateSegmentDurations(EstimateParams{
 			Conf:                conf,
 			Timing:              synth,
@@ -496,17 +494,19 @@ func AccurateSegmentDurations(conf *Conf, seqs [][]AccurateTrack, filter media.M
 	result.Discontinuities = 0
 
 	frames := mainTrack.Frames
-	var curItem *SegmentDurationItem
+	// lastIdx is the open run's index, never a pointer: append may move
+	// the backing array and invalidate pointers into it.
+	lastIdx := -1
 	emit := func(segmentIndex uint32, segmentStart, curDuration uint64) {
-		if curItem == nil || curDuration != curItem.Duration {
+		if lastIdx < 0 || curDuration != result.Items[lastIdx].Duration {
 			result.Items = append(result.Items, SegmentDurationItem{
 				SegmentIndex: segmentIndex,
 				Time:         segmentStart,
 				Duration:     curDuration,
 			})
-			curItem = &result.Items[len(result.Items)-1]
+			lastIdx = len(result.Items) - 1
 		}
-		curItem.RepeatCount++
+		result.Items[lastIdx].RepeatCount++
 	}
 
 	var segmentIndex uint32

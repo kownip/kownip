@@ -23,12 +23,12 @@ type Type uint8
 
 const (
 	TypeNone   Type = iota // unknown element: skip by size
-	TypeUint              // big-endian accumulate (ebml.c:138)
-	TypeFloat             // byte-swapped, Matroska is big-endian (ebml.c:154)
-	TypeString            // zero-copy view into the read buffer (ebml.c:259)
-	TypeBinary            // zero-copy view into the read buffer (ebml.c:260)
-	TypeMaster            // recurse into children (ebml.c:263)
-	TypeCustom            // call a parser (ebml.c:278)
+	TypeUint               // big-endian accumulate (ebml.c:138)
+	TypeFloat              // byte-swapped, Matroska is big-endian (ebml.c:154)
+	TypeString             // zero-copy view into the read buffer (ebml.c:259)
+	TypeBinary             // zero-copy view into the read buffer (ebml.c:260)
+	TypeMaster             // recurse into children (ebml.c:263)
+	TypeCustom             // call a parser (ebml.c:278)
 )
 
 // MaxSizes ports ebml_max_sizes[] (vod/mkv/ebml.c:31-38): per-type size caps.
@@ -36,8 +36,8 @@ const (
 const (
 	MaxUintSize   = 8
 	MaxFloatSize  = 8
-	MaxStringSize = 0x1000000   // 16MB
-	MaxBinarySize = 0x10000000  // 256MB
+	MaxStringSize = 0x1000000  // 16MB
+	MaxBinarySize = 0x10000000 // 256MB
 )
 
 // Value is one parsed scalar, handed to a Spec's Set closure.

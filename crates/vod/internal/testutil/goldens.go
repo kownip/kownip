@@ -7,7 +7,10 @@
 package testutil
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"encoding/json"
+	"flag"
 	"fmt"
 	"os"
 	"reflect"
@@ -49,6 +52,41 @@ type Golden struct {
 	InputSHA256 string        `json:"input_sha256"`
 	Source      string        `json:"source"` // "ffprobe"
 	Tracks      []GoldenTrack `json:"tracks"`
+}
+
+// updateGoldens is the shared capture flag (PLAN.md §13.1): demuxer tests
+// regenerate their testdata goldens with -update-goldens. The flag is never
+// used in CI.
+var updateGoldens = flag.Bool("update-goldens", false, "rewrite golden frame tables from the current parser output")
+
+// FramesSHA256 hashes a frame table in golden wire order. Capture tools store
+// it as GoldenTrack.FramesSHA256 so a table can be sanity-checked without
+// diffing every row.
+func FramesSHA256(frames []GoldenFrame) string {
+	raw, _ := json.Marshal(frames)
+	sum := sha256.Sum256(raw)
+	return hex.EncodeToString(sum[:])
+}
+
+// MaybeUpdateGolden writes g to path when -update-goldens is set and reports
+// whether the caller should skip comparison (true = updated, nothing to
+// compare). The schema is unchanged by an update; LoadGolden still enforces
+// source == "ffprobe".
+func MaybeUpdateGolden(t *testing.T, path string, g *Golden) bool {
+	t.Helper()
+	if !*updateGoldens {
+		return false
+	}
+	raw, err := json.MarshalIndent(g, "", "  ")
+	if err != nil {
+		t.Fatalf("golden %s: marshal: %v", path, err)
+	}
+	raw = append(raw, '\n')
+	if err := os.WriteFile(path, raw, 0o644); err != nil {
+		t.Fatalf("golden %s: write: %v", path, err)
+	}
+	t.Logf("golden %s: updated", path)
+	return true
 }
 
 // LoadGolden reads a golden from a package's testdata directory.

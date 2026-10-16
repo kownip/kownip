@@ -324,27 +324,31 @@ func trimLiveTiming(s *LiveSet, window LiveWindow, baseClipIndex uint32, clipRan
 	}
 
 	// Trim the durations array. Note: start_clip_index and end_clip_index
-	// can be identical.
+	// can be identical. The C advances the durations pointer by
+	// start_clip_index and gates every reader by total_count, leaving the
+	// tail physically present but unread; Go reslices to the logical span,
+	// which every len()-based reader observes identically. OriginalTimes
+	// is deliberately left untouched, exactly as in the C.
 	timing.Durations[window.EndClipIndex] = window.EndClipOffset
-	timing.Durations = timing.Durations[window.StartClipIndex:]
+	timing.Durations = timing.Durations[window.StartClipIndex : window.EndClipIndex+1]
 	timing.Durations[0] -= window.StartClipOffset
 
-	timingClipCount := window.EndClipIndex + 1 - window.StartClipIndex
+	oldFirstTime := timing.FirstTime
 
 	// Recalculate the total duration.
 	var total uint64
-	for _, d := range timing.Durations[:timingClipCount] {
+	for _, d := range timing.Durations {
 		total += uint64(d)
 	}
 	timing.TotalDuration = total
 
 	// Adjust the first key frame offsets.
 	for i := range s.Sequences {
-		s.Sequences[i].FirstKeyFrameOffset -= int64(window.StartTime - timing.FirstTime)
+		s.Sequences[i].FirstKeyFrameOffset -= int64(window.StartTime - oldFirstTime)
 	}
 
 	// Trim the clip times array.
-	timing.Times = timing.Times[window.StartClipIndex:]
+	timing.Times = timing.Times[window.StartClipIndex : window.EndClipIndex+1]
 	timing.OriginalFirstTime = timing.Times[0]
 	if window.StartClipIndex == 0 {
 		timing.OriginalFirstTime -= timing.FirstClipStartOffset
@@ -353,7 +357,7 @@ func trimLiveTiming(s *LiveSet, window LiveWindow, baseClipIndex uint32, clipRan
 	timing.FirstTime = window.StartTime
 
 	if parseAllClips {
-		clipRanges.ClipCount = timingClipCount
+		clipRanges.ClipCount = uint32(len(timing.Durations))
 		clipRanges.MinClipIndex = 0
 	} else {
 		// Parse only the last clip in each sequence, assume subsequent
