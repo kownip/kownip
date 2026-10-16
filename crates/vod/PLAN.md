@@ -1,0 +1,613 @@
+# Port plan: nginx-vod-module → Go
+
+Status: **plan, not started.** Baseline commit: `1baed12`.
+Reference under port: `reference/nginx-vod-module` @ `26f0687` (1.33-13, 2024-03-18) —
+pinned in `reference/PINNED-COMMIT.txt`.
+
+---
+
+## 0. How to read this
+
+Three documents together define the work:
+
+| Document | Role | Authority |
+|---|---|---|
+| `CONTEXT.md` | porting map of the C implementation, with every claim measured or corrected | **descriptive** — what the reference does |
+| `tests/` | the acceptance gate: verifier, corpus, oracles, goldens, mutations, self-test | **normative** — what "correct" means |
+| `docs/port-map.md` | file/function inventory, dependency DAG, per-package function list, fidelity contract | **work breakdown** — what to port, in what order |
+
+If this plan and `docs/port-map.md` disagree, the code and the tests win; fix the plan.
+
+---
+
+## 1. Objective and definition of done
+
+**Objective.** A Go VOD server that remuxes `.mp4`/`.mkv` sources into HLS (fMP4, and
+optionally MPEG-TS) and DASH, with zero re-encoding, matching the reference's output
+where the fidelity contract requires it and matching *correctness* (not bugs) everywhere
+else.
+
+**Definition of done is per milestone and is defined by tests, not by features:**
+
+| Milestone | Exit criterion (all must hold, evidence = command output) |
+|---|---|
+| **M1** | `run_checks.sh` against the Go server: 0 failed, 0 skipped, for `avc_aac.mp4` and `avc_aac.mkv` × {hls-fMP4, index m3u8}; `verify_grammar.py` green; `verify_goldens.py` MATCH for those fixtures |
+| **M2** | M1 + multi-track muxed fMP4 (audio+video in one moof), Cues-based seeking (segment N must not parse from 0), MP4-demuxer golden frame tables green, mutation table green |
+| **M3** | M2 + DASH MPD (SegmentTimeline/Template/List), WebM output for VP9/AV1/Opus (requires the WebM verifier gap to be closed first, §7), HLS subtitles `.vtt` (requires the subtitle verifier) |
+| **M4** | M3 + MPEG-TS output, AES-128 HLS encryption, thumbnails, ABR ladder — each independently optional |
+
+**Non-goals (v1).** `mss`, `hds`, DRM/CENC/cbcs, `media_set_parser` (JSON mappings),
+filters (rate/gain/mix), dynamic clips, live/EVENT playlists, discontinuity and
+multi-sequence handling, remote/mapped modes. See `CONTEXT.md` §8 for the reasoning.
+Each non-goal gets a `SKIP` entry in `docs/port-map.md`; none may be half-implemented.
+
+---
+
+## 2. The acceptance gate (the holy grail)
+
+Everything below is enforced by `tests/`. Nothing in the port merges without it.
+
+### 2.1 Three oracles, current baselines
+
+```
+ffmpeg oracle       42 passed / 0 failed                     (14 inputs × 3 protocols)
+faithful reference  28 passed / 0 failed / 6 skipped / 0 known defects
+MKV reference       30 passed / 0 failed / 5 skipped / 5 known reference defects
+```
+
+The **Go server** is the fourth target: same corpus, same checks, same thresholds.
+A green run must mean the same thing for it as for the reference.
+
+### 2.2 The seven rules
+
+1. **The harness decides.** A workstream is done when the relevant sweep is green, not
+   when the code "looks right". Evidence is a pasted command output, never an assertion.
+2. **Never tune a threshold to pass.** Every tolerance must be derived from something
+   measurable (frame duration from ADTS/AC-3/Opus/trun, timestamp granularity from the
+   GCD of decode deltas, reorder depth, container quantisation). If a check and the port
+   disagree, first establish which models the container wrongly — and change the *model*
+   with the evidence recorded in `tests/README.md`.
+3. **The harness is under test.** Before blaming the port, re-run a reference sweep. If
+   the reference is not green, you are debugging the harness. (This session produced two
+   false "everything failed" results from harness bugs — a `}` terminating a bash default,
+   and a silent no-op patch. Both looked exactly like server bugs.)
+4. **A skip is a promise.** If the port ships WebM or subtitles, the corresponding
+   `SKIPPED` line must become a real check in the same change. A skip may not be used to
+   claim a feature works.
+5. **Deviations are registered, not smuggled.** Any intentional difference from the
+   reference needs an entry in §9 with evidence and a test that pins the deviation.
+6. **Provenance in code.** Every ported function carries
+   `// port of mkv_get_file_layout (vod/mkv/mkv_format.c:1042)`. This makes drift
+   detectable: re-read the C and diff the behaviour.
+7. **No refactoring during a port.** Ported code keeps the C's structure and field order
+   first; Go idiom is layered afterwards, only where the fidelity contract allows it.
+
+### 2.3 The verification ladder
+
+```
+L0  timeline + transport + manifest consistency (have it, 3 oracles)
+L1  URL grammar assertions + malformed-input table            (subagent A/B, in flight)
+L2  golden comparison, offline, no docker                     (subagent A, in flight)
+L3  byte-differential vs the reference (MP4 inputs)
+L4  decoder validation of the output (ffprobe on init+segments)
+L5  WebM + subtitle verification, limits, load, fuzz
+```
+
+Known harness gaps, which the port inherits as **work, not as excuses**:
+WebM/EBML timing parser; subtitle timing; HTTP-semantics checks (status, content-type,
+`HEAD`, `Range`, conditional, caching); byte-differential tooling. Each is an explicit
+workstream item (§7, §8), because a feature that cannot be verified cannot be claimed.
+
+---
+
+## 3. Architecture and frozen interfaces
+
+Go module `vodserver` (path changeable), layout mirroring `CONTEXT.md` §9:
+
+```
+cmd/vod/                     main, config load, route table
+internal/
+  ebml/     VInt, spec-driven parser            (port of vod/mkv/ebml.c)
+  mkv/      layout, tracks, cues, clusters      (vod/mkv/mkv_format.c)
+  mp4/      box tree, moov, sample tables, fMP4 writer
+  codec/    avcC/hvcC/esds/dOps parse, RFC-6381 names
+  segment/  count policies, alignment, ranges, segment_durations
+  media/    MediaSet/Clip/Sequence/Track/Frame/MediaInfo model
+  dash/     MPD writer, fragment header, init segment
+  hls/      m3u8 writer, container selection, TS muxer (M4)
+  subtitles/ WebVTT reader + builders
+  httpx/    router, request descriptor grammar, range/HEAD, caching
+  cache/    LRU keyed on md5(host+mapped_uri)
+tests/      (python harness - unchanged, extended only via its own workstreams)
+```
+
+**Freeze these interfaces in W0 before any parser is written** (full signatures in
+`docs/port-map.md` §3): the data model (`Frame`, `MediaInfo`, `Track`, `Clip`,
+`Sequence`, `MediaSet`), the demuxer interface (a 1:1 mirror of `media_format_t`:
+`InitMetadataReader / ReadMetadata / ParseMetadata / ReadFrames`, with the `VOD_AGAIN`
+continue-contract made explicit as a Go error sentinel), the frame-reader abstraction
+(`frames_source_t` equivalent), the segment-writer chain (`segment_writer_t`),
+`RequestDesc`, and the `VOD_*` status-code → HTTP mapping.
+
+Rationale: with these frozen, the demuxers, segmenter and writers can be ported in
+parallel by different workstreams without touching each other's files.
+
+---
+
+## 4. Workstreams
+
+Each workstream is written to be handed to a subagent as-is: **scope, owned files,
+interface, gate, evidence**. Ownership is exclusive while a workstream is active.
+
+| # | Workstream | Owns | Depends on | Gate |
+|---|---|---|---|---|
+| **W0** | Foundation: module, data model, demo interfaces, status/error model, router skeleton, config | `go.mod`, `internal/media`, `internal/httpx` (skeleton) | — | model unit tests; router grammar table from `verify_grammar.py` |
+| **W1** | MP4 demuxer | `internal/mp4` (reader) | W0 | MP4 golden frame tables; MP4 mutation cases; fMP4/DASH from `.mp4` = reference |
+| **W2** | MKV demuxer | `internal/ebml`, `internal/mkv` (reader) | W0 | MKV golden frame tables (source truth, not the buggy reference); `avc_aac.mkv` TS+fMP4 green; Cues-less file rejected with the documented error |
+| **W3** | Segmenter | `internal/segment` | W0 | the reference's own config matrix (432 combinations) transcribed as table tests; coverage/continuity green end-to-end |
+| **W4** | fMP4 writer (init + fragments) | `internal/mp4` (writer), `internal/dash` (fragment part) | W1/W3 | byte-differential vs reference on MP4 inputs; goldens MATCH |
+| **W5** | HLS (m3u8 + container selection + URL scheme) | `internal/hls` (m3u8) | W0, W4 | grammar green; goldens MATCH; A/V coverage across segments |
+| **W6** | DASH (MPD, 3 manifest formats, grouping, dedup) | `internal/dash` (MPD) | W4 | goldens MATCH; differential |
+| **W7** | WebM writer + WebM DASH path | `internal/mkv` (writer) | W2 | **requires a new WebM/EBML timing verifier** (harness work, §7) — no gate until that exists |
+| **W8** | HTTP layer: `Range`, `HEAD`, conditional, caching, content types | `internal/httpx` | W5/W6 | new HTTP-semantics test suite (§8) |
+| **W9** | Subtitles: WebVTT reader, HLS `.vtt`, DASH vtt/smpte-tt | `internal/subtitles` | W5/W6 | **requires a subtitle verifier** (§7) |
+| **W10** | Hardening: limits, concurrency, fuzz, load | all (review only) | M2 | mutation table + fuzz corpus; `MAX_TRACK_COUNT`/`MAX_FRAME_SIZE`/`MAX_DURATION_SEC` enforced; race detector clean |
+| **W11** | (M4) MPEG-TS muxer, AES-128, thumbnails, ABR | `internal/hls` (ts) | M3 | TS goldens; CC/PAT/PMT invariants (already asserted by the harness) |
+
+**Parallelism at each stage:** after W0, {W1, W2, W3} run concurrently. Then {W4}, then
+{W5, W6} concurrently, then {W7, W9} (each blocked on a harness addition), with W8 in
+parallel. W10 is a hardening pass after M2. Cap concurrent writers at 3–4 workstreams to
+keep review honest.
+
+### 4.1 Subagent protocol (every workstream)
+
+Every subagent brief must contain, and its result must satisfy:
+
+- **Scope + owned files** (exclusive). It may not edit `CONTEXT.md`, `tests/verifier/**`,
+  `tests/run_*.sh`, `tests/Makefile`, `tests/reference/**`, or another workstream's files.
+- **Interfaces it consumes/produces**, quoted from the frozen definitions.
+- **The gate, as a command**, e.g.
+  `bash tests/run_checks.sh http://localhost:8080` must print `failed 0`.
+- **Evidence requirement**: pasted commands + observed output; the before/after numbers of
+  a reference sweep to prove it did not break the harness.
+- **Prohibitions**: no threshold tuning, no test weakening, no git commands, no invented
+  expectations (cite `file:line`).
+- **Uncertainty reporting**: anything it could not verify must be listed explicitly.
+
+---
+
+## 5. Porting method (mechanical discipline)
+
+1. **Order.** Port in dependency order from the DAG in `docs/port-map.md`: `media` model →
+   parsers → segmenter → writers → protocols → HTTP. Never start a consumer before its
+   producer has a green gate.
+2. **1:1 first.** Port function-by-function, keeping names, argument order and control flow.
+   Add `// port of <fn> (<file>:<line>)`. Only after the equivalence gate passes may Go
+   idiom replace a construct.
+3. **Data structures mirror the C.** Keep field order and integer widths (`uint32` where
+   the C is `uint32_t`) so the layout arithmetic ports literally. Where a C field is reused
+   as scratch (e.g. `key_frame` holding a chunk index), rename it in Go and note the C fact
+   in a comment — this was a real source of porting bugs.
+4. **Binary output is computed, not guessed.** All sizes are analytic (as the reference
+   does) so `Content-Length` and `HEAD` work and so the writers stay allocation-free.
+5. **Two-phase metadata.** Implement the `read_metadata`/`parse_metadata` split and the
+   request-descriptor model (`RequestDesc`) from Stage 0, not a direct "open file and parse"
+   path: it is what makes manifest requests cheap and segment requests range-bounded.
+6. **Partial reads are the normal case.** Everything that can `VOD_AGAIN` must be modelled
+   explicitly; the reference's whole performance story depends on it.
+7. **Trace with the reference's own vocabulary** in logs (`vod_*` names) so a Go trace can
+   be compared line-by-line with an nginx debug log for the same request.
+
+---
+
+## 6. Testing strategy while porting
+
+Each layer has an owner-visible test, ordered by how early it can run:
+
+| Layer | Test | Runs when | Artifact |
+|---|---|---|---|
+| Data model | Go unit tests (invariants, mask helpers, timescale rescale incl. negatives) | W0 | `internal/media/*_test.go` |
+| Router | table test: URI → `RequestDesc`; bad indices/stream types → the reference's status codes | W0 | `internal/httpx/router_test.go` |
+| Demuxers | **golden frame tables**: per fixture, expected `[]Frame{offset,size,key,duration,pts_delay}` + track metadata, captured from the reference *or* from source truth where the reference is broken | W1/W2 | `tests/goldens/frames/*.json` |
+| Demuxers (negative) | the mutation table (`tests/mutations/cases.json`): expected status/error class per corrupted input | W1/W2 | Go table test + `make_mutations.py` |
+| Segmenter | the reference's config matrix (6×2×3×2×3×2 = 432 combinations) as expected segment counts/durations | W3 | `internal/segment/matrix_test.go` |
+| Muxers | **byte-differential** vs the reference for MP4 inputs (`L3`), plus goldens | W4 | `tests/differential/` |
+| Manifests | `verify_grammar.py` (exact URL grammar) + goldens | W5/W6 | harness (subagent A) |
+| End-to-end | `verify_timing.py` sweeps: timeline, A/V, coverage, transport | W4+ | harness |
+| Playability | `ffprobe` on init+segments must report the expected streams; a decode pass over the first segment (`L4`) | W4+ | `tests/player/` |
+| HTTP | status/content-type/`Range`/`HEAD`/conditional/cache behaviour | W8 | `tests/http_semantics/` |
+| Robustness | fuzz the demuxers (mutation corpus + randomised truncation/patching), `-race`, load | W10 | `tests/fuzz/`, CI |
+
+**Golden discipline.** A golden is a claim about correctness, so it is captured *and
+self-validated* (segments exist; Σ durations ≈ media duration). Goldens taken from the
+reference must be marked `"source": "reference"`, and **never** taken from a path the
+reference gets wrong (currently: Matroska input, where its last-GOP estimate yields a
+0.99 s final frame). Where the reference is wrong, goldens come from source truth
+(`ffprobe`/ffmpeg) and the deviation is registered in §9.
+
+---
+
+## 7. Harness work that the port requires (blocking)
+
+These are not optional; a feature whose verifier does not exist cannot be gated.
+
+| Harness gap | Blocks | Deliverable |
+|---|---|---|
+| WebM/EBML timing parser | W7 (WebM output) | `tests/verifier/webmparse.py` + timing extraction + coverage in `verify_timing.py`; then the `vp9_opus` DASH skip becomes a check |
+| Subtitle verification | W9 | parse `.vtt` segments (cue times, `X-TIMESTAMP-MAP`), assert coverage against the media timeline; `#EXT-X-MEDIA` group consistency |
+| HTTP semantics suite | W8 | `tests/http_semantics/` |
+| Byte-differential runner | W4 | `tests/differential/compare_bytes.py` (reference vs Go, ignoring the documented ignore-list) |
+| Player validation | W4+ | ffprobe-based check (`tests/player/`) |
+| Progress scoreboard | reporting | `tests/progress.py` → `progress.json`: fixture × protocol × gate status |
+
+Already in flight (subagents, this session): URL grammar + goldens (A), mutation corpus
+(B), port inventory (C), verifier fault-injection self-test (D).
+
+---
+
+## 8. CI
+
+`make -C tests ci` (to be added) runs, in order, with a fail-fast:
+
+1. `make corpus && make oracle` — regenerate media and ffmpeg oracles; then verify
+   `tests/corpus/files.sha256` matches (media drift is a real hazard: a different ffmpeg
+   build produces different bytes and invalidates goldens).
+2. `make check-oracle` — proves the verifier is sound before it is pointed at our code.
+3. `make reference && make check-reference` — the faithful reference sweep at its baseline.
+4. `make reference-mkv && make check-reference-mkv` — the MKV oracle, with its 5 known
+   reference defects asserted (a change in that count is a finding, not noise).
+5. `go test ./... -race` — unit/table tests.
+6. `go run ./cmd/vod &` + `run_checks.sh` + `verify_grammar.py` + `verify_goldens.py` —
+   the port's own gate (0 failed, 0 skipped).
+7. `tests/selftest/run.sh` — proves the gate still detects injected faults.
+
+Docker is needed for steps 3–4; steps 1–2, 5–7 must run without it (goldens exist exactly
+so the port's daily loop needs no containers).
+
+---
+
+## 9. Deviations register
+
+Places where we deliberately do **not** reproduce the reference. Each entry needs evidence
+and a test that pins the deviation.
+
+| # | Deviation | Evidence | Pinned by |
+|---|---|---|---|
+| D1 | MKV last-frame duration: derive from the next cluster's timecode / frame default duration, **not** `mkv_estimate_next_frame_timecode` | reference emits an 89100-tick (0.99 s) final frame, making the last fragment ~1 s long and the last segment 404 (`tests/README.md` 1b) | golden frame table for `avc_aac.mkv`; the harness checks that fired |
+| D2 | Accept Matroska input at all (the reference does not) | `media_formats[]:253` comments out `&mkv_format` | W2 gate; MKV goldens |
+| D3 | *(open)* any behaviour where the reference and ffmpeg disagree and the spec is ambiguous | to be filled per case | per-case test |
+
+---
+
+## 10. Risks and mitigations
+
+| Risk | Impact | Mitigation |
+|---|---|---|
+| MKV reader is unvalidated dead code upstream | bugs inherited silently | goldens from source truth (not the reference); fault-injection self-test; the divergence test D1 |
+| Corpus drift between ffmpeg versions | goldens invalidated silently | `files.sha256` check in CI; pin the ffmpeg version used to build the corpus |
+| A verifier bug misread as a port bug (happened twice) | wasted days | rule 3 (harness-under-test); reference sweep before blame; fault-injection suite proves each check fires |
+| Byte-equality not achievable for some artifact | "port" becomes "similar" | the fidelity contract is explicit per artifact; anything unproven is listed as unproven in `docs/port-map.md` §4 |
+| Harness tolerances encode ffmpeg-isms | false failures on valid Go output | thresholds derived per rule 2; validated against both oracles; the first integration is expected to surface 1–2 modelling gaps — treat them as model fixes, documented |
+| Scope creep into M4 features (TS, DRM, ABR) | M1 never ships | milestones are gated by tests, non-goals are explicit (§1) |
+| Concurrency bugs in a shared-`ReaderAt` design | corruption under load | `-race` in CI; W10 load pass |
+| Docker dependency slows the loop | dev friction | offline goldens + `go test` path require no containers |
+
+---
+
+## 11. Immediate next steps
+
+1. Land the four in-flight subagent deliverables (grammar/goldens, mutations, port map,
+   self-test) — each gets reviewed against the source before it is trusted, then committed.
+2. Freeze the W0 interfaces (this is the only truly serial step) from `docs/port-map.md` §3.
+3. Add the CI target (`make -C tests ci`) and the `progress.py` scoreboard.
+4. Spawn W1, W2, W3 in parallel — the three independent ports with the clearest gates.
+5. Treat `tests/` as append-only during the port: extend it (new checks, new goldens) but
+   never weaken it, and re-run a reference sweep after every harness change.
+
+---
+
+# 12. Task briefs
+
+One brief per workstream. Each is written to be handed to a subagent **verbatim**
+(the brief *is* the prompt). Ownership is exclusive while a brief is active.
+
+Every brief inherits these standing rules, not repeated below:
+`R1` the harness decides; `R2` never tune a threshold; `R3` re-run a reference sweep
+before blaming the port; `R4` a skip is a promise; `R5` register deviations;
+`R6` provenance comments on ported functions; `R7` no refactoring during a port.
+Every brief must end with: files created, exact commands run, observed output lines,
+what it could not verify, and before/after reference-sweep numbers.
+
+## 12.0 Frozen interfaces (delivered by W0, consumed by everything)
+
+These are the contracts the rest of the port compiles against. They live in
+`internal/media` and `internal/httpx` and are frozen once W0 lands; changes require a
+plan amendment and a note in §9.
+
+```go
+// internal/media — data model, mirroring CONTEXT.md §2. Field order and integer
+// widths mirror the C so layout arithmetic ports literally.
+type MediaType uint32
+const (MediaTypeVideo MediaType = iota; MediaTypeAudio; MediaTypeSubtitle; MediaTypeCount; MediaTypeNone)
+
+type CodecID uint32              // order == vod/media_format.h VOD_CODEC_ID_*
+const (CodecInvalid CodecID = iota; CodecAVC; CodecHEVC; CodecVP8; CodecVP9; CodecAV1
+       CodecAAC; CodecAC3; CodecEAC3; CodecMP3; CodecDTS; CodecVorbis; CodecOpus
+       CodecVolumeMap; CodecFLAC; CodecWebVTT)
+func CodecFlag(c CodecID) uint64 { return 1 << (uint64(c) - 1) }
+
+type Frame struct {              // port of input_frame_t (media_format.h:266)
+    Offset   uint64              // byte offset, or pointer-in-buffer for MKV
+    Size     uint32
+    KeyFrame uint32
+    Duration uint32              // media timescale
+    PTSDelay uint32              // pts - dts, non-negative after normalisation
+}
+
+type VideoInfo struct { Width, Height uint16; NALPacketSizeLength uint32
+    InitialPTSDelay, KeyFrameBitrate uint32; TransferCharacteristics uint8; DoviProfile, DoviLevel uint8 }
+type AudioInfo struct { ObjectTypeID uint8; Channels uint16; ChannelLayout uint64
+    BitsPerSample, PacketSize uint16; SampleRate uint32 }
+type Tags struct { Language LanguageID; LangStr, Label string; IsDefault bool }
+
+type MediaInfo struct {
+    MediaType MediaType; Format uint32 /*4CC*/; TrackID uint32
+    Timescale, FramesTimescale uint32; FullDuration, Duration uint64
+    DurationMillis uint32; Bitrate, AvgBitrate uint32; MinFrameDuration uint32
+    CodecID CodecID; CodecName string; ExtraData []byte
+    EmptyDuration, StartTime int64; CodecDelay uint64
+    Tags Tags; Video *VideoInfo; Audio *AudioInfo
+}
+
+type Track struct {              // port of media_track_s (media_format.h:293)
+    MediaInfo MediaInfo; URI string; Index uint32
+    Frames []Frame               // replaces the C linked list of frame arrays
+    FrameCount, KeyFrameCount uint32
+    TotalFramesSize, TotalFramesDuration uint64
+    FirstFrameIndex uint32; FirstFrameTimeOffset uint64
+    ClipStartTime, OriginalClipTime int64; ClipFromFrameOffset int32
+    RawStsd []byte               // mp4 only (RTA_STSD)
+}
+
+type Range struct { Start, End uint64; Timescale uint32; OriginalClipTime int64 }
+type ParseParams struct {        // port of media_parse_params_t (media_format.h:181)
+    RequiredTracksMask *[MediaTypeCount]uint64; LangsMask *uint64
+    ClipFrom, ClipTo uint32; Range *Range
+    MaxFrameCount uint32; MaxFramesSize uint64
+    ParseType uint32; CodecsMask uint64
+}
+type ClipTiming struct { Durations []uint32; Times, OriginalTimes []uint64
+    SegmentBaseTime, TotalDuration, FirstTime, OriginalFirstTime uint64 }
+
+// internal/media — the demuxer contract: a 1:1 mirror of media_format_t.
+type Demuxer interface {
+    InitMetadataReader(buf []byte, maxMetadataSize uint64) (MetadataReader, error)
+    ParseMetadata(p ParseParams, parts [][]byte) (BaseMetadata, error)
+    ReadFrames(p ParseParams, base BaseMetadata, seg SegmenterConf,
+               cache ReadCacheState, frameData []byte) (TrackArray, ReadRequest, error)
+}
+type MetadataReader interface {  // ReadMetadata returns ErrAgain + the next ReadRequest
+    ReadMetadata(offset uint64, buf []byte) (parts [][]byte, req ReadRequest, err error)
+}
+var ErrAgain = errors.New("vod: need more data")   // the C VOD_AGAIN contract
+
+// internal/media — frame IO. frame reads answer ErrAgain until the host has read.
+type FrameReader interface {
+    StartFrame(f *Frame, cacheHint int)
+    Read() (buf []byte, frameDone bool, err error)
+    DisableBufferReuse()
+    SkipFrames(n uint32)
+}
+type SegmentWriter struct{ WriteHead, WriteTail func(p []byte) error; Context any }
+
+// internal/httpx — request descriptor (CONTEXT.md §3 Stage 0), values from
+// ngx_http_vod_submodule.h:24-27 and vod/media_format.h:77-83.
+type RequestClass uint32
+const (ClassManifest RequestClass = 0x01; ClassSegment = 0x02
+       ClassThumb = 0x04; ClassOther = 0x08)
+
+type RequestDesc struct {
+    Flags      uint32; ParseType uint32; Class RequestClass
+    CodecsMask uint64; Timescale uint32
+    HandleMeta func(*Ctx) (body []byte, contentType string, err error)
+    InitFrames func(*Ctx, *SegmentWriter) (FrameProcessor, error)
+}
+```
+
+Constants that must be transcribed exactly (source cited so drift is detectable):
+`ParseFlag*` (`vod/media_format.h:46-74`, including `ParseFlagRelativeTimestamps 0x00800000`),
+`MAX_TRACK_COUNT 64`, `MAX_FRAME_SIZE 10<<20`, `MAX_DURATION_SEC 1_000_000`,
+`MAX_MOOV_START_READS 4`, `VOD_BUFFER_PADDING_SIZE 32`,
+`SegmentDuration [500, 600000]`, `DASH_TIMESCALE 90000`, `HLS_TIMESCALE 90000`.
+
+---
+
+## T0 — Foundation (W0) · owns `go.mod`, `internal/media`, `internal/httpx`
+
+**Objective** freeze the interfaces above and make them compile and test.
+**Steps** (1) `go.mod` (`module vodserver`, go 1.26). (2) `internal/media/model.go` with
+the model, exact constants and `// port of` provenance. (3) `internal/media/demuxer.go`
+with `Demuxer`, `MetadataReader`, `ErrAgain`, `ReadRequest`, `BaseMetadata`, `TrackArray`.
+(4) `internal/media/framereader.go` with `FrameReader`, `SegmentWriter`,
+`ReadCacheState`, `SegmenterConf` (interface only). (5) `internal/media/rescale.go` with
+`RescaleTime`/`RescaleTimeNeg` transcribing the C macros' **rounding**
+(`(t*new + cur/2)/cur`, negatives handled sign-first). (6) `internal/httpx/descriptor.go`
+with `RequestClass`, `RequestDesc`, `Ctx`, `FrameProcessor`. (7) unit tests.
+**Gate** `go build ./... && go test ./...` green; `RescaleTime` tests cover exact
+division, rounding up/down, zero, and negative values; mask helpers match the C's
+bit-order (`1<<(id-1)`).
+**Gotchas** the codec-ID order is load-bearing (`CodecFlag` math); `Frame.KeyFrame` is
+reused as scratch for a chunk index during MP4 `stsc` parsing — keep it a number, not a
+bool; `Track.Frames` replaces the C's `frame_list_part_t` chain but the "partial range"
+semantics (`clip_to`) must survive.
+**Size** ~450 LOC + tests. **Serial** — everything waits on this.
+
+## T1 — MP4 demuxer (W1) · owns `internal/mp4/*_reader*.go`
+
+**Objective** port `vod/mp4/mp4_format.c` + `mp4_parser.c` + `mp4_parser_base.c` (3.5k LOC)
+so `.mp4` sources produce a frame table.
+**Steps** (1) box walker (8/16-byte sizes, size==0, validate vs best-effort modes,
+`file:line` provenance). (2) moov discovery: ftyp capture, probe loop with
+`MAX_MOOV_START_READS`, `cmov`/zlib. (3) `relevant_atoms` tree equivalent. (4) per-trak
+metadata: `hdlr`, `stsd` 4CC table incl. `mp4a` object-type split, `tkhd`, `mdhd`,
+`elst` (empty-edit only), `mp42` ftyp quirk. (5) frame walk in the reference's parser
+order: `stts` (range-limited, key-frame aligned first track rewrites `clip_from` for
+audio), `ctts` (+`dts_shift` fixup, `initial_pts_delay`), `stsc` (run-length, chunk index
+in `KeyFrame` scratch), `stsz` (uniform fast path; 8/16/32-bit), `stco`/`co64`,
+`stss` (binary search; absent ⇒ all key).
+**Gate** golden frame tables for `avc_aac.mp4`, `avc_aac_negcts.mp4`, `avc_aac_vfr.mp4`,
+`avc_aac_allkey.mp4`, `avc_aac_2audio.mp4`, `hevc_aac.mp4`, `avc_ac3.mp4`, `tiny_3s.mp4`
+(per track: count, first/last dts/pts, Σduration, key count) — captured as JSON under
+`tests/goldens/frames/mp4/`; `go test ./internal/mp4/...` green; MP4 mutation cases from
+`tests/mutations/cases.json` return the expected status class.
+**Gotchas** `tfhd.track_ID` is the FIRST field (§2.3); **no fragmented-MP4 input**
+(no moof reader) — detect and reject with a clear error; `stz2` 4-bit unimplemented;
+`MAX_FRAME_SIZE` 10MB per sample; `stss` absent ⇒ every frame is a key frame.
+**Size** ~2.2k LOC.
+
+## T2 — MKV demuxer (W2) · owns `internal/ebml`, `internal/mkv/*_reader*.go`
+
+**Objective** port `vod/mkv/ebml.c` + `mkv_format.c` (2.6k LOC) — the only MKV reference
+we have, and **unvalidated upstream** (Matroska input is disabled there).
+**Steps** (1) EBML primitives (VInt, unknown sizes, spec-driven master walk, zero-copy
+string/binary views). (2) layout: EBML header, doctype, Segment (reject unknown size),
+SeekHead → Info/Tracks/Cues positions. (3) metadata → tracks, codec table incl. the
+synthesised AC-3/EAC3/dOps blobs and CodecPrivate requirements. (4) frames: clusters,
+SimpleBlock/BlockGroup, lacing (Xiph/fixed/EBML), key rules, `pts_delay` from the GOP
+sort, last-GOP duration per `D1`. (5) Cues range selection with the two extra-read forms.
+**Gate** frame-table goldens captured from **source truth** (`ffprobe`), not the
+reference, for `avc_aac.mkv`/`vp9_opus.mkv`/`avc_flac.mkv`; the Cues-less fixture must be
+rejected with an error class matching `segment size is unknown`; `verify_goldens.py`
+MATCH for `avc_aac.mkv`; a test asserting **D1** (final frame duration within one frame
+duration of the next cluster's timecode).
+**Gotchas** the reference's last-GOP estimate is wrong (89100-tick final frame) — do not
+copy it; MKV offsets are pointers into the parsed buffer, not file offsets; ms-precision
+timecodes legitimately rescale to 2970/3060 ticks at 90 kHz; laced frames become separate
+`Frame`s but only the first is recorded in the GOP array.
+**Size** ~1.6k LOC.
+
+## T3 — Segmenter (W3) · owns `internal/segment`
+
+**Objective** port `vod/segmenter.c` (2.1k LOC) — pure functions, no I/O.
+**Steps** config validation; `last_short`/`last_long`/`last_rounded`; bootstrap offsets;
+`align_to_key_frames`; the three range variants (`gop`, `no_discontinuity`,
+`discontinuity`); `segment_durations_t` run-length form + `estimate`/`accurate`;
+live window trimming.
+**Gate** a table test transcribing the reference's own matrix
+(`reference/nginx-vod-module/test/segmenter_test.py` + `segmenter_test_backend.php`:
+6×2×3×2×3×2 config combinations, VOD/playlist/live, disc no/yes/gap, kf on/off, csmi on/off)
+→ expected segment counts and per-segment durations; plus end-to-end coverage/continuity
+green once W4 lands.
+**Gotchas** `segment_duration` ∈ [500, 600000]; live ⇒ `last_short` only; aligned
+segments + *estimated* durations produce a manifest that disagrees with the fragments
+(measured, §2.1) — if you align, use accurate durations and test HEVC boundaries.
+**Size** ~900 LOC + the matrix table.
+
+## T4 — fMP4 writer (W4) · owns `internal/mp4/*_writer*.go`, `internal/dash/fragment.go`
+
+**Objective** port the init-segment builder (`mp4_init_segment.c`) and the fragment writer
+(`mp4_fragment.c`, `dash_packager.c` fragment parts) with analytic sizing.
+**Steps** init: ftyp/moov/mvhd(64)/mvex/trex/trak/tkhd/mdia/mdhd(64)/hdlr/minf/vmhd|smhd|
+sthd/dinf/dref/stbl/stsd(+avcC/hvcC/esds) with **empty sample tables**; fragments:
+styp/sidx(44/52)/moof(mfhd/tfhd/tfdt/trun×N)/mdat, `data_offset = moof_size + 8`,
+`default-base-is-moof`, multi-`trun` interleaving, one-frame decode pre-roll,
+per-fragment composition-offset rebasing, `trun` v1 for video; `SAVE_RAW_ATOMS` reuse of
+the source `stsd` with `sinf` stripped.
+**Gate** `verify_goldens.py` MATCH for MP4 inputs; byte-differential vs the reference
+(§7) on `avc_aac.mp4`; `verify_timing.py` green including the pre-roll/rebasing checks.
+**Gotchas** `data_offset` is relative to the **start of moof**; `sidx` sizes are 44/52
+bytes; `mvhd.timescale` is the **first track's** media timescale; the muxer emits several
+`trun` per `traf` — a writer that emits one trun is not a port.
+**Size** ~1.8k LOC.
+
+## T5 — HLS (W5) · owns `internal/hls/m3u8*.go`, `internal/hls/container.go`
+
+**Steps** index/master/iframe builders with the exact tag order and integer-only `EXTINF`
+formatting; container selection (first filtered track semantics); the URL naming scheme
+(track spec, clip spec, index shift, `.ts`/`.m4s`/`.mp4`/`.vtt`); subtitle renditions.
+**Gate** `verify_grammar.py` green; goldens MATCH; coverage/continuity green.
+**Gotchas** `#EXT-X-ALLOW-CACHE:YES` always; `EXT-X-VERSION` 6 for fMP4 (5 for
+byterange, else 3); `TARGETDURATION` computed by rescaling to ms then seconds and floored
+by `ceil(max_segment_duration/1000)`; no `EXT-X-DISCONTINUITY-SEQUENCE`/`PROGRAM-DATE-TIME`
+/`INDEPENDENT-SEGMENTS` anywhere in this codebase; I-frame variants only for AVC with a
+non-zero `key_frame_bitrate`.
+**Size** ~900 LOC.
+
+## T6 — DASH (W6) · owns `internal/dash/mpd*.go`
+
+**Steps** the three manifest formats (SegmentTimeline default, SegmentTemplate,
+SegmentList), period/adaptation-set grouping per (media type, codec), `SegmentTimeline`
+run-length `<S>`, `$RepresentationID$`/`$Number%05d$` templates, dedup by bitrate
+threshold (default 4096), video=`last`/audio=`first` reference-track rule, WebVTT
+representations.
+**Gate** goldens MATCH; differential; `verify_grammar.py` green for MPD + fragments.
+**Gotchas** `timescale="1000"` is hardcoded in every template; there is no
+`presentationTimeOffset`; `i<N>-` is emitted only in discontinuity mode when
+`start_number > clip_relative_index`; no mixing MP4 and WebM representations in one
+AdaptationSet.
+**Size** ~1.1k LOC.
+
+## T7 — WebM writer + WebM DASH (W7) · owns `internal/mkv/*_builder*.go`
+
+**Blocked on H1** (WebM timing verifier) — do not start until H1's parser exists, or the
+work cannot be verified. Reachable only from VP9/AV1/Opus **MP4** sources (MKV input is
+disabled upstream; with our W2 the MKV case also opens up).
+**Steps** EBML writer helpers, init segment (track UID = first 8 bytes of
+`md5(request_uri)`), cluster/SimpleBlock fragments, the DASH WebM request descriptors.
+**Gate** H1's timing checks green for the `vp9_opus` fixtures; goldens MATCH with
+`"container": "webm"`.
+**Size** ~700 LOC.
+
+## T8 — HTTP layer (W8) · owns `internal/httpx/*` (router, ranges, cache)
+
+**Steps** the URI→`RequestDesc` grammar (prefix+extension, `-v/-a/-s/-f/-c/-i` tokens),
+`Range`/`HEAD`/conditional requests, content types, the metadata LRU keyed on
+`md5(host + mapped_uri)`, error→status mapping (`VOD_BAD_DATA`→404 etc.), path
+sanitisation.
+**Gate** new `tests/http_semantics/` suite (§7) green; the router table test asserting
+the reference's status codes for malformed requests.
+**Gotchas** `file_key` hashes the **Host header** in front of the path; `mapped_uri` is a
+raw path join — sanitise it; `VOD_AGAIN` must never surface as a 5xx.
+**Size** ~1.2k LOC.
+
+## T9 — Subtitles (W9) · owns `internal/subtitles`, HLS/DASH subtitle outputs
+
+**Blocked on H2** (subtitle verifier). **Steps** WebVTT reader (cue → `Frame`: offset =
+blob, key_frame = cue-id length, pts_delay = cue end − start, duration = next cue start),
+the per-segment HLS `.vtt` builder with `X-TIMESTAMP-MAP` and the 10-byte minimum, the
+DASH whole-file `<BaseURL>` and `smpte-tt` forms.
+**Gate** H2's checks green for `subs_en.vtt` against both oracles.
+**Size** ~600 LOC.
+
+## T10 — Hardening (W10) · review-only across packages
+
+**Steps** enforce `MAX_TRACK_COUNT`/`MAX_FRAME_SIZE`/`MAX_DURATION_SEC`; fuzz the two
+demuxers with the mutation corpus plus randomised truncation/patching; `-race` under
+concurrent range requests; memory ceiling check for a full-length file.
+**Gate** fuzz corpus produces no panic and no unbounded allocation; `-race` clean; limits
+return the reference's error classes.
+**Size** ~300 LOC of tests.
+
+## T11 — M4 bundle (W11) · TS muxer, AES-128, thumbnails, ABR
+
+Each independently optional, each with its own gate (TS: goldens + the harness's PAT/PMT/
+continuity assertions; AES-128: decrypt-and-compare like the reference's
+`decrypt_ts_segment.py`; thumbnails: JPEG GOP snapshots; ABR: multi-sequence handling).
+
+### Harness briefs (blocking; own `tests/**` only)
+
+- **H1 WebM/EBML timing verifier** — `tests/verifier/webmparse.py` + timing extraction +
+  coverage in `verify_timing.py`; unblocks T7. Gate: the `vp9_opus` DASH rows move from
+  SKIPPED to PASS against the reference, and the skip disappears from `run_reference.sh`.
+- **H2 Subtitle verifier** — parse `.vtt` segments, assert cue timing vs the media
+  timeline and `#EXT-X-MEDIA` group consistency; unblocks T9.
+- **H3 HTTP semantics suite** — status/content-type/`Range`/`HEAD`/conditional/cache;
+  unblocks T8's gate.
+- **H4 Byte-differential runner** — reference vs Go with the documented ignore-list;
+  improves T4/T5/T6 gates from golden-match to byte-equality.
+- **H5 Player validation** — ffprobe on init+segments (streams, codecs, durations) and a
+  decode pass; adds L4.
+- **H6 Progress scoreboard** — `tests/progress.py` → `progress.json`
+  (fixture × protocol × gate), so "how far is the port" is one command.
+- **H7 Mutation table → Go tests** — consume `tests/mutations/cases.json` as a Go table
+  test once T1 lands.
