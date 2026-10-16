@@ -292,6 +292,7 @@ and a test that pins the deviation.
 | A verifier bug misread as a port bug (happened twice) | wasted days | rule 3 (harness-under-test); reference sweep before blame; fault-injection suite proves each check fires |
 | Byte-equality not achievable for some artifact | "port" becomes "similar" | the fidelity contract is explicit per artifact; anything unproven is listed as unproven in `docs/port-map.md` §4 |
 | Go map iteration order reaching output | silent nondeterminism in byte-comparable artifacts (HEVC extradata was concatenated from a `map[uint8][][]byte`, so the bytes changed per call) | never let map order drive output: keep an explicit order (`HVCNDecoderConfig.Order`) and pin it with a determinism regression test; grep for `range` over maps on any output path |
+| Frame table cannot express "no stss" vs "all key" | the HLS I-frame-variant decision needs to know whether `stss` was present (the reference computes `key_frame_bitrate = 0` for absent `stss`, so it emits no I-frame playlist — while D7 treats absent as all-key) | expose `stss`-presence (or `KeyFramesFromStss`) on the track from the MP4 reader and thread it into the HLS/`key_frame_bitrate` path; until then T5 pins the decision with a documented test override |
 | The reference's metadata cache hides media changes | **happened**: stale hvcC contaminated 3 goldens; every timing matched, only `stsd_sha256` differed | `tests/tools/check_freshness.py` (rc=2 when a corpus file is newer than the container), wired into `make capture-goldens`/`check-goldens`; restart the reference after any corpus change |
 | Harness tolerances encode ffmpeg-isms | false failures on valid Go output | thresholds derived per rule 2; validated against both oracles; the first integration is expected to surface 1–2 modelling gaps — treat them as model fixes, documented |
 | Scope creep into M4 features (TS, DRM, ABR) | M1 never ships | milestones are gated by tests, non-goals are explicit (§1) |
@@ -536,7 +537,11 @@ formatting; container selection (first filtered track semantics); the URL naming
 byterange, else 3); `TARGETDURATION` computed by rescaling to ms then seconds and floored
 by `ceil(max_segment_duration/1000)`; no `EXT-X-DISCONTINUITY-SEQUENCE`/`PROGRAM-DATE-TIME`
 /`INDEPENDENT-SEGMENTS` anywhere in this codebase; I-frame variants only for AVC with a
-non-zero `key_frame_bitrate`.
+non-zero `key_frame_bitrate`; `CLOSED-CAPTIONS` is **conditional** — the `cc<N>` group
+only when a captions list exists and is non-empty, `CLOSED-CAPTIONS=NONE` only when the
+list exists but is empty, and nothing at all for an ordinary file (m3u8_builder.c:1192-1198);
+there is **no `i<N>-` index shift on the HLS side** — that token is DASH-only, HLS
+discontinuity is `#EXT-X-DISCONTINUITY` plus per-clip `init-cN-...` URIs.
 **Size** ~900 LOC.
 
 ## T6 — DASH (W6) · owns `internal/dash/mpd*.go`
@@ -544,8 +549,10 @@ non-zero `key_frame_bitrate`.
 **Steps** the three manifest formats (SegmentTimeline default, SegmentTemplate,
 SegmentList), period/adaptation-set grouping per (media type, codec), `SegmentTimeline`
 run-length `<S>`, `$RepresentationID$`/`$Number%05d$` templates, dedup by bitrate
-threshold (default 4096), video=`last`/audio=`first` reference-track rule, WebVTT
-representations.
+threshold (default 4096 — the comparison is **strict**: `mi1->bitrate + threshold
+<= mi2->bitrate` bails out of the duplicate test, so a difference exactly equal to
+the threshold is KEPT, dash_packager.c:306-312), video=`last`/audio=`first`
+reference-track rule, WebVTT representations.
 **Gate** goldens MATCH; differential; `verify_grammar.py` green for MPD + fragments.
 **Gotchas** `timescale="1000"` is hardcoded in every template; there is no
 `presentationTimeOffset`; `i<N>-` is emitted only in discontinuity mode when

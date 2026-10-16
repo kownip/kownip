@@ -863,12 +863,18 @@ both audio and video (the default). Then for each track group:
 ```
 #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=<video+audio bitrate>,RESOLUTION=<w>x<h>,
     FRAME-RATE=<fixed 3 decimals>,CODECS="avc1.64001f,mp4a.40.2",
-    AVERAGE-BANDWIDTH=...,AUDIO="audio1",SUBTITLES="subs0",CLOSED-CAPTIONS=NONE
+    AVERAGE-BANDWIDTH=...,AUDIO="audio1",SUBTITLES="subs0"[,CLOSED-CAPTIONS=...]
 index-v1-a1.m3u8
 ```
 
 Then `#EXT-X-MEDIA` rendition lines for audio/subtitles (TYPE, GROUP-ID, NAME,
 LANGUAGE, AUTOSELECT/DEFAULT, CHANNELS, URI).
+
+**CLOSED-CAPTIONS is conditional** (`m3u8_builder.c:1192-1198`): the `cc<N>` group
+tag is emitted only when a captions *list* exists and is non-empty, and
+`CLOSED-CAPTIONS=NONE` only when the list exists but is **empty** (an explicit
+"no captions" request). For an ordinary file the list is NULL and neither tag is
+emitted. Measured on the corpus: no `CLOSED-CAPTIONS` in any master playlist.
 
 `FRAME-RATE` is `timescale/min_frame_duration` printed as `%u.%03u` — no floats.
 
