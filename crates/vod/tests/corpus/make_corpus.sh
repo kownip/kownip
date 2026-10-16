@@ -1,0 +1,187 @@
+#!/usr/bin/env bash
+#
+# Builds the media corpus for the Go VOD server test suite.
+#
+# The corpus is deliberately made of *awkward* files - the kind that break a
+# remuxer - not just a happy-path clip. Every recipe below documents WHY it
+# exists; see tests/README.md for how each case is consumed by the verifier.
+#
+# Everything is small (12s, 640x360) so the whole corpus builds in seconds.
+#
+# Usage: tests/corpus/make_corpus.sh [output_dir]
+set -euo pipefail
+
+OUT="${1:-$(cd "$(dirname "$0")" && pwd)/files}"
+mkdir -p "$OUT"
+
+# Source material: a moving test pattern + a tone. Real motion matters because
+# key-frame placement and PTS/DTS relations are what we are testing.
+VSRC="testsrc2=size=640x360:rate=30:duration=12"
+ASRC="sine=frequency=440:sample_rate=48000:duration=12"
+
+x264="-c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 30 -keyint_min 30"
+aac="-c:a aac -b:a 128k -ar 48000 -ac 2"
+
+say() { printf '  %-34s %s\n' "$1" "$2"; }
+
+echo "building corpus in $OUT"
+
+# ---------------------------------------------------------------------------
+# 1. Baseline: AVC + AAC, B-frames enabled (libx264 default) -> ctts present.
+#    This is THE reference case: exercises pts_delay / DTS reordering.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 $aac -shortest "$OUT/avc_aac.mp4"
+say avc_aac.mp4 "baseline H.264+AAC with B-frames (ctts)"
+
+# ---------------------------------------------------------------------------
+# 2. Same but faststart (moov before mdat) vs the default (moov at the end).
+#    The default case exercises the MAX_MOOV_START_READS seek path.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 $aac -shortest -movflags +faststart "$OUT/avc_aac_faststart.mp4"
+say avc_aac_faststart.mp4 "moov before mdat (faststart)"
+
+# ---------------------------------------------------------------------------
+# 3. All-keyframe stream: every frame is a sync sample, so MP4 should be able
+#    to omit stss entirely -> "missing stss means every frame is a key frame".
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 1 -keyint_min 1 -x264-params scenecut=0 \
+  $aac -shortest "$OUT/avc_aac_allkey.mp4"
+say avc_aac_allkey.mp4 "every frame a keyframe (stss may be absent)"
+
+# ---------------------------------------------------------------------------
+# 4. ctts version 0: negative composition offsets (PTS < DTS). This is the
+#    case where dts_shift must be computed and added back, otherwise the first
+#    frames of every segment stall or jump.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 $aac -shortest -movflags +negative_cts_offsets "$OUT/avc_aac_negcts.mp4"
+say avc_aac_negcts.mp4 "ctts v0 with negative offsets (dts_shift)"
+
+# ---------------------------------------------------------------------------
+# 5. Variable frame duration: a deliberate 1s PTS jump at frame 60 so stts
+#    has non-uniform entries. Catches segmenters that assume CFR.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 $aac -fps_mode vfr \
+  -vf "setpts='if(gte(N,60),(N+30)/30/TB,N/30/TB)'" -shortest "$OUT/avc_aac_vfr.mp4"
+say avc_aac_vfr.mp4 "VFR: 1s PTS jump mid-stream"
+
+# ---------------------------------------------------------------------------
+# 6. Two audio tracks with different languages + different tones -> rendition
+#    selection, language tags, and multi-audio stsd entries.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=12" \
+  -f lavfi -i "sine=frequency=880:sample_rate=48000:duration=12" \
+  -map 0:v -map 1:a -map 2:a \
+  -metadata:s:a:0 language=eng -metadata:s:a:1 language=deu \
+  $x264 -c:a:0 aac -b:a:0 128k -c:a:1 aac -b:a:1 96k -shortest \
+  "$OUT/avc_aac_2audio.mp4"
+say avc_aac_2audio.mp4 "two audio tracks (eng/deu)"
+
+# ---------------------------------------------------------------------------
+# 7. HEVC: forces the fMP4 container path (MPEG-TS HEVC is a different story)
+#    and exercises the hvcC parser + 'hvc1'/'hev1' sample entry.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -c:v libx265 -preset ultrafast -x265-params log-level=none:keyint=30:min-keyint=30:scenecut=0 \
+  -pix_fmt yuv420p -tag:v hvc1 $aac -shortest "$OUT/hevc_aac.mp4"
+say hevc_aac.mp4 "H.265 + AAC (hvcC, hvc1 tag)"
+
+# ---------------------------------------------------------------------------
+# 8. AC-3 in MP4: ac-3 sample entry with dac3, no extra data required.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 -c:a ac3 -b:a 192k -shortest "$OUT/avc_ac3.mp4"
+say avc_ac3.mp4 "AC-3 audio (dac3)"
+
+# ---------------------------------------------------------------------------
+# 9. VP9 + Opus in Matroska: the WebM output path, and a container whose
+#    frames need no NAL rewriting at all.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -c:v libvpx-vp9 -b:v 300k -deadline realtime -cpu-used 8 -row-mt 1 \
+  -c:a libopus -b:a 96k -shortest "$OUT/vp9_opus.mkv"
+say vp9_opus.mkv "VP9 + Opus in MKV (webm output path)"
+
+# ---------------------------------------------------------------------------
+# 10. FLAC audio in MKV: structurally fine, but browsers cannot decode
+#     FLAC-in-MP4 in a <video> element. Kept as a "known hostile audio" case:
+#     the verifier must pass it structurally while player tests must flag it.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 -c:a flac -shortest "$OUT/avc_flac.mkv"
+say avc_flac.mkv "FLAC in MKV (players will hate it, remuxer won't)"
+
+# ---------------------------------------------------------------------------
+# 11. A very short file - edge cases in segment count (last_short / last_long)
+#     and in "segment longer than the file".
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "testsrc2=size=320x180:rate=25:duration=3" \
+  -f lavfi -i "sine=frequency=330:sample_rate=48000:duration=3" \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -c:a aac -b:a 96k -shortest \
+  "$OUT/tiny_3s.mp4"
+say tiny_3s.mp4 "3s file (segment-count edge cases)"
+
+# ---------------------------------------------------------------------------
+# 11b. AVC + AAC in Matroska, WITH SeekHead/Cues (the normal case). This is the
+#      canonical MKV source the module was designed to read - and the file the
+#      MKV-enabled reference image can act as an oracle for. The shipped
+#      reference cannot read it (§0 of CONTEXT.md).
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 $aac -shortest "$OUT/avc_aac.mkv"
+say avc_aac.mkv "H.264 + AAC in MKV, with Cues (canonical case)"
+
+# ---------------------------------------------------------------------------
+# 11c. Same stream written through a REAL pipe (| cat), so the muxer cannot
+#      seek back and produces Matroska without a SeekHead or Cues. A shell
+#      redirect to a file is still seekable, which is why the pipe is needed.
+#      Exercises the MKV reader's behaviour when there is no cue index at all.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  $x264 $aac -shortest -f matroska - 2>/dev/null | cat > "$OUT/avc_aac_nocues.mkv" || true
+if [ -s "$OUT/avc_aac_nocues.mkv" ]; then
+  say avc_aac_nocues.mkv "H.264 + AAC in MKV written via pipe (no SeekHead/Cues)"
+else
+  rm -f "$OUT/avc_aac_nocues.mkv"
+  say avc_aac_nocues.mkv "SKIPPED (pipe write failed on this ffmpeg)"
+fi
+
+# ---------------------------------------------------------------------------
+# 12. WebVTT side file. Subtitles are ALWAYS side files in this architecture -
+#     there are no embedded subtitle tracks to read.
+# ---------------------------------------------------------------------------
+cat > "$OUT/subs_en.vtt" <<'VTT'
+WEBVTT
+X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000
+
+00:00:00.000 --> 00:00:02.500
+first subtitle line
+
+00:00:03.000 --> 00:00:05.750
+second subtitle line
+spanning a segment boundary
+
+00:00:09.000 --> 00:00:11.000
+third subtitle line
+VTT
+say subs_en.vtt "WebVTT side file (subtitle source)"
+
+echo
+echo "corpus built. summary:"
+ls -la "$OUT" | tail -n +2 | awk '{printf "  %-28s %8.1f KB\n", $9, $5/1024}'
+# ---------------------------------------------------------------------------
+# 13. VP9 + Opus in MP4 (not MKV).
+#     IMPORTANT: this is the only way to reach the module's WebM output path in
+#     the reference build, because Matroska INPUT is disabled there
+#     (media_formats[] in ngx_http_vod_module.c comments out &mkv_format).
+#     A VP9/AV1/Opus MP4 source still selects mimeType=video/webm for DASH.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -c:v libvpx-vp9 -b:v 300k -deadline realtime -cpu-used 8 -row-mt 1 \
+  -c:a libopus -b:a 96k -shortest "$OUT/vp9_opus.mp4"
+say vp9_opus.mp4 "VP9 + Opus in MP4 (webm DASH output path)"

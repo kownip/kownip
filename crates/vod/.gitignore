@@ -1,0 +1,48 @@
+# --- vendored C reference -------------------------------------------------
+# Kaltura's nginx-vod-module is a foreign checkout with its own .git. We do not
+# vendor it into our history; reference/PINNED-COMMIT records the exact revision
+# every claim in CONTEXT.md and every test baseline was measured against.
+reference/nginx-vod-module/
+
+# --- generated test material ----------------------------------------------
+# The media corpus and the oracle outputs are ~140MB of derived data, fully
+# reproducible from tests/corpus/*.sh (seconds). tests/corpus/files.sha256 pins
+# the exact bytes the goldens were captured from, so drift is detectable
+# without storing the media.
+tests/corpus/files/
+tests/oracle/
+tests/goldens/**/*.mp4
+tests/goldens/**/*.m4s
+tests/goldens/**/*.ts
+
+# --- python ---------------------------------------------------------------
+__pycache__/
+*.pyc
+*.pyo
+.venv/
+venv/
+
+# --- go -------------------------------------------------------------------
+/bin/
+*.test
+*.out
+coverage.*
+/vod-server
+
+# --- credentials (never commit) -------------------------------------------
+auth.json
+*.pem
+*.key
+!tests/**/*.key
+credentials*.json
+secrets*.json
+.env
+.env.*
+
+# --- editors / OS / local scratch ----------------------------------------
+.DS_Store
+.idea/
+.vscode/
+*.swp
+/tmp/
+/scratch/

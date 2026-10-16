@@ -1,0 +1,222 @@
+# Test harness for the Go VOD server
+
+This directory is the quality gate for the port. It exists so that correctness
+is decided by evidence from the **reference implementation**, not by reading the
+C source and hoping.
+
+## Three oracles
+
+| Oracle | What it is | Command | Status |
+|---|---|---|---|
+| **Reference** | nginx + nginx-vod-module (the thing we are porting), built from `reference/nginx-vod-module` | `bash tests/run_reference.sh` | 28 pass / 0 fail / 4 documented skips |
+| **Reference + MKV** | The same, with Matroska input uncommented (`--build-arg ENABLE_MKV=1`) — the only oracle that reads `.mkv` | `REFERENCE_MKV=1 BASE=http://127.0.0.1:8002 bash tests/run_reference.sh` | 32 pass / 3 fail (all 3 are the MKV→fMP4 bug in finding 1b) |
+| **ffmpeg** | A second, independent implementation of the same job. Proves the *verifier* is correct before we point it at our own code, and gives a byte-level diff target later | `make -C tests check-oracle` | 33 pass / 0 fail |
+| **Self** (future) | The Go server, against the same corpus and the same checks | `bash tests/run_checks.sh http://localhost:8080` | not built yet |
+
+The reference container is deliberately *not* optional: tolerances tuned only
+against ffmpeg would encode ffmpeg's quirks as truth. Running both is what makes
+"the reference accepts it but we reject it" a *verifier* bug, not a server bug.
+
+## Layout
+
+```
+tests/
+  Makefile                     corpus / oracle / check-oracle / check-url / dump
+  run_checks.sh                verify any base URL or directory (ffmpeg oracle, our server)
+  run_reference.sh             verify the running reference container, per file+protocol
+  corpus/
+    make_corpus.sh             builds the media corpus (awkward remuxing cases)
+    make_oracle.sh             builds ffmpeg reference outputs
+    files/                     the corpus itself (gitignored, ~15MB)
+  reference/
+    Dockerfile                 builds nginx + nginx-vod-module + the corpus
+    nginx.conf                 local-mode HLS/TS, HLS/fMP4, DASH
+    docker-entrypoint.sh
+  verifier/                    the checks (pure python3, no third-party deps)
+    tsparse.py                 TS packets, PAT/PMT, PES, ADTS, AC-3, Opus/Ogg
+    mp4parse.py                ISOBMFF boxes, trun/sidx/tfhd/tfdt/stsd
+    manifests.py               HLS + DASH parsing, DASH template expansion
+    analysis.py                timing extraction + the correctness checks
+    verify_timing.py           CLI: timeline correctness of a manifest
+    fetch.py                   tiny HTTP client (range requests, cookies)
+  tools/mp4dump.py             box-tree dump for debugging
+```
+
+## Running it
+
+```bash
+tests/corpus/make_corpus.sh                 # ~3s, 20MB
+
+# oracle 1: the real reference
+docker build -f tests/reference/Dockerfile -t vod-reference .
+docker run -d --name vod-ref -p 8001:8001 vod-reference
+bash tests/run_reference.sh                 # 28 pass / 0 fail / 4 skips
+
+# oracle 1b: same reference with Matroska INPUT ENABLED (see finding 1).
+# This one reads .mkv and is the oracle for our own MKV reader.
+docker build -f tests/reference/Dockerfile --build-arg ENABLE_MKV=1 -t vod-reference-mkv .
+docker run -d --name vod-ref-mkv -p 8002:8001 vod-reference-mkv
+REFERENCE_MKV=1 BASE=http://127.0.0.1:8002 bash tests/run_reference.sh
+
+# oracle 2: ffmpeg
+make -C tests check-oracle
+
+# our own server, once it exists
+bash tests/run_checks.sh http://localhost:8080
+python3 tests/verifier/verify_timing.py http://localhost:8080/movie/index.m3u8
+```
+
+## What the verifier actually asserts
+
+For every manifest it crawls the segments a player would download, re-parses
+them with its **own** parsers, and derives per stream per fragment
+`{start_dts, start_pts, min_pts, max_pts, end_dts, end_pts}`. Then:
+
+1. **In-stream DTS continuity** — a *gap* (segment N+1 starts after N ended)
+   loses media and is only tolerated up to the timestamp granularity; an
+   *overlap* is legitimate decode pre-roll and is allowed a few frames.
+2. **PTS span per fragment** (video) — `max(pts) - min(pts)` must match the
+   fragment's decode span within the reorder depth.
+3. **Cross-fragment PTS continuity** — only when the muxer keeps PTS absolute
+   (it does for MPEG-TS and ffmpeg fMP4; nginx-vod re-bases per fragment).
+4. **A/V coverage over time** — the timeline is walked a second at a time and
+   every A/V stream must cover each step. This is alignment-agnostic, so it
+   works when streams are cut into different numbers of segments (which DASH
+   permits and the reference does: 3 video vs 4 audio segments is routine).
+5. **Monotonic DTS** — decode time never goes backwards.
+6. **Manifest/segment consistency** — every segment the manifest advertises
+   must actually be served. A 404 there is a hard failure, not a log line: it is
+   how the reference's MKV bug surfaces (playlist promises 4 segments, 3 exist).
+7. **Manifest promise vs fragment content** — the fragment's decode span must
+   match its declared duration (HLS `EXTINF`, DASH `S@d`). Compared against the
+   stream that defines the boundary (video, else audio), frame-aware.
+8. **Transport invariants** — TS packet size/sync bytes, a PAT and PMT in every
+   segment, continuity-counter errors (asserted, not just printed); fMP4
+   `mdat` size == Σ sample sizes, `sidx` size == moof+mdat, etc.
+
+Timestamps are normalised to a common timescale (90000) because tracks carry
+different timescales (ffmpeg video 15360, audio 48000; nginx-vod normalises
+both to 90000). Comparing raw values without rescaling silently makes every
+A/V check meaningless.
+
+## Corpus and why each case exists
+
+| File | Purpose |
+|---|---|
+| `avc_aac.mp4` | baseline H.264 + AAC, B-frames → ctts |
+| `avc_aac_faststart.mp4` | moov before mdat vs the default (moov at end) |
+| `avc_aac_allkey.mp4` | every frame a key frame (stss may be absent) |
+| `avc_aac_negcts.mp4` | ctts v0 with negative offsets → dts_shift handling |
+| `avc_aac_vfr.mp4` | non-uniform frame durations (1s PTS jump) |
+| `avc_aac_2audio.mp4` | two audio tracks, eng/deu → rendition selection |
+| `avc_aac.mkv` | H.264+AAC in Matroska WITH Cues — the canonical MKV case (only readable by the MKV-enabled reference) |
+| `avc_aac_nocues.mkv` | Matroska written through a pipe: unknown Segment size, no Cues → rejected by design |
+| `hevc_aac.mp4` | HEVC → forces the fMP4 container path |
+| `avc_ac3.mp4` | AC-3, which TS carries in private_stream_1 with several sync frames per PES |
+| `vp9_opus.mp4` | VP9 + Opus in MP4 → the DASH WebM output path |
+| `vp9_opus.mkv` | WebM-in-Matroska (reference cannot read it; see findings) |
+| `avc_flac.mkv` | FLAC audio: remuxable, but browsers cannot decode FLAC-in-MP4 |
+| `tiny_3s.mp4` | segment-count edge cases (last_short/last_long) |
+| `subs_en.vtt` | WebVTT side file (subtitles are always side files) |
+
+## Findings from running against the reference
+
+These changed the plan and are recorded in `../CONTEXT.md`:
+
+1. **Matroska input is disabled in the reference.**
+   `ngx_http_vod_module.c:253` reads `// XXXXX add &mkv_format,` — upstream
+   commit `73a7249` ("leave mkv disabled", 2016-02-11) turned it off, one week
+   after Matroska support landed (`29d5cf2`). The `.mkv` demuxer code in
+   `vod/mkv/mkv_format.c` is therefore **dead code as shipped**: unfuzzed,
+   untested by the module's own suite, and impossible to validate against the
+   faithful reference. Matroska/WebM *writing* (`mkv_builder.c`) is live.
+
+   **It can be turned on, and we do.** `mkv_format.h` is already included and
+   `mkv_format.c` is already in the build `config`, so it is literally one
+   uncommented array entry. `tests/reference/Dockerfile` applies it behind
+   `--build-arg ENABLE_MKV=1` (with a build-time assertion, so the patch can
+   never silently not apply). Measured behaviour of that image:
+
+   | Corpus file | HLS/TS | HLS/fMP4 | DASH |
+   |---|---|---|---|
+   | `avc_aac.mkv` (AVC+AAC, Cues) | 200 | 200 (buggy, see 1b) | buggy |
+   | `avc_flac.mkv` (AVC+FLAC) | masked out | 200 | 200 |
+   | `vp9_opus.mkv` (VP9+Opus) | masked out | masked out | **200 — WebM output** |
+   | `avc_aac_nocues.mkv` (piped) | 404 | 404 | 404 |
+
+   So the design-intent path works: **VP9+Opus in Matroska → DASH WebM**
+   (`mimeType="video/webm"`, `init-$RepresentationID$.webm`,
+   `fragment-$Number$-$RepresentationID$.webm`). The piped file is rejected by
+   design with `mkv_get_file_layout: segment size is unknown` — a Matroska file
+   written to a non-seekable sink has an unknown Segment size, which §2.1 of
+   CONTEXT.md documents as rejected.
+
+   1b. **The MKV → fMP4 path has a real duration bug**, visible only when you
+   measure. In the last fragment, the final sample carries a duration of
+   **89100 ticks (0.99 s)** instead of ~3000 (33 ms) — the
+   `mkv_estimate_next_frame_timecode` guess from CONTEXT.md §2.1. Effects: the
+   last fragment's span is 4.96 s instead of 4.00 s, the playlist still
+   advertises 4 segments while only 3 exist (so **segment 4 is 404**), and the
+   A/V end check fails by ~0.93 s. The identical code path fed an `.mp4` is
+   clean, because MP4 reads `stts` and never estimates. Normal MKV frame
+   durations are 2970/3060 ticks — correct, since MKV timecodes are
+   milliseconds.
+   It affects **every** protocol fed from Matroska: fMP4/DASH fail on the
+   fragment span, and HLS/TS fails the "advertised segment is not served" check.
+   **Port implication: do not copy that estimate**, and keep these checks —
+   they are exactly what caught it (checks 6 and 7 above were wired up as a
+   direct result of this finding; before that, a missing last segment was only
+   printed, never asserted).
+
+2. **Codec support is per request mask** (`ngx_http_vod_hls.c:19-37`,
+   `ngx_http_vod_dash.c:18-20`):
+   HLS/fMP4 accepts AVC, HEVC, AV1, AAC, AC-3, E-AC-3, MP3, DTS, FLAC;
+   HLS/MPEG-TS the same minus AV1 and FLAC; DASH/MP4 AVC, HEVC, AAC, AC-3,
+   E-AC-3; DASH/WebM VP8, VP9, AV1, Vorbis, Opus. So a VP9-in-MP4 source
+   returns **400 "no matching streams were found"** for HLS — that is the
+   reference working as designed, and the runner skips it explicitly.
+
+3. **fMP4 fragments contain several `trun` boxes per `traf`.** The reference
+   splits each track's samples into interleaved runs (14 truns per track for a
+   4s segment) and includes **one-frame decode pre-roll**, so consecutive
+   fragments overlap in decode time. A verifier that reads only the first trun,
+   or that asserts exact DTS equality across fragments, is wrong.
+
+4. **nginx-vod re-bases composition offsets per fragment**
+   (`PARSE_FLAG_INITIAL_PTS_DELAY`), so PTS values are *not* comparable across
+   its fragments — only DTS is absolute. Verified directly: segment 1 is
+   DTS 0..357000/PTS 0..360000, segment 2 is DTS 357000..714000/PTS
+   354000..717000 (same DTS twice, different PTS). Cross-fragment PTS
+   continuity is therefore checked only for absolute-PTS muxers.
+
+5. **Segmentation settings interact badly in the reference.**
+   Measured on the same corpus:
+   * default (alignment off) + estimated durations → **clean for every file and
+     protocol**; this is what the committed reference config uses;
+   * alignment on + accurate durations → clean for AVC, but the reference drops
+     one HEVC frame at every segment boundary;
+   * alignment on + estimated durations → the playlist advertises 4×4.0s while
+     the real fragments are 8.3s plus two empty (120-byte) segments.
+   The module's own test matrix treats alignment and duration mode as separate
+   axes, which is why this only shows up when you actually measure it.
+
+6. **Edit lists matter for HEVC.** ffmpeg writes an edit list with non-zero
+   `media_time` on files with B-frames; honouring it shifts the timeline. The
+   module's own test config sets `vod_ignore_edit_list on`
+   (`test/segmenter_test.py:132`) and our reference config does the same.
+
+## Known gaps (deliberately visible, never silently green)
+
+* **WebM output is not verified.** The verifier has no EBML/WebM timing parser,
+  so both `vp9_opus.mp4` DASH representations are reported as SKIPPED. This is
+  the next verifier task, since the WebM path is a supported output.
+* **Subtitle timing is not verified.** The `.vtt` side file exists in the corpus
+  and the reference serves `seg-N-v1-a1.vtt`, but only the master playlist's
+  `#EXT-X-MEDIA:TYPE=SUBTITLES` line is inspected.
+* **Structural checks on `fmp4`/`ts` invariants** (PAT/PMT continuity counters
+  across segments, 16-alignment, empty sample tables in the init segment,
+  `data_offset == moof_size + 8`) are implemented in the parsers but not yet
+  wired into a `verify_structure.py` CLI.
+* **No differential byte-compare yet.** `stream_compare.py` equivalent
+  (`URL1` = reference, `URL2` = Go server) is the next tier; the plumbing
+  (same corpus, same config) is already in place.
