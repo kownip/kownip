@@ -347,6 +347,17 @@ Cluster(0x1F43B675)
 **Key frame rule**: SimpleBlock → bit `0x80` of the flags byte;
 BlockGroup → `ReferenceBlock` count == 0.
 
+**Frame selection is gated on the FIRST track only** (`mkv_format.c:1744-1749`):
+while the parser is waiting for the start key frame, *every* frame returns early
+unless it belongs to `first_track` (video, for a muxed stream). Consequence,
+measured: audio frames that appear in the byte stream *before* video's first key
+frame are discarded — `avc_aac.mkv` yields 563 packets where ffprobe sees 564, and
+the reference's audio starts ~21 ms after its video (fMP4: audio `dts=1890` vs
+video `dts=0`) instead of at 0. We do not copy this: it loses media, and it is
+registered as deviation **D6** in `PLAN.md` §9. Note the same code path is what
+gives the reference its decode pre-roll behaviour, so the state machine must be
+ported carefully rather than deleted.
+
 Frame timestamp = `cluster.timecode + int16(relative timecode)`, in **track
 timescale** units.
 
