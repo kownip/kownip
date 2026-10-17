@@ -1,0 +1,616 @@
+// Router: URI -> (file, request descriptor, parsed filename tokens).
+//
+// Ports ngx_http_vod_hls_parse_uri_file_name
+// (reference/nginx-vod-module/ngx_http_vod_hls.c:1205),
+// ngx_http_vod_dash_parse_uri_file_name (ngx_http_vod_dash.c:576) and the
+// shared tokenizer ngx_http_vod_parse_uri_file_name
+// (ngx_http_vod_request_parse.c:209), including the track-token helper
+// ngx_http_vod_extract_track_tokens (:139).
+//
+// URL shape mirrors the reference local mode (tests/reference/nginx.conf):
+//
+//	/local/hls/content/<file>/index-v1-a1.m3u8      HLS media playlist (fMP4 on this server)
+//	/local/hls/content/<file>/master.m3u8            HLS master playlist
+//	/local/hls/content/<file>/seg-1-v1-a1.m4s        HLS fMP4 segment
+//	/local/hls/content/<file>/init-v1-a1.mp4         HLS fMP4 init segment
+//	/local/hlsfmp4/content/<file>/...                same set, forced fMP4
+//	/local/dash/content/<file>/manifest.mpd          DASH MPD
+//	/local/dash/content/<file>/fragment-1-v1-x3.m4s  DASH fragment
+//	/local/dash/content/<file>/init-v1-x3.mp4        DASH init segment
+//
+// Deviation (PLAN.md non-goal, M4/W11): the reference serves MPEG-TS on the
+// /local/hls/ location for AVC sources. This server has no TS muxer yet, so
+// both HLS locations serve fMP4 (EXT-X-MAP + EXT-X-VERSION:6 + .m4s), which
+// keeps every emitted manifest grammar-consistent (verify_grammar.py MAP<=>fMP4
+// rule). A seg-*.ts request parses successfully but gets 501 until W11 lands.
+package httpx
+
+import (
+	"fmt"
+	"net/http"
+	"path"
+	"strings"
+
+	"vodserver/internal/media"
+)
+
+// Proto selects the location family, mirroring the three nginx locations in
+// tests/reference/nginx.conf.
+type Proto int
+
+const (
+	ProtoHLS Proto = iota
+	ProtoHLSFMP4
+	ProtoDASH
+)
+
+// Kind identifies the request descriptor selected by prefix+extension,
+// porting the static hls_*_request / dash_*_request tables
+// (ngx_http_vod_hls.c:1006-1104, ngx_http_vod_dash.c:460-530).
+type Kind int
+
+const (
+	KindHLSMaster Kind = iota
+	KindHLSIndex
+	KindHLSIframes
+	KindHLSTS
+	KindHLSFMP4
+	KindHLSInit
+	KindHLSEncKey
+	KindHLSVTT
+	KindDASHManifest
+	KindDASHInit
+	KindDASHFragment
+	KindDASHWebMInit
+	KindDASHWebMFragment
+	KindDASHVTT
+	KindDASHTTML
+)
+
+// Request-target filename prefixes, mirroring the merged nginx defaults
+// (ngx_http_vod_hls.c merge: "master","index","iframes","seg","init";
+// ngx_http_vod_dash.c merge: "manifest","init","fragment","sub").
+const (
+	prefixMaster   = "master"
+	prefixIndex    = "index"
+	prefixIframes  = "iframes"
+	prefixSeg      = "seg"
+	prefixInit     = "init"
+	prefixManifest = "manifest"
+	prefixFragment = "fragment"
+	prefixSub      = "sub"
+)
+
+// StatusError carries the reference's error class as an HTTP status, porting
+// the error_map in ngx_http_vod_utils.c:3-14:
+//
+//	VOD_BAD_DATA -> 404, VOD_BAD_REQUEST -> 400, VOD_BAD_MAPPING -> 503,
+//	VOD_NO_STREAMS -> 404 (segments) / VOD_BAD_REQUEST -> 400 (manifests),
+//	VOD_EXPIRED/VOD_EMPTY_MAPPING -> 404, ALLOC/UNEXPECTED/NOT_FOUND -> 500.
+type StatusError struct {
+	code int
+	msg  string
+}
+
+func (e *StatusError) Error() string { return e.msg }
+
+// StatusCode reports the HTTP status for ServeHTTP.
+func (e *StatusError) StatusCode() int { return e.code }
+
+func BadRequest(format string, args ...any) *StatusError {
+	return &StatusError{http.StatusBadRequest, fmt.Sprintf(format, args...)}
+}
+
+func NotFound(format string, args ...any) *StatusError {
+	return &StatusError{http.StatusNotFound, fmt.Sprintf(format, args...)}
+}
+
+// NotImplemented reports a recognised-but-unservable output (TS/W11,
+// WebM/W7): the grammar is valid, the muxer does not exist yet.
+func NotImplemented(format string, args ...any) *StatusError {
+	return &StatusError{http.StatusNotImplemented, fmt.Sprintf(format, args...)}
+}
+
+// Route is a fully parsed request: which file, which descriptor, which tokens.
+type Route struct {
+	Proto Proto
+	File  string // corpus file name, e.g. avc_aac.mp4 (sanitised, no separators)
+	Kind  Kind
+	Desc  RequestDesc // flags/parse-type/class/codecs/timescale for the pipeline
+	// Params carries the tokenized filename. Track masks are per media type
+	// (track_mask_t); the default selects bit 0 of every type, or every bit
+	// when the descriptor allows multi streams per type
+	// (ngx_http_vod_request_parse.c:232-244).
+	TracksMask [media.MediaTypeCount]media.TrackMask
+	// SegmentIndex is the 0-based segment number (wire is 1-based).
+	SegmentIndex uint32
+	// ClipIndex is the 0-based -c<N> token, or InvalidClipIndex when absent
+	// (INVALID_CLIP_INDEX, vod/media_set.h:14).
+	ClipIndex uint32
+	// Version is the -x<N> token minus 1 (request_params_t.version).
+	Version uint32
+}
+
+const invalidClipIndex = ^uint32(0)
+
+// DASH request descriptors, porting the dash_*_request table
+// (ngx_http_vod_dash.c:460-530). HLS descriptors live in internal/hls
+// (requests.go); they are referenced from selectDescriptor so the grammar and
+// the parse flags stay in one place.
+type dashDescriptor struct {
+	flags      uint32
+	parseType  uint32
+	class      RequestClass
+	codecsMask uint64
+	timescale  uint32
+}
+
+// port of dash_manifest_request (ngx_http_vod_dash.c:460)
+var dashManifestDesc = dashDescriptor{
+	flags:      ReqFlagTimeDependentOnLive,
+	parseType:  media.ParseFlagDurationLimitsAndTotalSize | media.ParseFlagInitialPTSDelay | media.ParseFlagCodecName,
+	class:      ClassManifest,
+	codecsMask: dashSupportedCodecs | media.CodecFlag(media.CodecWebVTT),
+	timescale:  media.DASHTimescale,
+}
+
+// port of dash_mp4_init_request (ngx_http_vod_dash.c:469)
+var dashInitDesc = dashDescriptor{
+	flags:      ReqFlagSingleTrack,
+	parseType:  media.ParseBasicMetadataOnly | media.ParseFlagSaveRawAtoms,
+	class:      ClassOther,
+	codecsMask: dashSupportedCodecsMP4 | media.CodecFlag(media.CodecWebVTT),
+	timescale:  media.DASHTimescale,
+}
+
+// port of dash_mp4_fragment_request (ngx_http_vod_dash.c:478)
+var dashFragmentDesc = dashDescriptor{
+	flags:      ReqFlagSingleTrack,
+	parseType:  media.ParseFlagFramesAll | media.ParseFlagInitialPTSDelay,
+	class:      ClassSegment,
+	codecsMask: dashSupportedCodecsMP4,
+	timescale:  media.DASHTimescale,
+}
+
+// port of SUPPORTED_CODECS_MP4 / SUPPORTED_CODECS_WEBM / SUPPORTED_CODECS
+// (ngx_http_vod_dash.c:18-20)
+var (
+	dashSupportedCodecsMP4 = media.CodecFlag(media.CodecAVC) |
+		media.CodecFlag(media.CodecHEVC) |
+		media.CodecFlag(media.CodecAAC) |
+		media.CodecFlag(media.CodecAC3) |
+		media.CodecFlag(media.CodecEAC3)
+	dashSupportedCodecsWebM = media.CodecFlag(media.CodecVP8) |
+		media.CodecFlag(media.CodecVP9) |
+		media.CodecFlag(media.CodecAV1) |
+		media.CodecFlag(media.CodecVorbis) |
+		media.CodecFlag(media.CodecOpus)
+	dashSupportedCodecs = dashSupportedCodecsMP4 | dashSupportedCodecsWebM
+)
+
+// selectDescriptor matches prefix+extension to a descriptor, porting the
+// if/else chains in ngx_http_vod_hls_parse_uri_file_name and
+// ngx_http_vod_dash_parse_uri_file_name. It returns the kind, the filename
+// remainder to tokenize, and the filename flags for the tokenizer
+// (PARSE_FILE_NAME_*).
+func selectDescriptor(proto Proto, fileName string) (Kind, string, uint32, RequestDesc, error) {
+	switch proto {
+	case ProtoHLS, ProtoHLSFMP4:
+		return selectHLSDescriptor(fileName)
+	case ProtoDASH:
+		return selectDASHDescriptor(fileName)
+	}
+	return 0, "", 0, RequestDesc{}, NotFound("unknown protocol")
+}
+
+// hlsDesc adapts an internal/hls Descriptor (which carries no handlers) into
+// the httpx RequestDesc the pipeline consumes.
+func hlsDesc(flags, parseType uint32, class RequestClass, codecsMask uint64, timescale uint32) RequestDesc {
+	return RequestDesc{
+		Flags: flags, ParseType: parseType, Class: class,
+		CodecsMask: codecsMask, Timescale: timescale,
+	}
+}
+
+// selectHLSDescriptor ports ngx_http_vod_hls_parse_uri_file_name
+// (ngx_http_vod_hls.c:1205-1330). Prefix table (in C order): seg+.ts,
+// seg+.m4s, seg+.vtt, *.m3u8 (index|iframes|master), encryption+.key,
+// init+.mp4. Anything else is VOD_BAD_REQUEST ("unidentified request").
+func selectHLSDescriptor(fileName string) (Kind, string, uint32, RequestDesc, error) {
+	const (
+		expectSegment = uint32(0x1) // PARSE_FILE_NAME_EXPECT_SEGMENT_INDEX
+		multiStreams  = uint32(0x2) // PARSE_FILE_NAME_MULTI_STREAMS_PER_TYPE
+		allowClip     = uint32(0x4) // PARSE_FILE_NAME_ALLOW_CLIP_INDEX
+	)
+	// Import cycle note: internal/hls imports internal/httpx, so the HLS
+	// descriptor constants cannot be imported here. The flag/parse/class/
+	// mask values below are transcribed from the same table
+	// (ngx_http_vod_hls.c:1006-1104, mirrored in internal/hls/requests.go);
+	// hls/requests.go is the canonical Go copy and these must match it.
+	if rest, ok := matchPrefixPostfix(fileName, prefixSeg, ".ts"); ok {
+		return KindHLSTS, rest, expectSegment, hlsDesc(
+			ReqFlagSingleTrackPerMediaType,
+			media.ParseFlagFramesAll|media.ParseFlagParsedExtraData|media.ParseFlagInitialPTSDelay,
+			ClassSegment, hlsSupportedCodecsTS, media.HLSTimescale), nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixSeg, ".m4s"); ok {
+		return KindHLSFMP4, rest, expectSegment, hlsDesc(
+			ReqFlagSingleTrackPerMediaType,
+			media.ParseFlagFramesAll|media.ParseFlagInitialPTSDelay,
+			ClassSegment, hlsSupportedCodecsMP4, media.HLSTimescale), nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixSeg, ".vtt"); ok {
+		return KindHLSVTT, rest, expectSegment, hlsDesc(
+			ReqFlagSingleTrack,
+			media.ParseFlagFramesAll|media.ParseFlagExtraData,
+			ClassSegment, media.CodecFlag(media.CodecWebVTT), webVTTTimescale), nil
+	}
+	if strings.HasSuffix(fileName, ".m3u8") {
+		trimmed := fileName[:len(fileName)-len(".m3u8")]
+		if rest, ok := cutPrefix(trimmed, prefixIndex); ok {
+			return KindHLSIndex, rest, 0, hlsDesc(
+				ReqFlagSingleTrackPerMediaType|ReqFlagTimeDependentOnLive,
+				media.ParseBasicMetadataOnly,
+				ClassManifest, hlsSupportedCodecs|media.CodecFlag(media.CodecWebVTT), media.HLSTimescale), nil
+		}
+		if rest, ok := cutPrefix(trimmed, prefixIframes); ok {
+			return KindHLSIframes, rest, 0, hlsDesc(
+				ReqFlagSingleTrackPerMediaType|ReqFlagParseAllClips,
+				media.ParseFlagFramesAllExceptOffsets|media.ParseFlagParsedExtraDataSize,
+				ClassOther, hlsSupportedCodecsTS, media.HLSTimescale), nil
+		}
+		if rest, ok := cutPrefix(trimmed, prefixMaster); ok {
+			return KindHLSMaster, rest, multiStreams, hlsDesc(
+				0,
+				media.ParseFlagDurationLimitsAndTotalSize|media.ParseFlagKeyFrameBitrate|media.ParseFlagCodecName|media.ParseFlagParsedExtraDataSize|media.ParseFlagCodecTransferChr,
+				ClassOther, hlsSupportedCodecs|media.CodecFlag(media.CodecWebVTT), media.HLSTimescale), nil
+		}
+		return 0, "", 0, RequestDesc{}, BadRequest("unidentified m3u8 request %q", fileName)
+	}
+	if rest, ok := matchPrefixPostfix(fileName, "encryption", ".key"); ok {
+		return KindHLSEncKey, rest, 0, hlsDesc(
+			ReqFlagSingleTrackPerMediaType,
+			media.ParseBasicMetadataOnly,
+			ClassOther, hlsSupportedCodecsTS, media.HLSTimescale), nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixInit, ".mp4"); ok {
+		return KindHLSInit, rest, allowClip, hlsDesc(
+			ReqFlagSingleTrackPerMediaType,
+			media.ParseBasicMetadataOnly|media.ParseFlagSaveRawAtoms,
+			ClassOther, hlsSupportedCodecsMP4, media.HLSTimescale), nil
+	}
+	return 0, "", 0, RequestDesc{}, BadRequest("unidentified request %q", fileName)
+}
+
+// selectDASHDescriptor ports ngx_http_vod_dash_parse_uri_file_name
+// (ngx_http_vod_dash.c:576-664). Prefix table (in C order): fragment+.m4s,
+// init+.mp4, fragment+.webm, init+.webm, manifest+.mpd, fragment+.ttml,
+// sub+.vtt.
+func selectDASHDescriptor(fileName string) (Kind, string, uint32, RequestDesc, error) {
+	const (
+		expectSegment = uint32(0x1)
+		multiStreams  = uint32(0x2)
+		allowClip     = uint32(0x4)
+	)
+	dashDesc := func(d dashDescriptor) RequestDesc {
+		return RequestDesc{
+			Flags: d.flags, ParseType: d.parseType, Class: d.class,
+			CodecsMask: d.codecsMask, Timescale: d.timescale,
+		}
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixFragment, ".m4s"); ok {
+		return KindDASHFragment, rest, expectSegment, dashDesc(dashFragmentDesc), nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixInit, ".mp4"); ok {
+		return KindDASHInit, rest, allowClip, dashDesc(dashInitDesc), nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixFragment, ".webm"); ok {
+		return KindDASHWebMFragment, rest, expectSegment, RequestDesc{
+			Flags:     ReqFlagSingleTrack,
+			ParseType: media.ParseFlagFramesAll | media.ParseFlagInitialPTSDelay,
+			Class:     ClassSegment, CodecsMask: dashSupportedCodecsWebM,
+			Timescale: media.DASHTimescale}, nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixInit, ".webm"); ok {
+		return KindDASHWebMInit, rest, allowClip, RequestDesc{
+			Flags:     ReqFlagSingleTrack,
+			ParseType: media.ParseBasicMetadataOnly,
+			Class:     ClassOther, CodecsMask: dashSupportedCodecsWebM,
+			Timescale: media.DASHTimescale}, nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixManifest, ".mpd"); ok {
+		return KindDASHManifest, rest, multiStreams, dashDesc(dashManifestDesc), nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixFragment, ".ttml"); ok {
+		return KindDASHTTML, rest, expectSegment, RequestDesc{
+			Flags:     ReqFlagSingleTrack,
+			ParseType: media.ParseFlagFramesAll | media.ParseFlagExtraData,
+			Class:     ClassSegment, CodecsMask: media.CodecFlag(media.CodecWebVTT),
+			Timescale: ttmlTimescale}, nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixSub, ".vtt"); ok {
+		return KindDASHVTT, rest, allowClip, RequestDesc{
+			Flags:     ReqFlagSingleTrack | ReqFlagParseAllClips,
+			ParseType: media.ParseFlagFramesAll | media.ParseFlagExtraData,
+			Class:     ClassOther, CodecsMask: media.CodecFlag(media.CodecWebVTT),
+			Timescale: webVTTTimescale}, nil
+	}
+	return 0, "", 0, RequestDesc{}, BadRequest("unidentified request %q", fileName)
+}
+
+// Transcribed codec masks and timescales that live in sibling packages:
+// hlsSupportedCodecs* mirrors internal/hls (ngx_http_vod_hls.c:19-39),
+// webVTTTimescale ports WEBVTT_TIMESCALE, ttmlTimescale ports TTML_TIMESCALE.
+const (
+	webVTTTimescale = 1000
+	ttmlTimescale   = 1000
+)
+
+var (
+	hlsSupportedCodecsMP4 = codecFlagAVC | codecFlagHEVC | codecFlagAV1 |
+		codecFlagAAC | codecFlagAC3 | codecFlagEAC3 | codecFlagMP3 | codecFlagDTS | codecFlagFLAC
+	hlsSupportedCodecsTS = codecFlagAVC | codecFlagHEVC |
+		codecFlagAAC | codecFlagAC3 | codecFlagEAC3 | codecFlagMP3 | codecFlagDTS
+	hlsSupportedCodecs = hlsSupportedCodecsMP4 | hlsSupportedCodecsTS
+)
+
+// codecFlag* transcribes VOD_CODEC_FLAG (vod/media_format.h:121) without
+// importing sibling packages (internal/hls imports this package, so the masks
+// are restated here; internal/hls/requests.go is the canonical copy and the
+// router test pins equality against media.CodecFlag).
+const (
+	codecFlagAVC  = uint64(1) << (uint64(media.CodecAVC) - 1)
+	codecFlagHEVC = uint64(1) << (uint64(media.CodecHEVC) - 1)
+	codecFlagAV1  = uint64(1) << (uint64(media.CodecAV1) - 1)
+	codecFlagAAC  = uint64(1) << (uint64(media.CodecAAC) - 1)
+	codecFlagAC3  = uint64(1) << (uint64(media.CodecAC3) - 1)
+	codecFlagEAC3 = uint64(1) << (uint64(media.CodecEAC3) - 1)
+	codecFlagMP3  = uint64(1) << (uint64(media.CodecMP3) - 1)
+	codecFlagDTS  = uint64(1) << (uint64(media.CodecDTS) - 1)
+	codecFlagFLAC = uint64(1) << (uint64(media.CodecFLAC) - 1)
+)
+
+func matchPrefixPostfix(s, prefix, postfix string) (string, bool) {
+	if len(s) < len(prefix)+len(postfix) {
+		return "", false
+	}
+	if !strings.HasPrefix(s, prefix) || !strings.HasSuffix(s, postfix) {
+		return "", false
+	}
+	return s[len(prefix) : len(s)-len(postfix)], true
+}
+
+func cutPrefix(s, prefix string) (string, bool) {
+	if !strings.HasPrefix(s, prefix) {
+		return "", false
+	}
+	return s[len(prefix):], true
+}
+
+// tokenize ports ngx_http_vod_parse_uri_file_name
+// (ngx_http_vod_request_parse.c:209-543): segment index, index shift,
+// clip index, sequence/file index, track tokens, pts delay, languages,
+// version. Only the single-sequence subset is supported (multi-sequence ABR
+// is a PLAN.md non-goal): -f/-s tokens are rejected with 400, as are -p/-l
+// tokens this server has no use for.
+func tokenize(rest string, flags uint32, route *Route) error {
+	multi := flags&0x2 != 0
+	for mt := 0; mt < int(media.MediaTypeCount); mt++ {
+		if multi {
+			media.TrackMaskSetAll(&route.TracksMask[mt])
+		} else {
+			media.TrackMaskSetBit(&route.TracksMask[mt], 0)
+		}
+	}
+	route.ClipIndex = invalidClipIndex
+
+	s := rest
+	// Segment index (PARSE_FILE_NAME_EXPECT_SEGMENT_INDEX).
+	if flags&0x1 != 0 {
+		var err error
+		s, err = parseSegmentIndex(s, route)
+		if err != nil {
+			return err
+		}
+	} else {
+		s = skipDash(s)
+	}
+
+	// Clip index: -c<N>, only when ALLOW_CLIP_INDEX is set. Without the
+	// flag a leading 'c' falls through to the trailing-token checks and
+	// fails with 400 ("did not consume the whole name").
+	if strings.HasPrefix(s, "c") && flags&0x4 != 0 {
+		var err error
+		s, err = parseClipIndex(s, route)
+		if err != nil {
+			return err
+		}
+	}
+
+	// Sequence selectors and track tokens.
+	if strings.HasPrefix(s, "f") || strings.HasPrefix(s, "s") {
+		return BadRequest("multi-sequence request %q is not supported", rest)
+	}
+	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") {
+		var err error
+		s, err = parseTrackTokens(s, route)
+		if err != nil {
+			return err
+		}
+	}
+
+	// pts delay / languages: parsed by the reference; meaningless for a
+	// single-file VOD server, rejected rather than silently ignored.
+	if strings.HasPrefix(s, "p") || strings.HasPrefix(s, "l") {
+		return BadRequest("unsupported token in %q", rest)
+	}
+
+	// Version: -x<N>, stored minus 1 (request_params_t.version).
+	// The DASH -x3 track-spec suffix arrives here.
+	if strings.HasPrefix(s, "x") {
+		v, next, err := parseUintToken(s[1:])
+		if err != nil || v <= 0 {
+			return BadRequest("failed to parse version in %q", rest)
+		}
+		route.Version = v - 1
+		s = skipDash(next)
+	}
+
+	if s != "" {
+		return BadRequest("did not consume the whole name %q", rest)
+	}
+	return nil
+}
+
+// skipDash ports the skip_dash macro (ngx_http_vod_request_parse.c:9-21):
+// one optional '-' separator.
+func skipDash(s string) string {
+	return strings.TrimPrefix(s, "-")
+}
+
+// parseUintToken reads leading decimal digits; it reports an error when
+// there are none, mirroring parse_utils_extract_uint32_token's "no digits"
+// outcome (which the callers turn into VOD_BAD_REQUEST).
+func parseUintToken(s string) (uint32, string, error) {
+	i := 0
+	var v uint32
+	for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+		v = v*10 + uint32(s[i]-'0')
+		i++
+	}
+	if i == 0 {
+		return 0, s, BadRequest("expected a number in %q", s)
+	}
+	return v, s[i:], nil
+}
+
+// parseSegmentIndex ports the segment-index block
+// (ngx_http_vod_request_parse.c:248-284): optional '-', 1-based index (0 is
+// VOD_BAD_REQUEST), optional -i<N> shift added onto the index.
+func parseSegmentIndex(s string, route *Route) (string, error) {
+	s = skipDash(s)
+	v, s, err := parseUintToken(s)
+	if err != nil || v <= 0 {
+		return s, BadRequest("failed to parse segment index")
+	}
+	seg := v - 1
+	s = skipDash(s)
+	if strings.HasPrefix(s, "i") {
+		sh, next, err := parseUintToken(s[1:])
+		if err != nil || sh <= 0 {
+			return s, BadRequest("failed to parse segment index shift")
+		}
+		seg += sh
+		s = skipDash(next)
+	}
+	route.SegmentIndex = seg
+	return s, nil
+}
+
+// parseClipIndex ports the clip-index block (:290-306): -c<N>, 1-based,
+// 0 is VOD_BAD_REQUEST.
+func parseClipIndex(s string, route *Route) (string, error) {
+	v, next, err := parseUintToken(s[1:])
+	if err != nil || v <= 0 {
+		return s, BadRequest("failed to parse clip index")
+	}
+	route.ClipIndex = v - 1
+	return skipDash(next), nil
+}
+
+// parseTrackTokens ports ngx_http_vod_extract_track_tokens (:139-207):
+// v/a + optional index (absent or 0 = all streams of the type), '-'
+// separated. An index above MAX_TRACK_COUNT sets nothing (reference logs a
+// warning); anything else terminates the token run and the caller fails the
+// request unless the remainder parses as a further known token.
+func parseTrackTokens(s string, route *Route) (string, error) {
+	for mt := 0; mt < int(media.MediaTypeCount); mt++ {
+		for i := range route.TracksMask[mt] {
+			route.TracksMask[mt][i] = 0
+		}
+	}
+	for {
+		if s == "" {
+			break
+		}
+		var mt media.MediaType
+		switch s[0] {
+		case 'v':
+			mt = media.MediaTypeVideo
+		case 'a':
+			mt = media.MediaTypeAudio
+		default:
+			return s, nil
+		}
+		s = s[1:]
+		var idx uint32
+		i := 0
+		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+			idx = idx*10 + uint32(s[i]-'0')
+			i++
+		}
+		s = s[i:]
+		if idx == 0 {
+			media.TrackMaskSetAll(&route.TracksMask[mt])
+		} else if idx <= media.MaxTrackCount {
+			media.TrackMaskSetBit(&route.TracksMask[mt], idx-1)
+		}
+		if s == "" {
+			break
+		}
+		if s[0] == '-' {
+			s = s[1:]
+			if s == "" {
+				break
+			}
+			continue
+		}
+		return s, nil
+	}
+	return "", nil
+}
+
+// splitPath splits /local/<proto>/content/<file>/<reqfile>, porting the
+// get_file_path_components = 1 convention (ngx_http_vod_hls.c:1199,
+// ngx_http_vod_dash.c:570: one path component is the file) with local-mode
+// mapping (mapped_uri = filesystem path under the content root).
+func splitPath(uriPath string) (Proto, string, string, error) {
+	clean := path.Clean("/" + strings.TrimPrefix(uriPath, "/"))
+	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
+	if len(parts) != 5 || parts[0] != "local" || parts[2] != "content" {
+		return 0, "", "", NotFound("no location for %q", uriPath)
+	}
+	var proto Proto
+	switch parts[1] {
+	case "hls":
+		proto = ProtoHLS
+	case "hlsfmp4":
+		proto = ProtoHLSFMP4
+	case "dash":
+		proto = ProtoDASH
+	default:
+		return 0, "", "", NotFound("no location for %q", uriPath)
+	}
+	file := parts[3]
+	if file == "" || file == "." || file == ".." || strings.Contains(file, "/") {
+		return 0, "", "", NotFound("bad path %q", uriPath)
+	}
+	return proto, file, parts[4], nil
+}
+
+// ParseRoute parses a full request URI path into a Route.
+func ParseRoute(uriPath string) (*Route, error) {
+	proto, file, fileName, err := splitPath(uriPath)
+	if err != nil {
+		return nil, err
+	}
+	kind, rest, flags, desc, err := selectDescriptor(proto, fileName)
+	if err != nil {
+		return nil, err
+	}
+	route := &Route{Proto: proto, File: file, Kind: kind, Desc: desc}
+	if err := tokenize(rest, flags, route); err != nil {
+		return nil, err
+	}
+	return route, nil
+}
