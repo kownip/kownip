@@ -9,6 +9,12 @@
 #   make check-reference-mkv  run it against the MKV-enabled reference
 #   make check-url URL=http://host/path/index.m3u8   verify any server (incl. ours)
 #   make dump FILE=... print the box/tree structure of an MP4
+#   make capture-goldens      re-record manifest goldens (refuses if the reference is stale)
+#   make check-grammar        assert the URL filename grammar on the reference
+#   make check-goldens        compare the reference against its recorded goldens
+#   make record-http / check-http / check-http-mkv   HTTP-semantics suite (H3)
+#   make check-differential-a two reference builds must be byte-identical on .mp4 (H4)
+#   make selftest             prove the verifier detects injected faults
 #   make clean
 
 SHELL      := /bin/bash
