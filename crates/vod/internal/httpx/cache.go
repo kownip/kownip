@@ -57,9 +57,10 @@ type Asset struct {
 	// DurationMillis is the asset duration (max over A/V tracks), the
 	// "longest track wins" summary (mp4_parser.c:2980-2985).
 	DurationMillis uint64
-	// ModTime is the source file's mtime at parse time, used only for
-	// Last-Modified/conditional HTTP semantics. It is NOT a cache
-	// validator (PLAN.md D5: path-only keying, deliberately).
+	// ModTime is the source file's mtime at parse time. It is NOT emitted
+	// (the reference sends no Last-Modified and ignores If-Modified-Since)
+	// and NOT a cache validator (PLAN.md D5: path-only keying, deliberately).
+	// Retained for operator logging only.
 	ModTime time.Time
 	// Bitrates/CodecNames are filled per track below; CodecName is computed
 	// at serve time from ExtraData (media_format_finalize_track).

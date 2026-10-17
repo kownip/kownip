@@ -1,0 +1,35 @@
+{
+  "absent_markers": [],
+  "description": "Range past EOF -> 416 + Content-Range bytes */<len>",
+  "name": "range_past_eof",
+  "normalize_origin": false,
+  "policy": "headers",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {
+      "Range": "bytes=999999999-1000000000"
+    },
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s"
+  },
+  "response": {
+    "body_len": 197,
+    "body_len_normalized": 197,
+    "body_sha256": "089b1ca3f2aa9e0b997954d81a4758d343da9f51bc1b0824310cacbc62e916e4",
+    "body_sha256_normalized": "089b1ca3f2aa9e0b997954d81a4758d343da9f51bc1b0824310cacbc62e916e4",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "197",
+      "content-range": "bytes */1070452",
+      "content-type": "text/html",
+      "etag": null,
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 416
+  },
+  "slice": null
+}

@@ -1,16 +1,77 @@
 // Bodies: init-segment and media-fragment assembly over the pipeline.
-// These are the v1 "run the writer" step: slice each track's frames for the
-// segment window, then emit through the local fmp4.go builders (pending T4's
-// internal/mp4 writer bodies, which take over this path without changing the
-// selection semantics pinned here).
+//
+// This is the "run the writer" step: slice each track's frames for the
+// segment window, then emit through the verified writer in internal/mp4
+// (BuildInitSegment / BuildFragmentHeader / WriteFragment, workstream T4,
+// byte-verified against the reference). The selection semantics — which
+// tracks, which frames, which tfdt — are pinned here:
+//
+//   - init: the request's tracks (muxed A/V for HLS, one track for DASH),
+//     rescaled to 90 kHz by ServeTracks, with the source's raw stsd verbatim
+//     when captured (PARSE_FLAG_SAVE_RAW_ATOMS) or synthesised entries
+//     otherwise (handled inside the writer);
+//   - HLS segment: multi-track muxer path (moof + mdat, interleaved truns,
+//     no styp/sidx), one FragmentTrack per request track;
+//   - DASH fragment: single-track path (styp + sidx + moof + mdat, one trun).
 package httpx
 
-import "vodserver/internal/media"
+import (
+	"bytes"
 
-// InitBody builds an init segment for the request's tracks: raw source stsd
-// verbatim when captured (MP4 sources — byte-identical stsd), synthesized
-// entries otherwise. Track IDs are i+1 in init order, matching the fragment
-// tfhds.
+	"vodserver/internal/media"
+	"vodserver/internal/mp4"
+)
+
+// InitMode selects the init-segment flavour. It maps 1:1 onto the writer's
+// InitSegmentMode: the HLS EXT-X-MAP init and the DASH init share one builder
+// in the reference (ngx_http_vod_hls.c:742 and ngx_http_vod_dash.c:153 both
+// call mp4_init_segment_build directly), so Mode selects track scope at the
+// call site while the version (media_set->version, from the -x<N> token)
+// selects the ftyp brands inside the writer.
+type InitMode int
+
+const (
+	InitModeHLS InitMode = iota
+	InitModeDASH
+)
+
+// initMP4Mode maps the request flavour onto the writer's mode. The writer
+// documents that Mode selects track scope, not bytes (the ftyp brand follows
+// Version alone); passing the right mode keeps the call honest if the writer
+// ever distinguishes them.
+func initMP4Mode(mode InitMode) mp4.InitSegmentMode {
+	if mode == InitModeDASH {
+		return mp4.InitModeDASH
+	}
+	return mp4.InitModeHLSFMP4
+}
+
+// initDurationMillis derives the writer's DurationMillis input: the maximum,
+// over the INCLUDED tracks only, of the rescaled frame-table duration in ms.
+//
+// Port of the reference's duration input to mp4_init_segment_build: the
+// media set behind a DASH init request holds a single track, so a video-only
+// init carries the video duration (avc_aac.mp4: 12000 ms) while the muxed HLS
+// init carries the max (12021 ms). Passing the asset-wide max for every
+// request overstates single-track durations (measured: mvhd 1081890 ticks
+// instead of 1080000). The writer then encodes
+// duration = millis * (timescale/1000), i.e. mp4_rescale_millis
+// (mp4_init_segment.c:10,775).
+func initDurationMillis(tracks []media.Track) uint64 {
+	var max uint64
+	for i := range tracks {
+		ms := uint64(media.RescaleTime(
+			tracks[i].TotalFramesDuration,
+			tracks[i].MediaInfo.Timescale, 1000))
+		if ms > max {
+			max = ms
+		}
+	}
+	return max
+}
+
+// InitBody builds an init segment for the request's tracks via the verified
+// writer. Track IDs are i+1 in init order, matching the fragment tfhds.
 func (e *Engine) InitBody(mode InitMode, route *Route, asset *Asset) ([]byte, string, error) {
 	tracks, err := e.ServeTracks(route, asset)
 	if err != nil {
@@ -19,22 +80,68 @@ func (e *Engine) InitBody(mode InitMode, route *Route, asset *Asset) ([]byte, st
 	if route.ClipIndex != invalidClipIndex && route.ClipIndex != 0 {
 		return nil, "", BadRequest("invalid clip index")
 	}
-	raws := make([][]byte, len(tracks))
-	for i := range tracks {
-		raws[i] = tracks[i].RawStsd
+	body, err := mp4.BuildInitSegment(mp4.InitSegmentParams{
+		Tracks:         tracks,
+		Version:        route.Version,
+		DurationMillis: initDurationMillis(tracks),
+		Mode:           initMP4Mode(mode),
+	})
+	if err != nil {
+		return nil, "", err
 	}
-	return BuildInitSegment(mode, tracks, raws, asset.DurationMillis), FragmentContentType(tracks), nil
+	return body, FragmentContentType(tracks), nil
 }
 
-// FragmentBody slices each track's frames for the segment window and
-// assembles the fragment: header (styp+sidx+moof for DASH, moof for HLS)
-// plus the mdat payload.
-func (e *Engine) FragmentBody(dashFrag bool, route *Route, asset *Asset) ([]byte, string, error) {
+// fileSampleReader wires mp4.SampleReader to the asset bytes: plain
+// positional slices. Offsets are file positions for MP4 and indexes into the
+// parsed cluster window for MKV (sampleSource); the reference's
+// range-bounded read_cache planner (vod/input/read_cache.c, CONTEXT.md §3
+// Stage 5) is NOT implemented — correct for VOD files that fit in memory, a
+// memory ceiling is W10's job (see engine.go).
+type fileSampleReader struct {
+	src []byte
+}
+
+func (r fileSampleReader) ReadFrame(f *media.Frame) ([]byte, error) {
+	end := f.Offset + uint64(f.Size)
+	if end > uint64(len(r.src)) {
+		return nil, NotFound("frame at offset %d size %d beyond buffer", f.Offset, f.Size)
+	}
+	return r.src[f.Offset:end], nil
+}
+
+// trackEPT ports the sidx/tfdt earliest-presentation-time rule for one
+// sliced track (dash_packager_get_earliest_pres_time, dash_packager.c:1645,
+// for a single clip without discontinuity; mp4_muxer_get_earliest_pres_time,
+// mp4_muxer.c:684, for the muxer path): first frame DTS + its (rescaled)
+// composition offset, minus the video initial PTS delay. An empty selection
+// carries 0 (the reference emits an empty traf with tfdt 0 — measured on the
+// last segment of avc_aac.mp4).
+func trackEPT(t *media.Track, frames []media.Frame, firstDTS uint64) (ept uint64, initial uint32) {
+	if len(frames) == 0 {
+		return 0, 0
+	}
+	if t.MediaInfo.MediaType == media.MediaTypeVideo && t.MediaInfo.Video != nil {
+		initial = t.MediaInfo.Video.InitialPTSDelay
+	}
+	// port of mp4_fragment.c:138 (PARSE_FLAG_INITIAL_PTS_DELAY): the trun
+	// composition offsets are rebased by this same initial delay.
+	return firstDTS + uint64(frames[0].PTSDelay) - uint64(initial), initial
+}
+
+// FragmentBody slices each track's frames for the segment window and streams
+// the fragment through the verified writer. One track takes the single-track
+// DASH path (styp+sidx+moof+mdat, one trun); several tracks take the HLS
+// muxer path (moof+mdat, interleaved truns) — the same entry point, because
+// that is how the reference reuses one writer for HLS-fMP4 and DASH (frozen
+// writer API, PLAN.md section 14). The returned body is the exact wire bytes,
+// so Content-Length is len(body).
+func (e *Engine) FragmentBody(route *Route, asset *Asset) ([]byte, string, error) {
 	tracks, err := e.ServeTracks(route, asset)
 	if err != nil {
 		return nil, "", err
 	}
-	startMs, endMs, ok := e.SegmentRange(asset, route.SegmentIndex)
+	startMs, endMs, ok := e.SegmentRange(initDurationMillis(tracks), route.SegmentIndex)
 	if !ok {
 		// A well-formed but out-of-range segment has no clip ranges; with
 		// no frames no tracks survive, which validate_streams reports as
@@ -43,37 +150,72 @@ func (e *Engine) FragmentBody(dashFrag bool, route *Route, asset *Asset) ([]byte
 	}
 	startTick := startMs * uint64(route.Desc.Timescale) / 1000
 	endTick := endMs * uint64(route.Desc.Timescale) / 1000
-	ft := make([]FragTrack, len(tracks))
+	ft := make([]mp4.FragmentTrack, len(tracks))
+	// epts holds the per-track earliest presentation times. The frozen
+	// writer API carries a single EarliestPresentationTime, so the
+	// multi-track muxer path shares one traf tfdt across tracks while the
+	// reference computes per-track values that differ by the tracks' A/V
+	// start skew (e.g. seg 2 video 360000 vs audio 360960 — CONTEXT.md
+	// §5.1). Segments whose clocks coincide (segment 0) are unaffected;
+	// later multi-track segments stay timing-correct but are not
+	// byte-identical. Single-track DASH fragments are exact.
+	epts := make([]uint64, len(tracks))
+	initials := make([]uint32, len(tracks))
 	for i := range tracks {
-		frames, first, _ := sliceFrames(&tracks[i], startTick, endTick)
-		ft[i] = FragTrack{Info: &tracks[i].MediaInfo, Frames: frames, FirstDTS: first}
-		// tfdt carries the earliest PRESENTATION time, not the first DTS:
-		// mp4_muxer writes mp4_muxer_get_earliest_pres_time
-		// (mp4_muxer.c:684-688) and dash_packager writes
-		// sidx_params.earliest_pres_time (dash_packager.c:1871-1878).
-		// For content without composition offsets both coincide with the
-		// first DTS; with B-frame reordering they differ by the rebased
-		// first cts (hevc_aac.mp4 seg-2: tfdt 357000 for frames starting
-		// at dts 360000 — proven by matching sample bytes).
-		ft[i].FirstDTS = earliestPresTime(&ft[i])
-	}
-	sizes := SizeFragment(dashFrag, ft)
-	header := BuildFragmentHeader(dashFrag, route.SegmentIndex, ft, sizes)
-	body := make([]byte, 0, uint64(len(header))+sizes.MdatSize)
-	body = append(body, header...)
-	mdatSize := sizes.MdatSize
-	body = append(body, byte(mdatSize>>24), byte(mdatSize>>16), byte(mdatSize>>8), byte(mdatSize))
-	body = append(body, 'm', 'd', 'a', 't')
-	src := sampleSource(asset)
-	for i := range ft {
-		for _, f := range ft[i].Frames {
-			if uint64(len(src)) < f.Offset+uint64(f.Size) {
-				return nil, "", NotFound("frame at offset %d size %d beyond buffer", f.Offset, f.Size)
-			}
-			body = append(body, src[f.Offset:f.Offset+uint64(f.Size)]...)
+		frames, first, firstIndex, _ := sliceFrames(&tracks[i], startTick, endTick)
+		ept, initial := trackEPT(&tracks[i], frames, first)
+		epts[i], initials[i] = ept, initial
+		var size, dur uint64
+		for _, f := range frames {
+			size += uint64(f.Size)
+			dur += uint64(f.Duration)
+		}
+		ft[i] = mp4.FragmentTrack{
+			Info:                tracks[i].MediaInfo,
+			Frames:              frames,
+			FirstFrameIndex:     firstIndex,
+			TotalFrameCount:     uint32(len(frames)),
+			TotalFrameSize:      size,
+			TotalFramesDuration: dur,
+			// per-traf tfdt (the C writes one per traf; tracks differ by A/V
+			// start skew). Zero for a track with no samples here, as the
+			// reference emits.
+			EarliestPresentationTime: ept,
 		}
 	}
-	return body, FragmentContentType(tracks), nil
+	params := mp4.FragmentParams{
+		SegmentIndex: route.SegmentIndex,
+		Version:      route.Version,
+		Tracks:       ft,
+		// SampleDescriptionIndex 0 selects the single-stream tfhd form
+		// (no sample_description_index field, dash_packager.c:1883 note).
+		SampleDescriptionIndex: 0,
+		// The muxer path ignores InitialPTSDelay (per-track Info values
+		// drive the trun rebasing); the single-track path subtracts it
+		// (mp4_fragment.c:138). initials is non-zero only for video.
+		InitialPTSDelay: initials[0],
+	}
+	if len(ft) == 0 {
+		return nil, "", NotFound("no matching streams were found, probably invalid segment index")
+	}
+	// The SIDX earliest-presentation-time is taken from the first track that
+	// ACTUALLY HAS FRAMES in this segment (port of the C: "taken from the first
+	// clip that actually has frames", CONTEXT.md 5.1). Using track 0 blindly is
+	// what put tfdt=0 on the audio traf of a tail segment where video has no
+	// samples - a 12s backwards jump that the timing checks caught.
+	params.EarliestPresentationTime = 0
+	for i := range ft {
+		if len(ft[i].Frames) > 0 {
+			params.EarliestPresentationTime = epts[i]
+			break
+		}
+	}
+	var buf bytes.Buffer
+	sw := &media.SegmentWriter{WriteTail: func(p []byte) error { _, err := buf.Write(p); return err }}
+	if err := mp4.WriteFragment(sw, params, fileSampleReader{src: sampleSource(asset)}); err != nil {
+		return nil, "", err
+	}
+	return buf.Bytes(), FragmentContentType(tracks), nil
 }
 
 // FragmentContentType ports mp4_fragment_get_content_type

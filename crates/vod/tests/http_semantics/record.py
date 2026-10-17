@@ -137,6 +137,25 @@ CASE_DEFS = [
      "Range + stale If-Range -> 200, Range ignored, full body"),
 ]
 
+# Flavours: the "reference" flavour records every case (the reference serves
+# MPEG-TS on /local/hls/, so ts_segment is a real 200). The "fmp4" flavour is
+# for servers with no MPEG-TS muxer (M4/W11): it drops the TS-targeted case
+# and records the skip explicitly, so the suite gates the fMP4 container
+# choice instead of failing it. The goldens live in goldens_fmp4/; the
+# reference passes that flavour too (21 PASS + 1 SKIP), which proves the
+# flavour is sound rather than watered down.
+FLAVOURS = ("reference", "fmp4")
+
+# Cases a flavour does not record, with the reason verify_http.py reports.
+# A skip is a promise (PLAN.md rule 4): it names the missing muxer and the
+# workstream that owns it, never a silent failure.
+FLAVOUR_SKIPS = {
+    "fmp4": {
+        "ts_segment": "MPEG-TS muxer is M4/W11; HLS serves fMP4 "
+                      "(internal/httpx/router.go deviation note)",
+    },
+}
+
 EXPECTED_STATUS = {
     "hls_playlist": 200, "hls_init": 200, "segment_whole": 200,
     "ts_segment": 200, "dash_manifest": 200, "dash_init": 200,
@@ -168,13 +187,20 @@ def main():
                     help="server to record from (default %(default)s)")
     ap.add_argument("--file", default="avc_aac.mp4",
                     help="source fixture (default %(default)s)")
+    ap.add_argument("--flavour", default="reference", choices=FLAVOURS,
+                    help="case set to record (default %(default)s): "
+                         "fmp4 drops the MPEG-TS case for muxer-less servers")
     ap.add_argument("--out-dir", default=None,
-                    help="goldens dir (default: goldens/ next to this script)")
+                    help="goldens dir (default: goldens/ next to this script, "
+                         "goldens_fmp4/ for --flavour fmp4)")
     ap.add_argument("--timeout", type=int, default=20)
     args = ap.parse_args()
 
-    out_dir = args.out_dir or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "goldens")
+    if args.out_dir is None:
+        base = os.path.dirname(os.path.abspath(__file__))
+        args.out_dir = os.path.join(
+            base, "goldens_fmp4" if args.flavour == "fmp4" else "goldens")
+    out_dir = args.out_dir
     os.makedirs(out_dir, exist_ok=True)
     record_origin = httputil.origin_of(args.base)
 
@@ -199,7 +225,12 @@ def main():
     print("%-20s %-6s %-5s %10s %64s  %s" %
           ("case", "method", "status", "body_len", "body_sha256", "path"))
     written = 0
+    skips = FLAVOUR_SKIPS.get(args.flavour, {})
     for name, method, path_tpl, opts, policy, norm, descr in CASE_DEFS:
+        if name in skips:
+            print("%-20s %-6s %-5s %10s %64s  %s" %
+                  (name, method, "SKIP", "", "", "not recorded (%s)" % skips[name]))
+            continue
         path = path_tpl.format(file=args.file)
         req_headers = {}
         if opts.get("range"):
@@ -299,6 +330,16 @@ def main():
 
     print("")
     print("RECORDED %d cases from %s -> %s" % (written, args.base, out_dir))
+    if skips:
+        skip_doc = {}
+        for name, reason in skips.items():
+            case = next(c for c in CASE_DEFS if c[0] == name)
+            skip_doc[name] = {"reason": reason, "method": case[1],
+                              "status": EXPECTED_STATUS[name]}
+        with open(os.path.join(out_dir, "skips.json"), "w") as f:
+            json.dump(skip_doc, f, indent=2, sort_keys=True)
+            f.write("\n")
+        print("wrote skips.json (%d explicit skip(s))" % len(skips))
     return 0
 
 

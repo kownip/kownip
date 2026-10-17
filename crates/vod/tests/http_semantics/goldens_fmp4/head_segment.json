@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "HEAD: same headers as GET, Content-Length, no body",
+  "name": "head_segment",
+  "normalize_origin": false,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "HEAD",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s"
+  },
+  "response": {
+    "body_len": 0,
+    "body_len_normalized": 0,
+    "body_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "body_sha256_normalized": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "1070452",
+      "content-range": null,
+      "content-type": "video/mp4",
+      "etag": "\"-1-105574\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 200
+  },
+  "slice": null
+}

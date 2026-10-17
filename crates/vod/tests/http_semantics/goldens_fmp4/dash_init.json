@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "DASH init segment for the video representation",
+  "name": "dash_init",
+  "normalize_origin": false,
+  "policy": "full",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/local/dash/content/avc_aac.mp4/init-v1-x3.mp4"
+  },
+  "response": {
+    "body_len": 695,
+    "body_len_normalized": 695,
+    "body_sha256": "8aa36fd3f6ed84256403df740d66ff9ca5a6374d51ced3b2a84001f1362ef135",
+    "body_sha256_normalized": "8aa36fd3f6ed84256403df740d66ff9ca5a6374d51ced3b2a84001f1362ef135",
+    "headers": {
+      "accept-ranges": "bytes",
+      "access-control-allow-origin": "*",
+      "cache-control": null,
+      "content-length": "695",
+      "content-range": null,
+      "content-type": "video/mp4",
+      "etag": "\"-1-2b7\"",
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 200
+  },
+  "slice": null
+}

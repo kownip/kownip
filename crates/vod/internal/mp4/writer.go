@@ -63,6 +63,15 @@ type FragmentTrack struct {
 	TotalFrameCount     uint32
 	TotalFrameSize      uint64
 	TotalFramesDuration uint64
+
+	// EarliestPresentationTime is THIS track's tfdt: the rebased presentation
+	// time of its first sample in the fragment (firstDTS + pts_delay - initial
+	// pts delay). The C writes one tfdt per traf with the track's own value
+	// (mp4_fragment_write_tfdt_atom, called per traf), and the tracks can
+	// differ by their A/V start skew (e.g. video 360000 vs audio 360960).
+	// Zero is correct for a track with no samples in the fragment, which is
+	// what the reference emits.
+	EarliestPresentationTime uint64
 }
 
 // FragmentParams ports the inputs of dash_packager_build_fragment_header
@@ -79,8 +88,11 @@ type FragmentParams struct {
 	// SampleDescriptionIndex is the tfhd sample_description_index (0 for the
 	// single-stream path, which then omits the flag).
 	SampleDescriptionIndex uint32
-	// EarliestPresentationTime is the sidx earliest_presentation_time and the
-	// tfdt value, in the fragment's timescale (DASH_TIMESCALE 90000).
+	// EarliestPresentationTime is the SIDX earliest_presentation_time only -
+	// each traf's tfdt comes from FragmentTrack.EarliestPresentationTime. The C
+	// takes the sidx value from the first clip/track that actually HAS frames
+	// (CONTEXT.md 5.1), so a manifest wiring must not derive it from a track
+	// that is empty in this segment.
 	EarliestPresentationTime uint64
 	// InitialPTSDelay is subtracted from each frame's pts_delay so trun v1
 	// composition offsets are relative (PARSE_FLAG_INITIAL_PTS_DELAY).

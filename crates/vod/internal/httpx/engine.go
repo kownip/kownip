@@ -93,9 +93,14 @@ func demuxers() []media.Demuxer {
 }
 
 // fullParseType is the parse type for the single full-file parse: every frame
-// field plus initial PTS delay, raw stsd capture for MP4 sources and audio
-// extra data. Edit lists are excluded (vod_ignore_edit_list on).
+// field plus initial PTS delay, raw stsd capture for MP4 sources, audio
+// extra data, and the duration-limits walk (min_frame_duration for the
+// manifest frameRate/FRAME-RATE, mp4_parser.c:620 — a manifest-only flag in
+// the reference's per-request parses, folded into our superset parse so the
+// cached asset serves manifests and segments alike). Edit lists are excluded
+// (vod_ignore_edit_list on).
 const fullParseType = media.ParseFlagFramesAll |
+	media.ParseFlagDurationLimits |
 	media.ParseFlagInitialPTSDelay |
 	media.ParseFlagExtraData |
 	media.ParseFlagSaveRawAtoms
@@ -381,63 +386,19 @@ func (e *Engine) ServeTracks(route *Route, asset *Asset) ([]media.Track, error) 
 			out[i].MediaInfo.Audio = &ac
 		}
 		out[i].MediaInfo.CodecName = codec.CodecName(&out[i].MediaInfo, nil)
-		correctInitialPTSDelay(asset, &out[i])
+		// The demuxers keep the raw 3-letter language code; the reference
+		// resolves it through its language table at parse time
+		// (mp4_parser.c:531-541 over language_code.c), so the engine
+		// completes that deferred resolution here (lang.go).
+		if raw := out[i].MediaInfo.Tags.LangStr; raw != "" {
+			out[i].MediaInfo.Tags.LangStr, out[i].MediaInfo.Tags.Label =
+				resolveLanguage(raw, out[i].MediaInfo.Tags.Label)
+		}
 		if err := rescaleTrack(&out[i], route.Desc.Timescale, 0); err != nil {
 			return nil, err
 		}
 	}
 	return out, nil
-}
-
-// correctInitialPTSDelay recomputes a video track's InitialPTSDelay from its
-// own normalized frame delays.
-//
-// UPSTREAM BUG (internal/mp4, owned by T-MP4 — do NOT work around it anywhere
-// else, and remove this function when it is fixed): parseCtts and
-// parseCttsInitial (internal/mp4/frames.go) set
-// InitialPTSDelay = dtsShift + be32(payload[8:12]). The payload includes the
-// version/flags and entry count, so [8:12] is the first entry's COUNT, but
-// the C reads first_entry->duration — the composition OFFSET
-// (mp4_parser.c:1211, ctts_entry_t = {count, duration} in mp4_defs.h:219).
-// Measured: hevc_aac.mp4 entry0 = (count=1, offset=1024); the demuxer stores
-// initial=1 (shift 0 + count 1) instead of 1024, so every trun composition
-// offset wraps (seg-2 cts 4293554706 instead of -3000) and the verifier
-// reports a 47721 s PTS span.
-//
-// Derivation (exact except for the pathological cases noted below). Let
-// raw[i] be the signed ctts offsets, shift_full the full-walk dts_shift, and
-// nf[i] = raw[i] + shift_full the stored (non-negative) delays. The C wants
-// initial = shift_100 + raw[0] with shift_100 over the first ≤100 entries.
-// Since the shift cancels in differences, raw[0] - min(raw over the first
-// 100 samples) = nf[0] - min(nf over the first 100 samples), which equals
-// the C value whenever the window minimum is attained within the first 100
-// samples — true for every real encode (B-frame cadence repeats every few
-// frames; hevc_aac.mp4: nf[0]=1024, min=0 → 1024 ✓). It diverges only if the
-// most-negative offset first appears past sample 100, or if all first-100
-// offsets are positive with none at the minimum (e.g. a constant positive
-// offset file). Both are outside the corpus and pinned by the golden
-// comparison if they ever occur.
-//
-// This runs in track timescale before rescaleTrack, matching the C order
-// (parse-time value, rescaled by update_track_timescale).
-func correctInitialPTSDelay(asset *Asset, t *media.Track) {
-	if asset.Format != media.FormatIDMP4 ||
-		t.MediaInfo.MediaType != media.MediaTypeVideo ||
-		t.MediaInfo.Video == nil ||
-		len(t.Frames) == 0 {
-		return
-	}
-	window := t.Frames
-	if len(window) > 100 {
-		window = window[:100]
-	}
-	min := window[0].PTSDelay
-	for _, f := range window[1:] {
-		if f.PTSDelay < min {
-			min = f.PTSDelay
-		}
-	}
-	t.MediaInfo.Video.InitialPTSDelay = t.Frames[0].PTSDelay - min
 }
 
 // ClipTiming synthesizes the single-clip timeline for manifests: one clip of
@@ -463,11 +424,23 @@ func (e *Engine) ManifestDurations(asset *Asset) (*segment.SegmentDurations, err
 }
 
 // SegmentRange ports the no-discontinuity range lookup for a segment request
-// (segmenter_get_start_end_ranges_no_discontinuity, vod/segmenter.c:495): a
+// (segmenter_get_start_end_ranges_no_discontinuity, vod/segmenter.c:495)
+// over an explicit total: the REQUEST tracks' max duration, not the asset's.
+// A single-track request past its own track's end 404s even while a longer
+// track exists in the file (DASH fragment-4-v1-x3 on avc_aac.mp4: video ends
+// at 12000 ms, the asset runs to 12021 ms on audio — the reference's media
+// set holds one track, its ranges end at 3 segments, the request 404s). A
 // segment index past the end yields zero ranges, which the caller turns into
 // 404 (empty clip ranges behave as VOD_NO_STREAMS downstream).
-func (e *Engine) SegmentRange(asset *Asset, segIndex uint32) (startMs, endMs uint64, ok bool) {
-	timing := ClipTiming(asset)
+func (e *Engine) SegmentRange(totalMillis uint64, segIndex uint32) (startMs, endMs uint64, ok bool) {
+	timing := media.ClipTiming{
+		Durations:       []uint32{uint32(totalMillis)},
+		Times:           []uint64{0},
+		OriginalTimes:   []uint64{0},
+		SegmentBaseTime: 0,
+		TotalDuration:   uint64(totalMillis),
+		FirstTime:       0,
+	}
 	res, err := segment.StartEndRangesNoDiscontinuity(&segment.ClipRangesParams{
 		Conf:             e.segConf,
 		Timing:           timing,
@@ -485,27 +458,32 @@ func (e *Engine) SegmentRange(asset *Asset, segIndex uint32) (startMs, endMs uin
 // semantics (mp4_parser.c:669-1163 as ported in internal/mp4/frames.go
 // parseStts): the first included frame is the first with start >= range
 // start (the containing frame is skipped via divCeil), and emission runs
-// while the frame start is below the range end. Returns the first frame's
-// DTS (tfdt) and whether any frame was selected. An empty selection is
-// legal (the reference emits an empty traf with tfdt 0 — measured on the
-// last segment of avc_aac.mp4).
-func sliceFrames(t *media.Track, startTick, endTick uint64) (frames []media.Frame, firstDTS uint64, ok bool) {
+// while the frame start is below the range end. Returns the selected frames,
+// the first frame's DTS (tfdt), its index in the full table (for the
+// writer's per-sequence counters), and whether any frame was selected. An
+// empty selection is legal (the reference emits an empty traf with tfdt 0 —
+// measured on the last segment of avc_aac.mp4).
+func sliceFrames(t *media.Track, startTick, endTick uint64) (frames []media.Frame, firstDTS uint64, firstIndex uint32, ok bool) {
 	dts := t.FirstFrameTimeOffset
+	var index uint32
 	for _, f := range t.Frames {
 		start := dts
 		dts += uint64(f.Duration)
 		if start < startTick || start >= endTick {
+			index++
 			continue
 		}
 		if len(frames) == 0 {
 			firstDTS = start
+			firstIndex = index
 		}
 		frames = append(frames, f)
+		index++
 	}
 	if len(frames) == 0 {
-		return nil, 0, false
+		return nil, 0, 0, false
 	}
-	return frames, firstDTS, true
+	return frames, firstDTS, firstIndex, true
 }
 
 // isBadRequestError reports the 400-class sentinel errors the demuxers raise

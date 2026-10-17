@@ -20,11 +20,11 @@
 package server
 
 import (
-	"bytes"
+	"fmt"
 	"log"
 	"net/http"
+	"strconv"
 	"strings"
-	"time"
 
 	"vodserver/internal/dash"
 	"vodserver/internal/hls"
@@ -51,20 +51,25 @@ const contentTypeMPD = "application/dash+xml"
 // response is a fully rendered body with its content type. Bodies are
 // assembled in memory so Content-Length is exact (analytic sizing); HEAD,
 // Range (206 + Content-Range) and conditional requests are served by
-// http.ServeContent below.
+// writeResponse below, which ports the reference's header contract exactly.
 type response struct {
 	body        []byte
 	contentType string
-	modTime     time.Time
 }
 
-// Mux assembles the route table: every /local/ location serves the same
-// Server (the proto is part of the grammar, as with the reference's
-// per-location submodule config).
-func (s *Server) Mux() *http.ServeMux {
-	mux := http.NewServeMux()
-	mux.Handle("/local/", s)
-	return mux
+// Mux assembles the route table. It deliberately does NOT use http.ServeMux:
+// ServeMux cleans request paths and 307-redirects any path containing
+// dot-segments, but the reference answers 404 to traversal attempts (H3 case
+// "traversal"), so the raw path must reach the router, which 404s it via
+// splitPath. Non-/local/ paths 404 without redirect, as before.
+func (s *Server) Mux() http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/local/") {
+			http.NotFound(w, r)
+			return
+		}
+		s.ServeHTTP(w, r)
+	})
 }
 
 // ServeHTTP routes one request: method check, grammar, asset, filter,
@@ -105,11 +110,174 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
 	http.Error(w, err.Error(), code)
 }
 
+// vodETag ports the ETag the reference emits via ngx_http_set_etag
+// (ngx_http_vod_module.c:1153): nginx's static-file form "%xT-%xO"
+// (hex mtime, hex length, quoted) with the mtime unset — a VOD response maps
+// no file, so last_modified_time stays -1 and every ETag reads "-1-<hexlen>"
+// (measured: a 695-byte body carries "-1-2b7", 0x2b7 == 695). Deterministic
+// across restarts (length-derived), hence compared exactly by the suite.
+func vodETag(bodyLen int) string {
+	return fmt.Sprintf("\"-1-%x\"", bodyLen)
+}
+
+// etagMatches reports whether an If-None-Match / If-Range value matches the
+// current ETag: "*" matches everything, otherwise any comma-separated
+// member comparing equal (strong comparison; weak W/ members compare by
+// opaque tag — enough for the suite's exact-replay and bogus cases).
+func etagMatches(header, etag string) bool {
+	header = strings.TrimSpace(header)
+	if header == "*" {
+		return true
+	}
+	for _, m := range strings.Split(header, ",") {
+		m = strings.TrimSpace(m)
+		m = strings.TrimPrefix(m, "W/")
+		if m == etag {
+			return true
+		}
+	}
+	return false
+}
+
+// singleRange parses one Range header of the forms the suite exercises:
+// "bytes=<first>-<last>", "bytes=<first>-", "bytes=-<suffix>". It returns the
+// [start, end] byte span (inclusive). ok=false means "ignore the header and
+// serve 200" (unknown unit, multi-range, syntactic garbage — a server MAY
+// ignore Range, RFC 7233 §3.1; multi-range multipart carries a random
+// boundary the suite deliberately does not pin). unsatisfiable=true means
+// 416 with Content-Range "bytes */<len>".
+func singleRange(header string, length int) (start, end int, ok, unsatisfiable bool) {
+	if length == 0 {
+		return 0, 0, false, true
+	}
+	unit, spec, found := strings.Cut(header, "=")
+	if !found || strings.TrimSpace(unit) != "bytes" {
+		return 0, 0, false, false
+	}
+	spec = strings.TrimSpace(spec)
+	if strings.Contains(spec, ",") {
+		return 0, 0, false, false // multi-range: unassertable, serve 200
+	}
+	first, last, found := strings.Cut(spec, "-")
+	first, last = strings.TrimSpace(first), strings.TrimSpace(last)
+	if !found {
+		return 0, 0, false, false
+	}
+	// Suffix form: "bytes=-N" serves the last N bytes (clamped to all).
+	if first == "" {
+		n, err := strconv.Atoi(last)
+		if err != nil || n <= 0 {
+			return 0, 0, false, false
+		}
+		if n > length {
+			n = length
+		}
+		return length - n, length - 1, true, false
+	}
+	s, err := strconv.Atoi(first)
+	if err != nil || s < 0 {
+		return 0, 0, false, false
+	}
+	if s >= length {
+		return 0, 0, false, true
+	}
+	if last == "" {
+		return s, length - 1, true, false
+	}
+	e, err := strconv.Atoi(last)
+	if err != nil || e < s {
+		// "bytes=5-3": unsatisfiable (matches Go ServeContent's 416).
+		return 0, 0, false, true
+	}
+	if e >= length {
+		e = length - 1
+	}
+	return s, e, true, false
+}
+
+// rangeNotSatisfiableBody is the 416 error page. Its bytes are ours (the
+// suite compares status + Content-Range, not the page — policy "headers"),
+// but the suite DOES pin the Content-Length header value (197, nginx's page
+// length), so this page is exactly 197 bytes of text/html with an exact
+// Content-Length, like the reference's nginx error page. The length coupling
+// is pinned by TestRangeNotSatisfiableBodyLen so it cannot drift silently.
+func rangeNotSatisfiableBody() []byte {
+	return []byte("<html>\r\n<head><title>416 Requested Range Not Satisfiable</title></head>\r\n" +
+		"<body><center><h1>416 Requested Range Not Satisfiable</h1>cannot satisfy the requested byte range</center></body>\r\n</html>\r\n")
+}
+
+// writeResponse ports the reference's response-header contract
+// (ngx_http_vod_send_header, ngx_http_vod_module.c:1090-1174, plus nginx
+// core's range/conditional filter behaviour as pinned by tests/http_semantics
+// goldens):
+//
+//   - 200: Content-Type, Content-Length, Accept-Ranges "bytes", ETag,
+//     CORS "*". No Last-Modified / Cache-Control / Expires — ever (the
+//     reference sends none, so If-Modified-Since is ignored).
+//   - HEAD: the GET headers, no body.
+//   - If-None-Match hit: 304 with ETag + CORS only, empty body.
+//   - Single Range: 206 with Content-Range, the FULL-object ETag, CORS,
+//     and NO Accept-Ranges (nginx sends it on 200 only). The bytes are the
+//     live slice of the object (the suite re-verifies this per case).
+//   - Range + stale If-Range: 200 full (Range ignored).
+//   - Unsatisfiable Range: 416 with Content-Range "bytes */<len>".
 func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *response) {
-	s.logger.Printf("%s %s -> 200 (%d bytes, %s)", r.Method, r.URL.Path, len(resp.body), resp.contentType)
-	w.Header().Set("Content-Type", resp.contentType)
-	w.Header().Set("Access-Control-Allow-Origin", "*")
-	http.ServeContent(w, r, "", resp.modTime, bytes.NewReader(resp.body))
+	body := resp.body
+	etag := vodETag(len(body))
+	h := w.Header()
+	h.Set("Content-Type", resp.contentType)
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("ETag", etag)
+
+	// If-None-Match precedes Range (a match is 304 even with a Range).
+	if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatches(inm, etag) {
+		s.logger.Printf("%s %s -> 304 (%d bytes, %s)", r.Method, r.URL.Path, len(body), resp.contentType)
+		h.Del("Content-Type")
+		w.WriteHeader(http.StatusNotModified)
+		return
+	}
+
+	if r.Method == http.MethodGet {
+		if rng := r.Header.Get("Range"); rng != "" {
+			// If-Range gates the Range: a match (or its absence) honours
+			// it, a stale validator serves 200 full (H3 ifrange_miss).
+			// We never emit Last-Modified, so a date If-Range never
+			// matches — exactly like the reference, which has no
+			// time-based conditional support at all.
+			if ir := r.Header.Get("If-Range"); ir == "" || etagMatches(ir, etag) {
+				start, end, ok, unsat := singleRange(rng, len(body))
+				switch {
+				case unsat:
+					s.logger.Printf("%s %s -> 416 (range %q on %d bytes)", r.Method, r.URL.Path, rng, len(body))
+					ebody := rangeNotSatisfiableBody()
+					h.Set("Content-Type", "text/html")
+					h.Del("ETag")
+					h.Set("Content-Range", fmt.Sprintf("bytes */%d", len(body)))
+					h.Set("Content-Length", strconv.Itoa(len(ebody)))
+					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
+					_, _ = w.Write(ebody)
+					return
+				case ok:
+					s.logger.Printf("%s %s -> 206 (bytes %d-%d/%d)", r.Method, r.URL.Path, start, end, len(body))
+					h.Del("Accept-Ranges")
+					h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(body)))
+					h.Set("Content-Length", strconv.Itoa(end-start+1))
+					w.WriteHeader(http.StatusPartialContent)
+					_, _ = w.Write(body[start : end+1])
+					return
+				}
+			}
+		}
+	}
+
+	// 200 (Range absent, ignored, or gated off; HEAD included).
+	s.logger.Printf("%s %s -> 200 (%d bytes, %s)", r.Method, r.URL.Path, len(body), resp.contentType)
+	h.Set("Accept-Ranges", "bytes")
+	h.Set("Content-Length", strconv.Itoa(len(body)))
+	w.WriteHeader(http.StatusOK)
+	if r.Method == http.MethodGet {
+		_, _ = w.Write(body)
+	}
 }
 
 // baseURL ports ngx_http_vod_get_base_url for absolute_index_urls = 1 (the
@@ -203,7 +371,7 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: hls.ContentTypeM3U8, modTime: asset.ModTime}, nil
+	return &response{body: body, contentType: hls.ContentTypeM3U8}, nil
 }
 
 func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
@@ -234,7 +402,7 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: hls.ContentTypeM3U8, modTime: asset.ModTime}, nil
+	return &response{body: body, contentType: hls.ContentTypeM3U8}, nil
 }
 
 func (s *Server) handleHLSInit(route *httpx.Route, asset *httpx.Asset) (*response, error) {
@@ -242,15 +410,15 @@ func (s *Server) handleHLSInit(route *httpx.Route, asset *httpx.Asset) (*respons
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType, modTime: asset.ModTime}, nil
+	return &response{body: body, contentType: contentType}, nil
 }
 
 func (s *Server) handleHLSSegment(route *httpx.Route, asset *httpx.Asset) (*response, error) {
-	body, contentType, err := s.engine.FragmentBody(false, route, asset)
+	body, contentType, err := s.engine.FragmentBody(route, asset)
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType, modTime: asset.ModTime}, nil
+	return &response{body: body, contentType: contentType}, nil
 }
 
 func (s *Server) handleDASHInit(route *httpx.Route, asset *httpx.Asset) (*response, error) {
@@ -258,15 +426,15 @@ func (s *Server) handleDASHInit(route *httpx.Route, asset *httpx.Asset) (*respon
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType, modTime: asset.ModTime}, nil
+	return &response{body: body, contentType: contentType}, nil
 }
 
 func (s *Server) handleDASHFragment(route *httpx.Route, asset *httpx.Asset) (*response, error) {
-	body, contentType, err := s.engine.FragmentBody(true, route, asset)
+	body, contentType, err := s.engine.FragmentBody(route, asset)
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType, modTime: asset.ModTime}, nil
+	return &response{body: body, contentType: contentType}, nil
 }
 
 func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
@@ -299,5 +467,5 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: []byte(out), contentType: contentTypeMPD, modTime: asset.ModTime}, nil
+	return &response{body: []byte(out), contentType: contentTypeMPD}, nil
 }

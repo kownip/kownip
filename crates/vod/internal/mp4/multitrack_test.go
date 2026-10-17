@@ -9,7 +9,10 @@
 // reference's 15+15 trun runs byte-for-byte; later segments keep a valid
 // ordered mdat with correct offsets but may group runs differently (their
 // absolute A/V skew is unrepresentable). tfdt is the shared fragment
-// EarliestPresentationTime for every traf (the frozen API carries one EPT).
+// EarliestPresentationTime per traf. The API was amended (PLAN.md section 14) so
+// each traf carries its OWN tfdt, as the C does - the shared-EPT form put tfdt=0
+// on tracks whose first track was empty in a segment. The two tracks below use
+// the real A/V skew the reference emits (video 360000 vs audio 360960).
 package mp4
 
 import (
@@ -46,9 +49,12 @@ func multiSeg(t *testing.T, data []byte, tracks []media.Track, seg uint32) (Frag
 		SegmentIndex: seg,
 		Version:      1,
 		Tracks: []FragmentTrack{
-			{Info: vw.MediaInfo, Frames: vw.Frames},
-			{Info: aw.MediaInfo, Frames: aw.Frames},
+			{Info: vw.MediaInfo, Frames: vw.Frames,
+				EarliestPresentationTime: uint64(seg) * 360000},
+			{Info: aw.MediaInfo, Frames: aw.Frames,
+				EarliestPresentationTime: uint64(seg) * 360960},
 		},
+		// sidx value: the first track that has frames (CONTEXT.md 5.1).
 		EarliestPresentationTime: uint64(seg) * 360000,
 	}, src
 }
@@ -143,9 +149,10 @@ func TestMultiTrackInvariants(t *testing.T) {
 		if trafs[0].trackID != 1 || trafs[1].trackID != 2 {
 			t.Fatalf("seg%d: track ids %d,%d, want 1,2", seg, trafs[0].trackID, trafs[1].trackID)
 		}
-		// Shared fragment EPT on both trafs.
-		if trafs[0].tfdt != uint64(seg)*360000 || trafs[1].tfdt != uint64(seg)*360000 {
-			t.Fatalf("seg%d: tfdt %d,%d, want shared EPT %d", seg, trafs[0].tfdt, trafs[1].tfdt, uint64(seg)*360000)
+		// Per-traf tfdt, including the A/V skew (video 360000, audio 360960).
+		wantVideo, wantAudio := uint64(seg)*360000, uint64(seg)*360960
+		if trafs[0].tfdt != wantVideo || trafs[1].tfdt != wantAudio {
+			t.Fatalf("seg%d: tfdt %d,%d, want video=%d audio=%d", seg, trafs[0].tfdt, trafs[1].tfdt, wantVideo, wantAudio)
 		}
 		// More than one trun per traf: the reference emits interleaved
 		// runs (14-15 per track here), never a single trun.

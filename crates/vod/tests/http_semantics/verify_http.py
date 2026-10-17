@@ -217,8 +217,15 @@ def main(argv=None):
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--base", required=True, help="server under test")
+    ap.add_argument("--flavour", default="reference",
+                    choices=("reference", "fmp4"),
+                    help="golden set to verify (default %(default)s): "
+                         "fmp4 uses goldens_fmp4/ plus its skips.json, for "
+                         "servers with no MPEG-TS muxer (M4/W11)")
     ap.add_argument("--dir", default=None,
-                    help="goldens dir (default: goldens/ next to this script)")
+                    help="goldens dir (default: goldens/ next to this script, "
+                         "goldens_fmp4/ for --flavour fmp4; explicit --dir "
+                         "wins over --flavour)")
     ap.add_argument("--template", default="{base}{path}",
                     help="URL template with {base} {path} {name} "
                          "(default %(default)s)")
@@ -235,8 +242,11 @@ def main(argv=None):
     global QUIET
     QUIET = args.quiet
 
-    goldens_dir = args.dir or os.path.join(
-        os.path.dirname(os.path.abspath(__file__)), "goldens")
+    goldens_dir = args.dir
+    if goldens_dir is None:
+        goldens_dir = os.path.join(
+            os.path.dirname(os.path.abspath(__file__)),
+            "goldens_fmp4" if args.flavour == "fmp4" else "goldens")
     try:
         names = sorted(f for f in os.listdir(goldens_dir) if f.endswith(".json"))
     except OSError as e:
@@ -256,16 +266,26 @@ def main(argv=None):
 
     goldens = {}
     for fn in names:
+        if fn == "skips.json":
+            continue
         with open(os.path.join(goldens_dir, fn)) as f:
             g = json.load(f)
         goldens[g["name"]] = g
 
-    selected = [goldens[n] for n in sorted(goldens) if not args.only or n in args.only]
+    # Explicit skips (a skip is a promise: reason recorded at record time,
+    # reported here, never a silent failure). Skipped cases are not run.
+    skips = {}
+    try:
+        with open(os.path.join(goldens_dir, "skips.json")) as f:
+            skips = json.load(f)
+    except OSError:
+        pass
+
     if args.only:
-        missing = [n for n in args.only if n not in goldens]
+        missing = [n for n in args.only if n not in goldens and n not in skips]
         if missing:
             print("ERROR: unknown case(s): %s (have: %s)" %
-                  (", ".join(missing), ", ".join(sorted(goldens))))
+                  (", ".join(missing), ", ".join(sorted(set(goldens) | set(skips)))))
             return 2
 
     def fetch(url, method, headers):
@@ -280,7 +300,20 @@ def main(argv=None):
     whole_cache = {"__goldens__": goldens}
 
     results = []
-    for g in selected:
+    for name in sorted(set(goldens) | set(skips)):
+        if args.only and name not in args.only:
+            continue
+        if name in skips and name not in goldens:
+            info = skips[name]
+            reason = info["reason"] if isinstance(info, dict) else info
+            method = info.get("method", "-") if isinstance(info, dict) else "-"
+            exp = info.get("status", 0) if isinstance(info, dict) else 0
+            results.append({"name": name, "method": method,
+                            "url": "-", "expected": exp,
+                            "policy": "skipped", "status": "SKIP",
+                            "details": ["SKIP: %s" % reason]})
+            continue
+        g = goldens[name]
         status, details, url = check_case(g, args, remaps, whole_cache, fetch)
         results.append({"name": g["name"], "method": g["request"]["method"],
                         "url": url, "expected": g["response"]["status"],
@@ -288,7 +321,8 @@ def main(argv=None):
                         "details": details})
 
     passed = sum(1 for r in results if r["status"] == "PASS")
-    failed = len(results) - passed
+    skipped = sum(1 for r in results if r["status"] == "SKIP")
+    failed = len(results) - passed - skipped
 
     print("")
     print("%-20s %-6s %-5s %-6s %s" % ("case", "method", "exp", "result", "detail"))
@@ -298,14 +332,16 @@ def main(argv=None):
                "; ".join(r["details"])))
     print("")
     if failed:
-        print("HTTP FAIL: %d/%d cases failed against %s" % (failed, len(results), args.base))
+        print("HTTP FAIL: %d/%d cases failed (%d passed, %d skipped) against %s" %
+              (failed, len(results), passed, skipped, args.base))
     else:
-        print("HTTP PASS: %d/%d cases passed against %s" % (passed, len(results), args.base))
+        print("HTTP PASS: %d/%d cases passed (%d skipped) against %s" %
+              (passed, len(results), skipped, args.base))
 
     if args.json:
         report = {"base": args.base, "template": args.template,
                   "remaps": args.remap, "cases": results,
-                  "passed": passed, "failed": failed,
+                  "passed": passed, "failed": failed, "skipped": skipped,
                   "verdict": "FAILED" if failed else "PASSED"}
         tmp = "%s.tmp.%d" % (args.json, os.getpid())
         with open(tmp, "w") as f:

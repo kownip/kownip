@@ -356,6 +356,8 @@ func singleTrackHeader(p FragmentParams) ([]byte, uint64, error) {
 	w.bytes([]byte{'t', 'r', 'a', 'f'})
 	// port of dash_packager.c:1869: tfhd track_ID hardcoded 1.
 	writeTfhd(w, 1, p.SampleDescriptionIndex)
+	// Single track: the params value IS this track's EPT (the wiring sets it
+	// from the first track that has frames), matching dash_packager.c:1871.
 	if sidx64 {
 		writeTfdt(w, p.EarliestPresentationTime, true)
 	} else {
@@ -439,7 +441,12 @@ func multiTrackHeader(p FragmentParams) ([]byte, uint64, error) {
 		w.bytes([]byte{'t', 'r', 'a', 'f'})
 		// port of mp4_muxer.c:682: tfhd track_ID = index+1, sdi 0.
 		writeTfhd(w, uint32(i+1), 0)
-		writeTfdt(w, p.EarliestPresentationTime, true)
+		// The C writes one tfdt per traf from that traf's own earliest
+		// presentation time (mp4_muxer.c; dash_packager.c:1871), and tracks
+		// differ by their A/V start skew. A shared value taken from a track
+		// that has no samples in this segment silently puts tfdt=0 on the
+		// others - a backwards jump the harness caught on a tail segment.
+		writeTfdt(w, t.EarliestPresentationTime, true)
 		for _, r := range byTrack[i] {
 			var ver uint32
 			if video {
