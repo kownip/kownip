@@ -26,6 +26,8 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
 .PHONY: help corpus oracle serve stop-serve check-oracle check-url dump clean \
         reference reference-mkv check-reference check-reference-mkv \
         capture-goldens check-grammar check-goldens selftest \
+        check-differential-a check-differential-ref-vs-ffmpeg \
+        record-http check-http check-http-mkv \
         reference reference-mkv check-reference check-reference-mkv
 
 help:
@@ -62,6 +64,34 @@ capture-goldens:
 	@python3 $(HERE)/tools/check_freshness.py --quiet || \
 	 (echo "refusing to capture: restart the reference container first"; exit 2)
 	@bash $(HERE)/capture_goldens.sh
+
+# Byte-differential runner (harness gap H4). The positive control compares the
+# two reference containers on .mp4 inputs (they differ only by ENABLE_MKV), so
+# every artifact must be identical - a self-test that needs no Go server.
+check-differential-a:
+	@bash $(HERE)/differential/run.sh positive
+
+# Reference vs the ffmpeg oracle: expected to REPORT differences (different
+# implementations). Run it to characterise how the two differ, and later against
+# the Go server with --a reference --b go.
+check-differential-ref-vs-ffmpeg:
+	@python3 $(HERE)/differential/compare_servers.py \
+		--a http://127.0.0.1:$(REF_PORT) --b http://127.0.0.1:$(PORT) \
+		--url-template-b '{base}/{file}/{proto_path}/{manifest}' \
+		--proto-path-b 'hls=ts hlsfmp4=fmp4 dash=dash' \
+		--fixtures 'avc_aac.mp4,hevc_aac.mp4' --protocols 'hls,hlsfmp4,dash' || true
+
+# H3: HTTP semantics. Goldens recorded from the reference; the same suite gates
+# any server via --base (the Go server once T8 lands). Includes Range-as-slice
+# checks, HEAD, conditional requests, 404/400/405/416 and traversal refusal.
+record-http:
+	@python3 $(HERE)/http_semantics/record.py --base http://127.0.0.1:$(REF_PORT)
+
+check-http:
+	@python3 $(HERE)/http_semantics/verify_http.py --base http://127.0.0.1:$(REF_PORT)
+
+check-http-mkv:
+	@python3 $(HERE)/http_semantics/verify_http.py --base http://127.0.0.1:$(REF_MKV_PORT)
 
 check-grammar:
 	@python3 $(HERE)/verifier/verify_grammar.py "http://127.0.0.1:$(REF_PORT)/local/hls/content/avc_aac.mp4/index.m3u8"

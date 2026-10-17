@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "unknown source file -> 404",
+  "name": "missing_file",
+  "normalize_origin": false,
+  "policy": "status",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/nonexistent.mp4/index.m3u8"
+  },
+  "response": {
+    "body_len": 153,
+    "body_len_normalized": 153,
+    "body_sha256": "7962387f4f97bff9f3891849cffc02380ac2585e5fde80d4c670b2fcda401a19",
+    "body_sha256_normalized": "7962387f4f97bff9f3891849cffc02380ac2585e5fde80d4c670b2fcda401a19",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": null,
+      "cache-control": null,
+      "content-length": "153",
+      "content-range": null,
+      "content-type": "text/html",
+      "etag": null,
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 404
+  },
+  "slice": null
+}

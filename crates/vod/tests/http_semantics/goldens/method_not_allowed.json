@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "POST on a VOD location -> 405",
+  "name": "method_not_allowed",
+  "normalize_origin": false,
+  "policy": "status",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "POST",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s"
+  },
+  "response": {
+    "body_len": 157,
+    "body_len_normalized": 157,
+    "body_sha256": "cc2467c7dad95305a260cb639c2de3f402aca47302ccc855b733b2082b4bea93",
+    "body_sha256_normalized": "cc2467c7dad95305a260cb639c2de3f402aca47302ccc855b733b2082b4bea93",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": null,
+      "cache-control": null,
+      "content-length": "157",
+      "content-range": null,
+      "content-type": "text/html",
+      "etag": null,
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 405
+  },
+  "slice": null
+}

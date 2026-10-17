@@ -1,0 +1,33 @@
+{
+  "absent_markers": [],
+  "description": "unknown segment extension -> 400",
+  "name": "bad_extension",
+  "normalize_origin": false,
+  "policy": "status",
+  "record_origin": "http://127.0.0.1:8001",
+  "recorded_from": "http://127.0.0.1:8001",
+  "request": {
+    "headers": {},
+    "method": "GET",
+    "path": "/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.mp3"
+  },
+  "response": {
+    "body_len": 157,
+    "body_len_normalized": 157,
+    "body_sha256": "0157e01985b10af350fde8aba50f2e832b055f457bc5e5656b8f79d5ea3b7557",
+    "body_sha256_normalized": "0157e01985b10af350fde8aba50f2e832b055f457bc5e5656b8f79d5ea3b7557",
+    "headers": {
+      "accept-ranges": null,
+      "access-control-allow-origin": null,
+      "cache-control": null,
+      "content-length": "157",
+      "content-range": null,
+      "content-type": "text/html",
+      "etag": null,
+      "expires": null,
+      "last-modified": null
+    },
+    "status": 400
+  },
+  "slice": null
+}
