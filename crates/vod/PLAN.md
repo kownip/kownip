@@ -763,3 +763,21 @@ As §4 W2/T2. Extra resources: `vod/mkv/mkv_defs.{h,c}` for element IDs and the
 codec table; the synthesized-blob constants are already implemented in
 `internal/codec`; the Cues-less fixture (`avc_aac_nocues.mkv`) must be rejected
 with the reference's error class (`segment size is unknown`).
+
+---
+
+# 14. Frozen writer API (W0.5)
+
+`internal/mp4/writer.go` freezes the fMP4 writer contract so **T4** (writer) and
+**T8** (HTTP/router) can be built in parallel. Signatures: `BuildInitSegment`,
+`BuildFragmentHeader`, `WriteFragment`, `FragmentParams/FragmentTrack`,
+`InitSegmentParams` + `InitSegmentMode`, and `SampleReader`.
+
+Rules:
+* T4 implements the bodies; the signatures do not change without a plan amendment.
+* T8 wires `SampleReader` to the frame source / read cache and the
+  `media.SegmentWriter` chain; it never builds moof/sidx bytes itself.
+* The single-stream path (`len(Tracks) == 1`) and the multi-track path
+  (`len(Tracks) > 1`, interleaved multi-`trun`) are the same entry point, because
+  that is how the reference reuses one writer for HLS-fMP4 and DASH.
+* HLS MPEG-TS output is NOT part of this API (it is M4/W11).
