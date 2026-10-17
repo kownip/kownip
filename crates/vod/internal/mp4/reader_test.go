@@ -57,6 +57,9 @@ func TestGoldenFixtures(t *testing.T) {
 				got := tracks.Tracks[i]
 				want := &golden.Tracks[i]
 				testutil.CompareTrack(t, fixture+" track", got.Frames, want, testutil.CompareOptions{})
+				if want.MediaType == "video" {
+					testutil.CompareVideoInitialPTSDelay(t, fixture, got.MediaInfo.Video, want)
+				}
 			}
 		})
 	}

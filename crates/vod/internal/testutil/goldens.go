@@ -44,6 +44,34 @@ type GoldenTrack struct {
 	TotalSize     uint64        `json:"total_size"`
 	Frames        []GoldenFrame `json:"frames"`
 	FramesSHA256  string        `json:"frames_sha256"`
+
+	// InitialPTSDelay is derived from the ctts bytes by an INDEPENDENT parser in
+	// tests/tools/capture_frame_goldens.py (ffprobe does not expose it), in the
+	// track's media timescale. Pointer so "no ctts" (absent) is distinguishable
+	// from a legitimate zero. This field exists because the reader once read the
+	// ctts entry's COUNT instead of its composition OFFSET, which left
+	// initial_pts_delay at 1 instead of 1024 and put every fMP4 fragment's
+	// composition offsets out by a frame - a bug the frame-list comparison could
+	// not see.
+	InitialPTSDelay *uint32 `json:"initial_pts_delay,omitempty"`
+}
+
+// CompareVideoInitialPTSDelay checks the derived initial-pts-delay when the
+// golden states one. Video tracks only (the field is a video concept).
+func CompareVideoInitialPTSDelay(t *testing.T, label string, got *media.VideoInfo, want *GoldenTrack) {
+	t.Helper()
+	if want.InitialPTSDelay == nil {
+		return
+	}
+	if got == nil {
+		t.Fatalf("%s: golden states initial_pts_delay=%d but the reader produced no video info",
+			label, *want.InitialPTSDelay)
+	}
+	if got.InitialPTSDelay != *want.InitialPTSDelay {
+		t.Fatalf("%s: initial_pts_delay %d, want %d (the C reads the ctts entry's "+
+			"composition OFFSET at payload[12:16], not its count at payload[8:12] - "+
+			"mp4_parser.c:1211,1321)", label, got.InitialPTSDelay, *want.InitialPTSDelay)
+	}
 }
 
 // Golden is one fixture's expected frame tables.

@@ -74,7 +74,9 @@ them with its **own** parsers, and derives per stream per fragment
 
 1. **In-stream DTS continuity** — a *gap* (segment N+1 starts after N ended)
    loses media and is only tolerated up to the timestamp granularity; an
-   *overlap* is legitimate decode pre-roll and is allowed a few frames.
+   *overlap* is tolerated as slack only - measured fragments tile exactly in
+   decode time, and what looks like an overlap is a negative composition offset
+   on the first sample of a fragment (per-fragment rebasing, CONTEXT.md s5.1).
 2. **PTS span per fragment** (video) — `max(pts) - min(pts)` must match the
    fragment's decode span within the reorder depth.
 3. **Cross-fragment PTS continuity** — only when the muxer keeps PTS absolute
@@ -178,9 +180,10 @@ These changed the plan and are recorded in `../CONTEXT.md`:
 
 3. **fMP4 fragments contain several `trun` boxes per `traf`.** The reference
    splits each track's samples into interleaved runs (14 truns per track for a
-   4s segment) and includes **one-frame decode pre-roll**, so consecutive
-   fragments overlap in decode time. A verifier that reads only the first trun,
-   or that asserts exact DTS equality across fragments, is wrong.
+   4s segment), and consecutive fragments tile exactly in decode time (the
+   apparent overlap is a negative first-sample composition offset, not duplicated
+   frames). A verifier that reads only the first trun is wrong; one that asserts
+   exact DTS equality is right for this muxer and must still allow slack.
 
 4. **nginx-vod re-bases composition offsets per fragment**
    (`PARSE_FLAG_INITIAL_PTS_DELAY`), so PTS values are *not* comparable across

@@ -102,7 +102,7 @@ def tracks_for(path):
             })
 
         key_frames = sum(1 for f in frames if f["key"])
-        tracks.append({
+        track = {
             "index": len(tracks),
             "media_type": STREAM_KIND[codec_type],
             "codec": st.get("codec_name"),
@@ -117,8 +117,51 @@ def tracks_for(path):
             "frames_sha256": hashlib.sha256(
                 json.dumps(frames, sort_keys=True).encode()).hexdigest(),
             "_time_base_den": tb_den,
-        })
+        }
+        if codec_type == "video":
+            ipt = ctts_initial_pts_delay(path, si)
+            if ipt is not None:
+                # track timescale units, exactly what media.VideoInfo carries
+                track["initial_pts_delay"] = ipt
+        tracks.append(track)
     return tracks
+
+
+def ctts_initial_pts_delay(path, stream_index_zero_based):
+    """Derive initial_pts_delay the way the reference does, from the ctts bytes
+    alone - an INDEPENDENT derivation, not ffprobe (ffprobe does not expose it).
+
+    mp4_parser.c:1166-1213 and :1216-1324 compute
+        dts_shift = max over negative ctts offsets of (-offset)
+        initial_pts_delay = dts_shift + first entry's offset
+    in the track's media timescale. ctts_entry_t is {count, duration} where
+    "duration" is the composition OFFSET, and the atom header (version+flags +
+    entry count) is 8 bytes of payload, so entry[i] starts at payload+8+8*i with
+    count at +0 and offset at +4.
+
+    Returns None when the file has no ctts (progressive MP4 without B-frames, or
+    MKV, where ffprobe reports the track but the concept does not apply).
+    """
+    import struct
+    data = open(path, 'rb').read()
+    idx = 0
+    while True:
+        idx = data.find(b'ctts', idx + 1)
+        if idx < 0:
+            return None
+        box = idx - 4
+        payload = box + 8
+        entries = struct.unpack('>I', data[payload + 4:payload + 8])[0]
+        if entries == 0:
+            return None
+        first = struct.unpack('>I', data[payload + 12:payload + 16])[0]
+        dts_shift = 0
+        for i in range(entries):
+            e = payload + 8 + 8 * i
+            off = struct.unpack('>i', data[e + 4:e + 8])[0]
+            if off < 0 and -off > dts_shift:
+                dts_shift = -off
+        return dts_shift + first
 
 
 def sha256_file(path):

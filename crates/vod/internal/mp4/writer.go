@@ -46,11 +46,10 @@ const (
 	InitModeMultiTrack
 )
 
-// BuildInitSegment builds the ftyp+moov init segment. It must be byte-identical
-// to the reference for the same input: the stsd comes from the source's raw
-// stsd when PARSE_FLAG_SAVE_RAW_ATOMS was set (sinf stripped), otherwise it is
-// synthesised from media_info + extra_data.
-func BuildInitSegment(p InitSegmentParams) ([]byte, error) { return nil, ErrWriterUnimplemented }
+// BuildInitSegment is implemented in init_segment.go; WriteFragment and
+// BuildFragmentHeader in fragment.go. The signatures below are frozen by
+// W0.5 (PLAN.md section 14): T8 compiles against them, so they must not
+// change without a plan amendment.
 
 // FragmentTrack is one track's contribution to a fragment.
 type FragmentTrack struct {
@@ -88,18 +87,8 @@ type FragmentParams struct {
 	InitialPTSDelay uint32
 }
 
-// BuildFragmentHeader builds the fragment header: styp, sidx, moof (mfhd, one
-// traf per track with tfhd/tfdt/trun*), and the 8-byte mdat size header. The
-// caller then streams exactly MdatSize-8 sample bytes.
-//
-// Invariants the tests pin (CONTEXT.md 5.1):
-//   - sidx is 44 bytes (52 when -Version >= 2 and the time needs 64 bits)
-//   - tfhd carries default-base-is-moof; trun.data_offset == moofSize + 8
-//   - trun flags: video 0xF01 (v1 for Version >= 2), audio 0x301
-//   - sample flags 0 for a key frame, 0x00010000 for a non-sync sample
-func BuildFragmentHeader(p FragmentParams) (header []byte, mdatSize uint64, err error) {
-	return nil, 0, ErrWriterUnimplemented
-}
+// BuildFragmentHeader is implemented in fragment.go (single-track DASH path
+// and multi-track muxer path).
 
 // SampleReader supplies a frame's bytes. The HTTP layer wires this to the frame
 // source / read cache; tests can back it with a file.
@@ -108,8 +97,6 @@ type SampleReader interface {
 	ReadFrame(f *media.Frame) ([]byte, error)
 }
 
-// WriteFragment writes header then each track's sample bytes into w. It streams
-// (no full-fragment buffering) so Content-Length comes from the analytic sizes.
-func WriteFragment(w *media.SegmentWriter, p FragmentParams, r SampleReader) error {
-	return ErrWriterUnimplemented
-}
+// WriteFragment is implemented in fragment.go: header first, then each
+// track's sample bytes via SampleReader, streamed (no full-fragment
+// buffering) so Content-Length comes from the analytic sizes.

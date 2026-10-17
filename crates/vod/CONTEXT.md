@@ -1070,17 +1070,25 @@ parsing the bytes — see `tests/README.md` finding 3):
   The reference splits each track's samples into *interleaved runs*, each trun
   carrying its own `data_offset` into the shared `mdat`. Reading only the first
   trun silently loses ~90% of the samples.
-- each fragment includes **one frame of decode pre-roll**, so consecutive
-  fragments *overlap* in decode time (segment 1 DTS 0..357000, segment 2 DTS
-  357000..714000 on a 90k timeline). That is legitimate: the repeated frames are
-  the reference frames the next fragment needs to decode independently. A
-  continuity check must tolerate overlap but treat a *gap* as fatal.
+- consecutive fragments **tile exactly in decode time** (measured: segment 1 DTS
+  0..357000, segment 2 DTS 357000..714000 on a 90k timeline) — there is no decode
+  pre-roll duplication. What looks like an overlap in *presentation* time is the
+  per-fragment rebasing below: segment 2's first samples carry **negative
+  composition offsets** (PTS < DTS), e.g. `trun` v1 cts `[0, 9000, 0, -6000]` for
+  `hevc_aac.mp4`, where −6000 = −rescale(1024). A continuity check should treat a
+  *gap* as fatal and tolerate a modest overlap only as slack, not because overlap
+  is expected here.
 - **composition offsets are re-based per fragment** (`PARSE_FLAG_INITIAL_PTS_DELAY`),
   so PTS values are not comparable across fragments: in the same output segment
   1 is PTS 0..360000 while segment 2 is PTS 354000..717000 (a *negative* first
   cts relative to its own `tfdt`). Only DTS is absolute. Players reconstruct the
   presentation timeline per fragment; a validator that compares PTS across
   fragments will report a desync that does not exist.
+- with several tracks in one fragment the reference can give each `tfdt` its own
+  skew (e.g. video 360000 vs audio 360960); the port's frozen `FragmentParams`
+  carries a single earliest-presentation-time, so per-track skew is not
+  representable today. It does not affect a segment whose clocks coincide
+  (segment 0 is byte-identical), but it is a known limitation of the current API.
 - the init segment normalises **both tracks to timescale 90000** (not the
   source's 15360/48000), so per-track rescaling is only needed for other muxers.
 
@@ -1097,13 +1105,13 @@ earliest_pres_time    = rescale(track.clip_start_time, 1000, 90000) + track.firs
 ```
 ftyp (24 or 28)
 moov
-  mvhd (108 or 116 bytes)
+  mvhd (108 bytes; 120 for the 64-bit variant — 8-byte header + the struct)
   mvex
     trex × N   {0, track_id=i+1, default_sample_description_index=1, 0,0,0}
   trak × N
     tkhd (92/100)  flags 0x3, volume 0x0100 for audio, width<<16 / height<<16 for video
     mdia
-      mdhd (32/40)  language = 0 ("und" — source language is NOT preserved)
+      mdhd (32; 44 for the 64-bit variant)  language = 0 ("und" — source language is NOT preserved)
       hdlr (45 video "VideoHandler" / 45 audio "SoundHandler" / 37 subtitle "subt")
       minf
         vmhd(20) | smhd(16) | sthd(12)

@@ -636,7 +636,14 @@ func parseCtts(a atomInfo, c *framesCtx) error {
 		if c.info.Video == nil {
 			c.info.Video = &media.VideoInfo{}
 		}
-		c.info.Video.InitialPTSDelay = dtsShift + be32(a.payload[8:12])
+		// ctts_entry_t is {count, duration} and "duration" holds the COMPOSITION
+		// OFFSET (vod/mp4/mp4_defs.h; the C reads first_entry->duration at
+		// mp4_parser.c:1211,1321). The atom header (version+flags + entry count) is
+		// 8 bytes of payload, so the first entry's count sits at payload[8:12] and
+		// its offset at payload[12:16]. Reading [8:12] silently yields the count
+		// (1 in practice), which made initial_pts_delay 1 instead of 1024 and put
+		// every fMP4 fragment's composition offsets out by one frame.
+		c.info.Video.InitialPTSDelay = dtsShift + be32(a.payload[12:16])
 	}
 	return nil
 }
@@ -668,7 +675,14 @@ func parseCttsInitial(a atomInfo, c *framesCtx) error {
 	if c.info.Video == nil {
 		c.info.Video = &media.VideoInfo{}
 	}
-	c.info.Video.InitialPTSDelay = dtsShift + be32(a.payload[8:12])
+	// ctts_entry_t is {count, duration} and "duration" holds the COMPOSITION
+	// OFFSET (vod/mp4/mp4_defs.h; the C reads first_entry->duration at
+	// mp4_parser.c:1211,1321). The atom header (version+flags + entry count) is
+	// 8 bytes of payload, so the first entry's count sits at payload[8:12] and
+	// its offset at payload[12:16]. Reading [8:12] silently yields the count
+	// (1 in practice), which made initial_pts_delay 1 instead of 1024 and put
+	// every fMP4 fragment's composition offsets out by one frame.
+	c.info.Video.InitialPTSDelay = dtsShift + be32(a.payload[12:16])
 	return nil
 }
 

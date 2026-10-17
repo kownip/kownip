@@ -2896,7 +2896,8 @@
      "pts_delay": 1024
     }
    ],
-   "frames_sha256": "23f4058e4e055f6b3994263dbb876c2213ed8806f5e48e518ce79345a23492f5"
+   "frames_sha256": "23f4058e4e055f6b3994263dbb876c2213ed8806f5e48e518ce79345a23492f5",
+   "initial_pts_delay": 1024
   },
   {
    "index": 1,
