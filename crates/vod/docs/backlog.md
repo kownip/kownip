@@ -140,6 +140,58 @@ Two honest fixes, either of which needs the init gate below first:
 
 Also unverified: the MP4 `fLaC` parse path (`internal/mp4/tracks.go:185`) - no fixture.
 
+### A5. MKV frame durations go negative on real B-frame files (OPEN, found 2026-10-20)
+
+Found by the real-world fixture (`real_world_1min.mkv`, 1080p H.264 23.976 fps,
+2x FLAC). The 15 synthetic corpus fixtures never triggered it.
+
+Measured, with the fixture's parsed table:
+
+```
+track 0 (video): 1443 frames, timescale 1000
+  frame[110]: duration = 4294967255   (= -41 stored as uint32)
+  ... 18 such frames across the file
+  sum(frame durations) = 77309474726 ticks = 77,309,474 s   (media is 60.184 s)
+```
+
+Cause: `updateFrameTimestamps` (internal/mkv/frames.go, port of
+`mkv_update_frame_timestamps`, mkv_format.c:1278-1327) computes
+`duration = next.timecode - current.timecode` and stores it in a `uint32`. When
+the next entry's timecode is *earlier* the subtraction wraps. The C does exactly
+the same arithmetic, but the path is untestable upstream because Matroska input
+is disabled in the shipped build (PLAN.md D2), so no reference output exists to
+compare against.
+
+Consequences measured on the fixture:
+- HLS/DASH advertise **63.398 s** where the source is 60.184 s (a 3.2 s phantom
+  tail, 16 segments instead of 15);
+- the bogus duration exceeds `0xffffffff`, so the init builder takes the 64-bit
+  `tkhd` path and emits the malformed box described in A6 - the DASH init is
+  unplayable;
+- the earliest negative deltas sit in the first GOP (frame 110 of 1443), so this
+  is not a cut-boundary artifact.
+
+Fix direction (not applied): clamp/repair non-positive deltas at the GOP
+boundary, then verify the parsed frame table against ffprobe (60.184 s, 1443
+frames) and re-run `make check-real`. A unit test should synthesise a tiny MKV
+with the same out-of-order shape rather than depend on the 277 MB fixture.
+
+### A6. 64-bit `tkhd` declares 100 bytes but writes 104 (OPEN, latent)
+
+`internal/mp4/init_segment.go` uses `tkhd64Size = 8 + 92 = 100`
+(port of `ATOM_HEADER_SIZE + sizeof(tkhd64_atom_t)`), but the writer emits the
+ISO v1 layout: 4+4 version/header, 8+8 creation/modification, 4+4 track/reserved,
+8 duration, and a 60-byte trailer = **104 bytes**. The next box therefore starts
+4 bytes before the declared end.
+
+Reproduced today only through A5 (the bogus 77e9-tick duration is what makes
+`duration > 0xffffffff` true). Once A5 is fixed the path becomes latent again;
+it will be reached by genuinely long sources (> ~13.2 h at the 90 kHz timescale).
+
+The C's `tkhd64_atom_t` is 4 bytes short in the same place, so a correct fix is a
+**deviation** (D13 candidate) and needs a written note plus a fixture that
+legitimately exceeds 32 bits, not just the A5 side effect.
+
 ## B. Reference features not ported (each optional, each with its own gate)
 
 These do **not** affect parity in the current configuration — both servers refuse

@@ -10,6 +10,9 @@ reference/nginx-vod-module/
 # the exact bytes the goldens were captured from, so drift is detectable
 # without storing the media.
 tests/corpus/files/
+# Real-world fixture cut from a user's library (third-party media, ~277 MB):
+# tracked is only tests/corpus/make_real_fixture.sh, which pins both hashes.
+tests/corpus/real/
 tests/oracle/
 # NOTE: do NOT ignore tests/goldens/**/*.mp4 - gitignore matches DIRECTORIES too,
 # and every fixture's golden directory is named <file>.mp4/ or <file>.mkv/, so

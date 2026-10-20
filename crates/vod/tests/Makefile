@@ -21,6 +21,7 @@
 #   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
 #   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
 #   make check-player         decode oracle/reference/Go streams with ffmpeg (H5)
+#   make check-real           the real-world 1-min fixture (1080p, 2x FLAC, MKV)
 #   make scoreboard           how good is the port right now, on the L0-L5 ladder (H6)
 #   make record-parity / check-parity   every request shape vs the reference (128 probes)
 #   make clean
@@ -39,7 +40,7 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
 
 .PHONY: help corpus oracle serve serve-if-needed stop-serve dump clean \
         check-oracle check-url check-grammar check-goldens check-webm \
-        check-subtitles check-subtitles-go check-player check-player-url \
+        check-subtitles check-subtitles-go check-player check-player-url check-real \
         capture-goldens selftest \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
@@ -224,6 +225,11 @@ check-webm:
 # source, and check A/V sync. Builds and serves the Go server on its own port.
 check-player:
 	@bash $(HERE)/player/run.sh
+
+# Real-world fixture (opt-in): 277 MB, user-supplied, not baked into the
+# reference images. See tests/corpus/make_real_fixture.sh.
+check-real:
+	@bash $(HERE)/real/run.sh
 
 check-player-url:
 	@test -n "$(URL)" || { echo "usage: make check-player-url URL=http://host/index.m3u8"; exit 2; }

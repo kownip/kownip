@@ -280,6 +280,32 @@ defect explains the audio case: its init declares exactly one track and every
 fragment's blocks use track 1, yet ffprobe reports two streams (`#0` with 601
 frames, `#1` with no frame count) purely because of the stray trailing data.
 
+## Real-world fixture (opt-in, `make check-real`)
+
+The synthetic corpus is deliberately small and clean; it did not trigger the
+problems a real 1080p file does. `tests/corpus/real/real_world_1min.mkv` is a
+60 s stream copy of a 7.7 GB H.264 + 2x FLAC Matroska file (1920x1080, 23.976 fps,
+jpn audio tracks), cut with `tests/corpus/make_real_fixture.sh`, which pins the
+source hash and the output hash. The media is **not committed**: it is a
+third-party excerpt and `tests/corpus/real/` is gitignored.
+
+Why it is not in the reference sweeps: both reference images `COPY
+tests/corpus/files` at build time, and a Matroska file's ground truth is the
+ffmpeg oracle (the shipped reference cannot read Matroska at all). Running the
+fixture through `make check-real` keeps `make ci` meaningful instead of 404ing
+on a file the images do not contain.
+
+What it found on its first run (all registered, none silently skipped):
+
+| Finding | Where |
+|---|---|
+| MKV frame durations go negative on a real B-frame file; the parsed video track sums to 77,309,474 s for 60.184 s of media, so playlists advertise 63.398 s | **A5** in docs/backlog.md |
+| That bogus duration forces the 64-bit `tkhd` path, whose declared size is 4 bytes short, so the DASH init is malformed and undecodable | **A6** |
+| FLAC in HLS fMP4 still returns 500 for the init (already known) | **A4** |
+
+The check reports these as `KNOWN` with their backlog id and fails only on
+unexpected behaviour; `STRICT=1` makes known defects fail too.
+
 ## Known gaps (deliberately visible, never silently green)
 
 * **WebM output is not verified.** The verifier has no EBML/WebM timing parser,
