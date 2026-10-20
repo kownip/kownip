@@ -13,6 +13,7 @@ import (
 	"syscall"
 	"time"
 
+	"vodserver/internal/httpx"
 	"vodserver/vod"
 )
 
@@ -20,6 +21,8 @@ func main() {
 	root := flag.String("root", "tests/corpus/files", "content root serving the source files")
 	listen := flag.String("listen", "127.0.0.1:8080", "listen address")
 	segmentDuration := flag.Uint64("segment-duration", 4000, "segment duration in milliseconds (vod_segment_duration)")
+	pprofAddr := flag.String("pprof", "",
+		"serve net/http/pprof on this address (e.g. 127.0.0.1:6060); off by default (backlog C3)")
 	cacheValidate := flag.Bool("cache-validate", false,
 		"reparse a cached file when its size or mtime changed (PLAN.md D5; off by default because the "+
 			"reference validates nothing and the fidelity gates measure that staleness)")
@@ -46,6 +49,21 @@ func main() {
 		IdleTimeout:       60 * time.Second,
 	}
 
+	var pprofSrv *http.Server
+	if *pprofAddr != "" {
+		pprofSrv = &http.Server{
+			Addr:              *pprofAddr,
+			Handler:           httpx.PprofHandler(),
+			ReadHeaderTimeout: 10 * time.Second,
+		}
+		go func() {
+			logger.Printf("pprof on http://%s (not exposed on the content listener)", *pprofAddr)
+			if err := pprofSrv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
+				logger.Fatalf("pprof listen: %v", err)
+			}
+		}()
+	}
+
 	go func() {
 		logger.Printf("listening on http://%s serving %s (segment %dms)", *listen, *root, *segmentDuration)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
@@ -62,6 +80,11 @@ func main() {
 	defer cancel()
 	if err := srv.Shutdown(ctx); err != nil {
 		logger.Fatalf("shutdown: %v", err)
+	}
+	if pprofSrv != nil {
+		if err := pprofSrv.Shutdown(ctx); err != nil {
+			logger.Printf("pprof shutdown: %v", err)
+		}
 	}
 	logger.Printf("stopped")
 }

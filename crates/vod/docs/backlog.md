@@ -314,11 +314,16 @@ same `*Asset` and `LoadCount()==1`; a warm call leaves it at 1.
 404, `LoadCount()==1`, and a retry re-executes (errors are not cached).
 Stable under `go test -race -count=3`.
 
-### C3. `pprof` behind a flag
+### C3. ~~`pprof` behind a flag~~ — **DONE 2026-10-20**
 
-No profiling endpoint exists, so CPU in a cold burst can only be guessed at.
-Cost: ~5 lines plus a flag. Gate: none beyond "it serves when enabled and is off
-by default".
+`cmd/vod -pprof <addr>` starts the standard `net/http/pprof` endpoints on a
+**separate listener**; the content mux never serves them (the server rejects
+anything outside `/local/` before routing). Off by default; the main server's
+shutdown also stops it.
+
+Evidence: `TestPprofHandlerIsSeparate` (the handler serves `/debug/pprof/` and
+`/debug/pprof/cmdline`), `TestPprofNotOnContentMux` (the real serving mux 404s
+both), and an end-to-end run: content port 404, pprof port 200.
 
 ### C4. Benchmark harness (H8)
 
