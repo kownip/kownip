@@ -22,6 +22,7 @@
 #   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
 #   make check-player         decode oracle/reference/Go streams with ffmpeg (H5)
 #   make scoreboard           how good is the port right now, on the L0-L5 ladder (H6)
+#   make record-parity / check-parity   every request shape vs the reference (128 probes)
 #   make clean
 
 SHELL      := /bin/bash
@@ -47,7 +48,7 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
         scoreboard scoreboard-json scoreboard-baseline
 
 help:
-	@sed -n '3,25p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
+	@sed -n '3,26p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
 
 corpus:
 	@bash $(HERE)/corpus/make_corpus.sh $(CORPUS)
@@ -239,6 +240,16 @@ scoreboard-json:
 
 scoreboard-baseline:
 	@python3 $(HERE)/progress.py --go-base $(GO_BASE) --update-baseline
+
+# Functional parity audit (not part of `ci`: it gates the PORT, and it is expected
+# to report the open gaps listed in docs/backlog.md section A until they close).
+record-parity:
+	@python3 $(HERE)/parity/probe_matrix.py record --base http://127.0.0.1:$(REF_PORT)
+
+check-parity:
+	@test -n "$(BASE)" || { echo "check-parity: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
+	@python3 $(HERE)/parity/probe_matrix.py compare --base $(BASE) \
+		--golden $(HERE)/parity/goldens/reference.json
 
 dump:
 	@$(PYTHON) $(HERE)/tools/mp4dump.py $(FILE)

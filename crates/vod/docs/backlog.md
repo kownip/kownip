@@ -1,0 +1,170 @@
+# Backlog — work deliberately deferred
+
+Everything here is known, measured and **not being worked on**. Each item carries
+why it matters, what evidence exists, roughly what it costs, and the gate that
+would let us call it done. Nothing in this file is a wish — every entry traces to
+something we ran.
+
+Rules that apply to every entry:
+
+- **No item starts without its gate.** A backlog item that cannot be verified is
+  not ready to start; write the gate first.
+- **Performance work starts only after D11 is registered** (see C6): the port's
+  read strategy contradicts two of the plan's own design principles, and that
+  exception must be on record before optimising around it.
+- **Parity means behaviour, not speed.** Items in §A change what a client can
+  fetch or receive; items in §C change only cost.
+
+Status as of 2026-10-20, with the parity audit at 111/128 (the 17 differences are
+all in §A) and M4 (MPEG-TS) in flight.
+
+---
+
+## A. Parity gaps — needed for "works like the original"
+
+### A1. Single-track DASH manifest reports the wrong duration  *(P0)*
+
+`manifest-v1.mpd` (video only) says `PT12.021S`; the reference says `PT12.000S`.
+`manifest-a1.mpd` matches on both, because for an audio-only request the audio
+track *is* the longest. So the rule is: a manifest's `mediaPresentationDuration`
+is the max over the **served** tracks, not over the whole asset.
+
+- **Evidence**: parity probe `dash|avc_aac.mp4|manifest-v1.mpd` — "body differs
+  (same length)"; `diff` shows only that one attribute.
+- **Where**: `internal/httpx/server/server.go`, `handleDASHManifest` — it passes
+  `Timing: media.ClipTiming{TotalDuration: asset.DurationMillis}`.
+- **Cost**: one line plus a test; blocked only because M4 owns that file today.
+- **Gate**: parity probe matches, and a unit test on a single-track request with
+  audio longer than video (12.000 s vs 12.021 s is exactly the corpus case).
+
+### A2. Iframe playlist (HLS)
+
+The reference serves `iframes.m3u8` for the `hls` location — 845 bytes for
+`avc_aac.mp4`, a playlist of keyframe-only segments — and answers **400** for
+`hlsfmp4` and for codecs outside the TS mask (HEVC, VP9). The port answers
+**404** in all three cases.
+
+- **Evidence**: parity probes `hls|*|iframes{,-v1-a1}.m3u8` (200 → 404) and
+  `hlsfmp4|*|iframes.m3u8`, `hls|hevc_aac.mp4|iframes.m3u8` (400 → 404).
+- **Why it is not "just a playlist"**: the reference derives its sizes from a
+  segmenter simulation pass (TS), so the `hls` form needs M4's muxer; the 400
+  shapes are a status fix in the same handler.
+- **Cost**: medium — the playlist itself is ~200 LOC on top of the segmenter, but
+  it needs goldens captured from the reference (the capture script does not cover
+  `iframes` yet).
+- **Gate**: parity probes green; new `iframes` goldens byte-identical against the
+  reference; `verify_timing` accepts the playlist it produces (its segment list
+  is a subset, not a timeline).
+
+### A3. Request surface that has never been probed
+
+The parity matrix covers 128 shapes and is honest about them, but these are absent
+and therefore **parity is not yet claimed** for them:
+
+| Shape | Parser | Behaviour |
+|---|---|---|
+| `-i<N>` index shift | parsed (`router.go:489-501`) | never exercised end to end |
+| `-c<N>` clip | parsed | engine is single-clip; the reference answers 400 on a single file (measured), so parity may already hold — needs a probe to say so |
+| `thumb-*.jpg` | no route | reference 400 (thumbnails disabled in this config) — matches, but only by accident of config |
+| TTML / `smpte-tt` | no handler | H2 skips it; corpus is WebVTT-only |
+| `encryption.key` with a key configured | route exists, no crypto | both 400 today; untested with encryption enabled |
+| `-s<N>` sequence (ABR) | parsed | non-goal (CONTEXT §8) |
+
+- **Cost**: small for the probes (add them to `tests/parity/probe_matrix.py`),
+  medium for anything that turns out to need real work.
+- **Gate**: every row either matches the reference or is explicitly registered as
+  a non-goal with a reason.
+
+---
+
+## B. Reference features not ported (each optional, each with its own gate)
+
+These do **not** affect parity in the current configuration — both servers refuse
+or ignore them — so they are feature work, not bugs.
+
+| Feature | State | Gate if taken on |
+|---|---|---|
+| AES-128 (key route + TS encryption) | absent; both servers 400 with no key configured | decrypt-and-compare against the reference, as its own test harness does |
+| Thumbnails (JPEG GOP) | absent; reference 400 (disabled in this config) | JPEG bytes + GOP alignment vs the reference |
+| ABR / multi-sequence (`-s`) | non-goal (CONTEXT §8) | multi-sequence playlists byte-identical |
+| TTML (`smpte-tt`) | absent; H2 skips the form | cue timing from the verifier, byte-identical to the reference |
+| Multi-clip / discontinuity (`-c`) | engine is single-clip | playlist + segment boundaries vs the reference |
+
+---
+
+## C. Performance and operational cost — deferred by decision (2026-10-20)
+
+Read `docs/request-flow.md` §4 and §10 first; this section is the follow-on.
+
+### C1. Metadata-only cache + range reads (the structural one)
+
+Today the port reads the whole file and parses every frame on a cache miss, then
+serves samples from RAM. The reference reads metadata only, parses frames bounded
+to the request, and pulls bytes through a read-cache planner.
+
+- **Why it matters**: cold-path cost and RSS scale with file size; a file bigger
+  than RAM fails on the port where the reference streams it. That is the one
+  place where "works the same" can become false (§A is unaffected).
+- **Why it is a workstream, not a patch**: the `Asset` shape must split into
+  metadata + optional frames; `ReadRequest` must be fed from `os.File.ReadAt`
+  instead of a buffer; the MKV reader is the hard half because its frame offsets
+  index a parsed buffer (`FrameWindow`), while MP4 offsets are already file
+  positions.
+- **Seam that makes it possible**: `media.Demuxer.ReadFrames` already returns
+  `ErrAgain`/`ReadRequest`; no writer or server API changes.
+- **Gate**: all existing byte-level gates unchanged (they must not move), plus a
+  large-file test proving service beyond RAM, plus measured cold/warm numbers.
+
+### C2. Single-flight parsing (small, high value)
+
+`LoadAsset` parses outside the cache lock, so N concurrent first-requests parse
+the same file N times. Cost: ~20 lines. Gate: a test with N concurrent cold
+requests asserting one parse; a counter to prove it.
+
+### C3. `pprof` behind a flag
+
+No profiling endpoint exists, so CPU in a cold burst can only be guessed at.
+Cost: ~5 lines plus a flag. Gate: none beyond "it serves when enabled and is off
+by default".
+
+### C4. Benchmark harness (H8)
+
+Cold/warm x manifest/init/segment x concurrency, ABBA-interleaved, the Go binary in
+a container beside `vod-ref` with the same `--cpus`, JSON + table, **no
+thresholds, not in CI**. This is what makes C1/C2 measurable and stops the
+native-vs-container and path-keyed-cache confounds from producing fiction.
+
+### C5. Large-file / memory envelope test
+
+Even without C1: a test that serves a ~1 h file end to end and records RSS turns
+the "files that fit in memory" claim into a measured boundary instead of a comment.
+
+### C6. Register D11 (do this before any of the above)
+
+The whole-file read / single-parse choice contradicts plan principles 5 and 6
+("not a direct open-file-and-parse path", "partial reads are the normal case"). It
+is documented in `engine.go` and nowhere in the deviation register. One paragraph
+in PLAN.md §9: what the deviation is, why it was taken, what it costs, and the
+seam that reverses it.
+
+---
+
+## D. Coverage debts (harness, not port)
+
+| Debt | Why it exists | Gate |
+|---|---|---|
+| AV1 has no fixture | the parser and writers handle AV1 generically; nothing exercises it, so "supports AV1" is untested | one AV1 fixture + frame goldens + a DASH WebM run |
+| TS byte-equality policy undecided | the differential now compares TS at sample level as well as raw; after M4 we must decide whether raw equality is required or sample equality suffices (as we did for multi-track fMP4) | a written decision + an allow-list entry if the answer is "sample" |
+| H2's two skips (`smpte-tt`, mapped-mode master) | the corpus has no such input | fixtures + checks, or a written non-goal |
+| H5's `--allow-undecodable-webm` | exists because the *reference's* WebM is broken (D9) | revisit only if the reference is ever fixed |
+
+---
+
+## E. After M4 lands
+
+1. Re-run the parity audit; expect every row except §A2 (iframes) to match
+   (`python3 tests/parity/probe_matrix.py compare --base <go> --golden tests/parity/goldens/reference.json`).
+2. Fix A1 immediately (server.go becomes free).
+3. Re-baseline PLAN.md §2.1 and `tests/progress/baseline.json`; the expected state
+   is goldens 28/0 against the Go server and rungs L0-L5 covered.
+4. Decide the TS byte-equality policy (D).

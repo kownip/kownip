@@ -81,6 +81,11 @@ carry the last-GOP signature.
 ```
 
 The **Go server** is the fourth target: same corpus, same checks, same thresholds.
+
+**Deferred work lives in `docs/backlog.md`** — parity gaps, reference features not
+ported, and the performance/operational items we decided not to touch yet. Every
+entry is numbered, carries its measured evidence, and names the gate that would
+close it. Register D11 (C6 there) before starting any of the performance items.
 A green run must mean the same thing for it as for the reference.
 
 ### 2.2 The seven rules
