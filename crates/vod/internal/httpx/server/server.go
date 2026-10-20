@@ -320,8 +320,7 @@ func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset)
 		// the reference reports "unidentified request" (400) here.
 		return nil, httpx.BadRequest("unidentified request")
 	case httpx.KindHLSIframes:
-		// The iframe playlist needs the TS-muxer simulation sizes (W11).
-		return nil, httpx.NotFound("iframe playlist is not implemented yet (M4/W11)")
+		return s.handleIframe(route, asset)
 	case httpx.KindHLSMaster:
 		return s.handleHLSMaster(route, r, asset)
 	case httpx.KindHLSIndex:
@@ -437,6 +436,48 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 		MediaTypeVOD:      true,
 		ClipCount:         1,
 		HasMultiSequences: false,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &response{body: body, contentType: hls.ContentTypeM3U8}, nil
+}
+
+// handleIframe serves the HLS iframe playlist. Port of
+// ngx_http_vod_hls_handle_iframe_playlist
+// (reference/nginx-vod-module/ngx_http_vod_hls.c:504-571): encryption and
+// audio filtering cannot occur on this server (no key configured,
+// single-clip assets), so the live gates are the container refusal (fMP4,
+// including the forced container on the hlsfmp4 location — VOD_BAD_REQUEST)
+// and the simulation itself. Codecs outside the TS mask (VP9/Opus) never
+// reach the gate: ServeTracks already refuses them with 400, exactly like
+// the reference's validate_streams on a REQUEST_CLASS_OTHER request.
+func (s *Server) handleIframe(route *httpx.Route, asset *httpx.Asset) (*response, error) {
+	if route.Proto == httpx.ProtoHLSFMP4 {
+		return nil, httpx.BadRequest("iframes playlist not supported with fmp4 container")
+	}
+	tracks, points, target, err := s.engine.IframePlaylist(route, asset)
+	if err != nil {
+		return nil, err
+	}
+	if hlsContainer(route, tracks) == hls.ContainerFMP4 {
+		return nil, httpx.BadRequest("iframes playlist not supported with fmp4 container")
+	}
+	conf := hls.DefaultConfig()
+	entries := make([]hls.IframeEntry, len(points))
+	for i, p := range points {
+		entries[i] = hls.IframeEntry{
+			SegmentIndex: p.SegmentIndex,
+			DurationMs:   p.DurationMs,
+			Offset:       p.Offset,
+			Size:         p.Size,
+		}
+	}
+	body, err := hls.BuildIframePlaylist(&hls.IframeParams{
+		Conf:           conf,
+		TargetDuration: target,
+		Tracks:         hlsTracks(tracks),
+		Entries:        entries,
 	})
 	if err != nil {
 		return nil, err

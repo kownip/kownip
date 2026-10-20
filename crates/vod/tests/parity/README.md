@@ -48,12 +48,19 @@ Exit: 0 all match/allowed, 1 a real divergence, 2 the tool could not run.
 
 ## Current reading (2026-10-20, after M4)
 
-128 probes: **116 match, 12 differ — every one an iframe-playlist row.** The 17 are three groups, and none is
+128 probes: **128 match, 0 differ.** The 12 iframe-playlist rows that were the last
+gap now pass (backlog A2 closed 2026-10-20). The 17 are three groups, and none is
 mysterious:
 
-| group | count | cause | status |
-|---|---|---|---|
-| iframe playlist rows | 12 | 4 are `hls` with TS codecs (`avc_aac`, `avc_ac3`), where the reference serves 200 and the port answers 404; 8 are `hlsfmp4` and masked codecs (HEVC/VP9 over TS), where the reference itself answers 400 and the port answers 404 | **the only open parity gap** (backlog A2): the 200 shapes need the segmenter simulation pass plus the playlist; the 400 shapes are a status fix in the same handler |
+All 128 probes match. The iframe rows were closed by a size-only TS simulation
+plus `EXT-X-I-FRAMES-ONLY` with relative URIs and `EXT-X-BYTERANGE`; see
+docs/backlog.md A2 for the verification (byte-identical playlists, ranges that
+slice our own segments exactly, and matching 400 refusals).
+
+One thing the matrix does not cover, found by an extra check and recorded rather
+than hidden: `avc_aac_allkey`'s iframe playlist differs from the reference's
+because deviation **D7** changes our TS byte layout (we inline SPS/PPS when `stss`
+is absent). That playlist is self-consistent against our own segments.
 
 Closed since the first recording (both were real, both are now verified):
 

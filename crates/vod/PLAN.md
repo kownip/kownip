@@ -65,6 +65,8 @@ subtitles           56/58 checks, 2 skipped (reference side-file assets)
 goldens             28 matched / 0 failed;  HTTP 22/22;  selftest 26/26
 differential        19/30 pass + 11 allowed (registered deviations D7/D9/D10 and the
                     documented multi-track interleave split), 0 unexplained differences
+parity              128/128 request shapes (fixtures x protocols x artifacts) match the
+                    reference; the iframe playlist closed the last 12 on 2026-10-20
 
 T10 hardening: limits are enforced by the readers (end-to-end tests prove
 over-limit rejected / exact-limit accepted for track count, frame size, duration,

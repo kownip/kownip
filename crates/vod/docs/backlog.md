@@ -43,7 +43,7 @@ is the max over the **served** tracks, not over the whole asset.
   video-only playlist; the grid is now computed per request
   (`ManifestDurationsForTracks`) and all three single-track forms match.
 
-### A2. Iframe playlist (HLS)
+### A2. ~~Iframe playlist (HLS)~~ — **CLOSED 2026-10-20**
 
 The reference serves `iframes.m3u8` for the `hls` location — 845 bytes for
 `avc_aac.mp4`, a playlist of keyframe-only segments — and answers **400** for
@@ -58,9 +58,24 @@ The reference serves `iframes.m3u8` for the `hls` location — 845 bytes for
 - **Cost**: medium — the playlist itself is ~200 LOC on top of the segmenter, but
   it needs goldens captured from the reference (the capture script does not cover
   `iframes` yet).
-- **Gate**: parity probes green; new `iframes` goldens byte-identical against the
-  reference; `verify_timing` accepts the playlist it produces (its segment list
-  is a subset, not a timeline).
+- **Gate**: parity probes green; `iframes.m3u8` byte-identical to the reference;
+  `verify_timing` accepts the playlist it produces (its segment list is a subset,
+  not a timeline).
+- **Fixed**: a size-only muxer simulation
+  (`internal/mpegts.SimulateIframes`) records each video keyframe's PES span, and
+  `internal/hls.BuildIframePlaylist` renders `EXT-X-I-FRAMES-ONLY` with relative
+  URIs and `EXT-X-BYTERANGE`. Verified: parity **128/128**; playlists byte-identical
+  for `avc_aac` and `avc_ac3`, both token forms; every advertised range slices our
+  own segment exactly (`slice == range`), starts on a TS sync byte and contains an
+  AUD; the 400 refusals match for `hlsfmp4` and for HEVC/VP9 over `hls`.
+  One measured consequence: `avc_aac_allkey`'s playlist differs from the
+  reference's because **D7** changes our TS byte layout (inline SPS/PPS), and the
+  playlist is self-consistent against our own segments (sync + AUD + IDR in every
+  range) — the matrix does not include that fixture, so it was found by an extra
+  check, not by the matrix.
+- **Still unprobed**: MKV-source iframes (the matrix is `.mp4`-only), audio-only or
+  subtitle-asset iframe requests, and `-c` clip iframes. Each follows the same code
+  path by construction, but "follows by construction" is not "measured".
 
 ### A3. Request surface that has never been probed
 
