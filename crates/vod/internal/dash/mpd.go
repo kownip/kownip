@@ -672,6 +672,34 @@ func eac3ChannelConfig(layout uint64) uint32 {
 	return result
 }
 
+// dashLang ports the DASH emission half of the reference's language contract.
+//
+// Provenance (backlog A2b / deviation D12): the reference DASH writer prints
+// tags.lang_str verbatim (dash_packager_write_mpd_period,
+// dash_packager.c:861-869, 887-933) — it never defaults. The "und" the
+// reference emits for Matroska sources comes from the MKV parser, which keeps
+// the raw track language untouched (tags.lang_str = track.language,
+// mkv_format.c:941; lang_parse("und") returns 0 but lang_str stays "und").
+// The MP4 parser instead resolves through the language table at parse time,
+// where "und" (row 0, never hashed) resolves to nothing and both lang_str
+// and label stay empty (mp4_parser.c:531-541), so MP4 "und" tracks take the
+// no-lang AdaptationSet header on both sides.
+//
+// Our engine funnels every non-subtitle track through resolveLanguage
+// (internal/httpx/lang.go), which maps the MKV-kept "und" to "" while keeping
+// the "und" label — so an MKV audio set reaches emission as ("", "und") and
+// the header below would print lang="". Default the emitted lang back to
+// "und" (ISO 639-2 "undetermined") whenever the resolved string is empty but
+// the header is emitted at all. The header condition itself is unchanged, so
+// a track with neither lang nor label (MP4 "und") still takes the no-lang
+// header and every MP4 golden stays byte-identical.
+func dashLang(langStr string) string {
+	if langStr == "" {
+		return "und"
+	}
+	return langStr
+}
+
 // periodCtx carries the per-manifest state threaded through the period loop
 // (write_period_context_t, dash_packager.c:205-217, reduced to the MPD
 // fields; fragment and extension parts are out of scope).
@@ -794,12 +822,15 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 			ref := tracks[set.tracks[0]]
 			if ref.Info.Tags.LangStr != "" || ref.Info.Tags.Label != "" {
 				// port of VOD_DASH_MANIFEST_ADAPTATION_HEADER_AUDIO_LANG
+				// (A2b/D12: an empty resolved lang prints as "und", see
+				// dashLang; the header condition above is untouched so the
+				// no-lang case still takes the header below)
 				fmt.Fprintf(b, "    <AdaptationSet\n"+
 					"        id=\"%d\"\n"+
 					"        lang=\"%s\"\n"+
 					"        label=\"%s\"\n"+
 					"        segmentAlignment=\"true\">\n",
-					c.adaptID, ref.Info.Tags.LangStr, ref.Info.Tags.Label)
+					c.adaptID, dashLang(ref.Info.Tags.LangStr), ref.Info.Tags.Label)
 			} else {
 				// port of VOD_DASH_MANIFEST_ADAPTATION_HEADER_AUDIO
 				fmt.Fprintf(b, "    <AdaptationSet\n"+
@@ -830,11 +861,12 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 			if c.cfg.SubtitleFormat == SubtitleSMPTETT {
 				ref := tracks[set.tracks[0]]
 				// port of VOD_DASH_MANIFEST_ADAPTATION_HEADER_SUBTITLE_SMPTE_TT
+				// (A2b/D12: same empty-lang default as audio, see dashLang)
 				fmt.Fprintf(b, "    <AdaptationSet\n"+
 					"        contentType=\"text\"\n"+
 					"        lang=\"%s\"\n"+
 					"        label=\"%s\">\n",
-					ref.Info.Tags.LangStr, ref.Info.Tags.Label)
+					dashLang(ref.Info.Tags.LangStr), ref.Info.Tags.Label)
 				break
 			}
 			// WebVTT: one adaptation set with a single whole-file
@@ -847,7 +879,9 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 				curBase, _ = segmentListBase(c.base, c.setURI, cur)
 			}
 			// port of VOD_DASH_MANIFEST_ADAPTATION_SUBTITLE_VTT
-			// (dash_packager.c:133-144)
+			// (dash_packager.c:133-144; A2b/D12: same empty-lang default as
+			// audio, see dashLang — the textstream_<lang> id below keeps the
+			// raw RFC 5646 code, exactly like the C's lang_code argument)
 			fmt.Fprintf(b, "    <AdaptationSet\n"+
 				"        contentType=\"text\"\n"+
 				"        lang=\"%s\"\n"+
@@ -859,7 +893,7 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 				"        <BaseURL>%s%s-%s%s.vtt</BaseURL>\n"+
 				"      </Representation>\n"+
 				"    </AdaptationSet>\n",
-				cur.Info.Tags.LangStr, cur.Info.Tags.Label,
+				dashLang(cur.Info.Tags.LangStr), cur.Info.Tags.Label,
 				cur.RFC5646Lang, c.subID,
 				curBase, c.cfg.SubtitlePrefix, spec, repID)
 			c.subID++

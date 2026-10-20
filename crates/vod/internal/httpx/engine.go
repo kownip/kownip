@@ -27,6 +27,8 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"sync"
+	"sync/atomic"
 
 	"vodserver/internal/codec"
 	"vodserver/internal/media"
@@ -51,6 +53,33 @@ type Engine struct {
 	// mismatch. It is a flag rather than the default so the byte-identical
 	// tests keep measuring the reference's actual behaviour.
 	validateCache bool
+	// flights is the C2 single-flight table (docs/backlog.md C2): concurrent
+	// cold LoadAsset calls for the same cache key join one parse instead of
+	// each parsing the file. Guarded by mu; entries are deleted when the
+	// leader finishes, so the table holds only in-flight parses, never
+	// results (errors in particular are shared with the waiters, never
+	// cached as success).
+	mu      sync.Mutex
+	flights map[string]*flight
+	// loads counts uncached load-pipeline executions (one per leader parse,
+	// including failures). It is the C2 gate counter: N concurrent cold
+	// LoadAsset calls must advance it by exactly one.
+	loads atomic.Uint64
+	// beforeLoad is a test-only seam for the C2 gate (nil in production):
+	// the single-flight leader calls it, if set, before reading the file.
+	// A failing load is microseconds fast, so concurrent error-sharing would
+	// otherwise be timing-dependent; the test holds the leader here until
+	// every waiter has joined the flight.
+	beforeLoad func()
+}
+
+// flight is one in-flight uncached load. Waiters block on done, then read
+// asset/err: close(done) happens after both are written, so the read is
+// race-free without holding mu.
+type flight struct {
+	done  chan struct{}
+	asset *Asset
+	err   error
 }
 
 // SetCacheValidation turns the D5 opt-in validator on or off. Off is the
@@ -78,6 +107,7 @@ func NewEngine(root string, segmentDuration uint64) (*Engine, error) {
 		segConf:         conf,
 		cache:           newMetaCache(64),
 		maxMetadataSize: 64 << 20,
+		flights:         make(map[string]*flight),
 	}, nil
 }
 
@@ -121,6 +151,10 @@ const fullParseType = media.ParseFlagFramesAll |
 // LoadAsset returns the cached asset for (host, mappedPath), parsing the
 // file on a miss. The cache key is md5(host + mapped_uri) exactly like the
 // reference (cache.go; PLAN.md D5: no mtime validation, deliberately).
+//
+// Backlog C2: the parse runs under a single-flight group keyed like the
+// cache, so N concurrent cold requests perform exactly one parse and share
+// its outcome (success pointer or error); only a success is cached.
 func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 	key := fileKey(host, mapped)
 	if a, ok := e.cache.get(key); ok {
@@ -132,6 +166,34 @@ func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 		// concurrent reader keeps its snapshot, exactly like an eviction).
 	}
 
+	e.mu.Lock()
+	if c, ok := e.flights[key]; ok {
+		e.mu.Unlock()
+		<-c.done
+		return c.asset, c.err
+	}
+	c := &flight{done: make(chan struct{})}
+	e.flights[key] = c
+	e.mu.Unlock()
+
+	asset, err := e.loadAndCache(key, mapped)
+
+	e.mu.Lock()
+	delete(e.flights, key)
+	c.asset, c.err = asset, err
+	e.mu.Unlock()
+	close(c.done)
+	return asset, err
+}
+
+// loadAndCache is the single-flight leader's work: read the file, parse it,
+// and cache the asset on success. Failures are returned to the leader and
+// its waiters but never cached, so the next request retries.
+func (e *Engine) loadAndCache(key, mapped string) (*Asset, error) {
+	e.loads.Add(1)
+	if e.beforeLoad != nil {
+		e.beforeLoad()
+	}
 	data, err := os.ReadFile(mapped)
 	if err != nil {
 		return nil, NotFound("failed to open %q", mapped)
@@ -211,18 +273,15 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 			return nil, mapDemuxerError(err)
 		}
 		offset = req.Offset
-		size := req.Size
-		if size == 0 {
-			size = 256 << 10
-		}
 		if offset >= uint64(len(data)) {
 			return nil, NotFound("failed to identify the file format")
 		}
-		end := offset + size
-		if end > uint64(len(data)) {
-			end = uint64(len(data))
-		}
-		buf = data[offset:end]
+		// The whole file is already in memory, so serve the reader every
+		// remaining byte instead of a fixed 64 KiB window. Large sections do
+		// not fit that window: the Cues index of a long MKV can be hundreds of
+		// KiB, and re-requesting the same window made this loop expire with
+		// ErrAgain ("need more data") -> 404.
+		buf = data[offset:]
 	}
 	if err != nil {
 		return nil, mapDemuxerError(err)
@@ -613,6 +672,12 @@ func (e *Engine) CacheStats() (hits, misses, evictions uint64) {
 	defer e.cache.mu.Unlock()
 	return e.cache.hits, e.cache.misses, e.cache.evictions
 }
+
+// LoadCount reports how many uncached load-pipeline executions have run: one
+// per single-flight leader, including failures. It is the backlog-C2 gate
+// counter (N concurrent cold LoadAsset calls advance it by exactly one) and
+// is otherwise unused in production.
+func (e *Engine) LoadCount() uint64 { return e.loads.Load() }
 
 // StatusCode maps an error to its HTTP status for the top-level handler.
 func StatusCode(err error) int {

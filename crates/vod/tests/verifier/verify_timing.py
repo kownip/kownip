@@ -43,9 +43,32 @@ def init_track_map(client, init_url, source):
         return {}
     resp = client.get(init_url)
     if resp.status != 200:
+        # A manifest that advertises EXT-X-MAP but cannot serve it is broken:
+        # the stream is unplayable. This used to log and return {}, so the
+        # verdict still passed - backlog D's EXT-X-MAP hole, which hid a 500
+        # init on hlsfmp4 avc_flac.mkv (backlog A4).
+        STRUCTURAL.append({"kind": "init segment is not served",
+                           "url": init_url, "http_status": resp.status})
         log("  ! init segment %s returned %d" % (init_url, resp.status))
         return {}
-    info = mp4parse.parse_init_segment(resp.body)
+    try:
+        info = mp4parse.parse_init_segment(resp.body)
+    except Exception as e:  # noqa: BLE001 - any parser failure is structural
+        STRUCTURAL.append({"kind": "init segment is not parseable",
+                           "url": init_url, "detail": str(e)})
+        log("  ! init segment %s is not parseable: %s" % (init_url, e))
+        return {}
+    # parse_init_segment is deliberately lenient (it walks what it can), so a
+    # non-MP4 body comes back as an empty structure instead of raising. An
+    # init a player can use needs a brand, a moov and at least one track.
+    if not info.get("brands") or b"moov" not in (info.get("boxes") or []) \
+            or not info.get("tracks"):
+        STRUCTURAL.append({"kind": "init segment is not a valid ISO-BMFF init",
+                           "url": init_url,
+                           "brands": info.get("brands"),
+                           "boxes": info.get("boxes")})
+        log("  ! init segment %s is not a valid ISO-BMFF init" % init_url)
+        return {}
     track_map = {}
     for t in info["tracks"]:
         handler = t["handler"]
@@ -134,6 +157,8 @@ def init_track_map_webm(client, init_url, mime_hint=None):
         return {}, webmparse.DEFAULT_TIMECODE_SCALE_NS
     resp = client.get(init_url)
     if resp.status != 200:
+        STRUCTURAL.append({"kind": "init segment is not served",
+                           "url": init_url, "http_status": resp.status})
         log("  ! init segment %s returned %d" % (init_url, resp.status))
         return {}, webmparse.DEFAULT_TIMECODE_SCALE_NS
     if not webmparse.is_ebml(resp.body):

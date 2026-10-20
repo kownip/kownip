@@ -77,16 +77,27 @@ The reference serves `iframes.m3u8` for the `hls` location — 845 bytes for
   subtitle-asset iframe requests, and `-c` clip iframes. Each follows the same code
   path by construction, but "follows by construction" is not "measured".
 
-### A2b. DASH `lang` default for a language-less track (D12)
+### A2b. ~~DASH `lang` default for a language-less track~~ (D12) — **CLOSED 2026-10-20**
 
 A `.mkv` whose tracks declare no language gets `lang=""` in the MPD where the
 reference writes `lang="und"`. Found 2026-10-20 while checking MKV support; the
 HLS master is unaffected (neither side emits `LANGUAGE`), and every MP4 fixture
 already carries `und` in `mdhd`, so no golden moved.
 
-Fix: default to `und` where the MPD emits the attribute, then prove the MP4
-golden set (`make -C tests check-goldens`, 28/28) is unchanged and re-run the
-ladder. Registered as **D12** in PLAN.md §9.
+**Fixed** at the DASH emission layer (`internal/dash`, `dashLang`), not in the
+MKV parser: the pipeline resolves `und` to `""` while keeping the `und` label,
+so the audio AdaptationSet header printed `lang=""`. The header condition is
+untouched, so a track with neither language nor label (every MP4 `und` track)
+still takes the no-lang header and the 28 MP4 goldens stay byte-identical.
+
+Evidence: fresh server, `avc_aac.mkv` MPD vs `:8002` now differs only in the
+registered items (D1 duration, D8's extra `<S d="21"/>`, the bandwidth values
+that follow from the duration); `lang="und"` and `label="und"` are identical.
+`TestAudioAdaptationLangDefaultUnd` covers empty→und, a real code untouched, and
+the no-language case staying headerless. Goldens 28/28, `make ci` green.
+
+Note: the file does carry `Language: und` on both tracks (ffprobe hides it); the
+pipeline-visible state is `("", "und")`, which is what the fix targets.
 
 ### A3. Request surface that has never been probed
 
@@ -266,12 +277,42 @@ to the request, and pulls bytes through a read-cache planner.
   `ErrAgain`/`ReadRequest`; no writer or server API changes.
 - **Gate**: all existing byte-level gates unchanged (they must not move), plus a
   large-file test proving service beyond RAM, plus measured cold/warm numbers.
+- **Scoped 2026-10-20, not started** (C2 landed first). The demuxer half already
+  exists: `route.Desc.ParseType` is transcribed per request class
+  (`internal/httpx/router.go`), `mp4.ReadFrames` honours `p.Range`, and
+  `mkv.ReadFrames` already plans Cues windows from it. What remains is all
+  engine-side: a two-tier cache (metadata-only `Asset` + per-request frames),
+  `LoadAssetForRoute` computing parse params from the descriptor and segment
+  range, `ReadAt`-fed `ReadRequest` loops (including the MP4 `moov`-at-end seek
+  loop that is currently a memory-slice walk), and the MKV hard half — frame
+  offsets index the window buffer, so they must become `windowBase+offset` file
+  positions with per-request window retention. Every body path that reads
+  `Asset.Data` today (`bodies.go` sample source, `ts.go`'s `hasStss`,
+  `subtitles.go`) must move with it.
+  The byte-identity risk to pin first: a windowed parse (especially the D1
+  trailing-frame duration) must equal the full-table slice frame-for-frame
+  before any body changes.
+  Status-quo measurement for comparison: a cold `LoadAsset` heap delta is
+  approximately the file size (`avc_aac.mp4`: 3,206,152 B file, ~3,201,920 B
+  delta; `avc_aac.mkv`: 3,202,021 B file plus a `FrameWindow` alias,
+  ~3,234,584 B delta), and **every** request class reads the whole file — a
+  manifest reads 3.2 MB to produce ~1 KB of text.
 
-### C2. Single-flight parsing (small, high value)
+### C2. ~~Single-flight parsing~~ — **CLOSED 2026-10-20**
 
-`LoadAsset` parses outside the cache lock, so N concurrent first-requests parse
-the same file N times. Cost: ~20 lines. Gate: a test with N concurrent cold
-requests asserting one parse; a counter to prove it.
+`LoadAsset` parsed outside the cache lock, so N concurrent first-requests parsed
+the same file N times. **Fixed** with a hand-rolled single-flight table in
+`internal/httpx/engine.go`: the first caller parses, waiters block on the
+flight's `done` channel and share its result, errors are shared but never
+cached, and entries are removed when the leader finishes. `Engine.LoadCount()`
+is the gate instrument; `beforeLoad` is a test-only seam that holds the leader
+so error-sharing is deterministic.
+
+`TestSingleFlightOneParse`: 20 concurrent cold loads of one file all receive the
+same `*Asset` and `LoadCount()==1`; a warm call leaves it at 1.
+`TestSingleFlightErrorShared`: 20 concurrent loads of a missing path all get the
+404, `LoadCount()==1`, and a retry re-executes (errors are not cached).
+Stable under `go test -race -count=3`.
 
 ### C3. `pprof` behind a flag
 
@@ -308,7 +349,7 @@ performance workstream starts from the register rather than from memory.
 
 | Debt | Why it exists | Gate |
 |---|---|---|
-| **The fixture sweep never fetches `EXT-X-MAP`** (found 2026-10-20) | `run_reference.sh` reads the media playlist and the first segment, so a broken init is invisible: `hlsfmp4 avc_flac.mkv` reported a pass while `init-v1-a1.mp4` returned **500** (backlog A4) | when a playlist declares `EXT-X-MAP`, fetch it, require 200 and a parseable init, and count it in the tally |
+| ~~The fixture sweep never fetches `EXT-X-MAP`~~ — **DONE 2026-10-20** | the verifier *did* fetch the init but `init_track_map` logged a non-200 and returned `{}` without recording a structural error, so `hlsfmp4 avc_flac.mkv` passed while its init returned 500 (A4). `parse_init_segment` is also deliberately lenient, so junk came back as an empty structure | now a structural failure: non-200, unparseable, or a body without brands/`moov`/tracks fails the verdict, for MP4 and WebM. `tests/verifier/test_init_gate.py` (4 unit tests, in `ci` as `check-verifier`) plus an end-to-end proof: a synthetic playlist whose init returns 500 yields `FAILED`/exit 1, the same playlist with a valid init yields `PASSED`/exit 0 |
 | AV1 has no fixture | the parser and writers handle AV1 generically; nothing exercises it, so "supports AV1" is untested | one AV1 fixture + frame goldens + a DASH WebM run |
 | TS byte-equality policy undecided | the differential now compares TS at sample level as well as raw; after M4 we must decide whether raw equality is required or sample equality suffices (as we did for multi-track fMP4) | a written decision + an allow-list entry if the answer is "sample" |
 | H2's two skips (`smpte-tt`, mapped-mode master) | the corpus has no such input | fixtures + checks, or a written non-goal |

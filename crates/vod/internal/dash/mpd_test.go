@@ -516,6 +516,57 @@ func TestLiveHeader(t *testing.T) {
 	}
 }
 
+// TestAudioAdaptationLangDefaultUnd pins backlog A2b / deviation D12 at the
+// exact emission site (the AUDIO_LANG AdaptationSet header in writePeriod):
+// an empty resolved language prints as lang="und" (ISO 639-2 "undetermined"),
+// matching the reference for Matroska sources whose "und" the engine's
+// resolveLanguage maps to "" (internal/httpx/lang.go) while keeping the
+// "und" label. A real language is left alone, and a track with neither lang
+// nor label (MP4 "und", resolved to ("","") at parse per mp4_parser.c:531-541)
+// still takes the no-lang header, so every MP4 golden stays byte-identical.
+func TestAudioAdaptationLangDefaultUnd(t *testing.T) {
+	build := func(lang, label string) string {
+		a := audioTrack(media.CodecAAC, "mp4a.40.2", 128000, 12021, 48000, 0)
+		a.Info.Tags.LangStr = lang
+		a.Info.Tags.Label = label
+		got, err := BuildMPD(DefaultConfig(), testSegConf(), "http://x/", singleClipInput([]Track{a}, 12021))
+		if err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+
+	// empty resolved lang (MKV "und" after engine resolution) -> "und"
+	got := build("", "und")
+	if !strings.Contains(got, "lang=\"und\"\n") {
+		t.Errorf("empty lang must default to und:\n%s", got)
+	}
+	if !strings.Contains(got, "label=\"und\"\n") {
+		t.Errorf("label must be preserved:\n%s", got)
+	}
+	if strings.Contains(got, "lang=\"\"\n") {
+		t.Errorf("must not emit an empty lang:\n%s", got)
+	}
+
+	// real language passes through untouched
+	got = build("en", "English")
+	if !strings.Contains(got, "lang=\"en\"\n") {
+		t.Errorf("real lang must be left alone:\n%s", got)
+	}
+	if strings.Contains(got, "lang=\"und\"") {
+		t.Errorf("real lang must not be defaulted:\n%s", got)
+	}
+
+	// neither lang nor label (MP4 "und") -> no lang/label attributes at all
+	got = build("", "")
+	if strings.Contains(got, "lang=") {
+		t.Errorf("lang-less track must take the no-lang header:\n%s", got)
+	}
+	if strings.Contains(got, "label=") {
+		t.Errorf("label-less track must take the no-lang header:\n%s", got)
+	}
+}
+
 func TestExpandSegmentTemplate(t *testing.T) {
 	got := ExpandSegmentTemplate("http://x/fragment-$Number$-$RepresentationID$.m4s", 4, "a1-x3")
 	if got != "http://x/fragment-4-a1-x3.m4s" {

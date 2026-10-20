@@ -15,6 +15,7 @@
 #   make record-http / check-http / check-http-mkv   HTTP-semantics suite (H3)
 #   make check-differential-a two reference builds must be byte-identical on .mp4 (H4)
 #   make selftest             prove the verifier detects injected faults
+#   make check-verifier       unit-test the verifier's init-segment gate
 #   make ci                   the whole reference-facing gate in one command
 #   make ci-go BASE=http://...  ... plus the Go-server sweep against a live port
 #   make go-test              build, vet and test the Go module
@@ -40,7 +41,7 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
 
 .PHONY: help corpus oracle serve serve-if-needed stop-serve dump clean \
         check-oracle check-url check-grammar check-goldens check-webm \
-        check-subtitles check-subtitles-go check-player check-player-url check-real \
+        check-subtitles check-subtitles-go check-player check-player-url check-real check-verifier \
         capture-goldens selftest \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
@@ -127,6 +128,11 @@ check-goldens:
 selftest:
 	@bash $(HERE)/selftest/run.sh
 
+# Unit test for the verifier itself: an advertised init that is missing, errors
+# or is not a usable ISO-BMFF init must fail the verdict (backlog D).
+check-verifier:
+	@$(PYTHON) $(HERE)/verifier/test_init_gate.py
+
 check-url:
 	@test -n "$(URL)" || (echo "usage: make check-url URL=http://host/index.m3u8"; exit 2)
 	@bash $(HERE)/run_checks.sh $(URL_BASE) $(URL)
@@ -171,7 +177,7 @@ check-reference-mkv:
 # fixture sweep with the known-reference-defect list enabled, plus two grammar
 # checks. That is the acceptance gate for the port itself.
 # ---------------------------------------------------------------------------
-ci: ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest go-test
+ci: ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest check-verifier go-test
 	@echo "ci: all reference-facing gates passed"
 
 ci-guard:
