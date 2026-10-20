@@ -15,6 +15,10 @@
 #   make record-http / check-http / check-http-mkv   HTTP-semantics suite (H3)
 #   make check-differential-a two reference builds must be byte-identical on .mp4 (H4)
 #   make selftest             prove the verifier detects injected faults
+#   make ci                   the whole reference-facing gate in one command
+#   make ci-go BASE=http://...  ... plus the Go-server sweep against a live port
+#   make go-test              build, vet and test the Go module
+#   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
 #   make clean
 
 SHELL      := /bin/bash
@@ -138,6 +142,57 @@ check-reference:
 check-reference-mkv:
 	REFERENCE_MKV=1 KNOWN_REFERENCE_DEFECTS=1 BASE=http://127.0.0.1:$(REF_MKV_PORT) \
 		bash $(HERE)/run_reference.sh
+
+# ---------------------------------------------------------------------------
+# CI
+#
+# `make ci` is the reference-facing gate: every check that can be run without
+# the Go server, in dependency order. It requires the two oracle containers
+# (they ARE the specification), and the guard below refuses to run - with an
+# actionable message - rather than reporting failures that only mean "no
+# container". Deliberately NOT part of ci: the golden comparison against the Go
+# server (it is expected to differ on the eight .ts cases until the MPEG-TS
+# muxer lands; it stays a visible, explained 19/9, never a green lie).
+#
+# `make ci-go BASE=http://127.0.0.1:<port>` adds the Go-server gates: the
+# fixture sweep with the known-reference-defect list enabled, plus two grammar
+# checks. That is the acceptance gate for the port itself.
+# ---------------------------------------------------------------------------
+ci: ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest go-test
+	@echo "ci: all reference-facing gates passed"
+
+ci-guard:
+	@for p in $(REF_PORT) $(REF_MKV_PORT); do \
+		curl -sf -o /dev/null --max-time 3 \
+			"http://127.0.0.1:$$p/local/hls/content/tiny_3s.mp4/index.m3u8" || { \
+			echo "ci: no reference reachable on :$$p"; \
+			echo "    build and start them first (tests/README.md):"; \
+			echo "      make reference && docker run -d --name vod-ref -p $(REF_PORT):8001 vod-reference"; \
+			echo "      make reference-mkv && docker run -d --name vod-ref-mkv -p $(REF_MKV_PORT):8001 vod-reference-mkv"; \
+			exit 2; }; \
+	done
+
+ci-go: ci
+	@test -n "$(BASE)" || { echo "ci-go: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
+	@REFERENCE_MKV=1 KNOWN_REFERENCE_DEFECTS=1 BASE=$(BASE) bash $(HERE)/run_reference.sh
+	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/hls/content/avc_aac.mp4/index.m3u8"
+	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/dash/content/avc_aac.mp4/manifest.mpd"
+	@echo "ci-go: Go-server gates passed"
+
+go-test:
+	@cd $(HERE)/.. && go build ./... && go vet ./... && go test -count=1 ./...
+
+# Subtitles (harness gap H2). The reference serves subtitles as SIDE-FILE assets:
+# a .vtt is segmentable like media (index.m3u8 with .vtt segments, and a DASH
+# Text adaptation set pointing at a whole-file sub-.vtt). The Go server returns
+# 404 for every subtitle request until T9 lands, so check-subtitles-go is
+# expected to FAIL today - that failure IS the T9 acceptance gate.
+check-subtitles:
+	@python3 $(HERE)/verifier/verify_subtitles.py --base http://127.0.0.1:$(REF_PORT)
+
+check-subtitles-go:
+	@test -n "$(BASE)" || { echo "check-subtitles-go: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
+	@python3 $(HERE)/verifier/verify_subtitles.py --base $(BASE)
 
 dump:
 	@$(PYTHON) $(HERE)/tools/mp4dump.py $(FILE)

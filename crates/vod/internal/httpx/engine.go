@@ -42,7 +42,19 @@ type Engine struct {
 	segConf         *segment.Conf
 	cache           *metaCache
 	maxMetadataSize uint64
+	// validateCache is PLAN.md D5's opt-in safety net. The DEFAULT is false:
+	// the reference validates nothing (no mtime, no etag, no size), so a file
+	// replaced under a running server keeps serving stale metadata, and
+	// reproducing that is a deliberate fidelity choice. Turning it on makes
+	// LoadAsset compare size+mtime against the parsed bytes and reparse on a
+	// mismatch. It is a flag rather than the default so the byte-identical
+	// tests keep measuring the reference's actual behaviour.
+	validateCache bool
 }
+
+// SetCacheValidation turns the D5 opt-in validator on or off. Off is the
+// faithful default; see the validateCache field and cache.go.
+func (e *Engine) SetCacheValidation(on bool) { e.validateCache = on }
 
 // NewEngine builds an engine over a content root with the reference's
 // segmentation settings (tests/reference/nginx.conf: 4 s segments,
@@ -111,8 +123,14 @@ const fullParseType = media.ParseFlagFramesAll |
 func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 	key := fileKey(host, mapped)
 	if a, ok := e.cache.get(key); ok {
-		return a, nil
+		if !e.validateCache || assetMatchesFile(a, mapped) {
+			return a, nil
+		}
+		// D5 opt-in: the file changed under us. Fall through and reparse; the
+		// stale entry is replaced by the put below (assets are immutable, so a
+		// concurrent reader keeps its snapshot, exactly like an eviction).
 	}
+
 	data, err := os.ReadFile(mapped)
 	if err != nil {
 		return nil, NotFound("failed to open %q", mapped)
@@ -126,6 +144,18 @@ func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 	}
 	e.cache.put(key, asset)
 	return asset, nil
+}
+
+// assetMatchesFile is the D5 opt-in validator: the cached asset still describes
+// the file on disk when both its size and its mtime are unchanged. Size alone
+// catches truncation/replacement; mtime catches edits that keep the length.
+// It is a cheap stat, and it is only called when validation is enabled.
+func assetMatchesFile(a *Asset, mapped string) bool {
+	st, err := os.Stat(mapped)
+	if err != nil {
+		return false
+	}
+	return int64(len(a.Data)) == st.Size() && a.ModTime.Equal(st.ModTime())
 }
 
 // parseAsset ports the identify + read_metadata + parse_metadata + read_frames

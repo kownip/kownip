@@ -6,14 +6,20 @@
 // file under two hostnames yields two cache entries) and the metadata-cache
 // lookup/store around ngx_http_vod_state_machine_parse_metadata.
 //
-// PROMINENT DEVIATION NOTE (PLAN.md D5, still OPEN): the reference validates
-// nothing — no mtime, no etag, no size. A file replaced under a running
-// server keeps serving the OLD metadata until eviction (measured live: stale
-// hvcC contaminated 3 goldens, tests/README.md "The metadata cache will lie
-// to you"). This implementation matches the reference exactly: path-only
-// keying, no mtime validation. That is a deliberate fidelity choice, not an
-// oversight — do not silently add mtime checks. If D5 is ever decided the
-// other way, it needs a plan amendment plus a pinning test, per PLAN.md §9.
+// PROMINENT DEVIATION NOTE (PLAN.md D5, DECIDED 2026-10-20): the reference
+// validates nothing — no mtime, no etag, no size. A file replaced under a
+// running server keeps serving the OLD metadata until eviction (measured live:
+// stale hvcC contaminated 3 goldens, tests/README.md "The metadata cache will
+// lie to you").
+//
+// D5 resolution: the DEFAULT stays faithful (path-only keying, no validation),
+// because that staleness is observable reference behaviour and the
+// byte-identical gates must keep measuring it. Operators who replace media
+// under a running server can opt in with -cache-validate, which compares size
+// and mtime against the parsed bytes and reparses on a mismatch
+// (Engine.SetCacheValidation, assetMatchesFile). Pinned by
+// TestCacheValidationOptIn, which proves the staleness with the flag off and
+// the fresh metadata with it on.
 package httpx
 
 import (

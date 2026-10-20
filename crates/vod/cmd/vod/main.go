@@ -21,6 +21,9 @@ func main() {
 	root := flag.String("root", "tests/corpus/files", "content root serving the source files")
 	listen := flag.String("listen", "127.0.0.1:8080", "listen address")
 	segmentDuration := flag.Uint64("segment-duration", 4000, "segment duration in milliseconds (vod_segment_duration)")
+	cacheValidate := flag.Bool("cache-validate", false,
+		"reparse a cached file when its size or mtime changed (PLAN.md D5; off by default because the "+
+			"reference validates nothing and the fidelity gates measure that staleness)")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
@@ -33,6 +36,10 @@ func main() {
 	engine, err := httpx.NewEngine(abs, *segmentDuration)
 	if err != nil {
 		logger.Fatalf("invalid segment configuration: %v", err)
+	}
+	engine.SetCacheValidation(*cacheValidate)
+	if *cacheValidate {
+		logger.Printf("metadata cache validation ON (size+mtime); the reference default is OFF")
 	}
 	srv := &http.Server{
 		Addr:              *listen,
