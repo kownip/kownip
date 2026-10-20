@@ -33,7 +33,17 @@
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
-BASE="${BASE:-http://127.0.0.1:8001}"
+# The MKV-enabled variant listens on 8002 (tests/reference/Dockerfile, ENABLE_MKV).
+# REFERENCE_MKV=1 must therefore also point at it: it only un-skips the .mkv
+# fixtures, so with the old default the sweep silently tested the FAITHFUL image,
+# which 404s every .mkv - and the blanket *.mkv "known defect" exemption reported
+# those 404s as reference defects. Measured 2026-10-20; every earlier "MKV
+# reference" baseline in PLAN.md/tests/README.md was wrong for this reason.
+if [ "${REFERENCE_MKV:-0}" = "1" ]; then
+  BASE="${BASE:-http://127.0.0.1:8002}"
+else
+  BASE="${BASE:-http://127.0.0.1:8001}"
+fi
 PROTOCOLS="${PROTOCOLS:-hls hlsfmp4 dash}"
 MAX_SEGMENTS="${MAX_SEGMENTS:-8}"
 THRESHOLD="${THRESHOLD:-10}"
@@ -108,14 +118,20 @@ declare -a KNOWN
 # does not exist (404), and the A/V end check fails by ~0.93s. The identical
 # code path fed an .mp4 is clean. See tests/README.md finding 1b.
 is_known_reference_defect() {
-  local proto="$1" file="$2"
-  # Any protocol fed from a Matroska source inherits the reader's bad final
-  # frame duration; it surfaces as an over-long last fragment (fMP4/DASH) or as
-  # a last advertised segment that 404s (TS and fMP4 alike).
-  if [ "${KNOWN_REFERENCE_DEFECTS:-0}" = "1" ] && [[ "$file" == *.mkv ]]; then
-    return 0
-  fi
-  return 1
+  local proto="$1" file="$2" out="$3"
+  [ "${KNOWN_REFERENCE_DEFECTS:-0}" = "1" ] || return 1
+  [[ "$file" == *.mkv ]] || return 1
+  # A Matroska source inherits the reference reader's bad final frame duration.
+  # It shows up as an over-long last fragment (measured: "PTS span does not match
+  # DTS span ... size=-89100", "fragment duration disagrees with the manifest") or
+  # as a last advertised segment that 404s.
+  #
+  # The failure must actually LOOK like that class. The first version exempted any
+  # *.mkv failure whenever the flag was set, which swallowed unrelated failures -
+  # measured 2026-10-20: this server's own WebM 501 on dash vp9_opus.mkv was
+  # reported as a "known reference defect". The flag is meant for runs against the
+  # REFERENCE; ci-go does not set it for the Go server for the same reason.
+  printf '%s' "$out" | grep -qE 'PTS span does not match DTS span|fragment duration disagrees with the manifest|advertised segment is not served'
 }
 
 for f in "$CORPUS"/*.mp4 "$CORPUS"/*.mkv; do
@@ -160,19 +176,34 @@ for f in "$CORPUS"/*.mp4 "$CORPUS"/*.mkv; do
     url="${url//\{file\}/$file}"
     url="${url//\{manifest\}/$(proto_manifest "$proto")}"
     printf '\n=== %-8s %s\n' "$proto" "$file"
-    out="$("$PYTHON" "$HERE/verifier/verify_timing.py" "$url" \
-             --max-segments "$MAX_SEGMENTS" --threshold "$THRESHOLD" --quiet 2>&1)"
+    # No --quiet: the known-reference-defect matcher needs the failure CLASS
+      # (--quiet prints only the count), and the class is what stops a blanket
+      # "any .mkv" exemption from swallowing unrelated failures. Output is only
+      # printed for skips and known defects, so normal runs stay quiet.
+      out="$("$PYTHON" "$HERE/verifier/verify_timing.py" "$url" \
+             --max-segments "$MAX_SEGMENTS" --threshold "$THRESHOLD" 2>&1)"
     rc=$?
     if [ $rc -eq 0 ]; then
-      if printf '%s' "$out" | grep -q '^SKIPPED'; then
+      # A case may pass ONLY on an explicit verdict. rc=0 alone is not a pass:
+      # verify_timing exits 0 both when it verified something and when it could
+      # not extract timing at all, so "no verdict" used to fall through to
+      # "passed" - measured 2026-10-20 on dash vp9_opus.mp4, where the Go server
+      # advertises WebM it answers with 501 and the sweep still called it green.
+      # Unverified is now a visible skip carrying the tool's own reason.
+      if printf '%s' "$out" | grep -qE '^[[:space:]]*PASSED:'; then
+        pass=$((pass + 1))
+        printf '    ok\n'
+      elif printf '%s' "$out" | grep -q 'SKIPPED'; then
         skip=$((skip + 1))
         printf '%s\n' "$out" | sed 's/^/    /'
         SKIPPED+=("$proto $file (container not verifiable yet)")
       else
-        pass=$((pass + 1))
-        printf '    ok\n'
+        skip=$((skip + 1))
+        reason="$(printf '%s\n' "$out" | grep -vE '^[[:space:]]*$' | tail -1)"
+        printf '    UNVERIFIED: %s\n' "$reason"
+        SKIPPED+=("$proto $file (no verdict: ${reason})")
       fi
-    elif is_known_reference_defect "$proto" "$file"; then
+    elif is_known_reference_defect "$proto" "$file" "$out"; then
       known=$((known + 1))
       KNOWN+=("$proto $file (last-GOP duration estimate: playlist/segment mismatch)")
       printf '    KNOWN REFERENCE DEFECT (see tests/README.md finding 1b)\n'

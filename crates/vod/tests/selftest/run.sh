@@ -22,10 +22,13 @@ TESTS="$(cd "$HERE/.." && pwd)"
 ORACLE_FILE="${1:-avc_aac.mp4}"
 TS_ART="$TESTS/oracle/ffmpeg/$ORACLE_FILE/ts"
 FMP4_ART="$TESTS/oracle/ffmpeg/$ORACLE_FILE/fmp4"
+# WebM faults run against the VP9/Opus DASH artifact (the only oracle output
+# in Matroska/WebM), whatever --file was given for ts/fmp4.
+WEBM_ART="$TESTS/oracle/ffmpeg/vp9_opus.mp4/dash"
 REF_URL="${REF_URL:-http://127.0.0.1:8001/local/hls/content/avc_aac.mp4/index.m3u8}"
 PYTHON="${PYTHON:-python3}"
 
-for d in "$TS_ART" "$FMP4_ART"; do
+for d in "$TS_ART" "$FMP4_ART" "$WEBM_ART"; do
   [ -d "$d" ] || { echo "missing artifact dir: $d" >&2; exit 2; }
 done
 
@@ -104,6 +107,15 @@ run_case "fmp4-missing"      "$FMP4_ART" fmp4 missing      fail
 run_case "fmp4-avshift"      "$FMP4_ART" fmp4 avshift      fail
 run_case "fmp4-ptsspan"      "$FMP4_ART" fmp4 ptsspan      fail
 run_case "fmp4-control"      "$FMP4_ART" fmp4 none         clean
+
+# --- WebM protocol (same checks, EBML path) ---------------------------------
+run_case "webm-gap"          "$WEBM_ART" webm gap          fail
+run_case "webm-overlap1"     "$WEBM_ART" webm overlap1     clean
+run_case "webm-nonmonotonic" "$WEBM_ART" webm nonmonotonic fail
+run_case "webm-missing"      "$WEBM_ART" webm missing      fail
+run_case "webm-avshift"      "$WEBM_ART" webm avshift      fail
+run_case "webm-fragdur"      "$WEBM_ART" webm fragdur      fail
+run_case "webm-control"      "$WEBM_ART" webm none         clean
 
 # --- faithful-reference control (no false positives on known-good server) --
 if "$PYTHON" "$TESTS/verifier/verify_timing.py" "$REF_URL" \

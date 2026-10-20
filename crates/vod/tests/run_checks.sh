@@ -50,23 +50,40 @@ fi
 
 pass=0
 fail=0
-declare -a FAILED
+skip=0
+declare -a FAILED SKIPPED
 
 for m in $MANIFESTS; do
   name="${m#$BASE/}"
   printf '\n=== %s\n' "$name"
-  if "$PYTHON" "$HERE/verifier/verify_timing.py" "$m" \
-       --max-segments "$MAX_SEGMENTS" --threshold "$THRESHOLD" --quiet 2>&1; then
-    pass=$((pass + 1))
-  else
+  out="$("$PYTHON" "$HERE/verifier/verify_timing.py" "$m" \
+           --max-segments "$MAX_SEGMENTS" --threshold "$THRESHOLD" --quiet 2>&1)"
+  rc=$?
+  printf '%s\n' "$out"
+  if [ $rc -ne 0 ]; then
     fail=$((fail + 1))
     FAILED+=("$m")
     [ "$STRICT" = "1" ] && break
+  elif printf '%s' "$out" | grep -qE '^[[:space:]]*PASSED:'; then
+    pass=$((pass + 1))
+  elif printf '%s' "$out" | grep -q 'SKIPPED'; then
+    skip=$((skip + 1))
+    SKIPPED+=("$name (container not verifiable yet)")
+  else
+    # rc=0 without a PASSED verdict means nothing was verified. Never a pass
+    # (same rule, and the same measured incident, as run_reference.sh).
+    skip=$((skip + 1))
+    reason="$(printf '%s\n' "$out" | grep -vE '^[[:space:]]*$' | tail -1)"
+    SKIPPED+=("$name (no verdict: ${reason})")
   fi
 done
 
 printf '\n---------------------------------------------\n'
-printf 'passed %d, failed %d\n' "$pass" "$fail"
+printf 'passed %d, failed %d, skipped %d\n' "$pass" "$fail" "$skip"
+if [ "$skip" -gt 0 ]; then
+  printf 'skipped (not passes):\n'
+  for s in "${SKIPPED[@]}"; do printf '  %s\n' "$s"; done
+fi
 if [ "$fail" -gt 0 ]; then
   printf 'failed manifests:\n'
   for f in "${FAILED[@]}"; do printf '  %s\n' "$f"; done

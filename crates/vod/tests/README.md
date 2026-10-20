@@ -136,6 +136,32 @@ A/V check meaningless.
    a fresh clone would have had no manifest goldens at all. The rule is removed and
    the goldens are tracked; the file is 188 KB.
 
+## Harness defects found while closing H1/H5/H6 (2026-10-20)
+
+These are defects in the *tests*, found because the tools disagreed with each
+other. They mattered more than the features that exposed them.
+
+1. **The MKV baseline was measuring the wrong container.** `REFERENCE_MKV=1` only
+   un-skipped the `.mkv` fixtures; it never switched the base URL, which stayed
+   `:8001` (the faithful build that cannot read Matroska). Every "MKV reference"
+   number in this file and in PLAN.md was therefore the faithful image 404ing
+   every `.mkv`, and a blanket rule ("any `*.mkv` failure is a known reference
+   defect") relabelled those 404s as six defects. The runner now derives the base
+   from the flag (`:8002` vs `:8001`), and the exemption requires the failure to
+   carry the last-GOP signature (`PTS span does not match DTS span`,
+   `fragment duration disagrees with the manifest`, `advertised segment is not
+   served`). Correct baseline: **29/0/5/6**.
+2. **`rc=0` without a verdict was counted as a pass.** `verify_timing.py` exits 0
+   both when it verified something and when it could extract no timing at all
+   (WebM before H1, or a manifest whose segments 501). Both runners counted that
+   as green — measured on `dash vp9_opus.mp4`, where the Go server advertises WebM
+   it answers with 501. A case now passes only on an explicit `PASSED:` verdict;
+   anything else is a visible skip carrying the tool's own reason, listed under
+   "skipped (not passes)".
+3. **A skip cannot be exempted into a defect.** `KNOWN_REFERENCE_DEFECTS=1`
+   buckets the *reference's* defects. `ci-go` no longer sets it for the Go server:
+   our failures must stay failures.
+
 ## Findings from running against the reference
 
 These changed the plan and are recorded in `../CONTEXT.md`:
@@ -222,6 +248,27 @@ These changed the plan and are recorded in `../CONTEXT.md`:
    `media_time` on files with B-frames; honouring it shifts the timeline. The
    module's own test config sets `vod_ignore_edit_list on`
    (`test/segmenter_test.py:132`) and our reference config does the same.
+
+## F1 — the MKV reference's WebM DASH has a phantom tail (2026-10-20)
+
+The MKV-enabled reference advertises `fragment-4-{v1,a1}-x3.webm` for
+`vp9_opus.mkv` (a 4000x3 + 8 ms timeline) and answers **404** for both. Measured
+video spans are 4.266/4.266/3.467 s against a declared 4.0 s grid: all 360 video
+and 600 audio samples are present, but the grid is estimated and the segments do
+not tile it. Same family as D8 (estimated manifest grid vs actual tiling), now on
+the WebM path; ffmpeg on the same source is self-consistent, so the reference
+models the container wrongly. Our port does not reproduce this: it has no WebM
+output yet (W7), and `dash vp9_opus.*` fails visibly with a 501 instead.
+
+**Separately, and more important for the fidelity contract:** the reference's own
+WebM *video* output does not decode. Concatenating its advertised
+`init-v1-x3.webm` + `fragment-1-v1-x3.webm` and handing it to ffmpeg gives
+`Cannot determine format of input 0:1 after EOF` (rc=183); the audio pair decodes
+cleanly (rc=0). Its WebM timing tables are internally consistent — which is why
+the timing verifier passes it — so **byte-equality with the reference cannot be
+the goal for WebM video**. W7 must target spec-correct, ffmpeg-decodable output
+(H5's player validation is the gate), and the reference's bytes are explicitly not
+the specification there.
 
 ## Known gaps (deliberately visible, never silently green)
 

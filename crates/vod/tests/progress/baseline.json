@@ -1,0 +1,60 @@
+{
+  "checks": {
+    "differential": {
+      "detail": "ref vs go, .mp4 fixtures (30 pairs); differ: avc_aac.mp4 hls; avc_aac.mp4 hlsfmp4; avc_aac_2audio.mp4 hls; avc_aac_2audio.mp4 hlsfmp4; avc_aac_allkey.mp4 hls; avc_aac_allkey.mp4 hlsfmp4; avc_aac_allkey.mp4 dash; avc_aac_faststart.mp4 hls",
+      "failed": 18,
+      "passed": 12,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "freshness": {
+      "detail": "reference container bytes vs host corpus",
+      "failed": 0,
+      "passed": 26,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "goldens": {
+      "detail": "reference goldens (28 compared); failed: hls avc_aac.mp4; hls avc_aac_2audio.mp4; hls avc_aac_allkey.mp4; hls avc_aac_faststart.mp4; hls avc_aac_negcts.mp4; hls avc_aac_vfr.mp4; hls avc_ac3.mp4; hls tiny_3s.mp4",
+      "failed": 9,
+      "passed": 19,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "gotests": {
+      "detail": "go test ./...",
+      "failed": 0,
+      "passed": 10,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "grammar": {
+      "detail": "21 rules over 3 manifests (hls/hlsfmp4/dash avc_aac.mp4)",
+      "failed": 0,
+      "passed": 21,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "http": {
+      "detail": "HTTP semantics vs reference goldens",
+      "failed": 1,
+      "passed": 21,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "selftest": {
+      "detail": "fault-injection controls",
+      "failed": 0,
+      "passed": 26,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "timing": {
+      "detail": "42 cells (14 fixtures x 3 protos); failures: dash vp9_opus.mkv: no timing information could be extracted - is the manifest empty or the container unsupported?; dash vp9_opus.mp4: no timing information could be extracted - is the manifest empty or the container unsupported?",
+      "failed": 2,
+      "passed": 33,
+      "skipped": 7,
+      "status": "measured"
+    }
+  }
+}

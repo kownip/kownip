@@ -19,6 +19,9 @@
 #   make ci-go BASE=http://...  ... plus the Go-server sweep against a live port
 #   make go-test              build, vet and test the Go module
 #   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
+#   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
+#   make check-player         decode oracle/reference/Go streams with ffmpeg (H5)
+#   make progress             how good is the port right now, on the L0-L5 ladder (H6)
 #   make clean
 
 SHELL      := /bin/bash
@@ -66,7 +69,12 @@ check-oracle: oracle
 	@# the oracle is only meaningful if it was generated from the current corpus
 	@stale=$$(find $(CORPUS) -newer $(ORACLE) -name '*.mp4' -o -newer $(ORACLE) -name '*.mkv' 2>/dev/null | head -3); \
 	 if [ -n "$$stale" ]; then echo "note: oracle regenerated from the current corpus"; fi
-	@bash $(HERE)/run_checks.sh http://127.0.0.1:$(PORT)
+	@# NOTE: pass the DIRECTORY, not the URL. run_checks' http mode crawls the
+	@# server root for href="...m3u8|.mpd" links, and python's http.server lists
+	@# only the top-level fixture directories there, so URL mode found nothing and
+	@# this target failed silently for as long as it has existed. The local walk
+	@# finds the same files and needs no server.
+	@bash $(HERE)/run_checks.sh $(ORACLE)
 
 # Capture the manifest/init goldens. Refuses to run if the reference's metadata
 # cache may be older than the corpus (it caches by path with no mtime check).
@@ -174,7 +182,9 @@ ci-guard:
 
 ci-go: ci
 	@test -n "$(BASE)" || { echo "ci-go: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
-	@REFERENCE_MKV=1 KNOWN_REFERENCE_DEFECTS=1 BASE=$(BASE) bash $(HERE)/run_reference.sh
+	@# No KNOWN_REFERENCE_DEFECTS here: that flag buckets the REFERENCE's defects.
+	@# The Go server is expected to PASS them, so any failure must stay a failure.
+	@REFERENCE_MKV=1 BASE=$(BASE) bash $(HERE)/run_reference.sh
 	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/hls/content/avc_aac.mp4/index.m3u8"
 	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/dash/content/avc_aac.mp4/manifest.mpd"
 	@echo "ci-go: Go-server gates passed"
@@ -193,6 +203,39 @@ check-subtitles:
 check-subtitles-go:
 	@test -n "$(BASE)" || { echo "check-subtitles-go: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
 	@python3 $(HERE)/verifier/verify_subtitles.py --base $(BASE)
+
+# The oracle's static file server is needed by check-webm and check-player (they
+# fetch manifests over HTTP). Start it once if nothing answers on the port.
+serve-if-needed:
+	@curl -sf -o /dev/null --max-time 2 "http://127.0.0.1:$(PORT)/" || $(MAKE) --no-print-directory serve
+
+# H1: WebM timing, with the ffmpeg oracle as ground truth (both VP9/Opus
+# fixtures; the oracle is the generator, so a failure here means the parser is
+# wrong, not ffmpeg).
+check-webm:
+	@python3 $(HERE)/verifier/verify_timing.py "http://127.0.0.1:$(PORT)/vp9_opus.mp4/dash/manifest.mpd" --max-segments 8
+	@python3 $(HERE)/verifier/verify_timing.py "http://127.0.0.1:$(PORT)/vp9_opus.mkv/dash/manifest.mpd" --max-segments 8
+
+# H5: decode every stream with ffmpeg (the player), frame-account against the
+# source, and check A/V sync. Builds and serves the Go server on its own port.
+check-player:
+	@bash $(HERE)/player/run.sh
+
+check-player-url:
+	@test -n "$(URL)" || { echo "usage: make check-player-url URL=http://host/index.m3u8"; exit 2; }
+	@python3 $(HERE)/player/validate_playback.py "$(URL)"
+
+# H6: the scoreboard. GO_BASE must point at a running Go server; without one the
+# Go rows report UNMEASURED (never a silent pass).
+GO_BASE ?= http://127.0.0.1:8080
+progress:
+	@python3 $(HERE)/progress.py --go-base $(GO_BASE)
+
+progress-json:
+	@python3 $(HERE)/progress.py --go-base $(GO_BASE) --json $(HERE)/progress/report.json
+
+progress-baseline:
+	@python3 $(HERE)/progress.py --go-base $(GO_BASE) --update-baseline
 
 dump:
 	@$(PYTHON) $(HERE)/tools/mp4dump.py $(FILE)

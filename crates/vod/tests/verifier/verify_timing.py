@@ -26,6 +26,7 @@ import fetch as http       # noqa: E402
 import manifests           # noqa: E402
 import mp4parse            # noqa: E402
 import tsparse             # noqa: E402
+import webmparse           # noqa: E402
 
 
 QUIET = False
@@ -124,6 +125,139 @@ def collect_fmp4(client, segments, init_url, timescale, max_segments, full=False
     return timings
 
 
+def init_track_map_webm(client, init_url, mime_hint=None):
+    """Parse a WebM init segment so tracks can be labelled video/audio and
+    the fragment timecodes rescaled (Cluster/Block timecodes are in
+    TimecodeScale units, milliseconds for both producers). Returns
+    (track_map, timecode_scale_ns)."""
+    if not init_url:
+        return {}, webmparse.DEFAULT_TIMECODE_SCALE_NS
+    resp = client.get(init_url)
+    if resp.status != 200:
+        log("  ! init segment %s returned %d" % (init_url, resp.status))
+        return {}, webmparse.DEFAULT_TIMECODE_SCALE_NS
+    if not webmparse.is_ebml(resp.body):
+        STRUCTURAL.append({"kind": "WebM init segment is not EBML",
+                           "url": init_url, "http_status": resp.status})
+        log("  ! init segment %s is not EBML" % init_url)
+        return {}, webmparse.DEFAULT_TIMECODE_SCALE_NS
+    try:
+        info = webmparse.parse_init_segment(resp.body, mime_hint)
+    except ValueError as e:
+        STRUCTURAL.append({"kind": "WebM init segment is not decodable",
+                           "url": init_url, "detail": str(e)})
+        log("  ! init segment %s undecodable: %s" % (init_url, e))
+        return {}, webmparse.DEFAULT_TIMECODE_SCALE_NS
+    scale_ns = info["timecode_scale_ns"]
+    # Native track timecode unit in ticks/second (1000 for the millisecond
+    # scale both producers write). segment_samples rescales from the scale
+    # directly; this is informational, mirroring the fmp4 track map shape.
+    native_timescale = (1000000000 // scale_ns
+                        if 1000000000 % scale_ns == 0 else 1000)
+    track_map = {}
+    for t in info["tracks"]:
+        if t["track_number"] is None:
+            continue
+        track_map[t["track_number"]] = {
+            "media_type": t["media_type"],
+            "timescale": native_timescale,
+            "codec_id": t["codec_id"],
+            "codec": webmparse.codec_short_name(t["codec_id"]),
+        }
+    log("  webm init: scale=%dns %s" % (
+        scale_ns, ", ".join(
+            "%d=%s/%s" % (num, v["media_type"], v["codec"])
+            for num, v in sorted(track_map.items()))))
+    return track_map, scale_ns
+
+
+def collect_webm(client, segments, init_url, timescale, max_segments,
+                 key_prefix="", mime_hint=None):
+    track_map, scale_ns = init_track_map_webm(client, init_url, mime_hint)
+    # Pass 1: fetch every fragment. A 404 or a non-EBML body is a structural
+    # error here, exactly as for the other containers.
+    blobs = []
+    for seg in segments[:max_segments]:
+        resp = client.get(seg["uri"])
+        if resp.status != 200:
+            # Same rule as every other container: a segment the manifest
+            # advertises must exist.
+            STRUCTURAL.append({
+                "kind": "advertised segment is not served",
+                "segment": seg["index"], "url": seg["uri"], "http_status": resp.status,
+            })
+            log("  ! %s -> HTTP %d (advertised by the manifest)" % (seg["uri"], resp.status))
+            continue
+        if not webmparse.looks_like_webm(resp.body):
+            STRUCTURAL.append({"kind": "WebM segment is not EBML",
+                               "segment": seg["index"], "url": seg["uri"]})
+            log("  ! %s is not EBML" % seg["uri"])
+            continue
+        blobs.append((seg, resp.body))
+    # A track's frame duration is a stream property, not a fragment one:
+    # pool every fragment's same-track decode-order deltas so the tail frame
+    # of a lone-frame fragment (the sub-frame audio tail the DASH timeline
+    # legitimately advertises) measures the track's own duration instead of
+    # zero. Cross-fragment diffs are never pooled - a boundary gap must stay
+    # visible to the continuity check.
+    diffs_by_track = {}
+    parsed = []
+    for seg, body in blobs:
+        try:
+            p = webmparse.segment_samples(body, timecode_scale_ns=scale_ns,
+                                          timescale=timescale)
+        except ValueError:
+            p = None
+        if p is None or not p["tracks"]:
+            STRUCTURAL.append({"kind": "WebM segment has no decodable clusters",
+                               "segment": seg["index"], "url": seg["uri"]})
+            log("  ! %s has no decodable clusters" % seg["uri"])
+            continue
+        parsed.append((seg, body))
+        for track, samples in p["tracks"].items():
+            for a, b in zip(samples, samples[1:]):
+                if b["dts"] > a["dts"]:
+                    diffs_by_track.setdefault(track, []).append(b["dts"] - a["dts"])
+    tail_durations = {}
+    for track, diffs in diffs_by_track.items():
+        dom = analysis._dominant_value(diffs)
+        if dom:
+            tail_durations[track] = int(round(dom))
+    # Pass 2: per-fragment timings with the stream-global tails.
+    timings = []
+    for seg, body in parsed:
+        frags = analysis.webm_fragment_timing(
+            seg["uri"], body, track_map, seg["index"], timescale,
+            key_prefix, timecode_scale_ns=scale_ns, mime_hint=mime_hint,
+            tail_durations=tail_durations)
+        if not frags:
+            STRUCTURAL.append({"kind": "WebM segment has no decodable clusters",
+                               "segment": seg["index"], "url": seg["uri"]})
+            log("  ! %s has no decodable clusters" % seg["uri"])
+            continue
+        for t in frags:
+            t.declared_duration = seg.get("duration")
+            timings.append(t)
+        log("  seg %-4d %-14s %s" % (
+            seg["index"], os.path.basename(seg["uri"]),
+            ", ".join("track%d samples=%d dts=%d..%d" % (
+                int(f.key.rsplit(":", 1)[-1]), f.sample_count,
+                f.start_dts, f.end_dts) for f in frags)))
+    return timings
+
+
+def rep_is_webm(rep):
+    """A DASH representation is WebM when its mime type says so, or when its
+    init/segment URLs carry the .webm extension the reference writer uses
+    (init-$RepresentationID$.webm / fragment-$Number$-$RepresentationID$.webm,
+    dash_packager.c webm mime table). The init bytes are sniffed for the
+    EBML magic on top of this in collect_webm."""
+    if (rep.mime_type or "").endswith("webm"):
+        return True
+    urls = [rep.init_uri] + [s.uri for s in rep.segments[:1]]
+    return any(u and u.split("?")[0].endswith(".webm") for u in urls)
+
+
 def run_hls(client, master_url, args):
     timings = []
     for label, media_url, init_uri in discover_hls(client, master_url, args):
@@ -188,13 +322,16 @@ def run_dash(client, url, args):
         if not rep.segments:
             log("  rep %s: no segments exposed (duration-only template?)" % rep.id)
             continue
-        if (rep.mime_type or "").endswith("webm"):
-            # ffmpeg picks WebM for VP9/Opus, and so will our own WebM output
-            # path. The EBML timing parser is not written yet; say so loudly
-            # rather than quietly passing.
-            SKIPPED.append("rep %s (%s, WebM - EBML parser not implemented)"
-                           % (rep.id, rep.mime_type))
-            log("  SKIP rep %s: %s (WebM: no EBML parser yet)" % (rep.id, rep.mime_type))
+        if rep_is_webm(rep):
+            # WebM (DASH only): the EBML timing path. rep_is_webm covers
+            # servers whose mime type is missing but whose URLs carry .webm.
+            log("  rep id=%s mime=%s codecs=%s bw=%s segments=%d ts=%d (WebM)" % (
+                rep.id, rep.mime_type, rep.codecs, rep.bandwidth, len(rep.segments),
+                rep.timescale or 1000))
+            timings += collect_webm(client, [s.__dict__ for s in rep.segments],
+                                    rep.init_uri, args.timescale, args.max_segments,
+                                    key_prefix="rep%s" % rep.id,
+                                    mime_hint=rep.mime_type)
             continue
         log("  rep id=%s mime=%s codecs=%s bw=%s segments=%d ts=%d" % (
             rep.id, rep.mime_type, rep.codecs, rep.bandwidth, len(rep.segments),

@@ -50,13 +50,24 @@ Everything below is enforced by `tests/`. Nothing in the port merges without it.
 ### 2.1 Three oracles, current baselines
 
 ```
-ffmpeg oracle       42 passed / 0 failed                     (14 inputs × 3 protocols)
+ffmpeg oracle       42 passed / 0 failed / 0 skipped            (14 inputs × 3 protocols)
 faithful reference  28 passed / 0 failed / 6 skipped / 0 known defects
-MKV reference       28 passed / 0 failed / 5 skipped / 7 known reference defects
-                     (was recorded as 30/0/5/5: two DASH+MKV cases - avc_flac.mkv and
-                     vp9_opus.mkv - were masked by stale container metadata and only
-                     surfaced once the containers were restarted fresh on 2026-10-20.
-                     Same last-GOP class as the other five, i.e. the D8 problem.)
+MKV reference       29 passed / 0 failed / 5 skipped / 6 known reference defects
+Go server           33 passed / 2 failed / 5 skipped / 0 known defects
+                    (the two failures are dash vp9_opus.{mp4,mkv}: the MPD advertises
+                     WebM init/fragments that answer 501 until W7 lands - a real,
+                     named gap, not an exemption)
+player validation   8/8 manifests decoded by ffmpeg (oracle, reference, Go server)
+subtitles           56/58 checks, 2 skipped (reference side-file assets)
+goldens             28 matched / 0 failed;  HTTP 22/22;  differential 30/30;  selftest 26/26
+
+NOTE (measured 2026-10-20): every "MKV reference" baseline recorded before this
+entry was WRONG. REFERENCE_MKV=1 only un-skipped the .mkv fixtures; it never
+pointed the sweep at the MKV-enabled container on :8002, so those runs measured
+the FAITHFUL image 404ing every .mkv, and a blanket "any *.mkv failure is a known
+reference defect" rule relabelled those 404s as defects. The runner now derives
+BASE from REFERENCE_MKV (8002 vs 8001), and the exemption requires the failure to
+carry the last-GOP signature.
 ```
 
 The **Go server** is the fourth target: same corpus, same checks, same thresholds.

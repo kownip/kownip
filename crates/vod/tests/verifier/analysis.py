@@ -17,6 +17,7 @@ reference implementation) so one threshold works for HLS and DASH alike.
 
 import tsparse
 import mp4parse
+import webmparse
 
 DEFAULT_TIMESCALE = 90000
 DEFAULT_THRESHOLD = 10          # ticks at 90kHz == 0.111 ms
@@ -30,11 +31,11 @@ class FragmentTiming:
     __slots__ = ("url", "index", "key", "media_type", "start_dts", "start_pts",
                  "end_dts", "end_pts", "source", "sample_count", "notes",
                  "frame_duration", "exact_duration", "min_pts", "max_pts",
-                 "pts_looks_absolute", "declared_duration")
+                 "pts_looks_absolute", "declared_duration", "merge_slack")
 
     def __init__(self, url, index, key, media_type, start_dts, start_pts,
                  end_dts, end_pts, source, sample_count=0, notes="",
-                 frame_duration=0, exact_duration=False):
+                 frame_duration=0, exact_duration=False, merge_slack=0):
         self.url = url
         self.index = index
         self.key = key
@@ -66,6 +67,14 @@ class FragmentTiming:
         # one frame - and the checks tolerate that difference explicitly
         # instead of pretending it does not exist.
         self.exact_duration = exact_duration
+        # Merge slack for the coverage check (ticks): adjacent fragment
+        # intervals whose split is at most this wide are treated as
+        # contiguous. Zero for every existing path (exact tiling). WebM sets
+        # two timestamp quanta: millisecond-quantised timecodes cannot tile
+        # exactly, and a true-zero gap can read up to ~2 quanta wide, while
+        # a real hole is at least a frame. Derived from the container's
+        # TimecodeScale, not tuned.
+        self.merge_slack = merge_slack
 
     def as_dict(self):
         """Explicit serialisation.
@@ -92,6 +101,7 @@ class FragmentTiming:
             "exact_duration": self.exact_duration,
             "pts_looks_absolute": self.pts_looks_absolute,
             "declared_duration": self.declared_duration,
+            "merge_slack": self.merge_slack,
             "notes": self.notes,
         }
 
@@ -365,6 +375,86 @@ def fmp4_fragment_timing(url, data, track_map=None, index=-1,
 
 
 # ---------------------------------------------------------------------------
+# WebM (DASH init + Cluster fragments)
+# ---------------------------------------------------------------------------
+def webm_fragment_timing(url, data, track_map=None, index=-1,
+                         timescale=DEFAULT_TIMESCALE, key_prefix="",
+                         timecode_scale_ns=webmparse.DEFAULT_TIMECODE_SCALE_NS,
+                         mime_hint=None, tail_durations=None):
+    """track_map: {track_number: {'media_type': 'video'|'audio',
+    'timescale': N}} where 'timescale' is the native track timecode unit
+    (1000 for millisecond TimecodeScale output). Cluster/Block timecodes are
+    rescaled to the common `timescale` before anything is compared - the
+    same normalisation the fMP4 path applies, for the same reason.
+
+    tail_durations: optional {track_number: ticks} overriding the last
+    sample's duration. The caller derives it from the stream's own
+    same-track deltas across all its fragments (a track's frame duration is
+    a stream property); without it a lone-frame tail fragment would measure
+    a zero duration. Interior samples always use local decode-order diffs.
+
+    Each WebM fragment carries a single track (the reference muxes one
+    track per representation, mkv_builder.c: track number fixed to 1), so
+    unlike fMP4 there is no cross-track skew inside a fragment. Ends are
+    estimated from decode-order deltas (Matroska has no per-frame duration
+    field), so exact_duration is False exactly like the TS-video path:
+    millisecond timecode quantisation makes a tighter tolerance a
+    false-alarm generator, not a stricter check.
+    """
+    track_map = track_map or {}
+    tail_durations = tail_durations or {}
+    out = []
+    try:
+        parsed = webmparse.segment_samples(
+            data, timecode_scale_ns=timecode_scale_ns, timescale=timescale)
+    except ValueError:
+        return out
+    # One TimecodeScale quantum in output ticks (90 for ms scale @90kHz).
+    quantum = webmparse.rescale_ticks(1, timecode_scale_ns, timescale)
+    for track_number, samples in sorted(parsed["tracks"].items()):
+        if not samples:
+            continue
+        info = track_map.get(track_number, {})
+        media_type = info.get("media_type")
+        if media_type in (None, "other"):
+            # Init segment unreadable or track type missing: fall back to
+            # the CodecID prefix, then the representation mime type.
+            media_type = webmparse.media_type_for_track(
+                {"track_type": None, "codec_id": info.get("codec_id")},
+                mime_hint)
+        tail = tail_durations.get(track_number)
+        if tail:
+            samples[-1]["duration"] = tail
+        durations = [s["duration"] for s in samples]
+        dominant = _dominant_value(durations) or 0
+        start_dts = samples[0]["dts"]
+        start_pts = samples[0]["pts"]
+        end_dts = samples[-1]["dts"] + samples[-1]["duration"]
+        end_pts = max(s["pts"] + s["duration"] for s in samples)
+        min_pts = min(s["pts"] for s in samples)
+        max_pts = max(s["pts"] for s in samples)
+        key = ("webm:%d" % track_number if not key_prefix
+               else "webm:%s:%d" % (key_prefix, track_number))
+        ft = FragmentTiming(
+            url=url, index=index, key=key,
+            media_type=media_type, start_dts=start_dts, start_pts=start_pts,
+            end_dts=end_dts, end_pts=end_pts, source="webm",
+            sample_count=len(samples),
+            notes=("timecode_scale_ns=%d clusters=%d"
+                   % (parsed["scale_ns"], parsed["clusters"])),
+            frame_duration=dominant, exact_duration=False,
+            merge_slack=2 * max(quantum, 1))
+        ft.min_pts = min_pts
+        ft.max_pts = max_pts
+        # First-block timecodes sit at the Cluster timecode for both
+        # producers (no per-fragment PTS rebasing in the WebM path), so PTS
+        # reads absolute unless a fragment proves otherwise.
+        ft.pts_looks_absolute = start_pts >= start_dts - (dominant or 1)
+        out.append(ft)
+    return out
+
+
+# ---------------------------------------------------------------------------
 # checks
 # ---------------------------------------------------------------------------
 def _gcd(a, b):
@@ -501,11 +591,19 @@ def check_stream_continuity(timings, threshold=DEFAULT_THRESHOLD,
 
 
 def _merge_intervals(timings):
-    """Merge a stream's fragment intervals into contiguous coverage spans."""
+    """Merge a stream's fragment intervals into contiguous coverage spans.
+
+    Intervals whose split is within the stream's merge slack are treated as
+    contiguous. The slack is zero for every exact-tiling path (fMP4, TS),
+    so their behaviour is unchanged; WebM carries two timestamp quanta
+    (see FragmentTiming.merge_slack), because millisecond-quantised
+    timecodes cannot tile exactly while a real hole is at least a frame.
+    """
     spans = sorted((t.start_dts, t.end_dts) for t in timings if t.end_dts > t.start_dts)
+    slack = max([getattr(t, "merge_slack", 0) or 0 for t in timings] + [0])
     merged = []
     for start, end in spans:
-        if merged and start <= merged[-1][1]:
+        if merged and start <= merged[-1][1] + slack:
             merged[-1][1] = max(merged[-1][1], end)
         else:
             merged.append([start, end])

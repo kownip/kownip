@@ -82,6 +82,12 @@ KNOWN_KINDS = [
 ]
 # fault -> (list of expected kinds, accept_any). accept_any=True means any ONE
 # of the listed kinds is sufficient (documented in README).
+# The webm faults reuse the exact same kind strings: the WebM path feeds the
+# same checks as ts/fMP4, and the catalogue proves it per check class. There
+# is deliberately no webm ptsspan: with a single clock (pts == dts for every
+# sample - the DASH-WebM codec set carries no composition offsets) the PTS
+# span and the DTS span are algebraically identical, so that check is vacuous
+# on WebM and no isolated injection exists for it.
 EXPECTATIONS = {
     "gap": (["in-stream DTS gap (missing media)"], False),
     "overlap": (["in-stream DTS overlap beyond pre-roll"], False),
@@ -93,6 +99,34 @@ EXPECTATIONS = {
     "nopat": (["no PAT in TS segment"], False),
     "fragdur": (["fragment duration disagrees with the manifest"], False),
     "ptsspan": (["PTS span does not match DTS span in fragment"], False),
+    "none": ([], False),  # control: expect NO errors at all
+}
+
+
+# WebM faults apply to the DASH artifact (manifest.mpd + init + chunks under
+# tests/oracle/ffmpeg/vp9_opus.mp4/dash). Surgery is one in-place integer
+# rewrite per fault (same encoded length, so no size field moves):
+#   gap          last video chunk Cluster timecode +1000ms
+#                -> "in-stream DTS gap (missing media)"
+#   overlap1     last video chunk Cluster timecode back exactly 1 video frame
+#                (33ms) -> verifier must stay CLEAN
+#   nonmonotonic swap Cluster timecodes of the last two video chunks
+#                -> "non-monotonic DTS" (plus gap/overlap cascades)
+#   missing      delete the last video chunk
+#                -> "advertised segment is not served"
+#   avshift      middle audio chunk Cluster timecode +1000ms
+#                -> "A/V coverage gap" and/or "A/V segment end misalignment"
+#   fragdur      last block timecode of the last video chunk +990ms (the
+#                reference MKV bug shape, ~1s on the tail frame)
+#                -> "fragment duration disagrees with the manifest"
+#   none         no mutation (control: verifier must exit 0)
+WEBM_EXPECTATIONS = {
+    "gap": (["in-stream DTS gap (missing media)"], False),
+    "overlap1": ([], False),  # negative control: expect NO errors at all
+    "nonmonotonic": (["non-monotonic DTS"], False),
+    "missing": (["advertised segment is not served"], False),
+    "avshift": (["A/V coverage gap", "A/V segment end misalignment"], True),
+    "fragdur": (["fragment duration disagrees with the manifest"], False),
     "none": ([], False),  # control: expect NO errors at all
 }
 
@@ -600,12 +634,137 @@ def rebuild_trun(data, traf, trun, new_durations=None, cts_last_bump=None):
 
 
 # --------------------------------------------------------------------------
+# WebM byte surgery (minimal EBML walker; independent of verifier/webmparse,
+# for the same reason the fMP4 surgery above does not import mp4parse: a bug
+# shared between the injector and the verifier would hide itself)
+# --------------------------------------------------------------------------
+
+def webm_vint(buf, pos, keep_marker):
+    """(value, length) of a VInt ID (keep_marker=True) or size at pos."""
+    first = buf[pos]
+    length = 1
+    mask = 0x80
+    while not (first & mask):
+        length += 1
+        mask >>= 1
+        if length > 8:
+            raise ValueError("bad VInt at %d" % pos)
+    value = first if keep_marker else first & (0xFF >> length)
+    for i in range(1, length):
+        value = (value << 8) | buf[pos + i]
+    return value, length
+
+
+def webm_children(buf, start, end):
+    """(id, payload_off, payload_size) for each child in [start, end)."""
+    out = []
+    pos = start
+    while pos < end:
+        id_, id_len = webm_vint(buf, pos, True)
+        size, size_len = webm_vint(buf, pos + id_len, False)
+        pay = pos + id_len + size_len
+        if size is None or pay + size > end:
+            raise ValueError("truncated element 0x%X at %d" % (id_, pos))
+        out.append((id_, pay, size))
+        pos = pay + size
+    return out
+
+
+def webm_cluster_tc(buf):
+    """(value, value_off, value_len) of the first Cluster's Timecode."""
+    if bytes(buf[:4]) != b"\x1f\x43\xb6\x75":
+        raise ValueError("chunk does not start with a Cluster")
+    _, size_len = webm_vint(buf, 4, False)
+    for id_, pay, size in webm_children(buf, 4 + size_len, len(buf)):
+        if id_ == 0xE7:  # Timecode
+            value = int.from_bytes(bytes(buf[pay:pay + size]), "big")
+            return value, pay, size
+    raise ValueError("Cluster has no Timecode")
+
+
+def webm_block_tc_offsets(buf):
+    """File offsets of every SimpleBlock int16 timecode in the first
+    Cluster, in file order. Layout: track VInt | int16 tc | uint8 flags."""
+    if bytes(buf[:4]) != b"\x1f\x43\xb6\x75":
+        raise ValueError("chunk does not start with a Cluster")
+    _, size_len = webm_vint(buf, 4, False)
+    offs = []
+    for id_, pay, size in webm_children(buf, 4 + size_len, len(buf)):
+        if id_ == 0xA3:  # SimpleBlock
+            _, n = webm_vint(buf, pay, False)  # track number
+            offs.append(pay + n)  # int16 timecode (always 2 bytes)
+    if not offs:
+        raise ValueError("Cluster has no SimpleBlocks")
+    return offs
+
+
+def webm_encode_uint(value):
+    out = bytearray()
+    while value:
+        out.insert(0, value & 0xFF)
+        value >>= 8
+    return bytes(out) or b"\x00"
+
+
+def webm_set_cluster_tc(buf, new_value):
+    old, off, size = webm_cluster_tc(buf)
+    enc = webm_encode_uint(new_value)
+    if len(enc) != size:
+        raise RuntimeError("timecode %d needs %d bytes, have %d" %
+                           (new_value, len(enc), size))
+    buf[off:off + size] = enc
+    return old
+
+
+def inject_webm(path, fault):
+    data = bytearray(open(path, "rb").read())
+    if fault == "gap":
+        old, _, _ = webm_cluster_tc(data)
+        webm_set_cluster_tc(data, old + 1000)
+        return bytes(data)
+    if fault == "overlap1":
+        old, _, _ = webm_cluster_tc(data)
+        new = old - 33  # exactly one video frame back (33ms dominant)
+        if new < 0:
+            raise RuntimeError("shift underflows the Cluster timecode")
+        webm_set_cluster_tc(data, new)
+        return bytes(data)
+    if fault == "avshift":
+        old, _, _ = webm_cluster_tc(data)
+        webm_set_cluster_tc(data, old + 1000)
+        return bytes(data)
+    if fault == "fragdur":
+        # The reference MKV bug shape: the tail frame carries ~1s instead of
+        # one frame. The block timecode is a fixed int16, so the rewrite is
+        # always in place.
+        offs = webm_block_tc_offsets(data)
+        cur = struct.unpack_from(">h", data, offs[-1])[0]
+        struct.pack_into(">h", data, offs[-1], cur + 990)
+        return bytes(data)
+    if fault == "nonmonotonic":
+        # swapped with the sibling chunk by the driver (needs two files);
+        # placeholder never used directly.
+        raise RuntimeError("nonmonotonic for webm is handled at driver level")
+    raise ValueError("unknown WebM fault %r" % fault)
+
+
+# --------------------------------------------------------------------------
 # driver
 # --------------------------------------------------------------------------
 
-def fault_target(artifact_dir, fault):
+def fault_target(artifact_dir, fault, proto="ts"):
     """Which segment file a fault applies to (or None for playlist-level)."""
     files = sorted(os.listdir(artifact_dir))
+    if proto == "webm":
+        vids = [f for f in files if f.startswith("chunk-0-")]
+        auds = [f for f in files if f.startswith("chunk-1-")]
+        if fault == "missing":
+            return vids[-1]
+        if fault in ("gap", "overlap1", "fragdur", "nonmonotonic"):
+            return vids[-1]
+        if fault == "avshift":
+            return auds[len(auds) // 2]
+        return None
     if fault == "missing":
         segs = [f for f in files if f.startswith("seg")]
         return segs[1] if len(segs) > 1 else segs[0]
@@ -622,12 +781,34 @@ def fault_target(artifact_dir, fault):
 
 
 def apply_fault(workdir, proto, fault):
-    target = fault_target(workdir, fault)
+    target = fault_target(workdir, fault, proto)
     if fault == "none":
         return "no mutation (control)"
     if fault == "missing":
         os.remove(os.path.join(workdir, target))
         return "deleted %s" % target
+    if proto == "webm":
+        if fault == "nonmonotonic":
+            files = sorted(f for f in os.listdir(workdir)
+                           if f.startswith("chunk-0-"))
+            prev = files[max(0, files.index(target) - 1)]
+            pa, pb = (os.path.join(workdir, prev), os.path.join(workdir, target))
+            da, db = bytearray(open(pa, "rb").read()), bytearray(
+                open(pb, "rb").read())
+            va, _, _ = webm_cluster_tc(da)
+            vb, _, _ = webm_cluster_tc(db)
+            webm_set_cluster_tc(da, vb)
+            webm_set_cluster_tc(db, va)
+            open(pa, "wb").write(da)
+            open(pb, "wb").write(db)
+            return "swapped Cluster timecode of %s <-> %s" % (prev, target)
+        path = os.path.join(workdir, target)
+        # NOTE: read the mutation BEFORE opening for write ("wb" truncates;
+        # evaluating open() first would make inject_* read an empty file).
+        mutated = inject_webm(path, fault)
+        with open(path, "wb") as f:
+            f.write(mutated)
+        return "mutated %s (%s)" % (target, fault)
     if proto == "ts":
         path = os.path.join(workdir, target)
         if fault == "nonmonotonic":
@@ -683,8 +864,10 @@ def main():
     ap = argparse.ArgumentParser(description=__doc__,
                                  formatter_class=argparse.RawDescriptionHelpFormatter)
     ap.add_argument("--artifact", required=True,
-                    help="dir with index.m3u8 + segments (+ init.mp4)")
-    ap.add_argument("--proto", required=True, choices=["ts", "fmp4"])
+                    help="dir with index.m3u8 + segments (+ init.mp4), "
+                         "or a DASH dir (manifest.mpd + init + chunks) "
+                         "for --proto webm")
+    ap.add_argument("--proto", required=True, choices=["ts", "fmp4", "webm"])
     ap.add_argument("--fault", required=True, choices=sorted(EXPECTATIONS))
     ap.add_argument("--result-json", required=True)
     ap.add_argument("--keep", default=None,
@@ -692,7 +875,11 @@ def main():
     ap.add_argument("--verifier", default=DEFAULT_VERIFIER)
     args = ap.parse_args()
 
-    expected, accept_any = EXPECTATIONS[args.fault]
+    if args.proto == "webm":
+        expectations = WEBM_EXPECTATIONS
+    else:
+        expectations = EXPECTATIONS
+    expected, accept_any = expectations[args.fault]
     workdir = args.keep or tempfile.mkdtemp(prefix="inject-%s-%s-"
                                             % (args.proto, args.fault))
     if args.keep:
@@ -709,7 +896,10 @@ def main():
     thread = threading.Thread(target=server.serve_forever, daemon=True)
     thread.start()
     try:
-        url = "http://127.0.0.1:%d/index.m3u8" % port
+        if args.proto == "webm":
+            url = "http://127.0.0.1:%d/manifest.mpd" % port
+        else:
+            url = "http://127.0.0.1:%d/index.m3u8" % port
         # NOTE: no --quiet (error details go through log(), which --quiet
         # suppresses) and no --json (--json crashes in the verifier itself:
         # vars() on a __slots__ class; see README). Kinds are parsed from
