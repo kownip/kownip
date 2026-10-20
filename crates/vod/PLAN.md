@@ -62,7 +62,9 @@ player validation   8/8 manifests decoded by ffmpeg (oracle, reference, Go serve
                     plus the VP9/Opus DASH fixtures decode on OUR server while the
                     reference's own WebM does not (D9/D10)
 subtitles           56/58 checks, 2 skipped (reference side-file assets)
-goldens             28 matched / 0 failed;  HTTP 22/22;  differential 30/30;  selftest 26/26
+goldens             28 matched / 0 failed;  HTTP 22/22;  selftest 26/26
+differential        19/30 pass + 11 allowed (registered deviations D7/D9/D10 and the
+                    documented multi-track interleave split), 0 unexplained differences
 
 T10 hardening: limits are enforced by the readers (end-to-end tests prove
 over-limit rejected / exact-limit accepted for track count, frame size, duration,

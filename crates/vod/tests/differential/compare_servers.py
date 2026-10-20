@@ -47,6 +47,8 @@ Ownership: tests/differential/** only (harness gap H4, PLAN.md section 7).
 """
 
 import argparse
+import json
+import re
 import hashlib
 import os
 import sys
@@ -544,6 +546,11 @@ class Row(object):
         self.raw = ("SKIP", "")
         self.samples = ("SKIP", "")
         self.notes = []
+        self.allowed = None  # reason when a declared allowance excuses this row
+
+    def columns(self):
+        return {"manifest": self.manifest, "init": self.init,
+                "raw": self.raw, "samples": self.samples}
 
     def worst(self):
         for v, _ in (self.manifest, self.init, self.raw, self.samples):
@@ -871,9 +878,19 @@ def main(argv=None):
                     help="corpus dir used to default --fixtures "
                          "(default: tests/corpus/files)")
     ap.add_argument("--protocols", default=PROTOCOLS_DEFAULT)
+    ap.add_argument("--allow", default=None,
+                    help="JSON file of allowances ({match, columns, requires, reason}); see tests/differential/allow.json")
     ap.add_argument("--max-segments", type=int, default=1 << 30,
                     help="cap segments compared per variant/representation")
     args = ap.parse_args(argv)
+    allow_rules = []
+    if args.allow:
+        with open(args.allow) as f:
+            data = json.load(f)
+        allow_rules = data if isinstance(data, list) else data.get("allow", [])
+        for r in allow_rules:
+            if not r.get("match") or not r.get("reason"):
+                raise SystemExit("allow rule needs 'match' and 'reason': %r" % r)
 
     protos = [p.strip() for p in args.protocols.split(",") if p.strip()]
     paths = parse_kv_list(args.proto_path)
@@ -914,15 +931,40 @@ def main(argv=None):
             "%s(%s)" % r.manifest, "%s(%s)" % r.init,
             "%s(%s)" % r.raw, "%s(%s)" % r.samples))
     print("-" * len(hdr))
-    bad = [r for r in rows if r.worst() == "FAIL"]
+    # Allowances (tests/differential/allow.json). A row is excused only when the
+    # failing columns are all in the rule's 'columns' AND every 'requires' column
+    # passes, so an allowance cannot mask a new breakage: if the samples stop
+    # matching, the multi-track rule stops applying and the row fails again.
+    if args.allow:
+        for r in rows:
+            if r.worst() != "FAIL":
+                continue
+            key = "%s %s" % (r.fixture, r.proto)
+            cols = r.columns()
+            failing = [c for c, (v, _d) in cols.items() if v in ("FAIL", "ERROR")]
+            for rule in allow_rules:
+                if not re.search(rule["match"], key):
+                    continue
+                if not set(failing) <= set(rule.get("columns", [])):
+                    continue
+                if any(cols[c][0] != "PASS" for c in rule.get("requires", [])):
+                    continue
+                r.allowed = rule["reason"]
+                break
+
+    bad = [r for r in rows if r.worst() == "FAIL" and not r.allowed]
     noted = [r for r in rows if r.notes]
     for r in noted:
         print("%s %s:" % (r.fixture, r.proto))
         for n in r.notes:
             print("    %s" % n[:400])
     n_pass = sum(1 for r in rows if r.worst() == "PASS")
-    print("differential: %d/%d fixture x protocol PASS, %d FAIL"
-          % (n_pass, len(rows), len(bad)))
+    n_allowed = sum(1 for r in rows if r.allowed)
+    print("differential: %d/%d fixture x protocol PASS, %d allowed, %d FAIL"
+          % (n_pass, len(rows), n_allowed, len(bad)))
+    for r in rows:
+        if r.allowed:
+            print("  allowed %s %s: %s" % (r.fixture, r.proto, r.allowed[:120]))
     return 1 if bad else 0
 
 

@@ -285,16 +285,18 @@ def check_differential(go_base, ref_base, args):
     rc, out = run(
         [sys.executable, "tests/differential/compare_servers.py",
          "--a", ref_base.rstrip("/"), "--b", go_base.rstrip("/"),
-         "--fixtures", fixtures, "--protocols", ",".join(PROTOS)],
+         "--fixtures", fixtures, "--protocols", ",".join(PROTOS),
+         "--allow", os.path.join(TESTS, "differential", "allow.json")],
         timeout=args.timeout * 6)
     if rc is None:
         return unmeasured("compare_servers.py did not run: %s" % out)
-    m = re.search(r"^differential: (\d+)/(\d+) fixture x protocol PASS, (\d+) FAIL",
-                  out, re.M)
+    m = re.search(r"^differential: (\d+)/(\d+) fixture x protocol PASS, "
+                  r"(\d+) allowed, (\d+) FAIL", out, re.M)
     if not m:
         return unmeasured("compare_servers.py output unparseable: %s"
                           % out[-500:])
-    npass, total, nfail = int(m.group(1)), int(m.group(2)), int(m.group(3))
+    npass, total = int(m.group(1)), int(m.group(2))
+    nallowed, nfail = int(m.group(3)), int(m.group(4))
     bad = []
     for ln in out.splitlines():
         # Table rows: "<fixture> <proto> PASS(..)/FAIL(..)/ERROR(..) ...".
@@ -304,10 +306,12 @@ def check_differential(go_base, ref_base, args):
             if len(parts) >= 2 and parts[1] in PROTOS:
                 bad.append("%s %s" % (parts[0], parts[1]))
     detail = "ref vs go, .mp4 fixtures (%d pairs)" % total
+    if nallowed:
+        detail += "; %d allowed by registered deviations" % nallowed
     if bad:
         detail += "; differ: " + "; ".join(bad[:8])
     return {"status": "measured", "passed": npass, "failed": nfail,
-            "skipped": 0, "detail": detail}
+            "skipped": nallowed, "detail": detail}
 
 
 def check_http(go_base, args):

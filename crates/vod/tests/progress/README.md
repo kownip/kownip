@@ -129,3 +129,12 @@ the `hls` location moved from fMP4 to MPEG-TS the total legitimately fell 21 -> 
 with zero failures on either side. That is a coverage change, not a regression:
 accept it with `--update-baseline` when a location changes container, and read the
 `failed` column, which stayed 0.
+
+## Differential allowances appear as skips (2026-10-20)
+
+The differential check passes `--allow tests/differential/allow.json`, so rows
+excused by a registered deviation are counted in the `skip` column, not as passes.
+That is deliberate - a known difference is not a match - and it means an increase
+in `skip` for this check is expected whenever a deviation is registered. The
+check's `detail` names the count ("N allowed by registered deviations") and the
+tool prints each reason.

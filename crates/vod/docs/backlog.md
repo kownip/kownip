@@ -163,7 +163,7 @@ seam that reverses it.
 | TS byte-equality policy undecided | the differential now compares TS at sample level as well as raw; after M4 we must decide whether raw equality is required or sample equality suffices (as we did for multi-track fMP4) | a written decision + an allow-list entry if the answer is "sample" |
 | H2's two skips (`smpte-tt`, mapped-mode master) | the corpus has no such input | fixtures + checks, or a written non-goal |
 | H5's `--allow-undecodable-webm` | exists because the *reference's* WebM is broken (D9) | revisit only if the reference is ever fixed |
-| L3's 11 differential rows have no allow-list | they are *deliberate*: 7 multi-track fMP4 rows (one fragment's interleave split differs; samples equivalent), 3 `allkey` rows (D7: we inline SPS/PPS because absent `stss` means all-key), 1 WebM init (D9/D10: the Segment-size byte that makes it decodable). The scoreboard therefore reports L3 as a gap although nothing unexplained remains | teach the differential runner the same `{match, reason}` allowance the parity tool has, so L3 can read "pass + allowed" and the rung can be judged honestly |
+| ~~L3's 11 differential rows have no allow-list~~ — **DONE 2026-10-20** | they are *deliberate*: 7 multi-track fMP4 rows (one fragment's interleave split differs; samples equivalent), 3 `allkey` rows (D7: we inline SPS/PPS because absent `stss` means all-key), 1 WebM init (D9/D10: the Segment-size byte that makes it decodable). The scoreboard therefore reports L3 as a gap although nothing unexplained remains | implemented as `--allow tests/differential/allow.json`, conditioned on `requires` columns so it cannot mask a regression; the ladder now reads L0-L5 covered with 11 allowed rows |
 
 ---
 

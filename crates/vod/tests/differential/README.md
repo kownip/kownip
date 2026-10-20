@@ -148,3 +148,24 @@ tail unit). Neither reading is possible from whole-segment hashes.
 PID sets are reported when they differ (a PMT difference, and it fails the row),
 and a positional remap stops a PID-numbering difference from failing every stream
 below it.
+
+## Allowances (since 2026-10-20)
+
+`--allow tests/differential/allow.json` excuses a row only when **every** failing
+column is listed in the rule's `columns` **and** every column in `requires` passes.
+That conditioning is the point: the multi-track rule requires `samples` to pass, so
+if the samples ever stop matching, the allowance stops applying and the row fails
+again. An allowance can therefore hide a known, registered difference - never a new
+regression.
+
+The current file excuses exactly 11 of 30 rows, each with the reason printed:
+
+| rows | reason |
+|---|---|
+| 7 multi-track fMP4 (`hlsfmp4`, plus HEVC on `hls`) | one fragment's interleave run-split differs; same samples, same tfdt/durations |
+| 3 `avc_aac_allkey` (all protocols) | deviation **D7**: absent `stss` means all-key to us, so we inline SPS/PPS; identical timestamps, +36 B/unit, decodable |
+| 1 `vp9_opus.mp4 dash` (init only) | deviations **D9/D10**: the 7-byte Segment size that makes the WebM decodable |
+
+Never pass `--allow` to the reference-vs-reference positive control: there
+everything must match, and an allowance could mask a genuine difference between the
+two builds.

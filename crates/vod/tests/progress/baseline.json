@@ -1,10 +1,10 @@
 {
   "checks": {
     "differential": {
-      "detail": "ref vs go, .mp4 fixtures (30 pairs); differ: avc_aac.mp4 hlsfmp4; avc_aac_2audio.mp4 hlsfmp4; avc_aac_allkey.mp4 hls; avc_aac_allkey.mp4 hlsfmp4; avc_aac_allkey.mp4 dash; avc_aac_faststart.mp4 hlsfmp4; avc_aac_negcts.mp4 hlsfmp4; avc_aac_vfr.mp4 hlsfmp4",
-      "failed": 11,
+      "detail": "ref vs go, .mp4 fixtures (30 pairs); 11 allowed by registered deviations; differ: avc_aac.mp4 hlsfmp4; avc_aac_2audio.mp4 hlsfmp4; avc_aac_allkey.mp4 hls; avc_aac_allkey.mp4 hlsfmp4; avc_aac_allkey.mp4 dash; avc_aac_faststart.mp4 hlsfmp4; avc_aac_negcts.mp4 hlsfmp4; avc_aac_vfr.mp4 hlsfmp4",
+      "failed": 0,
       "passed": 19,
-      "skipped": 0,
+      "skipped": 11,
       "status": "measured"
     },
     "freshness": {
