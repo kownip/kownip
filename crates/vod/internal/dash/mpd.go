@@ -537,13 +537,38 @@ func durationsForType(segConf *segment.Conf, in Input, clips [][]Track, mt media
 // typeTotalDuration ports the single-sequence slice of
 // segmenter_get_total_duration (vod/segmenter.c:1558-1650) for one media
 // type: the max (default) or min track duration in milliseconds.
+// trackDurationMillis is the duration used for a single track's segment
+// accounting. It is the container-declared duration, with one deliberate
+// correction (PLAN.md deviation D8):
+//
+//	the declared duration can be LONGER than the frames the track has. A
+//	Matroska source declares one duration for the whole file and assigns it to
+//	every track, so a 12.000 s video track is declared 12.021 s. Using that
+//	value makes the MPD advertise a segment the representation cannot serve:
+//	fragment-4-v1-x3.m4s returns 404, on the reference exactly as on us.
+//
+// The frame extent is preferred only when it is known and strictly shorter, so
+// behaviour cannot change for a source whose declared duration agrees with its
+// frames (every MP4 fixture) and cannot shrink a partially-parsed track's
+// manifest. Measured: avc_aac.mkv video declared 12021 / extent 12000,
+// avc_aac.mp4 video declared 12000 / extent 12000 (unchanged).
+func trackDurationMillis(t Track) uint64 {
+	d := uint64(t.Info.DurationMillis)
+	if t.Info.Timescale > 0 {
+		if e := media.RescaleTime(t.TotalFramesDuration, t.Info.Timescale, 1000); e > 0 && e < d {
+			return e
+		}
+	}
+	return d
+}
+
 func typeTotalDuration(segConf *segment.Conf, tracks []Track, mt media.MediaType) uint64 {
 	var result uint64
 	for _, t := range tracks {
 		if t.Info.MediaType != mt {
 			continue
 		}
-		d := uint64(t.Info.DurationMillis)
+		d := trackDurationMillis(t)
 		if segConf.ManifestDurationPolicy == segment.DurationMin {
 			if d > 0 && (result == 0 || d < result) {
 				result = d

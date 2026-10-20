@@ -526,3 +526,78 @@ func TestExpandSegmentTemplate(t *testing.T) {
 		t.Errorf("expansion = %q", got)
 	}
 }
+
+// TestManifestDurationPrefersFrameExtent pins deviation D8: a container may
+// declare a duration longer than the frames a track actually has (Matroska
+// declares one duration for the whole file and assigns it to every track), and
+// using the declared value makes the MPD advertise a segment that cannot be
+// served — fragment-4-v1-x3.m4s 404s on the reference for exactly this reason.
+//
+// Measured source of the numbers: avc_aac.mkv video declared 12021 ms / extent
+// 12000 ms; avc_aac.mp4 video declared 12000 / extent 12000 (unaffected).
+func TestManifestDurationPrefersFrameExtent(t *testing.T) {
+	conf := segment.DefaultConf()
+	conf.SegmentDuration = 4000
+	conf.CountPolicy = segment.CountLastShort
+	conf.DurationsMode = segment.DurationsEstimate
+	conf.ManifestDurationPolicy = segment.DurationMax
+
+	// video: 360 frames x 3000 ticks @ 90000 = 12.000 s, declared 12.021 s.
+	video := Track{
+		Info: media.MediaInfo{
+			MediaType: media.MediaTypeVideo, Timescale: media.DASHTimescale,
+			DurationMillis: 12021, CodecID: media.CodecAVC, CodecName: "avc1",
+			Bitrate: 500000, MinFrameDuration: 3000,
+			Video: &media.VideoInfo{Width: 320, Height: 240},
+		},
+		TotalFramesDuration: 360 * 3000,
+		Index:               0,
+	}
+	// audio: 564 frames, extent 12.032 s — longer than declared, so the declared
+	// value stays authoritative and the reference's 4th segment is preserved.
+	audio := Track{
+		Info: media.MediaInfo{
+			MediaType: media.MediaTypeAudio, Timescale: media.DASHTimescale,
+			DurationMillis: 12021, CodecID: media.CodecAAC, CodecName: "mp4a",
+			Bitrate: 128000, Audio: &media.AudioInfo{SampleRate: 48000},
+		},
+		TotalFramesDuration: 1082880,
+		Index:               1,
+	}
+	in := singleClipInput([]Track{video, audio}, 12031)
+
+	if got := trackDurationMillis(video); got != 12000 {
+		t.Fatalf("video duration %d ms, want the frame extent 12000 (declared 12021)", got)
+	}
+	if got := trackDurationMillis(audio); got != 12021 {
+		t.Fatalf("audio duration %d ms, want the declared 12021 (extent is longer, so it must not win)", got)
+	}
+
+	vd, err := durationsForType(conf, in, in.Clips, media.MediaTypeVideo)
+	if err != nil {
+		t.Fatalf("video durations: %v", err)
+	}
+	if vd.SegmentCount != 3 {
+		t.Fatalf("video segment count %d, want 3 — a phantom 4th segment is advertised as soon as the declared duration is trusted", vd.SegmentCount)
+	}
+	ad, err := durationsForType(conf, in, in.Clips, media.MediaTypeAudio)
+	if err != nil {
+		t.Fatalf("audio durations: %v", err)
+	}
+	if ad.SegmentCount != 4 {
+		t.Fatalf("audio segment count %d, want 4 (unchanged: the audio really has 12.032 s of frames)", ad.SegmentCount)
+	}
+	// The tail segment must end where the video's frames end, not 21 ms later.
+	starts, ends := vd.Expand()
+	wantEnd := uint64(12000) * uint64(vd.Timescale) / 1000
+	if last := ends[len(ends)-1] - starts[0]; last != wantEnd {
+		t.Fatalf("video timeline ends at %d ticks, want %d (12.000 s)", last, wantEnd)
+	}
+
+	// An MP4-shaped track (declared == extent) must be untouched.
+	mp4Video := video
+	mp4Video.Info.DurationMillis = 12000
+	if got := trackDurationMillis(mp4Video); got != 12000 {
+		t.Fatalf("mp4-shaped video duration %d, want 12000", got)
+	}
+}
