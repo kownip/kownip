@@ -49,24 +49,26 @@ func fileKey(host, mappedURI string) string {
 // reference's two-phase metadata/frames split (CONTEXT.md §3 Stage 2),
 // documented in engine.go.
 //
-// C1 STAGE 1 (MP4 only): an MP4 asset retains NO media bytes. Its frames
-// come from the moov tables (offsets are real file positions,
-// mp4_parser_parse_stco_atom, vod/mp4/mp4_parser.c:1327), so sample bytes
-// are pulled on demand through Path with one span ReadAt per segment, and
-// only the moov part is retained (it backs the parsed tables and the stss
-// presence check). MKV keeps the existing whole-file behaviour in Data
-// (its frame offsets index the parsed cluster window, mkv_format.c:1836 —
-// repinning them to file positions is the stage-2 hard half); say so here
-// and see docs/backlog.md C1.
+// C1 (MP4 stage 1, MKV stage 2): a file-backed asset retains NO media
+// bytes. MP4 frames come from the moov tables (offsets are real file
+// positions, mp4_parser_parse_stco_atom, vod/mp4/mp4_parser.c:1327) and MKV
+// frames are rebased to file positions at parse time (internal/mkv,
+// C1 stage 2), so sample bytes are pulled on demand through Path with one
+// span ReadAt per segment. MP4 retains only the moov part (it backs the
+// parsed tables and the stss presence check); MKV retains only the frame
+// tables. See docs/backlog.md C1.
 type Asset struct {
-	// Data is the whole source file for MKV and WebVTT assets (stage 2 has
-	// not landed: v1 reads them with plain positional slices and the
-	// read-cache planner, vod/input/read_cache.c, is NOT implemented — see
-	// engine.go). For MP4 it is nil; use Path/ReadAt instead.
+	// Data is the whole source file for legacy whole-file assets only
+	// (direct parseAsset callers in tests, and WebVTT side files whose cue
+	// bodies render from Subtitle). LoadAsset never sets it for MP4/MKV;
+	// use Path/ReadAt instead.
 	Data []byte
-	// FrameWindow backs MKV frame offsets, which are indexes into the parsed
-	// cluster buffer rather than file positions (mkv_format.c:1836). For MP4
-	// it is nil and offsets index the file through Path.
+	// FrameWindow is retired (always nil from LoadAsset since C1 stage 2):
+	// MKV frame offsets used to index the parsed cluster buffer rather than
+	// file positions (mkv_format.c:1836); they are now absolute, so no
+	// window is retained or served. The field stays for the legacy
+	// whole-file shape until its last test caller migrates (sampleSource
+	// still honours it).
 	FrameWindow []byte
 	// Moov is the retained moov box (full box, header included) for MP4
 	// assets: it backs the parsed trak tables and the stss presence probe.

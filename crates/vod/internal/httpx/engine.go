@@ -7,16 +7,20 @@
 //	frame table for the range -> run the writer.
 //
 // v1 simplifications (all documented, none silent):
-//   - Reads (C1 stage 1, MP4): a miss reads only the identification head and
-//     the moov (ReadAt, including moov-at-end) and keeps no media bytes; a
-//     segment request reads one span covering its samples. The reference's
-//     read-cache planner (vod/input/read_cache.c) is reduced to that single
-//     span. MKV still takes the whole-file path because its frame offsets
-//     index the parsed cluster window (mkv_format.c:1836); stage 2 repins
-//     them to file positions — docs/backlog.md C1, PLAN.md D11.
-//   - Manifests parse the full frame table: from moov for MP4, from the whole
-//     file for MKV. The reference parses almost nothing for manifests under
-//     estimated durations (CONTEXT.md §6); the tables produced are identical.
+//   - Reads: a file-backed asset retains no media bytes. MP4 reads the head +
+//     moov (including moov-at-end) and serves segments from one ReadAt span
+//     (C1 stage 1). MKV rebases frame offsets to absolute file positions and
+//     also serves segments from one span, but its parse window is still the
+//     full Cues-selected range (first cluster to EOF), so a cold MKV parse
+//     reads the whole file. Per-request small windows and metadata-only MKV
+//     manifests change output bytes at boundaries (D1 trailing duration, A5
+//     retime successor) and for D8/BANDWIDTH aggregates — measured, see
+//     docs/backlog.md C1. The reference's read-cache planner
+//     (vod/input/read_cache.c) is reduced to the single span.
+//   - Manifests parse the full frame table: from moov for MP4, from the
+//     full-range cluster window for MKV. The reference parses almost nothing
+//     for manifests under estimated durations (CONTEXT.md §6); the tables
+//     produced are identical.
 //   - Edit lists are ignored (vod_ignore_edit_list on, as in
 //     tests/reference/nginx.conf and the module's own test config).
 //   - Single file, single clip, single sequence, VOD only (CONTEXT.md §8
@@ -201,14 +205,26 @@ func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 // and cache the asset on success. Failures are returned to the leader and
 // its waiters but never cached, so the next request retries.
 //
-// C1 STAGE 1: MP4 sources take the ReadAt-driven metadata loop
-// (parseMP4Asset): only ftyp/moov bytes cross the wire, never the media.
-// Every other source keeps the v1 whole-file read + parseAsset until MKV
-// stage 2 (docs/backlog.md C1) repins its window-indexed frame offsets to
-// file positions. File handles are never cached: the metadata loop holds one
-// open file for the duration of the parse and each segment body opens its
-// own for one span read, so LRU eviction needs no close hook and an
-// evicted asset's readers keep their bytes (assets stay immutable).
+// C1 STAGE 1 (MP4) + STAGE 2 (MKV): both sources take ReadAt-driven parse
+// paths (parseMP4Asset / parseMKVAsset): only identification, metadata and
+// the frame window cross the wire, and no media byte is retained — the
+// cached asset holds the frame tables with absolute file offsets plus, for
+// MP4, the moov. A segment request opens the file, reads one span covering
+// its selected samples (interleaved gaps included, the reduced `read_cache`
+// planner) and closes. WebVTT side files keep the v1 whole-file read (there
+// is no metadata/frames split to drive). File handles are never cached: the
+// metadata loop holds one open file for the duration of the parse and each
+// segment body opens its own for one span read, so LRU eviction needs no
+// close hook and an evicted asset's readers keep their bytes (assets stay
+// immutable).
+//
+// What stage 2 deliberately does NOT do (docs/backlog.md C1): the MKV frame
+// window parsed here still covers the FULL range (first cluster to EOF), and
+// manifests still parse the full table. Per-request small windows and
+// metadata-only manifests change output bytes (provenance: TestWindowedTail*,
+// D8's frame-extent rule), so the window stays full-range until that
+// equivalence is resolved — the win is retained bytes (tables, not media),
+// not read bytes.
 func (e *Engine) loadAndCache(key, mapped string) (*Asset, error) {
 	e.loads.Add(1)
 	if e.beforeLoad != nil {
@@ -251,9 +267,22 @@ func (e *Engine) loadAndCache(key, mapped string) (*Asset, error) {
 		f.Close()
 		return nil, mapDemuxerError(merr)
 	}
+	if mr, merr := (mkv.Demuxer{}).InitMetadataReader(head, e.maxMetadataSize); merr == nil {
+		asset, perr := e.parseMKVAsset(f, mapped, size, st.ModTime(), mr, head)
+		f.Close()
+		if perr != nil {
+			return nil, perr
+		}
+		e.cache.put(key, asset)
+		return asset, nil
+	} else if merr != media.ErrNotThisFormat {
+		f.Close()
+		return nil, mapDemuxerError(merr)
+	}
 	f.Close()
-	// Not MP4: MKV and WebVTT side files keep the whole-file behaviour
-	// (stage 2 owns this branch; do not extend it to MP4).
+	// Neither MP4 nor MKV: WebVTT side files keep the whole-file behaviour
+	// (there is no metadata/frames split to drive; parseSubtitleAsset parses
+	// the cues once).
 	data, err := os.ReadFile(mapped)
 	if err != nil {
 		return nil, NotFound("failed to open %q", mapped)
@@ -278,18 +307,38 @@ func (e *Engine) loadAndCache(key, mapped string) (*Asset, error) {
 const (
 	mp4HeadSize  = 64 << 10
 	mp4ProbeSize = 64 << 10
+	// mkvSectionSize is the first window served for one MKV metadata
+	// section (Info/Tracks/Cues). It matches the reader's own request size
+	// (metadataReader.ReadMetadata, internal/mkv/reader.go); a section that
+	// does not fit (the Cues index of a long file can be hundreds of KiB)
+	// is re-requested and the window doubles, up to the file remainder.
+	mkvSectionSize = 64 << 10
 )
 
 // readAt serves one ReadRequest with os.File.ReadAt — the Go spelling of the
 // file read the nginx state machine performs before re-entering a parser
-// that returned VOD_AGAIN. MP4 metadata requests never set read flags (all
-// three ReadRequest sites in vod/mp4/mp4_format.c:80-247 pass flags 0), so
-// no realloc/allow-empty handling is needed on this path; if MKV stage 2
-// ever routes flag-carrying requests here it must add it. Reads are clamped
-// at EOF exactly like windowFor clamps the legacy window. Set sample to
-// attribute the bytes to segment sample reads rather than metadata.
-func (e *Engine) readAt(f *os.File, offset, size uint64, sample bool) ([]byte, error) {
+// that returned VOD_AGAIN. Reads are clamped at EOF exactly like windowFor
+// clamps the legacy window: a short final read returns its bytes with a nil
+// error. Set sample to attribute the bytes to segment sample reads rather
+// than metadata.
+//
+// flags carries the request's read flags (media.ReadFlag*):
+//   - allow-empty: a read at or past EOF returns the available bytes (possibly
+//     none) instead of an error. Plain ReadAt is already short-tolerant, so
+//     this only matters at EOF, where it turns the miss into an empty success
+//     (the C's read_cache short-read path). MP4 metadata requests never set
+//     read flags (all three ReadRequest sites in vod/mp4/mp4_format.c:80-247
+//     pass flags 0); MKV's metadata and frame requests do not set them either
+//     today, but the flag-carrying form is honoured here so stage-2 callers
+//     never need a second read path.
+//   - realloc: accepted and ignored. In the C it grows the caller's buffer
+//     across AGAIN rounds (vod/input/read_cache.c); every read here allocates
+//     its own exact-size buffer instead, so there is nothing to grow.
+func (e *Engine) readAt(f *os.File, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
 	if size == 0 {
+		if flags&media.ReadFlagAllowEmptyRead != 0 {
+			return nil, nil
+		}
 		return nil, NotFound("empty read at offset %d", offset)
 	}
 	buf := make([]byte, size)
@@ -298,6 +347,10 @@ func (e *Engine) readAt(f *os.File, offset, size uint64, sample bool) ([]byte, e
 		return nil, NotFound("failed to read at offset %d: %v", offset, err)
 	}
 	buf = buf[:n]
+	if n == 0 && flags&media.ReadFlagAllowEmptyRead == 0 && err == io.EOF {
+		// Read past EOF without allow-empty: the window is gone, not short.
+		return nil, NotFound("failed to read at offset %d: end of file", offset)
+	}
 	if sample {
 		e.sampleReads.Add(uint64(n))
 	} else {
@@ -311,13 +364,13 @@ func (e *Engine) readAt(f *os.File, offset, size uint64, sample bool) ([]byte, e
 // deliberate: the LRU has no close-on-eviction hook, and a cached *os.File
 // would race eviction against in-flight segment bodies. One open+ReadAt+close
 // per segment is dwarfed by the mux that follows.
-func (e *Engine) readAtPath(path string, offset, size uint64, sample bool) ([]byte, error) {
+func (e *Engine) readAtPath(path string, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
 	f, err := os.Open(path)
 	if err != nil {
 		return nil, NotFound("failed to open %q", path)
 	}
 	defer f.Close()
-	return e.readAt(f, offset, size, sample)
+	return e.readAt(f, offset, size, sample, flags)
 }
 
 // ReadBytes reports the C1 byte counters: metadata bytes and sample bytes
@@ -375,7 +428,7 @@ func (e *Engine) parseMP4Asset(f *os.File, mapped string, size int64, modTime ti
 		if end := offset + want; end > uint64(size) {
 			want = uint64(size) - offset
 		}
-		buf, err = e.readAt(f, offset, want, false)
+		buf, err = e.readAt(f, offset, want, false, req.Flags)
 		if err != nil {
 			return nil, err
 		}
@@ -422,24 +475,144 @@ func (e *Engine) parseMP4Asset(f *os.File, mapped string, size int64, modTime ti
 			asset.HasStss = findBox(p, "stss", []string{"trak", "mdia", "minf", "stbl"}, 0)
 		}
 	}
-	var total uint64
 	for i := range asset.Tracks {
-		t := &asset.Tracks[i]
-		fillBitrate(t)
-		if t.MediaInfo.MediaType != media.MediaTypeSubtitle &&
-			uint64(t.MediaInfo.DurationMillis) > total {
-			total = uint64(t.MediaInfo.DurationMillis)
+		fillBitrate(&asset.Tracks[i])
+	}
+	asset.DurationMillis = assetTotalDuration(asset.Tracks)
+	return asset, nil
+}
+
+// parseMKVAsset ports the identify + read_metadata + parse_metadata +
+// read_frames chain for an MKV source with ReadAt-fed range reads instead of
+// a whole-file buffer (C1 stage 2). Loop shape mirrors parseMP4Asset: drive
+// mr.ReadMetadata to completion (serving each ReadRequest from the file; a
+// section that overflows its window is re-requested with a doubled window,
+// up to the file remainder), then ParseMetadata and the full-range frame
+// window read. The window covers the same Cues-selected range as the legacy
+// whole-file parse (full range on a cache miss: first cluster to EOF), so
+// the tables are identical frame-for-frame — only the offsets differ
+// (absolute file positions, rebased at parse time) and no media byte is
+// retained. Per-request small windows are deliberately NOT parsed here: a
+// windowed parse of one segment's range yields different boundary durations
+// than the full table (the D1 trailing average is request-local, and the A5
+// retime needs the presentation successor past the window end), which would
+// change body bytes (internal/mkv TestWindowedTail* pins both cases).
+func (e *Engine) parseMKVAsset(f *os.File, mapped string, size int64, modTime time.Time, mr media.MetadataReader, head []byte) (*Asset, error) {
+	demux := mkv.Demuxer{}
+	var parts [][]byte
+	var offset uint64
+	buf := head
+	var err error
+	var req media.ReadRequest
+	var prevOffset, prevWant uint64
+	for i := 0; i < 8; i++ {
+		var r media.ReadRequest
+		parts, r, err = mr.ReadMetadata(offset, buf)
+		if err == nil {
+			break
+		}
+		if err != media.ErrAgain {
+			return nil, mapDemuxerError(err)
+		}
+		req = r
+		offset = req.Offset
+		want := req.Size
+		if want == 0 {
+			// No probe semantics on this path (unlike the MP4
+			// moov-at-end probe): a sizeless request re-reads a
+			// section window at the reader's declared offset.
+			want = mkvSectionSize
+		}
+		if offset == prevOffset && i > 0 {
+			// Same section re-requested: it overflows the window
+			// (a large Cues index). Double up to the remainder.
+			want = prevWant * 2
+		}
+		if offset >= uint64(size) {
+			return nil, NotFound("failed to identify the file format")
+		}
+		if end := offset + want; end > uint64(size) {
+			want = uint64(size) - offset
+		}
+		prevOffset, prevWant = offset, want
+		buf, err = e.readAt(f, offset, want, false, req.Flags)
+		if err != nil {
+			return nil, err
+		}
+	}
+	if err != nil {
+		return nil, mapDemuxerError(err)
+	}
+	params := media.ParseParams{
+		ClipTo:        media.UnboundedClipTo,
+		MaxFrameCount: 1 << 20,
+		MaxFramesSize: 1 << 60,
+		ParseType:     fullParseType,
+		CodecsMask:    ^uint64(0),
+	}
+	base, err := demux.ParseMetadata(params, parts)
+	if err != nil {
+		return nil, mapDemuxerError(err)
+	}
+	tracks, req, err := demux.ReadFrames(params, base, nil, nil, nil)
+	if err != media.ErrAgain {
+		if err != nil {
+			return nil, mapDemuxerError(err)
+		}
+		// No frames (empty range): metadata-only asset, same shape as the
+		// legacy path's no-frames return.
+		asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, Path: mapped, FileSize: size, ModTime: modTime}
+		for i := range asset.Tracks {
+			fillBitrate(&asset.Tracks[i])
+		}
+		asset.DurationMillis = assetTotalDuration(asset.Tracks)
+		return asset, nil
+	}
+	if req.Offset >= uint64(size) {
+		return nil, mapDemuxerError(mkv.ErrBadData)
+	}
+	// The Cues-selected window carries an extra read past the end time;
+	// clamp a window running past EOF exactly like ParseAll does.
+	want := req.Size
+	if end := req.Offset + want; end > uint64(size) {
+		want = uint64(size) - req.Offset
+	}
+	window, err := e.readAt(f, req.Offset, want, false, req.Flags)
+	if err != nil {
+		return nil, err
+	}
+	tracks, _, err = demux.ReadFrames(params, base, nil, nil, window)
+	if err != nil {
+		return nil, mapDemuxerError(err)
+	}
+	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, Path: mapped, FileSize: size, ModTime: modTime}
+	for i := range asset.Tracks {
+		fillBitrate(&asset.Tracks[i])
+	}
+	asset.DurationMillis = assetTotalDuration(asset.Tracks)
+	return asset, nil
+}
+
+// assetTotalDuration is the "longest track wins" summary (mp4_parser.c:2980-2985)
+// over A/V tracks, falling back to every track for subtitle-only assets.
+// Shared by the ReadAt load paths; parseAsset (legacy whole-file) keeps its
+// own copy.
+func assetTotalDuration(tracks []media.Track) uint64 {
+	var total uint64
+	for i := range tracks {
+		if tracks[i].MediaInfo.MediaType != media.MediaTypeSubtitle &&
+			uint64(tracks[i].MediaInfo.DurationMillis) > total {
+			total = uint64(tracks[i].MediaInfo.DurationMillis)
 		}
 	}
 	if total == 0 {
-		for i := range asset.Tracks {
-			if uint64(asset.Tracks[i].MediaInfo.DurationMillis) > total {
-				total = uint64(asset.Tracks[i].MediaInfo.DurationMillis)
+		for i := range tracks {
+			if uint64(tracks[i].MediaInfo.DurationMillis) > total {
+				total = uint64(tracks[i].MediaInfo.DurationMillis)
 			}
 		}
 	}
-	asset.DurationMillis = total
-	return asset, nil
+	return total
 }
 
 // assetMatchesFile is the D5 opt-in validator: the cached asset still describes
@@ -552,9 +725,10 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 	if demux.ID() == media.FormatIDMP4 {
 		asset.HasStss = hasStss(data)
 	}
-	if fm, ok := base.(interface{ FrameData() []byte }); ok {
-		asset.FrameWindow = fm.FrameData()
-	}
+	// No FrameWindow retention: MKV frame offsets are absolute file positions
+	// since C1 stage 2 (rebased at parse time), so the retained Data serves
+	// them directly with base 0 (sampleSource). The ReadAt load path
+	// (parseMKVAsset) retains neither Data nor window and serves spans.
 	var total uint64
 	for i := range asset.Tracks {
 		t := &asset.Tracks[i]

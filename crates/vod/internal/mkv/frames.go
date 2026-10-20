@@ -71,11 +71,31 @@ func getReadFramesRequest(md *baseMetadata, startTime, endTime uint64) (readRequ
 		}
 
 		if readOffset == maxUint64 {
-			if align && out.startTime <= index.time {
+			if align && out.startTime <= index.time && !done {
 				out.startTime = index.time
 				readOffset = index.clusterPos
 				initialTime = index.time
 			} else if out.startTime < index.time && prevClusterPos != maxUint64 {
+				readOffset = prevClusterPos
+				initialTime = prevTime
+			} else if done && prevClusterPos != maxUint64 && out.startTime <= index.time {
+				// Tail past the last cue but within the file: the sentinel
+				// is not a real cue (nothing is stored at segmentSize), so
+				// aligning to it reads nothing and errors below. The last
+				// cued cluster still holds servable frames (e.g. an audio
+				// tail past the last video keyframe), so read from there.
+				//
+				// Deviation from mkv_get_read_frames_request
+				// (vod/mkv/mkv_format.c:1107-1120): the C takes the align
+				// branch for the sentinel and fails with "end cue pos is
+				// less than start cue pos", 404ing servable tail frames.
+				// That code is dead upstream (Matroska input is disabled in
+				// the shipped build, CONTEXT.md §0) and never validated; no
+				// working behaviour changes, only the error becomes a read.
+				// Cues are mandatory (GetFileLayout rejects a missing Cues
+				// position), so prevClusterPos is valid whenever a real cue
+				// was seen; with no cues at all this still yields no-frames
+				// below instead of the C's error.
 				readOffset = prevClusterPos
 				initialTime = prevTime
 			}
@@ -170,9 +190,14 @@ type trackParseCtx struct {
 }
 
 // frameParser ports mkv_frame_parse_context_t (vod/mkv/mkv_format.c:299-307)
-// plus the buffer the offsets point into.
+// plus the buffer the offsets point into. buf is the frame-data window
+// starting at file position windowBase; Frame.Offset is the absolute file
+// position (windowBase + buffer index). The C records buffer indexes
+// (mkv_format.c:1836); this port repins them at parse time (C1 stage 2) so a
+// cached table is servable later by ReadAt without retaining the window.
 type frameParser struct {
 	buf        []byte // frameData window; Frame.Offset indexes into it
+	windowBase uint64 // file offset of buf[0]; added to every Frame.Offset
 	tracks     []*trackParseCtx
 	state      int
 	startTime  uint64
@@ -192,23 +217,28 @@ const (
 // block payload into lace sizes. laceType = (flags & 0x06) >> 1: 0 none, 1
 // Xiph (0xff-continued runs, last = remainder), 2 fixed-size, 3 EBML
 // (first size + signed deltas, last = remainder).
-func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
+//
+// The returned header length is how many bytes the lace header occupies at
+// the start of payload. The C advances context->cur_pos past it before
+// recording the first frame (mkv_format.c:1838); callers must add it to the
+// frame offset or every laced frame starts inside its header.
+func parseLaces(payload []byte, flags uint8) ([]uint32, int, error) {
 	switch laceType := (flags & 0x06) >> 1; laceType {
 	case 0:
-		return []uint32{uint32(len(payload))}, nil
+		return []uint32{uint32(len(payload))}, 0, nil
 	case 2:
 		laces, sizes := fixedLaces(payload)
 		if laces < 0 {
-			return nil, fmt.Errorf("mkv_parse_laces: invalid fixed size lace: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: invalid fixed size lace: %w", ErrBadData)
 		}
-		return sizes, nil
+		return sizes, 1, nil
 	}
 	if len(payload) == 0 {
-		return nil, fmt.Errorf("mkv_parse_laces: overflow while reading number of laces: %w", ErrBadData)
+		return nil, 0, fmt.Errorf("mkv_parse_laces: overflow while reading number of laces: %w", ErrBadData)
 	}
 	laces := int(payload[0]) + 1
 	if laces > maxLaces {
-		return nil, fmt.Errorf("mkv_parse_laces: too many laces: %w", ErrBadData)
+		return nil, 0, fmt.Errorf("mkv_parse_laces: too many laces: %w", ErrBadData)
 	}
 	sizes := make([]uint32, laces)
 	rest := payload[1:]
@@ -218,7 +248,7 @@ func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
 		for i := 0; i < laces-1; i++ {
 			for {
 				if len(rest) == 0 {
-					return nil, fmt.Errorf("mkv_parse_laces: overflow while reading xiph lace size: %w", ErrBadData)
+					return nil, 0, fmt.Errorf("mkv_parse_laces: overflow while reading xiph lace size: %w", ErrBadData)
 				}
 				b := rest[0]
 				rest = rest[1:]
@@ -230,17 +260,17 @@ func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
 			total += uint64(sizes[i])
 		}
 		if uint64(len(rest)) < total {
-			return nil, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
 		}
 		sizes[laces-1] = uint32(len(rest)) - uint32(total)
 	default: // EBML
 		c := &ebml.Cursor{Buf: rest, Pos: 0, End: len(rest)}
 		num, _, err := c.ReadNum(4, true)
 		if err != nil {
-			return nil, fmt.Errorf("mkv_parse_laces: initial lace size: %w", err)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: initial lace size: %w", err)
 		}
 		if num > 0xFFFFFFFF {
-			return nil, fmt.Errorf("mkv_parse_laces: invalid ebml lace size: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: invalid ebml lace size: %w", ErrBadData)
 		}
 		sizes[0] = uint32(num)
 		total := uint64(sizes[0])
@@ -249,25 +279,27 @@ func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
 			c := &ebml.Cursor{Buf: rest, Pos: 0, End: len(rest)}
 			num, rc, err := c.ReadNum(4, true)
 			if err != nil {
-				return nil, fmt.Errorf("mkv_parse_laces: lace size delta: %w", err)
+				return nil, 0, fmt.Errorf("mkv_parse_laces: lace size delta: %w", err)
 			}
 			delta := int64(num) - ((int64(1) << (uint(7*rc) - 1)) - 1)
 			if delta > int64(0xFFFFFFFF-uint64(sizes[i-1])) {
-				return nil, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too big: %w", ErrBadData)
+				return nil, 0, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too big: %w", ErrBadData)
 			}
 			if delta < -int64(sizes[i-1]) {
-				return nil, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too small: %w", ErrBadData)
+				return nil, 0, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too small: %w", ErrBadData)
 			}
 			sizes[i] = uint32(int64(sizes[i-1]) + delta)
 			total += uint64(sizes[i])
 			rest = rest[c.Pos:]
 		}
 		if uint64(len(rest)) < total {
-			return nil, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
 		}
 		sizes[laces-1] = uint32(len(rest)) - uint32(total)
 	}
-	return sizes, nil
+	// The count byte plus every size header consumed above. rest now points
+	// at the first frame's bytes.
+	return sizes, len(payload) - len(rest), nil
 }
 
 // fixedLaces handles lace type 2 (mkv_format.c:1557-1571): payload (past the
@@ -516,7 +548,9 @@ func tailTimecode(p *frameParser, tc *trackParseCtx, lastTC, defaultDur uint64) 
 // block payload becomes one Frame per lace. Key rule: SimpleBlock → flags bit
 // 0x80; BlockGroup → ReferenceBlock count == 0 (keyParam>=0). Timestamps are
 // cluster.timecode + int16 relative (mkv_format.c:1702). Frame.Offset is the
-// index into the already-parsed buffer, not a file offset (mkv_format.c:1836).
+// absolute file position (p.windowBase + buffer index); the C records the
+// buffer index (mkv_format.c:1836) and this port adds the base when the frame
+// is recorded, so the table never depends on the retained window.
 func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyParam int) error {
 	c := &ebml.Cursor{Buf: buf, Pos: 0, End: len(buf)}
 	trackNum, _, err := c.ReadNum(8, true)
@@ -608,20 +642,20 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 		}
 	}
 
-	laceSizes, err := parseLaces(buf[c.Pos+3:], flags)
+	laceSizes, laceHdr, err := parseLaces(buf[c.Pos+3:], flags)
 	if err != nil {
 		return err
 	}
 	if len(laceSizes) > maxLaces {
 		return fmt.Errorf("mkv_parse_frame: too many laces: %w", ErrBadData)
 	}
-	off := laceOff
+	off := laceOff + laceHdr
 	for i, size := range laceSizes {
 		if tc.frameCount >= p.maxFrames {
 			return fmt.Errorf("mkv_parse_frame: frame count exceeds the limit: %w", ErrBadData)
 		}
 		tc.frames = append(tc.frames, media.Frame{
-			Offset:   uint64(off),
+			Offset:   uint64(off) + p.windowBase,
 			Size:     size,
 			KeyFrame: uint32(keyFrame),
 		})
@@ -768,6 +802,12 @@ func (p *frameParser) parseClusters(defaultDurs []uint64) error {
 // Cues-selected frame window, and the frame tables. It is the test and tool
 // entry point; the Demuxer methods below serve the same pipeline in AGAIN
 // stages for the server.
+//
+// Frame.Offset values are absolute file positions (the window's file offset
+// is added at parse time, C1 stage 2), so every frame indexes data, not the
+// retained window. md.FrameData still returns the parsed window for
+// test-only containment checks (offsets must fall inside
+// [readOffset, readOffset+len(window))).
 func ParseAll(data []byte, params media.ParseParams) ([]media.Track, *baseMetadata, error) {
 	return ParseAllWithSource(data, params, sourceTags{})
 }
@@ -819,7 +859,7 @@ func ParseAllWithSource(data []byte, params media.ParseParams, src sourceTags) (
 		}
 		req.size = uint64(len(data)) - req.offset
 	}
-	if err := parseFrameWindow(data[req.offset:req.offset+req.size], md); err != nil {
+	if err := parseFrameWindow(data[req.offset:req.offset+req.size], md, req.offset); err != nil {
 		return nil, nil, err
 	}
 	md.frameWindow = data[req.offset : req.offset+req.size]
@@ -846,14 +886,18 @@ func metadataParts(data []byte, layout *fileLayout, sizeLimit uint64) ([][]byte,
 }
 
 // parseFrameWindow runs the cluster walk over one frame-data window and
-// attaches the resulting tables to md.tracks.
-func parseFrameWindow(window []byte, md *baseMetadata) error {
+// attaches the resulting tables to md.tracks. windowBase is the file offset
+// of window[0]; every Frame.Offset is recorded as windowBase + buffer index
+// (C1 stage 2: absolute file positions, repinning the C's buffer indexes,
+// mkv_format.c:1836, at parse time).
+func parseFrameWindow(window []byte, md *baseMetadata, windowBase uint64) error {
 	p := &frameParser{
-		buf:       window,
-		state:     frsWaitStartKeyFrame,
-		startTime: md.startTime,
-		endTime:   md.endTime,
-		maxFrames: md.maxFrameCount,
+		buf:        window,
+		windowBase: windowBase,
+		state:      frsWaitStartKeyFrame,
+		startTime:  md.startTime,
+		endTime:    md.endTime,
+		maxFrames:  md.maxFrameCount,
 	}
 	for i := range md.tracks {
 		p.tracks = append(p.tracks, &trackParseCtx{trackNumber: uint64(md.tracks[i].MediaInfo.TrackID)})
@@ -942,7 +986,10 @@ func (Demuxer) ReadFrames(p media.ParseParams, base media.BaseMetadata, seg medi
 	if uint64(len(window)) == 0 {
 		return media.TrackArray{}, media.ReadRequest{}, fmt.Errorf("mkv_read_frames: empty frame data: %w", ErrBadData)
 	}
-	if err := parseFrameWindow(window, md); err != nil {
+	// window covers [md.readOffset, md.readOffset+len(window)): the planned
+	// Cues-selected range. Offsets are recorded absolute (C1 stage 2), so
+	// the table is servable later by ReadAt without this buffer.
+	if err := parseFrameWindow(window, md, md.readOffset); err != nil {
 		return media.TrackArray{}, media.ReadRequest{}, err
 	}
 	md.frameWindow = window
@@ -959,24 +1006,33 @@ func trackArrayOf(md *baseMetadata) media.TrackArray {
 	return out
 }
 
-// MemoryReader serves MKV frames from the already-parsed buffer, porting
-// vod/input/frames_source_memory.c: Frame.Offset is a buffer index, not a
-// file offset (mkv_format.c:1836), so reads never hit the file and never
-// return ErrAgain.
+// MemoryReader serves MKV frames from a retained buffer: the frame's bytes
+// are buf[f.Offset-base : ...] where base is the buffer's file offset. The
+// server no longer uses it (C1 stage 2 serves absolute-offset tables by
+// ReadAt instead of retaining the window); it remains for tests that parse
+// with ParseAll and serve from the file bytes directly.
 type MemoryReader struct {
 	buf       []byte
+	base      uint64
 	off       int
 	size      int
 	reuseOK   bool
 	remaining uint32
 }
 
-// NewMemoryReader attaches a reader to the parsed frame-data buffer.
+// NewMemoryReader attaches a reader to the parsed frame-data buffer starting
+// at file position 0.
 func NewMemoryReader(buf []byte) *MemoryReader { return &MemoryReader{buf: buf, reuseOK: true} }
 
-// StartFrame ports frames_source start_frame: position on buf[f.Offset:].
+// NewMemoryReaderAt attaches a reader to a buffer starting at file position
+// base: reads resolve f.Offset as buf[f.Offset-base:].
+func NewMemoryReaderAt(buf []byte, base uint64) *MemoryReader {
+	return &MemoryReader{buf: buf, base: base, reuseOK: true}
+}
+
+// StartFrame ports frames_source start_frame: position on buf[f.Offset-base:].
 func (r *MemoryReader) StartFrame(f *media.Frame, cacheHint int) {
-	r.off = int(f.Offset)
+	r.off = int(f.Offset - r.base)
 	r.size = int(f.Size)
 	r.remaining = f.Size
 }

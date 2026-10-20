@@ -115,11 +115,10 @@ func TestConcurrentRangedRequests(t *testing.T) {
 	// Shared demuxer-level inputs (the engine's whole-file buffers).
 	mp4Data, _ := os.ReadFile(filepath.Join(root, "avc_aac.mp4"))
 	mkvData, _ := os.ReadFile(filepath.Join(root, "avc_aac.mkv"))
-	mkvTracks, mkvMeta, err := mkv.ParseAll(mkvData, media.ParseParams{CodecsMask: ^uint64(0)})
+	mkvTracks, _, err := mkv.ParseAll(mkvData, media.ParseParams{CodecsMask: ^uint64(0)})
 	if err != nil {
 		t.Fatalf("mkv baseline parse: %v", err)
 	}
-	mkvWin := mkvMeta.FrameData()
 
 	const workers = 32
 	const iters = 25
@@ -157,14 +156,16 @@ func TestConcurrentRangedRequests(t *testing.T) {
 					errs <- fmt.Errorf("worker %d mkv reparse: %v", w, err)
 					return
 				}
-				// 3. Shared MKV window: per-request readers over one buffer.
-				// Frame structs are copied before use; the window is never
-				// written (MemoryReader returns subslices).
+				// 3. Shared MKV bytes: per-request readers over one buffer.
+				// Frame structs are copied before use; the buffer is never
+				// written (MemoryReader returns subslices). Offsets are
+				// absolute file positions (C1 stage 2), so readers serve
+				// from the file bytes, not a retained cluster window.
 				var sizes uint64
 				for ti := range mkvTracks {
 					for fi := range mkvTracks[ti].Frames {
 						fr := mkvTracks[ti].Frames[fi] // copy
-						r := mkv.NewMemoryReader(mkvWin)
+						r := mkv.NewMemoryReader(mkvData)
 						r.StartFrame(&fr, 0)
 						buf, done, err := r.Read()
 						if err != nil || !done || uint32(len(buf)) != fr.Size {

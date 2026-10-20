@@ -31,9 +31,11 @@ import (
 // Assertions: success or a DOCUMENTED class — mkv.ErrBadData /
 // ebml.ErrBadData (VOD_BAD_DATA -> 404) or mkv.ErrBadRequest
 // (VOD_BAD_REQUEST -> 400). Anything else fails the run. On success every
-// frame must index inside the parsed window: Offset is a buffer index, not a
-// file offset (mkv_format.c:1836), so Offset+Size past the window end is a
-// memory-safety bug, not a loose end.
+// frame must index inside the file: Offset is an absolute file position
+// since C1 stage 2 (the C's buffer index, mkv_format.c:1836, is rebased at
+// parse time), so Offset+Size past the input end is a memory-safety bug,
+// not a loose end. The retained window covers [readOffset, ...) and every
+// frame must additionally fall inside it.
 func FuzzMKV(f *testing.F) {
 	f.Fuzz(func(t *testing.T, data []byte) {
 		p := fullParams()
@@ -54,9 +56,13 @@ func FuzzMKV(f *testing.F) {
 					t.Fatalf("track %d frame %d size %d exceeds MAX_FRAME_SIZE",
 						tr.Index, i, fr.Size)
 				}
-				if uint64(len(win)) < fr.Offset+uint64(fr.Size) {
-					t.Fatalf("track %d frame %d [%d,+%d) escapes window of %d",
-						tr.Index, i, fr.Offset, fr.Size, len(win))
+				if fr.Offset+uint64(fr.Size) > uint64(len(data)) {
+					t.Fatalf("track %d frame %d [%d,+%d) escapes input of %d",
+						tr.Index, i, fr.Offset, fr.Size, len(data))
+				}
+				if fr.Offset < md.readOffset || fr.Offset+uint64(fr.Size) > md.readOffset+uint64(len(win)) {
+					t.Fatalf("track %d frame %d [%d,+%d) escapes window [%d,+%d)",
+						tr.Index, i, fr.Offset, fr.Size, md.readOffset, len(win))
 				}
 			}
 		}

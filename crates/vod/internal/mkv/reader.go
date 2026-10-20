@@ -489,12 +489,17 @@ type baseMetadata struct {
 	maxFrameCount uint32
 	parseFrames   bool
 	readOffset    uint64
-	// frameWindow is the frameData window the tables were parsed from;
-	// Frame.Offset indexes into it (mkv_format.c:1836).
+	// frameWindow is the frameData window the tables were parsed from,
+	// retained for test-only containment checks (Frame.Offset values are
+	// absolute file positions since C1 stage 2 and must fall inside
+	// [readOffset, readOffset+len(frameWindow))). The server never retains
+	// or serves it: cached tables are served by ReadAt from the file.
 	frameWindow []byte
 }
 
-// FrameData returns the parsed frame-data window backing Frame.Offset.
+// FrameData returns the parsed frame-data window backing the tables (test
+// only; the server serves absolute-offset frames by ReadAt). The window
+// covers [readOffset, readOffset+len(window)).
 func (m *baseMetadata) FrameData() []byte { return m.frameWindow }
 
 func (m *baseMetadata) Tracks() []media.Track { return m.tracks }

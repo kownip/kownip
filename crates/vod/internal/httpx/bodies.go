@@ -111,17 +111,16 @@ func (e *Engine) InitBody(mode InitMode, route *Route, asset *Asset) ([]byte, st
 	return body, FragmentContentType(tracks), nil
 }
 
-// fileSampleReader wires mp4.SampleReader to the serving bytes. For MKV the
-// source is the parsed cluster window (offsets are buffer indexes,
-// mkv_format.c:1836) and base is 0, exactly the v1 behaviour. For MP4 the
-// source is one span ReadAt covering the segment's samples (offsets are
-// file positions) and base is the span start, so every slice below is
-// src[f.Offset-base : ...] — byte-identical to slicing the whole file.
-// C1 stage 1 ports the read_cache.c planner in this reduced form: the
-// reference reads through a ring of buffers with a look-behind hint for
-// interleave order (read_cache_get_from_cache); a single VOD segment's
-// samples are near-contiguous, so one span read (interleaved gaps included)
-// replaces the ring without an extra syscall per sample.
+// fileSampleReader wires a sample reader to serving bytes. Offsets are always
+// absolute file positions (MP4 tables resolve them from moov,
+// mp4_parser_parse_stco_atom; MKV tables are rebased at parse time, C1 stage
+// 2): for a span read base is the span start, so every slice below is
+// src[f.Offset-base : ...] — byte-identical to slicing the whole file; for
+// retained whole-file sources base is 0. C1 ports the read_cache.c planner
+// in this reduced form: the reference reads through a ring of buffers with a
+// look-behind hint for interleave order (read_cache_get_from_cache); a single
+// VOD segment's samples are near-contiguous, so one span read (interleaved
+// gaps included) replaces the ring without an extra syscall per sample.
 type fileSampleReader struct {
 	src  []byte
 	base uint64
@@ -270,9 +269,10 @@ func FragmentContentType(tracks []media.Track) string {
 }
 
 // sampleSource returns the buffer frame payloads are sliced from for
-// retained-byte assets: the file bytes for legacy whole-file MP4, the
-// parsed cluster window for MKV (offsets are buffer indexes,
-// mkv_format.c:1836).
+// retained-byte assets: the whole file for legacy whole-file assets (MP4
+// test callers, MKV absolute offsets index it directly since C1 stage 2).
+// ReadAt assets (MP4/MKV, Path set, no retained bytes) never reach here —
+// sampleBuffer reads their span from the file.
 func sampleSource(asset *Asset) []byte {
 	if len(asset.FrameWindow) > 0 {
 		return asset.FrameWindow
@@ -310,19 +310,22 @@ func sampleSpan(groups [][]media.Frame) (lo, hi uint64, ok bool) {
 }
 
 // sampleBuffer returns the bytes covering every selected frame with the
-// minimum reads: one span ReadAt for MP4 (Path), the retained window for
-// MKV/WebVTT (stage 2 keeps whole-file slices). The returned base is the
-// file offset of src[0] (0 for window-indexed sources). No frames selected
-// (empty traf) needs no bytes and returns nil, 0, nil.
+// minimum reads: one span ReadAt for file-backed assets (MP4 stage 1, MKV
+// stage 2 — both record absolute file offsets, so every slice below is
+// src[f.Offset-base : ...], byte-identical to slicing the whole file), the
+// retained bytes otherwise (legacy whole-file callers, WebVTT side files).
+// The returned base is the file offset of src[0] (0 for retained whole-file
+// sources). No frames selected (empty traf) needs no bytes and returns
+// nil, 0, nil.
 func (e *Engine) sampleBuffer(asset *Asset, groups [][]media.Frame) (src []byte, base uint64, err error) {
-	if asset.Format != media.FormatIDMP4 || asset.Path == "" || len(asset.FrameWindow) > 0 {
+	if asset.Path == "" || len(asset.FrameWindow) > 0 || len(asset.Data) > 0 {
 		return sampleSource(asset), 0, nil
 	}
 	lo, hi, ok := sampleSpan(groups)
 	if !ok {
 		return nil, 0, nil
 	}
-	buf, err := e.readAtPath(asset.Path, lo, hi-lo, true)
+	buf, err := e.readAtPath(asset.Path, lo, hi-lo, true, 0)
 	if err != nil {
 		return nil, 0, err
 	}

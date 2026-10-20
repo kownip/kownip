@@ -252,7 +252,9 @@ func TestDemuxerTwoCallFlow(t *testing.T) {
 		t.Fatalf("frame request: expected ErrAgain, got %v", err)
 	}
 	// Serve the requested window (clamped to the file, as a short final read
-	// would be); offsets point into this window's head.
+	// would be); offsets are recorded absolute (C1 stage 2), so frame
+	// [Offset, Offset+Size) indexes data, with the window covering
+	// [req.Offset, req.Offset+len(window)).
 	window := data[req.Offset:]
 	if uint64(len(window)) > req.Size {
 		window = window[:req.Size]
@@ -278,19 +280,26 @@ func TestIdentifyRejectsMP4(t *testing.T) {
 	}
 }
 
-// TestMemoryReader serves buffer-indexed offsets without ErrAgain.
+// TestMemoryReader serves absolute file offsets without ErrAgain.
 func TestMemoryReader(t *testing.T) {
 	data := corpusFile(t, "avc_aac.mkv")
 	tracks, md, err := ParseAll(data, fullParams())
 	if err != nil {
 		t.Fatalf("ParseAll: %v", err)
 	}
-	// Offsets index the parsed window, not the file (mkv_format.c:1836).
-	r := NewMemoryReader(md.FrameData())
-	f := tracks[0].Frames[0]
-	if f.Offset+uint64(f.Size) > uint64(len(md.FrameData())) {
-		t.Fatalf("frame [%d,+%d) outside window of %d", f.Offset, f.Size, len(md.FrameData()))
+	// Offsets are absolute file positions since C1 stage 2 (rebased at parse
+	// time; the C records buffer indexes, mkv_format.c:1836). Serve from the
+	// file bytes; the retained window only covers [readOffset, ...).
+	win := md.FrameData()
+	if len(win) == 0 {
+		t.Fatal("empty frame window")
 	}
+	r := NewMemoryReader(data)
+	f := tracks[0].Frames[0]
+	if f.Offset+uint64(f.Size) > uint64(len(data)) {
+		t.Fatalf("frame [%d,+%d) outside file of %d", f.Offset, f.Size, len(data))
+	}
+	r.StartFrame(&f, 0)
 	r.StartFrame(&f, 0)
 	buf, done, err := r.Read()
 	if err != nil || !done {

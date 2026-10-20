@@ -291,12 +291,29 @@ to the request, and pulls bytes through a read-cache planner.
   retained bytes fall from ~3.2 MB to ~34 KB. `TestC1*` in
   `internal/httpx/c1_reads_test.go` pins all four numbers; parity 168/168,
   `check-real` 10/10, `ci` green.
-- **Stage 2 (MKV) remains.** `FrameWindow`-indexed offsets must become
-  `windowBase+offset` file positions with per-request window retention; MKV's
-  flag-carrying `ReadRequest`s need the realloc/allow-empty handling MP4 does
-  not use; and the windowed parse (especially D1's trailing-frame duration)
-  must be proven equal to the full-table slice frame-for-frame before any body
-  changes. MKV keeps the whole-file path until then.
+- **Stage 2 (MKV) landed 2026-10-20 for memory, not for reads.** Frames are
+  rebased to absolute file positions at parse time (`windowBase + offset`), the
+  cached asset holds only the frame tables (`Data`/`FrameWindow` gone), and
+  segments serve TS/fMP4/WebM from one span `ReadAt`. Retained bytes fall from
+  ~290 MB to KBs on the 277 MB fixture. **A cold MKV parse still reads the whole
+  file** (measured: 3,267,053 B for a 3,202,021 B fixture; 290,420,523 B for
+  the 290,355,635 B one), so the read objective is not met. Two blockers, each
+  with a measured counterexample:
+    1. **Per-request small windows change bytes at boundaries.** D1's trailing
+       duration falls back to a request-local average when the presentation
+       successor is outside the window (tail audio frame tiles 0 vs 21), and
+       A5's retime needs the successor past the window end (real fixture frame
+       @56952295 tiles 125 vs 42, selection 85 vs 87). The offsets themselves
+       are exact; only boundary durations/counts differ.
+    2. **Metadata-only manifests change output.** D8's audio extent
+       (12031 vs declared 12021) and `BANDWIDTH` (which needs
+       `TotalFramesSize`) require Σ aggregates that first-GOP + tail probes
+       cannot supply; MKV has no frame-size index outside the clusters.
+  Possible ways forward, none free: extend windows with a look-ahead so the
+  successor is present and cache the track average/default duration outside the
+  window; and either accept a deviation for MKV manifest duration/bitrate or
+  keep parsing clusters for manifests. Until one is chosen, a cold MKV request
+  reads the file, then serves samples on demand — a memory fix, not a read fix.
 
 ### C2. ~~Single-flight parsing~~ — **CLOSED 2026-10-20**
 

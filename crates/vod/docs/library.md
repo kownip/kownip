@@ -78,11 +78,12 @@ prefixes. Do it before the first external consumer, not after.
    Behind a TLS-terminating proxy the playlists advertise `http://` and
    browsers block them. Terminate TLS in-process, or patch `baseURL` to honour
    the header as an opt-in.
-6. **Memory:** for **MP4** sources the cache holds only the frame tables and
-   the moov (KBs), and segments are served by range reads, so RSS no longer
-   scales with file size (C1 stage 1, 2026-10-20). **Matroska** sources still
-   read the whole file and hold it for up to 64 cached assets; repinning MKV
-   frame offsets to file positions is C1 stage 2.
+6. **Memory:** the cache holds frame tables (plus the moov for MP4), not media
+   bytes, for both containers since 2026-10-20 — RSS no longer scales with the
+   size of cached files. **Read cost differs:** MP4 manifests read metadata only
+   and segments read one span; a cold **Matroska** parse still reads the whole
+   file (its per-request window and metadata-only manifest are blocked on
+   byte-equivalence, see docs/backlog.md C1), then serves samples on demand.
 7. **One root per handler.** Multiple roots mean multiple engines (pick one by
    `r.Host` before delegating) or multiple processes.
 
