@@ -65,7 +65,7 @@ func videoTrack(frames []media.Frame, timescale uint32, full uint64) media.Track
 }
 
 func mp4Asset(data []byte) *Asset {
-	return &Asset{Data: data, Format: media.FormatIDMP4}
+	return &Asset{Data: data, Format: media.FormatIDMP4, HasStss: hasStss(data)}
 }
 
 func TestVideoKeyFrameBitrateUniform(t *testing.T) {

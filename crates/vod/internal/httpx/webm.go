@@ -130,18 +130,19 @@ func (e *Engine) WebMFragmentBody(route *Route, asset *Asset) ([]byte, string, e
 	startTick := startMs * uint64(route.Desc.Timescale) / 1000
 	endTick := endMs * uint64(route.Desc.Timescale) / 1000
 	frames, firstDTS, _, _ := sliceFrames(track, startTick, endTick)
-	src := sampleSource(asset)
+	// C1: one span read covers the selected samples (MP4); MKV slices the
+	// retained window as before.
+	src, base, err := e.sampleBuffer(asset, [][]media.Frame{frames})
+	if err != nil {
+		return nil, "", err
+	}
 	body, err := webm.AssembleFragment(webm.FragmentParams{
 		Track:     *track,
 		Frames:    frames,
 		FirstDTS:  firstDTS,
 		Timescale: route.Desc.Timescale,
 		Read: func(f *media.Frame) ([]byte, error) {
-			end := f.Offset + uint64(f.Size)
-			if end > uint64(len(src)) {
-				return nil, NotFound("frame at offset %d size %d beyond buffer", f.Offset, f.Size)
-			}
-			return src[f.Offset:end], nil
+			return fileSampleReader{src: src, base: base}.ReadFrame(f)
 		},
 	})
 	if err != nil {

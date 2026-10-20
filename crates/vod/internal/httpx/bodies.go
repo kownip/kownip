@@ -111,22 +111,32 @@ func (e *Engine) InitBody(mode InitMode, route *Route, asset *Asset) ([]byte, st
 	return body, FragmentContentType(tracks), nil
 }
 
-// fileSampleReader wires mp4.SampleReader to the asset bytes: plain
-// positional slices. Offsets are file positions for MP4 and indexes into the
-// parsed cluster window for MKV (sampleSource); the reference's
-// range-bounded read_cache planner (vod/input/read_cache.c, CONTEXT.md §3
-// Stage 5) is NOT implemented — correct for VOD files that fit in memory, a
-// memory ceiling is W10's job (see engine.go).
+// fileSampleReader wires mp4.SampleReader to the serving bytes. For MKV the
+// source is the parsed cluster window (offsets are buffer indexes,
+// mkv_format.c:1836) and base is 0, exactly the v1 behaviour. For MP4 the
+// source is one span ReadAt covering the segment's samples (offsets are
+// file positions) and base is the span start, so every slice below is
+// src[f.Offset-base : ...] — byte-identical to slicing the whole file.
+// C1 stage 1 ports the read_cache.c planner in this reduced form: the
+// reference reads through a ring of buffers with a look-behind hint for
+// interleave order (read_cache_get_from_cache); a single VOD segment's
+// samples are near-contiguous, so one span read (interleaved gaps included)
+// replaces the ring without an extra syscall per sample.
 type fileSampleReader struct {
-	src []byte
+	src  []byte
+	base uint64
 }
 
 func (r fileSampleReader) ReadFrame(f *media.Frame) ([]byte, error) {
-	end := f.Offset + uint64(f.Size)
-	if end > uint64(len(r.src)) {
+	if f.Offset < r.base {
+		return nil, NotFound("frame at offset %d below span base %d", f.Offset, r.base)
+	}
+	lo := f.Offset - r.base
+	end := lo + uint64(f.Size)
+	if end < lo || end > uint64(len(r.src)) {
 		return nil, NotFound("frame at offset %d size %d beyond buffer", f.Offset, f.Size)
 	}
-	return r.src[f.Offset:end], nil
+	return r.src[lo:end], nil
 }
 
 // trackEPT ports the sidx/tfdt earliest-presentation-time rule for one
@@ -229,9 +239,19 @@ func (e *Engine) FragmentBody(route *Route, asset *Asset) ([]byte, string, error
 			break
 		}
 	}
+	// C1: one span read covers every selected sample (MP4); MKV/WebVTT
+	// slice the retained bytes as before.
+	groups := make([][]media.Frame, len(ft))
+	for i := range ft {
+		groups[i] = ft[i].Frames
+	}
+	src, base, err := e.sampleBuffer(asset, groups)
+	if err != nil {
+		return nil, "", err
+	}
 	var buf bytes.Buffer
 	sw := &media.SegmentWriter{WriteTail: func(p []byte) error { _, err := buf.Write(p); return err }}
-	if err := mp4.WriteFragment(sw, params, fileSampleReader{src: sampleSource(asset)}); err != nil {
+	if err := mp4.WriteFragment(sw, params, fileSampleReader{src: src, base: base}); err != nil {
 		return nil, "", err
 	}
 	return buf.Bytes(), FragmentContentType(tracks), nil
@@ -249,12 +269,62 @@ func FragmentContentType(tracks []media.Track) string {
 	return "audio/mp4"
 }
 
-// sampleSource returns the buffer frame payloads are sliced from: the file
-// bytes for MP4 (offsets are file positions), the parsed cluster window for
-// MKV (offsets are buffer indexes, mkv_format.c:1836).
+// sampleSource returns the buffer frame payloads are sliced from for
+// retained-byte assets: the file bytes for legacy whole-file MP4, the
+// parsed cluster window for MKV (offsets are buffer indexes,
+// mkv_format.c:1836).
 func sampleSource(asset *Asset) []byte {
 	if len(asset.FrameWindow) > 0 {
 		return asset.FrameWindow
 	}
 	return asset.Data
+}
+
+// sampleSpan computes the union [minOff, maxEnd) of the selected sample
+// byte ranges: the one extent a segment body must read. Interleaved gaps
+// stay inside the span (read_cache.c likewise reads through them rather
+// than seeking per sample).
+func sampleSpan(groups [][]media.Frame) (lo, hi uint64, ok bool) {
+	lo = ^uint64(0)
+	for _, frames := range groups {
+		for _, f := range frames {
+			if f.Size == 0 {
+				continue
+			}
+			end := f.Offset + uint64(f.Size)
+			if end < f.Offset {
+				continue
+			}
+			if f.Offset < lo {
+				lo = f.Offset
+			}
+			if end > hi {
+				hi = end
+			}
+		}
+	}
+	if hi <= lo {
+		return 0, 0, false
+	}
+	return lo, hi, true
+}
+
+// sampleBuffer returns the bytes covering every selected frame with the
+// minimum reads: one span ReadAt for MP4 (Path), the retained window for
+// MKV/WebVTT (stage 2 keeps whole-file slices). The returned base is the
+// file offset of src[0] (0 for window-indexed sources). No frames selected
+// (empty traf) needs no bytes and returns nil, 0, nil.
+func (e *Engine) sampleBuffer(asset *Asset, groups [][]media.Frame) (src []byte, base uint64, err error) {
+	if asset.Format != media.FormatIDMP4 || asset.Path == "" || len(asset.FrameWindow) > 0 {
+		return sampleSource(asset), 0, nil
+	}
+	lo, hi, ok := sampleSpan(groups)
+	if !ok {
+		return nil, 0, nil
+	}
+	buf, err := e.readAtPath(asset.Path, lo, hi-lo, true)
+	if err != nil {
+		return nil, 0, err
+	}
+	return buf, lo, nil
 }

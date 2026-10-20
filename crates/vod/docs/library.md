@@ -78,11 +78,11 @@ prefixes. Do it before the first external consumer, not after.
    Behind a TLS-terminating proxy the playlists advertise `http://` and
    browsers block them. Terminate TLS in-process, or patch `baseURL` to honour
    the header as an opt-in.
-6. **Memory scales with file size.** A parse reads the whole file
-   (`Asset.Data`) and the cache holds up to 64 assets, so RSS is roughly the
-   sum of the largest recently served files. This is the v1 design (D11); the
-   byte-budgeted cache and range reads are backlog C6 and change no output
-   bytes.
+6. **Memory:** for **MP4** sources the cache holds only the frame tables and
+   the moov (KBs), and segments are served by range reads, so RSS no longer
+   scales with file size (C1 stage 1, 2026-10-20). **Matroska** sources still
+   read the whole file and hold it for up to 64 cached assets; repinning MKV
+   frame offsets to file positions is C1 stage 2.
 7. **One root per handler.** Multiple roots mean multiple engines (pick one by
    `r.Host` before delegating) or multiple processes.
 

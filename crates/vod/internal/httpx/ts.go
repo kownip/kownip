@@ -41,14 +41,27 @@ func (e *Engine) TSBody(route *Route, asset *Asset) ([]byte, string, error) {
 	}
 	startTick := startMs * uint64(route.Desc.Timescale) / 1000
 	endTick := endMs * uint64(route.Desc.Timescale) / 1000
-	reader := fileSampleReader{src: sampleSource(asset)}
-	in := make([]mpegts.InTrack, len(tracks))
+	groups := make([][]media.Frame, len(tracks))
+	bases := make([]uint64, len(tracks))
+	sliced := make([][]media.Frame, len(tracks))
 	for i := range tracks {
 		frames, first, _, _ := sliceFrames(&tracks[i], startTick, endTick)
+		sliced[i], bases[i] = frames, first
+		groups[i] = frames
+	}
+	// C1: one span read covers every selected sample (MP4); MKV slices the
+	// retained window as before.
+	src, base, err := e.sampleBuffer(asset, groups)
+	if err != nil {
+		return nil, "", err
+	}
+	reader := fileSampleReader{src: src, base: base}
+	in := make([]mpegts.InTrack, len(tracks))
+	for i := range tracks {
 		in[i] = mpegts.InTrack{
 			Info:   tracks[i].MediaInfo,
-			Frames: frames,
-			Base:   first,
+			Frames: sliced[i],
+			Base:   bases[i],
 			Read: func(f *media.Frame) ([]byte, error) {
 				return reader.ReadFrame(f)
 			},
@@ -88,11 +101,14 @@ func (e *Engine) TSBody(route *Route, asset *Asset) ([]byte, string, error) {
 // t is the SERVED track (request timescale, here 90000): the C computes at
 // master-request time in HLS_TIMESCALE, so timescale/fullDuration here are
 // already the values the formula takes.
+//
+// C1: presence comes from the precomputed Asset.HasStss (Data is not
+// retained for MP4); hasStss stays as the unit-tested probe.
 func VideoKeyFrameBitrate(asset *Asset, t media.Track) uint32 {
 	if t.MediaInfo.MediaType != media.MediaTypeVideo ||
 		t.MediaInfo.Video == nil ||
 		asset.Format != media.FormatIDMP4 ||
-		!hasStss(asset.Data) {
+		!asset.HasStss {
 		return 0
 	}
 	timescale := uint64(t.MediaInfo.Timescale)

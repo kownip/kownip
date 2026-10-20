@@ -260,7 +260,7 @@ or ignore them — so they are feature work, not bugs.
 
 Read `docs/request-flow.md` §4 and §10 first; this section is the follow-on.
 
-### C1. Metadata-only cache + range reads (the structural one)
+### C1. Metadata-only cache + range reads (the structural one) — **stage 1 (MP4) DONE 2026-10-20**
 
 Today the port reads the whole file and parses every frame on a cache miss, then
 serves samples from RAM. The reference reads metadata only, parses frames bounded
@@ -278,26 +278,25 @@ to the request, and pulls bytes through a read-cache planner.
   `ErrAgain`/`ReadRequest`; no writer or server API changes.
 - **Gate**: all existing byte-level gates unchanged (they must not move), plus a
   large-file test proving service beyond RAM, plus measured cold/warm numbers.
-- **Scoped 2026-10-20, not started** (C2 landed first). The demuxer half already
-  exists: `route.Desc.ParseType` is transcribed per request class
-  (`internal/httpx/router.go`), `mp4.ReadFrames` honours `p.Range`, and
-  `mkv.ReadFrames` already plans Cues windows from it. What remains is all
-  engine-side: a two-tier cache (metadata-only `Asset` + per-request frames),
-  `LoadAssetForRoute` computing parse params from the descriptor and segment
-  range, `ReadAt`-fed `ReadRequest` loops (including the MP4 `moov`-at-end seek
-  loop that is currently a memory-slice walk), and the MKV hard half — frame
-  offsets index the window buffer, so they must become `windowBase+offset` file
-  positions with per-request window retention. Every body path that reads
-  `Asset.Data` today (`bodies.go` sample source, `ts.go`'s `hasStss`,
-  `subtitles.go`) must move with it.
-  The byte-identity risk to pin first: a windowed parse (especially the D1
-  trailing-frame duration) must equal the full-table slice frame-for-frame
-  before any body changes.
-  Status-quo measurement for comparison: a cold `LoadAsset` heap delta is
-  approximately the file size (`avc_aac.mp4`: 3,206,152 B file, ~3,201,920 B
-  delta; `avc_aac.mkv`: 3,202,021 B file plus a `FrameWindow` alias,
-  ~3,234,584 B delta), and **every** request class reads the whole file — a
-  manifest reads 3.2 MB to produce ~1 KB of text.
+- **Stage 1 (MP4) landed 2026-10-20.** On a cache miss the engine opens the
+  file, reads a 64 KiB head and drives `ReadMetadata` with `os.File.ReadAt`
+  through its `ReadRequest`s (including the moov-at-end probes), then parses
+  frames from `moov` — no media byte is read. The cached asset retains the
+  frame tables + the moov (KBs), never `Data`. A segment request opens the
+  file, reads one span covering its selected samples (interleaved gaps
+  included, the reduced `read_cache` planner) and closes.
+  Measured on `avc_aac.mp4` (3,206,152 B, moov at 3,194,382):
+  manifest 77,306 B read / 0 sample; cold segment 77,306 + 1,066,308; warm
+  segment 0 metadata + 1,074,450 sample; faststart 65,536 head only. Cold
+  retained bytes fall from ~3.2 MB to ~34 KB. `TestC1*` in
+  `internal/httpx/c1_reads_test.go` pins all four numbers; parity 168/168,
+  `check-real` 10/10, `ci` green.
+- **Stage 2 (MKV) remains.** `FrameWindow`-indexed offsets must become
+  `windowBase+offset` file positions with per-request window retention; MKV's
+  flag-carrying `ReadRequest`s need the realloc/allow-empty handling MP4 does
+  not use; and the windowed parse (especially D1's trailing-frame duration)
+  must be proven equal to the full-table slice frame-for-frame before any body
+  changes. MKV keeps the whole-file path until then.
 
 ### C2. ~~Single-flight parsing~~ — **CLOSED 2026-10-20**
 

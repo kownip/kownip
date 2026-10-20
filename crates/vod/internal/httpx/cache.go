@@ -42,20 +42,49 @@ func fileKey(host, mappedURI string) string {
 	return hex.EncodeToString(sum[:])
 }
 
-// Asset is one cached file's parsed metadata: the whole-file bytes plus the
-// full frame tables in source timescale. The frame tables are parsed once
-// (PARSE_FLAG_FRAMES_ALL-class work) and every request slices them; this is
-// the v1 simplification of the reference's two-phase metadata/frames split
-// (CONTEXT.md §3 Stage 2), documented in engine.go.
+// Asset is one cached file's parsed metadata: the full frame tables in
+// source timescale plus whatever source bytes the serving path still needs.
+// The frame tables are parsed once (PARSE_FLAG_FRAMES_ALL-class work) and
+// every request slices them; this is the v1 simplification of the
+// reference's two-phase metadata/frames split (CONTEXT.md §3 Stage 2),
+// documented in engine.go.
+//
+// C1 STAGE 1 (MP4 only): an MP4 asset retains NO media bytes. Its frames
+// come from the moov tables (offsets are real file positions,
+// mp4_parser_parse_stco_atom, vod/mp4/mp4_parser.c:1327), so sample bytes
+// are pulled on demand through Path with one span ReadAt per segment, and
+// only the moov part is retained (it backs the parsed tables and the stss
+// presence check). MKV keeps the existing whole-file behaviour in Data
+// (its frame offsets index the parsed cluster window, mkv_format.c:1836 —
+// repinning them to file positions is the stage-2 hard half); say so here
+// and see docs/backlog.md C1.
 type Asset struct {
-	// Data is the whole source file. v1 reads it with plain positional
-	// slices; the read-cache planner (vod/input/read_cache.c) is NOT
-	// implemented — see engine.go.
+	// Data is the whole source file for MKV and WebVTT assets (stage 2 has
+	// not landed: v1 reads them with plain positional slices and the
+	// read-cache planner, vod/input/read_cache.c, is NOT implemented — see
+	// engine.go). For MP4 it is nil; use Path/ReadAt instead.
 	Data []byte
 	// FrameWindow backs MKV frame offsets, which are indexes into the parsed
 	// cluster buffer rather than file positions (mkv_format.c:1836). For MP4
-	// it is nil and offsets index Data.
+	// it is nil and offsets index the file through Path.
 	FrameWindow []byte
+	// Moov is the retained moov box (full box, header included) for MP4
+	// assets: it backs the parsed trak tables and the stss presence probe.
+	// KBs, not MBs. Nil for MKV/WebVTT.
+	Moov []byte
+	// HasStss reports whether the MP4 source's moov contains an stss atom,
+	// precomputed at parse time because Data is not retained for MP4. Port
+	// of the `stss->size == 0 → return VOD_OK (bitrate untouched)' preamble
+	// of mp4_parser_parse_stsz_atom_key_frame_bitrate
+	// (vod/mp4/mp4_parser.c:1629-1642).
+	HasStss bool
+	// Path is the absolute source path, used for on-demand sample reads
+	// (MP4 stage 1). Set for every asset, including legacy ones.
+	Path string
+	// FileSize is the source file's size at parse time. It feeds the D5
+	// opt-in validator (assetMatchesFile) now that MP4 assets carry no Data
+	// to measure.
+	FileSize int64
 	// Format is the demuxer that identified the file (FORMAT_ID_*).
 	Format media.FormatID
 	// Tracks are the full-file frame tables in source timescale, in demuxer

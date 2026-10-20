@@ -46,8 +46,9 @@ func TestCacheValidationOptIn(t *testing.T) {
 	if err != nil {
 		t.Fatalf("first load: %v", err)
 	}
-	if len(a1.Data) != len(first) {
-		t.Fatalf("first load returned %d bytes, want %d", len(a1.Data), len(first))
+	// C1: MP4 assets retain no Data; the validator compares FileSize.
+	if a1.FileSize != int64(len(first)) {
+		t.Fatalf("first load file size %d, want %d", a1.FileSize, len(first))
 	}
 
 	// Replace the file with different content, as an operator would.
@@ -68,9 +69,13 @@ func TestCacheValidationOptIn(t *testing.T) {
 		t.Fatalf("validation OFF must return the cached asset; got a new parse - the " +
 			"faithful default changed and the byte-identical gates no longer measure the reference")
 	}
-	if len(a2.Data) != len(first) {
+	if len(a2.Data) != 0 && len(a2.Data) != len(first) {
 		t.Fatalf("validation OFF returned %d bytes, want the STALE %d (this is the reference's "+
 			"documented staleness, PLAN.md D5)", len(a2.Data), len(first))
+	}
+	if a2.FileSize != int64(len(first)) {
+		t.Fatalf("validation OFF file size %d, want the STALE %d (this is the reference's "+
+			"documented staleness, PLAN.md D5)", a2.FileSize, len(first))
 	}
 
 	// Opt in: the same call must now notice and reparse.
@@ -82,8 +87,9 @@ func TestCacheValidationOptIn(t *testing.T) {
 	if a3 == a1 {
 		t.Fatalf("-cache-validate did not reparse after the file changed")
 	}
-	if len(a3.Data) != len(second) {
-		t.Fatalf("-cache-validate returned %d bytes, want the NEW %d", len(a3.Data), len(second))
+	// C1: MP4 assets retain no Data; the validator compares FileSize.
+	if a3.FileSize != int64(len(second)) {
+		t.Fatalf("-cache-validate file size %d, want the NEW %d", a3.FileSize, len(second))
 	}
 
 	// A same-size, mtime-only change must also reparse: compare by identity,
