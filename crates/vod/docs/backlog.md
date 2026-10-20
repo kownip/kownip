@@ -291,13 +291,16 @@ native-vs-container and path-keyed-cache confounds from producing fiction.
 Even without C1: a test that serves a ~1 h file end to end and records RSS turns
 the "files that fit in memory" claim into a measured boundary instead of a comment.
 
-### C6. Register D11 (do this before any of the above)
+### C6. ~~Register D11~~ — **DONE 2026-10-20**
 
 The whole-file read / single-parse choice contradicts plan principles 5 and 6
 ("not a direct open-file-and-parse path", "partial reads are the normal case"). It
 is documented in `engine.go` and nowhere in the deviation register. One paragraph
 in PLAN.md §9: what the deviation is, why it was taken, what it costs, and the
 seam that reverses it.
+
+**Done:** D11 is now in PLAN.md §9 with its cost and the C6 pointer, so the
+performance workstream starts from the register rather than from memory.
 
 ---
 
@@ -316,9 +319,8 @@ seam that reverses it.
 
 ## E. After M4 lands
 
-1. Re-run the parity audit; expect every row except §A2 (iframes) to match
-   (`python3 tests/parity/probe_matrix.py compare --base <go> --golden tests/parity/goldens/reference.json`).
-2. Fix A1 immediately (server.go becomes free).
-3. Re-baseline PLAN.md §2.1 and `tests/progress/baseline.json`; the expected state
-   is goldens 28/0 against the Go server and rungs L0-L5 covered.
-4. Decide the TS byte-equality policy (D).
+1. ~~Re-run the parity audit~~ — **done 2026-10-20: 128/128 match** (A2 closed).
+2. ~~Fix A1 immediately~~ — **done**.
+3. ~~Re-baseline PLAN.md §2.1 and `tests/progress/baseline.json`~~ — **done**;
+   rungs L0-L5 covered, 11 differential allowances.
+4. Decide the TS byte-equality policy — **still open**, tracked in section D.
