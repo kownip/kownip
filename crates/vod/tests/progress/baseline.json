@@ -16,15 +16,15 @@
     },
     "goldens": {
       "detail": "reference goldens (28 compared); failed: hls avc_aac.mp4; hls avc_aac_2audio.mp4; hls avc_aac_allkey.mp4; hls avc_aac_faststart.mp4; hls avc_aac_negcts.mp4; hls avc_aac_vfr.mp4; hls avc_ac3.mp4; hls tiny_3s.mp4",
-      "failed": 9,
-      "passed": 19,
+      "failed": 8,
+      "passed": 20,
       "skipped": 0,
       "status": "measured"
     },
     "gotests": {
       "detail": "go test ./...",
       "failed": 0,
-      "passed": 10,
+      "passed": 13,
       "skipped": 0,
       "status": "measured"
     },
@@ -42,6 +42,20 @@
       "skipped": 0,
       "status": "measured"
     },
+    "limits": {
+      "detail": "limits enforced end to end (fuzz is a separate target)",
+      "failed": 0,
+      "passed": 4,
+      "skipped": 0,
+      "status": "measured"
+    },
+    "player": {
+      "detail": "3 manifests decoded with ffmpeg + frame accounting",
+      "failed": 0,
+      "passed": 3,
+      "skipped": 0,
+      "status": "measured"
+    },
     "selftest": {
       "detail": "fault-injection controls",
       "failed": 0,
@@ -49,10 +63,17 @@
       "skipped": 0,
       "status": "measured"
     },
+    "subtitles": {
+      "detail": "WebVTT manifests + payloads",
+      "failed": 0,
+      "passed": 56,
+      "skipped": 2,
+      "status": "measured"
+    },
     "timing": {
-      "detail": "42 cells (14 fixtures x 3 protos); failures: dash vp9_opus.mkv: no timing information could be extracted - is the manifest empty or the container unsupported?; dash vp9_opus.mp4: no timing information could be extracted - is the manifest empty or the container unsupported?",
-      "failed": 2,
-      "passed": 33,
+      "detail": "42 cells (14 fixtures x 3 protos)",
+      "failed": 0,
+      "passed": 35,
       "skipped": 7,
       "status": "measured"
     }

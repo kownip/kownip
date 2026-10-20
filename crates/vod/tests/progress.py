@@ -59,6 +59,10 @@ import urllib.request
 HERE = os.path.dirname(os.path.abspath(__file__))  # tests/
 TESTS = HERE
 REPO = os.path.dirname(HERE)
+PLAYER = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                      "player", "validate_playback.py")
+SUBTITLES = os.path.join(os.path.dirname(os.path.abspath(__file__)),
+                         "verifier", "verify_subtitles.py")
 BASELINE_PATH = os.path.join(HERE, "progress", "baseline.json")
 
 PROTOS = ("hls", "hlsfmp4", "dash")
@@ -387,6 +391,66 @@ def check_gotests(args):
             "skipped": 0, "detail": detail}
 
 
+def check_player(go_base, args):
+    """L4: a real decoder consumes the Go server's output (ffmpeg + frame
+    accounting). HLS-fMP4, DASH, and the DASH WebM representation - the last one
+    because the reference's own WebM does not decode and our gate is
+    decodability, not byte-equality (PLAN.md D9)."""
+    cases = [
+        ("hlsfmp4", "/local/hlsfmp4/content/avc_aac.mp4/index.m3u8"),
+        ("dash", "/local/dash/content/avc_aac.mp4/manifest.mpd"),
+        ("dash-webm", "/local/dash/content/vp9_opus.mp4/manifest.mpd"),
+    ]
+    passed = failed = 0
+    bad = []
+    for label, path in cases:
+        rc, out = run([sys.executable, PLAYER, go_base.rstrip("/") + path,
+                       "--quiet"], timeout=args.timeout * 4)
+        if rc is None:
+            return unmeasured("player validation did not run: %s" % out)
+        if rc == 0:
+            passed += 1
+        else:
+            failed += 1
+            bad.append(label)
+    detail = "%d manifests decoded with ffmpeg + frame accounting" % len(cases)
+    if bad:
+        detail += "; failed: " + ", ".join(bad)
+    return {"status": "measured", "passed": passed, "failed": failed,
+            "skipped": 0, "detail": detail}
+
+
+def check_subtitles(go_base, args):
+    """L5 (first half): the served WebVTT manifests and payloads."""
+    rc, out = run([sys.executable, SUBTITLES, "--base", go_base],
+                  timeout=args.timeout * 4)
+    if rc is None:
+        return unmeasured("subtitle verifier did not run: %s" % out)
+    m = re.search(r"SUBTITLES (PASS|FAIL): (\d+)/(\d+) checks passed"
+                  r"(?:, (\d+) skipped)?", out)
+    if not m:
+        return unmeasured("subtitle verifier produced no verdict")
+    ok, total = int(m.group(2)), int(m.group(3))
+    skipped = int(m.group(4) or 0)
+    return {"status": "measured", "passed": ok, "failed": total - ok - skipped,
+            "skipped": skipped, "detail": "WebVTT manifests + payloads"}
+
+
+def check_limits(args):
+    """L5 (second half): the reference's resource limits, enforced end to end.
+    Fuzzing is deliberately NOT run here - it is a long-running target
+    (go test -fuzz, minutes), not a scoreboard step."""
+    rc, out = run(["go", "test", "-count=1", "-run", "Limit",
+                   "./internal/mp4/", "./internal/mkv/", "./internal/media/",
+                   "./internal/ebml/"], timeout=args.timeout * 4)
+    if rc is None:
+        return unmeasured("limit tests did not run: %s" % out)
+    ok = len(re.findall(r"^ok\s", out, re.M))
+    failed = len(re.findall(r"^FAIL\s", out, re.M))
+    return {"status": "measured", "passed": ok, "failed": failed, "skipped": 0,
+            "detail": "limits enforced end to end (fuzz is a separate target)"}
+
+
 def unmeasured(reason):
     return {"status": "unmeasured", "passed": 0, "failed": 0, "skipped": 0,
             "detail": "", "reason": reason}
@@ -425,36 +489,47 @@ def build_scoreboard(args):
         else:
             checks["differential"] = unmeasured(
                 "reference unreachable at %s: %s" % (args.ref_base, ref_err))
+    checks["player"] = (check_player(args.go_base, args) if go_ok
+                        else unmeasured("go server unreachable"))
+    checks["subtitles"] = (check_subtitles(args.go_base, args) if go_ok
+                           else unmeasured("go server unreachable"))
+    checks["limits"] = check_limits(args)
     checks["selftest"] = check_selftest(args.ref_base, args)
     checks["freshness"] = check_freshness(args)
     checks["gotests"] = check_gotests(args)
 
     rung_of = {"timing": "L0", "grammar": "L1", "goldens": "L2",
-               "differential": "L3"}
+               "differential": "L3", "player": "L4",
+               "subtitles": "L5", "limits": "L5"}
     rungs = {}
     for rung, check_name, about in (
-            ("L0", "timing", "timeline + transport + manifest consistency"),
-            ("L1", "grammar", "URL grammar (+mutation table: no Go runner)"),
-            ("L2", "goldens", "golden comparison, offline"),
-            ("L3", "differential", "byte-differential vs the reference"),
-            ("L4", None, "decoder validation (no tool: tests/player/ absent)"),
-            ("L5", None,
-             "WebM + subtitle verification, limits, load, fuzz (no tool)")):
-        if check_name is None:
-            rungs[rung] = {"status": "unmeasured", "check": None,
-                           "about": about, "required": False,
-                           "reason": "no verifier exists yet"}
+            ("L0", ("timing",), "timeline + transport + manifest consistency"),
+            ("L1", ("grammar",), "URL grammar (+mutation table: no Go runner)"),
+            ("L2", ("goldens",), "golden comparison, offline"),
+            ("L3", ("differential",), "byte-differential vs the reference"),
+            ("L4", ("player",),
+             "decoder validation: ffmpeg decodes every stream, frame accounting"),
+            ("L5", ("subtitles", "limits"),
+             "WebM + subtitle verification and the reference's resource limits "
+             "(fuzz is a separate long-running target)")):
+        names = tuple(check_name)
+        cs = [checks[n] for n in names]
+        if any(c["status"] == "unmeasured" for c in cs):
+            status = "unmeasured"
+            reason = "; ".join(c.get("reason", "") for c in cs
+                               if c["status"] == "unmeasured")
+        elif any(c["failed"] > 0 for c in cs):
+            status = "gap"
+            reason = " / ".join(c.get("detail", "") for c in cs
+                                if c.get("detail"))
         else:
-            c = checks[check_name]
-            if c["status"] == "unmeasured":
-                status = "unmeasured"
-            elif c["failed"] > 0:
-                status = "gap"
-            else:
-                status = "covered"
-            rungs[rung] = {"status": status, "check": check_name,
-                           "about": about, "required": rung in REQUIRED_RUNGS,
-                           "reason": c.get("reason", c.get("detail", ""))}
+            status = "covered"
+            reason = " / ".join(c.get("detail", "") for c in cs
+                                if c.get("detail"))
+        rungs[rung] = {"status": status, "check": "+".join(names),
+                       "about": about, "required": rung in REQUIRED_RUNGS,
+                       "reason": reason}
+
     return {"checks": checks, "rungs": rungs,
             "servers": {
                 "go": {"base": args.go_base, "reachable": go_ok,
@@ -541,10 +616,12 @@ def main(argv=None):
     if sys.stdout.isatty():
         red, green, reset = "\033[31m", "\033[32m", "\033[0m"
 
-    order = ["timing", "grammar", "goldens", "differential", "http",
-             "selftest", "freshness", "gotests"]
+    order = ["timing", "grammar", "goldens", "differential", "player",
+             "subtitles", "limits", "http", "selftest", "freshness",
+             "gotests"]
     rung_of = {"timing": "L0", "grammar": "L1", "goldens": "L2",
-               "differential": "L3", "http": "meta", "selftest": "meta",
+               "differential": "L3", "player": "L4", "subtitles": "L5",
+               "limits": "L5", "http": "meta", "selftest": "meta",
                "freshness": "meta", "gotests": "meta"}
     print("%-12s %-5s %-10s %5s %5s %5s  %s" %
           ("check", "rung", "status", "pass", "fail", "skip", "note"))
