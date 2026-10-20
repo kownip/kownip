@@ -109,6 +109,37 @@ and therefore **parity is not yet claimed** for them:
 
 ---
 
+### A4. FLAC audio in HLS fMP4: the init segment returns 500 (OPEN, found 2026-10-20)
+
+Measured on `avc_flac.mkv` (the only FLAC fixture; there is no `.mp4` FLAC one):
+
+| Request | Result |
+|---|---|
+| `/local/hlsfmp4/.../seg-1-v1-a1.m4s` | **200**, 1,057,951 B, two `traf` (video + audio) - the same size as the reference's segment |
+| `/local/hlsfmp4/.../init-v1-a1.mp4` | **500** `mp4: synthesised stsd length 52 differs from allocated 102` |
+| reference `init-v1-a1.mp4` + fragment | 1,102 B init with a `fLaC` sample entry; ffmpeg decodes **120 video frames plus audio** |
+
+Consequence: FLAC audio never reaches a player. Over MPEG-TS and DASH the track is
+filtered out by the codec masks (correct, and byte-identical to the reference); over
+fMP4 the stream is unplayable because its init fails.
+
+Cause: `internal/mp4/stsd_synth.go` `writeAudioEntry` handles `mp4a` (esds), `dac3`,
+`dec3` and `dOps`, then falls into `default:` and **returns before writing the FLAC
+extradata**, while `audioEntrySize` reserved `8 + len(extra)` for it. The C
+(`mp4_init_segment.c:633-648`) has no FLAC case either, but it still copies the
+extradata: the entry declares 86 bytes and writes 78, so the following `stts` overlaps
+it by 8 bytes. That is malformed, yet ffmpeg tolerates it. Our early return is
+stricter and fails the whole init instead.
+
+Two honest fixes, either of which needs the init gate below first:
+
+- **(a) parity**: copy the extradata and patch the entry to its true length - what the
+  reference effectively emits, and it decodes;
+- **(b) correctness**: emit a proper `dfLa` box (ISO/IEC 14496-3 FLAC-in-MP4) and
+  register a deviation if the reference's bytes differ (same shape as D9/D10).
+
+Also unverified: the MP4 `fLaC` parse path (`internal/mp4/tracks.go:185`) - no fixture.
+
 ## B. Reference features not ported (each optional, each with its own gate)
 
 These do **not** affect parity in the current configuration — both servers refuse
@@ -185,6 +216,7 @@ seam that reverses it.
 
 | Debt | Why it exists | Gate |
 |---|---|---|
+| **The fixture sweep never fetches `EXT-X-MAP`** (found 2026-10-20) | `run_reference.sh` reads the media playlist and the first segment, so a broken init is invisible: `hlsfmp4 avc_flac.mkv` reported a pass while `init-v1-a1.mp4` returned **500** (backlog A4) | when a playlist declares `EXT-X-MAP`, fetch it, require 200 and a parseable init, and count it in the tally |
 | AV1 has no fixture | the parser and writers handle AV1 generically; nothing exercises it, so "supports AV1" is untested | one AV1 fixture + frame goldens + a DASH WebM run |
 | TS byte-equality policy undecided | the differential now compares TS at sample level as well as raw; after M4 we must decide whether raw equality is required or sample equality suffices (as we did for multi-track fMP4) | a written decision + an allow-list entry if the answer is "sample" |
 | H2's two skips (`smpte-tt`, mapped-mode master) | the corpus has no such input | fixtures + checks, or a written non-goal |
