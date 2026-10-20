@@ -546,7 +546,11 @@ def segment_samples(buf, timecode_scale_ns=DEFAULT_TIMECODE_SCALE_NS,
     [samples]}, "clusters": N, "scale_ns": timecode_scale_ns} with sample
     times in `timescale` ticks:
 
-      sample = {"dts", "pts", "duration", "size", "key"}
+      sample = {"dts", "pts", "duration", "size", "key", "offset"}
+
+    `offset` is the absolute position of the frame payload inside `buf`, so a
+    caller that needs the bytes (the differential runner compares payloads) can
+    slice without re-walking the blocks.
 
     dts/pts are absolute (Cluster timecode + signed relative timecode).
     CodecDelay / DiscardPadding (Opus pre-skip trimming) are deliberately
@@ -596,7 +600,8 @@ def segment_samples(buf, timecode_scale_ns=DEFAULT_TIMECODE_SCALE_NS,
             abs_tc = parsed["timecode"] + s["tc"]  # signed: may be negative
             ticks = rescale_ticks(abs_tc, timecode_scale_ns, timescale)
             per_track.setdefault(s["track"], []).append(
-                {"ticks": ticks, "size": s["size"], "key": s["key"]})
+                {"ticks": ticks, "size": s["size"], "key": s["key"],
+                 "offset": s["offset"]})
 
     tracks = {}
     for track, items in per_track.items():
@@ -616,7 +621,8 @@ def segment_samples(buf, timecode_scale_ns=DEFAULT_TIMECODE_SCALE_NS,
                 dur = tail
             samples.append({"dts": it["ticks"], "pts": it["ticks"],
                             "duration": dur, "size": it["size"],
-                            "key": 1 if it["key"] else 0})
+                            "key": 1 if it["key"] else 0,
+                            "offset": it["offset"]})
         tracks[track] = samples
     return {"tracks": tracks, "clusters": len(clusters),
             "scale_ns": timecode_scale_ns}

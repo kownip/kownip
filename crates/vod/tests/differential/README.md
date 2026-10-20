@@ -113,3 +113,19 @@ target is expected to exit non-zero (it documents implementation
 differences); gate it on "tool reports differences", i.e. invert or inspect
 output in CI, or restrict it to the positive control until the Go server
 lands and becomes side B.
+
+## WebM is compared at sample level since 2026-10-20
+
+`webmparse.py` (harness gap H1) now feeds the same sample-level comparison the fMP4
+path uses: `extract_webm_samples` reconstructs each track's ordered sample list
+(duration, size, keyframe bit as the fMP4 per-sample flag convention, composition
+offset 0 because the module writes dts == pts, and the payload bytes sliced via the
+block offset). Raw-byte comparison stays as its own column, because it is the weaker
+signal here: the reference's WebM video does not decode at all (PLAN.md D9), so
+byte-equality would encode a defect rather than detect a difference.
+
+Reading the output: the ffmpeg oracle muxes VP9/Opus DASH as **fMP4** (`chunk-*.m4s`)
+while the reference uses WebM, so those rows carry a `container mismatch` note and
+their sample counts differ for muxing reasons (the oracle chunks 128/128/104 frames,
+the reference segments 120/120/120 at 4 s). Compare WebM against WebM (reference vs
+the Go server once W7 lands) for a meaningful sample verdict.

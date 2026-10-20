@@ -55,7 +55,8 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
                                "..", "verifier"))
 import fetch as http          # noqa: E402  (tiny urllib client, reused)
 import manifests               # noqa: E402  (HLS/DASH parsing, reused)
-import mp4parse                # noqa: E402  (independent ISOBMFF parser, reused)
+import mp4parse
+import webmparse                # noqa: E402  (independent ISOBMFF parser, reused)
 
 # ---------------------------------------------------------------------------
 # Documented allowances. These are the ONLY normalisations applied before a
@@ -302,6 +303,58 @@ def init_track_info(init_body):
     return info
 
 
+def webm_track_info(init_body):
+    """{track_number: {'media_type', 'timescale'}} from a WebM init segment."""
+    info = {}
+    try:
+        parsed = webmparse.parse_init_segment(init_body)
+    except Exception:  # noqa: BLE001 - not a WebM init
+        return info
+    for t in parsed.get("tracks", []):
+        tnum = t.get("track_number")
+        if tnum is not None:
+            # segment_samples is asked for milliseconds, so that is the timescale
+            # every WebM track is normalised from.
+            info[tnum] = {"media_type": t.get("media_type"), "timescale": 1000}
+    return info
+
+
+def extract_webm_samples(init_body, frag_body):
+    """WebM analogue of extract_samples: ordered per-track sample lists.
+
+    Same tuple shape, so normalise_track/compare_sample_lists apply unchanged:
+    (duration, size, flags, composition_offset, payload) with times in
+    milliseconds (rescaled to 90 kHz by normalise_track). flags maps the Matroska
+    keyframe bit onto the fMP4 per-sample convention (0 = sync, 0x00010000 =
+    non-sync) so a differing keyframe decision is a visible diff. Composition
+    offset is 0: the module writes dts == pts (mkv_builder.c), which ffprobe
+    confirms on every fragment from both producers.
+    """
+    out = {"tracks": {}, "problems": []}
+    try:
+        parsed = webmparse.parse_init_segment(init_body)
+    except Exception as e:  # noqa: BLE001
+        out["problems"].append("webm init: %s" % e)
+        return out
+    scale = parsed.get("timecode_scale_ns") or 1000000
+    try:
+        got = webmparse.segment_samples(frag_body, scale, 1000)
+    except Exception as e:  # noqa: BLE001
+        out["problems"].append("webm fragment: %s" % e)
+        return out
+    for tnum, items in got["tracks"].items():
+        samples = []
+        for smp in items:
+            off = smp.get("offset")
+            payload = b""
+            if isinstance(off, int) and 0 <= off <= len(frag_body):
+                payload = frag_body[off:off + smp["size"]]
+            samples.append((smp["duration"], smp["size"],
+                            0 if smp["key"] else 0x00010000, 0, payload))
+        out["tracks"][tnum] = {"samples": samples}
+    return out
+
+
 def extract_samples(frag):
     """Walk moof/traf/tfhd/tfdt/trun; per track, the ordered sample list.
 
@@ -546,8 +599,11 @@ def compare_pair(args, client_a, client_b, fixture, proto,
     init_fail = raw_fail = raw_n = 0
     init_notes = []
     inits_a = {}  # role -> body (timescale info for sample normalisation)
+    inits_b = {}
     samp_groups_a = {}  # (stream, fragrole) -> samples
     samp_groups_b = {}
+    webm_groups_a = {}  # same keys, but (init_body, frag_body) for EBML
+    webm_groups_b = {}
     ts_a = {}
     ts_b = {}
     webm_roles = []
@@ -559,6 +615,7 @@ def compare_pair(args, client_a, client_b, fixture, proto,
             init_notes.append("%s: HTTP %s vs %s" % (r, ra.status, rb.status))
             continue
         inits_a[r] = ra.body
+        inits_b[r] = rb.body
         ts_a[r] = init_track_info(ra.body)
         ts_b[r] = init_track_info(rb.body)
         if ra.body != rb.body:
@@ -582,6 +639,11 @@ def compare_pair(args, client_a, client_b, fixture, proto,
             ts_roles.append(r)
         if ua.endswith(".webm") or ub.endswith(".webm"):
             webm_roles.append(r)
+            # The init that owns this fragment, exactly like the fMP4 path.
+            wtag = r.split(":", 1)[1]
+            wowner = "init:" + wtag.rsplit(":", 1)[0]
+            webm_groups_a[(wowner, r)] = (inits_a.get(wowner, b""), ra.body)
+            webm_groups_b[(wowner, r)] = (inits_b.get(wowner, b""), rb.body)
         if fa and fb:
             # fMP4 fragment: extract per-track samples for level (ii).
             # The init that owns this fragment: HLS muxed => the variant's
@@ -612,17 +674,32 @@ def compare_pair(args, client_a, client_b, fixture, proto,
         else:
             row.raw = ("PASS", "%d/%d identical" % (raw_n, raw_n))
 
-        if ts_roles and not webm_roles and not samp_groups_a:
-            row.samples = ("SKIP", "not fMP4")
-        elif webm_roles and not samp_groups_a:
-            row.samples = ("SKIP", "not fMP4: EBML parser is H1")
-        elif samp_groups_a:
+        if not samp_groups_a and not webm_groups_a:
+            if webm_roles:
+                row.samples = ("SKIP", "no parseable WebM fragment")
+            elif ts_roles:
+                row.samples = ("SKIP", "not fMP4/WebM")
+        elif samp_groups_a or webm_groups_a:
             diffs = []
             compared = inconc = 0
-            for key in sorted(samp_groups_a):
-                ba, ta = samp_groups_a[key]
-                bb, tb = samp_groups_b[key]
-                ea, eb = extract_samples(ba), extract_samples(bb)
+            for key in sorted(set(samp_groups_a) | set(webm_groups_a)):
+                if key in webm_groups_a:
+                    ia, ba = webm_groups_a[key]
+                    ib, bb = webm_groups_b[key]
+                    ea = extract_webm_samples(ia, ba)
+                    eb = extract_webm_samples(ib, bb)
+                    ta, tb = webm_track_info(ia), webm_track_info(ib)
+                    # Each WebM representation is single-track: remap its id so a
+                    # numbering difference between producers is not a diff.
+                    if len(ea["tracks"]) == 1 and len(eb["tracks"]) == 1:
+                        ea["tracks"] = {0: list(ea["tracks"].values())[0]}
+                        eb["tracks"] = {0: list(eb["tracks"].values())[0]}
+                        ta = {0: list(ta.values())[0] if ta else {}}
+                        tb = {0: list(tb.values())[0] if tb else {}}
+                else:
+                    ba, ta = samp_groups_a[key]
+                    bb, tb = samp_groups_b[key]
+                    ea, eb = extract_samples(ba), extract_samples(bb)
                 if ea["problems"] or eb["problems"]:
                     inconc += 1
                     diffs.append("%s INCONCLUSIVE: %s" %
