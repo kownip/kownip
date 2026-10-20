@@ -4,6 +4,7 @@ import (
 	"encoding/binary"
 	"errors"
 	"fmt"
+	"sort"
 
 	"vodserver/internal/ebml"
 	"vodserver/internal/media"
@@ -160,6 +161,12 @@ type trackParseCtx struct {
 	firstTimecode uint64
 	gop           []gopEntry
 	minPtsDelay   int64
+	// frameTCs parallels frames: the block (presentation) timecode of each
+	// recorded lace, in decode order. blockFirst marks each block's first
+	// lace. They feed retimePresentations (defect A5); the C keeps no such
+	// record because it assigns durations GOP-locally.
+	frameTCs   []uint64
+	blockFirst []bool
 }
 
 // frameParser ports mkv_frame_parse_context_t (vod/mkv/mkv_format.c:299-307)
@@ -285,6 +292,20 @@ func fixedLaces(payload []byte) (int, []uint32) {
 // bubble-sort the GOP by timecode, leaving the last entry (the next key
 // frame) in place. Bubble sort is fine: GOPs are small and nearly sorted
 // without B-frames.
+//
+// The inner loop runs low index to high exactly like the C
+// (mkv_format.c:1210-1217 advances frame1 forward, bubbling the maximum
+// right so the top of the range settles every pass). A high-to-low loop
+// with the same shrinking bound does NOT port it: the top pair is compared
+// only on the first pass, so a B-frame reorder tail (decode order ...,
+// P_late, B_early) strands an inversion at the top and updateFrameTimestamps
+// then wraps a negative delta into a uint32 (defect A5).
+//
+// Like the C (mkv_format.c:1220-1228), only the sorted fields move: the
+// timecode plus the frame linkage (frameIdx/laces). The unsorted
+// (decode-order) fields stay at their index, so the pts_delay computation
+// (decode TC minus presentation TC) pairs correctly. Swapping whole entries
+// instead pins every pts_delay to zero on B-frame files.
 func sortGOPFrames(gop []gopEntry) {
 	if len(gop) < 2 {
 		return
@@ -292,12 +313,18 @@ func sortGOPFrames(gop []gopEntry) {
 	limit := len(gop) - 2
 	for i := 0; i < limit; i++ {
 		done := true
-		for j := len(gop) - 2 - i; j > 0; j-- {
+		for j := 1; j <= limit-i; j++ {
 			a, b := j-1, j
 			if gop[a].timecode <= gop[b].timecode {
 				continue
 			}
-			gop[a], gop[b] = gop[b], gop[a]
+			// port of mkv_format.c:1220-1228 (swap frame + timecode only)
+			gop[a].timecode, gop[b].timecode = gop[b].timecode, gop[a].timecode
+			gop[a].frameIdx, gop[b].frameIdx = gop[b].frameIdx, gop[a].frameIdx
+			gop[a].laces, gop[b].laces = gop[b].laces, gop[a].laces
+			// clusterTC has no C counterpart (it feeds the D1 tail rule);
+			// it describes the block, so it travels with the frame linkage.
+			gop[a].clusterTC, gop[b].clusterTC = gop[b].clusterTC, gop[a].clusterTC
 			done = false
 		}
 		if done {
@@ -311,6 +338,12 @@ func sortGOPFrames(gop []gopEntry) {
 // pts_delay = unsorted - sorted timecode and duration = next - current
 // timecode (spread across the block's laces), tracking the minimum pts_delay
 // for the final non-negative fixup. totalFramesDuration accumulates here.
+//
+// The durations assigned here are GOP-local and provisional: on open-GOP
+// files the last sorted frame is stretched to the closing keyframe while the
+// next GOP's leading B-frames reclaim part of that interval (defect A5), so
+// retimePresentations re-tiles them globally once the walk is done. The
+// pts_delay values assigned here are final.
 func updateFrameTimestamps(tc *trackParseCtx) {
 	if len(tc.gop) > 2 {
 		sortGOPFrames(tc.gop)
@@ -339,6 +372,81 @@ func updateFrameTimestamps(tc *trackParseCtx) {
 		}
 	}
 	tc.gop = tc.gop[:0]
+}
+
+// retimePresentations re-tiles every frame duration onto the global
+// presentation order (defect A5). It deliberately deviates from the
+// GOP-local duration rule of mkv_update_frame_timestamps
+// (vod/mkv/mkv_format.c:1305-1308), which the port otherwise follows:
+//
+//   - updateFrameTimestamps closes each GOP's last sorted frame at the next
+//     keyframe. On open-GOP files the next GOP opens with leading B-frames
+//     that present BEFORE that keyframe (measured on real_world_1min.mkv:
+//     decode order ..., P(959), B(918), I(1043), B(1001), P(1126), ...).
+//     The GOP-local close stretches P(959) to I(1043) (84 ticks), and the
+//     next GOP then counts B(1001)'s own [1001,1043) interval a second time.
+//     Each such boundary double-counts ~one frame (~42 ticks; 77 boundaries
+//     ≈ 3.2 s: 63398 ticks for 60184 ticks of media). The C computes the
+//     identical values (its sort is correct; only the rule itself
+//     double-counts), but Matroska input is disabled in the shipped build
+//     (PLAN.md D2), so no reference output pins it — ffprobe is the ground
+//     truth here (1443 video frames, last PTS 60143 + 41 = 60184).
+//   - Sorting every block by (timecode, decode index) and differencing
+//     tiles the presentation timeline exactly: each interval is counted
+//     once, every delta is non-negative, and the total is lastTC +
+//     lastDur - firstTC. Wherever no leading B-frame intervenes the
+//     successor is the same one the GOP-local rule used, so ordered files
+//     (all synthetic corpus fixtures) are bit-identical.
+//   - Block durations are still split across laces by spreadLaces (port of
+//     mkv_update_laces_duration, mkv_format.c:1241-1275). The final block
+//     keeps its D1 trailing duration (next cluster / default / average);
+//     only the interior tiling is repaired. pts_delay/min_pts_delay are
+//     untouched: decode-vs-presentation delay is inherently per-GOP.
+func retimePresentations(tc *trackParseCtx) {
+	n := len(tc.frames)
+	if n == 0 || len(tc.frameTCs) != n || len(tc.blockFirst) != n {
+		return
+	}
+	var starts []int
+	for i := 0; i < n; i++ {
+		if tc.blockFirst[i] {
+			starts = append(starts, i)
+		}
+	}
+	if len(starts) == 0 {
+		return
+	}
+	// Presentation order; starts are already in decode order, so a stable
+	// sort ties equal timecodes (laced blocks aside, one block's laces are
+	// consecutive) towards the earlier-decoded block.
+	order := append([]int(nil), starts...)
+	sort.SliceStable(order, func(a, b int) bool { return tc.frameTCs[order[a]] < tc.frameTCs[order[b]] })
+	// Lace span of each block in decode order: distance to the next block
+	// head (last block runs to the end of the table).
+	span := make(map[int]uint32, len(starts))
+	for j, s := range starts {
+		end := n
+		if j+1 < len(starts) {
+			end = starts[j+1]
+		}
+		span[s] = uint32(end - s)
+	}
+	var total uint64
+	for k, s := range order {
+		if k+1 == len(order) {
+			// Last block: keep the D1 trailing duration assigned at
+			// the GOP close.
+			for i := s; i < n; i++ {
+				total += uint64(tc.frames[i].Duration)
+			}
+			continue
+		}
+		next := tc.frameTCs[order[k+1]]
+		dur := next - tc.frameTCs[s] // non-negative: order is sorted
+		spreadLaces(tc.frames, s, span[s], uint32(dur))
+		total += uint64(dur)
+	}
+	tc.totalDuration = total
 }
 
 // spreadLaces ports mkv_update_laces_duration (vod/mkv/mkv_format.c:1241-1275):
@@ -517,6 +625,11 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 			Size:     size,
 			KeyFrame: uint32(keyFrame),
 		})
+		// port of mkv_format.c:1836-1848 (frame initialisation): record the
+		// block timecode per lace for the A5 retime pass. All laces of one
+		// block share its timecode; blockFirst marks the block head.
+		tc.frameTCs = append(tc.frameTCs, frameTC)
+		tc.blockFirst = append(tc.blockFirst, i == 0)
 		off += int(size)
 		if i == 0 {
 			gopFrame.frameIdx = len(tc.frames) - 1
@@ -637,6 +750,10 @@ func (p *frameParser) parseClusters(defaultDurs []uint64) error {
 			tc.gop = append(tc.gop, gopEntry{timecode: dummy, unsortedTimecode: dummy, frameIdx: -1, unsortedIdx: -1})
 			updateFrameTimestamps(tc)
 		}
+		// A5: re-tile durations onto the global presentation order (no-op
+		// for ordered tracks). Runs before the pts_delay normalisation it
+		// does not interact with.
+		retimePresentations(tc)
 		if tc.minPtsDelay != 0 {
 			// Make pts_delay non-negative (mkv_format.c:2061-2083).
 			for j := range tc.frames {

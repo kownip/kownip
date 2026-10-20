@@ -12,14 +12,12 @@
 # oracle, not the reference (which cannot read Matroska at all in its shipped
 # build). See tests/corpus/make_real_fixture.sh for provenance and hashes.
 #
-# Current expected result, measured:
-#   hls (TS)          video 200, FLAC audio dropped by the TS codec mask
-#   hlsfmp4           segments 200 with both tracks, INIT 500  <- backlog A4
-#   dash              video 200, FLAC audio dropped by the DASH codec mask
+# Expected result, measured on 2026-10-20 after A4/A5/A6 were fixed:
+#   hls (TS)          video 200, FLAC carried as 0x15 (the reference's mapping)
+#   hlsfmp4           init 200 + segments 200, both tracks, decodes
+#   dash              video 200, FLAC outside the DASH mask, fragments decode
 #
-# A4 is reported as a KNOWN failure and does not fail the run unless STRICT=1;
-# if the init starts returning 200, this script says so and asks for the
-# backlog entry to be closed, so the tolerance cannot silently outlive the bug.
+# This script no longer tolerates any known defect. If one regresses, it fails.
 set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
@@ -111,12 +109,6 @@ print(len(d), round(sum(d), 3))' "$TMPBODY")
     bad "index: only $nseg segments (want >=10 for a 60 s clip)"
   elif python3 -c "import sys; sys.exit(0 if abs($total-60.184)<0.5 else 1)"; then
     ok "index: $nseg segments, EXTINF total ${total}s matches the source (60.184s)"
-  elif python3 -c "import sys; sys.exit(0 if abs($total-63.398)<0.05 else 1)"; then
-    if [ "$STRICT" = 1 ]; then
-      bad "index: ${total}s vs source 60.184s (backlog A5, strict mode)"
-    else
-      note "index: ${total}s vs source 60.184s - backlog A5 (negative MKV frame durations wrap)"
-    fi
   else
     bad "index: $nseg segments, EXTINF total ${total}s (want 60.184+/-0.5)"
   fi
@@ -172,21 +164,26 @@ fi
 # ---------------------------------------------------------------- HLS fMP4
 echo "hlsfmp4:"
 st="$(probe "$BASE/local/hlsfmp4/content/$FIXTURE/init-v1-a1.mp4")"
-case "$st" in
-  200)
-    note "init: 200 - A4 appears FIXED; close backlog A4 and remove this tolerance"
-    ;;
-  500)
-    if [ "$STRICT" = 1 ]; then
-      bad "init: 500 (backlog A4, strict mode)"
+if [ "$st" = "200" ]; then
+  cp "$TMPBODY" /tmp/real_init.mp4
+  st_seg="$(probe "$BASE/local/hlsfmp4/content/$FIXTURE/seg-1-v1-a1.m4s")"
+  cp "$TMPBODY" /tmp/real_seg.m4s
+  if [ "$st_seg" = "200" ]; then
+    cat /tmp/real_init.mp4 /tmp/real_seg.m4s > /tmp/real_join.mp4
+    streams="$(ffprobe -v error -show_entries stream=codec_name,codec_type -of csv=p=0 /tmp/real_join.mp4 2>/dev/null | tr '\n' ' ')"
+    aud_dec="$(ffmpeg -v error -i /tmp/real_join.mp4 -map 0:a -frames:a 2 -f null - 2>&1 | head -1)"
+    if printf '%s' "$streams" | grep -q "h264,video" && printf '%s' "$streams" | grep -q "flac,audio" && [ -z "$aud_dec" ]; then
+      ok "init+segment: 200, decodes h264 + flac audio"
     else
-      note "init: 500 - backlog A4 (FLAC stsd synthesis); stream is unplayable until fixed"
+      bad "init+segment: streams=[${streams}] audio_err=${aud_dec:-none}"
     fi
-    ;;
-  *)
-    bad "init: status=$st (want 200, or 500 while A4 is open)"
-    ;;
-esac
+  else
+    bad "segment after a 200 init: status=$st_seg"
+  fi
+  rm -f /tmp/real_init.mp4 /tmp/real_seg.m4s /tmp/real_join.mp4
+else
+  bad "init: status=$st (want 200; A4)"
+fi
 st="$(probe "$BASE/local/hlsfmp4/content/$FIXTURE/seg-1-v1-a1.m4s")"
 if [ "$st" = "200" ]; then
   trafs="$(python3 -c "import sys;print(open(sys.argv[1],'rb').read().count(b'traf'))" "$TMPBODY")"
@@ -238,12 +235,6 @@ if [ -n "${FRAG_URL:-}" ]; then
   rm -f /tmp/dash_init.bin /tmp/dash_frag.bin /tmp/dash_join.mp4
   if [ "$st_frag" = "200" ] && [ "$st_init" = "200" ] && [ -n "$ff" ] && [ "$ff" -gt 0 ]; then
     ok "fragment: init 200 + fragment 200, $ff video frames (repr $REP)"
-  elif [ "$st_frag" = "200" ] && [ "$st_init" = "200" ]; then
-    if [ "$STRICT" = 1 ]; then
-      bad "fragment: init+fragment 200 but undecodable (backlog A5/A6, strict mode)"
-    else
-      note "fragment: init+fragment 200 but undecodable - backlog A5 (duration wrap forces the 64-bit tkhd path) / A6"
-    fi
   else
     bad "fragment: init=$st_init fragment=$st_frag frames=${ff:-?} (repr ${REP:-?})"
   fi

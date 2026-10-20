@@ -295,16 +295,19 @@ ffmpeg oracle (the shipped reference cannot read Matroska at all). Running the
 fixture through `make check-real` keeps `make ci` meaningful instead of 404ing
 on a file the images do not contain.
 
-What it found on its first run (all registered, none silently skipped):
+What it found on its first run - all three fixed the same day, with the
+evidence in docs/backlog.md:
 
-| Finding | Where |
+| Finding | Status |
 |---|---|
-| MKV frame durations go negative on a real B-frame file; the parsed video track sums to 77,309,474 s for 60.184 s of media, so playlists advertise 63.398 s | **A5** in docs/backlog.md |
-| That bogus duration forces the 64-bit `tkhd` path, whose declared size is 4 bytes short, so the DASH init is malformed and undecodable | **A6** |
-| FLAC in HLS fMP4 still returns 500 for the init (already known) | **A4** |
+| MKV frame durations went negative on a real B-frame file (a reversed GOP sort, a whole-struct swap that zeroed every `pts_delay`, and open-GOP double counting); the video track summed to 77,309,474 s for 60.184 s of media | **A5 - closed**; deviation **D13** |
+| That bogus duration forced the 64-bit `tkhd` path, whose declared size was 4 bytes short, so the DASH init was malformed | **A6 - closed** |
+| FLAC in HLS fMP4 returned 500 for the init | **A4 - closed**; `dfLa` is byte-identical to ffmpeg's |
 
-The check reports these as `KNOWN` with their backlog id and fails only on
-unexpected behaviour; `STRICT=1` makes known defects fail too.
+The check no longer tolerates any known defect: it asserts the fixed behaviour
+(60.184 s timeline, decodable fMP4 init with both tracks, decodable DASH
+fragments, the real PMT stream types) and currently reports **10 passed, 0
+known, 0 failed**.
 
 ## Known gaps (deliberately visible, never silently green)
 

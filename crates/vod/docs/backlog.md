@@ -109,7 +109,7 @@ and therefore **parity is not yet claimed** for them:
 
 ---
 
-### A4. FLAC audio in HLS fMP4: the init segment returns 500 (OPEN, found 2026-10-20)
+### A4. ~~FLAC audio in HLS fMP4: the init segment returns 500~~ — **CLOSED 2026-10-20**
 
 Measured on `avc_flac.mkv` (the only FLAC fixture; there is no `.mp4` FLAC one):
 
@@ -131,16 +131,27 @@ extradata: the entry declares 86 bytes and writes 78, so the following `stts` ov
 it by 8 bytes. That is malformed, yet ffmpeg tolerates it. Our early return is
 stricter and fails the whole init instead.
 
-Two honest fixes, either of which needs the init gate below first:
+**Fixed (option b, correctness).** `writeAudioEntry` now emits a real `dfLa` box
+(ISO/IEC 14496-3): version/flags followed by the FLAC metadata blocks, with
+Matroska's `fLaC` stream marker stripped. Allocation and writer share
+`flacDFLaParts`, so their sizes cannot disagree again.
 
-- **(a) parity**: copy the extradata and patch the entry to its true length - what the
-  reference effectively emits, and it decodes;
-- **(b) correctness**: emit a proper `dfLa` box (ISO/IEC 14496-3 FLAC-in-MP4) and
-  register a deviation if the reference's bytes differ (same shape as D9/D10).
+Evidence:
+- `avc_flac.mkv` `init-v1-a1.mp4`: **200**, 1,110 B; init+fragment decodes as
+  h264 + flac 48 kHz mono, PCM MD5 `26e63049...` - **identical to the
+  reference's stream**.
+- Our `dfLa` box (50 bytes) is **byte-identical to ffmpeg's own FLAC-in-MP4
+  output** for the same source.
+- Regression test: `TestFLACSampleEntryHasDFLa` (proven to fire without the fix:
+  "synthesised stsd length 52 differs from allocated 102").
+- The reference's init remains malformed (declares 86, writes 78); ours is
+  well-formed, so this is a small deliberate divergence in the same spirit as
+  D9/D10 - ffmpeg accepts both, ours parses cleanly.
 
-Also unverified: the MP4 `fLaC` parse path (`internal/mp4/tracks.go:185`) - no fixture.
+Still unverified: the MP4 `fLaC` parse path (`internal/mp4/tracks.go:185`) - no
+fixture, and the C does not read `dfLa` either.
 
-### A5. MKV frame durations go negative on real B-frame files (OPEN, found 2026-10-20)
+### A5. ~~MKV frame durations go negative on real B-frame files~~ — **CLOSED 2026-10-20**
 
 Found by the real-world fixture (`real_world_1min.mkv`, 1080p H.264 23.976 fps,
 2x FLAC). The 15 synthetic corpus fixtures never triggered it.
@@ -171,12 +182,33 @@ Consequences measured on the fixture:
 - the earliest negative deltas sit in the first GOP (frame 110 of 1443), so this
   is not a cut-boundary artifact.
 
-Fix direction (not applied): clamp/repair non-positive deltas at the GOP
-boundary, then verify the parsed frame table against ffprobe (60.184 s, 1443
-frames) and re-run `make check-real`. A unit test should synthesise a tiny MKV
-with the same out-of-order shape rather than depend on the 277 MB fixture.
+**Fixed: three defects, not one.**
 
-### A6. 64-bit `tkhd` declares 100 bytes but writes 104 (OPEN, latent)
+1. **Reversed bubble sort (the wrap).** `sortGOPFrames` ran its inner loop
+   high-to-low while keeping the C's shrinking bound; the C advances forward and
+   bubbles the maximum right. A B-frame reorder tail was therefore stranded at
+   the top (`P(4671), B(4630)`), producing the -41 deltas. Now low-to-high,
+   exactly `mkv_format.c:1210-1217`.
+2. **Whole-struct swap (silent).** The C swaps only the timecode and frame
+   linkage (`mkv_format.c:1220-1228`), leaving the decode-order fields in place.
+   We swapped whole entries, so every `pts_delay` on a B-frame file was zero.
+   Fixed; the real fixture now reports 895 non-zero delays.
+3. **Open-GOP double counting (the 3.2 s).** The GOP-local
+   `duration = next - current` stretches a GOP's last frame to the closing
+   keyframe, while the next GOP's leading B-frames reclaim part of that interval.
+   77 boundaries, +3.214 s. `retimePresentations` now tiles every presentation
+   interval once, globally. This is a deliberate deviation - **D13** in PLAN.md
+   §9 - because the C's rule has the same flaw and upstream disables Matroska.
+
+Evidence: real fixture **1443 frames, 60.185 s, min 41 ticks, 0 wrapped** (ffprobe:
+60.184 s; the 1-tick difference is the D1 last-frame quantization). All synthetic
+corpus tables are bit-identical. HLS index: 16 segments, EXTINF total 60.185 s
+(was 63.398); DASH `PT60.185S`. Tests: `TestSortGOPFramesBFrameTail`,
+`TestUpdateFrameTimestampsBFrameDurations`, `TestRetimeOpenGOPBoundary`,
+`TestRetimeOrderedUnchanged` - each proven to fire against its defect.
+`make check-real` 10/10, `make ci` green with unchanged baselines.
+
+### A6. ~~64-bit `tkhd` declares 100 bytes but writes 104~~ — **CLOSED 2026-10-20**
 
 `internal/mp4/init_segment.go` uses `tkhd64Size = 8 + 92 = 100`
 (port of `ATOM_HEADER_SIZE + sizeof(tkhd64_atom_t)`), but the writer emits the
@@ -188,9 +220,14 @@ Reproduced today only through A5 (the bogus 77e9-tick duration is what makes
 `duration > 0xffffffff` true). Once A5 is fixed the path becomes latent again;
 it will be reached by genuinely long sources (> ~13.2 h at the 90 kHz timescale).
 
-The C's `tkhd64_atom_t` is 4 bytes short in the same place, so a correct fix is a
-**deviation** (D13 candidate) and needs a written note plus a fixture that
-legitimately exceeds 32 bits, not just the A5 side effect.
+**Fixed - and it was a port typo, not a deviation.** The C's `tkhd64_atom_t`
+(`mp4_defs.h:150-167`) is 96 payload bytes, so the atom is 104; the port wrote
+`8 + 92 = 100`. The writer already emitted 104, hence the 4-byte overlap.
+
+Corrected to `8 + 96`, with `TestLongDurationInitBoxesWalk` building a >13 h
+init and walking every box (proven to fire with the old constant: the walk
+desynchronises at offset 100). Latent in normal operation, as intended - the
+test, not a real file, is what keeps it honest.
 
 ## B. Reference features not ported (each optional, each with its own gate)
 

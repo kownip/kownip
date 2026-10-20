@@ -105,7 +105,7 @@ const (
 	mvhdSize   = 8 + 100 // port of ATOM_HEADER_SIZE + sizeof(mvhd_atom_t)
 	mvhd64Size = 8 + 112 // port of ATOM_HEADER_SIZE + sizeof(mvhd64_atom_t)
 	tkhdSize   = 8 + 84  // port of ATOM_HEADER_SIZE + sizeof(tkhd_atom_t)
-	tkhd64Size = 8 + 92  // port of ATOM_HEADER_SIZE + sizeof(tkhd64_atom_t)
+	tkhd64Size = 8 + 96  // port of ATOM_HEADER_SIZE + sizeof(tkhd64_atom_t) (mp4_defs.h:167: 96 payload bytes)
 	mdhdSize   = 8 + 24  // port of ATOM_HEADER_SIZE + sizeof(mdhd_atom_t)
 	mdhd64Size = 8 + 36  // port of ATOM_HEADER_SIZE + sizeof(mdhd64_atom_t)
 	trexSize   = 8 + 24  // port of ATOM_HEADER_SIZE + sizeof(trex_atom_t)

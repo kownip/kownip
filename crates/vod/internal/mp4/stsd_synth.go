@@ -39,10 +39,32 @@ func audioEntrySize(info *media.MediaInfo) uint64 {
 	size := uint64(8 + 8 + 20) // entry header + sample_entry + stsd_audio_t
 	if info.Format == fmtMP4A {
 		size += esdsBoxSize(len(info.ExtraData))
+	} else if info.CodecID == media.CodecFLAC {
+		// ISO/IEC 14496-3: the fLaC entry carries a dfLa box holding
+		// version/flags followed by FLAC metadata blocks. Matroska's
+		// CodecPrivate starts with the stream marker "fLaC", which is not
+		// part of dfLa; MP4 sources (unparsed by the C, see A4) would carry
+		// the dfLa payload already.
+		_, blocks := flacDFLaParts(info.ExtraData)
+		size += 8 + 4 + uint64(len(blocks))
 	} else {
 		size += 8 + uint64(len(info.ExtraData))
 	}
 	return size
+}
+
+// flacDFLaParts splits the stored FLAC extradata into the dfLa version/flags
+// word and the metadata blocks. Matroska CodecPrivate is "fLaC" + blocks; an
+// MP4 source would already be version/flags + blocks. The allocation and the
+// writer both go through this function, so they cannot disagree.
+func flacDFLaParts(extra []byte) (vf, blocks []byte) {
+	if len(extra) >= 4 && string(extra[:4]) == "fLaC" {
+		return []byte{0, 0, 0, 0}, extra[4:]
+	}
+	if len(extra) >= 4 {
+		return extra[:4], extra[4:]
+	}
+	return []byte{0, 0, 0, 0}, nil
 }
 
 // synthStsd ports mp4_init_segment_write_stsd_atom
@@ -160,6 +182,15 @@ func writeAudioEntry(w *boxWriter, info *media.MediaInfo) error { // port of mp4
 	w.u16(0)
 	if info.Format == fmtMP4A {
 		writeEsds(w, info)
+	} else if info.CodecID == media.CodecFLAC {
+		// fLaC sample entry + dfLa box (ISO/IEC 14496-3). The C writes no box
+		// at all and lets the extradata overlap the next atom (A4); a real
+		// dfLa is both correct and accepted by ffmpeg.
+		vf, blocks := flacDFLaParts(info.ExtraData)
+		w.u32(uint32(8 + 4 + len(blocks)))
+		w.bytes([]byte{'d', 'f', 'L', 'a'})
+		w.bytes(vf)
+		w.bytes(blocks)
 	} else {
 		var name []byte
 		switch info.CodecID {
