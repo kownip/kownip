@@ -1,0 +1,82 @@
+{
+  "captured_from": "http://127.0.0.1:8001",
+  "input_file": "vp9_opus.mp4",
+  "input_sha256": "5d1b7a5c7fe23d0dc953bb2e293b0ec4db14ef3a88c91aa33a905d9c1ee0f662",
+  "manifest_basename": "manifest.mpd",
+  "manifest_url": "http://127.0.0.1:8001/local/dash/content/vp9_opus.mp4/manifest.mpd",
+  "media_duration": 12.0,
+  "protocol": "dash",
+  "representations": [
+    {
+      "codecs": "vp9",
+      "id": "v1-x3",
+      "init": {
+        "note": "no moov/trak found (probably WebM output)",
+        "url": "init-v1-x3.webm"
+      },
+      "init_url": "init-v1-x3.webm",
+      "kind": "dash-webm",
+      "mime_type": "video/webm",
+      "segment_count": 3,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {},
+          "url": "fragment-1-v1-x3.webm"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {},
+          "url": "fragment-2-v1-x3.webm"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {},
+          "url": "fragment-3-v1-x3.webm"
+        }
+      ]
+    },
+    {
+      "codecs": "opus",
+      "id": "a1-x3",
+      "init": {
+        "note": "no moov/trak found (probably WebM output)",
+        "url": "init-a1-x3.webm"
+      },
+      "init_url": "init-a1-x3.webm",
+      "kind": "dash-webm",
+      "mime_type": "audio/webm",
+      "segment_count": 4,
+      "segments": [
+        {
+          "declared_duration": 4.0,
+          "index": 1,
+          "streams": {},
+          "url": "fragment-1-a1-x3.webm"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 2,
+          "streams": {},
+          "url": "fragment-2-a1-x3.webm"
+        },
+        {
+          "declared_duration": 4.0,
+          "index": 3,
+          "streams": {},
+          "url": "fragment-3-a1-x3.webm"
+        },
+        {
+          "declared_duration": 0.007,
+          "index": 4,
+          "streams": {},
+          "url": "fragment-4-a1-x3.webm"
+        }
+      ]
+    }
+  ],
+  "source": "reference"
+}

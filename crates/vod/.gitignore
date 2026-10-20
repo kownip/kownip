@@ -11,9 +11,12 @@ reference/nginx-vod-module/
 # without storing the media.
 tests/corpus/files/
 tests/oracle/
-tests/goldens/**/*.mp4
-tests/goldens/**/*.m4s
-tests/goldens/**/*.ts
+# NOTE: do NOT ignore tests/goldens/**/*.mp4 - gitignore matches DIRECTORIES too,
+# and every fixture's golden directory is named <file>.mp4/ or <file>.mkv/, so
+# that pattern silently untracked the entire golden corpus (28 files, found
+# 2026-10-20). The goldens are small JSON and they are the acceptance gate, so
+# they are tracked. If media dumps are ever added under tests/goldens, ignore
+# them by an explicit path (e.g. tests/goldens/**/segments/), never by extension.
 
 # --- python ---------------------------------------------------------------
 __pycache__/

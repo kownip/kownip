@@ -52,13 +52,22 @@ ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
 say avc_aac_allkey.mp4 "every frame a keyframe (stss may be absent)"
 
 # ---------------------------------------------------------------------------
-# 4. ctts version 0: negative composition offsets (PTS < DTS). This is the
-#    case where dts_shift must be computed and added back, otherwise the first
-#    frames of every segment stall or jump.
+# 4. ctts with negative composition offsets (PTS < DTS). This is the case where
+#    dts_shift must be computed and added back, otherwise the first frames of
+#    every segment stall or jump.
+#
+#    REGRESSION (fixed 2026-10-20): this fixture used $x264, whose ultrafast
+#    preset disables B-frames, so the file had NO ctts AT ALL - the flag had
+#    nothing to make negative and the fixture tested nothing. It now forces
+#    B-frames (-bf 3, veryfast). Measured on the rebuilt file: ctts version 1,
+#    332 entries, 156 negative offsets, min -1024, max +1536, so dts_shift is
+#    1024 and initial_pts_delay is 1024. Before the fix this path was covered
+#    only incidentally by hevc_aac.mp4 (x265 uses B-frames even at ultrafast).
 # ---------------------------------------------------------------------------
 ffmpeg -hide_banner -loglevel error -y -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
-  $x264 $aac -shortest -movflags +negative_cts_offsets "$OUT/avc_aac_negcts.mp4"
-say avc_aac_negcts.mp4 "ctts v0 with negative offsets (dts_shift)"
+  -c:v libx264 -preset veryfast -bf 3 -g 30 -keyint_min 30 -pix_fmt yuv420p \
+  $aac -shortest -movflags +negative_cts_offsets "$OUT/avc_aac_negcts.mp4"
+say avc_aac_negcts.mp4 "ctts v1 with negative offsets (dts_shift), real B-frames"
 
 # ---------------------------------------------------------------------------
 # 5. Variable frame duration: a deliberate 1s PTS jump at frame 60 so stts

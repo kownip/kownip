@@ -105,21 +105,36 @@ A/V check meaningless.
 
 | File | Purpose |
 |---|---|
-| `avc_aac.mp4` | baseline H.264 + AAC, B-frames → ctts |
+| `avc_aac.mp4` | baseline H.264 + AAC. **No B-frames and no ctts**: libx264's `ultrafast` preset disables B-frames (measured 2026-10-20, see the negcts row) |
 | `avc_aac_faststart.mp4` | moov before mdat vs the default (moov at end) |
 | `avc_aac_allkey.mp4` | every frame a key frame (stss may be absent) |
-| `avc_aac_negcts.mp4` | ctts v0 with negative offsets → dts_shift handling |
+| `avc_aac_negcts.mp4` | **the only AVC-with-B-frames case**: ctts v1, 332 entries, 156 negative offsets (min −1024), so dts_shift = 1024 and initial_pts_delay = 1024. Rebuilt 2026-10-20 — it previously used `ultrafast` and therefore had **no ctts at all**, testing nothing |
 | `avc_aac_vfr.mp4` | non-uniform frame durations (1s PTS jump) |
 | `avc_aac_2audio.mp4` | two audio tracks, eng/deu → rendition selection |
 | `avc_aac.mkv` | H.264+AAC in Matroska WITH Cues — the canonical MKV case (only readable by the MKV-enabled reference) |
 | `avc_aac_nocues.mkv` | Matroska written through a pipe: unknown Segment size, no Cues → rejected by design |
-| `hevc_aac.mp4` | HEVC → forces the fMP4 container path |
+| `hevc_aac.mp4` | HEVC → forces the fMP4 container path. x265 uses B-frames even at `ultrafast`, so this file also has ctts (first offset 1024) |
 | `avc_ac3.mp4` | AC-3, which TS carries in private_stream_1 with several sync frames per PES |
 | `vp9_opus.mp4` | VP9 + Opus in MP4 → the DASH WebM output path |
 | `vp9_opus.mkv` | WebM-in-Matroska (reference cannot read it; see findings) |
 | `avc_flac.mkv` | FLAC audio: remuxable, but browsers cannot decode FLAC-in-MP4 |
 | `tiny_3s.mp4` | segment-count edge cases (last_short/last_long) |
 | `subs_en.vtt` | WebVTT side file (subtitles are always side files) |
+
+## Two harness defects found by auditing the corpus (2026-10-20)
+
+1. **A fixture that tested nothing.** `avc_aac_negcts.mp4` was built with
+   `-movflags +negative_cts_offsets` but under libx264 `ultrafast`, which disables
+   B-frames: the file contained no `ctts` box, so the dts_shift/negative-offset path
+   was never exercised by it. (`avc_aac.mp4`'s description had the same mistake.)
+   The fixture is rebuilt with `-bf 3` and now carries 156 negative offsets; the
+   capture script's independently derived `initial_pts_delay` for it is 1024.
+2. **The golden corpus was not in git.** `.gitignore` contained
+   `tests/goldens/**/*.mp4`, intended for media dumps, but gitignore matches
+   directories too and every fixture's golden directory is named `<file>.mp4/`.
+   All 28 goldens under `tests/goldens/reference/*.mp4/` were therefore ignored, so
+   a fresh clone would have had no manifest goldens at all. The rule is removed and
+   the goldens are tracked; the file is 188 KB.
 
 ## Findings from running against the reference
 
