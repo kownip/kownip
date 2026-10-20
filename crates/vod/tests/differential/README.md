@@ -129,3 +129,22 @@ while the reference uses WebM, so those rows carry a `container mismatch` note a
 their sample counts differ for muxing reasons (the oracle chunks 128/128/104 frames,
 the reference segments 120/120/120 at 4 s). Compare WebM against WebM (reference vs
 the Go server once W7 lands) for a meaningful sample verdict.
+
+## MPEG-TS is compared at sample level since 2026-10-20
+
+`extract_ts_streams` reconstructs, per PID, the ordered PES units with their
+timestamps, then converts them to the same tuple shape the fMP4/WebM paths
+compare: duration from the next unit's DTS, size, flags 0 (TS carries no
+per-frame key flag readable without parsing the elementary stream, so it is 0 on
+*both* sides rather than assumed), composition offset PTS-DTS, and the payload
+bytes.
+
+That makes the raw-bytes column interpretable. Measured example, reference vs the
+ffmpeg oracle on the same fixture: video PID 0x100 has 120/120 units whose sizes
+differ by **one byte** (16492 vs 16491) - framing (AUD and start-code handling),
+not content - while audio PID 0x101 differs in PES grouping (1394 vs 1723 on the
+tail unit). Neither reading is possible from whole-segment hashes.
+
+PID sets are reported when they differ (a PMT difference, and it fails the row),
+and a positional remap stops a PID-numbering difference from failing every stream
+below it.

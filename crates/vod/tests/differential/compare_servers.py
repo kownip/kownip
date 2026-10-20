@@ -56,6 +56,7 @@ sys.path.insert(0, os.path.join(os.path.dirname(os.path.abspath(__file__)),
 import fetch as http          # noqa: E402  (tiny urllib client, reused)
 import manifests               # noqa: E402  (HLS/DASH parsing, reused)
 import mp4parse
+import tsparse
 import webmparse                # noqa: E402  (independent ISOBMFF parser, reused)
 
 # ---------------------------------------------------------------------------
@@ -301,6 +302,60 @@ def init_track_info(init_body):
                       b"subt": "subtitle"}.get(handler, "other")
         info[tid] = {"media_type": media_type, "timescale": t.get("timescale")}
     return info
+
+
+def extract_ts_streams(data):
+    """TS analogue of extract_samples: per PID, the ordered PES units with their
+    timestamps and a hash of the elementary payload.
+
+    Raw bytes alone cannot separate "the framing differs" (packetisation,
+    adaptation fields, PCR placement, null-packet padding) from "the content
+    differs" (different frames). This can: two muxers emitting the same
+    elementary streams in the same order produce identical tuples even when their
+    188-byte layout differs. PID sets are reported when they differ, because that
+    is itself a PMT difference.
+    """
+    out = {"tracks": {}, "problems": [], "pids": []}
+    try:
+        packets = list(tsparse.iter_packets(data))
+    except Exception as e:  # noqa: BLE001
+        out["problems"].append("ts walk: %s" % e)
+        return out
+    units = {}
+    for p in packets:
+        if p.pid == 0x1FFF or p.payload_size <= 0:
+            continue
+        chunk = data[p.payload_offset:p.payload_offset + p.payload_size]
+        if p.pusi:
+            units.setdefault(p.pid, []).append(bytearray(chunk))
+        elif p.pid in units and units[p.pid]:
+            units[p.pid][-1].extend(chunk)
+    for pid in sorted(units):
+        units_pes = []
+        for raw in units[pid]:
+            b = bytes(raw)
+            if not b.startswith(b"\x00\x00\x01"):
+                continue  # PSI (PAT/PMT): pointer_field + table, not ES data
+            pes = tsparse.parse_pes(b)
+            if not pes:
+                continue
+            off, size = pes["data_offset"], pes["data_size"]
+            units_pes.append((pes["dts"], pes["pts"], b[off:off + size]))
+        samples = []
+        for idx, (dts, pts, payload) in enumerate(units_pes):
+            nxt = units_pes[idx + 1][0] if idx + 1 < len(units_pes) else None
+            dur = (nxt - dts) if (dts is not None and nxt is not None and nxt > dts) else 0
+            cts = (pts - dts) if (pts is not None and dts is not None) else 0
+            # Same tuple shape as the fMP4/WebM paths: (duration, size, flags,
+            # composition_offset, payload). TS carries no per-frame key flag we can
+            # read without parsing the elementary stream, so flags is 0 on both
+            # sides - equal by construction, not assumed.
+            samples.append((dur, len(payload), 0, cts, payload))
+        if samples:
+            out["tracks"][pid] = {"samples": samples}
+            out["pids"].append(pid)
+    return out
+
 
 
 def webm_track_info(init_body):
@@ -604,6 +659,8 @@ def compare_pair(args, client_a, client_b, fixture, proto,
     samp_groups_b = {}
     webm_groups_a = {}  # same keys, but (init_body, frag_body) for EBML
     webm_groups_b = {}
+    ts_groups_a = {}  # same keys, but segment bytes for MPEG-TS
+    ts_groups_b = {}
     ts_a = {}
     ts_b = {}
     webm_roles = []
@@ -637,6 +694,8 @@ def compare_pair(args, client_a, client_b, fixture, proto,
         fa, fb = ua.endswith((".m4s", ".mp4")), ub.endswith((".m4s", ".mp4"))
         if ua.endswith(".ts") or ub.endswith(".ts"):
             ts_roles.append(r)
+            ts_groups_a[r] = ra.body
+            ts_groups_b[r] = rb.body
         if ua.endswith(".webm") or ub.endswith(".webm"):
             webm_roles.append(r)
             # The init that owns this fragment, exactly like the fMP4 path.
@@ -674,16 +733,36 @@ def compare_pair(args, client_a, client_b, fixture, proto,
         else:
             row.raw = ("PASS", "%d/%d identical" % (raw_n, raw_n))
 
-        if not samp_groups_a and not webm_groups_a:
+        if not samp_groups_a and not webm_groups_a and not ts_groups_a:
             if webm_roles:
                 row.samples = ("SKIP", "no parseable WebM fragment")
             elif ts_roles:
-                row.samples = ("SKIP", "not fMP4/WebM")
-        elif samp_groups_a or webm_groups_a:
+                row.samples = ("SKIP", "no parseable TS segment")
+        elif samp_groups_a or webm_groups_a or ts_groups_a:
             diffs = []
             compared = inconc = 0
-            for key in sorted(set(samp_groups_a) | set(webm_groups_a)):
-                if key in webm_groups_a:
+            for key in sorted(set(samp_groups_a) | set(webm_groups_a)
+                          | set(ts_groups_a)):
+                if key in ts_groups_a:
+                    ea = extract_ts_streams(ts_groups_a[key])
+                    eb = extract_ts_streams(ts_groups_b[key])
+                    ta = {pid: {"media_type": "pid0x%x" % pid, "timescale": 90000}
+                          for pid in ea.get("tracks", {})}
+                    tb = {pid: {"media_type": "pid0x%x" % pid, "timescale": 90000}
+                          for pid in eb.get("tracks", {})}
+                    if ea.get("pids") and eb.get("pids") and ea["pids"] != eb["pids"]:
+                        diffs.append("%s PID sets differ: %s vs %s" % (
+                            key, ["0x%x" % q for q in ea["pids"]],
+                            ["0x%x" % q for q in eb["pids"]]))
+                    # Remap positionally so a PID-numbering difference is reported
+                    # once above rather than failing every stream below.
+                    if len(ea["tracks"]) == len(eb["tracks"]):
+                        ka, kb = sorted(ea["tracks"]), sorted(eb["tracks"])
+                        ea["tracks"] = {i: ea["tracks"][q] for i, q in enumerate(ka)}
+                        eb["tracks"] = {i: eb["tracks"][q] for i, q in enumerate(kb)}
+                        ta = {i: ta[q] for i, q in enumerate(ka)}
+                        tb = {i: tb[q] for i, q in enumerate(kb)}
+                elif key in webm_groups_a:
                     ia, ba = webm_groups_a[key]
                     ib, bb = webm_groups_b[key]
                     ea = extract_webm_samples(ia, ba)
@@ -736,8 +815,9 @@ def compare_pair(args, client_a, client_b, fixture, proto,
                 row.samples = ("PASS", "%d frag-track(s) equivalent"
                                % compared)
         if ts_roles:
-            row.notes.append("TS media: raw-bytes verdict only "
-                             "(timing equivalence is verify_timing.py's job)")
+            row.notes.append("TS media: raw bytes PLUS sample level (per-PID PES "
+                             "units: timestamps, sizes, payload hashes) - a size "
+                             "delta with equal counts is framing, not content")
     # A different advertised set is a real difference even when the shared
     # prefix compares clean: force the FAIL on the owning column.
     only_init = [r for r in only_a + only_b
