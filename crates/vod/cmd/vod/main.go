@@ -13,8 +13,7 @@ import (
 	"syscall"
 	"time"
 
-	"vodserver/internal/httpx"
-	"vodserver/internal/httpx/server"
+	"vodserver/vod"
 )
 
 func main() {
@@ -28,28 +27,27 @@ func main() {
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
 
-	abs := *root
-	if st, err := os.Stat(abs); err != nil || !st.IsDir() {
-		logger.Fatalf("content root %q is not a directory: %v", abs, err)
-	}
-
-	engine, err := httpx.NewEngine(abs, *segmentDuration)
+	handler, err := vod.New(vod.Options{
+		Root:              *root,
+		SegmentDurationMS: *segmentDuration,
+		CacheValidation:   *cacheValidate,
+		Logger:            logger,
+	})
 	if err != nil {
-		logger.Fatalf("invalid segment configuration: %v", err)
+		logger.Fatalf("%v", err)
 	}
-	engine.SetCacheValidation(*cacheValidate)
 	if *cacheValidate {
 		logger.Printf("metadata cache validation ON (size+mtime); the reference default is OFF")
 	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           server.New(engine, logger).Mux(),
+		Handler:           handler,
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
 
 	go func() {
-		logger.Printf("listening on http://%s serving %s (segment %dms)", *listen, abs, *segmentDuration)
+		logger.Printf("listening on http://%s serving %s (segment %dms)", *listen, *root, *segmentDuration)
 		if err := srv.ListenAndServe(); err != nil && err != http.ErrServerClosed {
 			logger.Fatalf("listen: %v", err)
 		}

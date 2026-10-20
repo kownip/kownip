@@ -499,6 +499,8 @@ For when you want names and call order. Same story as above, no analogies.
 
 ```
 cmd/vod flags
+  → vod.New(vod.Options{Root, SegmentDurationMS, CacheValidation, Logger})
+      (the public package; the binary and embedders share this path)
   → httpx.NewEngine(root, segmentDuration)
       segment.DefaultConf(): 10 s, no keyframe alignment, last-short,
                              estimate durations  (DurationMax for manifests)

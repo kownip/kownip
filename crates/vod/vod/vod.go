@@ -1,0 +1,91 @@
+// Package vod embeds the VOD server in another Go program.
+//
+// Everything else in this module lives under internal/, which Go's import
+// rules make unreachable from a different module - so a media server cannot
+// import the engine or the HTTP layer directly, by design. This package is the
+// supported entry point: it returns an ordinary http.Handler that serves the
+// same URL grammar and the same bytes as the vod binary, which is byte-verified
+// against the reference implementation (see docs/parity-report.md).
+//
+// The handler owns exactly one namespace: paths beginning with /local/. Mount
+// it there and let your own routes own everything else:
+//
+//	handler, err := vod.New(vod.Options{Root: "/srv/vod"})
+//	if err != nil {
+//		log.Fatal(err)
+//	}
+//	mux.Handle("/local/", handler)
+//
+// Manifests contain absolute URLs built from the request's Host and scheme, so
+// the mount path and the Host header must be the ones clients use. If TLS is
+// terminated in front of this handler, the playlists will advertise http://
+// unless the process itself terminates TLS - see docs/library.md.
+package vod
+
+import (
+	"errors"
+	"fmt"
+	"log"
+	"net/http"
+	"os"
+	"path/filepath"
+
+	"vodserver/internal/httpx"
+	"vodserver/internal/httpx/server"
+)
+
+// Options configures the handler returned by New.
+type Options struct {
+	// Root is the directory holding the source files. Required.
+	//
+	// Only files directly inside it are addressable: the URL grammar treats
+	// the file name as a single path component (/local/hls/content/<file>/...),
+	// so a nested library tree needs a flat publication directory of links.
+	// Anything readable under Root is streamable to anyone who can reach the
+	// handler; this directory is the exposure boundary.
+	Root string
+
+	// SegmentDurationMS is the target segment length in milliseconds; zero
+	// means 4000, the value every test baseline was recorded with.
+	SegmentDurationMS uint64
+
+	// CacheValidation reparses a cached file when its size or mtime changed.
+	// The default (false) is faithful to the reference, which validates
+	// nothing and therefore keeps serving stale metadata after a file is
+	// replaced under a running server (PLAN.md D5).
+	CacheValidation bool
+
+	// Logger receives startup-level diagnostics from the handler. Nil means
+	// log.Default().
+	Logger *log.Logger
+}
+
+// New builds an http.Handler over the content root.
+//
+// The handler reads whole files and caches up to 64 parsed assets, so its
+// resident memory grows with the size of recently served files - the v1
+// design documented in docs/library.md and docs/backlog.md (performance work).
+func New(opts Options) (http.Handler, error) {
+	if opts.Root == "" {
+		return nil, errors.New("vod: Options.Root is required")
+	}
+	abs, err := filepath.Abs(opts.Root)
+	if err != nil {
+		return nil, fmt.Errorf("vod: resolve content root %q: %w", opts.Root, err)
+	}
+	st, err := os.Stat(abs)
+	if err != nil {
+		return nil, fmt.Errorf("vod: content root: %w", err)
+	}
+	if !st.IsDir() {
+		return nil, fmt.Errorf("vod: content root %q is not a directory", abs)
+	}
+
+	engine, err := httpx.NewEngine(abs, opts.SegmentDurationMS)
+	if err != nil {
+		return nil, fmt.Errorf("vod: invalid segment configuration: %w", err)
+	}
+	engine.SetCacheValidation(opts.CacheValidation)
+
+	return server.New(engine, opts.Logger).Mux(), nil
+}

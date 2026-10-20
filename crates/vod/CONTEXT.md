@@ -1467,7 +1467,8 @@ it only needs several already-encoded files per asset.
 ## 9. Go architecture sketch
 
 ```
-cmd/vod
+cmd/vod            the binary (flags + graceful shutdown only)
+vod                public package: New(Options) -> http.Handler (the import surface)
 internal/
   ebml/         VInt, spec-driven parser (port of ebml.c)
   mkv/          layout, tracks, cues, cluster/block/frame parse → FrameTable
