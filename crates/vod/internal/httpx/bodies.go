@@ -57,6 +57,25 @@ func initMP4Mode(mode InitMode) mp4.InitSegmentMode {
 // instead of 1080000). The writer then encodes
 // duration = millis * (timescale/1000), i.e. mp4_rescale_millis
 // (mp4_init_segment.c:10,775).
+// TrackSetDurationMillis is the duration of a set of SERVED tracks: the max over
+// them of their frame extent, in milliseconds. It is what a manifest and an init
+// segment must report for the tracks in this request - not the asset duration,
+// which is the max over ALL tracks and differs for a single-track request
+// (measured: video-only DASH on avc_aac.mp4 is 12.000 s while the asset is
+// 12.021 s because of the longer audio track).
+func TrackSetDurationMillis(tracks []media.Track) uint64 {
+	var max uint64
+	for i := range tracks {
+		ms := uint64(media.RescaleTime(
+			tracks[i].TotalFramesDuration,
+			tracks[i].MediaInfo.Timescale, 1000))
+		if ms > max {
+			max = ms
+		}
+	}
+	return max
+}
+
 func initDurationMillis(tracks []media.Track) uint64 {
 	var max uint64
 	for i := range tracks {

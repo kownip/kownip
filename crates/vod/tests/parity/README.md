@@ -46,23 +46,26 @@ python3 tests/parity/probe_matrix.py compare --base "$BASE" \
 
 Exit: 0 all match/allowed, 1 a real divergence, 2 the tool could not run.
 
-## Current reading (2026-10-20, M4 in flight)
+## Current reading (2026-10-20, after M4)
 
-128 probes: **111 match, 17 differ**. The 17 are three groups, and none is
+128 probes: **116 match, 12 differ — every one an iframe-playlist row.** The 17 are three groups, and none is
 mysterious:
 
 | group | count | cause | status |
 |---|---|---|---|
-| iframe playlist rows | 12 | of these, **4** are `hls` with TS codecs, where the reference serves 200 (`avc_aac`, `avc_ac3`) and the port answers 404; the other **8** are `hlsfmp4` and masked codecs (HEVC/VP9 over TS), where the reference itself answers 400 and the port answers 404 | **open** — the 200 shapes need M4's TS simulation plus the playlist; the 400 shapes are a status fix in the same handler |
-| `hls|<fixture>|index-v1.m3u8` | 2 | single-track playlist for the `hls` location (TS on the reference, fMP4 on the port) | **M4 in flight** — re-judge after it lands |
-| `dash|<fixture>|manifest-v1.mpd` | 3 | **real port bug**: a single-track MPD must use the *served* tracks' duration (`PT12.000S` for video-only). The port uses the whole asset (`PT12.021S`), so audio-only happens to match and video-only does not | **fix after M4** (the handler is being edited now) |
+| iframe playlist rows | 12 | 4 are `hls` with TS codecs (`avc_aac`, `avc_ac3`), where the reference serves 200 and the port answers 404; 8 are `hlsfmp4` and masked codecs (HEVC/VP9 over TS), where the reference itself answers 400 and the port answers 404 | **the only open parity gap** (backlog A2): the 200 shapes need the segmenter simulation pass plus the playlist; the 400 shapes are a status fix in the same handler |
 
-12 + 2 + 3 = the 17 differences; the other 111 probes match.
+Closed since the first recording (both were real, both are now verified):
 
-The `hls` rows are **unstable while M4 is in flight** — the location already serves
-TS for some fixtures (its segment handler is switched, the index handler not yet),
-so a row matching today is mid-flight evidence, not a finished comparison. Judge
-the `hls` group only after M4 lands.
+- **A1** — a single-track MPD reported the whole asset's duration
+  (`PT12.021S` where the reference says `PT12.000S`). Root cause: the handler used
+  `asset.DurationMillis`; it now uses the max over the *served* tracks
+  (`httpx.TrackSetDurationMillis`).
+- **The same class in HLS** — a video-only `index-v1.m3u8` advertised a phantom
+  0.021 s fourth segment, because the segment grid came from the asset (which
+  includes the filtered-out audio). The grid is now per request
+  (`ManifestDurationsForTracks`), with a subtitle-asset exception documented in
+  the handler.
 
 Re-run this after M4 lands: the expectation is 128/128 with only the iframes
 group remaining, and that group is then a real feature gap with a known size.

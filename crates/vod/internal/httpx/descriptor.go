@@ -24,13 +24,13 @@ const (
 
 // Request flags port REQUEST_FLAG_* (vod/media_format.h:77-83).
 const (
-	ReqFlagSingleTrack            uint32 = 0x01
+	ReqFlagSingleTrack             uint32 = 0x01
 	ReqFlagSingleTrackPerMediaType uint32 = 0x02
-	ReqFlagTimeDependentOnLive    uint32 = 0x04
-	ReqFlagParseAllClips          uint32 = 0x08
-	ReqFlagLookAheadSegments      uint32 = 0x10
-	ReqFlagNoDiscontinuity        uint32 = 0x20
-	ReqFlagForcePlaylistTypeVOD   uint32 = 0x40
+	ReqFlagTimeDependentOnLive     uint32 = 0x04
+	ReqFlagParseAllClips           uint32 = 0x08
+	ReqFlagLookAheadSegments       uint32 = 0x10
+	ReqFlagNoDiscontinuity         uint32 = 0x20
+	ReqFlagForcePlaylistTypeVOD    uint32 = 0x40
 )
 
 // RequestDesc ports ngx_http_vod_request_t (ngx_http_vod_submodule.h): the

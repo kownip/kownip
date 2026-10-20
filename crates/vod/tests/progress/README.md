@@ -120,3 +120,12 @@ Probed for reachability and reported in `--json` (`servers.oracle`).
 No check fetches oracle manifests; the oracle sweep stays
 `bash tests/run_checks.sh tests/oracle/ffmpeg` (expect `passed 42,
 failed 0`), which gates the verifier itself, not the port.
+
+## The grammar pass count depends on the container (measured 2026-10-20)
+
+`grammar` sums the rules each manifest type applies. An fMP4 HLS index applies 5
+rules; a **TS** index applies 4 (there is no `EXT-X-MAP` rule to assert), so when
+the `hls` location moved from fMP4 to MPEG-TS the total legitimately fell 21 -> 20
+with zero failures on either side. That is a coverage change, not a regression:
+accept it with `--update-baseline` when a location changes container, and read the
+`failed` column, which stayed 0.

@@ -12,11 +12,11 @@
 //	fMP4 init + media fragments -> the engine's local builders (v1; T4's
 //	internal/mp4 writer API takes over when its bodies land).
 //
-// WebVTT/TTML/WebM/TS outputs are recognised by the router but not servable
-// in v1: no subtitle tracks exist in the served assets (validate_streams
-// rejects them first), TS segments get 501 (MPEG-TS muxer is M4/W11), WebM
-// fragments get 501 (WebM writer is W7), the iframes playlist gets 404 (it
-// needs the TS-muxer simulation sizes from W11).
+// WebVTT/TTML/WebM outputs are recognised by the router but only partly
+// servable in v1: no subtitle tracks exist in the served assets
+// (validate_streams rejects them first), WebM fragments get 501 (WebM writer
+// is W7), the iframes playlist gets 404 (it needs the TS-muxer simulation
+// sizes from W11). MPEG-TS segments mux in internal/mpegts (M4/W11).
 package server
 
 import (
@@ -30,6 +30,7 @@ import (
 	"vodserver/internal/hls"
 	"vodserver/internal/httpx"
 	"vodserver/internal/media"
+	"vodserver/internal/segment"
 )
 
 // Server is the HTTP front end over an httpx Engine.
@@ -304,14 +305,16 @@ func requestDir(uriPath string) string {
 func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
 	switch route.Kind {
 	case httpx.KindHLSTS:
-		// The TS muxer is M4/W11 (501 for media), but a subtitle asset has
-		// no TS-matchable stream at all: filtering runs first so
-		// seg-1-v1-a1.ts on a .vtt answers 404 (VOD_NO_STREAMS on a
-		// segment), exactly like the reference.
-		if _, err := s.engine.ServeTracks(route, asset); err != nil {
+		// Segment selection is by filename extension, not by location:
+		// .ts muxes MPEG-TS on both HLS locations (measured: identical
+		// bytes under /local/hls/ and /local/hlsfmp4/). A subtitle asset
+		// still filters first, so .ts on a .vtt answers 404 (VOD_NO_STREAMS
+		// on a segment), exactly like the reference.
+		body, contentType, err := s.engine.TSBody(route, asset)
+		if err != nil {
 			return nil, err
 		}
-		return nil, httpx.NotImplemented("MPEG-TS output is not implemented yet (M4/W11); use the fMP4 location")
+		return &response{body: body, contentType: contentType}, nil
 	case httpx.KindHLSEncKey:
 		// No encryption is configured, so the key route never matches —
 		// the reference reports "unidentified request" (400) here.
@@ -372,6 +375,20 @@ func hlsTracks(tracks []media.Track) []*hls.Track {
 	return out
 }
 
+// hlsContainer selects the HLS container for manifests on this route: the
+// fMP4 location forces fMP4 (vod_hls_container_format fmp4 in nginx.conf);
+// the TS location selects AUTO, i.e. per-set by first filtered track
+// (HEVC video, or sample-AES-CENC, forces fMP4, else MPEG-TS). Port of
+// ngx_http_vod_hls_get_container_format
+// (reference/nginx-vod-module/ngx_http_vod_hls.c:78-97) with the location's
+// configured format; encryption is always none on this server.
+func hlsContainer(route *httpx.Route, tracks []media.Track) hls.ContainerFormat {
+	if route.Proto == httpx.ProtoHLSFMP4 {
+		return hls.ContainerFMP4
+	}
+	return hls.SelectContainerForTracks(hls.ContainerAuto, hlsTracks(tracks), hls.EncNone)
+}
+
 func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
 	tracks, err := s.engine.ServeTracks(route, asset)
 	if err != nil {
@@ -394,14 +411,29 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 	}
 	conf := hls.DefaultConfig()
 	base := baseURL(r, requestDir(r.URL.Path))
-	// Both HLS locations serve fMP4 on this server (no TS muxer yet), so
-	// the iframe gate (container != fMP4) never opens — matching what the
-	// reference emits on its fmp4 location.
+	ht := hlsTracks(tracks)
+	container := hlsContainer(route, tracks)
+	if container != hls.ContainerFMP4 {
+		// The I-frame gate may open (TS container): fill the key-frame
+		// bitrates the reference computes in its master-request parse
+		// (PARSE_FLAG_KEY_FRAME_BITRATE). AVC only, matching the builder's
+		// row gate; MKV and stss-less MP4 yield 0 (no variant).
+		for i := range ht {
+			if ht[i].MediaType == media.MediaTypeVideo && ht[i].CodecID == media.CodecAVC {
+				ht[i].KeyFrameBitrate = httpx.VideoKeyFrameBitrate(asset, tracks[i])
+			}
+		}
+	}
+	// Container follows the location: /local/hls/ selects AUTO (MPEG-TS for
+	// AVC/audio, fMP4 for HEVC — the iframe gate opens for TS sets),
+	// /local/hlsfmp4/ forces fMP4. Port of
+	// ngx_http_vod_hls_get_container_format with conf->container_format from
+	// the location (ngx_http_vod_hls.c:78-97; nginx.conf container_format).
 	body, err := hls.BuildMasterPlaylist(&hls.MasterParams{
 		Conf:              conf,
 		BaseURL:           base,
-		Tracks:            hlsTracks(tracks),
-		Container:         hls.ContainerFMP4,
+		Tracks:            ht,
+		Container:         container,
 		MediaTypeVOD:      true,
 		ClipCount:         1,
 		HasMultiSequences: false,
@@ -417,7 +449,17 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 	if err != nil {
 		return nil, err
 	}
-	durs, err := s.engine.ManifestDurations(asset)
+	// The segment grid is the max over the SERVED tracks (see
+	// ManifestDurationsForTracks), except for a subtitle asset: its "track"
+	// carries cues, not frames, so its frame extent is zero and the duration
+	// lives on the asset (T9's webvtt_estimate_duration). Using the track there
+	// yields "hls: no segment durations" and a 500 - measured 2026-10-20.
+	var durs *segment.SegmentDurations
+	if asset.Subtitle != nil {
+		durs, err = s.engine.ManifestDurations(asset)
+	} else {
+		durs, err = s.engine.ManifestDurationsForTracks(tracks)
+	}
 	if err != nil {
 		return nil, err
 	}
@@ -427,7 +469,7 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 		Conf:            conf,
 		BaseURL:         base,
 		SegmentsBaseURL: base,
-		Container:       hls.ContainerFMP4,
+		Container:       hlsContainer(route, tracks),
 		Set: hls.PlaylistSet{
 			Tracks:          hlsTracks(tracks),
 			MediaTypeVOD:    true,
@@ -526,8 +568,15 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 	// video gets 3 segments and audio 4 on avc_aac.mp4). TotalDuration feeds
 	// only the MPD mediaPresentationDuration header.
 	out, err := dash.BuildMPD(cfg, s.engine.SegmentConf(), base, dash.Input{
-		Type:   media.MediaSetVOD,
-		Timing: media.ClipTiming{TotalDuration: asset.DurationMillis},
+		Type: media.MediaSetVOD,
+		// mediaPresentationDuration is the max over the SERVED tracks, not over
+		// the whole asset: for a single-track request the reference reports that
+		// track's duration (measured: manifest-v1.mpd on avc_aac.mp4 is PT12.000S
+		// video-only, while the asset is 12.021 s because of the longer audio;
+		// audio-only happens to agree with the asset, which is why this only
+		// showed up on the video-only form). initDurationMillis is the same
+		// max-over-tracks helper the init segment uses.
+		Timing: media.ClipTiming{TotalDuration: httpx.TrackSetDurationMillis(tracks)},
 		Clips:  [][]dash.Track{dt},
 	})
 	if err != nil {

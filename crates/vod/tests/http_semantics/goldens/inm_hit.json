@@ -2,7 +2,7 @@
   "absent_markers": [],
   "description": "If-None-Match with the current ETag -> 304, no body",
   "name": "inm_hit",
-  "normalize_origin": false,
+  "normalize_origin": true,
   "policy": "full",
   "record_origin": "http://127.0.0.1:8001",
   "recorded_from": "http://127.0.0.1:8001",

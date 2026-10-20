@@ -258,6 +258,12 @@ def main():
                   % (name, expected, status, "; recording the actual"), flush=True)
 
         textual = norm and httputil.is_textual(norm_hdrs.get("content-type"))
+        # A 304 has no body and therefore no content type, but its ETag still
+        # encodes the representation length. Path-based detection covers it:
+        # measured 2026-10-20, inm_hit on index.m3u8 was recorded as
+        # not-origin-dependent, which made a five-digit port fail on a correct 304.
+        if not textual:
+            textual = path.split("?", 1)[0].endswith((".m3u8", ".mpd"))
         norm_body = (body.replace(record_origin.encode("latin1"), ORIGIN_TOKEN)
                      if textual else body)
         if method == "HEAD" and body:

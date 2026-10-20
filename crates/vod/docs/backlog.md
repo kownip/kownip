@@ -15,14 +15,16 @@ Rules that apply to every entry:
 - **Parity means behaviour, not speed.** Items in §A change what a client can
   fetch or receive; items in §C change only cost.
 
-Status as of 2026-10-20, with the parity audit at 111/128 (the 17 differences are
-all in §A) and M4 (MPEG-TS) in flight.
+Status as of 2026-10-20: **M4 (MPEG-TS) has landed** — the port now produces
+byte-identical TS for every fixture the reference can serve, the goldens are 28/0
+and HTTP is 22/22. The parity audit is **116/128**, and every remaining difference
+is the iframe playlist (A2).
 
 ---
 
 ## A. Parity gaps — needed for "works like the original"
 
-### A1. Single-track DASH manifest reports the wrong duration  *(P0)*
+### A1. ~~Single-track DASH manifest reports the wrong duration~~ — **CLOSED 2026-10-20**
 
 `manifest-v1.mpd` (video only) says `PT12.021S`; the reference says `PT12.000S`.
 `manifest-a1.mpd` matches on both, because for an audio-only request the audio
@@ -36,6 +38,10 @@ is the max over the **served** tracks, not over the whole asset.
 - **Cost**: one line plus a test; blocked only because M4 owns that file today.
 - **Gate**: parity probe matches, and a unit test on a single-track request with
   audio longer than video (12.000 s vs 12.021 s is exactly the corpus case).
+- **Fixed**: `manifest-v1.mpd` now says PT12.000S and `manifest-a1.mpd` PT12.021S,
+  both matching. The same bug existed in HLS as a phantom fourth segment in a
+  video-only playlist; the grid is now computed per request
+  (`ManifestDurationsForTracks`) and all three single-track forms match.
 
 ### A2. Iframe playlist (HLS)
 
@@ -157,6 +163,7 @@ seam that reverses it.
 | TS byte-equality policy undecided | the differential now compares TS at sample level as well as raw; after M4 we must decide whether raw equality is required or sample equality suffices (as we did for multi-track fMP4) | a written decision + an allow-list entry if the answer is "sample" |
 | H2's two skips (`smpte-tt`, mapped-mode master) | the corpus has no such input | fixtures + checks, or a written non-goal |
 | H5's `--allow-undecodable-webm` | exists because the *reference's* WebM is broken (D9) | revisit only if the reference is ever fixed |
+| L3's 11 differential rows have no allow-list | they are *deliberate*: 7 multi-track fMP4 rows (one fragment's interleave split differs; samples equivalent), 3 `allkey` rows (D7: we inline SPS/PPS because absent `stss` means all-key), 1 WebM init (D9/D10: the Segment-size byte that makes it decodable). The scoreboard therefore reports L3 as a gap although nothing unexplained remains | teach the differential runner the same `{match, reason}` allowance the parity tool has, so L3 can read "pass + allowed" and the rung can be judged honestly |
 
 ---
 

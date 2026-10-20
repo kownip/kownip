@@ -513,6 +513,26 @@ func (e *Engine) ManifestDurations(asset *Asset) (*segment.SegmentDurations, err
 	return segment.EstimateForSet(e.segConf, timing, false, 0, segment.SequenceInfo{}, 0)
 }
 
+// ManifestDurationsForTracks is ManifestDurations over an explicit (served) track
+// set rather than the whole asset. A muxed HLS playlist's segment grid is the max
+// over the tracks IN THE REQUEST: measured 2026-10-20, `index-v1.m3u8` on
+// avc_aac.mp4 is 3 segments on the reference (video is exactly 12.000 s) while the
+// asset runs to 12.021 s on audio - using the asset duration produced a phantom
+// 0.021 s fourth segment in a video-only playlist. DASH was already correct
+// because its durations are computed per media type.
+func (e *Engine) ManifestDurationsForTracks(tracks []media.Track) (*segment.SegmentDurations, error) {
+	total := uint32(TrackSetDurationMillis(tracks))
+	timing := media.ClipTiming{
+		Durations:       []uint32{total},
+		Times:           []uint64{0},
+		OriginalTimes:   []uint64{0},
+		SegmentBaseTime: 0,
+		TotalDuration:   uint64(total),
+		FirstTime:       0,
+	}
+	return segment.EstimateForSet(e.segConf, timing, false, 0, segment.SequenceInfo{}, 0)
+}
+
 // SegmentRange ports the no-discontinuity range lookup for a segment request
 // (segmenter_get_start_end_ranges_no_discontinuity, vod/segmenter.c:495)
 // over an explicit total: the REQUEST tracks' max duration, not the asset's.

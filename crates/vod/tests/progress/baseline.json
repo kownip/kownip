@@ -1,9 +1,9 @@
 {
   "checks": {
     "differential": {
-      "detail": "ref vs go, .mp4 fixtures (30 pairs); differ: avc_aac.mp4 hls; avc_aac.mp4 hlsfmp4; avc_aac_2audio.mp4 hls; avc_aac_2audio.mp4 hlsfmp4; avc_aac_allkey.mp4 hls; avc_aac_allkey.mp4 hlsfmp4; avc_aac_allkey.mp4 dash; avc_aac_faststart.mp4 hls",
-      "failed": 18,
-      "passed": 12,
+      "detail": "ref vs go, .mp4 fixtures (30 pairs); differ: avc_aac.mp4 hlsfmp4; avc_aac_2audio.mp4 hlsfmp4; avc_aac_allkey.mp4 hls; avc_aac_allkey.mp4 hlsfmp4; avc_aac_allkey.mp4 dash; avc_aac_faststart.mp4 hlsfmp4; avc_aac_negcts.mp4 hlsfmp4; avc_aac_vfr.mp4 hlsfmp4",
+      "failed": 11,
+      "passed": 19,
       "skipped": 0,
       "status": "measured"
     },
@@ -15,30 +15,30 @@
       "status": "measured"
     },
     "goldens": {
-      "detail": "reference goldens (28 compared); failed: hls avc_aac.mp4; hls avc_aac_2audio.mp4; hls avc_aac_allkey.mp4; hls avc_aac_faststart.mp4; hls avc_aac_negcts.mp4; hls avc_aac_vfr.mp4; hls avc_ac3.mp4; hls tiny_3s.mp4",
-      "failed": 8,
-      "passed": 20,
+      "detail": "reference goldens (28 compared)",
+      "failed": 0,
+      "passed": 28,
       "skipped": 0,
       "status": "measured"
     },
     "gotests": {
       "detail": "go test ./...",
       "failed": 0,
-      "passed": 13,
+      "passed": 14,
       "skipped": 0,
       "status": "measured"
     },
     "grammar": {
-      "detail": "21 rules over 3 manifests (hls/hlsfmp4/dash avc_aac.mp4)",
+      "detail": "20 rules over 3 manifests (hls/hlsfmp4/dash avc_aac.mp4)",
       "failed": 0,
-      "passed": 21,
+      "passed": 20,
       "skipped": 0,
       "status": "measured"
     },
     "http": {
       "detail": "HTTP semantics vs reference goldens",
-      "failed": 3,
-      "passed": 19,
+      "failed": 0,
+      "passed": 22,
       "skipped": 0,
       "status": "measured"
     },

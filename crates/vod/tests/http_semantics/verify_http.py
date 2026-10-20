@@ -47,6 +47,7 @@ import argparse
 import hashlib
 import json
 import os
+import re
 import sys
 
 sys.path.insert(0, os.path.dirname(os.path.abspath(__file__)))
@@ -102,8 +103,32 @@ def check_case(g, args, remaps, whole_cache, fetch):
 
     path = apply_remaps(req["path"], remaps)
     url = build_url(args.template, args.base, path, name)
+    req_headers = dict(req.get("headers") or {})
+    # Conditional "hit" cases carry the reference's own ETag, which is
+    # "-1-<hex body length>" and therefore depends on the origin string length
+    # when the body embeds absolute URLs: the same playlist served from :8001 and
+    # from :18110 differs by one byte per URL, so a literal ETag from the golden
+    # only matches when the port is four digits. Measured 2026-10-20 (M4 report):
+    # the suite passed 22/22 on :8003 and failed on a five-digit port.
+    #
+    # Fix: for a HIT, ask the server for the representation it is actually
+    # serving and use ITS ETag (falling back to "-1-<len>" if it sends none). The
+    # assertion is unchanged - the conditional request must still produce the
+    # recorded 304/206 - but it no longer encodes the reference's origin length.
+    # MISS cases keep their deliberately-wrong ETag, which must not match.
+    for hname in ("If-None-Match", "If-Range"):
+        if hname in req_headers and re.fullmatch(r'"-1-[0-9a-f]+"', req_headers[hname]):
+            probe_status, probe_hdrs, probe_body = fetch(url, "GET", {})
+            probe = {k.lower(): v for k, v in probe_hdrs.items()}
+            etag = probe.get("etag")
+            if not etag:
+                etag = '"-1-%x"' % len(probe_body)
+            req_headers[hname] = etag
+            notes.append("%s derived from the served representation (%s)"
+                         % (hname, etag))
+            break
     try:
-        status, raw_hdrs, body = fetch(url, req["method"], req.get("headers") or {})
+        status, raw_hdrs, body = fetch(url, req["method"], req_headers)
     except OSError as e:
         return "FAIL", ["request failed: %s" % e], url
     hdrs = httputil.normalise_headers(raw_hdrs)
@@ -133,6 +158,33 @@ def check_case(g, args, remaps, whole_cache, fetch):
             # Origin length legitimately changes manifest byte length; the
             # structural check below (== actual body length) is the assertion.
             notes.append("content-length checked structurally (origin-normalised)")
+            continue
+        if g.get("normalize_origin") and hname == "content-range":
+            # The total in "bytes a-b/TOTAL" is the representation length, which
+            # legitimately differs when the origin string length differs (a
+            # manifest embeds absolute URLs). Keep the semantic assertion - the
+            # range itself, and a total that equals the object the server really
+            # has - but stop encoding the reference's origin length.
+            me = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", ev or "")
+            ma = re.fullmatch(r"bytes (\d+)-(\d+)/(\d+)", av or "")
+            if not (me and ma):
+                if ev != av:
+                    fails.append("header %s: expected %r, got %r" % (hname, ev, av))
+                continue
+            if (me.group(1), me.group(2)) != (ma.group(1), ma.group(2)):
+                fails.append("header %s: range %s-%s, expected %s-%s"
+                             % (hname, ma.group(1), ma.group(2),
+                                me.group(1), me.group(2)))
+                continue
+            whole = whole_cache.get(url)
+            if whole is None:
+                _s, _h, whole = fetch(url, "GET", {})
+                whole_cache[url] = whole
+            if int(ma.group(3)) != len(whole):
+                fails.append("header %s: total %s != served object %d bytes"
+                             % (hname, ma.group(3), len(whole)))
+            else:
+                notes.append("content-range total verified against the served object")
             continue
         if g.get("normalize_origin") and hname == "etag":
             # The reference's ETag is "-1-<hex byte length>" (measured), so a
@@ -219,7 +271,22 @@ def check_case(g, args, remaps, whole_cache, fetch):
         if whole is None and src in whole_cache:
             notes.append("slice check SKIPPED: whole object unavailable")
         elif whole is not None:
-            if len(whole) != sl["total"]:
+            if g.get("normalize_origin"):
+                # The object is a manifest whose length depends on the origin string, so
+                # the golden total is advisory: the served object must CONTAIN the slice
+                # (the byte comparison below is the real assertion), not match the
+                # reference length exactly.
+                if len(whole) < sl["last"] + 1:
+                    fails.append("slice check: served object is %d bytes, shorter "
+                                 "than the slice end %d" % (len(whole), sl["last"] + 1))
+                elif body != whole[sl["first"]:sl["last"] + 1]:
+                    fails.append("slice check: bytes != object[%d:%d]"
+                                 % (sl["first"], sl["last"]))
+                else:
+                    notes.append("slice check: bytes == object[%d:%d]; length "
+                                 "origin-normalised (%d vs golden %d)"
+                                 % (sl["first"], sl["last"], len(whole), sl["total"]))
+            elif len(whole) != sl["total"]:
                 fails.append("slice check: whole object is %d bytes, "
                              "golden says %d -- layout changed?" %
                              (len(whole), sl["total"]))

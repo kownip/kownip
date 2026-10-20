@@ -54,8 +54,10 @@ ffmpeg oracle       42 passed / 0 failed / 0 skipped            (14 inputs × 3 
 faithful reference  28 passed / 0 failed / 6 skipped / 0 known defects
 MKV reference       29 passed / 0 failed / 5 skipped / 6 known reference defects
 Go server           35 passed / 0 failed / 5 skipped / 0 known defects
-                    (WebM landed: dash vp9_opus.{mp4,mkv} moved from 501 to PASS; the
-                     remaining 5 skips are the codec-mask and no-Cues limitations)
+                    (M4 landed: the nine `hls` rows now serve real MPEG-TS and the
+                     manifest goldens are 28/0 - every container the reference can
+                     produce is byte-identical; the 5 skips are the codec-mask and
+                     no-Cues limitations)
 player validation   8/8 manifests decoded by ffmpeg (oracle, reference, Go server),
                     plus the VP9/Opus DASH fixtures decode on OUR server while the
                     reference's own WebM does not (D9/D10)
