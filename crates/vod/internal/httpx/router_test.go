@@ -110,6 +110,27 @@ func TestParseDASH(t *testing.T) {
 	if r.ClipIndex != 0 {
 		t.Fatalf("clip index: got %d", r.ClipIndex)
 	}
+
+	// -f<N> / -s<id> sequence selectors: validated and ignored for a
+	// single-sequence asset (backlog A3; the reference serves f2/s0/s9 and
+	// index/init/segment variants identically, and rejects f0).
+	for _, uri := range []string{
+		"/local/dash/content/avc_aac.mp4/fragment-1-f2-v1-x3.m4s",
+		"/local/dash/content/avc_aac.mp4/fragment-1-s2-v1-x3.m4s",
+		"/local/dash/content/avc_aac.mp4/fragment-3-f9-v1-x3.m4s",
+		"/local/dash/content/avc_aac.mp4/init-s2-v1-x3.mp4",
+		"/local/hls/content/avc_aac.mp4/seg-1-s2-v1-a1.ts",
+		"/local/hls/content/avc_aac.mp4/index-s2-v1-a1.m3u8",
+		"/local/hlsfmp4/content/avc_aac.mp4/seg-1-s2-v1-a1.m4s",
+	} {
+		if _, err := ParseRoute(uri); err != nil {
+			t.Errorf("ParseRoute(%q): %v", uri, err)
+		}
+	}
+	// f0 is rejected by the reference (first digit must be 1..9), and a
+	// three-digit index is too big.
+	mustStatus(t, "/local/dash/content/avc_aac.mp4/fragment-1-f0-v1-x3.m4s", 400)
+	mustStatus(t, "/local/dash/content/avc_aac.mp4/fragment-1-f33-v1-x3.m4s", 400)
 }
 
 func TestMalformedStatusClasses(t *testing.T) {

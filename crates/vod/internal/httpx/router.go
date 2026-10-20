@@ -427,9 +427,17 @@ func tokenize(rest string, flags uint32, route *Route) error {
 		}
 	}
 
-	// Sequence selectors and track tokens.
+	// Sequence selectors: -f<N> (index, 1-based) and -s<id> (sequence id).
+	// This server has exactly one sequence, so the selection is validated and
+	// then ignored - measured against the reference: f2/f9/s0/s2 all return
+	// 200 with the same bytes as no selector, while f0 is a 400. Rejecting
+	// every selector (the old behaviour) was a parity gap (backlog A3).
 	if strings.HasPrefix(s, "f") || strings.HasPrefix(s, "s") {
-		return BadRequest("multi-sequence request %q is not supported", rest)
+		var err error
+		s, err = parseSequenceSelectors(s, route)
+		if err != nil {
+			return err
+		}
 	}
 	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") {
 		var err error
@@ -460,6 +468,66 @@ func tokenize(rest string, flags uint32, route *Route) error {
 		return BadRequest("did not consume the whole name %q", rest)
 	}
 	return nil
+}
+
+// parseSequenceSelectors ports the sequence-selector loop of
+// ngx_http_vod_parse_uri_file_name (ngx_http_vod_request_parse.c:296-415):
+// -f<N> selects by 1-based index (first digit 1..9, at most two digits, and
+// N <= MAX_SEQUENCES=32), -s<id> selects by sequence id (the id runs to the
+// next '-', at most MAX_SEQUENCE_IDS=4 of them). A selector may be followed by
+// a track spec and then another selector.
+//
+// The selection itself is dropped: a single-file VOD asset has one sequence, and
+// the reference serves f2/s0 identically to an unselected request (measured
+// 2026-10-20). Only the syntax is enforced, so malformed selectors keep the
+// reference's 400.
+func parseSequenceSelectors(s string, route *Route) (string, error) {
+	const (
+		maxSequences   = 32 // MAX_SEQUENCES (vod/media_set.h:21)
+		maxSequenceIDs = 4  // MAX_SEQUENCE_IDS (vod/media_set.h:22)
+	)
+	ids := 0
+	for {
+		switch {
+		case strings.HasPrefix(s, "f"):
+			s = s[1:]
+			if s == "" || s[0] < '1' || s[0] > '9' {
+				return "", BadRequest("missing index following sequence selector")
+			}
+			n := int(s[0] - '0')
+			s = s[1:]
+			if s != "" && s[0] >= '0' && s[0] <= '9' {
+				n = n*10 + int(s[0]-'0')
+				s = s[1:]
+				if n > maxSequences {
+					return "", BadRequest("sequence index too big")
+				}
+			}
+			_ = n // validated and ignored: one sequence
+		case strings.HasPrefix(s, "s"):
+			s = s[1:]
+			ids++
+			if ids > maxSequenceIDs {
+				return "", BadRequest("too many sequence ids")
+			}
+			for s != "" && s[0] != '-' {
+				s = s[1:]
+			}
+		default:
+			return s, nil
+		}
+		s = skipDash(s)
+		if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") {
+			var err error
+			s, err = parseTrackTokens(s, route)
+			if err != nil {
+				return "", err
+			}
+		}
+		if !strings.HasPrefix(s, "f") && !strings.HasPrefix(s, "s") {
+			return s, nil
+		}
+	}
 }
 
 // skipDash ports the skip_dash macro (ngx_http_vod_request_parse.c:9-21):

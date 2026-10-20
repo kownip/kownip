@@ -104,14 +104,15 @@ pipeline-visible state is `("", "und")`, which is what the fix targets.
 The parity matrix covers 128 shapes and is honest about them, but these are absent
 and therefore **parity is not yet claimed** for them:
 
-| Shape | Parser | Behaviour |
-|---|---|---|
-| `-i<N>` index shift | parsed (`router.go:489-501`) | never exercised end to end |
-| `-c<N>` clip | parsed | engine is single-clip; the reference answers 400 on a single file (measured), so parity may already hold — needs a probe to say so |
-| `thumb-*.jpg` | no route | reference 400 (thumbnails disabled in this config) — matches, but only by accident of config |
-| TTML / `smpte-tt` | no handler | H2 skips it; corpus is WebVTT-only |
-| `encryption.key` with a key configured | route exists, no crypto | both 400 today; untested with encryption enabled |
-| `-s<N>` sequence (ABR) | parsed | non-goal (CONTEXT §8) |
+| Shape | Status |
+|---|---|
+| `-i<N>` index shift | **probed 2026-10-20**: `fragment-1-i1`/`i2` → 200 (segments 2/3), `i0` → 400, matching the reference |
+| `-c<N>` clip | probed (`index-c1.m3u8`, `init-c1-...`): the reference answers 200 on a single file and so do we |
+| `thumb-*.jpg` | probed: both 400 with thumbnails disabled |
+| `-s<id>` / `-f<N>` sequence selectors | **fixed and probed 2026-10-20**: the reference validates the syntax and ignores the selection for a single sequence (`s0`/`s2`/`f2` → 200 with identical bytes, `f0` → 400); the port used to reject every selector with 400. Now validated and ignored, with 10 new shapes in the parity matrix (status + bytes) |
+| TTML / `smpte-tt` | **still unprobed**: no fixture; H2 skips the form |
+| `encryption.key` with a key configured | probed only with no key (both 400); untested with encryption enabled |
+| `-s<N>` sequence (ABR) | non-goal (CONTEXT §8); the selector syntax is now accepted like the reference |
 
 - **Cost**: small for the probes (add them to `tests/parity/probe_matrix.py`),
   medium for anything that turns out to need real work.
