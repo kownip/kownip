@@ -326,8 +326,12 @@ func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset)
 		return s.handleDASHInit(route, asset)
 	case httpx.KindDASHFragment:
 		return s.handleDASHFragment(route, asset)
-	case httpx.KindDASHWebMInit, httpx.KindDASHWebMFragment:
-		return nil, httpx.NotImplemented("WebM output is not implemented yet (W7)")
+	case httpx.KindDASHWebMInit:
+		// W7 owns the bodies (internal/httpx/webm.go); this dispatch is frozen so
+		// that W7 and the subtitle workstream do not contend over this file.
+		return s.handleDASHWebMInit(route, asset)
+	case httpx.KindDASHWebMFragment:
+		return s.handleDASHWebMFragment(route, asset)
 	case httpx.KindHLSVTT, httpx.KindDASHVTT, httpx.KindDASHTTML:
 		// No subtitle tracks exist in the served assets; track validation
 		// rejects these first (404 for segments, 400 for manifests).
@@ -423,6 +427,22 @@ func (s *Server) handleHLSSegment(route *httpx.Route, asset *httpx.Asset) (*resp
 
 func (s *Server) handleDASHInit(route *httpx.Route, asset *httpx.Asset) (*response, error) {
 	body, contentType, err := s.engine.InitBody(httpx.InitModeDASH, route, asset)
+	if err != nil {
+		return nil, err
+	}
+	return &response{body: body, contentType: contentType}, nil
+}
+
+func (s *Server) handleDASHWebMInit(route *httpx.Route, asset *httpx.Asset) (*response, error) {
+	body, contentType, err := s.engine.WebMInitBody(route, asset)
+	if err != nil {
+		return nil, err
+	}
+	return &response{body: body, contentType: contentType}, nil
+}
+
+func (s *Server) handleDASHWebMFragment(route *httpx.Route, asset *httpx.Asset) (*response, error) {
+	body, contentType, err := s.engine.WebMFragmentBody(route, asset)
 	if err != nil {
 		return nil, err
 	}
