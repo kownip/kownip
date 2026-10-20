@@ -81,7 +81,7 @@ finding, not an allowance (none has been observed).
   TS has no sample table to walk; timing equivalence for TS is owned by
   `verify_timing.py`. A raw mismatch between two TS muxers characterises
   nothing beyond "different muxer bytes".
-- **WebM fragments**: raw bytes only (`SKIP(not fMP4: EBML parser is H1)`).
+- **WebM fragments**: raw bytes AND sample level since 2026-10-20 (see the section below); the old EBML SKIP is gone.
 - **Sample slicing without `data_offset`** (base-offset trun form): the tool
   reports `INCONCLUSIVE(reason)` rather than guessing an offset.
 - **Matching non-200 answers** (e.g. HLS 400 for VP9, whose codecs are

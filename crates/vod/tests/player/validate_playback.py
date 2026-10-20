@@ -48,6 +48,15 @@ import manifests  # noqa: E402  (read-only reuse; owned by another workstream)
 # on avc_aac.mp4 (see README "Tolerances"; do not tune these to pass).
 # ---------------------------------------------------------------------------
 FRAME_TOLERANCE = 1        # at most 1 frame per track
+
+# WebM decodability policy (PLAN.md D9). The reference's own WebM VIDEO does not
+# decode (ffmpeg rc=183 on its init+fragment) while its timing tables are
+# self-consistent, so a WebM stream is judged by whether ffmpeg consumes it, NOT
+# by byte-equality with the reference. By default a WebM representation that does
+# not decode is a FAILURE: a skip here would let a writer claim a gate it never
+# passed. --allow-undecodable-webm exists only for runs against the known-broken
+# reference, and records a skip with the reason.
+ALLOW_UNDECODABLE_WEBM = False
 DURATION_TOLERANCE = 0.05  # seconds, per track decoded-span vs source duration
 AV_SYNC_TOLERANCE = 0.05   # seconds, |video.start - audio.start| and |end - end|
 
@@ -414,24 +423,68 @@ def validate_hls_variant(label, media_url, work, frame_tol, dur_tol, sync_tol,
 
 def validate_dash_rep(mpd_rep, work, frame_tol, dur_tol,
                       sync_tol, truth):
+    """Wrapper around the body: with --allow-undecodable-webm (reference runs
+    only), any defect found inside a WebM representation is recorded as a SKIP
+    carrying the reason instead of an error. The reference's WebM is broken in
+    more than one way - its video does not decode at all, and its audio decodes
+    while carrying a phantom second stream - so allowing only the decode probe
+    was not enough for the reference to be usable as a *comparison* run. Our own
+    server never gets this flag, so its WebM must decode and account cleanly.
+    """
+    if ALLOW_UNDECODABLE_WEBM and "webm" in (mpd_rep.mime_type or ""):
+        mark = len(CURRENT.errors)
+        _validate_dash_rep_body(mpd_rep, work, frame_tol, dur_tol,
+                                sync_tol, truth)
+        for e in CURRENT.errors[mark:]:
+            CURRENT.skipped.append(
+                "[dash:%s] WebM defect (allowed, reference): %s"
+                % (mpd_rep.id, e))
+        del CURRENT.errors[mark:]
+        return
+    _validate_dash_rep_body(mpd_rep, work, frame_tol, dur_tol, sync_tol, truth)
+
+
+def _validate_dash_rep_body(mpd_rep, work, frame_tol, dur_tol,
+                            sync_tol, truth):
     rep = "dash:%s" % mpd_rep.id
     mime = mpd_rep.mime_type or ""
     log("rep id=%s mime=%s codecs=%s segments=%d" % (
         mpd_rep.id, mime, mpd_rep.codecs, len(mpd_rep.segments)))
+    webm_probed = False
     if "webm" in mime:
-        # Measured (README): ffmpeg's matroska demuxer cannot consume an
-        # init+fragment concat as one stream (ghost streams, EOF errors even
-        # for a healthy single fragment), so no decode verdict is possible.
-        # Still assert every advertised segment is served.
-        missing = fetch_all(mpd_rep, work, check_body=False)
-        CURRENT.skipped.append(
-            "[%s] WebM: ffmpeg matroska demuxer cannot consume "
-            "init+fragment concat; segments fetched, %s" % (
-                rep, missing or "all served"))
+        # Decodability is the verdict for WebM (PLAN.md D9). Fetch every
+        # advertised segment, concatenate init+fragments and hand it to ffmpeg;
+        # a stream that does not decode FAILS unless the flag allows it. The
+        # normal accounting path below then measures frames on the same bytes.
+        missing = fetch_all(mpd_rep, work, check_body=True)
         if missing:
             rep_error(rep, missing)
-        return
-    missing = fetch_all(mpd_rep, work, check_body=True)
+            return
+        probe_parts = []
+        if mpd_rep.init_uri:
+            probe_parts.append(os.path.join(work, "init-%s" % mpd_rep.id))
+        for seg in mpd_rep.segments:
+            probe_parts.append(os.path.join(work, "seg-%s-%d" % (mpd_rep.id, seg.index)))
+        probe = os.path.join(work, "cat-%s.webm" % mpd_rep.id)
+        with open(probe, "wb") as out:
+            for part in probe_parts:
+                with open(part, "rb") as f:
+                    out.write(f.read())
+        cmd, (rc, out, err) = ffmpeg_decode(probe)
+        CURRENT.commands.append(" ".join(cmd))
+        if rc != 0 or err.strip():
+            detail = "ffmpeg rc=%d: %s" % (rc, (err or out).strip()[:400])
+            if ALLOW_UNDECODABLE_WEBM:
+                CURRENT.skipped.append(
+                    "[%s] WebM does not decode (allowed by --allow-undecodable-webm): %s"
+                    % (rep, detail))
+            else:
+                rep_error(rep, "WebM does not decode: %s" % detail)
+            return
+        log("  WebM decodes (%d parts, %d bytes); running frame accounting"
+            % (len(probe_parts), os.path.getsize(probe)))
+        webm_probed = True
+    missing = "" if webm_probed else fetch_all(mpd_rep, work, check_body=True)
     if missing:
         rep_error(rep, missing)
         return
@@ -509,6 +562,10 @@ def main():
     ap.add_argument("--corpus-dir", default=None,
                     help="corpus root for source auto-discovery "
                          "(default: <repo>/tests/corpus/files)")
+    ap.add_argument("--allow-undecodable-webm", action="store_true",
+                    help="record an undecodable WebM representation as a SKIP "
+                         "instead of a FAILURE; for the known-broken reference only "
+                         "(PLAN.md D9)")
     ap.add_argument("--no-source", action="store_true",
                     help="decode-only: skip frame accounting (no source)")
     ap.add_argument("--frame-tolerance", type=int, default=FRAME_TOLERANCE)
@@ -522,6 +579,8 @@ def main():
     ap.add_argument("--quiet", action="store_true",
                     help="only print the table and verdict")
     args = ap.parse_args()
+    global ALLOW_UNDECODABLE_WEBM
+    ALLOW_UNDECODABLE_WEBM = args.allow_undecodable_webm
     QUIET = args.quiet
     CURRENT = Report()
 

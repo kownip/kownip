@@ -263,12 +263,22 @@ output yet (W7), and `dash vp9_opus.*` fails visibly with a 501 instead.
 **Separately, and more important for the fidelity contract:** the reference's own
 WebM *video* output does not decode. Concatenating its advertised
 `init-v1-x3.webm` + `fragment-1-v1-x3.webm` and handing it to ffmpeg gives
-`Cannot determine format of input 0:1 after EOF` (rc=183); the audio pair decodes
-cleanly (rc=0). Its WebM timing tables are internally consistent — which is why
-the timing verifier passes it — so **byte-equality with the reference cannot be
-the goal for WebM video**. W7 must target spec-correct, ffmpeg-decodable output
-(H5's player validation is the gate), and the reference's bytes are explicitly not
-the specification there.
+`Cannot determine format of input 0:1 after EOF` (rc=183). Its WebM timing tables
+are internally consistent — which is why the timing verifier passes it — so
+**byte-equality with the reference cannot be the goal for WebM**. W7 must target
+spec-correct, ffmpeg-decodable output (H5's player validation is the gate), and
+the reference's bytes are explicitly not the specification there.
+
+**Root cause, measured 2026-10-20** (and the actionable rule for W7): the init
+segment's `Segment` element carries a **concrete size** (168 bytes in
+`init-a1-x3.webm`, verified by walking the EBML). Appending a bare-Cluster
+fragment therefore places its clusters *outside* the declared Segment, and ffmpeg
+treats the trailing bytes as a second, empty stream ("ghost stream") or fails
+outright. The DASH-WebM construction that works is an **unknown-size Segment**
+(0x01FFFFFFFFFFFFFF) in the init, so appended clusters stay inside it. The same
+defect explains the audio case: its init declares exactly one track and every
+fragment's blocks use track 1, yet ffprobe reports two streams (`#0` with 601
+frames, `#1` with no frame count) purely because of the stray trailing data.
 
 ## Known gaps (deliberately visible, never silently green)
 
