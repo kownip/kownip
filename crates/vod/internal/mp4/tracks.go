@@ -262,8 +262,13 @@ func processTrak(ctx *moovContext, trakBox atomInfo) error {
 
 	finalizeTrack(ctx.params.ParseType, &mp.info)
 
-	if len(ctx.result.tracks) >= media.MaxTrackCount {
-		return fmt.Errorf("%w: track count exceeded the limit of %d", ErrBadData, media.MaxTrackCount)
+	// port of mp4_parser.c:2949: the guard runs BEFORE the push and tests
+	// `nelts > MAX_TRACK_COUNT`, so 65 tracks are admitted and the 66th is
+	// rejected. `>=` here would reject the 65th and diverge from the reference by
+	// one track (T10-F1, found by the hardening workstream and fixed here). The
+	// class is VOD_BAD_REQUEST (HTTP 400), unlike this parser's other errors.
+	if media.TrackCountExceeded(len(ctx.result.tracks)) {
+		return fmt.Errorf("%w: track count exceeded the limit of %d", ErrBadRequest, media.MaxTrackCount)
 	}
 	ctx.result.tracks = append(ctx.result.tracks, trackMeta{
 		info: mp.info, trak: trak, sinf: mp.sinf, trackIndex: trackIndex,

@@ -580,7 +580,7 @@ func sliceFrames(t *media.Track, startTick, endTick uint64) (frames []media.Fram
 // for request/limit rejections (VOD_BAD_REQUEST in the C: track-count
 // overflow, read-size limits).
 func isBadRequestError(err error) bool {
-	return errors.Is(err, mkv.ErrBadRequest)
+	return errors.Is(err, mkv.ErrBadRequest) || errors.Is(err, mp4.ErrBadRequest)
 }
 
 // SegmentConf exposes the segmenter config (durations mode, max segment

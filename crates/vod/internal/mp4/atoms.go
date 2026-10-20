@@ -295,6 +295,11 @@ func collectTrakAtoms(trakPayload []byte) (trakAtoms, error) {
 var (
 	// ErrBadData ports VOD_BAD_DATA: malformed input, HTTP 404 class.
 	ErrBadData = errors.New("mp4: bad data")
+	// ErrBadRequest ports VOD_BAD_REQUEST: a request the reference refuses
+	// before parsing (HTTP 400). Its one use today is the track-count guard
+	// (mp4_parser.c:2953), which returns VOD_BAD_REQUEST even though the file is
+	// also malformed - measured from the C, not inferred.
+	ErrBadRequest = errors.New("mp4: bad request")
 	// ErrFragmented ports the "no moof reader" fact (CONTEXT.md section 2.3):
 	// fragmented-MP4 input is detected and rejected, HTTP 404 class.
 	ErrFragmented = errors.New("mp4: fragmented MP4 (moof) input is not supported")

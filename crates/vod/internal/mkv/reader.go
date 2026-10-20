@@ -390,7 +390,7 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 		if codec.ExtraDataRequired && len(t.codecPrivate) == 0 {
 			return nil, fmt.Errorf("mkv_metadata_parse: no extra data for track: %w", ErrBadData)
 		}
-		if len(tracks) > media.MaxTrackCount {
+		if media.TrackCountExceeded(len(tracks)) {
 			return nil, fmt.Errorf("mkv_metadata_parse: track count exceeded: %w", ErrBadRequest)
 		}
 		var info media.MediaInfo

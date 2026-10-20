@@ -62,6 +62,15 @@ player validation   8/8 manifests decoded by ffmpeg (oracle, reference, Go serve
 subtitles           56/58 checks, 2 skipped (reference side-file assets)
 goldens             28 matched / 0 failed;  HTTP 22/22;  differential 30/30;  selftest 26/26
 
+T10 hardening: limits are enforced by the readers (end-to-end tests prove
+over-limit rejected / exact-limit accepted for track count, frame size, duration,
+frame count, read size and GOP size in both demuxers); FuzzMP4/FuzzMKV/FuzzEBML
+exist and run clean; a -race concurrency test and a pinned memory ceiling exist.
+Its two findings are fixed: MAX_TRACK_COUNT was off by one and returned 404 where
+the C returns 400 (65 admitted, 66th refused), and a 16-byte malformed input
+panicked the mp4 reader through an overflowing 64-bit atom size - a remote-DoS
+class bug, now guarded by atomWithin() with the crasher kept as a fuzz seed.
+
 NOTE (measured 2026-10-20): every "MKV reference" baseline recorded before this
 entry was WRONG. REFERENCE_MKV=1 only un-skipped the .mkv fixtures; it never
 pointed the sweep at the MKV-enabled container on :8002, so those runs measured

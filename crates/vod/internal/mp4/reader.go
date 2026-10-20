@@ -83,6 +83,17 @@ func scanSawMoof(buf []byte) bool {
 	return saw
 }
 
+// atomWithin reports whether [off, off+size) fits inside buf WITHOUT overflow.
+// A 64-bit atom size can be arbitrarily large: the fuzz corpus produced
+// 0x8b00000000000000 for a 16-byte file, and `off+int64(size)` then wraps
+// negative, so a naive `off+size <= len(buf)` guard passes and the subsequent
+// slice panics with a negative bound (measured: reader.go ftyp capture,
+// "slice bounds out of range [:-8417174720030429136]"). Comparing size against
+// len(buf) FIRST keeps the subtraction safe.
+func atomWithin(buf []byte, off, size int64) bool {
+	return size >= 0 && off >= 0 && size <= int64(len(buf)) && off <= int64(len(buf))-size
+}
+
 // ReadMetadata ports mp4_metadata_reader_read (vod/mp4/mp4_format.c:80-247).
 // port of mp4_metadata_reader_read (vod/mp4/mp4_format.c:80)
 // It returns the [ftyp, moov] parts on success, or (req, media.ErrAgain) when
@@ -106,7 +117,9 @@ func (r *metadataReader) ReadMetadata(offset uint64, buf []byte) (parts [][]byte
 		// port of mp4_format.c:110-146: capture ftyp when fully present.
 		// A missing/incomplete ftyp is only a debug log in the C
 		// ("ftyp atom not found") — parsing continues.
-		if off, size, _ := findAtom(buf, "ftyp"); size > 0 && off+int64(size) <= int64(len(buf)) {
+		// size is uint64 here; a value above MaxInt64 converts negative, and
+		// atomWithin rejects negative, so the conversion cannot hide an overflow.
+		if off, size, _ := findAtom(buf, "ftyp"); size > 0 && atomWithin(buf, off, int64(size)) {
 			r.ftyp = append([]byte(nil), buf[off:off+int64(size)]...)
 		}
 	}
@@ -132,7 +145,7 @@ func (r *metadataReader) ReadMetadata(offset uint64, buf []byte) (parts [][]byte
 	r.moovSize = moovSize
 
 	// port of mp4_format.c:193-199: moov fully present already (faststart).
-	if moovOff+int64(moovSize) <= int64(len(buf)) {
+	if atomWithin(buf, moovOff, int64(moovSize)) {
 		return r.finish(buf, moovOff, moovSize)
 	}
 
