@@ -304,6 +304,13 @@ func requestDir(uriPath string) string {
 func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
 	switch route.Kind {
 	case httpx.KindHLSTS:
+		// The TS muxer is M4/W11 (501 for media), but a subtitle asset has
+		// no TS-matchable stream at all: filtering runs first so
+		// seg-1-v1-a1.ts on a .vtt answers 404 (VOD_NO_STREAMS on a
+		// segment), exactly like the reference.
+		if _, err := s.engine.ServeTracks(route, asset); err != nil {
+			return nil, err
+		}
 		return nil, httpx.NotImplemented("MPEG-TS output is not implemented yet (M4/W11); use the fMP4 location")
 	case httpx.KindHLSEncKey:
 		// No encryption is configured, so the key route never matches —
@@ -332,7 +339,19 @@ func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset)
 		return s.handleDASHWebMInit(route, asset)
 	case httpx.KindDASHWebMFragment:
 		return s.handleDASHWebMFragment(route, asset)
-	case httpx.KindHLSVTT, httpx.KindDASHVTT, httpx.KindDASHTTML:
+	case httpx.KindHLSVTT:
+		body, contentType, err := s.engine.SubtitleSegmentBody(route, asset)
+		if err != nil {
+			return nil, err
+		}
+		return &response{body: body, contentType: contentType}, nil
+	case httpx.KindDASHVTT:
+		body, contentType, err := s.engine.SubtitleFileBody(route, asset)
+		if err != nil {
+			return nil, err
+		}
+		return &response{body: body, contentType: contentType}, nil
+	case httpx.KindDASHTTML:
 		// No subtitle tracks exist in the served assets; track validation
 		// rejects these first (404 for segments, 400 for manifests).
 		if _, err := s.engine.ServeTracks(route, asset); err != nil {
@@ -357,6 +376,21 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 	tracks, err := s.engine.ServeTracks(route, asset)
 	if err != nil {
 		return nil, err
+	}
+	// A subtitle-only asset has no variant to offer: the reference answers
+	// 400 here (measured on master.m3u8 over subs_en.vtt). The master
+	// builder would fail with "no audio/video tracks"; raising 400
+	// directly keeps the status class explicit at the call site.
+	hasAV := false
+	for i := range tracks {
+		if tracks[i].MediaInfo.MediaType == media.MediaTypeVideo ||
+			tracks[i].MediaInfo.MediaType == media.MediaTypeAudio {
+			hasAV = true
+			break
+		}
+	}
+	if !hasAV {
+		return nil, httpx.BadRequest("no matching streams were found")
 	}
 	conf := hls.DefaultConfig()
 	base := baseURL(r, requestDir(r.URL.Path))
@@ -464,10 +498,22 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 	}
 	dt := make([]dash.Track, len(tracks))
 	for i := range tracks {
+		rfcLang := tracks[i].MediaInfo.Tags.LangStr
+		if tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle {
+			// The subtitle AdaptationSet carries lang in ISO-639-2
+			// ("eng", set directly by subtitle_parse) while the
+			// representation id needs the RFC 5646 short name ("en",
+			// lang_get_rfc_5646_name). Media tracks resolve LangStr to
+			// the short form in ServeTracks already; subtitles
+			// deliberately skip that (see engine.go), so convert here.
+			if short, _ := httpx.ResolveRFC5646(rfcLang); short != "" {
+				rfcLang = short
+			}
+		}
 		dt[i] = dash.Track{
 			Info:                tracks[i].MediaInfo,
 			Index:               tracks[i].Index,
-			RFC5646Lang:         tracks[i].MediaInfo.Tags.LangStr,
+			RFC5646Lang:         rfcLang,
 			Frames:              tracks[i].Frames,
 			TotalFramesDuration: tracks[i].TotalFramesDuration,
 		}

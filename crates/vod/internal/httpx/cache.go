@@ -30,6 +30,7 @@ import (
 	"time"
 
 	"vodserver/internal/media"
+	"vodserver/internal/subtitles"
 )
 
 // fileKey ports the file_key computation (ngx_http_vod_module.c:3972-3982):
@@ -68,6 +69,12 @@ type Asset struct {
 	// and NOT a cache validator (PLAN.md D5: path-only keying, deliberately).
 	// Retained for operator logging only.
 	ModTime time.Time
+	// Subtitle is the parsed side file for WebVTT assets (nil for media).
+	// The cue table lives here rather than in Track.Frames: cue bodies are
+	// rendered from the Doc by the subtitle builders, while Frames stays
+	// empty (port of subtitle_parse, which never fills a frame table —
+	// cues become frames only per request range in webvtt_parse_frames).
+	Subtitle *subtitles.Doc
 	// Bitrates/CodecNames are filled per track below; CodecName is computed
 	// at serve time from ExtraData (media_format_finalize_track).
 }

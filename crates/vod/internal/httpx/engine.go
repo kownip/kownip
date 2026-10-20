@@ -33,6 +33,7 @@ import (
 	"vodserver/internal/mkv"
 	"vodserver/internal/mp4"
 	"vodserver/internal/segment"
+	"vodserver/internal/subtitles"
 )
 
 // Engine serves parsed routes. All request logic lives here so cmd/vod stays
@@ -184,7 +185,15 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 	}
 	if demux == nil {
 		// port of ngx_http_vod_identify_format's fallthrough (:1865-1869):
-		// "failed to identify the file format" is VOD_BAD_DATA -> 404.
+		// "failed to identify the file format" is VOD_BAD_DATA -> 404 —
+		// unless the bytes are a WebVTT side file, which is a subtitle
+		// asset, not a format failure (webvtt_reader_init,
+		// vod/subtitle/webvtt_format.c:165). The sniff runs after mp4+mkv
+		// so real media keep their identification order; extension alone
+		// is never enough.
+		if subtitles.IsWebVTT(data) {
+			return e.parseSubtitleAsset(data)
+		}
 		return nil, NotFound("failed to identify the file format")
 	}
 	// Drive the metadata reader to completion from the whole-file buffer.
@@ -252,8 +261,42 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 			total = uint64(t.MediaInfo.DurationMillis)
 		}
 	}
+	if total == 0 {
+		// No A/V tracks: a subtitle-only asset runs on its own timeline
+		// (the VTT duration estimate). The reference's media set duration
+		// is the subtitle duration here (subtitle_parse sets base.duration,
+		// subtitle_format.c:142); without this the manifests would cover
+		// an empty timeline.
+		for i := range asset.Tracks {
+			if uint64(asset.Tracks[i].MediaInfo.DurationMillis) > total {
+				total = uint64(asset.Tracks[i].MediaInfo.DurationMillis)
+			}
+		}
+	}
 	asset.DurationMillis = total
 	return asset, nil
+}
+
+// parseSubtitleAsset ports the subtitle identify + parse chain for a side
+// file (webvtt_reader_init + webvtt_parse + subtitle_parse,
+// vod/subtitle/webvtt_format.c:165 + :414 + subtitle_format.c:58): sniffed
+// bytes become a one-track subtitle asset. There is no metadata/frames split
+// to drive (subtitle_reader_read answers the whole buffer at once,
+// subtitle_format.c:33) and no range selection: the whole file is parsed
+// once, and requests slice the cue table.
+func (e *Engine) parseSubtitleAsset(data []byte) (*Asset, error) {
+	doc, err := subtitles.Parse(data)
+	if err != nil {
+		return nil, mapDemuxerError(err)
+	}
+	track := subtitles.NewTrack(doc, len(data))
+	return &Asset{
+		Data:           data,
+		Format:         media.FormatIDWebVTT,
+		Tracks:         []media.Track{track},
+		DurationMillis: uint64(track.MediaInfo.DurationMillis),
+		Subtitle:       doc,
+	}, nil
 }
 
 // windowFor slices the frame-data window out of the whole-file buffer,
@@ -363,7 +406,17 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 		if !media.CodecInMask(t.MediaInfo.CodecID, route.Desc.CodecsMask) {
 			continue
 		}
-		if !media.TrackMaskIsBitSet(&route.TracksMask[t.MediaInfo.MediaType], t.Index) {
+		// Subtitle tracks ignore the v/a track masks: extract_track_tokens
+		// zeroes every media type's mask
+		// (ngx_http_vod_request_parse.c:148), yet subtitle_parse never
+		// consults required_tracks_mask — it filters by codecs_mask and
+		// langs_mask only (subtitle_format.c:83-105). Measured: seg-1-v1-a1.vtt,
+		// index-v1-a1.m3u8 and sub-v1.vtt all serve 200 on a subtitle asset
+		// despite the v1/a1 tokens clearing the subtitle bit. Media tracks
+		// keep the mask check; A/V assets carry no subtitle tracks, so
+		// their behaviour is unchanged (a .vtt segment on them still 404s).
+		if t.MediaInfo.MediaType != media.MediaTypeSubtitle &&
+			!media.TrackMaskIsBitSet(&route.TracksMask[t.MediaInfo.MediaType], t.Index) {
 			continue
 		}
 		out = append(out, t)
@@ -419,10 +472,17 @@ func (e *Engine) ServeTracks(route *Route, asset *Asset) ([]media.Track, error) 
 		// The demuxers keep the raw 3-letter language code; the reference
 		// resolves it through its language table at parse time
 		// (mp4_parser.c:531-541 over language_code.c), so the engine
-		// completes that deferred resolution here (lang.go).
-		if raw := out[i].MediaInfo.Tags.LangStr; raw != "" {
-			out[i].MediaInfo.Tags.LangStr, out[i].MediaInfo.Tags.Label =
-				resolveLanguage(raw, out[i].MediaInfo.Tags.Label)
+		// completes that deferred resolution here (lang.go). Subtitle
+		// tracks skip it: subtitle_parse sets tags directly — lang_str
+		// "eng", never the rfc5646 short form — and only falls back to
+		// English when no sequence language exists
+		// (subtitle_format.c:89-97), so resolving would corrupt lang="eng"
+		// into lang="en" on the DASH text AdaptationSet.
+		if out[i].MediaInfo.MediaType != media.MediaTypeSubtitle {
+			if raw := out[i].MediaInfo.Tags.LangStr; raw != "" {
+				out[i].MediaInfo.Tags.LangStr, out[i].MediaInfo.Tags.Label =
+					resolveLanguage(raw, out[i].MediaInfo.Tags.Label)
+			}
 		}
 		if err := rescaleTrack(&out[i], route.Desc.Timescale, 0); err != nil {
 			return nil, err
