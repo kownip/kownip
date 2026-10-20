@@ -77,6 +77,17 @@ The reference serves `iframes.m3u8` for the `hls` location — 845 bytes for
   subtitle-asset iframe requests, and `-c` clip iframes. Each follows the same code
   path by construction, but "follows by construction" is not "measured".
 
+### A2b. DASH `lang` default for a language-less track (D12)
+
+A `.mkv` whose tracks declare no language gets `lang=""` in the MPD where the
+reference writes `lang="und"`. Found 2026-10-20 while checking MKV support; the
+HLS master is unaffected (neither side emits `LANGUAGE`), and every MP4 fixture
+already carries `und` in `mdhd`, so no golden moved.
+
+Fix: default to `und` where the MPD emits the attribute, then prove the MP4
+golden set (`make -C tests check-goldens`, 28/28) is unchanged and re-run the
+ladder. Registered as **D12** in PLAN.md §9.
+
 ### A3. Request surface that has never been probed
 
 The parity matrix covers 128 shapes and is honest about them, but these are absent
