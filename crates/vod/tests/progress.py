@@ -605,7 +605,11 @@ def main(argv=None):
         os.replace(tmp, BASELINE_PATH)
         print("baseline rewritten: %s" % BASELINE_PATH)
 
-    if regressed:
+    # --update-baseline is a deliberate acceptance of the deltas it just printed:
+    # exiting non-zero made a successful baseline update look like a failed gate
+    # (measured 2026-10-20, `make scoreboard-baseline` reported Error 1 while
+    # having rewritten the file correctly).
+    if regressed and not args.update_baseline:
         return 1
     if unmeasured_required:
         return 2

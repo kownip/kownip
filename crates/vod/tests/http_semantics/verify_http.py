@@ -134,6 +134,29 @@ def check_case(g, args, remaps, whole_cache, fetch):
             # structural check below (== actual body length) is the assertion.
             notes.append("content-length checked structurally (origin-normalised)")
             continue
+        if g.get("normalize_origin") and hname == "etag":
+            # The reference's ETag is "-1-<hex byte length>" (measured), so a
+            # manifest that embeds absolute URLs has an ETag that legitimately
+            # changes with the origin string length: the same MPD served from
+            # :8001 and from :18102 differs by one byte per URL (measured
+            # 2026-10-20: "-1-8a6" vs "-1-8aa" with four URLs). Compare the FORM
+            # and the length it must encode - never the reference's literal digits.
+            import re as _re
+            if av is None:
+                fails.append("header etag: expected a %r-shaped value, got none" % ev)
+            elif not _re.fullmatch(r'"-1-[0-9a-f]+"', av):
+                fails.append("header etag: expected %r-shaped, got %r" % ('"-1-<hexlen>"', av))
+            elif (req["method"] == "GET" and status == 200
+                  and not (req.get("headers") or {}).get("Range")
+                  and int(av.strip('"').split("-")[-1], 16) != len(body)):
+                # Only a full-body GET carries the representation. HEAD and 304
+                # describe the length without sending it, and a Range response
+                # sends a slice, so the ETag cannot match the transferred bytes.
+                fails.append("header etag: %r does not encode the body length %d" % (av, len(body)))
+            else:
+                notes.append("etag form%s verified (origin-normalised)" %
+                             ("+length" if req["method"] == "GET" and status == 200 else ""))
+            continue
         if ev != av:
             fails.append("header %s: expected %r, got %r" % (hname, ev, av))
 

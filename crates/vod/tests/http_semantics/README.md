@@ -112,3 +112,13 @@ Recorded 2026-10-16 from the faithful reference (`vod-ref :8001`) for
 fixture `avc_aac.mp4`, chosen because both reference builds serve it and
 must agree on it byte-for-byte (verified: 22/22 PASS on `:8002` with zero
 differences). No corpus change, no container restart involved.
+
+## ETag is origin-dependent on manifests (measured 2026-10-20)
+
+The reference's ETag is `"-1-<hex byte length>"`. Manifests embed absolute URLs, so
+the SAME MPD served from `:8001` and from `:18102` differs by one byte per URL and
+therefore carries a different ETag (observed `"-1-8a6"` vs `"-1-8aa"` with four
+URLs). For the cases recorded with `normalize_origin`, the verifier therefore
+checks the ETag's *form* and, for a full-body 200 GET, that it encodes the served
+body length - never the reference's literal digits. HEAD, 304 and Range responses
+are form-checked only, because they describe a representation they do not send.

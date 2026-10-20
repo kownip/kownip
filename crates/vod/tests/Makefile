@@ -21,7 +21,7 @@
 #   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
 #   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
 #   make check-player         decode oracle/reference/Go streams with ffmpeg (H5)
-#   make progress             how good is the port right now, on the L0-L5 ladder (H6)
+#   make scoreboard           how good is the port right now, on the L0-L5 ladder (H6)
 #   make clean
 
 SHELL      := /bin/bash
@@ -36,15 +36,18 @@ PYTHON     ?= python3
 MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
          avc_aac_2audio hevc_aac avc_ac3 vp9_opus avc_flac tiny_3s
 
-.PHONY: help corpus oracle serve stop-serve check-oracle check-url dump clean \
-        reference reference-mkv check-reference check-reference-mkv \
-        capture-goldens check-grammar check-goldens selftest \
+.PHONY: help corpus oracle serve serve-if-needed stop-serve dump clean \
+        check-oracle check-url check-grammar check-goldens check-webm \
+        check-subtitles check-subtitles-go check-player check-player-url \
+        capture-goldens selftest \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
-        reference reference-mkv check-reference check-reference-mkv
+        reference reference-mkv check-reference check-reference-mkv \
+        ci ci-guard ci-go go-test \
+        scoreboard scoreboard-json scoreboard-baseline
 
 help:
-	@sed -n '3,16p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
+	@sed -n '3,25p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
 
 corpus:
 	@bash $(HERE)/corpus/make_corpus.sh $(CORPUS)
@@ -228,13 +231,13 @@ check-player-url:
 # H6: the scoreboard. GO_BASE must point at a running Go server; without one the
 # Go rows report UNMEASURED (never a silent pass).
 GO_BASE ?= http://127.0.0.1:8080
-progress:
+scoreboard:
 	@python3 $(HERE)/progress.py --go-base $(GO_BASE)
 
-progress-json:
+scoreboard-json:
 	@python3 $(HERE)/progress.py --go-base $(GO_BASE) --json $(HERE)/progress/report.json
 
-progress-baseline:
+scoreboard-baseline:
 	@python3 $(HERE)/progress.py --go-base $(GO_BASE) --update-baseline
 
 dump:
