@@ -17,6 +17,7 @@ package httpx
 
 import (
 	"bytes"
+	"context"
 
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/mp4"
@@ -326,14 +327,16 @@ func sampleSpan(groups [][]media.Frame) (lo, hi uint64, ok bool) {
 // sources). No frames selected (empty traf) needs no bytes and returns
 // nil, 0, nil.
 func (e *Engine) sampleBuffer(asset *Asset, groups [][]media.Frame) (src []byte, base uint64, err error) {
-	if asset.Path == "" || len(asset.FrameWindow) > 0 || len(asset.Data) > 0 {
+	if asset.ID == "" || len(asset.FrameWindow) > 0 || len(asset.Data) > 0 {
 		return sampleSource(asset), 0, nil
 	}
 	lo, hi, ok := sampleSpan(groups)
 	if !ok {
 		return nil, 0, nil
 	}
-	buf, err := e.readAtPath(asset.Path, lo, hi-lo, true, 0)
+	// The body builders do not carry a request context yet; handle reuse in
+	// stage 3 threads it through to the per-segment Open.
+	buf, err := e.readAtID(context.Background(), asset.ID, lo, hi-lo, true, 0)
 	if err != nil {
 		return nil, 0, err
 	}

@@ -1,12 +1,15 @@
 package httpx
 
 import (
+	"context"
 	"errors"
 	"os"
 	"path/filepath"
 	"sync"
 	"testing"
 	"time"
+
+	"github.com/kownip/vod/internal/source"
 )
 
 // TestSingleFlightOneParse is the backlog-C2 gate: N concurrent cold
@@ -24,7 +27,7 @@ func TestSingleFlightOneParse(t *testing.T) {
 	if err := os.WriteFile(path, data, 0o644); err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewEngine(dir, 4000)
+	engine, err := NewEngine(source.DirSource{Root: dir}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -39,7 +42,7 @@ func TestSingleFlightOneParse(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			assets[i], errs[i] = engine.LoadAsset("example.test", path)
+			assets[i], errs[i] = engine.LoadAsset(context.Background(), filepath.Base(path))
 		}(i)
 	}
 	close(start)
@@ -57,7 +60,7 @@ func TestSingleFlightOneParse(t *testing.T) {
 		t.Fatalf("LoadCount = %d, want exactly 1 parse for %d concurrent cold loads", got, n)
 	}
 	// A warm call must not parse again.
-	if _, err := engine.LoadAsset("example.test", path); err != nil {
+	if _, err := engine.LoadAsset(context.Background(), filepath.Base(path)); err != nil {
 		t.Fatal(err)
 	}
 	if got := engine.LoadCount(); got != 1 {
@@ -72,7 +75,7 @@ func TestSingleFlightOneParse(t *testing.T) {
 func TestSingleFlightErrorShared(t *testing.T) {
 	dir := t.TempDir()
 	missing := filepath.Join(dir, "no-such-file.mp4")
-	engine, err := NewEngine(dir, 4000)
+	engine, err := NewEngine(source.DirSource{Root: dir}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -98,7 +101,7 @@ func TestSingleFlightErrorShared(t *testing.T) {
 		go func(i int) {
 			defer wg.Done()
 			<-start
-			_, errs[i] = engine.LoadAsset("example.test", missing)
+			_, errs[i] = engine.LoadAsset(context.Background(), filepath.Base(missing))
 		}(i)
 	}
 	close(start)
@@ -130,7 +133,7 @@ func TestSingleFlightErrorShared(t *testing.T) {
 	}
 
 	// The error must not be cached: a retry runs the load again.
-	if _, err := engine.LoadAsset("example.test", missing); err == nil {
+	if _, err := engine.LoadAsset(context.Background(), filepath.Base(missing)); err == nil {
 		t.Fatal("want the load error again, got success")
 	}
 	if got := engine.LoadCount(); got != 2 {

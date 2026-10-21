@@ -1,7 +1,7 @@
 // C1 stage 2 (MKV): bytes read from disk per request class, mirroring
 // c1_reads_test.go (stage 1, MP4). The MKV load path reads the 64 KiB head,
 // the metadata sections, and the full-range Cues-selected frame window —
-// then retains only the frame tables (absolute offsets) plus Path, never
+// then retains only the frame tables (absolute offsets) plus the ID, never
 // media. A segment request reads one span covering its selected samples;
 // a warm segment adds no metadata bytes.
 //
@@ -15,24 +15,23 @@
 package httpx
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"reflect"
 	"testing"
 
 	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/source"
 )
 
 func c1MKVEngine(t *testing.T, root string) (*Engine, string, string) {
 	t.Helper()
-	engine, err := NewEngine(root, 4000)
+	engine, err := NewEngine(source.DirSource{Root: root}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := engine.MappedPath("avc_aac.mkv")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mapped := filepath.Join(root, "avc_aac.mkv")
 	st, err := os.Stat(mapped)
 	if err != nil {
 		t.Fatal(err)
@@ -51,7 +50,7 @@ func TestC1MKVAssetMatchesWholeFileParse(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine, mapped, _ := c1MKVEngine(t, corpus)
-	asset, err := engine.LoadAsset("example.test", mapped)
+	asset, err := engine.LoadAsset(context.Background(), filepath.Base(mapped))
 	if err != nil {
 		t.Fatalf("LoadAsset: %v", err)
 	}
@@ -61,8 +60,8 @@ func TestC1MKVAssetMatchesWholeFileParse(t *testing.T) {
 	if len(asset.FrameWindow) != 0 {
 		t.Fatalf("MKV asset retains %d window bytes, want 0 (retired)", len(asset.FrameWindow))
 	}
-	if asset.Path == "" {
-		t.Fatal("MKV asset has no Path for span reads")
+	if asset.ID == "" {
+		t.Fatal("MKV asset has no ID for span reads")
 	}
 	data, err := os.ReadFile(mapped)
 	if err != nil {
@@ -94,7 +93,7 @@ func TestC1MKVManifestReadsNoSamples(t *testing.T) {
 	engine, mapped, _ := c1MKVEngine(t, corpus)
 	st, _ := os.Stat(mapped)
 	engine.ResetReadCounters()
-	asset, err := engine.LoadAsset("example.test", mapped)
+	asset, err := engine.LoadAsset(context.Background(), filepath.Base(mapped))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -108,7 +107,7 @@ func TestC1MKVManifestReadsNoSamples(t *testing.T) {
 	}
 	// Warm: the cached asset serves manifests with no further reads.
 	engine.ResetReadCounters()
-	asset2, err := engine.LoadAsset("example.test", mapped)
+	asset2, err := engine.LoadAsset(context.Background(), filepath.Base(mapped))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -149,7 +148,7 @@ func TestC1MKVSegmentReadsSpanWarm(t *testing.T) {
 		"/local/hls/content/avc_aac.mkv/seg-1-v1-a1.ts",
 		"/local/hlsfmp4/content/avc_aac.mkv/seg-1-v1-a1.m4s",
 	} {
-		fresh, err := NewEngine(corpus, 4000)
+		fresh, err := NewEngine(source.DirSource{Root: corpus}, 4000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -157,7 +156,7 @@ func TestC1MKVSegmentReadsSpanWarm(t *testing.T) {
 		if err != nil {
 			t.Fatal(err)
 		}
-		asset, err := fresh.LoadAsset("example.test", mapped)
+		asset, err := fresh.LoadAsset(context.Background(), filepath.Base(mapped))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -190,7 +189,7 @@ func TestC1MKVSegmentReadsSpanWarm(t *testing.T) {
 			t.Fatal(err)
 		}
 		fresh.ResetReadCounters()
-		asset2, err := fresh.LoadAsset("example.test", mapped)
+		asset2, err := fresh.LoadAsset(context.Background(), filepath.Base(mapped))
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -228,17 +227,14 @@ func TestC1MKVRealFixtureColdLoad(t *testing.T) {
 	if _, err := os.Stat(filepath.Join(realDir, "real_world_1min.mkv")); err != nil {
 		t.Skipf("real corpus absent: %v", err)
 	}
-	engine, err := NewEngine(realDir, 4000)
+	engine, err := NewEngine(source.DirSource{Root: realDir}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := engine.MappedPath("real_world_1min.mkv")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mapped := filepath.Join(realDir, "real_world_1min.mkv")
 	st, _ := os.Stat(mapped)
 	engine.ResetReadCounters()
-	asset, err := engine.LoadAsset("example.test", mapped)
+	asset, err := engine.LoadAsset(context.Background(), filepath.Base(mapped))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -265,11 +261,12 @@ func TestC1MKVRealFixtureColdLoad(t *testing.T) {
 // read is a 404-class miss, and realloc is accepted (one-shot allocation has
 // nothing to grow).
 func TestC1ReadAtFlags(t *testing.T) {
-	engine, err := NewEngine(t.TempDir(), 4000)
+	dir := t.TempDir()
+	engine, err := NewEngine(source.DirSource{Root: dir}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	f, err := os.Create(filepath.Join(engine.root, "x.bin"))
+	f, err := os.Create(filepath.Join(dir, "x.bin"))
 	if err != nil {
 		t.Fatal(err)
 	}

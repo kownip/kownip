@@ -4,6 +4,7 @@ import (
 	"testing"
 
 	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/source"
 )
 
 // Synthetic video track: 24 fps (3750 ticks at 90 kHz), key frame every
@@ -30,7 +31,7 @@ func alignTestVideoTrack(n, kfEvery int) media.Track {
 
 func alignTestEngine(t *testing.T) *Engine {
 	t.Helper()
-	e, err := NewEngine(t.TempDir(), 4000)
+	e, err := NewEngine(source.DirSource{Root: t.TempDir()}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}

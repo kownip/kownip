@@ -1,10 +1,13 @@
 package httpx
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
 	"time"
+
+	"github.com/kownip/vod/internal/source"
 )
 
 // TestCacheValidationOptIn pins PLAN.md D5 as decided: the metadata cache is
@@ -37,12 +40,12 @@ func TestCacheValidationOptIn(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	engine, err := NewEngine(dir, 4000)
+	engine, err := NewEngine(source.DirSource{Root: dir}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
 
-	a1, err := engine.LoadAsset("example.test", path)
+	a1, err := engine.LoadAsset(context.Background(), "media.mp4")
 	if err != nil {
 		t.Fatalf("first load: %v", err)
 	}
@@ -61,7 +64,7 @@ func TestCacheValidationOptIn(t *testing.T) {
 	}
 
 	// Default: faithful to the reference. The replacement is invisible.
-	a2, err := engine.LoadAsset("example.test", path)
+	a2, err := engine.LoadAsset(context.Background(), "media.mp4")
 	if err != nil {
 		t.Fatalf("second load: %v", err)
 	}
@@ -80,7 +83,7 @@ func TestCacheValidationOptIn(t *testing.T) {
 
 	// Opt in: the same call must now notice and reparse.
 	engine.SetCacheValidation(true)
-	a3, err := engine.LoadAsset("example.test", path)
+	a3, err := engine.LoadAsset(context.Background(), "media.mp4")
 	if err != nil {
 		t.Fatalf("load with validation: %v", err)
 	}
@@ -97,7 +100,7 @@ func TestCacheValidationOptIn(t *testing.T) {
 	if err := os.Chtimes(path, later.Add(5*time.Second), later.Add(5*time.Second)); err != nil {
 		t.Fatal(err)
 	}
-	a4, err := engine.LoadAsset("example.test", path)
+	a4, err := engine.LoadAsset(context.Background(), "media.mp4")
 	if err != nil {
 		t.Fatalf("load after touched mtime: %v", err)
 	}

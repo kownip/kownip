@@ -1,6 +1,7 @@
 package hardening
 
 import (
+	"context"
 	"crypto/sha256"
 	"fmt"
 	"os"
@@ -12,11 +13,12 @@ import (
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/mkv"
 	"github.com/kownip/vod/internal/mp4"
+	"github.com/kownip/vod/internal/source"
 )
 
 // TestConcurrentRangedRequests serves overlapping and duplicate ranged
 // requests concurrently through the real engine path: one LoadAsset per file
-// (the metadata cache holds a single parsed asset, keyed md5(host+path)),
+// (the metadata cache holds a single parsed asset per Source ID),
 // then concurrent ServeTracks + fragment/init bodies for several segment
 // indexes of both an MP4 and an MKV asset.
 //
@@ -41,7 +43,7 @@ func TestConcurrentRangedRequests(t *testing.T) {
 			t.Fatalf("stage %s: %v", f, err)
 		}
 	}
-	engine, err := httpx.NewEngine(root, 4000)
+	engine, err := httpx.NewEngine(source.DirSource{Root: root}, 4000)
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
@@ -73,11 +75,7 @@ func TestConcurrentRangedRequests(t *testing.T) {
 		if err != nil {
 			t.Fatalf("ParseRoute(%q): %v", uri, err)
 		}
-		mapped, err := engine.MappedPath(route.File)
-		if err != nil {
-			t.Fatalf("MappedPath(%q): %v", route.File, err)
-		}
-		asset, err := engine.LoadAsset("localhost", mapped)
+		asset, err := engine.LoadAsset(context.Background(), route.File)
 		if err != nil {
 			t.Fatalf("LoadAsset(%q): %v", uri, err)
 		}

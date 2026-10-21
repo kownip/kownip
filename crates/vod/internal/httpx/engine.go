@@ -28,11 +28,10 @@
 package httpx
 
 import (
+	"context"
 	"errors"
 	"io"
 	"net/http"
-	"os"
-	"path/filepath"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -42,13 +41,14 @@ import (
 	"github.com/kownip/vod/internal/mkv"
 	"github.com/kownip/vod/internal/mp4"
 	"github.com/kownip/vod/internal/segment"
+	"github.com/kownip/vod/internal/source"
 	"github.com/kownip/vod/internal/subtitles"
 )
 
 // Engine serves parsed routes. All request logic lives here so cmd/vod stays
 // free of it.
 type Engine struct {
-	root            string
+	src             source.Source
 	segConf         *segment.Conf
 	cache           *metaCache
 	maxMetadataSize uint64
@@ -101,11 +101,11 @@ type flight struct {
 // faithful default; see the validateCache field and cache.go.
 func (e *Engine) SetCacheValidation(on bool) { e.validateCache = on }
 
-// NewEngine builds an engine over a content root with the reference's
+// NewEngine builds an engine over a content source with the reference's
 // segmentation settings (tests/reference/nginx.conf: 4 s segments,
 // last_short, estimate, no alignment — the combination measured clean for
 // every corpus file and protocol).
-func NewEngine(root string, segmentDuration uint64) (*Engine, error) {
+func NewEngine(src source.Source, segmentDuration uint64) (*Engine, error) {
 	if segmentDuration == 0 {
 		segmentDuration = 4000
 	}
@@ -118,29 +118,12 @@ func NewEngine(root string, segmentDuration uint64) (*Engine, error) {
 		return nil, err
 	}
 	return &Engine{
-		root:            root,
+		src:             src,
 		segConf:         conf,
 		cache:           newMetaCache(64),
 		maxMetadataSize: 64 << 20,
 		flights:         make(map[string]*flight),
 	}, nil
-}
-
-// MappedPath joins the content root and the requested file, sanitised: no
-// traversal (the reference's mapped_uri is a raw path join — CONTEXT.md §3
-// Stage 1 — so sanitising here is a hardening of the glue, not a behaviour
-// change for legal paths).
-func (e *Engine) MappedPath(file string) (string, error) {
-	if file == "" || file == "." || file == ".." {
-		return "", NotFound("bad path %q", file)
-	}
-	clean := filepath.Clean(string(filepath.Separator) + file)
-	abs := filepath.Join(e.root, clean)
-	rel, err := filepath.Rel(e.root, abs)
-	if err != nil || rel == ".." || len(rel) > 2 && rel[:3] == "../" {
-		return "", NotFound("bad path %q", file)
-	}
-	return abs, nil
 }
 
 // demuxers ports media_formats[] (ngx_http_vod_module.c:251): mp4 first,
@@ -163,17 +146,17 @@ const fullParseType = media.ParseFlagFramesAll |
 	media.ParseFlagExtraData |
 	media.ParseFlagSaveRawAtoms
 
-// LoadAsset returns the cached asset for (host, mappedPath), parsing the
-// file on a miss. The cache key is md5(host + mapped_uri) exactly like the
-// reference (cache.go; PLAN.md D5: no mtime validation, deliberately).
+// LoadAsset returns the cached asset for id, parsing the item on a miss. The
+// cache key is the ID (stage 2a drops the Host header: the ID is the whole
+// addressing key now; a version-aware key is stage 3).
 //
 // Backlog C2: the parse runs under a single-flight group keyed like the
 // cache, so N concurrent cold requests perform exactly one parse and share
 // its outcome (success pointer or error); only a success is cached.
-func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
-	key := fileKey(host, mapped)
+func (e *Engine) LoadAsset(ctx context.Context, id string) (*Asset, error) {
+	key := id
 	if a, ok := e.cache.get(key); ok {
-		if !e.validateCache || assetMatchesFile(a, mapped) {
+		if !e.validateCache || e.assetMatchesSource(ctx, a) {
 			return a, nil
 		}
 		// D5 opt-in: the file changed under us. Fall through and reparse; the
@@ -191,7 +174,7 @@ func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 	e.flights[key] = c
 	e.mu.Unlock()
 
-	asset, err := e.loadAndCache(key, mapped)
+	asset, err := e.loadAndCache(ctx, key, id)
 
 	e.mu.Lock()
 	delete(e.flights, key)
@@ -225,21 +208,18 @@ func (e *Engine) LoadAsset(host, mapped string) (*Asset, error) {
 // D8's frame-extent rule), so the window stays full-range until that
 // equivalence is resolved — the win is retained bytes (tables, not media),
 // not read bytes.
-func (e *Engine) loadAndCache(key, mapped string) (*Asset, error) {
+func (e *Engine) loadAndCache(ctx context.Context, key, id string) (*Asset, error) {
 	e.loads.Add(1)
 	if e.beforeLoad != nil {
 		e.beforeLoad()
 	}
-	f, err := os.Open(mapped)
+	f, err := e.src.Open(ctx, id)
 	if err != nil {
-		return nil, NotFound("failed to open %q", mapped)
+		return nil, NotFound("failed to open %q", id)
 	}
-	st, err := f.Stat()
-	if err != nil {
-		f.Close()
-		return nil, NotFound("failed to open %q", mapped)
-	}
-	size := st.Size()
+	defer f.Close()
+	size := f.Size()
+	modTime := f.ModTime()
 	headLen := min(int64(mp4HeadSize), size)
 	head := make([]byte, headLen)
 	if headLen > 0 {
@@ -248,54 +228,49 @@ func (e *Engine) loadAndCache(key, mapped string) (*Asset, error) {
 		// still usable. An empty file yields an empty head and falls
 		// through to the legacy path (identify fails -> 404 downstream).
 		if n, err := f.ReadAt(head, 0); err != nil && n == 0 && headLen > 0 {
-			f.Close()
-			return nil, NotFound("failed to open %q", mapped)
+			return nil, NotFound("failed to open %q", id)
 		} else {
 			head = head[:n]
 		}
 	}
 	e.metaReads.Add(uint64(len(head)))
 	if mr, merr := (mp4.Demuxer{}).InitMetadataReader(head, e.maxMetadataSize); merr == nil {
-		asset, perr := e.parseMP4Asset(f, mapped, size, st.ModTime(), mr, head)
-		f.Close()
+		asset, perr := e.parseMP4Asset(f, id, size, modTime, mr, head)
 		if perr != nil {
 			return nil, perr
 		}
 		e.cache.put(key, asset)
 		return asset, nil
 	} else if merr != media.ErrNotThisFormat {
-		f.Close()
 		return nil, mapDemuxerError(merr)
 	}
 	if mr, merr := (mkv.Demuxer{}).InitMetadataReader(head, e.maxMetadataSize); merr == nil {
-		asset, perr := e.parseMKVAsset(f, mapped, size, st.ModTime(), mr, head)
-		f.Close()
+		asset, perr := e.parseMKVAsset(f, id, size, modTime, mr, head)
 		if perr != nil {
 			return nil, perr
 		}
 		e.cache.put(key, asset)
 		return asset, nil
 	} else if merr != media.ErrNotThisFormat {
-		f.Close()
 		return nil, mapDemuxerError(merr)
 	}
-	f.Close()
 	// Neither MP4 nor MKV: WebVTT side files keep the whole-file behaviour
 	// (there is no metadata/frames split to drive; parseSubtitleAsset parses
-	// the cues once).
-	data, err := os.ReadFile(mapped)
-	if err != nil {
-		return nil, NotFound("failed to open %q", mapped)
+	// the cues once). The Source path reads exactly Size() bytes through the
+	// same File; a short read is an error, never a silently truncated body.
+	data := make([]byte, size)
+	if size > 0 {
+		if n, _ := f.ReadAt(data, 0); n != int(size) {
+			return nil, NotFound("failed to open %q", id)
+		}
 	}
 	asset, err := e.parseAsset(data)
 	if err != nil {
 		return nil, err
 	}
-	asset.Path = mapped
+	asset.ID = id
 	asset.FileSize = size
-	if st2, statErr := os.Stat(mapped); statErr == nil {
-		asset.ModTime = st2.ModTime()
-	}
+	asset.ModTime = modTime
 	e.cache.put(key, asset)
 	return asset, nil
 }
@@ -315,8 +290,8 @@ const (
 	mkvSectionSize = 64 << 10
 )
 
-// readAt serves one ReadRequest with os.File.ReadAt — the Go spelling of the
-// file read the nginx state machine performs before re-entering a parser
+// readAt serves one ReadRequest with io.ReaderAt.ReadAt — the Go spelling of
+// the file read the nginx state machine performs before re-entering a parser
 // that returned VOD_AGAIN. Reads are clamped at EOF exactly like windowFor
 // clamps the legacy window: a short final read returns its bytes with a nil
 // error. Set sample to attribute the bytes to segment sample reads rather
@@ -334,7 +309,7 @@ const (
 //   - realloc: accepted and ignored. In the C it grows the caller's buffer
 //     across AGAIN rounds (vod/input/read_cache.c); every read here allocates
 //     its own exact-size buffer instead, so there is nothing to grow.
-func (e *Engine) readAt(f *os.File, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
+func (e *Engine) readAt(f io.ReaderAt, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
 	if size == 0 {
 		if flags&media.ReadFlagAllowEmptyRead != 0 {
 			return nil, nil
@@ -359,15 +334,17 @@ func (e *Engine) readAt(f *os.File, offset, size uint64, sample bool, flags uint
 	return buf, nil
 }
 
-// readAtPath is the per-request sample path: open, one span ReadAt, close.
+// readAtID is the per-request sample path: open, one span ReadAt, close.
 // Opening per request (instead of caching a handle in the Asset) is
-// deliberate: the LRU has no close-on-eviction hook, and a cached *os.File
-// would race eviction against in-flight segment bodies. One open+ReadAt+close
-// per segment is dwarfed by the mux that follows.
-func (e *Engine) readAtPath(path string, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
-	f, err := os.Open(path)
+// deliberate: the LRU has no close-on-eviction hook, and a cached File
+// would race eviction against in-flight segment bodies. One
+// open+ReadAt+close per segment is dwarfed by the mux that follows. The ctx
+// is the load/validation context; request-scoped cancellation reaches the
+// per-segment read with handle reuse in stage 3.
+func (e *Engine) readAtID(ctx context.Context, id string, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
+	f, err := e.src.Open(ctx, id)
 	if err != nil {
-		return nil, NotFound("failed to open %q", path)
+		return nil, NotFound("failed to open %q", id)
 	}
 	defer f.Close()
 	return e.readAt(f, offset, size, sample, flags)
@@ -396,7 +373,7 @@ func (e *Engine) ResetReadCounters() {
 // (Demuxer.ReadFrames ignores frameData), so no media byte is ever read
 // here; the tables are identical to the whole-file parse frame-for-frame
 // (same ParseMetadata + same fullParseType walk over the same moov bytes).
-func (e *Engine) parseMP4Asset(f *os.File, mapped string, size int64, modTime time.Time, mr media.MetadataReader, head []byte) (*Asset, error) {
+func (e *Engine) parseMP4Asset(f io.ReaderAt, id string, size int64, modTime time.Time, mr media.MetadataReader, head []byte) (*Asset, error) {
 	demux := mp4.Demuxer{}
 	var parts [][]byte
 	var offset uint64
@@ -454,7 +431,7 @@ func (e *Engine) parseMP4Asset(f *os.File, mapped string, size int64, modTime ti
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
-	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, Path: mapped, FileSize: size, ModTime: modTime}
+	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 	// Retain the moov payload: the parsed trak tables alias it
 	// (baseMetadata.moov, "retained: frame-table atoms slice into it",
 	// internal/mp4/tracks.go:53), and base is dropped after ReadFrames.
@@ -497,7 +474,7 @@ func (e *Engine) parseMP4Asset(f *os.File, mapped string, size int64, modTime ti
 // than the full table (the D1 trailing average is request-local, and the A5
 // retime needs the presentation successor past the window end), which would
 // change body bytes (internal/mkv TestWindowedTail* pins both cases).
-func (e *Engine) parseMKVAsset(f *os.File, mapped string, size int64, modTime time.Time, mr media.MetadataReader, head []byte) (*Asset, error) {
+func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime time.Time, mr media.MetadataReader, head []byte) (*Asset, error) {
 	demux := mkv.Demuxer{}
 	var parts [][]byte
 	var offset uint64
@@ -561,7 +538,7 @@ func (e *Engine) parseMKVAsset(f *os.File, mapped string, size int64, modTime ti
 		}
 		// No frames (empty range): metadata-only asset, same shape as the
 		// legacy path's no-frames return.
-		asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, Path: mapped, FileSize: size, ModTime: modTime}
+		asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 		for i := range asset.Tracks {
 			fillBitrate(&asset.Tracks[i])
 		}
@@ -585,7 +562,7 @@ func (e *Engine) parseMKVAsset(f *os.File, mapped string, size int64, modTime ti
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
-	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, Path: mapped, FileSize: size, ModTime: modTime}
+	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 	for i := range asset.Tracks {
 		fillBitrate(&asset.Tracks[i])
 	}
@@ -615,18 +592,20 @@ func assetTotalDuration(tracks []media.Track) uint64 {
 	return total
 }
 
-// assetMatchesFile is the D5 opt-in validator: the cached asset still describes
-// the file on disk when both its size and its mtime are unchanged. Size alone
-// catches truncation/replacement; mtime catches edits that keep the length.
-// It is a cheap stat, and it is only called when validation is enabled.
+// assetMatchesSource is the D5 opt-in validator: the cached asset still
+// describes the source when both its size and its mtime are unchanged. Size
+// alone catches truncation/replacement; mtime catches edits that keep the
+// length. It costs one Source.Open per validated cache hit, and it is only
+// called when validation is enabled.
 // C1: the size comes from the file stat at parse time (FileSize), because MP4
 // assets no longer retain Data to measure.
-func assetMatchesFile(a *Asset, mapped string) bool {
-	st, err := os.Stat(mapped)
+func (e *Engine) assetMatchesSource(ctx context.Context, a *Asset) bool {
+	f, err := e.src.Open(ctx, a.ID)
 	if err != nil {
 		return false
 	}
-	return a.FileSize == st.Size() && a.ModTime.Equal(st.ModTime())
+	defer f.Close()
+	return a.FileSize == f.Size() && a.ModTime.Equal(f.ModTime())
 }
 
 // parseAsset ports the identify + read_metadata + parse_metadata + read_frames
