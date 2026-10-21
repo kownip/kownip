@@ -45,6 +45,14 @@ secrets*.json
 .env
 .env.*
 
+# --- ai-agent working files (local only, never commit) ------------------------
+# Agent context, plans, and scratch live alongside the code but are not part
+# of the project. Local copies are kept; they are simply untracked.
+CONTEXT.md
+PLAN.md
+.commandcode/
+docs/plans/
+
 # --- editors / OS / local scratch ----------------------------------------
 .DS_Store
 .idea/
