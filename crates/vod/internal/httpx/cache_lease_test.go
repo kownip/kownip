@@ -463,8 +463,13 @@ func TestOpenContextOutlivesRequest(t *testing.T) {
 	if openCtx == nil {
 		t.Fatal("no Open context recorded")
 	}
-	if openCtx.Err() == nil {
-		t.Fatal("closing the entry must cancel the File's open context")
+	// The first request's lease is released by context.AfterFunc, which runs
+	// on its own goroutine: the entry closes once that release lands.
+	for deadline := time.Now().Add(2 * time.Second); openCtx.Err() == nil; {
+		if time.Now().After(deadline) {
+			t.Fatal("closing the entry must cancel the File's open context")
+		}
+		time.Sleep(time.Millisecond)
 	}
 }
 

@@ -85,6 +85,12 @@ type Engine struct {
 	// otherwise be timing-dependent; the test holds the leader here until
 	// every waiter has joined the flight.
 	beforeLoad func()
+	// index is the optional persistent MKV index (stage 4b); nil disables it.
+	// See indexwire.go.
+	index       IndexStore
+	indexWrites sync.WaitGroup
+	indexHits   atomic.Uint64
+	indexMisses atomic.Uint64
 }
 
 // defaultRevalidateAfter is the staleness window when no option is given: a
@@ -128,6 +134,7 @@ func (e *Engine) Invalidate(id string) {
 // (tests use loadAssetLease for this).
 func (e *Engine) Close() error {
 	e.cache.closeAll()
+	e.indexWrites.Wait()
 	return nil
 }
 
@@ -348,7 +355,7 @@ func (e *Engine) loadEntry(ctx context.Context, id string, f source.File, cancel
 			return nil, e.openError(id, err)
 		}
 	}
-	asset, err := e.parseFile(f, id)
+	asset, err := e.parseOrLoadIndex(ctx, f, id)
 	if err != nil {
 		if cancel != nil {
 			cancel()
