@@ -374,6 +374,7 @@ needs a decision (fix, refuse in `CanServe`, or accept) when stage 5 builds the 
 | G7 | MKV embedded subtitle tracks are invisible (`buildTracks` skips non-A/V) | embedded SRT in MKV: no subtitle in any manifest | B4; `Probe` reports no subtitle track |
 | G8 | DASH subtitle MPD says `PT0.000S` and `init-*.mp4` is 500 (`cannot synthesise stsd for media type 2`) | `subs_en.vtt` | pinned oddity; fix or refuse init for subtitle-only |
 | G9 | `master-a2` on a 2-audio file lists a2 only with no `EXT-X-MEDIA`; token order never changes DEFAULT | `avc_aac_2audio.mp4` | per-request default needs the selection plumbed into the master builder (stage 5b) |
+| G10 | HEVC fMP4 segments: `baseMediaDecodeTime` steps by 357000 per 4 s of a 90 kHz timebase instead of 360000 (measured tfdt 0, 357000, 717000), so each segment boundary overlaps or leaves a one-frame hole; HLS/DASH repeat a PTS/DTS, hlsfmp4 has a 0.0667 s presentation gap where the source has 0.0333 s | `hevc_aac.mp4` (vod-test `test_c4_segment_timeline`, xfail) | a real timeline defect on HEVC; needs diagnosis (rescale or last-frame duration) before HEVC is advertised in `Capabilities` |
 
 ---
 
