@@ -649,6 +649,8 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 	if len(laceSizes) > maxLaces {
 		return fmt.Errorf("mkv_parse_frame: too many laces: %w", ErrBadData)
 	}
+	// Frame data starts past the lace header (count byte + size fields),
+	// not at it: without this, laced frames point into the header bytes.
 	off := laceOff + laceHdr
 	for i, size := range laceSizes {
 		if tc.frameCount >= p.maxFrames {

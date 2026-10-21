@@ -46,6 +46,16 @@ func TestParseLacesHeaderLen(t *testing.T) {
 			wantData: []byte{0xA0, 0xA1, 0xA2},
 		},
 		{
+			name:  "xiph-continued",
+			flags: xiph,
+			// Count byte 1 -> 2 laces; first size is a 0xFF-continued
+			// run (255+5 = 260), so the header is 3 bytes.
+			payload:  append(append([]byte{0x01, 0xFF, 0x05}, bytesRepeat(0xA0, 260)...), bytesRepeat(0xB0, 7)...),
+			want:     []uint32{260, 7},
+			header:   3,
+			wantData: bytesRepeat(0xA0, 260),
+		},
+		{
 			name:     "ebml",
 			flags:    ebmlLace,
 			payload:  []byte{0x01, 0x83, 0xA0, 0xA1, 0xA2, 0xB0},
@@ -78,4 +88,12 @@ func TestParseLacesHeaderLen(t *testing.T) {
 			}
 		})
 	}
+}
+
+func bytesRepeat(b byte, n int) []byte {
+	out := make([]byte, n)
+	for i := range out {
+		out[i] = b
+	}
+	return out
 }

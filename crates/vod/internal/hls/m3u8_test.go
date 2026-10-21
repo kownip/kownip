@@ -511,7 +511,12 @@ func TestMasterShapes(t *testing.T) {
 
 func TestMasterAlternativeAudio(t *testing.T) {
 	// Two audio codecs -> distinct groups -> EXT-X-MEDIA + AUDIO tag on the
-	// variant (m3u8_builder.c:1184-1187, 1452-1462).
+	// variant (m3u8_builder.c:1184-1187, 1452-1462). Deviation from the
+	// reference: the variant is video-only (unmuxed fallback in
+	// BuildMasterPlaylist). A muxed variant alongside an AUDIO group makes
+	// hls.js create separate audio/video SourceBuffers and then fail to
+	// append the muxed init as an "audiovideo" track (fatal
+	// bufferAppendError, HlsJsTrackRemovedError).
 	v := vTrack(0)
 	a1 := aTrack(0)
 	a2 := &Track{MediaType: media.MediaTypeAudio, Index: 1, CodecID: media.CodecAC3,
@@ -523,16 +528,57 @@ func TestMasterAlternativeAudio(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
+	want := "#EXTM3U\n" +
+		"\n" +
+		"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio0\",NAME=\"default\",AUTOSELECT=YES,DEFAULT=YES,CHANNELS=\"2\",URI=\"index-a1.m3u8\"\n" +
+		"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio1\",NAME=\"default\",AUTOSELECT=NO,DEFAULT=NO,CHANNELS=\"6\",URI=\"index-a2.m3u8\"\n" +
+		"\n" +
+		"#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2129327,RESOLUTION=640x360,FRAME-RATE=30.000,CODECS=\"avc1.42c01e,mp4a.40.2\",AUDIO=\"audio0\"\n" +
+		"index-v1.m3u8\n" +
+		"\n" +
+		"#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2193238,RESOLUTION=640x360,FRAME-RATE=30.000,CODECS=\"avc1.42c01e,ac-3\",AUDIO=\"audio1\"\n" +
+		"index-v1.m3u8\n" +
+		"\n"
+	if string(got) != want {
+		t.Errorf("mismatch:\n got:\n%s\nwant:\n%s", got, want)
+	}
+
+	// Same-codec tracks with differing labels (multi-audio by label, e.g.
+	// two FLAC tracks): one video-only variant plus one AUDIO group, with
+	// one rendition URI per track.
+	f1 := aTrack(0)
+	f1.CodecID = media.CodecFLAC
+	f1.CodecName = "fLaC"
+	f1.Label = "FLAC 2.0"
+	f1.LangStr = "ja"
+	f2 := aTrack(1)
+	f2.CodecID = media.CodecFLAC
+	f2.CodecName = "fLaC"
+	f2.Label = "Commentary"
+	f2.LangStr = "ja"
+	got, err = BuildMasterPlaylist(&MasterParams{
+		Conf: DefaultConfig(), Tracks: []*Track{v, f1, f2}, Container: ContainerFMP4,
+		MediaTypeVOD: true, ClipCount: 1,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
 	s := string(got)
 	for _, want := range []string{
-		"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio0\",NAME=\"default\",AUTOSELECT=YES,DEFAULT=YES,CHANNELS=\"2\",URI=\"index-a1.m3u8\"\n",
-		"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio1\",NAME=\"default\",AUTOSELECT=NO,DEFAULT=NO,CHANNELS=\"6\",URI=\"index-a2.m3u8\"\n",
-		",AUDIO=\"audio0\"\n",
-		",AUDIO=\"audio1\"\n",
+		"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio8\",NAME=\"FLAC 2.0\",LANGUAGE=\"ja\",AUTOSELECT=YES,DEFAULT=YES,CHANNELS=\"2\",URI=\"index-a1.m3u8\"\n",
+		"#EXT-X-MEDIA:TYPE=AUDIO,GROUP-ID=\"audio8\",NAME=\"Commentary\",LANGUAGE=\"ja\",AUTOSELECT=NO,DEFAULT=NO,CHANNELS=\"2\",URI=\"index-a2.m3u8\"\n",
+		"CODECS=\"avc1.42c01e,fLaC\",AUDIO=\"audio8\"\n",
+		"index-v1.m3u8\n",
 	} {
 		if !strings.Contains(s, want) {
 			t.Errorf("missing %q:\n%s", want, s)
 		}
+	}
+	if n := strings.Count(s, "#EXT-X-STREAM-INF"); n != 1 {
+		t.Errorf("want 1 video-only variant, got %d:\n%s", n, s)
+	}
+	if strings.Contains(s, "index-v1-a1.m3u8") {
+		t.Errorf("variant must be video-only, not muxed:\n%s", s)
 	}
 }
 

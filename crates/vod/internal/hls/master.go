@@ -272,6 +272,17 @@ type MasterParams struct {
 func BuildMasterPlaylist(p *MasterParams) ([]byte, error) {
 	muxed := !p.Conf.ForceUnmuxed && !p.SampleAesCENC
 	sets := getAdaptationSets(p.Tracks, muxed)
+	if muxed && len(sets.Audio) > 0 && sets.TotalCount() > 1 {
+		// Deviation from the reference (m3u8_builder.c:1318-1322 keeps the
+		// muxed variant alongside the AUDIO group): hls.js creates separate
+		// audio/video SourceBuffers once an AUDIO group is advertised, then
+		// the muxed init/segments arrive as an "audiovideo" track with no
+		// SourceBuffer to append to — fatal bufferAppendError
+		// (HlsJsTrackRemovedError). Fall back to the unmuxed shape the
+		// reference emits under force_unmuxed_segments: a video-only
+		// variant plus the AUDIO group.
+		sets = getAdaptationSets(p.Tracks, false)
+	}
 
 	if len(sets.Muxed) == 0 && len(sets.Video) == 0 && len(sets.Audio) == 0 {
 		return nil, errNoTracks
