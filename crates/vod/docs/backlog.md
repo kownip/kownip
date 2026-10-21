@@ -254,6 +254,108 @@ or ignore them — so they are feature work, not bugs.
 | TTML (`smpte-tt`) | absent; H2 skips the form | cue timing from the verifier, byte-identical to the reference |
 | Multi-clip / discontinuity (`-c`) | engine is single-clip | playlist + segment boundaries vs the reference |
 
+### B1. Full Matroska element coverage (added 2026-10-21, owner request)
+
+The media server will support chapters, tags and attachments, and vod should
+supply everything it could ask for. Today `internal/mkv` reads only the ~42
+element ids the remuxer needs (SeekHead, Info timescale/duration, Tracks, Cues,
+Cluster/Block). Not read: Tags, Chapters, Attachments, Info Title/MuxingApp/
+WritingApp/DateUTC, Track Name flags beyond what packaging uses, ContentEncodings,
+Colour/Projection, EditionEntry, and everything else in the Matroska spec.
+
+- **Shape**: exposed through `Probe`/`MediaInfo` (new flat DTOs), not the serving
+  path. Extend `internal/ebml` spec tables rather than adding a second parser
+  (decision: go-mkvparse is not adopted). Attachment payloads are fetched by
+  offset (`ReadAt`), never held in the metadata cache.
+- **Constraint**: must not slow or enlarge the serving path; these sections are
+  read on `Probe` only. Missing SeekHead entries for Tags/Chapters/Attachments
+  must be tolerated (the current layout reader rejects a missing Info/Tracks/Cues).
+- **Gate**: for each corpus MKV/WebM, an independent oracle (`mkvmerge -J` or
+  go-mkvparse used test-only) agrees on title, tags, chapters and attachment
+  names/sizes; fuzz target covers the new parsers; bytes read by `Probe` stay
+  bounded by the section sizes.
+- **Not started.** Sequenced after `Probe` (implementation stage 4).
+
+### B2. Persistent index cache in a database (added 2026-10-21, **HIGH priority**: goal is one cold parse per .mkv version)
+
+**Now scheduled as stage 4b in `docs/plans/implementation-plan.md`, which holds the
+agreed flow and decisions.** Summary:
+
+Serialise the result of a full MKV parse (per-track frame tables, aggregates, codec
+extra data, duration) keyed by `ID + File.Version()`, so a warm MKV request does
+zero cluster reads. It also closes the read half of C1 (a cold MKV parse reads the
+whole file) and avoids that entry's blockers, because the blob is the output of the
+same full parse (byte-identical by construction). Matters most for MKV on remote
+storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
+
+- **Shape (owner decisions)**: opt-in `Options.IndexDB *sql.DB`, vod-owned table, no
+  driver import, no size cap on the database. Memory LRU in front, database behind;
+  read-through; only a cold parse writes; MKV only; `Probe` at ingest warms it.
+- **Decided**: memory tier stays at 64 entries for now (see B3); SQL dialects are
+  SQLite and Postgres only.
+- **Size, measured 2026-10-21** (ffprobe packet data, throwaway delta+varint+zlib
+  encoder, not vod's real format): corpus 12 s MKVs 2.4-3.6 KB; 23.7 min anime
+  episode (987 MB, 79,255 frames) 227 KB; 26 min REMUX (7.7 GB, 83,654 frames)
+  389 KB. Tracks frame count, not file size. A 10,000-episode library is roughly
+  2-4 GB. Load/decode time not measured.
+- **Gate**: see stage 4b tests (identical bodies cold vs index, zero cluster bytes
+  warm, bad blobs are misses, one parse and one write under concurrency).
+- **Not started.**
+
+### B3. Memory-tier cap by bytes (added 2026-10-21, deferred by decision)
+
+The in-memory metadata cache is an LRU of 64 entries (`newMetaCache(64)`,
+`internal/httpx/cache.go`), no TTL, counted in entries not bytes. Since C1 an entry
+holds only the MP4 `moov` (tens to hundreds of KB) or the MKV frame tables
+(24 B/frame: about 2 MB for a 24 min episode, roughly 10 MB for a 2 h film by
+extrapolation), so the worst case is about 130 MB (64 episodes) to 600 MB (64
+films). Owner decision: 64 entries is acceptable for now.
+
+- **If it becomes a problem**: cap by bytes (configurable, small default, `0`
+  disables); measure first: process RSS after touching a whole library, and the
+  per-request cost of reloading metadata with the memory tier off (MKV blob decode
+  from the B2 index, MP4 `moov` re-read from storage).
+- **Gate**: RSS stays under the configured cap in a full-library touch test; hit
+  rate and decode cost reported.
+- **Not started.**
+
+### B4. Subtitle extraction from containers (added 2026-10-21)
+
+Today only standalone WebVTT side files are served (`internal/subtitles`, DASH `sub`
+and HLS `seg` `.vtt`). Subtitle tracks inside a video file are not read: the MKV
+parser skips them and MP4 has no mapping (`internal/mp4/tracks.go`). The media server
+will list subtitle choices on the library page (`api.md` `Track.SubtitleFormat`), so
+embedded text subtitles should be servable.
+
+- **Scope**: text formats inside MKV (SRT `S_TEXT/UTF8`, ASS/SSA `S_TEXT/ASS`, WebVTT)
+  and MP4 (`tx3g`/`mov_text`) converted to WebVTT and served through the existing
+  subtitle path. Image-based formats (PGS, VobSub) stay unservable
+  (`subtitle_image_based`) until transcode can burn them in (B5/transcoding).
+- **Open**: styling for ASS (drop, or map a subset to WebVTT cue settings); character
+  encodings other than UTF-8; whether an extraction API (text out, not just a served
+  track) is wanted by the media server.
+- **Gate**: for each corpus subtitle fixture, cue count, timings and text match an
+  independent oracle (`ffmpeg -i f -map 0:s:N -c:s webvtt`); a track listed in
+  `MediaInfo` as servable is served with 200 and one marked unservable is refused with
+  the matching `Reason`; fuzz target on the new parsers.
+- **Not started.** After `Probe` (stage 4), which supplies the track list.
+
+### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
+
+No thumbnail support exists: the reference's JPEG-GOP thumbnails are disabled in this
+configuration (section B table) and the code has only an unused request-class
+constant. Producing an image needs a video decoder, which a remuxer does not have.
+
+- **Decision needed first**: does vod own thumbnails (a thumbnail is a frame from the
+  video) or does the media server run its own tool? It depends on the transcoding
+  work, which will bring a decoder anyway. Related, cheaper building block that
+  already exists: the I-frame playlist (`iframes`) lists keyframe positions, usable
+  for scrub previews; keyframe timestamps could be added to `MediaInfo`.
+- **Gate (once decided)**: a frame at timestamp T matches an `ffmpeg` extract within
+  a stated tolerance, for H.264 and HEVC corpus files; bounded `ReadAt` bytes per
+  thumbnail through `File` (the keyframe plus its dependencies, not the file).
+- **Not started.**
+
 ---
 
 ## C. Performance and operational cost — deferred by decision (2026-10-20)

@@ -1,0 +1,339 @@
+# Public API — `github.com/kownip/vod` (stage 0, DRAFT for approval)
+
+Status: **proposal, nothing implemented; all §9 questions answered.** Exact exported
+declarations for the library refactor (`docs/plans/handoff.md` §2, §5), as agreed in
+discussion on 2026-10-21. These are sketches until compiled in stage 2a/8; field
+names may still move. Items I could not verify in the code are listed at the end of §9.
+
+Everything not listed here stays under `internal/`. DTOs are flat structs with
+JSON tags, **not** re-exports of `internal/media`, so internals can change without
+breaking the media server.
+
+---
+
+## 1. Source and File
+
+```go
+// Source opens media items by ID. The ID is opaque to vod.
+type Source interface {
+    // Open returns ErrNotFound (errors.Is) for an unknown ID.
+    Open(ctx context.Context, id string) (File, error)
+}
+
+// File is one opened media item. Implementations must be safe for concurrent
+// ReadAt, and ReadAt must return an error on a short read (io.ReaderAt contract:
+// n < len(p) implies a non-nil error). vod never serves a truncated segment.
+type File interface {
+    io.ReaderAt
+    io.Closer
+    Size() int64
+    ModTime() time.Time
+    // Version identifies this exact content (ETag, or size+mtime+inode).
+    // Equal Version => identical bytes. It keys the metadata cache.
+    Version() string
+}
+
+// DirSource serves files directly under Root; ID is the file name.
+type DirSource struct{ Root string }
+func (d DirSource) Open(ctx context.Context, id string) (File, error)
+```
+
+```go
+// OpenURL returns a File that reads an http(s) URL with ranged GETs (WebDAV,
+// presigned object-store links, plain HTTP). Size/ModTime/Version come from the
+// first response headers (Content-Length, Last-Modified, ETag); a server without
+// Range support is an error (ErrRangeUnsupported). Includes a small read-ahead and
+// coalescing buffer so the MKV cluster scan does not become thousands of requests.
+// The URL is a bearer credential: it is never logged, never part of a cache key.
+func OpenURL(ctx context.Context, url string, c *http.Client) (File, error)
+
+var ErrRangeUnsupported = errors.New("vod: server does not support range requests")
+```
+
+How an ID becomes bytes (settled in discussion): the client requests
+`/hls/<id>/...`, vod calls `Source.Open(id)`, and **the media server's `Source`
+maps the ID to storage** (an in-process function call, not a network hop). A
+`Source` for remote storage maps the ID to a URL and returns `OpenURL(...)`; for
+local storage it returns a `File` over `os.File` (`DirSource` does this). Parsed
+metadata is cached by `ID + Version`, and the open `File` is kept per item
+(refcounted), so N segment requests cost far fewer than N `Open` calls.
+
+Serving model (settled): vod keeps `Handler()` and serves segments to clients
+directly; the media server issues signed links and vod verifies them through the
+`Authorizer`. The media server MAY proxy the handler behind its own routes; both
+work. Streaming (forward-only) parsing is out of scope.
+
+Decisions: `Open` takes a `ctx` so a WebDAV source can cancel; `File` is
+`io.Closer` because vod refcounts handles (stage 3); `Version()` is required, not
+optional, so cache correctness never depends on mtime alone.
+
+## 2. Engine and Options
+
+```go
+type Options struct {
+    Source            Source        // required
+    SegmentDurationMS uint64        // 0 => 4000
+    CacheSize         int           // memory tier, parsed-asset entries; 0 => 64 (byte cap deferred, backlog B3)
+    IndexDB           *sql.DB       // optional persistent MKV index (stage 4b): memory -> DB -> cold parse; vod owns its table, no driver import; SQLite or Postgres only; nil => memory tier only
+    Authorizer        Authorizer    // nil => allow all
+    Hooks             Hooks         // zero value => no-ops
+    Logger            *slog.Logger  // nil => slog.Default()
+}
+
+func New(opts Options) (*Engine, error)
+func (e *Engine) Close() error                       // waits for in-flight handles
+func (e *Engine) Handler() http.Handler              // see §6 for the URL grammar
+func (e *Engine) Probe(ctx context.Context, id string) (*MediaInfo, error)
+func (e *Engine) Capabilities() Capabilities
+func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error)
+func (e *Engine) Location(id string, t Target) (string, error)
+func (e *Engine) Invalidate(id string)               // drop cached metadata; open requests finish on their handle
+```
+
+`Options.Root`, `BaseURL`, `ManifestURL` and `CacheValidation` are gone:
+validation is always on (the `File.Version` key), and manifests are relative.
+`Logger` changes from `*log.Logger` to `*slog.Logger`.
+`Probe` never goes through the serving cache (handoff §2.11). When `IndexDB` is set,
+a `Probe` that has to cold-parse an MKV also saves its index, so a library scan at
+ingest warms the index (stage 4b).
+
+## 3. MediaInfo
+
+```go
+type MediaInfo struct {
+    ID         string        `json:"id"`
+    Container  string        `json:"container"`   // "mp4", "matroska", "webm", "webvtt"
+    Version    string        `json:"version"`     // File.Version() at probe time
+    SizeBytes  int64         `json:"size_bytes"`
+    DurationMS uint64        `json:"duration_ms"`
+    BitrateBPS uint64        `json:"bitrate_bps"` // 0 if unknown
+    Tracks     []Track       `json:"tracks"`
+    Extra      *Extra        `json:"extra,omitempty"` // reserved for B1, see below
+}
+
+type Track struct {
+    Index     int       `json:"index"`          // position in Tracks, stable per Version
+    Number    int       `json:"number"`         // 1-based ordinal within Type; the v1/a2 number the URL grammar and Target use
+    Type      TrackType `json:"type"`           // "video" | "audio" | "subtitle"
+    Codec     string    `json:"codec"`          // RFC 6381, e.g. "avc1.640028", "mp4a.40.2"; empty for subtitles (see SubtitleFormat)
+    CodecName string    `json:"codec_name"`     // "h264", "aac", "hevc", ...
+    Language  string    `json:"language,omitempty"` // ISO 639-2
+    Title     string    `json:"title,omitempty"`
+    Default   bool      `json:"default"`
+    Forced    bool      `json:"forced,omitempty"`   // subtitles: forced narrative track
+    SubtitleFormat string `json:"subtitle_format,omitempty"` // "webvtt", "srt", "ass", "pgs", ... (image-based formats are unservable until transcode)
+    DurationMS uint64   `json:"duration_ms"`
+    BitrateBPS uint64   `json:"bitrate_bps"`
+    Video     *VideoInfo `json:"video,omitempty"` // Width, Height, FrameRate, HDR
+    Audio     *AudioInfo `json:"audio,omitempty"` // Channels, SampleRate, Layout
+}
+
+type TrackType string // "video" | "audio" | "subtitle"
+
+type VideoInfo struct {
+    Width, Height int
+    FrameRate     float64 // 0 if variable or unknown
+    HDR           string  // "" (SDR) | "hdr10" | "hlg" | "dolby_vision"
+}
+
+type AudioInfo struct {
+    Channels   int
+    SampleRate int
+    Layout     string // "mono", "stereo", "5.1", ...
+}
+
+// Extra is where B1 (docs/backlog.md) lands: Tags, Chapters, Attachments.
+// Declared now as an empty struct so adding fields is not a breaking change.
+type Extra struct{}
+```
+
+Decisions: tracks are addressed by `Number` (per type, 1-based, the same numbers the
+URL grammar uses: `v1`, `a2`); `Index` is the position in `Tracks`, valid for one
+`Version`. No stable container IDs (TrackUID / track_ID). The track list carries what a
+library page needs to show: language, title, codec, channels/layout, default, forced.
+`Extra` is reserved but empty until backlog B1.
+
+## 4. Targets, verdicts, capabilities
+
+```go
+type Protocol string // "hls" | "dash"
+type Packager string // "mpegts" | "fmp4" | "webm"
+type Mode string     // "remux" | "transcode" (transcode reserved, never returned yet)
+
+type Target struct {
+    Protocol Protocol `json:"protocol"`
+    Packager Packager `json:"packager"`
+
+    // Track selection, made by the media server from MediaInfo before the
+    // stream is requested (library page choice or saved preference). Numbers
+    // are Track.Number. With all three zero, the manifest lists every track and
+    // the container's own defaults apply.
+    Video        int  `json:"video,omitempty"`     // 0 = default video track
+    Audio        int  `json:"audio,omitempty"`     // 0 = default audio track
+    Subtitle     int  `json:"subtitle,omitempty"`  // 0 = no subtitle selected (none is the default)
+    OnlySelected bool `json:"only_selected,omitempty"` // true: manifest lists only the selected tracks;
+                                                       // false: selected tracks are the defaults, the rest stay listed so a player menu can switch
+}
+
+type Verdict struct {
+    OK      bool           `json:"ok"`
+    Mode    Mode           `json:"mode"`            // meaningful only if OK
+    Tracks  []TrackVerdict `json:"tracks"`          // one per MediaInfo track
+}
+
+type TrackVerdict struct {
+    Index   int    `json:"index"`
+    Served  bool   `json:"served"`
+    Reason  Reason `json:"reason,omitempty"` // set when !Served
+}
+
+// Reason is a stable, machine-readable code. Image-based subtitles are refused
+// with "subtitle_image_based" for now; once transcode exists the same track can
+// get a verdict of OK with Mode "transcode" (burned into the video).
+type Reason string // "codec_unsupported_for_target" | "no_av_tracks" |
+                   // "subtitle_only" | "subtitle_image_based" |
+                   // "container_unsupported" | ...
+
+type Capabilities struct {
+    Version int            `json:"version"` // bumped when the matrix changes
+    Entries []CapabilityEntry `json:"entries"`
+}
+
+type CapabilityEntry struct {
+    Target Target `json:"target"`
+    Codec  string `json:"codec"`   // codec_name, e.g. "h264"
+    Mode   Mode   `json:"mode"`
+}
+```
+
+`ClientProfile` (what a client can play) is a **media-server type**, not ours
+(decided): vod advertises `Capabilities`; the media server intersects it with its
+client. This revises the handoff sketch, which listed it as a vod DTO.
+
+`CanServe` evaluates the whole `Target`: `TrackVerdict.Served` means "this track
+would appear in the manifest for this Target". A `Target` naming a `Number` that
+does not exist is an error, not a verdict.
+
+The matrix is generated from **one table** that the handler also reads, so
+`CanServe` cannot drift from the HTTP status (stage 5).
+
+## 5. Authorizer, Hooks, errors
+
+```go
+// Authorizer runs on every request the Handler serves, including segments, Range
+// and HEAD. Return a non-nil error to refuse: ErrUnauthorized => 401,
+// ErrForbidden => 403, ErrNotFound => 404, anything else => 500.
+type Authorizer func(r *http.Request, id string) error
+
+// Hooks report what vod did, for logging, metrics and later debugging. Optional;
+// the zero value is a set of no-ops. Hooks never carry video bytes, request URLs
+// with tokens, or storage URLs (those are credentials).
+//
+// Called synchronously after the work finished (after the response is written for
+// OnRequest). Must return quickly and must not block; a panic in a hook is
+// recovered and logged, and never fails the request.
+type Hooks struct {
+    OnRequest func(RequestEvent)
+    OnLoad    func(LoadEvent)
+}
+
+type RequestEvent struct {
+    ID       string        // the item ID
+    Kind     string        // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle"
+    Segment  int           // segment number for Kind "segment", else 0
+    Status   int           // HTTP status written
+    Bytes    int64         // body bytes written
+    Range    bool          // request carried a Range header
+    StartMS, EndMS uint64  // media time covered by a "segment"/"fragment" response, else 0 (optional;
+                           // lets the media server map a request to a position; a rough signal only,
+                           // players fetch ahead, so real watch time comes from player heartbeats)
+    Duration time.Duration // total handler time
+    Err      error         // set when Status >= 400; a typed error where one applies
+}
+
+type LoadEvent struct {
+    ID        string
+    Version   string        // File.Version() the metadata belongs to
+    Source    string        // "index" (database hit) | "parse" (read from the file: a full cold
+                            // parse for MKV, a metadata read for MP4). Fired only on a memory
+                            // miss, never per request.
+    IndexSaved bool         // Source "parse" of an MKV with IndexDB set: whether the save succeeded
+    ReadAtCalls int         // File.ReadAt calls made by this load
+    BytesRead int64         // bytes read from the File by this load
+    Duration  time.Duration
+    Err       error
+}
+
+var (
+    ErrNotFound          = errors.New("vod: not found")
+    ErrUnsupportedFormat = errors.New("vod: unsupported container format")
+    ErrUnsupportedCodec  = errors.New("vod: unsupported codec for target")
+    ErrUnauthorized      = errors.New("vod: unauthorized")
+    ErrForbidden         = errors.New("vod: forbidden")
+)
+```
+
+## 6. URL grammar and mounting
+
+Today: `/local/<hls|hlsfmp4|dash>/content/<file>/<artifact>`. Proposed:
+
+```
+/<hls|hlsfmp4|dash>/<id>/<artifact>        e.g.  /hls/9f3a/master.m3u8
+```
+
+- `Handler()` serves paths **without** a prefix; the media server mounts it with
+  `http.StripPrefix("/video", e.Handler())`. The mount path is the media server's
+  business because manifests are relative-only (handoff §2.5).
+- `Location(id, Target)` returns the relative path (`hls/9f3a/master.m3u8`); the
+  media server prepends its own mount and origin and signs it if it wants.
+- `<id>` is a single path segment, percent-decoded then passed to `Source.Open`.
+  Slashes in an ID must be escaped by the caller (`url.PathEscape`).
+- With a track selection in `Target`, `Location` returns the path of the manifest for
+  that selection; its exact form depends on the unverified token support listed at the
+  end of §9.
+- The `/local/` prefix and the `content/` segment are dropped. This is a breaking
+  grammar change, so it lands in its own stage and the snapshot suite shows it
+  as a reviewed diff.
+
+## 7. What changes for `cmd/vod`
+
+It builds `e, _ := vod.New(Options{Source: DirSource{Root}})` and serves `e.Handler()`
+at `/local/` with `StripPrefix`, plus a small shim that rewrites
+`/local/<proto>/content/<file>/<x>` to `/<proto>/<file>/<x>`, so the dev curl commands in
+`docs/request-flow.md` keep working. Library-only for now.
+
+## 8. Not in this API (deferred, logged)
+
+Thumbnails, subtitle extraction, transcoding (`Mode "transcode"` is reserved),
+full Matroska metadata (backlog B1), AES-128, live/growing files.
+
+## 9. Questions
+
+Resolved (owner, 2026-10-21; all six questions):
+1. **URL grammar:** drop `/local/` and `content/`; the media server mounts the handler
+   under any prefix it likes (manifests are relative).
+2. **Track addressing:** per-type 1-based `Number`, matching the URL grammar's `v1`/`a2`;
+   no stable container ids.
+3. **Track selection:** `Target` carries it (made before the stream request from the
+   library page / saved preferences); `OnlySelected` chooses between listing only those
+   tracks or marking them default while keeping the rest listed.
+4. **`ClientProfile`:** lives in the media server.
+5. **`Hooks`:** kept, so the media server gets information back for later debugging.
+   `OnRequest` and `OnLoad` as in §5; `OnLoad` fires on a memory miss only and
+   `LoadEvent.Source` distinguishes an index (database) hit from a parse, and
+   `ReadAtCalls`/`BytesRead` make a slow remote source visible. No tokens or storage URLs in events.
+6. **IDs (§6):** the media server uses a UUID per video item. vod treats the ID as an
+   **opaque string** (one percent-decoded path segment, compared exactly, no UUID
+   validation) so the scheme can change later. The media server must always send one
+   canonical form (lowercase), because upper- and lower-case spellings would be two
+   cache entries. A UUID is not an access check: segment requests still carry a signed
+   token verified by the `Authorizer`. Only `DirSource` is stricter (a plain file name).
+
+Unverified, to check before stage 6: whether `master.m3u8` accepts the `v`/`a` track
+tokens, how subtitle tracks are selected in each protocol, and whether alternate audio
+is presented as separate renditions in every protocol/packager (needed for in-player
+audio switching). Also unverified: how `Packager` maps to today's locations. `/hls/`
+is the AUTO container (MPEG-TS for AVC/audio, fMP4 for HEVC), `/hlsfmp4/` forces fMP4,
+and the DASH WebM path is chosen somewhere in `dash` today; `Target{hls, mpegts}` must
+not promise TS where the engine would pick fMP4. Resolve in stage 5 together with the
+capability table.
