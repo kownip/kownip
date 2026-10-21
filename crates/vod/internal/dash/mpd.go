@@ -166,6 +166,10 @@ type Input struct {
 	// AudioFilteringNeeded selects the accurate-durations fallback the C
 	// applies when the main track is audio and audio filtering is on.
 	AudioFilteringNeeded bool
+	// DefaultAudioTrack is the position in Clips[0] of the audio track that
+	// must lead the audio AdaptationSets (the -da<N> token); -1 means none.
+	// DASH has no DEFAULT flag, so position is the only way to express it.
+	DefaultAudioTrack int
 }
 
 // InvalidClipIndex mirrors INVALID_CLIP_INDEX (vod/media_set.h:14).
@@ -176,10 +180,12 @@ const InvalidSequenceIndex = ^uint32(0)
 
 // adaptationSet ports adaptation_set_t (vod/manifest_utils.h:29-35): a group
 // of same-type tracks sharing one addressing strategy. tracks holds indexes
-// into the clip-0 track row, in filtered order.
+// into the clip-0 track row, in filtered order. id is the AdaptationSet id
+// assigned before any -da reordering, so moving a set keeps its id.
 type adaptationSet struct {
 	mediaType media.MediaType
 	tracks    []int
+	id        uint32
 }
 
 // BuildMPD ports dash_packager_build_mpd (vod/dash/dash_packager.c:1280).
@@ -205,6 +211,15 @@ func BuildMPD(cfg Config, segConf *segment.Conf, baseURL string, in Input) (stri
 	// get the adaptation sets (manifest_utils_get_adaptation_sets with
 	// ADAPTATION_SETS_FLAG_MULTI_CODEC, dash_packager.c:1320)
 	sets := groupAdaptationSets(clips[0])
+	// AdaptationSet ids are assigned in manifest order. The -da reordering
+	// below moves a set without renumbering it, so an id always names the same
+	// content across selections.
+	for i := range sets {
+		sets[i].id = uint32(i + 1)
+	}
+	if in.DefaultAudioTrack >= 0 {
+		sets = moveDefaultAudioFirst(sets, in.DefaultAudioTrack)
+	}
 
 	// get segment durations and count for each media type
 	// (dash_packager.c:1330-1349)
@@ -298,7 +313,6 @@ func BuildMPD(cfg Config, segConf *segment.Conf, baseURL string, in Input) (stri
 		durs:    durs,
 		cursors: cursors,
 		acc:     &acc,
-		adaptID: 1,
 	}
 
 	for clip := 0; clip < periodCount; clip++ {
@@ -495,6 +509,46 @@ func groupAdaptationSets(tracks []Track) []adaptationSet {
 		}
 	}
 	return ordered
+}
+
+// moveDefaultAudioFirst moves the audio AdaptationSet that holds the given
+// clip-0 track position to the first audio position. Everything else keeps
+// its relative order, and the sets keep the ids they were assigned before the
+// move (DASH has no DEFAULT attribute, so position is the whole selection).
+func moveDefaultAudioFirst(sets []adaptationSet, track int) []adaptationSet {
+	audioFirst, move := -1, -1
+	for i, s := range sets {
+		if s.mediaType != media.MediaTypeAudio {
+			continue
+		}
+		if audioFirst < 0 {
+			audioFirst = i
+		}
+		for _, ti := range s.tracks {
+			if ti == track {
+				move = i
+				break
+			}
+		}
+		if move >= 0 {
+			break
+		}
+	}
+	if move < 0 || move == audioFirst {
+		return sets
+	}
+	moved := sets[move]
+	out := make([]adaptationSet, 0, len(sets))
+	for i, s := range sets {
+		if i == audioFirst {
+			out = append(out, moved)
+		}
+		if i == move {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
 }
 
 // durationsForType computes one media type's segment durations, mirroring the
@@ -714,7 +768,6 @@ type periodCtx struct {
 	durs    [media.MediaTypeCount]*segment.SegmentDurations
 	cursors []int
 	acc     *accum
-	adaptID uint32
 	subID   uint32
 	clip    int
 }
@@ -814,9 +867,8 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 				"        maxWidth=\"%d\"\n"+
 				"        maxHeight=\"%d\"\n"+
 				"        maxFrameRate=\"%s\">\n",
-				c.adaptID, c.acc.maxWidth, c.acc.maxHeight,
+				set.id, c.acc.maxWidth, c.acc.maxHeight,
 				frameRate(c.acc.maxFramerateDuration))
-			c.adaptID++
 
 		case media.MediaTypeAudio:
 			ref := tracks[set.tracks[0]]
@@ -830,14 +882,13 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 					"        lang=\"%s\"\n"+
 					"        label=\"%s\"\n"+
 					"        segmentAlignment=\"true\">\n",
-					c.adaptID, dashLang(ref.Info.Tags.LangStr), ref.Info.Tags.Label)
+					set.id, dashLang(ref.Info.Tags.LangStr), ref.Info.Tags.Label)
 			} else {
 				// port of VOD_DASH_MANIFEST_ADAPTATION_HEADER_AUDIO
 				fmt.Fprintf(b, "    <AdaptationSet\n"+
 					"        id=\"%d\"\n"+
-					"        segmentAlignment=\"true\">\n", c.adaptID)
+					"        segmentAlignment=\"true\">\n", set.id)
 			}
-			c.adaptID++
 			if ref.Info.CodecID == media.CodecEAC3 {
 				// port of VOD_DASH_MANIFEST_AUDIO_CHANNEL_CONFIG_EAC3
 				var layout uint64

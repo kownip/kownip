@@ -174,6 +174,8 @@ type Target struct {
     Subtitle     int  `json:"subtitle,omitempty"`  // 0 = no subtitle selected (none is the default)
     OnlySelected bool `json:"only_selected,omitempty"` // true: manifest lists only the selected tracks;
                                                        // false: selected tracks are the defaults, the rest stay listed so a player menu can switch
+    // On the wire (Location, §6): OnlySelected uses master-v<V>-a<A>; with
+    // OnlySelected false, Audio becomes the new da<N> default-audio token.
 }
 
 type Verdict struct {
@@ -311,8 +313,22 @@ Today: `/local/<hls|hlsfmp4|dash>/content/<file>/<artifact>`. Proposed:
 - `<id>` is a single path segment, percent-decoded then passed to `Source.Open`.
   Slashes in an ID must be escaped by the caller (`url.PathEscape`).
 - With a track selection in `Target`, `Location` returns the path of the manifest for
-  that selection; its exact form depends on the unverified token support listed at the
-  end of §9.
+  that selection. The selection is carried in the existing track tokens:
+  - `OnlySelected`: `master-v<V>-a<A>.m3u8` / `manifest-v<V>-a<A>.mpd`; a zero
+    `Video`/`Audio` omits that token, which means "all tracks of that type".
+  - `OnlySelected == false` with `Audio = N`: the existing `v`/`a` tokens stay
+    available, and the new `da<N>` token ("default audio N") marks audio N as the
+    rendition default while every track stays listed. `da` combines with `v`/`a`
+    in any order. HLS emits `DEFAULT=YES` on that rendition (the others
+    `DEFAULT=NO`); DASH has no default flag, so the selected audio's
+    `AdaptationSet` moves to the first audio position. `da` naming a track that
+    does not exist is a 400, like any other bad track token.
+  - `Subtitle > 0` is an error for now (backlog B4).
+  - A container default (Matroska `TrackFlagDefault`) applies when no `da` token
+    is present; ISO BMFF has no flag and keeps "first track of each type".
+  - The mount path is the media server's; `Location` returns
+    `hls/<id>/master.m3u8`, `hlsfmp4/<id>/master.m3u8` or `dash/<id>/manifest.mpd`
+    with the ID percent-escaped as one path segment.
 - The `/local/` prefix and the `content/` segment are dropped. This is a breaking
   grammar change, so it lands in its own stage and the snapshot suite shows it
   as a reviewed diff.

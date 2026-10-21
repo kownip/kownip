@@ -355,11 +355,14 @@ func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset)
 	return nil, httpx.NotFound("unhandled request")
 }
 
-// hlsTracks adapts rescaled media tracks to the hls builder view.
-func hlsTracks(tracks []media.Track) []*hls.Track {
+// hlsTracks adapts rescaled media tracks to the hls builder view. Matroska
+// carries a real per-track default flag; ISO BMFF has none, so only MKV tells
+// the master to follow the container instead of its first-group fallback.
+func hlsTracks(asset *httpx.Asset, tracks []media.Track) []*hls.Track {
+	containerDefaults := asset != nil && asset.Format == media.FormatIDMKV
 	out := make([]*hls.Track, len(tracks))
 	for i := range tracks {
-		t := hls.TrackFromMediaInfo(&tracks[i].MediaInfo, tracks[i].Index, tracks[i].MediaInfo.CodecName)
+		t := hls.TrackFromMediaInfo(&tracks[i].MediaInfo, tracks[i].Index, tracks[i].MediaInfo.CodecName, containerDefaults)
 		out[i] = &t
 	}
 	return out
@@ -372,11 +375,11 @@ func hlsTracks(tracks []media.Track) []*hls.Track {
 // ngx_http_vod_hls_get_container_format
 // (reference/nginx-vod-module/ngx_http_vod_hls.c:78-97) with the location's
 // configured format; encryption is always none on this server.
-func hlsContainer(route *httpx.Route, tracks []media.Track) hls.ContainerFormat {
+func hlsContainer(route *httpx.Route, asset *httpx.Asset, tracks []media.Track) hls.ContainerFormat {
 	if route.Proto == httpx.ProtoHLSFMP4 {
 		return hls.ContainerFMP4
 	}
-	return hls.SelectContainerForTracks(hls.ContainerAuto, hlsTracks(tracks), hls.EncNone)
+	return hls.SelectContainerForTracks(hls.ContainerAuto, hlsTracks(asset, tracks), hls.EncNone)
 }
 
 func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
@@ -401,8 +404,8 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 	}
 	conf := hls.DefaultConfig()
 	base := baseURL(r, requestDir(r.URL.EscapedPath()))
-	ht := hlsTracks(tracks)
-	container := hlsContainer(route, tracks)
+	ht := hlsTracks(asset, tracks)
+	container := hlsContainer(route, asset, tracks)
 	if container != hls.ContainerFMP4 {
 		// The I-frame gate may open (TS container): fill the key-frame
 		// bitrates the reference computes in its master-request parse
@@ -427,6 +430,7 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 		MediaTypeVOD:      true,
 		ClipCount:         1,
 		HasMultiSequences: false,
+		DefaultAudio:      route.DefaultAudio,
 	})
 	if err != nil {
 		return nil, err
@@ -451,7 +455,7 @@ func (s *Server) handleIframe(route *httpx.Route, asset *httpx.Asset) (*response
 	if err != nil {
 		return nil, err
 	}
-	if hlsContainer(route, tracks) == hls.ContainerFMP4 {
+	if hlsContainer(route, asset, tracks) == hls.ContainerFMP4 {
 		return nil, httpx.BadRequest("iframes playlist not supported with fmp4 container")
 	}
 	conf := hls.DefaultConfig()
@@ -467,7 +471,7 @@ func (s *Server) handleIframe(route *httpx.Route, asset *httpx.Asset) (*response
 	body, err := hls.BuildIframePlaylist(&hls.IframeParams{
 		Conf:           conf,
 		TargetDuration: target,
-		Tracks:         hlsTracks(tracks),
+		Tracks:         hlsTracks(asset, tracks),
 		Entries:        entries,
 	})
 	if err != nil {
@@ -489,7 +493,7 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 	var durs *segment.SegmentDurations
 	if asset.Subtitle != nil {
 		durs, err = s.engine.ManifestDurations(asset)
-	} else if hlsContainer(route, tracks) == hls.ContainerFMP4 {
+	} else if hlsContainer(route, asset, tracks) == hls.ContainerFMP4 {
 		// fMP4 segments start on a video key frame (aligned grid); TS
 		// keeps the nominal grid the reference emits.
 		durs, err = s.engine.ManifestDurationsForTracksAligned(asset, tracks)
@@ -505,9 +509,9 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 		Conf:            conf,
 		BaseURL:         base,
 		SegmentsBaseURL: base,
-		Container:       hlsContainer(route, tracks),
+		Container:       hlsContainer(route, asset, tracks),
 		Set: hls.PlaylistSet{
-			Tracks:          hlsTracks(tracks),
+			Tracks:          hlsTracks(asset, tracks),
 			MediaTypeVOD:    true,
 			PresentationEnd: true,
 		},
@@ -598,6 +602,18 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 	}
 	cfg := dash.DefaultConfig()
 	base := baseURL(r, requestDir(r.URL.EscapedPath()))
+	// DASH has no DEFAULT attribute, so the -da<N> selection is expressed by
+	// moving that audio track's AdaptationSet to the first audio position.
+	defaultAudio := -1
+	if route.DefaultAudio > 0 {
+		for i := range tracks {
+			if tracks[i].MediaInfo.MediaType == media.MediaTypeAudio &&
+				int(tracks[i].Index)+1 == route.DefaultAudio {
+				defaultAudio = i
+				break
+			}
+		}
+	}
 	// Timing carries no clip timeline (nil Durations) for local files —
 	// exactly like the reference's media_set (segmenter_get_segment_durations
 	// then derives per-type totals via segmenter_get_total_duration, so
@@ -614,6 +630,8 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 		// max-over-tracks helper the init segment uses.
 		Timing: media.ClipTiming{TotalDuration: httpx.TrackSetDurationMillis(tracks)},
 		Clips:  [][]dash.Track{dt},
+
+		DefaultAudioTrack: defaultAudio,
 	})
 	if err != nil {
 		return nil, err

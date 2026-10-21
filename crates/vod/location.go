@@ -1,0 +1,76 @@
+package vod
+
+// Location (stage 5b, docs/api.md §4/§6).
+//
+// The stream selection travels in the URL, so Location is a pure string
+// builder: the media server can sign the returned path and the manifest it
+// names carries exactly that selection. The path has no leading slash and no
+// mount prefix; the caller prepends its own origin and mount.
+//
+// The token vocabulary is the handler's own:
+//
+//	hls+mpegts  hls/<id>/master[-v<V>][-a<A>| -da<A>].m3u8
+//	hls+fmp4    hlsfmp4/<id>/master...
+//	dash+*      dash/<id>/manifest...mpd
+//
+// OnlySelected uses the existing v/a tokens (a zero Number omits the token,
+// meaning "all tracks of that type"). Without it the manifest still lists all
+// tracks and -da<N> marks audio N as the default; the container's own flags
+// apply when no -da token is present. Subtitle selection has no packaging path
+// yet (backlog B4).
+
+import (
+	"errors"
+	"fmt"
+	"net/url"
+
+	"github.com/kownip/vod/internal/capability"
+)
+
+// Location returns the relative path of the manifest for id and t, e.g.
+// "hls/9f3a/master-v1-a2.m3u8". The ID is escaped as one path segment.
+func Location(id string, t Target) (string, error) {
+	if !capability.Valid(string(t.Protocol), string(t.Packager)) {
+		return "", fmt.Errorf("%w: %s+%s target", ErrUnsupportedFormat, t.Protocol, t.Packager)
+	}
+	for _, sel := range []struct {
+		name string
+		n    int
+	}{
+		{"video", t.Video},
+		{"audio", t.Audio},
+		{"subtitle", t.Subtitle},
+	} {
+		if sel.n < 0 {
+			return "", fmt.Errorf("vod: negative %s track number %d", sel.name, sel.n)
+		}
+	}
+	if t.Subtitle > 0 {
+		// There is no MKV/MP4 subtitle packaging yet; guessing a manifest
+		// name would produce a URL that does not serve the selection.
+		return "", errors.New("vod: subtitle selection is not supported yet (backlog B4)")
+	}
+
+	var dir, name, ext string
+	switch t.Protocol {
+	case ProtocolHLS:
+		dir, name, ext = "hls", "master", ".m3u8"
+		if t.Packager == PackagerFMP4 {
+			dir = "hlsfmp4"
+		}
+	case ProtocolDASH:
+		dir, name, ext = "dash", "manifest", ".mpd"
+	}
+
+	if t.Video > 0 {
+		name += fmt.Sprintf("-v%d", t.Video)
+	}
+	if t.Audio > 0 {
+		if t.OnlySelected {
+			name += fmt.Sprintf("-a%d", t.Audio)
+		} else {
+			name += fmt.Sprintf("-da%d", t.Audio)
+		}
+	}
+	return dir + "/" + url.PathEscape(id) + "/" + name + ext, nil
+}

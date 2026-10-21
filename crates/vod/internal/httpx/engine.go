@@ -1066,6 +1066,21 @@ func (e *Engine) ServeTracks(route *Route, asset *Asset) ([]media.Track, error) 
 	if err != nil {
 		return nil, err
 	}
+	// The -da<N> default-audio token names a per-type Number; it is a 400
+	// when no served audio track carries it (like any other bad track token).
+	if route.DefaultAudio > 0 {
+		found := false
+		for i := range tracks {
+			if tracks[i].MediaInfo.MediaType == media.MediaTypeAudio &&
+				int(tracks[i].Index)+1 == route.DefaultAudio {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, BadRequest("default audio track %d does not exist", route.DefaultAudio)
+		}
+	}
 	out := make([]media.Track, len(tracks))
 	for i, t := range tracks {
 		out[i] = t

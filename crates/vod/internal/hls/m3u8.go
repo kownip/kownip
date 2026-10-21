@@ -64,7 +64,13 @@ type Track struct {
 // TrackFromMediaInfo adapts a demuxed track. codecName is the RFC 6381 name
 // (codec.CodecName); sequence and file addressing is filled by the router
 // (T8), which knows the request's sequences.
-func TrackFromMediaInfo(info *media.MediaInfo, index uint32, codecName string) Track {
+//
+// containerDefaults says the demuxer carries a real per-track default flag
+// (Matroska TrackFlagDefault, whose absent form means true). The master then
+// follows the container instead of its "first group is default" fallback;
+// ISO BMFF has no such flag, so callers pass false there and the old
+// behaviour is unchanged.
+func TrackFromMediaInfo(info *media.MediaInfo, index uint32, codecName string, containerDefaults bool) Track {
 	t := Track{
 		MediaType:        info.MediaType,
 		Index:            index,
@@ -77,6 +83,10 @@ func TrackFromMediaInfo(info *media.MediaInfo, index uint32, codecName string) T
 		Label:            info.Tags.Label,
 		LangStr:          info.Tags.LangStr,
 		FileURI:          "",
+	}
+	if containerDefaults {
+		t.DefaultSet = true
+		t.IsDefault = info.Tags.IsDefault
 	}
 	if info.Video != nil {
 		t.Width = info.Video.Width

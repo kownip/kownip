@@ -265,6 +265,11 @@ type MasterParams struct {
 	ClipCount            uint32
 	AudioFilteringNeeded bool
 	HasMultiSequences    bool
+	// DefaultAudio is the 1-based per-type Number of the audio track that
+	// becomes DEFAULT=YES in its rendition while every track stays listed
+	// (the -da<N> token). Zero keeps the container flags (DefaultSet) or the
+	// first-group fallback.
+	DefaultAudio int
 }
 
 // BuildMasterPlaylist ports m3u8_builder_build_master_playlist
@@ -527,7 +532,21 @@ func appendExtXMediaTags(out []byte, p *MasterParams, groups [][]*Track, mt medi
 			out = append(out, rep.LangStr...)
 			out = append(out, "\","...)
 		}
-		if !rep.DefaultSet {
+		// The -da<N> token wins over both the container flag and the
+		// first-group fallback: exactly the selected group is DEFAULT=YES.
+		defaultSet := rep.DefaultSet
+		isDefault := rep.IsDefault
+		if mt == media.MediaTypeAudio && p.DefaultAudio > 0 {
+			defaultSet = true
+			isDefault = false
+			for _, t := range g {
+				if t != nil && int(t.Index)+1 == p.DefaultAudio {
+					isDefault = true
+					break
+				}
+			}
+		}
+		if !defaultSet {
 			// is_default < 0: the first set is default
 			// (m3u8_builder.c:1017-1021)
 			if gi == 0 {
@@ -535,7 +554,7 @@ func appendExtXMediaTags(out []byte, p *MasterParams, groups [][]*Track, mt medi
 			} else {
 				out = append(out, "AUTOSELECT=NO,DEFAULT=NO,"...)
 			}
-		} else if rep.IsDefault {
+		} else if isDefault {
 			out = append(out, "AUTOSELECT=YES,DEFAULT=YES,"...)
 		} else {
 			out = append(out, "AUTOSELECT=NO,DEFAULT=NO,"...)

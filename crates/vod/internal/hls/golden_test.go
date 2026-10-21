@@ -149,7 +149,7 @@ func renderGolden(t *testing.T, c goldenCase) (index, master []byte) {
 		if uint64(mt.DurationMillis) > maxMs {
 			maxMs = uint64(mt.DurationMillis)
 		}
-		tr := TrackFromMediaInfo(mt, ta.Tracks[i].Index, codec.CodecName(mt, nil))
+		tr := TrackFromMediaInfo(mt, ta.Tracks[i].Index, codec.CodecName(mt, nil), false)
 		tr.MinFrameDuration = minFrameDuration(ta.Tracks[i].Frames)
 		if !c.noKeyFrameBitrate {
 			tr.KeyFrameBitrate = keyFrameBitrate(ta.Tracks[i].Frames, mt.Timescale, mt.FullDuration)

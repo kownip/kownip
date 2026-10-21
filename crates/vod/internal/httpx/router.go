@@ -139,6 +139,10 @@ type Route struct {
 	ClipIndex uint32
 	// Version is the -x<N> token minus 1 (request_params_t.version).
 	Version uint32
+	// DefaultAudio is the -da<N> token: the 1-based per-type Number of the
+	// audio track that becomes the manifest default while every track stays
+	// listed. Zero means "no da token".
+	DefaultAudio int
 }
 
 const invalidClipIndex = ^uint32(0)
@@ -449,7 +453,7 @@ func tokenize(rest string, flags uint32, route *Route) error {
 			return err
 		}
 	}
-	if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") {
+	if isTrackToken(s) {
 		var err error
 		s, err = parseTrackTokens(s, route)
 		if err != nil {
@@ -527,7 +531,7 @@ func parseSequenceSelectors(s string, route *Route) (string, error) {
 			return s, nil
 		}
 		s = skipDash(s)
-		if strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") {
+		if isTrackToken(s) {
 			var err error
 			s, err = parseTrackTokens(s, route)
 			if err != nil {
@@ -596,42 +600,73 @@ func parseClipIndex(s string, route *Route) (string, error) {
 	return skipDash(next), nil
 }
 
-// parseTrackTokens ports ngx_http_vod_extract_track_tokens (:139-207):
-// v/a + optional index (absent or 0 = all streams of the type), '-'
-// separated. An index above MAX_TRACK_COUNT sets nothing (reference logs a
-// warning); anything else terminates the token run and the caller fails the
-// request unless the remainder parses as a further known token.
+// isTrackToken reports whether s starts a v/a/da token run.
+func isTrackToken(s string) bool {
+	return strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") ||
+		strings.HasPrefix(s, "da")
+}
+
+// parseTrackTokens ports ngx_http_vod_extract_track_tokens (:139-207) and
+// adds the stage-5b -da<N> token: v/a + optional index (absent or 0 = all
+// streams of the type), '-' separated. An index above MAX_TRACK_COUNT sets
+// nothing (reference logs a warning); anything else terminates the token run
+// and the caller fails the request unless the remainder parses as a further
+// known token.
+//
+// The masks are cleared lazily, on the first v/a token: a run made only of
+// -da<N> leaves the descriptor's defaults alone (the master and the DASH
+// manifest select every track), so `master-da2.m3u8` lists all tracks with a2
+// as the default. -da<N> is order-insensitive like the other track tokens; the
+// existence of track N is checked by ServeTracks, where the asset is known.
 func parseTrackTokens(s string, route *Route) (string, error) {
-	for mt := 0; mt < int(media.MediaTypeCount); mt++ {
-		for i := range route.TracksMask[mt] {
-			route.TracksMask[mt][i] = 0
+	cleared := false
+	clearMasks := func() {
+		if cleared {
+			return
+		}
+		cleared = true
+		for mt := 0; mt < int(media.MediaTypeCount); mt++ {
+			for i := range route.TracksMask[mt] {
+				route.TracksMask[mt][i] = 0
+			}
 		}
 	}
 	for {
 		if s == "" {
 			break
 		}
-		var mt media.MediaType
-		switch s[0] {
-		case 'v':
-			mt = media.MediaTypeVideo
-		case 'a':
-			mt = media.MediaTypeAudio
-		default:
-			return s, nil
-		}
-		s = s[1:]
-		var idx uint32
-		i := 0
-		for i < len(s) && s[i] >= '0' && s[i] <= '9' {
-			idx = idx*10 + uint32(s[i]-'0')
-			i++
-		}
-		s = s[i:]
-		if idx == 0 {
-			media.TrackMaskSetAll(&route.TracksMask[mt])
-		} else if idx <= media.MaxTrackCount {
-			media.TrackMaskSetBit(&route.TracksMask[mt], idx-1)
+		if strings.HasPrefix(s, "da") {
+			rest := s
+			idx, next, err := parseUintToken(s[2:])
+			if err != nil || idx == 0 || idx > media.MaxTrackCount {
+				return s, BadRequest("failed to parse default audio track in %q", rest)
+			}
+			route.DefaultAudio = int(idx)
+			s = next
+		} else {
+			var mt media.MediaType
+			switch s[0] {
+			case 'v':
+				mt = media.MediaTypeVideo
+			case 'a':
+				mt = media.MediaTypeAudio
+			default:
+				return s, nil
+			}
+			clearMasks()
+			s = s[1:]
+			var idx uint32
+			i := 0
+			for i < len(s) && s[i] >= '0' && s[i] <= '9' {
+				idx = idx*10 + uint32(s[i]-'0')
+				i++
+			}
+			s = s[i:]
+			if idx == 0 {
+				media.TrackMaskSetAll(&route.TracksMask[mt])
+			} else if idx <= media.MaxTrackCount {
+				media.TrackMaskSetBit(&route.TracksMask[mt], idx-1)
+			}
 		}
 		if s == "" {
 			break
