@@ -9,9 +9,9 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/internal/httpx"
-	"vodserver/internal/media"
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/httpx"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/segment"
 )
 
 func vTrack(index uint32) *Track {

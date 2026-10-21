@@ -4,7 +4,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // FragmentParams are the inputs to AssembleFragment: one request track with

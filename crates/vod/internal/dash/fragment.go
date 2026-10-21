@@ -15,8 +15,8 @@
 package dash
 
 import (
-	"vodserver/internal/media"
-	"vodserver/internal/mp4"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mp4"
 )
 
 // EarliestPresentationTime ports dash_packager_get_earliest_pres_time

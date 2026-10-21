@@ -30,7 +30,7 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func mustDecodeHex(t *testing.T, s string) []byte {

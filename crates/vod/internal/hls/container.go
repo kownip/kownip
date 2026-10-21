@@ -5,7 +5,7 @@
 package hls
 
 import (
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // SelectContainer ports ngx_http_vod_hls_get_container_format

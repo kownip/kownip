@@ -4,7 +4,7 @@ import (
 	"fmt"
 	"sort"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // This file ports the frame-table walk: the trak_atom_parsers order

@@ -6,7 +6,7 @@ import (
 	"os"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Limit tests: every reference resource limit (vod/media_format.h:22-37)

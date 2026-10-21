@@ -3,7 +3,7 @@ package webm
 import (
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Matroska CodecID strings for the DASH-WebM codec set, porting the traject

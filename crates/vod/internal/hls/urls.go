@@ -24,7 +24,7 @@ package hls
 import (
 	"strconv"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // vodInt32Len mirrors VOD_INT32_LEN (vod/common.h:103, NGX_INT32_LEN = 10):

@@ -11,8 +11,8 @@
 package httpx
 
 import (
-	"vodserver/internal/media"
-	"vodserver/internal/mpegts"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mpegts"
 )
 
 // TSContentType ports mpeg_ts_content_type

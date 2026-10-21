@@ -15,7 +15,7 @@ package mkv
 import (
 	"errors"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Status errors. The reference returns VOD_BAD_DATA (→ HTTP 404 in the

@@ -16,7 +16,7 @@ import (
 	"reflect"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // GoldenFrame is one packet as ffprobe reports it, plus the two values we derive

@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // walkBoxes calls fn for every box in b (recursing into containers) and fails

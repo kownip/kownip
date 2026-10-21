@@ -6,9 +6,9 @@ import (
 	"runtime"
 	"testing"
 
-	"vodserver/internal/media"
-	"vodserver/internal/mkv"
-	"vodserver/internal/mp4"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mkv"
+	"github.com/kownip/vod/internal/mp4"
 )
 
 // TestParseMemoryCeiling pins the peak allocation of a full parse relative

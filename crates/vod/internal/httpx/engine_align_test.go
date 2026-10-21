@@ -3,7 +3,7 @@ package httpx
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Synthetic video track: 24 fps (3750 ticks at 90 kHz), key frame every

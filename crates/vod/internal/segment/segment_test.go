@@ -3,7 +3,7 @@ package segment
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func mustConf(t *testing.T, c *Conf) *Conf {

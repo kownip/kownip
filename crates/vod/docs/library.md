@@ -1,6 +1,6 @@
-# Embedding vod-server in another Go program
+# Embedding vod in another Go program
 
-`vodserver/vod` is the supported library entry point. It returns an
+`github.com/kownip/vod` (package `vod`) is the supported library entry point. It returns an
 `http.Handler` that serves the same URL grammar, the same manifests and the same
 segment bytes as the `vod` binary — the binary and the library share one code
 path, so byte parity with the reference covers both.
@@ -33,18 +33,20 @@ construction — one instance per content root, shared by all requests.
 
 ### Module path
 
-The module is currently named `vodserver`, which is not a fetchable path. Two
-ways to consume it:
+The module is `github.com/kownip/vod` and the package is `vod` at the module
+root:
 
 ```go
-// local checkout, no publishing
-require vodserver v0.0.0
-replace vodserver => ../vod-server
+import "github.com/kownip/vod"
 ```
 
-or rename the module to a real path (`github.com/you/vod-server`) and `go get`
-it. Renaming is mechanical: the module line in `go.mod` plus the import
-prefixes. Do it before the first external consumer, not after.
+Until the repository is pushed, a local checkout can be consumed with a
+`replace` directive in the consumer's `go.mod`:
+
+```
+require github.com/kownip/vod v0.0.0
+replace github.com/kownip/vod => ../vod
+```
 
 ## What the media server still owns
 
@@ -89,8 +91,8 @@ prefixes. Do it before the first external consumer, not after.
 
 ## Verified from a separate module
 
-A throwaway module (`module mediaserver`, `replace vodserver => …`) importing
-`vodserver/vod`, serving beside its own catalog route:
+A throwaway module (`module mediaserver`, `replace github.com/kownip/vod => …`) importing
+`github.com/kownip/vod`, serving beside its own catalog route:
 
 ```
 catalog: media catalog: 15 titles

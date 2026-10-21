@@ -9,7 +9,7 @@ import (
 	"net/http"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func mustRoute(t *testing.T, uri string) *Route {

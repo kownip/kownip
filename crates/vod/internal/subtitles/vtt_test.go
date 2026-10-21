@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func corpus(t *testing.T) []byte {

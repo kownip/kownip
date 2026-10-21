@@ -43,10 +43,10 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
-	"vodserver/internal/mp4"
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mp4"
+	"github.com/kownip/vod/internal/segment"
 )
 
 // minFrameDuration derives media_info.min_frame_duration from a parsed frame

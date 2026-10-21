@@ -20,7 +20,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // multiSeg builds the HLS-style two-track params for segment seg

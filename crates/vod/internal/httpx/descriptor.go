@@ -8,7 +8,7 @@
 // Keeping that shape is what makes the server stateless and CDN-friendly.
 package httpx
 
-import "vodserver/internal/media"
+import "github.com/kownip/vod/internal/media"
 
 // RequestClass ports REQUEST_CLASS_* (ngx_http_vod_submodule.h:24-27). The class
 // is what decides whether a request needs the frame table at all: manifests

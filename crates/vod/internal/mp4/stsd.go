@@ -3,7 +3,7 @@ package mp4
 import (
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // parseStsd ports mp4_parser_parse_stsd_atom (vod/mp4/mp4_parser.c:2424-2517).

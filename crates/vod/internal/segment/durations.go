@@ -3,7 +3,7 @@ package segment
 import (
 	"math"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // SegmentDurationItem ports segment_duration_item_t (vod/segmenter.h:24-30):

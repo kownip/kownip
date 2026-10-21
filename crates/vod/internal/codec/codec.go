@@ -15,7 +15,7 @@ import (
 	"fmt"
 	"sort"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // ErrBadData is the Go spelling of VOD_BAD_DATA: the configuration record is

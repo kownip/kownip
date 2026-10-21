@@ -3,7 +3,7 @@ package hls
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // TestBuildIframePlaylist pins the iframe playlist byte layout against the

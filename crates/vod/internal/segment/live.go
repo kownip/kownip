@@ -1,7 +1,7 @@
 package segment
 
 import (
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // LiveWindow is the snapped [start, end) window plus the clip positions of

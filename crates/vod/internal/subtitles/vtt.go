@@ -17,7 +17,7 @@ import (
 	"fmt"
 	"strings"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Timescale ports WEBVTT_TIMESCALE (vod/subtitle/webvtt_builder.h:8): cue

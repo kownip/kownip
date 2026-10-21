@@ -1,4 +1,4 @@
-# From a file to a playing stream: how vod-server works
+# From a file to a playing stream: how vod works
 
 This is a guided tour, written for someone who knows words like *HLS*, *MP4*,
 *codec* and *segment*, but has never built a video server. It follows one file
@@ -60,7 +60,7 @@ answer instantly instead of spending minutes encoding.
 Three parties: the file on disk, this server, and the player.
 
 ```
-   [1] a file on disk              [2] vod-server                    [3] the player
+   [1] a file on disk              [2] vod                           [3] the player
    ──────────────────              ──────────────                    ──────────────
    /srv/media/concert.mp4          reads the file once,              1. "what's available?"
      ├─ video track (H.264)        remembers where every             2. "what's the segment list?"

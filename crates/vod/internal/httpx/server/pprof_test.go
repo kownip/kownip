@@ -5,7 +5,7 @@ import (
 	"net/http/httptest"
 	"testing"
 
-	"vodserver/internal/httpx"
+	"github.com/kownip/vod/internal/httpx"
 )
 
 // TestPprofNotOnContentMux pins C3's other half: profiling is opt-in on a

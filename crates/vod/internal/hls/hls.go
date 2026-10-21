@@ -16,7 +16,7 @@
 package hls
 
 import (
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // ContainerFormat ports the HLS_CONTAINER_* enum (vod/hls/m3u8_builder.h:15-19).

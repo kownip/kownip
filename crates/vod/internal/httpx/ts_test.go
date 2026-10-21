@@ -8,7 +8,7 @@ package httpx
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // boxOf builds a minimal MP4 box (32-bit size + type + payload parts).

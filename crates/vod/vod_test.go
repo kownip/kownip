@@ -9,7 +9,7 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/vod"
+	"github.com/kownip/vod"
 )
 
 // corpusFile returns a path in the generated test corpus. The corpus is
@@ -17,7 +17,7 @@ import (
 // without it skips visibly rather than silently passing.
 func corpusFile(t *testing.T, name string) string {
 	t.Helper()
-	path := filepath.Join("..", "tests", "corpus", "files", name)
+	path := filepath.Join("tests", "corpus", "files", name)
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)
 	}
@@ -26,7 +26,7 @@ func corpusFile(t *testing.T, name string) string {
 
 func newHandler(t *testing.T) http.Handler {
 	t.Helper()
-	root := filepath.Join("..", "tests", "corpus", "files")
+	root := filepath.Join("tests", "corpus", "files")
 	if _, err := os.Stat(filepath.Join(root, "avc_aac.mp4")); err != nil {
 		t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)
 	}

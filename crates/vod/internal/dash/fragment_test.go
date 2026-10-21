@@ -9,7 +9,7 @@ package dash
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func eptVideoTrack(firstOff uint64, firstPts, initial uint32, frames int) media.Track {

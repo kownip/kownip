@@ -7,7 +7,7 @@
 package mpegts
 
 import (
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Timing bases, ports of INITIAL_DTS / INITIAL_PCR

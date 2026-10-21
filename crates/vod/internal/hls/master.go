@@ -23,7 +23,7 @@ package hls
 import (
 	"strconv"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Adaptation-set flags ported from vod/manifest_utils.h:8-14. Only the two

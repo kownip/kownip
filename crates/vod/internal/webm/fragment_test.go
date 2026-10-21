@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // synthFrames builds n synthetic frames with distinct sizes so block order

@@ -26,11 +26,11 @@ import (
 	"strconv"
 	"strings"
 
-	"vodserver/internal/dash"
-	"vodserver/internal/hls"
-	"vodserver/internal/httpx"
-	"vodserver/internal/media"
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/dash"
+	"github.com/kownip/vod/internal/hls"
+	"github.com/kownip/vod/internal/httpx"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/segment"
 )
 
 // Server is the HTTP front end over an httpx Engine.

@@ -33,8 +33,8 @@
 package mpegts
 
 import (
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
 )
 
 // hlsDelayHalf ports HLS_DELAY / 2 (vod/hls/mpegts_encoder_filter.h:12):

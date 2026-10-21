@@ -3,7 +3,7 @@ package mp4
 import (
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // 4CCs as the C's LE32 constants (vod/mp4/mp4_defs.h:11-56). Box TYPE matching

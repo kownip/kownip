@@ -6,8 +6,8 @@ import (
 	"math"
 	"testing"
 
-	"vodserver/internal/ebml"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/ebml"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Limit tests: the reference's MKV-side resource limits exercised through

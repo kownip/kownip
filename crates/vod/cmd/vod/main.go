@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"vodserver/internal/httpx"
-	"vodserver/vod"
+	"github.com/kownip/vod"
+	"github.com/kownip/vod/internal/httpx"
 )
 
 func main() {

@@ -12,8 +12,8 @@
 package httpx
 
 import (
-	"vodserver/internal/media"
-	"vodserver/internal/subtitles"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/subtitles"
 )
 
 // SubtitleContentType is the content type of every served .vtt body

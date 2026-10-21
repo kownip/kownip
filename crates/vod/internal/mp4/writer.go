@@ -9,7 +9,7 @@ package mp4
 import (
 	"errors"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // ErrWriterUnimplemented marks the T4 stubs.

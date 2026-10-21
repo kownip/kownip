@@ -21,7 +21,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func refBytes(t *testing.T, name string) []byte {

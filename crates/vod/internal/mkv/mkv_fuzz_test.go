@@ -4,8 +4,8 @@ import (
 	"errors"
 	"testing"
 
-	"vodserver/internal/ebml"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/ebml"
+	"github.com/kownip/vod/internal/media"
 )
 
 // FuzzMKV fuzzes the whole-file Matroska parse (layout -> metadata parts ->

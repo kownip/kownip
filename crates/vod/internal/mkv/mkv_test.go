@@ -8,8 +8,8 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/internal/media"
-	"vodserver/internal/testutil"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/testutil"
 )
 
 func fullParams() media.ParseParams {

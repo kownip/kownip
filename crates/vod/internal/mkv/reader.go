@@ -5,8 +5,8 @@ import (
 	"errors"
 	"fmt"
 
-	"vodserver/internal/ebml"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/ebml"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Section indexes ports the SECTION_* enum (vod/mkv/mkv_format.c:207-215).

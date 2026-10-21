@@ -16,7 +16,7 @@ package mp4
 import (
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // styp blobs, port of styp_atom / styp_atom_v2 (vod/dash/dash_packager.c:264,274).

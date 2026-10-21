@@ -4,7 +4,7 @@ import (
 	"errors"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // FuzzMP4 fuzzes the whole-file MP4 parse (identify -> metadata probe loop

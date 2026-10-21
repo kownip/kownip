@@ -1,0 +1,13 @@
+#EXTM3U
+#EXT-X-TARGETDURATION:4
+#EXT-X-ALLOW-CACHE:YES
+#EXT-X-PLAYLIST-TYPE:VOD
+#EXT-X-VERSION:3
+#EXT-X-MEDIA-SEQUENCE:1
+#EXTINF:4.000,
+http://vod.test/local/hlsfmp4/content/subs_en.vtt/seg-1.vtt
+#EXTINF:4.000,
+http://vod.test/local/hlsfmp4/content/subs_en.vtt/seg-2.vtt
+#EXTINF:3.000,
+http://vod.test/local/hlsfmp4/content/subs_en.vtt/seg-3.vtt
+#EXT-X-ENDLIST

@@ -26,8 +26,8 @@ package httpx
 import (
 	"fmt"
 
-	"vodserver/internal/media"
-	"vodserver/internal/webm"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/webm"
 )
 
 // webmContentType ports the DASH WebM mime table rows

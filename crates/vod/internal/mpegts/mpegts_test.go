@@ -9,8 +9,8 @@ import (
 	"bytes"
 	"testing"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
 )
 
 // TestPATPacket pins pat_packet (mpegts_encoder_filter.c:50) + CC OR-ing

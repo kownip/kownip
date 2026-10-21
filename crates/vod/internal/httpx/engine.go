@@ -37,12 +37,12 @@ import (
 	"sync/atomic"
 	"time"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
-	"vodserver/internal/mkv"
-	"vodserver/internal/mp4"
-	"vodserver/internal/segment"
-	"vodserver/internal/subtitles"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mkv"
+	"github.com/kownip/vod/internal/mp4"
+	"github.com/kownip/vod/internal/segment"
+	"github.com/kownip/vod/internal/subtitles"
 )
 
 // Engine serves parsed routes. All request logic lives here so cmd/vod stays

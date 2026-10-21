@@ -31,7 +31,7 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 type goldenDef struct {

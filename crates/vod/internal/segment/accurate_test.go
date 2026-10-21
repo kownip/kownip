@@ -9,7 +9,7 @@ package segment
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 const accurateTotalMillis = 34500

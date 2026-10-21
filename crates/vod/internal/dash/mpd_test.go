@@ -5,9 +5,9 @@ import (
 	"testing"
 	"time"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/segment"
 )
 
 func unixMillis(ms int64) time.Time { return time.Unix(ms/1000, 0).UTC() }

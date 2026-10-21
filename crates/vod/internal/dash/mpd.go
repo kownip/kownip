@@ -21,9 +21,9 @@ import (
 	"strings"
 	"time"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/segment"
 )
 
 // ManifestFormat ports the FORMAT_* enum (vod/dash/dash_packager.h:13-17).

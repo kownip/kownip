@@ -29,8 +29,8 @@ package mpegts
 import (
 	"errors"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
 )
 
 // ErrSimulationUnsupported ports the !simulation_supported branch of

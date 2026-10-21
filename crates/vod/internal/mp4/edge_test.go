@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vodserver/internal/media"
-	"vodserver/internal/testutil"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/testutil"
 )
 
 // TestFragmentedRejected: there is no moof reader anywhere in the reference

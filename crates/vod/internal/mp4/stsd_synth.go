@@ -8,7 +8,7 @@ package mp4
 import (
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // esdsBoxSize ports mp4_esds_atom_size (vod/mp4/mp4_init_segment.c:9):

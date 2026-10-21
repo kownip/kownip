@@ -8,10 +8,10 @@ import (
 	"sync"
 	"testing"
 
-	"vodserver/internal/httpx"
-	"vodserver/internal/media"
-	"vodserver/internal/mkv"
-	"vodserver/internal/mp4"
+	"github.com/kownip/vod/internal/httpx"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mkv"
+	"github.com/kownip/vod/internal/mp4"
 )
 
 // TestConcurrentRangedRequests serves overlapping and duplicate ranged

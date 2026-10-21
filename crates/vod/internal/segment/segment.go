@@ -10,7 +10,7 @@ import (
 	"errors"
 	"math"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Status-class errors. The C returns VOD_BAD_DATA / VOD_BAD_REQUEST /

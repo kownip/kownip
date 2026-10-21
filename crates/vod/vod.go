@@ -30,8 +30,8 @@ import (
 	"os"
 	"path/filepath"
 
-	"vodserver/internal/httpx"
-	"vodserver/internal/httpx/server"
+	"github.com/kownip/vod/internal/httpx"
+	"github.com/kownip/vod/internal/httpx/server"
 )
 
 // Options configures the handler returned by New.

@@ -15,8 +15,8 @@ package httpx
 import (
 	"errors"
 
-	"vodserver/internal/media"
-	"vodserver/internal/mpegts"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mpegts"
 )
 
 // IframePlaylist runs the iframe simulation for the request: filtered +

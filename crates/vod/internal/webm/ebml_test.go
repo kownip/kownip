@@ -4,7 +4,7 @@ import (
 	"bytes"
 	"testing"
 
-	"vodserver/internal/ebml"
+	"github.com/kownip/vod/internal/ebml"
 )
 
 // VInt size boundaries, porting ebml_num_size (vod/mkv/mkv_builder.c:132):

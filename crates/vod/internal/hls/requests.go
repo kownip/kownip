@@ -10,8 +10,8 @@
 package hls
 
 import (
-	"vodserver/internal/httpx"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/httpx"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Descriptor is the handler-free half of httpx.RequestDesc.

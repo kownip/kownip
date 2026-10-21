@@ -33,7 +33,7 @@ venv/
 *.test
 *.out
 coverage.*
-/vod-server
+/vod
 
 # --- credentials (never commit) -------------------------------------------
 auth.json

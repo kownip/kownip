@@ -10,8 +10,8 @@ import (
 	"encoding/binary"
 	"testing"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
 )
 
 func synthTracks(t *testing.T, fixture string) []media.Track {

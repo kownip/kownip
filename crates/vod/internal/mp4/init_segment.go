@@ -21,7 +21,7 @@ import (
 	"encoding/binary"
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // ftyp blobs, port of ftyp_atom / ftyp_atom_v2

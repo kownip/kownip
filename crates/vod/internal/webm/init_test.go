@@ -5,8 +5,8 @@ import (
 	"math"
 	"testing"
 
-	"vodserver/internal/ebml"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/ebml"
+	"github.com/kownip/vod/internal/media"
 )
 
 // opusTestMediaInfo builds the MKV-source Opus track shape: the reader

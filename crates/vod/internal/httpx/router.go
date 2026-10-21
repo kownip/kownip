@@ -31,7 +31,7 @@ import (
 	"path"
 	"strings"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Proto selects the location family, mirroring the three nginx locations in

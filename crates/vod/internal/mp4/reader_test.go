@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vodserver/internal/testutil"
+	"github.com/kownip/vod/internal/testutil"
 )
 
 // Fixtures with per-track ffprobe goldens (internal/mp4/testdata/frames).

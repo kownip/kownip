@@ -20,7 +20,7 @@ import (
 	"reflect"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 func c1MKVEngine(t *testing.T, root string) (*Engine, string, string) {

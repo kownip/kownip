@@ -7,7 +7,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // TestMutations replays the malformed-input table (tests/mutations/cases.json)

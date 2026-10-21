@@ -10,7 +10,7 @@ import (
 	"strings"
 	"testing"
 
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/segment"
 )
 
 var (

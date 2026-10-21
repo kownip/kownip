@@ -18,8 +18,8 @@ package httpx
 import (
 	"bytes"
 
-	"vodserver/internal/media"
-	"vodserver/internal/mp4"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mp4"
 )
 
 // InitMode selects the init-segment flavour. It maps 1:1 onto the writer's

@@ -29,8 +29,8 @@ import (
 	"sync"
 	"time"
 
-	"vodserver/internal/media"
-	"vodserver/internal/subtitles"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/subtitles"
 )
 
 // fileKey ports the file_key computation (ngx_http_vod_module.c:3972-3982):

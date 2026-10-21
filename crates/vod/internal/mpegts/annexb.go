@@ -25,8 +25,8 @@ package mpegts
 import (
 	"fmt"
 
-	"vodserver/internal/codec"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/codec"
+	"github.com/kownip/vod/internal/media"
 )
 
 // avcAUD ports avc_aud_nal_packet, hevcAUD ports hevc_aud_nal_packet

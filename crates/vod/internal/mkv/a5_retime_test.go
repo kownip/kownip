@@ -3,7 +3,7 @@ package mkv
 import (
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // mkvEntry builds a GOP entry the way parseBlock does on arrival: sorted and

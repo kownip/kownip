@@ -21,7 +21,7 @@
 package mpegts
 
 import (
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // PacketSize ports MPEGTS_PACKET_SIZE (vod/hls/mpegts_encoder_filter.h:11).

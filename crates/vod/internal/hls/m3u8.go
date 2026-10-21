@@ -17,8 +17,8 @@ import (
 	"errors"
 	"strconv"
 
-	"vodserver/internal/media"
-	"vodserver/internal/segment"
+	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/segment"
 )
 
 // errNoEncryption is returned when a playlist requests an encryption mode

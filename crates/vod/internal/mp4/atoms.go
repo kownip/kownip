@@ -12,7 +12,7 @@ import (
 	"errors"
 	"fmt"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // FormatID and DemuxerName identify this demuxer (FORMAT_ID_MP4,

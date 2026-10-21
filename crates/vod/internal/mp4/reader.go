@@ -6,7 +6,7 @@ import (
 	"fmt"
 	"io"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // Metadata part indexes, port of the MP4_METADATA_PART_* enum

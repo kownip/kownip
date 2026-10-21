@@ -6,8 +6,8 @@ import (
 	"fmt"
 	"sort"
 
-	"vodserver/internal/ebml"
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/ebml"
+	"github.com/kownip/vod/internal/media"
 )
 
 // errAllDone unwinds the cluster walk once every track reached a key frame

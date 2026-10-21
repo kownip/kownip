@@ -21,7 +21,7 @@ import (
 	"reflect"
 	"testing"
 
-	"vodserver/internal/media"
+	"github.com/kownip/vod/internal/media"
 )
 
 // readRealFixture loads tests/corpus/real/real_world_1min.mkv (277 MB),
