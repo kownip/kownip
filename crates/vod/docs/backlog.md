@@ -509,3 +509,13 @@ performance workstream starts from the register rather than from memory.
 3. ~~Re-baseline PLAN.md §2.1 and `tests/progress/baseline.json`~~ — **done**;
    rungs L0-L5 covered, 11 differential allowances.
 4. Decide the TS byte-equality policy — **still open**, tracked in section D.
+
+## H. Probe (stage 4) known empty fields
+
+- H1: MP4/MKV subtitle format empty (only WebVTT reports "webvtt"); see B4.
+- H2: MP4 Title empty (needs hdlr/udta name probe parse).
+- H3: edit-list durations not applied (MP4 pre-trim values).
+- H4: MKV per-track duration = file duration.
+- H5: MKV without Duration (`avc_aac_nocues.mkv`) fails Probe; same root cause as G5.
+- H6: VP9 RFC 6381 string is `vp9`, not `vp09.PP.LL.DD`.
+- H7: MKV language raw `und`; MKV bitrates are frame-size estimates.
