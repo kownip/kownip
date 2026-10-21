@@ -131,15 +131,16 @@ type Track struct {
 type TrackType string // "video" | "audio" | "subtitle"
 
 type VideoInfo struct {
-    Width, Height int
-    FrameRate     float64 // 0 if variable or unknown
-    HDR           string  // "" (SDR) | "hdr10" | "hlg" | "dolby_vision"
+    Width     int     `json:"width"`
+    Height    int     `json:"height"`
+    FrameRate float64 `json:"frame_rate"` // 0 if variable or unknown
+    HDR       string  `json:"hdr"`        // "" (SDR) | "hdr10" | "hlg" | "dolby_vision"
 }
 
 type AudioInfo struct {
-    Channels   int
-    SampleRate int
-    Layout     string // "mono", "stereo", "5.1", ...
+    Channels   int    `json:"channels"`
+    SampleRate int    `json:"sample_rate"`
+    Layout     string `json:"layout"` // "mono", "stereo", "5.1", ...
 }
 
 // Extra is where B1 (docs/backlog.md) lands: Tags, Chapters, Attachments.
@@ -190,6 +191,7 @@ type TrackVerdict struct {
 // Reason is a stable, machine-readable code. Image-based subtitles are refused
 // with "subtitle_image_based" for now; once transcode exists the same track can
 // get a verdict of OK with Mode "transcode" (burned into the video).
+// The list is not exhaustive; compiled in api_types.go as Reason* constants.
 type Reason string // "codec_unsupported_for_target" | "no_av_tracks" |
                    // "subtitle_only" | "subtitle_image_based" |
                    // "container_unsupported" | ...
@@ -223,6 +225,8 @@ The matrix is generated from **one table** that the handler also reads, so
 // Authorizer runs on every request the Handler serves, including segments, Range
 // and HEAD. Return a non-nil error to refuse: ErrUnauthorized => 401,
 // ErrForbidden => 403, ErrNotFound => 404, anything else => 500.
+// The root package exports vod.ErrNotFound (an alias of the source error, added
+// with the engine item of stage 2a) so callers can return it.
 type Authorizer func(r *http.Request, id string) error
 
 // Hooks report what vod did, for logging, metrics and later debugging. Optional;
@@ -231,7 +235,9 @@ type Authorizer func(r *http.Request, id string) error
 //
 // Called synchronously after the work finished (after the response is written for
 // OnRequest). Must return quickly and must not block; a panic in a hook is
-// recovered and logged, and never fails the request.
+// recovered (the engine logs it through Options.Logger) and never fails the request.
+// RequestEvent and LoadEvent are in-process payloads: they have no JSON tags and
+// no wire form.
 type Hooks struct {
     OnRequest func(RequestEvent)
     OnLoad    func(LoadEvent)
