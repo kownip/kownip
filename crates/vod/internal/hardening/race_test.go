@@ -57,25 +57,25 @@ func TestConcurrentRangedRequests(t *testing.T) {
 	}
 	var jobs []job
 	segURIs := []string{
-		"/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s",
-		"/local/hlsfmp4/content/avc_aac.mp4/seg-2-v1-a1.m4s",
-		"/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s", // duplicate
-		"/local/hlsfmp4/content/avc_aac.mkv/seg-1-v1-a1.m4s",
-		"/local/hlsfmp4/content/avc_aac.mkv/seg-2-v1-a1.m4s",
-		"/local/hlsfmp4/content/avc_aac.mkv/seg-1-v1-a1.m4s", // duplicate
-		"/local/dash/content/avc_aac.mp4/fragment-1-v1.m4s",
-		"/local/dash/content/avc_aac.mkv/fragment-1-v1.m4s",
+		"/hlsfmp4/avc_aac.mp4/seg-1-v1-a1.m4s",
+		"/hlsfmp4/avc_aac.mp4/seg-2-v1-a1.m4s",
+		"/hlsfmp4/avc_aac.mp4/seg-1-v1-a1.m4s", // duplicate
+		"/hlsfmp4/avc_aac.mkv/seg-1-v1-a1.m4s",
+		"/hlsfmp4/avc_aac.mkv/seg-2-v1-a1.m4s",
+		"/hlsfmp4/avc_aac.mkv/seg-1-v1-a1.m4s", // duplicate
+		"/dash/avc_aac.mp4/fragment-1-v1.m4s",
+		"/dash/avc_aac.mkv/fragment-1-v1.m4s",
 	}
 	initURIs := []string{
-		"/local/hlsfmp4/content/avc_aac.mp4/init-v1-a1.mp4",
-		"/local/hlsfmp4/content/avc_aac.mkv/init-v1-a1.mp4",
+		"/hlsfmp4/avc_aac.mp4/init-v1-a1.mp4",
+		"/hlsfmp4/avc_aac.mkv/init-v1-a1.mp4",
 	}
 	serve := func(uri string, isInit bool) job {
 		route, err := httpx.ParseRoute(uri)
 		if err != nil {
 			t.Fatalf("ParseRoute(%q): %v", uri, err)
 		}
-		asset, err := engine.LoadAsset(context.Background(), route.File)
+		asset, err := engine.LoadAsset(context.Background(), route.ID)
 		if err != nil {
 			t.Fatalf("LoadAsset(%q): %v", uri, err)
 		}
@@ -101,12 +101,12 @@ func TestConcurrentRangedRequests(t *testing.T) {
 	// every job for the same file shares the pointer.
 	seen := map[string]*httpx.Asset{}
 	for _, j := range jobs {
-		if prev, ok := seen[j.route.File]; ok {
+		if prev, ok := seen[j.route.ID]; ok {
 			if prev != j.asset {
-				t.Fatalf("%s: cache returned distinct assets for one file", j.route.File)
+				t.Fatalf("%s: cache returned distinct assets for one file", j.route.ID)
 			}
 		} else {
-			seen[j.route.File] = j.asset
+			seen[j.route.ID] = j.asset
 		}
 	}
 

@@ -114,7 +114,7 @@ func TestC1MKVManifestReadsNoSamples(t *testing.T) {
 	if asset2 != asset {
 		t.Fatal("second load missed the metadata cache")
 	}
-	route, err := ParseRoute("/local/hls/content/avc_aac.mkv/index-v1-a1.m3u8")
+	route, err := ParseRoute("/hls/avc_aac.mkv/index-v1-a1.m3u8")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -145,8 +145,8 @@ func TestC1MKVSegmentReadsSpanWarm(t *testing.T) {
 	_, mapped, _ := c1MKVEngine(t, corpus)
 	st, _ := os.Stat(mapped)
 	for _, uri := range []string{
-		"/local/hls/content/avc_aac.mkv/seg-1-v1-a1.ts",
-		"/local/hlsfmp4/content/avc_aac.mkv/seg-1-v1-a1.m4s",
+		"/hls/avc_aac.mkv/seg-1-v1-a1.ts",
+		"/hlsfmp4/avc_aac.mkv/seg-1-v1-a1.m4s",
 	} {
 		fresh, err := NewEngine(source.DirSource{Root: corpus}, 4000)
 		if err != nil {
@@ -180,9 +180,9 @@ func TestC1MKVSegmentReadsSpanWarm(t *testing.T) {
 		// Warm: a later segment adds sample bytes only.
 		var uri2 string
 		if uri[len(uri)-3:] == ".ts" {
-			uri2 = "/local/hls/content/avc_aac.mkv/seg-2-v1-a1.ts"
+			uri2 = "/hls/avc_aac.mkv/seg-2-v1-a1.ts"
 		} else {
-			uri2 = "/local/hlsfmp4/content/avc_aac.mkv/seg-2-v1-a1.m4s"
+			uri2 = "/hlsfmp4/avc_aac.mkv/seg-2-v1-a1.m4s"
 		}
 		route2, err := ParseRoute(uri2)
 		if err != nil {

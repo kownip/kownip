@@ -7,16 +7,18 @@
 // (ngx_http_vod_request_parse.c:209), including the track-token helper
 // ngx_http_vod_extract_track_tokens (:139).
 //
-// URL shape mirrors the reference local mode (tests/reference/nginx.conf):
+// URL shape (stage 2b: three segments, no mount prefix; the media server
+// mounts the handler wherever it likes, cmd/vod keeps the legacy paths via a
+// shim):
 //
-//	/local/hls/content/<file>/index-v1-a1.m3u8      HLS media playlist (fMP4 on this server)
-//	/local/hls/content/<file>/master.m3u8            HLS master playlist
-//	/local/hls/content/<file>/seg-1-v1-a1.m4s        HLS fMP4 segment
-//	/local/hls/content/<file>/init-v1-a1.mp4         HLS fMP4 init segment
-//	/local/hlsfmp4/content/<file>/...                same set, forced fMP4
-//	/local/dash/content/<file>/manifest.mpd          DASH MPD
-//	/local/dash/content/<file>/fragment-1-v1-x3.m4s  DASH fragment
-//	/local/dash/content/<file>/init-v1-x3.mp4        DASH init segment
+//	/hls/<id>/index-v1-a1.m3u8      HLS media playlist (fMP4 on this server)
+//	/hls/<id>/master.m3u8           HLS master playlist
+//	/hls/<id>/seg-1-v1-a1.m4s       HLS fMP4 segment
+//	/hls/<id>/init-v1-a1.mp4        HLS fMP4 init segment
+//	/hlsfmp4/<id>/...               same set, forced fMP4
+//	/dash/<id>/manifest.mpd         DASH MPD
+//	/dash/<id>/fragment-1-v1-x3.m4s DASH fragment
+//	/dash/<id>/init-v1-x3.mp4       DASH init segment
 //
 // Deviation (PLAN.md non-goal, M4/W11): the reference serves MPEG-TS on the
 // /local/hls/ location for AVC sources. This server has no TS muxer yet, so
@@ -28,7 +30,7 @@ package httpx
 import (
 	"fmt"
 	"net/http"
-	"path"
+	"net/url"
 	"strings"
 
 	"github.com/kownip/vod/internal/media"
@@ -111,10 +113,10 @@ func NotImplemented(format string, args ...any) *StatusError {
 	return &StatusError{http.StatusNotImplemented, fmt.Sprintf(format, args...)}
 }
 
-// Route is a fully parsed request: which file, which descriptor, which tokens.
+// Route is a fully parsed request: which item, which descriptor, which tokens.
 type Route struct {
 	Proto Proto
-	File  string // corpus file name, e.g. avc_aac.mp4 (sanitised, no separators)
+	ID    string // item ID, e.g. avc_aac.mp4 (one percent-decoded path segment)
 	Kind  Kind
 	Desc  RequestDesc // flags/parse-type/class/codecs/timescale for the pipeline
 	// Params carries the tokenized filename. Track masks are per media type
@@ -638,18 +640,41 @@ func parseTrackTokens(s string, route *Route) (string, error) {
 	return "", nil
 }
 
-// splitPath splits /local/<proto>/content/<file>/<reqfile>, porting the
-// get_file_path_components = 1 convention (ngx_http_vod_hls.c:1199,
-// ngx_http_vod_dash.c:570: one path component is the file) with local-mode
-// mapping (mapped_uri = filesystem path under the content root).
-func splitPath(uriPath string) (Proto, string, string, error) {
-	clean := path.Clean("/" + strings.TrimPrefix(uriPath, "/"))
-	parts := strings.Split(strings.TrimPrefix(clean, "/"), "/")
-	if len(parts) != 5 || parts[0] != "local" || parts[2] != "content" {
-		return 0, "", "", NotFound("no location for %q", uriPath)
+// splitPath splits the escaped request path into proto, ID and artifact.
+// The grammar is exactly three segments (/<proto>/<id>/<artifact>), porting
+// the reference's one-path-component item (get_file_path_components = 1,
+// ngx_http_vod_hls.c:1199, ngx_http_vod_dash.c:570) without the local-mode
+// /local/.../content/ mount prefix.
+//
+// Each segment is percent-decoded on its own, so an escaped slash (%2F)
+// stays inside the ID: it does not silently become a fourth segment. The
+// Source is the authority on what an ID may contain (DirSource refuses
+// separators), exactly as the router does not validate UUIDs. Empty segments,
+// "." / "..", NUL, a wrong segment count and an unknown proto are a 404, the
+// class the reference uses for a path outside its locations.
+func splitPath(escapedPath string) (Proto, string, string, error) {
+	if !strings.HasPrefix(escapedPath, "/") {
+		escapedPath = "/" + escapedPath
+	}
+	raw := strings.Split(escapedPath[1:], "/")
+	if len(raw) != 3 {
+		return 0, "", "", NotFound("no location for %q", escapedPath)
+	}
+	parts := make([]string, len(raw))
+	for i, seg := range raw {
+		decoded, err := url.PathUnescape(seg)
+		if err != nil {
+			return 0, "", "", NotFound("bad path %q", escapedPath)
+		}
+		parts[i] = decoded
+	}
+	for _, seg := range parts {
+		if seg == "" || seg == "." || seg == ".." || strings.ContainsRune(seg, 0) {
+			return 0, "", "", NotFound("bad path %q", escapedPath)
+		}
 	}
 	var proto Proto
-	switch parts[1] {
+	switch parts[0] {
 	case "hls":
 		proto = ProtoHLS
 	case "hlsfmp4":
@@ -657,18 +682,15 @@ func splitPath(uriPath string) (Proto, string, string, error) {
 	case "dash":
 		proto = ProtoDASH
 	default:
-		return 0, "", "", NotFound("no location for %q", uriPath)
+		return 0, "", "", NotFound("no location for %q", escapedPath)
 	}
-	file := parts[3]
-	if file == "" || file == "." || file == ".." || strings.Contains(file, "/") {
-		return 0, "", "", NotFound("bad path %q", uriPath)
-	}
-	return proto, file, parts[4], nil
+	return proto, parts[1], parts[2], nil
 }
 
-// ParseRoute parses a full request URI path into a Route.
-func ParseRoute(uriPath string) (*Route, error) {
-	proto, file, fileName, err := splitPath(uriPath)
+// ParseRoute parses a request URI path into a Route. Callers pass the escaped
+// path (r.URL.EscapedPath()); segments are decoded one at a time.
+func ParseRoute(escapedPath string) (*Route, error) {
+	proto, id, fileName, err := splitPath(escapedPath)
 	if err != nil {
 		return nil, err
 	}
@@ -676,7 +698,7 @@ func ParseRoute(uriPath string) (*Route, error) {
 	if err != nil {
 		return nil, err
 	}
-	route := &Route{Proto: proto, File: file, Kind: kind, Desc: desc}
+	route := &Route{Proto: proto, ID: id, Kind: kind, Desc: desc}
 	if err := tokenize(rest, flags, route); err != nil {
 		return nil, err
 	}

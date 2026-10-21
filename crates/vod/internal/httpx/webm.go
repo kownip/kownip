@@ -80,7 +80,11 @@ func canonicalWebMURI(route *Route, track *media.Track, isInit bool) string {
 		name += fmt.Sprintf("-a%d", track.Index+1)
 	}
 	name += fmt.Sprintf("-x%d", route.Version+1)
-	return fmt.Sprintf("/local/%s/content/%s/%s.webm", dir, route.File, name)
+	// Deliberately the LEGACY spelling, whatever the public grammar is: the
+	// TrackUID derived from this string is part of the init segment's bytes, so
+	// a grammar change must not change those bytes (pinned by
+	// TestWebMInitBytesStableAcrossGrammar in the root package).
+	return fmt.Sprintf("/local/%s/content/%s/%s.webm", dir, route.ID, name)
 }
 
 // WebMInitBody returns the DASH WebM initialization segment for the request's

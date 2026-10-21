@@ -61,12 +61,12 @@ func TestNewRejectsBadRoot(t *testing.T) {
 }
 
 // TestServesTheGrammar is the embedding contract: the handler serves the
-// reference URL grammar with real bytes, and owns nothing outside /local/.
+// stage-2b URL grammar with real bytes, and owns nothing outside it.
 func TestServesTheGrammar(t *testing.T) {
 	h := newHandler(t)
 
 	t.Run("hls master", func(t *testing.T) {
-		rec := get(t, h, "/local/hls/content/avc_aac.mp4/master.m3u8")
+		rec := get(t, h, "/hls/avc_aac.mp4/master.m3u8")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -79,7 +79,7 @@ func TestServesTheGrammar(t *testing.T) {
 	})
 
 	t.Run("hls media playlist", func(t *testing.T) {
-		rec := get(t, h, "/local/hls/content/avc_aac.mp4/index.m3u8")
+		rec := get(t, h, "/hls/avc_aac.mp4/index.m3u8")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -89,7 +89,7 @@ func TestServesTheGrammar(t *testing.T) {
 	})
 
 	t.Run("ts segment bytes", func(t *testing.T) {
-		rec := get(t, h, "/local/hls/content/avc_aac.mp4/seg-1-v1-a1.ts")
+		rec := get(t, h, "/hls/avc_aac.mp4/seg-1-v1-a1.ts")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -106,7 +106,7 @@ func TestServesTheGrammar(t *testing.T) {
 	})
 
 	t.Run("dash manifest", func(t *testing.T) {
-		rec := get(t, h, "/local/dash/content/avc_aac.mp4/manifest.mpd")
+		rec := get(t, h, "/dash/avc_aac.mp4/manifest.mpd")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
@@ -116,13 +116,13 @@ func TestServesTheGrammar(t *testing.T) {
 	})
 
 	t.Run("query strings pass through for signed URLs", func(t *testing.T) {
-		rec := get(t, h, "/local/hls/content/avc_aac.mp4/master.m3u8?token=abc&exp=1")
+		rec := get(t, h, "/hls/avc_aac.mp4/master.m3u8?token=abc&exp=1")
 		if rec.Code != http.StatusOK {
 			t.Fatalf("status = %d, want 200", rec.Code)
 		}
 	})
 
-	t.Run("nothing outside /local/", func(t *testing.T) {
+	t.Run("nothing outside the grammar", func(t *testing.T) {
 		for _, target := range []string{"/", "/media", "/local", "/local/"} {
 			if rec := get(t, h, target); rec.Code != http.StatusNotFound {
 				t.Errorf("%s: status = %d, want 404", target, rec.Code)
@@ -132,9 +132,10 @@ func TestServesTheGrammar(t *testing.T) {
 
 	t.Run("traversal is refused", func(t *testing.T) {
 		for _, target := range []string{
-			"/local/hls/content/../../etc/passwd/index.m3u8",
-			"/local/hls/content/..%2f..%2fetc/passwd/index.m3u8",
-			"/local/hls/content//etc/passwd/index.m3u8",
+			"/hls/../../etc/passwd/index.m3u8",
+			"/hls/..%2f..%2fetc/passwd/index.m3u8",
+			"/hls//etc/passwd/index.m3u8",
+			"/hls/..%2F..%2Fetc%2Fpasswd/master.m3u8",
 		} {
 			if rec := get(t, h, target); rec.Code == http.StatusOK {
 				t.Errorf("%s: served 200, want a refusal", target)
@@ -143,11 +144,63 @@ func TestServesTheGrammar(t *testing.T) {
 	})
 }
 
+// TestNewGrammarAtTheHandler checks the grammar at the HTTP boundary: encoded
+// ids reach the Source, the manifests advertise the escaped id, and the old
+// grammar is a 404 from the library handler.
+func TestNewGrammarAtTheHandler(t *testing.T) {
+	corpus := filepath.Join("tests", "corpus", "files")
+	src, err := filepath.Abs(filepath.Join(corpus, "avc_aac.mp4"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(src); err != nil {
+		t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)
+	}
+	root := t.TempDir()
+	for _, name := range []string{"a b.mp4", "café.mp4", "100%.mp4"} {
+		if err := os.Symlink(src, filepath.Join(root, name)); err != nil {
+			t.Fatalf("symlink %q: %v", name, err)
+		}
+	}
+	h, err := vod.New(vod.Options{Root: root})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+
+	for _, c := range []struct{ target, want string }{
+		{"/hls/a%20b.mp4/master.m3u8", "http://example.com/hls/a%20b.mp4/index"},
+		{"/hls/caf%C3%A9.mp4/master.m3u8", "http://example.com/hls/caf%C3%A9.mp4/index"},
+		{"/hls/100%25.mp4/master.m3u8", "http://example.com/hls/100%25.mp4/index"},
+	} {
+		rec := get(t, h, c.target)
+		if rec.Code != http.StatusOK {
+			t.Errorf("%s: status = %d, want 200", c.target, rec.Code)
+			continue
+		}
+		if !strings.Contains(rec.Body.String(), c.want) {
+			t.Errorf("%s: manifest does not contain %q:\n%s", c.target, c.want, rec.Body.String())
+		}
+	}
+
+	for _, target := range []string{
+		"/local/hls/content/a%20b.mp4/master.m3u8",
+		"/hls/a%2Fb/master.m3u8",
+		"/hls/a%00b/master.m3u8",
+		"/HLS/a%20b.mp4/master.m3u8",
+		"/hls/a%20b.mp4/master.m3u8/extra",
+		"/hls/a%20b.mp4/",
+	} {
+		if rec := get(t, h, target); rec.Code != http.StatusNotFound {
+			t.Errorf("%s: status = %d, want 404", target, rec.Code)
+		}
+	}
+}
+
 // TestRangeRequests guards the property every CDN and player depends on.
 func TestRangeRequests(t *testing.T) {
 	h := newHandler(t)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest(http.MethodGet, "/local/hls/content/avc_aac.mp4/seg-1-v1-a1.ts", nil)
+	req := httptest.NewRequest(http.MethodGet, "/hls/avc_aac.mp4/seg-1-v1-a1.ts", nil)
 	req.Header.Set("Range", "bytes=0-187")
 	h.ServeHTTP(rec, req)
 	if rec.Code != http.StatusPartialContent {
@@ -165,7 +218,7 @@ func TestRangeRequests(t *testing.T) {
 func TestHeadIsBodyless(t *testing.T) {
 	h := newHandler(t)
 	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/local/hls/content/avc_aac.mp4/master.m3u8", nil))
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodHead, "/hls/avc_aac.mp4/master.m3u8", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}

@@ -16,7 +16,7 @@
       <Representation
           id="textstream_en_0"
           bandwidth="0">
-        <BaseURL>http://vod.test/local/dash/content/subs_en.vtt/sub-.vtt</BaseURL>
+        <BaseURL>http://vod.test/dash/subs_en.vtt/sub-.vtt</BaseURL>
       </Representation>
     </AdaptationSet>
   </Period>

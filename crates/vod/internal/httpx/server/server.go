@@ -61,16 +61,11 @@ type response struct {
 // Mux assembles the route table. It deliberately does NOT use http.ServeMux:
 // ServeMux cleans request paths and 307-redirects any path containing
 // dot-segments, but the reference answers 404 to traversal attempts (H3 case
-// "traversal"), so the raw path must reach the router, which 404s it via
-// splitPath. Non-/local/ paths 404 without redirect, as before.
+// "traversal"), so the escaped path must reach the router, which 404s it via
+// splitPath. The handler serves paths WITHOUT a prefix (stage 2b); callers
+// mount it wherever they like.
 func (s *Server) Mux() http.Handler {
-	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		if !strings.HasPrefix(r.URL.Path, "/local/") {
-			http.NotFound(w, r)
-			return
-		}
-		s.ServeHTTP(w, r)
-	})
+	return http.HandlerFunc(s.ServeHTTP)
 }
 
 // ServeHTTP routes one request: method check, grammar, asset, filter,
@@ -82,12 +77,12 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
-	route, err := httpx.ParseRoute(r.URL.Path)
+	route, err := httpx.ParseRoute(r.URL.EscapedPath())
 	if err != nil {
 		s.writeError(w, r, err)
 		return
 	}
-	asset, err := s.engine.LoadAsset(r.Context(), route.File)
+	asset, err := s.engine.LoadAsset(r.Context(), route.ID)
 	if err != nil {
 		s.writeError(w, r, err)
 		return
@@ -289,7 +284,8 @@ func baseURL(r *http.Request, dir string) string {
 	return scheme + "://" + r.Host + dir
 }
 
-// requestDir is the URI directory holding the manifest (.../<file>/).
+// requestDir is the escaped URI directory holding the manifest
+// (.../<id>/), so an ID with spaces/unicode/% yields valid absolute URLs.
 func requestDir(uriPath string) string {
 	if i := strings.LastIndex(uriPath, "/"); i >= 0 {
 		return uriPath[:i+1]
@@ -404,7 +400,7 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 		return nil, httpx.BadRequest("no matching streams were found")
 	}
 	conf := hls.DefaultConfig()
-	base := baseURL(r, requestDir(r.URL.Path))
+	base := baseURL(r, requestDir(r.URL.EscapedPath()))
 	ht := hlsTracks(tracks)
 	container := hlsContainer(route, tracks)
 	if container != hls.ContainerFMP4 {
@@ -504,7 +500,7 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 		return nil, err
 	}
 	conf := hls.DefaultConfig()
-	base := baseURL(r, requestDir(r.URL.Path))
+	base := baseURL(r, requestDir(r.URL.EscapedPath()))
 	body, err := hls.BuildIndexPlaylist(&hls.IndexParams{
 		Conf:            conf,
 		BaseURL:         base,
@@ -601,7 +597,7 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 		}
 	}
 	cfg := dash.DefaultConfig()
-	base := baseURL(r, requestDir(r.URL.Path))
+	base := baseURL(r, requestDir(r.URL.EscapedPath()))
 	// Timing carries no clip timeline (nil Durations) for local files —
 	// exactly like the reference's media_set (segmenter_get_segment_durations
 	// then derives per-type totals via segmenter_get_total_duration, so

@@ -10,9 +10,10 @@ import (
 )
 
 // TestPprofNotOnContentMux pins C3's other half: profiling is opt-in on a
-// separate listener, and the content mux never serves it. The mux rejects any
-// path outside /local/ before routing, so this is a 404 by construction - the
-// test stops a future refactor from mounting pprof on the content port.
+// separate listener, and the content mux never serves it. "debug" is not a
+// proto (and the trailing slash has an empty artifact), so this is a 404 by
+// construction - the test stops a future refactor from mounting pprof on the
+// content port.
 func TestPprofNotOnContentMux(t *testing.T) {
 	engine, err := httpx.NewEngine(source.DirSource{Root: t.TempDir()}, 4000)
 	if err != nil {

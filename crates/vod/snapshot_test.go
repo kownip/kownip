@@ -161,9 +161,9 @@ func snapshotKey(proto, fixture, artifact string) string {
 	return proto + "/" + fixture + "/" + artifact
 }
 
-// snapshotURL is the reference grammar: exactly five path segments.
+// snapshotURL is the stage-2b grammar: exactly three path segments.
 func snapshotURL(proto, fixture, artifact string) string {
-	return "/local/" + proto + "/content/" + fixture + "/" + artifact
+	return "/" + proto + "/" + fixture + "/" + artifact
 }
 
 // snapshotStoresBody implements the plan's storage rule: full body only for 2xx

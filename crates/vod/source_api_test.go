@@ -44,7 +44,7 @@ func TestNewWithCustomSource(t *testing.T) {
 	}
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
-		"/local/hls/content/avc_aac.mp4/master.m3u8", nil))
+		"/hls/avc_aac.mp4/master.m3u8", nil))
 	if rec.Code != http.StatusOK {
 		t.Fatalf("status = %d, want 200", rec.Code)
 	}

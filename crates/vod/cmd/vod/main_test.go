@@ -1,0 +1,59 @@
+package main
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"testing"
+)
+
+func TestRewriteLegacyPath(t *testing.T) {
+	cases := []struct {
+		in, out string
+		ok      bool
+	}{
+		{"/local/hls/content/a.mp4/master.m3u8", "/hls/a.mp4/master.m3u8", true},
+		{"/local/hlsfmp4/content/a.mp4/seg-1-v1-a1.m4s", "/hlsfmp4/a.mp4/seg-1-v1-a1.m4s", true},
+		{"/local/dash/content/a.mp4/manifest.mpd", "/dash/a.mp4/manifest.mpd", true},
+		{"/local/hls/content/a%20b.mp4/master.m3u8", "/hls/a%20b.mp4/master.m3u8", true},
+		{"/hls/a.mp4/master.m3u8", "", false},
+		{"/local/hls/a.mp4/master.m3u8", "", false},
+		{"/local/hls/content/a.mp4/master.m3u8/extra", "", false},
+		{"/local/hls/content/a.mp4/", "", false},
+	}
+	for _, c := range cases {
+		got, ok := rewriteLegacyPath(c.in)
+		if got != c.out || ok != c.ok {
+			t.Errorf("rewriteLegacyPath(%q) = (%q, %v), want (%q, %v)", c.in, got, ok, c.out, c.ok)
+		}
+	}
+}
+
+func TestLegacyGrammarHandler(t *testing.T) {
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.EscapedPath(), "/hls/a%20b.mp4/master.m3u8"; got != want {
+			t.Errorf("rewritten escaped path = %q, want %q", got, want)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	h := legacyGrammarHandler{next: next}
+
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/local/hls/content/a%20b.mp4/master.m3u8", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("legacy request status = %d, want 204", rec.Code)
+	}
+
+	// A path already in the new grammar passes through untouched.
+	next = http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if got, want := r.URL.EscapedPath(), "/hls/a%20b.mp4/master.m3u8"; got != want {
+			t.Errorf("passthrough escaped path = %q, want %q", got, want)
+		}
+		w.WriteHeader(http.StatusNoContent)
+	})
+	rec = httptest.NewRecorder()
+	legacyGrammarHandler{next: next}.ServeHTTP(rec,
+		httptest.NewRequest(http.MethodGet, "/hls/a%20b.mp4/master.m3u8", nil))
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("new-grammar request status = %d, want 204", rec.Code)
+	}
+}

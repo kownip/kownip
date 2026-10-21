@@ -8,14 +8,58 @@ import (
 	"flag"
 	"log"
 	"net/http"
+	"net/url"
 	"os"
 	"os/signal"
+	"strings"
 	"syscall"
 	"time"
 
 	"github.com/kownip/vod"
 	"github.com/kownip/vod/internal/httpx"
 )
+
+// legacyGrammarHandler rewrites the pre-stage-2b URL grammar
+//
+//	/local/<proto>/content/<id>/<artifact>
+//
+// to the library grammar
+//
+//	/<proto>/<id>/<artifact>
+//
+// so the dev curl commands in docs/request-flow.md keep working against the
+// binary. It works on the escaped path, so an escaped slash inside an ID stays
+// one segment. Paths in the new grammar pass through untouched.
+type legacyGrammarHandler struct {
+	next http.Handler
+}
+
+func (h legacyGrammarHandler) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	if escaped, ok := rewriteLegacyPath(r.URL.EscapedPath()); ok {
+		if p, err := url.PathUnescape(escaped); err == nil {
+			r = r.Clone(r.Context())
+			r.URL.Path = p
+			if escaped == p {
+				r.URL.RawPath = ""
+			} else {
+				r.URL.RawPath = escaped
+			}
+		}
+	}
+	h.next.ServeHTTP(w, r)
+}
+
+// rewriteLegacyPath maps an escaped legacy path to the escaped new-grammar
+// path. It reports false for anything that is not exactly the legacy shape,
+// leaving the router to answer 404 for it.
+func rewriteLegacyPath(escapedPath string) (string, bool) {
+	parts := strings.Split(strings.TrimPrefix(escapedPath, "/"), "/")
+	if len(parts) != 5 || parts[0] != "local" || parts[2] != "content" ||
+		parts[1] == "" || parts[3] == "" || parts[4] == "" {
+		return "", false
+	}
+	return "/" + parts[1] + "/" + parts[3] + "/" + parts[4], true
+}
 
 func main() {
 	root := flag.String("root", "tests/corpus/files", "content root serving the source files")
@@ -44,7 +88,7 @@ func main() {
 	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           handler,
+		Handler:           legacyGrammarHandler{next: handler},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}

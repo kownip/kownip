@@ -73,10 +73,10 @@ func TestSourceEngineMatchesDirSource(t *testing.T) {
 	wrapped := sourceMux(sourceEngine(t, counting))
 
 	uris := []string{
-		"/local/hls/content/avc_aac.mp4/index-v1-a1.m3u8",
-		"/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s",
-		"/local/hls/content/avc_aac.mkv/index-v1-a1.m3u8",
-		"/local/hls/content/avc_aac.mkv/seg-1-v1-a1.ts",
+		"/hls/avc_aac.mp4/index-v1-a1.m3u8",
+		"/hlsfmp4/avc_aac.mp4/seg-1-v1-a1.m4s",
+		"/hls/avc_aac.mkv/index-v1-a1.m3u8",
+		"/hls/avc_aac.mkv/seg-1-v1-a1.ts",
 	}
 	for _, uri := range uris {
 		want := sourceGet(direct, uri)
@@ -174,7 +174,7 @@ func (s *shortAfterFirst) Open(ctx context.Context, id string) (source.File, err
 // engine requests, discovered by recording one successful read first.
 func TestSourceShortReadMidSegmentFails(t *testing.T) {
 	corpus := sourceCorpus(t)
-	const uri = "/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s"
+	const uri = "/hlsfmp4/avc_aac.mp4/seg-1-v1-a1.m4s"
 
 	rec := &spanRecorder{Source: source.DirSource{Root: corpus}}
 	if got := sourceGet(sourceMux(sourceEngine(t, rec)), uri); got.Code != http.StatusOK {
@@ -211,7 +211,7 @@ func TestSourceSegmentOpensKnownGap(t *testing.T) {
 	h := sourceMux(sourceEngine(t, counting))
 
 	seg := func(i int) string {
-		return "/local/hlsfmp4/content/avc_aac.mp4/seg-" + strconv.Itoa(i) + "-v1-a1.m4s"
+		return "/hlsfmp4/avc_aac.mp4/seg-" + strconv.Itoa(i) + "-v1-a1.m4s"
 	}
 	// Warm the metadata cache (this Open is not a segment Open).
 	if got := sourceGet(h, seg(1)); got.Code != http.StatusOK {

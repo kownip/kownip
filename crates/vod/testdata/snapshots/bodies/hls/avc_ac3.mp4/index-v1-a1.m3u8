@@ -5,9 +5,9 @@
 #EXT-X-VERSION:3
 #EXT-X-MEDIA-SEQUENCE:1
 #EXTINF:4.000,
-http://vod.test/local/hls/content/avc_ac3.mp4/seg-1-v1-a1.ts
+http://vod.test/hls/avc_ac3.mp4/seg-1-v1-a1.ts
 #EXTINF:4.000,
-http://vod.test/local/hls/content/avc_ac3.mp4/seg-2-v1-a1.ts
+http://vod.test/hls/avc_ac3.mp4/seg-2-v1-a1.ts
 #EXTINF:4.000,
-http://vod.test/local/hls/content/avc_ac3.mp4/seg-3-v1-a1.ts
+http://vod.test/hls/avc_ac3.mp4/seg-3-v1-a1.ts
 #EXT-X-ENDLIST

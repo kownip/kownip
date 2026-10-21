@@ -16,8 +16,8 @@
           value="1"/>
         <SegmentTemplate
             timescale="1000"
-            media="http://vod.test/local/dash/content/bunny_qt.mov/fragment-$Number$-$RepresentationID$.m4s"
-            initialization="http://vod.test/local/dash/content/bunny_qt.mov/init-$RepresentationID$.mp4"
+            media="http://vod.test/dash/bunny_qt.mov/fragment-$Number$-$RepresentationID$.m4s"
+            initialization="http://vod.test/dash/bunny_qt.mov/init-$RepresentationID$.mp4"
             startNumber="1">
             <SegmentTimeline>
                 <S d="4000" r="1"/>

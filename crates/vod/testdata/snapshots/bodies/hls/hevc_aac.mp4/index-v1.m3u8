@@ -4,11 +4,11 @@
 #EXT-X-PLAYLIST-TYPE:VOD
 #EXT-X-VERSION:6
 #EXT-X-MEDIA-SEQUENCE:1
-#EXT-X-MAP:URI="http://vod.test/local/hls/content/hevc_aac.mp4/init-v1.mp4"
+#EXT-X-MAP:URI="http://vod.test/hls/hevc_aac.mp4/init-v1.mp4"
 #EXTINF:4.966,
-http://vod.test/local/hls/content/hevc_aac.mp4/seg-1-v1.m4s
+http://vod.test/hls/hevc_aac.mp4/seg-1-v1.m4s
 #EXTINF:4.000,
-http://vod.test/local/hls/content/hevc_aac.mp4/seg-2-v1.m4s
+http://vod.test/hls/hevc_aac.mp4/seg-2-v1.m4s
 #EXTINF:3.034,
-http://vod.test/local/hls/content/hevc_aac.mp4/seg-3-v1.m4s
+http://vod.test/hls/hevc_aac.mp4/seg-3-v1.m4s
 #EXT-X-ENDLIST

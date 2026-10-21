@@ -5,9 +5,9 @@
 #EXT-X-VERSION:3
 #EXT-X-MEDIA-SEQUENCE:1
 #EXTINF:4.000,
-http://vod.test/local/hls/content/bunny_qt.mov/seg-1-a1.ts
+http://vod.test/hls/bunny_qt.mov/seg-1-a1.ts
 #EXTINF:4.000,
-http://vod.test/local/hls/content/bunny_qt.mov/seg-2-a1.ts
+http://vod.test/hls/bunny_qt.mov/seg-2-a1.ts
 #EXTINF:2.069,
-http://vod.test/local/hls/content/bunny_qt.mov/seg-3-a1.ts
+http://vod.test/hls/bunny_qt.mov/seg-3-a1.ts
 #EXT-X-ENDLIST

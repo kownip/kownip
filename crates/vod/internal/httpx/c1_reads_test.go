@@ -38,8 +38,8 @@ func c1Engine(t *testing.T) (*Engine, string) {
 func TestC1ManifestReadsMetadataOnly(t *testing.T) {
 	engine, mapped := c1Engine(t)
 	for _, uri := range []string{
-		"/local/hls/content/avc_aac.mp4/index-v1-a1.m3u8",
-		"/local/dash/content/avc_aac.mp4/manifest-v1.mpd",
+		"/hls/avc_aac.mp4/index-v1-a1.m3u8",
+		"/dash/avc_aac.mp4/manifest-v1.mpd",
 	} {
 		engine.ResetReadCounters()
 		// Fresh engine per URI so each manifest pays its own cold metadata.
@@ -83,7 +83,7 @@ func TestC1SegmentReadsSpanPlusMetadataOnce(t *testing.T) {
 	engine, mapped := c1Engine(t)
 	st, _ := os.Stat(mapped)
 
-	route, err := ParseRoute("/local/hlsfmp4/content/avc_aac.mp4/seg-1-v1-a1.m4s")
+	route, err := ParseRoute("/hlsfmp4/avc_aac.mp4/seg-1-v1-a1.m4s")
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -106,7 +106,7 @@ func TestC1SegmentReadsSpanPlusMetadataOnce(t *testing.T) {
 	}
 
 	// Second segment: metadata must come from the cache (no re-read).
-	route2, err := ParseRoute("/local/hlsfmp4/content/avc_aac.mp4/seg-2-v1-a1.m4s")
+	route2, err := ParseRoute("/hlsfmp4/avc_aac.mp4/seg-2-v1-a1.m4s")
 	if err != nil {
 		t.Fatal(err)
 	}

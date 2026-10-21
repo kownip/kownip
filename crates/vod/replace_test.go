@@ -22,11 +22,11 @@ import (
 // artifact per protocol. All five answer 200 for both fixtures, so a non-2xx
 // in the race test is an anomaly rather than an expected shape.
 var replaceURLs = []string{
-	"/local/hls/content/media.mp4/master.m3u8",
-	"/local/hls/content/media.mp4/index.m3u8",
-	"/local/hls/content/media.mp4/seg-1-v1-a1.ts",
-	"/local/dash/content/media.mp4/manifest.mpd",
-	"/local/dash/content/media.mp4/fragment-1-v1-x3.m4s",
+	"/hls/media.mp4/master.m3u8",
+	"/hls/media.mp4/index.m3u8",
+	"/hls/media.mp4/seg-1-v1-a1.ts",
+	"/dash/media.mp4/manifest.mpd",
+	"/dash/media.mp4/fragment-1-v1-x3.m4s",
 }
 
 type replaceReply struct {

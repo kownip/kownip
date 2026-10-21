@@ -16,8 +16,8 @@
         maxFrameRate="25">
         <SegmentTemplate
             timescale="1000"
-            media="http://vod.test/local/dash/content/tiny_3s.mp4/fragment-$Number$-$RepresentationID$.m4s"
-            initialization="http://vod.test/local/dash/content/tiny_3s.mp4/init-$RepresentationID$.mp4"
+            media="http://vod.test/dash/tiny_3s.mp4/fragment-$Number$-$RepresentationID$.m4s"
+            initialization="http://vod.test/dash/tiny_3s.mp4/init-$RepresentationID$.mp4"
             startNumber="1">
             <SegmentTimeline>
                 <S d="3000"/>
@@ -43,8 +43,8 @@
           value="1"/>
         <SegmentTemplate
             timescale="1000"
-            media="http://vod.test/local/dash/content/tiny_3s.mp4/fragment-$Number$-$RepresentationID$.m4s"
-            initialization="http://vod.test/local/dash/content/tiny_3s.mp4/init-$RepresentationID$.mp4"
+            media="http://vod.test/dash/tiny_3s.mp4/fragment-$Number$-$RepresentationID$.m4s"
+            initialization="http://vod.test/dash/tiny_3s.mp4/init-$RepresentationID$.mp4"
             startNumber="1">
             <SegmentTimeline>
                 <S d="3021"/>
