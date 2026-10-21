@@ -113,6 +113,14 @@ func NotImplemented(format string, args ...any) *StatusError {
 	return &StatusError{http.StatusNotImplemented, fmt.Sprintf(format, args...)}
 }
 
+// Unavailable reports a transient condition where retrying is the right move:
+// the source object changed under the request (source.ErrChanged) and the next
+// request reparses it, or the engine is closed. It maps to VOD_BAD_MAPPING's
+// class (503) rather than a corrupt-file 404.
+func Unavailable(format string, args ...any) *StatusError {
+	return &StatusError{http.StatusServiceUnavailable, fmt.Sprintf(format, args...)}
+}
+
 // Route is a fully parsed request: which item, which descriptor, which tokens.
 type Route struct {
 	Proto Proto

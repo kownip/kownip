@@ -1,7 +1,8 @@
 // Stage 2a: the engine reads through source.Source/source.File. These tests
 // pin the migration's contract at the HTTP boundary: identical bytes over a
 // non-filesystem Source, no truncated 200 when a File short-reads, a 404 for
-// a traversal ID, and the known per-segment Open gap (stage 3 handle reuse).
+// a traversal ID, and (stage 3) one held File per cache entry instead of a
+// per-segment Open.
 package httpx_test
 
 import (
@@ -15,6 +16,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"sync"
+	"sync/atomic"
 	"testing"
 
 	"github.com/kownip/vod/internal/httpx"
@@ -97,12 +99,12 @@ func TestSourceEngineMatchesDirSource(t *testing.T) {
 	}
 }
 
-// spanRecorder records the ReadAt spans performed by opens after the first
-// (the metadata load), i.e. the per-request sample span reads.
+// spanRecorder records every ReadAt span served by the engine. The metadata
+// load and the sample span both come through the held File now, so tests reset
+// it after warming the cache to observe exactly the per-request sample read.
 type spanRecorder struct {
 	source.Source
 	mu    sync.Mutex
-	opens int
 	spans [][2]int64
 }
 
@@ -111,11 +113,7 @@ func (r *spanRecorder) Open(ctx context.Context, id string) (source.File, error)
 	if err != nil {
 		return nil, err
 	}
-	r.mu.Lock()
-	idx := r.opens
-	r.opens++
-	r.mu.Unlock()
-	return &spanRecordFile{File: f, rec: r, index: idx}, nil
+	return &spanRecordFile{File: f, rec: r}, nil
 }
 
 func (r *spanRecorder) record(off, n int64) {
@@ -130,54 +128,76 @@ func (r *spanRecorder) recorded() [][2]int64 {
 	return append([][2]int64(nil), r.spans...)
 }
 
+func (r *spanRecorder) reset() {
+	r.mu.Lock()
+	r.spans = nil
+	r.mu.Unlock()
+}
+
 type spanRecordFile struct {
 	source.File
-	rec   *spanRecorder
-	index int
+	rec *spanRecorder
 }
 
 func (f *spanRecordFile) ReadAt(p []byte, off int64) (int, error) {
-	if f.index > 0 {
-		f.rec.record(off, int64(len(p)))
-	}
+	f.rec.record(off, int64(len(p)))
 	return f.File.ReadAt(p, off)
 }
 
-// shortAfterFirst leaves the metadata load (the first Open) alone and wraps
-// every later File — the per-request sample read — in a ShortReadFile that
-// fails at limit.
-type shortAfterFirst struct {
+// switchableShort is a Source whose Files fail mid-file once a limit is set.
+// The limit starts disabled so the metadata load can complete; the test lowers
+// it to the middle of a sample span afterwards. With handle reuse the same File
+// serves both, so the wrapper must be in place from the first Open.
+type switchableShort struct {
 	source.Source
-	limit int64
-	mu    sync.Mutex
-	opens int
+	limit atomic.Int64
 }
 
-func (s *shortAfterFirst) Open(ctx context.Context, id string) (source.File, error) {
-	s.mu.Lock()
-	n := s.opens
-	s.opens++
-	s.mu.Unlock()
+func newSwitchableShort(src source.Source) *switchableShort {
+	s := &switchableShort{Source: src}
+	s.limit.Store(-1)
+	return s
+}
+
+func (s *switchableShort) Open(ctx context.Context, id string) (source.File, error) {
 	f, err := s.Source.Open(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	if n == 0 {
-		return f, nil
+	return &switchableShortFile{File: f, src: s}, nil
+}
+
+type switchableShortFile struct {
+	source.File
+	src *switchableShort
+}
+
+func (f *switchableShortFile) ReadAt(p []byte, off int64) (int, error) {
+	limit := f.src.limit.Load()
+	if limit < 0 {
+		return f.File.ReadAt(p, off)
 	}
-	return &sourcetest.ShortReadFile{File: f, Limit: s.limit}, nil
+	return (&sourcetest.ShortReadFile{File: f.File, Limit: limit}).ReadAt(p, off)
 }
 
 // TestSourceShortReadMidSegmentFails pins test-plan #10: a File that errors
 // in the middle of a segment's span must fail the request, never deliver a
 // truncated 200 body. The limit is placed midway through the actual span the
-// engine requests, discovered by recording one successful read first.
+// engine requests, discovered by recording one successful read first. The
+// metadata is warmed through a manifest so the recorded span is the sample
+// span served through the held (stage 3) File.
 func TestSourceShortReadMidSegmentFails(t *testing.T) {
 	corpus := sourceCorpus(t)
+	const manifestURI = "/hlsfmp4/avc_aac.mp4/index-v1-a1.m3u8"
 	const uri = "/hlsfmp4/avc_aac.mp4/seg-1-v1-a1.m4s"
 
 	rec := &spanRecorder{Source: source.DirSource{Root: corpus}}
-	if got := sourceGet(sourceMux(sourceEngine(t, rec)), uri); got.Code != http.StatusOK {
+	h := sourceMux(sourceEngine(t, rec))
+	if got := sourceGet(h, manifestURI); got.Code != http.StatusOK {
+		t.Fatalf("warm manifest %s: status %d, want 200", manifestURI, got.Code)
+	}
+	rec.reset()
+	if got := sourceGet(h, uri); got.Code != http.StatusOK {
 		t.Fatalf("baseline %s: status %d, want 200", uri, got.Code)
 	}
 	spans := rec.recorded()
@@ -190,8 +210,13 @@ func TestSourceShortReadMidSegmentFails(t *testing.T) {
 	}
 	limit := span[0] + span[1]/2
 
-	src := &shortAfterFirst{Source: source.DirSource{Root: corpus}, limit: limit}
-	got := sourceGet(sourceMux(sourceEngine(t, src)), uri)
+	src := newSwitchableShort(source.DirSource{Root: corpus})
+	sh := sourceMux(sourceEngine(t, src))
+	if got := sourceGet(sh, manifestURI); got.Code != http.StatusOK {
+		t.Fatalf("warm manifest over switchable source: status %d, want 200", got.Code)
+	}
+	src.limit.Store(limit)
+	got := sourceGet(sh, uri)
 	if got.Code == http.StatusOK {
 		t.Fatalf("a short read at offset %d of span [%d,%d) still served 200 with %d bytes; "+
 			"a truncated segment must never be a 200", limit, span[0], span[0]+span[1], got.Body.Len())
@@ -199,13 +224,11 @@ func TestSourceShortReadMidSegmentFails(t *testing.T) {
 }
 
 // TestSourceSegmentOpensKnownGap is test-plan #3: N segment requests should
-// cost far fewer than N Source.Open calls. Stage 2a still opens per segment
-// (handle reuse is stage 3), so the assertion is written but gated, exactly
-// like the other known-gap tests.
+// cost far fewer than N Source.Open calls. The engine holds one File per cache
+// entry (stage 3), so warm segment requests perform no Open at all until the
+// revalidation interval elapses; the assertion allows at most two Opens for
+// twelve requests.
 func TestSourceSegmentOpensKnownGap(t *testing.T) {
-	if os.Getenv("VOD_KNOWN_GAPS") != "1" {
-		t.Skip("known gap: per-segment Open until stage 3 (handle reuse)")
-	}
 	corpus := sourceCorpus(t)
 	counting := sourcetest.NewCountingSource(source.DirSource{Root: corpus})
 	h := sourceMux(sourceEngine(t, counting))
@@ -226,8 +249,8 @@ func TestSourceSegmentOpensKnownGap(t *testing.T) {
 		}
 	}
 	opens := counting.OpenCalls()
-	if opens > int64(n)/4 {
-		t.Fatalf("%d Source.Open calls for %d warm segment requests; want far fewer (handle reuse, stage 3)", opens, n)
+	if opens > 2 {
+		t.Fatalf("%d Source.Open calls for %d warm segment requests; want at most 2 (one held File per entry, stage 3)", opens, n)
 	}
 }
 

@@ -56,6 +56,41 @@ func (f *countingFile) ReadAt(p []byte, off int64) (int, error) {
 	return n, err
 }
 
+// CloseTracker wraps a Source and counts Close calls on every File it returns.
+// Lease/lifecycle tests use it to prove a cache entry's handle is closed only
+// when its last lease is released, never under a reader.
+type CloseTracker struct {
+	source.Source
+	opens  atomic.Int64
+	closes atomic.Int64
+}
+
+func NewCloseTracker(src source.Source) *CloseTracker {
+	return &CloseTracker{Source: src}
+}
+
+func (c *CloseTracker) Open(ctx context.Context, id string) (source.File, error) {
+	f, err := c.Source.Open(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	c.opens.Add(1)
+	return &closeTrackFile{File: f, src: c}, nil
+}
+
+func (c *CloseTracker) Opens() int64  { return c.opens.Load() }
+func (c *CloseTracker) Closes() int64 { return c.closes.Load() }
+
+type closeTrackFile struct {
+	source.File
+	src *CloseTracker
+}
+
+func (f *closeTrackFile) Close() error {
+	f.src.closes.Add(1)
+	return f.File.Close()
+}
+
 // ShortReadFile simulates a truncated source: a read that reaches or crosses
 // Limit returns only the bytes below Limit plus an error. Err defaults to
 // io.ErrUnexpectedEOF, never io.EOF, so a short read cannot be mistaken for a

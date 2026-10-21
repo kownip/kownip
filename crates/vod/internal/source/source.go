@@ -17,6 +17,12 @@ import (
 // for an unknown or unreadable ID.
 var ErrNotFound = errors.New("vod: not found")
 
+// ErrChanged is returned (wrapped is fine; callers use errors.Is) when a File
+// detects that the object changed while it was being read: a remote ETag no
+// longer matches, or the size moved. The engine drops that ID from its cache
+// and answers 503, never a truncated or mixed body; the next request reparses.
+var ErrChanged = errors.New("vod: source changed while reading")
+
 // Source opens media items by ID. The ID is opaque to vod.
 type Source interface {
 	// Open returns ErrNotFound (errors.Is) for an unknown ID.
@@ -33,6 +39,6 @@ type File interface {
 	Size() int64
 	ModTime() time.Time
 	// Version identifies this exact content (ETag, or size+mtime+inode).
-	// Equal Version => identical bytes. It keys the metadata cache from stage 3.
+	// Equal Version => identical bytes. It keys the metadata cache.
 	Version() string
 }

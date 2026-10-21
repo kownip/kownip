@@ -1,45 +1,36 @@
-// Metadata cache: an LRU. Stage 2a keys it on the Source ID (the Host header
-// stops participating when the engine moves behind Source/File); the
-// reference's md5(host + mapped_uri) derivation still exists in fileKey for
-// the router test that pins it.
+// Metadata cache: an LRU keyed on the Source ID, holding one parsed asset AND
+// the source.File it was parsed from.
 //
-// Ports the file_key computation (ngx_http_vod_module.c:3972-3982, prefix
-// from :5492) and the metadata-cache lookup/store around
-// ngx_http_vod_state_machine_parse_metadata.
+// Stage 3 (cache correctness) retired the D5 opt-in. Validation is always on
+// and version-based: an entry older than Engine.revalidate is re-checked with
+// one Source.Open and a File.Version comparison. Sample reads go through the
+// SAME held File, so an atomic replacement (a new inode) can never mix old
+// metadata with new bytes; the old handle stays readable until its last lease
+// is released and is then closed.
 //
-// PROMINENT DEVIATION NOTE (PLAN.md D5, DECIDED 2026-10-20): the reference
-// validates nothing — no mtime, no etag, no size. A file replaced under a
-// running server keeps serving the OLD metadata until eviction (measured live:
-// stale hvcC contaminated 3 goldens, tests/README.md "The metadata cache will
-// lie to you").
-//
-// D5 resolution: the DEFAULT stays faithful (path-only keying, no validation),
-// because that staleness is observable reference behaviour and the
-// byte-identical gates must keep measuring it. Operators who replace media
-// under a running server can opt in with -cache-validate, which compares size
-// and mtime from the Source's File and reparses on a mismatch
-// (Engine.SetCacheValidation, assetMatchesSource). Pinned by
-// TestCacheValidationOptIn, which proves the staleness with the flag off and
-// the fresh metadata with it on.
+// The reference's md5(host + mapped_uri) derivation still exists in fileKey for
+// the router test that pins it (ngx_http_vod_module.c:3972-3982).
 package httpx
 
 import (
 	"container/list"
+	"context"
 	"crypto/md5"
 	"encoding/hex"
 	"sync"
 	"time"
 
 	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/source"
 	"github.com/kownip/vod/internal/subtitles"
 )
 
 // fileKey ports the file_key computation (ngx_http_vod_module.c:3972-3982):
 // md5(host + mapped_uri). mapped_uri here is the sanitised absolute
 // filesystem path (local mode); the Host header is hashed in front exactly
-// like the reference. The stage-2a engine keys its cache by the Source ID
-// directly (LoadAsset); this helper and TestFileKeyIncludesHost stay as the
-// pinned reference derivation until the versioned cache lands (stage 3).
+// like the reference. The engine keys its cache by the Source ID directly
+// (LoadAsset); this helper and TestFileKeyIncludesHost remain as the pinned
+// reference derivation.
 func fileKey(host, mappedURI string) string {
 	sum := md5.Sum([]byte(host + mappedURI))
 	return hex.EncodeToString(sum[:])
@@ -56,10 +47,10 @@ func fileKey(host, mappedURI string) string {
 // bytes. MP4 frames come from the moov tables (offsets are real file
 // positions, mp4_parser_parse_stco_atom, vod/mp4/mp4_parser.c:1327) and MKV
 // frames are rebased to file positions at parse time (internal/mkv,
-// C1 stage 2), so sample bytes are pulled on demand through ID with one
-// span ReadAt per segment. MP4 retains only the moov part (it backs the
-// parsed tables and the stss presence check); MKV retains only the frame
-// tables. See docs/backlog.md C1.
+// C1 stage 2), so sample bytes are pulled on demand through the entry's held
+// File with one span ReadAt per segment. MP4 retains only the moov part (it
+// backs the parsed tables and the stss presence check); MKV retains only the
+// frame tables. See docs/backlog.md C1.
 type Asset struct {
 	// Data is the whole source file for legacy whole-file assets only
 	// (direct parseAsset callers in tests, and WebVTT side files whose cue
@@ -83,13 +74,9 @@ type Asset struct {
 	// of mp4_parser_parse_stsz_atom_key_frame_bitrate
 	// (vod/mp4/mp4_parser.c:1629-1642).
 	HasStss bool
-	// ID is the Source ID this asset was opened with, used for on-demand
-	// sample reads through Source.Open (MP4 stage 1, MKV stage 2). Set for
-	// every asset, including legacy ones.
+	// ID is the Source ID this asset was opened with (also the cache key).
 	ID string
-	// FileSize is the source file's size at parse time. It feeds the D5
-	// opt-in validator (assetMatchesSource) now that MP4 assets carry no Data
-	// to measure.
+	// FileSize is the source file's size at parse time, from the held File.
 	FileSize int64
 	// Format is the demuxer that identified the file (FORMAT_ID_*).
 	Format media.FormatID
@@ -100,8 +87,9 @@ type Asset struct {
 	// "longest track wins" summary (mp4_parser.c:2980-2985).
 	DurationMillis uint64
 	// ModTime is the source file's mtime at parse time. It is NOT emitted
-	// (the reference sends no Last-Modified and ignores If-Modified-Since)
-	// and NOT a cache validator (PLAN.md D5: path-only keying, deliberately).
+	// (the reference sends no Last-Modified and ignores If-Modified-Since).
+	// It is also not consulted directly: the cache validator compares
+	// File.Version (which for DirSource derives from size, mtime and inode).
 	// Retained for operator logging only.
 	ModTime time.Time
 	// Subtitle is the parsed side file for WebVTT assets (nil for media).
@@ -112,17 +100,52 @@ type Asset struct {
 	Subtitle *subtitles.Doc
 	// Bitrates/CodecNames are filled per track below; CodecName is computed
 	// at serve time from ExtraData (media_format_finalize_track).
+
+	// file is the source handle this asset was parsed from. Segment sample
+	// reads go through THIS handle rather than a fresh Source.Open, so the
+	// bytes always belong to the metadata: an atomic replacement leaves the
+	// old inode readable through the held handle, and hybrids are impossible
+	// by construction (stage 3). Nil for legacy whole-file assets built
+	// directly by tests, where Data is the source.
+	file source.File
 }
 
-// cacheEntry is one LRU row.
+// cacheEntry is one LRU row: the parsed asset plus the handle it was parsed
+// from and the lifecycle state that decides when that handle may close.
+//
+// All fields except asset (immutable once published) are guarded by metaCache.mu.
 type cacheEntry struct {
-	key   string
-	asset *Asset
+	key       string
+	asset     *Asset
+	file      source.File
+	version   string    // File.Version() of the held handle
+	checkedAt time.Time // when the version was last confirmed (or parsed)
+	leases    int       // outstanding LoadAsset leases
+	retired   bool      // removed from the cache; close when leases reach 0
+	closed    bool      // the File has been closed
+	// cancel cancels the context the File was opened with. The context is
+	// detached from the opening request (see Engine.openSource) because the
+	// File outlives that request; closing the entry cancels it.
+	cancel context.CancelFunc
+}
+
+// stale reports whether the entry must be re-checked before it is served.
+// A negative interval means every request (tests that need to observe a swap
+// immediately); otherwise the entry is trusted for interval after checkedAt.
+func (ent *cacheEntry) stale(interval time.Duration, now time.Time) bool {
+	if interval < 0 {
+		return true
+	}
+	return now.Sub(ent.checkedAt) >= interval
 }
 
 // metaCache is a mutex-guarded LRU of parsed assets. Capacity is in entries
 // (the reference sizes its cache in bytes: vod_metadata_cache 256m; entries
 // is the honest v1 equivalent for whole-file assets — documented).
+//
+// The same mutex also owns the lease count and the closed flag, so acquiring a
+// lease and checking Close() are atomic: Close cannot return while a new
+// lease is being taken.
 type metaCache struct {
 	mu        sync.Mutex
 	cap       int
@@ -131,48 +154,187 @@ type metaCache struct {
 	hits      uint64
 	misses    uint64
 	evictions uint64
+
+	closed bool
+	leases int        // outstanding leases across every entry, retired included
+	cond   *sync.Cond // signalled when leases reaches zero
 }
 
 func newMetaCache(capacity int) *metaCache {
 	if capacity <= 0 {
 		capacity = 64
 	}
-	return &metaCache{
+	c := &metaCache{
 		cap:   capacity,
 		items: make(map[string]*list.Element),
 		order: list.New(),
 	}
+	c.cond = sync.NewCond(&c.mu)
+	return c
 }
 
-func (c *metaCache) get(key string) (*Asset, bool) {
+func (c *metaCache) isClosed() bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	return c.closed
+}
+
+// lookup returns the live entry for key (moving it to the front) without
+// taking a lease. It is used by the single-flight leader to decide between a
+// cold parse and a version re-check.
+func (c *metaCache) lookup(key string) (*cacheEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[key]; ok {
 		c.order.MoveToFront(el)
-		c.hits++
-		return el.Value.(*cacheEntry).asset, true
+		return el.Value.(*cacheEntry), true
 	}
-	c.misses++
 	return nil, false
 }
 
-func (c *metaCache) put(key string, asset *Asset) {
+// acquireFresh takes a lease on a cached entry only when it is not stale.
+func (c *metaCache) acquireFresh(key string, interval time.Duration, now time.Time) (*cacheEntry, bool) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if el, ok := c.items[key]; ok {
-		c.order.MoveToFront(el)
-		el.Value.(*cacheEntry).asset = asset
+	if c.closed {
+		return nil, false
+	}
+	el, ok := c.items[key]
+	if !ok {
+		c.misses++
+		return nil, false
+	}
+	ent := el.Value.(*cacheEntry)
+	c.order.MoveToFront(el)
+	if ent.stale(interval, now) {
+		c.misses++
+		return nil, false
+	}
+	ent.leases++
+	c.leases++
+	c.hits++
+	return ent, true
+}
+
+// acquire takes a lease on a specific entry, unless it was retired (by
+// eviction, Invalidate or replacement) or the cache is closed.
+func (c *metaCache) acquire(ent *cacheEntry) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || ent.retired {
+		return false
+	}
+	ent.leases++
+	c.leases++
+	return true
+}
+
+// release drops one lease; a retired entry's File closes with its last lease,
+// never under a reader.
+func (c *metaCache) release(ent *cacheEntry) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if ent.leases == 0 {
+		return // defensive: release is idempotent at this layer
+	}
+	ent.leases--
+	c.leases--
+	if ent.retired && ent.leases == 0 {
+		c.closeLocked(ent)
+	}
+	if c.leases == 0 {
+		c.cond.Broadcast()
+	}
+}
+
+// markChecked records a successful revalidation of ent. A retired or closed
+// entry is left alone: the caller's lease acquire will fail and retry.
+func (c *metaCache) markChecked(ent *cacheEntry, now time.Time) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed || ent.retired {
 		return
 	}
-	el := c.order.PushFront(&cacheEntry{key: key, asset: asset})
-	c.items[key] = el
+	ent.checkedAt = now
+}
+
+// insert publishes a freshly parsed entry, retiring any previous entry for the
+// same key and evicting the LRU tail. It reports false (after closing the
+// handle) when the cache is closed.
+func (c *metaCache) insert(ent *cacheEntry) bool {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if c.closed {
+		c.closeLocked(ent)
+		return false
+	}
+	if el, ok := c.items[ent.key]; ok {
+		c.order.Remove(el)
+		delete(c.items, ent.key)
+		c.retireLocked(el.Value.(*cacheEntry))
+	}
+	c.items[ent.key] = c.order.PushFront(ent)
 	for len(c.items) > c.cap {
 		back := c.order.Back()
 		if back == nil {
 			break
 		}
 		c.order.Remove(back)
-		delete(c.items, back.Value.(*cacheEntry).key)
+		old := back.Value.(*cacheEntry)
+		delete(c.items, old.key)
+		c.retireLocked(old)
 		c.evictions++
+	}
+	return true
+}
+
+// invalidate retires key's entry. In-flight readers keep their handle.
+func (c *metaCache) invalidate(key string) {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	if el, ok := c.items[key]; ok {
+		c.order.Remove(el)
+		delete(c.items, key)
+		c.retireLocked(el.Value.(*cacheEntry))
+	}
+}
+
+// closeAll refuses new leases, retires every entry and waits for readers to
+// release their leases.
+func (c *metaCache) closeAll() {
+	c.mu.Lock()
+	defer c.mu.Unlock()
+	c.closed = true
+	ents := make([]*cacheEntry, 0, len(c.items))
+	for _, el := range c.items {
+		ents = append(ents, el.Value.(*cacheEntry))
+	}
+	c.items = make(map[string]*list.Element)
+	c.order.Init()
+	for _, ent := range ents {
+		c.retireLocked(ent)
+	}
+	for c.leases > 0 {
+		c.cond.Wait()
+	}
+}
+
+func (c *metaCache) retireLocked(ent *cacheEntry) {
+	ent.retired = true
+	if ent.leases == 0 {
+		c.closeLocked(ent)
+	}
+}
+
+func (c *metaCache) closeLocked(ent *cacheEntry) {
+	if ent.closed {
+		return
+	}
+	ent.closed = true
+	if ent.cancel != nil {
+		ent.cancel()
+	}
+	if ent.file != nil {
+		_ = ent.file.Close()
 	}
 }

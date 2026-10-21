@@ -29,6 +29,7 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
+	"time"
 
 	"github.com/kownip/vod/internal/httpx"
 	"github.com/kownip/vod/internal/httpx/server"
@@ -72,11 +73,17 @@ type Options struct {
 	// means 4000, the value every test baseline was recorded with.
 	SegmentDurationMS uint64
 
-	// CacheValidation reparses a cached file when its size or mtime changed.
-	// The default (false) is faithful to the reference, which validates
-	// nothing and therefore keeps serving stale metadata after a file is
-	// replaced under a running server (PLAN.md D5).
-	CacheValidation bool
+	// RevalidateAfter is the staleness window of the metadata cache: a cached
+	// file is re-checked against Source.File.Version once it is older than
+	// this. Zero means the default 2 s; a negative value re-checks on every
+	// request (tests that must observe a replacement immediately).
+	//
+	// A file replaced under a running server is therefore visible within this
+	// window (or on the next request after it). Inside the window no
+	// Source.Open happens, and sample bytes always come from the same File the
+	// metadata was parsed from, so responses are never a mix of old tables and
+	// new bytes.
+	RevalidateAfter time.Duration
 
 	// Logger receives startup-level diagnostics from the handler. Nil means
 	// log.Default().
@@ -118,7 +125,7 @@ func New(opts Options) (http.Handler, error) {
 	if err != nil {
 		return nil, fmt.Errorf("vod: invalid segment configuration: %w", err)
 	}
-	engine.SetCacheValidation(opts.CacheValidation)
+	engine.SetRevalidateAfter(opts.RevalidateAfter)
 
 	return server.New(engine, opts.Logger).Mux(), nil
 }

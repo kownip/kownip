@@ -68,23 +68,24 @@ func main() {
 	pprofAddr := flag.String("pprof", "",
 		"serve net/http/pprof on this address (e.g. 127.0.0.1:6060); off by default (backlog C3)")
 	cacheValidate := flag.Bool("cache-validate", false,
-		"reparse a cached file when its size or mtime changed (PLAN.md D5; off by default because the "+
-			"reference validates nothing and the fidelity gates measure that staleness)")
+		"deprecated: accepted and ignored; cache validation is always on (see -revalidate)")
+	revalidate := flag.Duration("revalidate", 2*time.Second,
+		"re-check a cached file's File.Version after this interval; negative = every request")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
+	if *cacheValidate {
+		logger.Printf("-cache-validate is deprecated: cache validation is always on (see -revalidate)")
+	}
 
 	handler, err := vod.New(vod.Options{
 		Root:              *root,
 		SegmentDurationMS: *segmentDuration,
-		CacheValidation:   *cacheValidate,
+		RevalidateAfter:   *revalidate,
 		Logger:            logger,
 	})
 	if err != nil {
 		logger.Fatalf("%v", err)
-	}
-	if *cacheValidate {
-		logger.Printf("metadata cache validation ON (size+mtime); the reference default is OFF")
 	}
 	srv := &http.Server{
 		Addr:              *listen,

@@ -31,8 +31,10 @@ var (
 	ErrRangeUnsupported = errors.New("vod: server does not support range requests")
 
 	// ErrChanged is returned when the remote object was replaced while it was
-	// being read: an ETag no longer matches, or the size changed.
-	ErrChanged = errors.New("vod: remote object changed while reading")
+	// being read: an ETag no longer matches, or the size changed. It is the
+	// same value as source.ErrChanged so the engine can classify it without
+	// importing this package.
+	ErrChanged = source.ErrChanged
 
 	errBadResponse = errors.New("vod: invalid remote response")
 	errBadRange    = errors.New("vod: invalid content range")

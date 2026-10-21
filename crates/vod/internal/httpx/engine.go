@@ -52,19 +52,18 @@ type Engine struct {
 	segConf         *segment.Conf
 	cache           *metaCache
 	maxMetadataSize uint64
-	// validateCache is PLAN.md D5's opt-in safety net. The DEFAULT is false:
-	// the reference validates nothing (no mtime, no etag, no size), so a file
-	// replaced under a running server keeps serving stale metadata, and
-	// reproducing that is a deliberate fidelity choice. Turning it on makes
-	// LoadAsset compare size+mtime against the parsed bytes and reparse on a
-	// mismatch. It is a flag rather than the default so the byte-identical
-	// tests keep measuring the reference's actual behaviour.
-	validateCache bool
+	// revalidate is the staleness window: a cached entry older than this is
+	// re-checked on the next request with one Source.Open + File.Version
+	// comparison. Zero means defaultRevalidateAfter; a negative value checks on
+	// every request (tests). Between checks no Source.Open happens, so N
+	// segment requests inside the window cost no opens at all. See
+	// SetRevalidateAfter and LoadAsset.
+	revalidate time.Duration
 	// flights is the C2 single-flight table (docs/backlog.md C2): concurrent
-	// cold LoadAsset calls for the same cache key join one parse instead of
-	// each parsing the file. Guarded by mu; entries are deleted when the
-	// leader finishes, so the table holds only in-flight parses, never
-	// results (errors in particular are shared with the waiters, never
+	// loads and version re-checks for the same cache key join one execution
+	// instead of each opening/parsing the file. Guarded by mu; entries are
+	// deleted when the leader finishes, so the table holds only in-flight work,
+	// never results (errors in particular are shared with the waiters, never
 	// cached as success).
 	mu      sync.Mutex
 	flights map[string]*flight
@@ -88,18 +87,49 @@ type Engine struct {
 	beforeLoad func()
 }
 
-// flight is one in-flight uncached load. Waiters block on done, then read
-// asset/err: close(done) happens after both are written, so the read is
-// race-free without holding mu.
+// defaultRevalidateAfter is the staleness window when no option is given: a
+// replaced file is visible within two seconds of the change, and a burst of
+// segment requests inside the window performs no Source.Open at all.
+const defaultRevalidateAfter = 2 * time.Second
+
+// flight is one in-flight load or version re-check. Waiters block on done,
+// then read entry/err: close(done) happens after both are written, so the read
+// is race-free without holding mu.
 type flight struct {
 	done  chan struct{}
-	asset *Asset
+	entry *cacheEntry
 	err   error
 }
 
-// SetCacheValidation turns the D5 opt-in validator on or off. Off is the
-// faithful default; see the validateCache field and cache.go.
-func (e *Engine) SetCacheValidation(on bool) { e.validateCache = on }
+// SetRevalidateAfter sets the staleness window: how long a cached entry is
+// served without checking File.Version. Zero selects the default (2 s); a
+// negative value re-checks on every request. It must be called before serving
+// begins.
+func (e *Engine) SetRevalidateAfter(d time.Duration) {
+	if d == 0 {
+		d = defaultRevalidateAfter
+	}
+	e.revalidate = d
+}
+
+// Invalidate drops the cached metadata and handle for id. A request that
+// already holds a lease keeps reading its own handle; that handle closes when
+// the last lease is released, never under a reader. The next request reparses.
+func (e *Engine) Invalidate(id string) {
+	e.cache.invalidate(id)
+}
+
+// Close refuses new loads, retires every cached entry and waits until all
+// leases are released, closing the entry Files as they go.
+//
+// Leases are released when the context passed to LoadAsset is cancelled. Do
+// not hold a lease taken with context.Background() across Close: it has no
+// cancellation, so Close will block until that lease is released explicitly
+// (tests use loadAssetLease for this).
+func (e *Engine) Close() error {
+	e.cache.closeAll()
+	return nil
+}
 
 // NewEngine builds an engine over a content source with the reference's
 // segmentation settings (tests/reference/nginx.conf: 4 s segments,
@@ -122,6 +152,7 @@ func NewEngine(src source.Source, segmentDuration uint64) (*Engine, error) {
 		segConf:         conf,
 		cache:           newMetaCache(64),
 		maxMetadataSize: 64 << 20,
+		revalidate:      defaultRevalidateAfter,
 		flights:         make(map[string]*flight),
 	}, nil
 }
@@ -146,60 +177,157 @@ const fullParseType = media.ParseFlagFramesAll |
 	media.ParseFlagExtraData |
 	media.ParseFlagSaveRawAtoms
 
-// LoadAsset returns the cached asset for id, parsing the item on a miss. The
-// cache key is the ID (stage 2a drops the Host header: the ID is the whole
-// addressing key now; a version-aware key is stage 3).
+// LoadAsset returns the asset for id and takes a lease on its cache entry.
+// The lease is released when ctx is done (the HTTP server passes r.Context(),
+// cancelled as the handler returns), or explicitly through loadAssetLease in
+// tests. While a lease is held the entry's File stays open even if the entry is
+// evicted, invalidated or replaced, so no reader ever loses its handle.
 //
-// Backlog C2: the parse runs under a single-flight group keyed like the
-// cache, so N concurrent cold requests perform exactly one parse and share
-// its outcome (success pointer or error); only a success is cached.
+// Cache correctness (stage 3): the cache is keyed by ID and each entry holds
+// the source.File its metadata was parsed from; sample reads go through that
+// same handle, so a replacement cannot mix old tables with new bytes. An entry
+// older than Engine.revalidate is re-checked on the next request by opening the
+// ID once and comparing File.Version (single-flight per ID):
+//
+//   - equal: the new File is closed and checkedAt is refreshed, no reparse;
+//   - different: a fresh entry is parsed from the NEW File and the old entry is
+//     retired (closed when its last lease is released).
+//
+// Between checks no Source.Open happens: with the default 2 s window a burst of
+// N segment requests performs at most one open per window, and a replacement is
+// visible within that window. A negative RevalidateAfter checks on every
+// request (tests); it still collapses overlapping requests into one open.
+//
+// Backlog C2: loads and version checks run under a single-flight group keyed
+// by ID, so N concurrent cold requests perform exactly one parse and share its
+// outcome (success entry or error); only a success is cached.
 func (e *Engine) LoadAsset(ctx context.Context, id string) (*Asset, error) {
-	key := id
-	if a, ok := e.cache.get(key); ok {
-		if !e.validateCache || e.assetMatchesSource(ctx, a) {
-			return a, nil
-		}
-		// D5 opt-in: the file changed under us. Fall through and reparse; the
-		// stale entry is replaced by the put below (assets are immutable, so a
-		// concurrent reader keeps its snapshot, exactly like an eviction).
+	asset, release, err := e.loadAssetLease(ctx, id)
+	if err != nil {
+		return nil, err
 	}
-
-	e.mu.Lock()
-	if c, ok := e.flights[key]; ok {
-		e.mu.Unlock()
-		<-c.done
-		return c.asset, c.err
-	}
-	c := &flight{done: make(chan struct{})}
-	e.flights[key] = c
-	e.mu.Unlock()
-
-	asset, err := e.loadAndCache(ctx, key, id)
-
-	e.mu.Lock()
-	delete(e.flights, key)
-	c.asset, c.err = asset, err
-	e.mu.Unlock()
-	close(c.done)
-	return asset, err
+	context.AfterFunc(ctx, release)
+	return asset, nil
 }
 
-// loadAndCache is the single-flight leader's work: read the file, parse it,
-// and cache the asset on success. Failures are returned to the leader and
-// its waiters but never cached, so the next request retries.
+// loadAssetLease is LoadAsset without the context hook: it returns the release
+// function for the lease it took. Tests call it directly so lease lifetimes are
+// deterministic; production only calls it through LoadAsset.
+func (e *Engine) loadAssetLease(ctx context.Context, id string) (*Asset, func(), error) {
+	for {
+		if ent, ok := e.cache.acquireFresh(id, e.revalidateAfter(), time.Now()); ok {
+			return ent.asset, e.releaseFunc(ent), nil
+		}
+		ent, err := e.flight(ctx, id)
+		if err != nil {
+			return nil, nil, err
+		}
+		if e.cache.acquire(ent) {
+			return ent.asset, e.releaseFunc(ent), nil
+		}
+		// The entry was retired between the flight and our acquire
+		// (Invalidate, eviction or Close): retry, which either finds a new
+		// entry or reports that the engine is closed.
+	}
+}
+
+func (e *Engine) releaseFunc(ent *cacheEntry) func() {
+	var once sync.Once
+	return func() { once.Do(func() { e.cache.release(ent) }) }
+}
+
+func (e *Engine) revalidateAfter() time.Duration {
+	if e.revalidate == 0 {
+		return defaultRevalidateAfter
+	}
+	return e.revalidate
+}
+
+// flight runs (or joins) the single-flight work for id and returns the entry it
+// produced.
+func (e *Engine) flight(ctx context.Context, id string) (*cacheEntry, error) {
+	if e.cache.isClosed() {
+		return nil, Unavailable("engine is closed")
+	}
+	e.mu.Lock()
+	if c, ok := e.flights[id]; ok {
+		e.mu.Unlock()
+		<-c.done
+		return c.entry, c.err
+	}
+	c := &flight{done: make(chan struct{})}
+	e.flights[id] = c
+	e.mu.Unlock()
+
+	ent, err := e.loadOrRevalidate(ctx, id)
+
+	e.mu.Lock()
+	delete(e.flights, id)
+	c.entry, c.err = ent, err
+	e.mu.Unlock()
+	close(c.done)
+	return ent, err
+}
+
+// loadOrRevalidate is the single-flight leader's decision: serve a fresh entry,
+// re-check a stale one, or cold-load. The freshness re-check closes the window
+// between a waiter observing staleness and becoming the leader: if another
+// leader refreshed the entry in the meantime, no extra Source.Open happens.
+func (e *Engine) loadOrRevalidate(ctx context.Context, id string) (*cacheEntry, error) {
+	if ent, ok := e.cache.lookup(id); ok {
+		if !ent.stale(e.revalidateAfter(), time.Now()) {
+			return ent, nil
+		}
+		return e.revalidateEntry(ctx, id, ent)
+	}
+	return e.loadEntry(ctx, id, nil, nil)
+}
+
+// openSource opens id with a context detached from the request that triggered
+// the open, and returns its cancel function. A cached File outlives the request
+// (the context passed to LoadAsset only governs the lease), so a Source that
+// remembers the Open context - httpfile cancels its later ranged GETs from it -
+// must not see that request's cancellation. Values are preserved so an
+// authorizing Source still sees them; Close cancels the context.
+func (e *Engine) openSource(ctx context.Context, id string) (source.File, context.CancelFunc, error) {
+	openCtx, cancel := context.WithCancel(context.WithoutCancel(ctx))
+	f, err := e.src.Open(openCtx, id)
+	if err != nil {
+		cancel()
+		return nil, nil, err
+	}
+	return f, cancel, nil
+}
+
+// revalidate checks one stale entry by opening the ID once and comparing
+// File.Version. Equal: close the new File, refresh checkedAt, keep the old
+// handle. Different: parse a fresh entry from the NEW handle (never a second
+// open, which could observe a third file) and retire the old one.
+func (e *Engine) revalidateEntry(ctx context.Context, id string, ent *cacheEntry) (*cacheEntry, error) {
+	f, cancel, err := e.openSource(ctx, id)
+	if err != nil {
+		return nil, e.openError(id, err)
+	}
+	if f.Version() == ent.version {
+		cancel()
+		_ = f.Close()
+		e.cache.markChecked(ent, time.Now())
+		return ent, nil
+	}
+	return e.loadEntry(ctx, id, f, cancel)
+}
+
+// loadEntry parses f (opening it when f is nil) and publishes the resulting
+// cache entry, transferring ownership of the File to the entry. On any failure
+// the File is closed here.
 //
 // C1 STAGE 1 (MP4) + STAGE 2 (MKV): both sources take ReadAt-driven parse
 // paths (parseMP4Asset / parseMKVAsset): only identification, metadata and
-// the frame window cross the wire, and no media byte is retained — the
-// cached asset holds the frame tables with absolute file offsets plus, for
-// MP4, the moov. A segment request opens the file, reads one span covering
-// its selected samples (interleaved gaps included, the reduced `read_cache`
-// planner) and closes. WebVTT side files keep the v1 whole-file read (there
-// is no metadata/frames split to drive). File handles are never cached: the
-// metadata loop holds one open file for the duration of the parse and each
-// segment body opens its own for one span read, so LRU eviction needs no
-// close hook and an evicted asset's readers keep their bytes (assets stay
-// immutable).
+// the frame window cross the wire, and no media byte is retained — the cached
+// asset holds the frame tables with absolute file offsets plus, for MP4, the
+// moov. The entry keeps this same File open; a segment request reads one span
+// covering its selected samples (interleaved gaps included, the reduced
+// `read_cache` planner) through it.
 //
 // What stage 2 deliberately does NOT do (docs/backlog.md C1): the MKV frame
 // window parsed here still covers the FULL range (first cluster to EOF), and
@@ -208,16 +336,66 @@ func (e *Engine) LoadAsset(ctx context.Context, id string) (*Asset, error) {
 // D8's frame-extent rule), so the window stays full-range until that
 // equivalence is resolved — the win is retained bytes (tables, not media),
 // not read bytes.
-func (e *Engine) loadAndCache(ctx context.Context, key, id string) (*Asset, error) {
+func (e *Engine) loadEntry(ctx context.Context, id string, f source.File, cancel context.CancelFunc) (*cacheEntry, error) {
 	e.loads.Add(1)
 	if e.beforeLoad != nil {
 		e.beforeLoad()
 	}
-	f, err := e.src.Open(ctx, id)
-	if err != nil {
-		return nil, NotFound("failed to open %q", id)
+	if f == nil {
+		var err error
+		f, cancel, err = e.openSource(ctx, id)
+		if err != nil {
+			return nil, e.openError(id, err)
+		}
 	}
-	defer f.Close()
+	asset, err := e.parseFile(f, id)
+	if err != nil {
+		if cancel != nil {
+			cancel()
+		}
+		_ = f.Close()
+		return nil, e.sourceError(id, err)
+	}
+	ent := &cacheEntry{
+		key:       id,
+		asset:     asset,
+		file:      f,
+		version:   f.Version(),
+		checkedAt: time.Now(),
+		cancel:    cancel,
+	}
+	asset.file = f
+	if !e.cache.insert(ent) {
+		return nil, Unavailable("engine is closed")
+	}
+	return ent, nil
+}
+
+// openError maps a Source.Open failure. ErrChanged means the remote object
+// moved under us: drop the ID and fail the request as retryable, never with a
+// stale body.
+func (e *Engine) openError(id string, err error) error {
+	if errors.Is(err, source.ErrChanged) {
+		e.Invalidate(id)
+		return Unavailable("source changed while reading %q", id)
+	}
+	return NotFound("failed to open %q", id)
+}
+
+// sourceError classifies a parse or sample-read error: ErrChanged retires the
+// ID and becomes a 503 (the next request reparses); everything else keeps the
+// demuxer's status class.
+func (e *Engine) sourceError(id string, err error) error {
+	if errors.Is(err, source.ErrChanged) {
+		e.Invalidate(id)
+		return Unavailable("source changed while reading %q", id)
+	}
+	return err
+}
+
+// parseFile reads and parses one File. It never closes f (ownership stays with
+// the caller) and never touches the cache.
+func (e *Engine) parseFile(f source.File, id string) (*Asset, error) {
 	size := f.Size()
 	modTime := f.ModTime()
 	headLen := min(int64(mp4HeadSize), size)
@@ -228,6 +406,9 @@ func (e *Engine) loadAndCache(ctx context.Context, key, id string) (*Asset, erro
 		// still usable. An empty file yields an empty head and falls
 		// through to the legacy path (identify fails -> 404 downstream).
 		if n, err := f.ReadAt(head, 0); err != nil && n == 0 && headLen > 0 {
+			if errors.Is(err, source.ErrChanged) {
+				return nil, err
+			}
 			return nil, NotFound("failed to open %q", id)
 		} else {
 			head = head[:n]
@@ -235,22 +416,12 @@ func (e *Engine) loadAndCache(ctx context.Context, key, id string) (*Asset, erro
 	}
 	e.metaReads.Add(uint64(len(head)))
 	if mr, merr := (mp4.Demuxer{}).InitMetadataReader(head, e.maxMetadataSize); merr == nil {
-		asset, perr := e.parseMP4Asset(f, id, size, modTime, mr, head)
-		if perr != nil {
-			return nil, perr
-		}
-		e.cache.put(key, asset)
-		return asset, nil
+		return e.parseMP4Asset(f, id, size, modTime, mr, head)
 	} else if merr != media.ErrNotThisFormat {
 		return nil, mapDemuxerError(merr)
 	}
 	if mr, merr := (mkv.Demuxer{}).InitMetadataReader(head, e.maxMetadataSize); merr == nil {
-		asset, perr := e.parseMKVAsset(f, id, size, modTime, mr, head)
-		if perr != nil {
-			return nil, perr
-		}
-		e.cache.put(key, asset)
-		return asset, nil
+		return e.parseMKVAsset(f, id, size, modTime, mr, head)
 	} else if merr != media.ErrNotThisFormat {
 		return nil, mapDemuxerError(merr)
 	}
@@ -260,7 +431,11 @@ func (e *Engine) loadAndCache(ctx context.Context, key, id string) (*Asset, erro
 	// same File; a short read is an error, never a silently truncated body.
 	data := make([]byte, size)
 	if size > 0 {
-		if n, _ := f.ReadAt(data, 0); n != int(size) {
+		n, rerr := f.ReadAt(data, 0)
+		if n != int(size) {
+			if errors.Is(rerr, source.ErrChanged) {
+				return nil, rerr
+			}
 			return nil, NotFound("failed to open %q", id)
 		}
 	}
@@ -271,7 +446,6 @@ func (e *Engine) loadAndCache(ctx context.Context, key, id string) (*Asset, erro
 	asset.ID = id
 	asset.FileSize = size
 	asset.ModTime = modTime
-	e.cache.put(key, asset)
 	return asset, nil
 }
 
@@ -319,6 +493,11 @@ func (e *Engine) readAt(f io.ReaderAt, offset, size uint64, sample bool, flags u
 	buf := make([]byte, size)
 	n, err := f.ReadAt(buf, int64(offset))
 	if err != nil && err != io.EOF {
+		// ErrChanged is preserved so the caller can retire the entry and
+		// answer 503 instead of pretending the file is corrupt (404).
+		if errors.Is(err, source.ErrChanged) {
+			return nil, err
+		}
 		return nil, NotFound("failed to read at offset %d: %v", offset, err)
 	}
 	buf = buf[:n]
@@ -332,22 +511,6 @@ func (e *Engine) readAt(f io.ReaderAt, offset, size uint64, sample bool, flags u
 		e.metaReads.Add(uint64(n))
 	}
 	return buf, nil
-}
-
-// readAtID is the per-request sample path: open, one span ReadAt, close.
-// Opening per request (instead of caching a handle in the Asset) is
-// deliberate: the LRU has no close-on-eviction hook, and a cached File
-// would race eviction against in-flight segment bodies. One
-// open+ReadAt+close per segment is dwarfed by the mux that follows. The ctx
-// is the load/validation context; request-scoped cancellation reaches the
-// per-segment read with handle reuse in stage 3.
-func (e *Engine) readAtID(ctx context.Context, id string, offset, size uint64, sample bool, flags uint32) ([]byte, error) {
-	f, err := e.src.Open(ctx, id)
-	if err != nil {
-		return nil, NotFound("failed to open %q", id)
-	}
-	defer f.Close()
-	return e.readAt(f, offset, size, sample, flags)
 }
 
 // ReadBytes reports the C1 byte counters: metadata bytes and sample bytes
@@ -592,32 +755,15 @@ func assetTotalDuration(tracks []media.Track) uint64 {
 	return total
 }
 
-// assetMatchesSource is the D5 opt-in validator: the cached asset still
-// describes the source when both its size and its mtime are unchanged. Size
-// alone catches truncation/replacement; mtime catches edits that keep the
-// length. It costs one Source.Open per validated cache hit, and it is only
-// called when validation is enabled.
-// C1: the size comes from the file stat at parse time (FileSize), because MP4
-// assets no longer retain Data to measure.
-func (e *Engine) assetMatchesSource(ctx context.Context, a *Asset) bool {
-	f, err := e.src.Open(ctx, a.ID)
-	if err != nil {
-		return false
-	}
-	defer f.Close()
-	return a.FileSize == f.Size() && a.ModTime.Equal(f.ModTime())
-}
-
 // parseAsset ports the identify + read_metadata + parse_metadata + read_frames
 // chain for a whole file: try each demuxer in order (mp4 then mkv), drive its
 // metadata reader to completion from the in-memory buffer, parse metadata
 // with all codecs/tracks selected, then materialise the full frame table.
 //
-// C1 STAGE 2 OWNS THIS FUNCTION for MKV and WebVTT side files: they keep the
-// whole-file read because MKV frame offsets index the parsed cluster window
-// (mkv_format.c:1836), not file positions. MP4 sources no longer reach here
-// (loadAndCache routes them to parseMP4Asset); the mp4 demuxer stays in the
-// identify list only so direct callers keep the old behaviour.
+// C1 STAGE 2: the ReadAt load paths (parseMP4Asset / parseMKVAsset) are used
+// by the engine; this whole-file function remains for WebVTT side files and for
+// direct test callers, and the mp4 demuxer stays in the identify list so those
+// callers keep the old behaviour.
 func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 	head := data
 	if len(head) > 64<<10 {

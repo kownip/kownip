@@ -17,7 +17,6 @@ package httpx
 
 import (
 	"bytes"
-	"context"
 
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/mp4"
@@ -319,13 +318,19 @@ func sampleSpan(groups [][]media.Frame) (lo, hi uint64, ok bool) {
 }
 
 // sampleBuffer returns the bytes covering every selected frame with the
-// minimum reads: one span ReadAt for file-backed assets (MP4 stage 1, MKV
-// stage 2 — both record absolute file offsets, so every slice below is
-// src[f.Offset-base : ...], byte-identical to slicing the whole file), the
-// retained bytes otherwise (legacy whole-file callers, WebVTT side files).
-// The returned base is the file offset of src[0] (0 for retained whole-file
-// sources). No frames selected (empty traf) needs no bytes and returns
-// nil, 0, nil.
+// minimum reads: one span ReadAt through the cache entry's held File (MP4
+// stage 1, MKV stage 2 — both record absolute file offsets, so every slice
+// below is src[f.Offset-base : ...], byte-identical to slicing the whole
+// file), the retained bytes otherwise (legacy whole-file callers, WebVTT side
+// files). The returned base is the file offset of src[0] (0 for retained
+// whole-file sources). No frames selected (empty traf) needs no bytes and
+// returns nil, 0, nil.
+//
+// The read goes through the SAME File the metadata was parsed from (stage 3):
+// the source is never reopened per segment, so an atomic replacement cannot
+// produce a hybrid, and N warm segment requests cost no Source.Open. A File
+// that reports source.ErrChanged (remote object replaced mid-read) retires the
+// entry and fails the request as 503; the next request reparses.
 func (e *Engine) sampleBuffer(asset *Asset, groups [][]media.Frame) (src []byte, base uint64, err error) {
 	if asset.ID == "" || len(asset.FrameWindow) > 0 || len(asset.Data) > 0 {
 		return sampleSource(asset), 0, nil
@@ -334,11 +339,14 @@ func (e *Engine) sampleBuffer(asset *Asset, groups [][]media.Frame) (src []byte,
 	if !ok {
 		return nil, 0, nil
 	}
-	// The body builders do not carry a request context yet; handle reuse in
-	// stage 3 threads it through to the per-segment Open.
-	buf, err := e.readAtID(context.Background(), asset.ID, lo, hi-lo, true, 0)
+	if asset.file == nil {
+		// Only legacy assets built without a Source handle reach this; a
+		// cache-loaded asset always carries its File.
+		return nil, 0, NotFound("no source handle for %q", asset.ID)
+	}
+	buf, err := e.readAt(asset.file, lo, hi-lo, true, 0)
 	if err != nil {
-		return nil, 0, err
+		return nil, 0, e.sourceError(asset.ID, err)
 	}
 	return buf, lo, nil
 }
