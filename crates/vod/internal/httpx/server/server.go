@@ -498,6 +498,10 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 	var durs *segment.SegmentDurations
 	if asset.Subtitle != nil {
 		durs, err = s.engine.ManifestDurations(asset)
+	} else if hlsContainer(route, tracks) == hls.ContainerFMP4 {
+		// fMP4 segments start on a video key frame (aligned grid); TS
+		// keeps the nominal grid the reference emits.
+		durs, err = s.engine.ManifestDurationsForTracksAligned(asset, tracks)
 	} else {
 		durs, err = s.engine.ManifestDurationsForTracks(tracks)
 	}

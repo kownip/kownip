@@ -191,26 +191,28 @@ const (
 // parseLaces ports mkv_parse_laces (vod/mkv/mkv_format.c:1498-1634): split a
 // block payload into lace sizes. laceType = (flags & 0x06) >> 1: 0 none, 1
 // Xiph (0xff-continued runs, last = remainder), 2 fixed-size, 3 EBML
-// (first size + signed deltas, last = remainder).
-func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
+// (first size + signed deltas, last = remainder). It also returns the lace
+// header length (count byte + size fields) so callers can advance frame
+// offsets past it: frame data starts after the header, not at it.
+func parseLaces(payload []byte, flags uint8) (sizes []uint32, header int, err error) {
 	switch laceType := (flags & 0x06) >> 1; laceType {
 	case 0:
-		return []uint32{uint32(len(payload))}, nil
+		return []uint32{uint32(len(payload))}, 0, nil
 	case 2:
 		laces, sizes := fixedLaces(payload)
 		if laces < 0 {
-			return nil, fmt.Errorf("mkv_parse_laces: invalid fixed size lace: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: invalid fixed size lace: %w", ErrBadData)
 		}
-		return sizes, nil
+		return sizes, 1, nil
 	}
 	if len(payload) == 0 {
-		return nil, fmt.Errorf("mkv_parse_laces: overflow while reading number of laces: %w", ErrBadData)
+		return nil, 0, fmt.Errorf("mkv_parse_laces: overflow while reading number of laces: %w", ErrBadData)
 	}
 	laces := int(payload[0]) + 1
 	if laces > maxLaces {
-		return nil, fmt.Errorf("mkv_parse_laces: too many laces: %w", ErrBadData)
+		return nil, 0, fmt.Errorf("mkv_parse_laces: too many laces: %w", ErrBadData)
 	}
-	sizes := make([]uint32, laces)
+	sizes = make([]uint32, laces)
 	rest := payload[1:]
 	switch (flags & 0x06) >> 1 {
 	case 1: // Xiph
@@ -218,7 +220,7 @@ func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
 		for i := 0; i < laces-1; i++ {
 			for {
 				if len(rest) == 0 {
-					return nil, fmt.Errorf("mkv_parse_laces: overflow while reading xiph lace size: %w", ErrBadData)
+					return nil, 0, fmt.Errorf("mkv_parse_laces: overflow while reading xiph lace size: %w", ErrBadData)
 				}
 				b := rest[0]
 				rest = rest[1:]
@@ -230,17 +232,17 @@ func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
 			total += uint64(sizes[i])
 		}
 		if uint64(len(rest)) < total {
-			return nil, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
 		}
 		sizes[laces-1] = uint32(len(rest)) - uint32(total)
 	default: // EBML
 		c := &ebml.Cursor{Buf: rest, Pos: 0, End: len(rest)}
 		num, _, err := c.ReadNum(4, true)
 		if err != nil {
-			return nil, fmt.Errorf("mkv_parse_laces: initial lace size: %w", err)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: initial lace size: %w", err)
 		}
 		if num > 0xFFFFFFFF {
-			return nil, fmt.Errorf("mkv_parse_laces: invalid ebml lace size: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: invalid ebml lace size: %w", ErrBadData)
 		}
 		sizes[0] = uint32(num)
 		total := uint64(sizes[0])
@@ -249,25 +251,25 @@ func parseLaces(payload []byte, flags uint8) ([]uint32, error) {
 			c := &ebml.Cursor{Buf: rest, Pos: 0, End: len(rest)}
 			num, rc, err := c.ReadNum(4, true)
 			if err != nil {
-				return nil, fmt.Errorf("mkv_parse_laces: lace size delta: %w", err)
+				return nil, 0, fmt.Errorf("mkv_parse_laces: lace size delta: %w", err)
 			}
 			delta := int64(num) - ((int64(1) << (uint(7*rc) - 1)) - 1)
 			if delta > int64(0xFFFFFFFF-uint64(sizes[i-1])) {
-				return nil, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too big: %w", ErrBadData)
+				return nil, 0, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too big: %w", ErrBadData)
 			}
 			if delta < -int64(sizes[i-1]) {
-				return nil, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too small: %w", ErrBadData)
+				return nil, 0, fmt.Errorf("mkv_parse_laces: invalid ebml lace delta too small: %w", ErrBadData)
 			}
 			sizes[i] = uint32(int64(sizes[i-1]) + delta)
 			total += uint64(sizes[i])
 			rest = rest[c.Pos:]
 		}
 		if uint64(len(rest)) < total {
-			return nil, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
+			return nil, 0, fmt.Errorf("mkv_parse_laces: laces total size overflows size left: %w", ErrBadData)
 		}
 		sizes[laces-1] = uint32(len(rest)) - uint32(total)
 	}
-	return sizes, nil
+	return sizes, len(payload) - len(rest), nil
 }
 
 // fixedLaces handles lace type 2 (mkv_format.c:1557-1571): payload (past the
@@ -608,14 +610,16 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 		}
 	}
 
-	laceSizes, err := parseLaces(buf[c.Pos+3:], flags)
+	laceSizes, laceHeaderLen, err := parseLaces(buf[c.Pos+3:], flags)
 	if err != nil {
 		return err
 	}
 	if len(laceSizes) > maxLaces {
 		return fmt.Errorf("mkv_parse_frame: too many laces: %w", ErrBadData)
 	}
-	off := laceOff
+	// Frame data starts past the lace header (count byte + size fields),
+	// not at it: without this, laced frames point into the header bytes.
+	off := laceOff + laceHeaderLen
 	for i, size := range laceSizes {
 		if tc.frameCount >= p.maxFrames {
 			return fmt.Errorf("mkv_parse_frame: frame count exceeds the limit: %w", ErrBadData)

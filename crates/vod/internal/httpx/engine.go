@@ -836,6 +836,25 @@ func (e *Engine) ManifestDurationsForTracks(tracks []media.Track) (*segment.Segm
 	return segment.EstimateForSet(e.segConf, timing, false, 0, segment.SequenceInfo{}, 0)
 }
 
+// ManifestDurationsForTracksAligned is ManifestDurationsForTracks with the
+// segment grid snapped to the asset's video key frames (see keyFrameGrid).
+// The grid is asset-level, so audio-only renditions share the video
+// segments' boundaries instead of drifting on their own nominal grid.
+// Only HLS fMP4 playlists use it (see handleHLSIndex); TS keeps the
+// nominal grid the reference emits.
+func (e *Engine) ManifestDurationsForTracksAligned(asset *Asset, tracks []media.Track) (*segment.SegmentDurations, error) {
+	total := uint32(TrackSetDurationMillis(tracks))
+	timing := media.ClipTiming{
+		Durations:       []uint32{total},
+		Times:           []uint64{0},
+		OriginalTimes:   []uint64{0},
+		SegmentBaseTime: 0,
+		TotalDuration:   uint64(total),
+		FirstTime:       0,
+	}
+	return segment.EstimateForSet(e.segConf, timing, false, 0, alignedSeq(asset), 0)
+}
+
 // SegmentRange ports the no-discontinuity range lookup for a segment request
 // (segmenter_get_start_end_ranges_no_discontinuity, vod/segmenter.c:495)
 // over an explicit total: the REQUEST tracks' max duration, not the asset's.
@@ -846,6 +865,19 @@ func (e *Engine) ManifestDurationsForTracks(tracks []media.Track) (*segment.Segm
 // segment index past the end yields zero ranges, which the caller turns into
 // 404 (empty clip ranges behave as VOD_NO_STREAMS downstream).
 func (e *Engine) SegmentRange(totalMillis uint64, segIndex uint32) (startMs, endMs uint64, ok bool) {
+	return e.segmentRange(totalMillis, segIndex, segment.SequenceInfo{})
+}
+
+// SegmentRangeAligned is SegmentRange with the window snapped to the
+// asset's video key frames (see keyFrameGrid). Only the HLS fMP4 path uses
+// it (FragmentBody selects on route.Proto): fMP4 segments must start on a
+// key frame for random access, while TS keeps the nominal grid the
+// reference emits.
+func (e *Engine) SegmentRangeAligned(asset *Asset, totalMillis uint64, segIndex uint32) (startMs, endMs uint64, ok bool) {
+	return e.segmentRange(totalMillis, segIndex, alignedSeq(asset))
+}
+
+func (e *Engine) segmentRange(totalMillis uint64, segIndex uint32, seq segment.SequenceInfo) (startMs, endMs uint64, ok bool) {
 	timing := media.ClipTiming{
 		Durations:       []uint32{uint32(totalMillis)},
 		Times:           []uint64{0},
@@ -855,15 +887,72 @@ func (e *Engine) SegmentRange(totalMillis uint64, segIndex uint32) (startMs, end
 		FirstTime:       0,
 	}
 	res, err := segment.StartEndRangesNoDiscontinuity(&segment.ClipRangesParams{
-		Conf:             e.segConf,
-		Timing:           timing,
-		SegmentIndex:     segIndex,
-		AllowLastSegment: true,
+		Conf:                e.segConf,
+		Timing:              timing,
+		SegmentIndex:        segIndex,
+		AllowLastSegment:    true,
+		KeyFrameDurations:   seq.KeyFrameDurations,
+		FirstKeyFrameOffset: seq.FirstKeyFrameOffset,
 	})
 	if err != nil || res.ClipCount == 0 || len(res.Ranges) == 0 {
 		return 0, 0, false
 	}
 	return res.Ranges[0].Start, res.Ranges[0].End, true
+}
+
+// keyFrameGrid derives the asset's video key-frame grid for aligned
+// segmentation (vod_align_segments_to_key_frames): boundary durations in
+// milliseconds plus the first key frame's offset. It returns nil when the
+// asset has no usable video key frames, leaving the nominal grid in place.
+//
+// The tick-to-millisecond conversion truncates instead of using
+// RescaleTime on purpose: RescaleTime rounds half-up, which can push a
+// snapped boundary up to a millisecond past the key frame it names, and
+// the rescaled window would then exclude that very key frame.
+func keyFrameGrid(asset *Asset) (durations []uint32, firstOffset int64) {
+	if asset == nil {
+		return nil, 0
+	}
+	var vt *media.Track
+	for i := range asset.Tracks {
+		if asset.Tracks[i].MediaInfo.MediaType == media.MediaTypeVideo {
+			vt = &asset.Tracks[i]
+			break
+		}
+	}
+	if vt == nil || vt.MediaInfo.Timescale == 0 || len(vt.Frames) == 0 {
+		return nil, 0
+	}
+	ts := uint64(vt.MediaInfo.Timescale)
+	var bounds []uint64
+	cum := vt.FirstFrameTimeOffset
+	for _, f := range vt.Frames {
+		if f.KeyFrame != 0 {
+			bounds = append(bounds, cum*1000/ts)
+		}
+		cum += uint64(f.Duration)
+	}
+	if len(bounds) < 2 {
+		return nil, 0
+	}
+	total := cum * 1000 / ts
+	durations = make([]uint32, 0, len(bounds))
+	prev := bounds[0]
+	for _, b := range bounds[1:] {
+		durations = append(durations, uint32(b-prev))
+		prev = b
+	}
+	durations = append(durations, uint32(total-prev))
+	return durations, int64(bounds[0])
+}
+
+// alignedSeq builds the SequenceInfo for aligned segmentation from the
+// asset's video key frames, or the zero value (nominal grid) without them.
+func alignedSeq(asset *Asset) segment.SequenceInfo {
+	if kf, kfo := keyFrameGrid(asset); kf != nil {
+		return segment.SequenceInfo{FirstKeyFrameOffset: kfo, KeyFrameDurations: kf}
+	}
+	return segment.SequenceInfo{}
 }
 
 // sliceFrames selects a track's frames for [startTick, endTick) in the

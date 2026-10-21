@@ -170,7 +170,15 @@ func (e *Engine) FragmentBody(route *Route, asset *Asset) ([]byte, string, error
 	if err != nil {
 		return nil, "", err
 	}
-	startMs, endMs, ok := e.SegmentRange(initDurationMillis(tracks), route.SegmentIndex)
+	// fMP4 segments start on a video key frame (aligned grid); every other
+	// container keeps the nominal grid the reference emits.
+	var startMs, endMs uint64
+	var ok bool
+	if route.Proto == ProtoHLSFMP4 {
+		startMs, endMs, ok = e.SegmentRangeAligned(asset, initDurationMillis(tracks), route.SegmentIndex)
+	} else {
+		startMs, endMs, ok = e.SegmentRange(initDurationMillis(tracks), route.SegmentIndex)
+	}
 	if !ok {
 		// A well-formed but out-of-range segment has no clip ranges; with
 		// no frames no tracks survive, which validate_streams reports as

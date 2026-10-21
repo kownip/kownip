@@ -30,7 +30,7 @@ func (e *Engine) IframePlaylist(route *Route, asset *Asset) ([]media.Track, []mp
 	if err != nil {
 		return nil, nil, 0, err
 	}
-	durs, err := e.ManifestDurationsForTracks(tracks)
+	durs, err := e.ManifestDurationsForTracksAligned(asset, tracks)
 	if err != nil {
 		return nil, nil, 0, err
 	}
