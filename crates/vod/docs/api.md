@@ -208,6 +208,22 @@ type CapabilityEntry struct {
 }
 ```
 
+**Packager mapping** (from audit B, 2026-10-21; measured on the corpus, see
+`docs/plans/audit-track-selection.md`; confirm or overrule):
+
+| Protocol | Packager | Served by | Valid when |
+|---|---|---|---|
+| `hls` | `fmp4` | `/hlsfmp4/` | every selected codec is in the HLS mask (AVC, HEVC, AV1, AAC, AC-3, E-AC-3, MP3, DTS, FLAC) |
+| `hls` | `mpegts` | `/hls/` | first selected A/V track is AVC or audio. `/hls/` is AUTO and silently emits fMP4 for HEVC, so HEVC is refused for `mpegts` (reason `codec_unsupported_for_target`) unless a forced-TS path is added |
+| `dash` | `fmp4` | `/dash/` | AVC, HEVC, AAC, AC-3, E-AC-3 |
+| `dash` | `webm` | `/dash/` | VP8, VP9, AV1, Vorbis, Opus (the MPD picks per codec) |
+| `hls`+`webm`, `dash`+`mpegts` | | | not supported: `ErrUnsupportedFormat` |
+
+There is no `auto` packager: an explicit packager keeps `CanServe` and the URL honest. Not
+advertised until fixed: FLAC over HLS/TS (manifest succeeds, `seg-*.ts` is 404), FLAC over DASH
+(silently dropped), MP3/DTS over DASH (mask rejects them). The capability table must be generated
+from `hls.SelectContainerForTracks` and the DASH `codecInfoFor` plus masks, not copied.
+
 `ClientProfile` (what a client can play) is a **media-server type**, not ours
 (decided): vod advertises `Capabilities`; the media server intersects it with its
 client. This revises the handoff sketch, which listed it as a vod DTO.

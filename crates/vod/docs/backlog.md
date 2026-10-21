@@ -358,6 +358,25 @@ constant. Producing an image needs a video decoder, which a remuxer does not hav
 
 ---
 
+## G. Findings from the 2026-10-21 audits (port behaviour, not yet triaged against the reference)
+
+Measured on the 16 corpus files (`docs/plans/audit-track-selection.md`). None are fixed; each
+needs a decision (fix, refuse in `CanServe`, or accept) when stage 5 builds the capability table.
+
+| # | Finding | Evidence | Consequence |
+|---|---|---|---|
+| G1 | FLAC over HLS/TS: master and `index-a1` advertise `fLaC`, `seg-*.ts` is 404 | `avc_flac.mkv` on `/hls/` | manifest lies; `CanServe` must refuse FLAC for `mpegts` |
+| G2 | FLAC over DASH is silently dropped (manifest 200, video only); `manifest-a1.mpd` is 400 | `avc_flac.mkv` on `/dash/` | same |
+| G3 | DASH masks omit MP3/DTS while `codecInfoFor` supports them | `router.go:177-189` vs `dash/mpd.go:94-108` | table drift |
+| G4 | `/hls/` is AUTO: HEVC silently becomes fMP4; forced `.ts` HEVC already serves 200 but is not advertised and the iframes playlist is 400 | `hevc_aac.mp4` | `Packager "mpegts"` + HEVC must be refused or TS forced explicitly |
+| G5 | Container `IsDefault` is never populated by either demuxer, so HLS `DEFAULT=YES` is always "first audio group" and `MediaInfo.Default` would be wrong | `hls/m3u8.go:67-91`; no assignment to `Tags.IsDefault` | stage 4 (`Default`) and stage 5b (default selection) need it |
+| G6 | MKV with an unknown Segment size (pipe-written) is 404 on every protocol | `avc_aac_nocues.mkv`: `mkv_get_file_layout: segment size is unknown` | `Probe` cannot describe such files; the fixture is unservable by design today |
+| G7 | MKV embedded subtitle tracks are invisible (`buildTracks` skips non-A/V) | embedded SRT in MKV: no subtitle in any manifest | B4; `Probe` reports no subtitle track |
+| G8 | DASH subtitle MPD says `PT0.000S` and `init-*.mp4` is 500 (`cannot synthesise stsd for media type 2`) | `subs_en.vtt` | pinned oddity; fix or refuse init for subtitle-only |
+| G9 | `master-a2` on a 2-audio file lists a2 only with no `EXT-X-MEDIA`; token order never changes DEFAULT | `avc_aac_2audio.mp4` | per-request default needs the selection plumbed into the master builder (stage 5b) |
+
+---
+
 ## C. Performance and operational cost — deferred by decision (2026-10-20)
 
 Read `docs/request-flow.md` §4 and §10 first; this section is the follow-on.
