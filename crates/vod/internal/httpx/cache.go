@@ -1,10 +1,11 @@
-// Metadata cache: an LRU keyed on md5(host + mapped_uri), exactly as the
-// reference does.
+// Metadata cache: an LRU. Stage 2a keys it on the Source ID (the Host header
+// stops participating when the engine moves behind Source/File); the
+// reference's md5(host + mapped_uri) derivation still exists in fileKey for
+// the router test that pins it.
 //
 // Ports the file_key computation (ngx_http_vod_module.c:3972-3982, prefix
-// from :5492: the Host header is hashed in front of the path, so the same
-// file under two hostnames yields two cache entries) and the metadata-cache
-// lookup/store around ngx_http_vod_state_machine_parse_metadata.
+// from :5492) and the metadata-cache lookup/store around
+// ngx_http_vod_state_machine_parse_metadata.
 //
 // PROMINENT DEVIATION NOTE (PLAN.md D5, DECIDED 2026-10-20): the reference
 // validates nothing — no mtime, no etag, no size. A file replaced under a
@@ -16,8 +17,8 @@
 // because that staleness is observable reference behaviour and the
 // byte-identical gates must keep measuring it. Operators who replace media
 // under a running server can opt in with -cache-validate, which compares size
-// and mtime against the parsed bytes and reparses on a mismatch
-// (Engine.SetCacheValidation, assetMatchesFile). Pinned by
+// and mtime from the Source's File and reparses on a mismatch
+// (Engine.SetCacheValidation, assetMatchesSource). Pinned by
 // TestCacheValidationOptIn, which proves the staleness with the flag off and
 // the fresh metadata with it on.
 package httpx
@@ -36,7 +37,9 @@ import (
 // fileKey ports the file_key computation (ngx_http_vod_module.c:3972-3982):
 // md5(host + mapped_uri). mapped_uri here is the sanitised absolute
 // filesystem path (local mode); the Host header is hashed in front exactly
-// like the reference.
+// like the reference. The stage-2a engine keys its cache by the Source ID
+// directly (LoadAsset); this helper and TestFileKeyIncludesHost stay as the
+// pinned reference derivation until the versioned cache lands (stage 3).
 func fileKey(host, mappedURI string) string {
 	sum := md5.Sum([]byte(host + mappedURI))
 	return hex.EncodeToString(sum[:])
@@ -53,7 +56,7 @@ func fileKey(host, mappedURI string) string {
 // bytes. MP4 frames come from the moov tables (offsets are real file
 // positions, mp4_parser_parse_stco_atom, vod/mp4/mp4_parser.c:1327) and MKV
 // frames are rebased to file positions at parse time (internal/mkv,
-// C1 stage 2), so sample bytes are pulled on demand through Path with one
+// C1 stage 2), so sample bytes are pulled on demand through ID with one
 // span ReadAt per segment. MP4 retains only the moov part (it backs the
 // parsed tables and the stss presence check); MKV retains only the frame
 // tables. See docs/backlog.md C1.
@@ -61,7 +64,7 @@ type Asset struct {
 	// Data is the whole source file for legacy whole-file assets only
 	// (direct parseAsset callers in tests, and WebVTT side files whose cue
 	// bodies render from Subtitle). LoadAsset never sets it for MP4/MKV;
-	// use Path/ReadAt instead.
+	// use ID/ReadAt instead.
 	Data []byte
 	// FrameWindow is retired (always nil from LoadAsset since C1 stage 2):
 	// MKV frame offsets used to index the parsed cluster buffer rather than
@@ -80,11 +83,12 @@ type Asset struct {
 	// of mp4_parser_parse_stsz_atom_key_frame_bitrate
 	// (vod/mp4/mp4_parser.c:1629-1642).
 	HasStss bool
-	// Path is the absolute source path, used for on-demand sample reads
-	// (MP4 stage 1). Set for every asset, including legacy ones.
-	Path string
+	// ID is the Source ID this asset was opened with, used for on-demand
+	// sample reads through Source.Open (MP4 stage 1, MKV stage 2). Set for
+	// every asset, including legacy ones.
+	ID string
 	// FileSize is the source file's size at parse time. It feeds the D5
-	// opt-in validator (assetMatchesFile) now that MP4 assets carry no Data
+	// opt-in validator (assetMatchesSource) now that MP4 assets carry no Data
 	// to measure.
 	FileSize int64
 	// Format is the demuxer that identified the file (FORMAT_ID_*).

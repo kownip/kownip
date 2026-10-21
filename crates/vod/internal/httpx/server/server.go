@@ -87,12 +87,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		s.writeError(w, r, err)
 		return
 	}
-	mapped, err := s.engine.MappedPath(route.File)
-	if err != nil {
-		s.writeError(w, r, err)
-		return
-	}
-	asset, err := s.engine.LoadAsset(r.Host, mapped)
+	asset, err := s.engine.LoadAsset(r.Context(), route.File)
 	if err != nil {
 		s.writeError(w, r, err)
 		return

@@ -8,9 +8,12 @@
 package httpx
 
 import (
+	"context"
 	"os"
 	"path/filepath"
 	"testing"
+
+	"github.com/kownip/vod/internal/source"
 )
 
 func c1Engine(t *testing.T) (*Engine, string) {
@@ -19,14 +22,11 @@ func c1Engine(t *testing.T) (*Engine, string) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewEngine(corpus, 4000)
+	engine, err := NewEngine(source.DirSource{Root: corpus}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := engine.MappedPath("avc_aac.mp4")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mapped := filepath.Join(corpus, "avc_aac.mp4")
 	st, err := os.Stat(mapped)
 	if err != nil {
 		t.Fatal(err)
@@ -43,7 +43,7 @@ func TestC1ManifestReadsMetadataOnly(t *testing.T) {
 	} {
 		engine.ResetReadCounters()
 		// Fresh engine per URI so each manifest pays its own cold metadata.
-		fresh, err := NewEngine(filepath.Dir(mapped), 4000)
+		fresh, err := NewEngine(source.DirSource{Root: filepath.Dir(mapped)}, 4000)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -51,7 +51,7 @@ func TestC1ManifestReadsMetadataOnly(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: %v", uri, err)
 		}
-		asset, err := fresh.LoadAsset("example.test", mapped)
+		asset, err := fresh.LoadAsset(context.Background(), filepath.Base(mapped))
 		if err != nil {
 			t.Fatalf("%s: %v", uri, err)
 		}
@@ -88,7 +88,7 @@ func TestC1SegmentReadsSpanPlusMetadataOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine.ResetReadCounters()
-	asset, err := engine.LoadAsset("example.test", mapped)
+	asset, err := engine.LoadAsset(context.Background(), filepath.Base(mapped))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -111,7 +111,7 @@ func TestC1SegmentReadsSpanPlusMetadataOnce(t *testing.T) {
 		t.Fatal(err)
 	}
 	engine.ResetReadCounters()
-	asset2, err := engine.LoadAsset("example.test", mapped)
+	asset2, err := engine.LoadAsset(context.Background(), filepath.Base(mapped))
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -137,16 +137,13 @@ func TestC1FaststartReadsHeadOnly(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	engine, err := NewEngine(corpus, 4000)
+	engine, err := NewEngine(source.DirSource{Root: corpus}, 4000)
 	if err != nil {
 		t.Fatal(err)
 	}
-	mapped, err := engine.MappedPath("avc_aac_faststart.mp4")
-	if err != nil {
-		t.Fatal(err)
-	}
+	mapped := filepath.Join(corpus, "avc_aac_faststart.mp4")
 	engine.ResetReadCounters()
-	if _, err := engine.LoadAsset("example.test", mapped); err != nil {
+	if _, err := engine.LoadAsset(context.Background(), filepath.Base(mapped)); err != nil {
 		t.Fatal(err)
 	}
 	meta, sample := engine.ReadBytes()

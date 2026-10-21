@@ -32,18 +32,41 @@ import (
 
 	"github.com/kownip/vod/internal/httpx"
 	"github.com/kownip/vod/internal/httpx/server"
+	"github.com/kownip/vod/internal/source"
 )
+
+// Source opens media items by ID. It is an alias of the internal interface,
+// so a media server implements vod.Source without importing internal/.
+type Source = source.Source
+
+// File is one opened media item (see docs/api.md §1).
+type File = source.File
+
+// DirSource serves files directly under Root; the ID is the file name.
+type DirSource = source.DirSource
+
+// ErrNotFound is returned (wrapped is fine; use errors.Is) by Source.Open for
+// an unknown or unreadable ID.
+var ErrNotFound = source.ErrNotFound
 
 // Options configures the handler returned by New.
 type Options struct {
-	// Root is the directory holding the source files. Required.
+	// Root is the directory holding the source files.
 	//
 	// Only files directly inside it are addressable: the URL grammar treats
 	// the file name as a single path component (/local/hls/content/<file>/...),
 	// so a nested library tree needs a flat publication directory of links.
 	// Anything readable under Root is streamable to anyone who can reach the
 	// handler; this directory is the exposure boundary.
+	//
+	// Exactly one of Root and Source must be set. Root is shorthand for a
+	// DirSource over the directory.
 	Root string
+
+	// Source opens media items by ID. Exactly one of Root and Source must be
+	// set; when Source is set, Root must be empty (there is no filesystem
+	// root then).
+	Source Source
 
 	// SegmentDurationMS is the target segment length in milliseconds; zero
 	// means 4000, the value every test baseline was recorded with.
@@ -60,28 +83,38 @@ type Options struct {
 	Logger *log.Logger
 }
 
-// New builds an http.Handler over the content root.
+// New builds an http.Handler over the configured Source (or a DirSource over
+// the content root).
 //
 // The handler reads whole files and caches up to 64 parsed assets, so its
 // resident memory grows with the size of recently served files - the v1
 // design documented in docs/library.md and docs/backlog.md (performance work).
 func New(opts Options) (http.Handler, error) {
-	if opts.Root == "" {
-		return nil, errors.New("vod: Options.Root is required")
+	if opts.Root != "" && opts.Source != nil {
+		return nil, errors.New("vod: exactly one of Options.Root or Options.Source must be set")
 	}
-	abs, err := filepath.Abs(opts.Root)
-	if err != nil {
-		return nil, fmt.Errorf("vod: resolve content root %q: %w", opts.Root, err)
+	if opts.Root == "" && opts.Source == nil {
+		return nil, errors.New("vod: exactly one of Options.Root or Options.Source must be set")
 	}
-	st, err := os.Stat(abs)
-	if err != nil {
-		return nil, fmt.Errorf("vod: content root: %w", err)
-	}
-	if !st.IsDir() {
-		return nil, fmt.Errorf("vod: content root %q is not a directory", abs)
+	var src source.Source
+	if opts.Root != "" {
+		abs, err := filepath.Abs(opts.Root)
+		if err != nil {
+			return nil, fmt.Errorf("vod: resolve content root %q: %w", opts.Root, err)
+		}
+		st, err := os.Stat(abs)
+		if err != nil {
+			return nil, fmt.Errorf("vod: content root: %w", err)
+		}
+		if !st.IsDir() {
+			return nil, fmt.Errorf("vod: content root %q is not a directory", abs)
+		}
+		src = source.DirSource{Root: abs}
+	} else {
+		src = opts.Source
 	}
 
-	engine, err := httpx.NewEngine(abs, opts.SegmentDurationMS)
+	engine, err := httpx.NewEngine(src, opts.SegmentDurationMS)
 	if err != nil {
 		return nil, fmt.Errorf("vod: invalid segment configuration: %w", err)
 	}
