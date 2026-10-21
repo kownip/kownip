@@ -44,6 +44,10 @@ const (
 
 	IDVideoPixelWidth  = 0xB0
 	IDVideoPixelHeight = 0xBA
+	IDVideoColour      = 0x55B0
+	// IDVideoTransferCharacteristics is the Matroska Colour child Probe maps to
+	// the DTO's HDR (16 => hdr10, 18 => hlg).
+	IDVideoTransferCharacteristics = 0x55B9
 
 	IDAudioSamplingFreq = 0xB5
 	IDAudioBitDepth     = 0x6264
@@ -61,6 +65,8 @@ const (
 	IDTrackCodecDelay      = 0x56AA
 	IDTrackLanguage        = 0x22B59C
 	IDTrackName            = 0x536E
+	IDTrackFlagDefault     = 0x88
+	IDTrackFlagForced      = 0x55AA
 
 	IDCueTime             = 0xB3
 	IDCueTrackPositions   = 0xB7

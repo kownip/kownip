@@ -80,6 +80,10 @@ type Asset struct {
 	FileSize int64
 	// Format is the demuxer that identified the file (FORMAT_ID_*).
 	Format media.FormatID
+	// DocType is the EBML DocType for Matroska sources ("matroska" or
+	// "webm"), empty for every other format. Probe uses it to report "webm"
+	// instead of collapsing both Matroska flavours to "matroska".
+	DocType string
 	// Tracks are the full-file frame tables in source timescale, in demuxer
 	// order, before request filtering and timescale normalisation.
 	Tracks []media.Track

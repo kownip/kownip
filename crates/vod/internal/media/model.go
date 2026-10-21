@@ -168,6 +168,13 @@ type VideoInfo struct {
 	TransferChr         uint8
 	DoviProfile         uint8
 	DoviLevel           uint8
+
+	// ColourTransfer is the container's own transfer_characteristics when it
+	// is carried outside the bitstream (Matroska Colour, 0x55B9) and is used
+	// only by Probe. It is deliberately separate from TransferChr: the HLS
+	// VIDEO-RANGE builder reads TransferChr, and populating it from Matroska
+	// Colour would change existing master playlists.
+	ColourTransfer uint8
 }
 
 // AudioInfo ports audio_media_info_t (vod/media_format.h:218-226).
@@ -189,6 +196,12 @@ type Tags struct {
 	LangStr   string // RFC 5646 name
 	Label     string
 	IsDefault bool
+
+	// Title is the container's own track title, set only when the container
+	// actually carried one (Matroska TrackName). Label stays the manifest
+	// label and keeps its language fallback, so Probe can report a title
+	// without exposing the fallback as one.
+	Title string
 }
 
 // MediaInfo ports media_info_t (vod/media_format.h:235-258).
@@ -230,6 +243,10 @@ type Track struct {
 	MediaInfo MediaInfo
 	URI       string
 	Index     uint32 // index within its media type
+
+	// Forced is the container's forced-narrative flag (Matroska
+	// TrackFlagForced, 0x55AA); ISO BMFF has no equivalent.
+	Forced bool
 
 	Frames           []Frame
 	FrameCount       uint32

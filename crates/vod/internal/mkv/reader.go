@@ -157,7 +157,10 @@ type rawInfo struct {
 	duration  float64
 }
 
-// rawTrack ports mkv_track_t (vod/mkv/mkv_format.c:62-75).
+// rawTrack ports mkv_track_t (vod/mkv/mkv_format.c:62-75) plus the Probe-only
+// flags: Matroska defaults TrackFlagDefault to 1 when the element is absent,
+// and TrackName presence must be distinguishable from the language fallback
+// that Tags.Label carries.
 type rawTrack struct {
 	num             uint64
 	typ             uint64
@@ -165,6 +168,10 @@ type rawTrack struct {
 	codecPrivate    []byte
 	language        []byte
 	name            []byte
+	nameSet         bool
+	defaultFlag     bool
+	forcedFlag      bool
+	transferChar    uint64
 	defaultDuration uint64
 	codecDelay      uint64
 	pixelWidth      uint64
@@ -190,7 +197,9 @@ func parseInfo(payload []byte) (rawInfo, error) {
 func parseTracks(payload []byte) ([]rawTrack, error) {
 	var tracks []rawTrack
 	entry := func(c *ebml.Cursor, end int) error {
-		var t rawTrack
+		// Matroska's default for TrackFlagDefault is 1 (the element is absent
+		// in files that want the default track).
+		t := rawTrack{defaultFlag: true}
 		fields := []*ebml.Spec{
 			{ID: IDTrackNumber, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.num = v.Uint }},
 			{ID: IDTrackType, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.typ = v.Uint }},
@@ -199,10 +208,19 @@ func parseTracks(payload []byte) ([]rawTrack, error) {
 			{ID: IDTrackDefaultDuration, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.defaultDuration = v.Uint }},
 			{ID: IDTrackCodecDelay, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.codecDelay = v.Uint }},
 			{ID: IDTrackLanguage, Type: ebml.TypeString, Set: func(v ebml.Value) { t.language = v.Str }},
-			{ID: IDTrackName, Type: ebml.TypeString, Set: func(v ebml.Value) { t.name = v.Str }},
+			{ID: IDTrackName, Type: ebml.TypeString, Set: func(v ebml.Value) {
+				t.name = v.Str
+				t.nameSet = true
+			}},
+			{ID: IDTrackFlagDefault, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.defaultFlag = v.Uint != 0 }},
+			{ID: IDTrackFlagForced, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.forcedFlag = v.Uint != 0 }},
 			{ID: IDTrackVideo, Type: ebml.TypeMaster, Children: []*ebml.Spec{
 				{ID: IDVideoPixelWidth, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.pixelWidth = v.Uint }},
 				{ID: IDVideoPixelHeight, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.pixelHeight = v.Uint }},
+				{ID: IDVideoColour, Type: ebml.TypeMaster, Children: []*ebml.Spec{
+					{ID: IDVideoTransferCharacteristics, Type: ebml.TypeUint,
+						Set: func(v ebml.Value) { t.transferChar = v.Uint }},
+				}},
 			}},
 			{ID: IDTrackAudio, Type: ebml.TypeMaster, Children: []*ebml.Spec{
 				{ID: IDAudioSamplingFreq, Type: ebml.TypeFloat, Set: func(v ebml.Value) { t.sampleRate = v.Float }},
@@ -401,7 +419,11 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 				return nil, fmt.Errorf("mkv_metadata_parse: min frame duration is zero: %w", ErrBadData)
 			}
 			info.MinFrameDuration = uint32(minDur)
-			info.Video = &media.VideoInfo{Width: uint16(t.pixelWidth), Height: uint16(t.pixelHeight)}
+			info.Video = &media.VideoInfo{
+				Width:          uint16(t.pixelWidth),
+				Height:         uint16(t.pixelHeight),
+				ColourTransfer: uint8(t.transferChar),
+			}
 		case TrackTypeAudio:
 			info.Audio = &media.AudioInfo{
 				BitsPerSample: uint16(t.bitDepth),
@@ -425,6 +447,12 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 		}
 		info.Tags.LangStr = langStr
 		info.Tags.Language = langID
+		info.Tags.IsDefault = t.defaultFlag
+		if t.nameSet {
+			// Title is the container's own TrackName; Label below keeps its
+			// manifest behaviour (including the language fallback).
+			info.Tags.Title = string(name)
+		}
 		switch {
 		case len(name) > 0:
 			info.Tags.Label = string(name)
@@ -458,7 +486,7 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 		case media.CodecOpus:
 			info.ExtraData = []byte{0x00, 0x02, 0x01, 0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00}
 		}
-		tracks = append(tracks, media.Track{MediaInfo: info, Index: trackIndex})
+		tracks = append(tracks, media.Track{MediaInfo: info, Index: trackIndex, Forced: t.forcedFlag})
 	}
 	return tracks, nil
 }
@@ -600,6 +628,10 @@ type metadataReader struct {
 	section   int
 	sections  [SectionCount][]byte
 	sizeLimit uint64
+	// docType is the EBML DocType ("matroska" or "webm"). Retained so a Probe
+	// can report the container honestly instead of collapsing both to
+	// "matroska" (the header parse used to discard it).
+	docType string
 }
 
 // InitMetadataReader ports mkv_metadata_reader_init: the EBML header must
@@ -615,8 +647,16 @@ func InitMetadataReader(buf []byte, maxMetadataSize uint64) (*metadataReader, er
 	if string(h.DocType) != "matroska" && string(h.DocType) != "webm" {
 		return nil, media.ErrNotThisFormat
 	}
-	return &metadataReader{maxSize: maxMetadataSize, sizeLimit: maxMetadataSize}, nil
+	return &metadataReader{
+		maxSize:   maxMetadataSize,
+		sizeLimit: maxMetadataSize,
+		docType:   string(h.DocType),
+	}, nil
 }
+
+// DocType reports the EBML DocType the reader identified ("matroska" or
+// "webm"). The engine copies it onto the asset for Probe.
+func (r *metadataReader) DocType() string { return r.docType }
 
 // ReadMetadata implements media.MetadataReader. Offset is an absolute file
 // offset; buf holds file[offset:offset+len(buf)).

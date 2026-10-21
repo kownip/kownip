@@ -135,6 +135,35 @@ const (
 	ChLayout7Point1WideBack = ChLayout5Point1Back | ChFrontLeftOfCenter | ChFrontRightOfCenter
 )
 
+// ChannelLayoutName names a channel-layout bitmask the way ffprobe does
+// ("mono", "stereo", "5.1", ...). It returns "" for a zero or unknown mask, so
+// callers can fall back to the channel count.
+func ChannelLayoutName(layout uint64) string {
+	switch layout {
+	case ChLayoutMono:
+		return "mono"
+	case ChLayoutStereo:
+		return "stereo"
+	case ChLayoutSurround:
+		return "3.0"
+	case ChLayout2_1:
+		return "2.1"
+	case ChLayout4Point0:
+		return "4.0"
+	case ChLayout2_2:
+		return "quad(side)"
+	case ChLayout5Point0:
+		return "5.0"
+	case ChLayout5Point0Back:
+		return "5.0(back)"
+	case ChLayout5Point1Back:
+		return "5.1"
+	case ChLayout7Point1WideBack:
+		return "7.1"
+	}
+	return ""
+}
+
 // AACChannels maps an ASC channel_configuration to count and layout.
 // Configurations >= 8 leave both zero, matching the C which only assigns when
 // channel_config < 8 (codec_config.c:634).
@@ -949,6 +978,45 @@ func CodecName(info *media.MediaInfo, cfg any) string {
 			}
 			return mp4aCodecName(info.Format, objectTypeID, info.ExtraData)
 		}
+	}
+	return ""
+}
+
+// TrackName is the short codec name ffprobe reports ("h264", "aac", "hevc"),
+// which the public Probe DTO calls CodecName. It is deliberately separate
+// from CodecName above: that returns the RFC 6381 string ("avc1.42c01e",
+// "mp4a.40.2") whose internal media.MediaInfo field is confusingly also named
+// CodecName.
+func TrackName(id media.CodecID) string {
+	switch id {
+	case media.CodecAVC:
+		return "h264"
+	case media.CodecHEVC:
+		return "hevc"
+	case media.CodecVP8:
+		return "vp8"
+	case media.CodecVP9:
+		return "vp9"
+	case media.CodecAV1:
+		return "av1"
+	case media.CodecAAC:
+		return "aac"
+	case media.CodecAC3:
+		return "ac3"
+	case media.CodecEAC3:
+		return "eac3"
+	case media.CodecMP3:
+		return "mp3"
+	case media.CodecDTS:
+		return "dts"
+	case media.CodecVorbis:
+		return "vorbis"
+	case media.CodecOpus:
+		return "opus"
+	case media.CodecFLAC:
+		return "flac"
+	case media.CodecWebVTT:
+		return "webvtt"
 	}
 	return ""
 }

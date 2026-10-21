@@ -694,6 +694,7 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
+	docType := metadataDocType(mr)
 	tracks, req, err := demux.ReadFrames(params, base, nil, nil, nil)
 	if err != media.ErrAgain {
 		if err != nil {
@@ -701,7 +702,7 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 		}
 		// No frames (empty range): metadata-only asset, same shape as the
 		// legacy path's no-frames return.
-		asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
+		asset := &Asset{Format: demux.ID(), DocType: docType, Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 		for i := range asset.Tracks {
 			fillBitrate(&asset.Tracks[i])
 		}
@@ -725,7 +726,7 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
-	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
+	asset := &Asset{Format: demux.ID(), DocType: docType, Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 	for i := range asset.Tracks {
 		fillBitrate(&asset.Tracks[i])
 	}
@@ -846,7 +847,7 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
-	asset := &Asset{Data: data, Format: demux.ID(), Tracks: tracks.Tracks, FileSize: int64(len(data))}
+	asset := &Asset{Data: data, Format: demux.ID(), DocType: metadataDocType(mr), Tracks: tracks.Tracks, FileSize: int64(len(data))}
 	if demux.ID() == media.FormatIDMP4 {
 		asset.HasStss = hasStss(data)
 	}
