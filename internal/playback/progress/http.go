@@ -8,6 +8,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/playback"
 )
@@ -76,7 +77,7 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	ctx := r.Context()
-	exists, err := h.items.MovieExists(ctx, id)
+	kind, exists, err := h.items.ItemKind(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -84,7 +85,7 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 		return api.NotFound("item %q not found", id)
 	}
 	if body.FileID != "" {
-		ok, err := h.items.MovieFileExists(ctx, id, body.FileID)
+		ok, err := h.items.FileExists(ctx, kind, id, body.FileID)
 		if err != nil {
 			return err
 		}
@@ -102,7 +103,7 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 
 	entry := Entry{
 		UserID:      playback.UserID(ctx),
-		OwnerKind:   KindMovie,
+		OwnerKind:   kind,
 		OwnerID:     id,
 		VideoFileID: body.FileID,
 		PositionMS:  position,
@@ -123,14 +124,14 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	ctx := r.Context()
-	exists, err := h.items.MovieExists(ctx, id)
+	kind, exists, err := h.items.ItemKind(ctx, id)
 	if err != nil {
 		return err
 	}
 	if !exists {
 		return api.NotFound("item %q not found", id)
 	}
-	if err := h.store.Delete(ctx, playback.UserID(ctx), KindMovie, id); err != nil {
+	if err := h.store.Delete(ctx, playback.UserID(ctx), kind, id); err != nil {
 		return err
 	}
 	w.WriteHeader(http.StatusNoContent)
@@ -140,14 +141,14 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	ctx := r.Context()
-	exists, err := h.items.MovieExists(ctx, id)
+	kind, exists, err := h.items.ItemKind(ctx, id)
 	if err != nil {
 		return err
 	}
 	if !exists {
 		return api.NotFound("item %q not found", id)
 	}
-	stored, err := h.store.Get(ctx, playback.UserID(ctx), KindMovie, id)
+	stored, err := h.store.Get(ctx, playback.UserID(ctx), kind, id)
 	if errors.Is(err, ErrNotFound) {
 		return api.Errorf(http.StatusNotFound, "no_progress", "no progress stored for item %q", id)
 	}
@@ -165,6 +166,9 @@ type continueItem struct {
 	PositionMS int64     `json:"position_ms"`
 	DurationMS int64     `json:"duration_ms"`
 	UpdatedAt  time.Time `json:"updated_at"`
+	// NextEpisode is null for movies and for the last episode, matching the
+	// playback response's next_episode.
+	NextEpisode *playback.NextEpisode `json:"next_episode"`
 }
 
 type continueResponse struct {
@@ -190,30 +194,36 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 	}
 	items := make([]continueItem, 0, len(entries))
 	for _, e := range entries {
-		if e.OwnerKind != KindMovie {
+		if e.OwnerKind != KindMovie && e.OwnerKind != KindEpisode {
 			continue
 		}
-		exists, err := h.items.MovieExists(ctx, e.OwnerID)
+		summary, err := h.items.Summary(ctx, e.OwnerKind, e.OwnerID)
+		if errors.Is(err, catalog.ErrNotFound) {
+			continue
+		}
 		if err != nil {
-			h.warn("progress: continue-watching: check movie", "item_id", e.OwnerID, "error", err)
+			h.warn("progress: continue-watching: load item", "item_id", e.OwnerID, "owner_kind", e.OwnerKind, "error", err)
 			continue
 		}
-		if !exists {
-			continue
-		}
-		summary, err := h.items.MovieSummary(ctx, e.OwnerID)
-		if err != nil {
-			h.warn("progress: continue-watching: load movie", "item_id", e.OwnerID, "error", err)
-			continue
-		}
-		items = append(items, continueItem{
+		item := continueItem{
 			ItemID:     e.OwnerID,
 			Title:      summary.Title,
 			Year:       summary.Year,
 			PositionMS: e.PositionMS,
 			DurationMS: e.DurationMS,
 			UpdatedAt:  e.UpdatedAt,
-		})
+		}
+		if e.OwnerKind == KindEpisode {
+			next, ok, err := h.items.NextEpisode(ctx, e.OwnerID)
+			if err != nil {
+				// A failed next-episode lookup must not hide the episode the
+				// user is already watching; keep it with no continuation.
+				h.warn("progress: continue-watching: next episode", "item_id", e.OwnerID, "error", err)
+			} else if ok {
+				item.NextEpisode = &next
+			}
+		}
+		items = append(items, item)
 	}
 	api.WriteJSON(w, http.StatusOK, continueResponse{Items: items})
 	return nil

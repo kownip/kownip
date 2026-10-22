@@ -14,6 +14,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/playback"
 	"github.com/kownip/moss/internal/playback/selection"
 	"github.com/kownip/moss/internal/vodengine"
 )
@@ -25,15 +26,24 @@ type fakeSigner struct{}
 func (fakeSigner) Issue(string, time.Duration, time.Time) string { return testToken }
 
 type fakeItems struct {
-	files map[string][]catalog.VideoFile
+	files    map[string][]catalog.VideoFile // movie id -> live files
+	episodes map[string][]catalog.VideoFile // episode id -> live files
+	next     map[string]playback.NextEpisode
 }
 
-func (f fakeItems) MovieFiles(_ context.Context, movieID string) ([]catalog.VideoFile, error) {
-	files, ok := f.files[movieID]
-	if !ok {
-		return nil, catalog.ErrNotFound
+func (f fakeItems) ItemFiles(_ context.Context, id string) (ItemFiles, error) {
+	if files, ok := f.files[id]; ok {
+		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files}, nil
 	}
-	return files, nil
+	if files, ok := f.episodes[id]; ok {
+		return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files}, nil
+	}
+	return ItemFiles{}, catalog.ErrNotFound
+}
+
+func (f fakeItems) NextEpisode(_ context.Context, id string) (playback.NextEpisode, bool, error) {
+	next, ok := f.next[id]
+	return next, ok, nil
 }
 
 type fakeEngine struct {
@@ -68,14 +78,16 @@ func (e fakeEngine) Location(id string, t vodengine.Target) (string, error) {
 }
 
 type fakeProgress struct {
-	ms int64
-	ok bool
+	ms   int64
+	ok   bool
+	kind string
+	id   string
 }
 
-// ResumePosition answers only for the movie id "m1": progress is keyed by item,
-// not by file, so a lookup by file id must miss.
-func (p fakeProgress) ResumePosition(_ context.Context, itemID string) (int64, bool) {
-	return p.ms, p.ok && itemID == "m1"
+// ResumePosition answers only for the requested kind and item id: progress is
+// keyed by owner kind and item, so another item (or kind) must miss.
+func (p fakeProgress) ResumePosition(_ context.Context, kind, itemID string) (int64, bool) {
+	return p.ms, p.ok && kind == p.kind && itemID == p.id
 }
 
 var testMediaInfo = func() json.RawMessage {
@@ -186,6 +198,7 @@ type response struct {
 	Tracks           trackSelection               `json:"tracks"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
 	ResumePositionMS *int64                       `json:"resume_position_ms"`
+	NextEpisode      *playback.NextEpisode        `json:"next_episode"`
 }
 
 func decodeResponse(t *testing.T, raw []byte) response {
@@ -234,6 +247,12 @@ func TestHappyPath(t *testing.T) {
 	}
 	if !bytes.Contains(raw, []byte(`"resume_position_ms":null`)) {
 		t.Errorf("resume_position_ms must encode as null, body = %s", raw)
+	}
+	if got.NextEpisode != nil {
+		t.Errorf("next_episode = %+v, want null for a movie", got.NextEpisode)
+	}
+	if !bytes.Contains(raw, []byte(`"next_episode":null`)) {
+		t.Errorf("next_episode must encode as null for a movie, body = %s", raw)
 	}
 }
 
@@ -461,7 +480,9 @@ func TestOversizeBody(t *testing.T) {
 func TestResumePosition(t *testing.T) {
 	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
 		"m1": {probedFile("f1", "", "a.mp4")},
-	}}, fakeEngine{}, nil, WithProgress(fakeProgress{ms: 42000, ok: true}))
+	}}, fakeEngine{}, nil, WithProgress(fakeProgress{
+		ms: 42000, ok: true, kind: catalog.OwnerMovie, id: "m1",
+	}))
 	status, raw := post(t, ts, "m1", validBody)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", status, raw)
@@ -475,13 +496,141 @@ func TestResumePosition(t *testing.T) {
 func TestResumePositionAbsent(t *testing.T) {
 	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
 		"m1": {probedFile("f1", "", "a.mp4")},
-	}}, fakeEngine{}, nil, WithProgress(fakeProgress{ms: 42000, ok: false}))
+	}}, fakeEngine{}, nil, WithProgress(fakeProgress{
+		ms: 42000, ok: false, kind: catalog.OwnerMovie, id: "m1",
+	}))
 	status, raw := post(t, ts, "m1", validBody)
 	if status != http.StatusOK {
 		t.Fatalf("status = %d, body = %s", status, raw)
 	}
 	if got := decodeResponse(t, raw); got.ResumePositionMS != nil {
 		t.Errorf("resume_position_ms = %v, want null", *got.ResumePositionMS)
+	}
+}
+
+func TestEpisodeResolution(t *testing.T) {
+	ts := newServer(t, fakeItems{episodes: map[string][]catalog.VideoFile{
+		"e1": {probedFile("ef1", "", "show/s01e01.mkv")},
+	}}, fakeEngine{}, nil)
+
+	status, raw := post(t, ts, "e1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.FileID != "ef1" {
+		t.Errorf("file_id = %q, want ef1", got.FileID)
+	}
+	if want := "/video/" + testToken + "/hls/ef1/master.m3u8"; got.URL != want {
+		t.Errorf("url = %q, want %q", got.URL, want)
+	}
+}
+
+func TestMovieWinsOverEpisode(t *testing.T) {
+	ts := newServer(t, fakeItems{
+		files:    map[string][]catalog.VideoFile{"x": {probedFile("mf", "", "movie.mp4")}},
+		episodes: map[string][]catalog.VideoFile{"x": {probedFile("ef", "", "episode.mkv")}},
+	}, fakeEngine{}, nil)
+
+	status, raw := post(t, ts, "x", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if got := decodeResponse(t, raw); got.FileID != "mf" {
+		t.Errorf("file_id = %q, want the movie's mf", got.FileID)
+	}
+}
+
+func TestEpisodeNextEpisode(t *testing.T) {
+	next := playback.NextEpisode{
+		ID: "e2", SeriesID: "s1", SeasonID: "se1", SeasonNumber: 1, Number: 2, Title: "Second",
+	}
+	ts := newServer(t, fakeItems{
+		episodes: map[string][]catalog.VideoFile{
+			"e1": {probedFile("ef1", "", "show/s01e01.mkv")},
+			"e2": {probedFile("ef2", "", "show/s01e02.mkv")},
+		},
+		next: map[string]playback.NextEpisode{"e1": next},
+	}, fakeEngine{}, nil)
+
+	status, raw := post(t, ts, "e1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.NextEpisode == nil {
+		t.Fatalf("next_episode = null, want %+v", next)
+	}
+	if *got.NextEpisode != next {
+		t.Errorf("next_episode = %+v, want %+v", *got.NextEpisode, next)
+	}
+
+	// A last episode has no next episode, and still encodes the field as null.
+	status, raw = post(t, ts, "e2", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("last episode status = %d, body = %s", status, raw)
+	}
+	if got := decodeResponse(t, raw); got.NextEpisode != nil {
+		t.Errorf("next_episode = %+v, want null", got.NextEpisode)
+	}
+	if !bytes.Contains(raw, []byte(`"next_episode":null`)) {
+		t.Errorf("next_episode must encode as null, body = %s", raw)
+	}
+}
+
+func TestEpisodeNeverGetsNextEpisodeForMovie(t *testing.T) {
+	next := playback.NextEpisode{ID: "e2", Title: "Second"}
+	ts := newServer(t, fakeItems{
+		files: map[string][]catalog.VideoFile{"m1": {probedFile("f1", "", "a.mp4")}},
+		next:  map[string]playback.NextEpisode{"m1": next},
+	}, fakeEngine{}, nil)
+
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if got := decodeResponse(t, raw); got.NextEpisode != nil {
+		t.Errorf("movie next_episode = %+v, want null", got.NextEpisode)
+	}
+}
+
+func TestEpisodeResumePosition(t *testing.T) {
+	ts := newServer(t, fakeItems{episodes: map[string][]catalog.VideoFile{
+		"e1": {probedFile("ef1", "", "show/s01e01.mkv")},
+	}}, fakeEngine{}, nil, WithProgress(fakeProgress{
+		ms: 9000, ok: true, kind: catalog.OwnerEpisode, id: "e1",
+	}))
+	status, raw := post(t, ts, "e1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.ResumePositionMS == nil || *got.ResumePositionMS != 9000 {
+		t.Errorf("resume_position_ms = %v, want 9000", got.ResumePositionMS)
+	}
+}
+
+func TestEpisodeNoFiles(t *testing.T) {
+	ts := newServer(t, fakeItems{episodes: map[string][]catalog.VideoFile{"e1": {}}}, fakeEngine{}, nil)
+	status, raw := post(t, ts, "e1", validBody)
+	if status != http.StatusConflict {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if code := decodeError(t, raw).Error.Code; code != "no_playable_file" {
+		t.Errorf("code = %q, want no_playable_file", code)
+	}
+}
+
+func TestEpisodeUnprobed(t *testing.T) {
+	ts := newServer(t, fakeItems{episodes: map[string][]catalog.VideoFile{
+		"e1": {unprobedFile("ef1")},
+	}}, fakeEngine{}, nil)
+	status, raw := post(t, ts, "e1", validBody)
+	if status != http.StatusConflict {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if code := decodeError(t, raw).Error.Code; code != "not_probed" {
+		t.Errorf("code = %q, want not_probed", code)
 	}
 }
 
