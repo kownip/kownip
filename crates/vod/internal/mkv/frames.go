@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"sort"
 
+	"github.com/kownip/vod/internal/codec"
 	"github.com/kownip/vod/internal/ebml"
 	"github.com/kownip/vod/internal/media"
 )
@@ -935,11 +936,51 @@ func parseFrameWindow(window []byte, md *baseMetadata, windowBase uint64) error 
 		md.tracks[i].TotalFramesSize = tc.totalSize
 		md.tracks[i].TotalFramesDuration = tc.totalDuration
 		md.tracks[i].FirstFrameTimeOffset = tc.firstTimecode
+		deriveDTS(&md.tracks[i], window, windowBase)
 	}
 	if md.durationUnknown {
 		md.deriveDuration(p.tracks)
 	}
 	return nil
+}
+
+// deriveDTS fills a DTS track's audio parameters from its first core frame.
+//
+// Task A3: ffmpeg's Matroska muxer writes no CodecPrivate for A_DTS. The
+// container's Audio element normally declares the rate and channels (which
+// stay authoritative), but some muxers omit them, and the bit rate is never in
+// the container. Every core frame repeats this header, so the first frame in
+// the window is enough. A frame that is not a core frame leaves the track
+// untouched: the track is still servable through the mp4a/esds sample entry.
+func deriveDTS(t *media.Track, window []byte, windowBase uint64) {
+	if t.MediaInfo.CodecID != media.CodecDTS || t.MediaInfo.Audio == nil || len(t.Frames) == 0 {
+		return
+	}
+	f := &t.Frames[0]
+	if f.Offset < windowBase {
+		return
+	}
+	start := f.Offset - windowBase
+	if start >= uint64(len(window)) {
+		return
+	}
+	end := start + uint64(f.Size)
+	if end > uint64(len(window)) {
+		end = uint64(len(window))
+	}
+	h, err := codec.ParseDTSCoreHeader(window[start:end])
+	if err != nil {
+		return
+	}
+	if t.MediaInfo.Audio.SampleRate == 0 {
+		t.MediaInfo.Audio.SampleRate = h.SampleRate
+	}
+	if t.MediaInfo.Audio.Channels == 0 {
+		t.MediaInfo.Audio.Channels = h.Channels
+	}
+	if t.MediaInfo.Bitrate == 0 {
+		t.MediaInfo.Bitrate = h.BitRate
+	}
 }
 
 // deriveDuration fills a missing Segment Duration from the parsed frames

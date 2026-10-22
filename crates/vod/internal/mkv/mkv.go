@@ -129,7 +129,7 @@ var CodecTypes = []CodecType{
 	{`A_OPUS`, media.CodecOpus, FormatOpus, true},
 	{`A_AC3`, media.CodecAC3, FormatAC3, false},
 	{`A_EAC3`, media.CodecEAC3, FormatEAC3, false},
-	{`A_DTS`, media.CodecDTS, 0, true},
+	{`A_DTS`, media.CodecDTS, FormatMP4A, false},
 	{`A_FLAC`, media.CodecFLAC, FormatFLAC, true},
 }
 
