@@ -300,6 +300,10 @@ storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
   2-4 GB. Load/decode time not measured.
 - **Gate**: see stage 4b tests (identical bodies cold vs index, zero cluster bytes
   warm, bad blobs are misses, one parse and one write under concurrency).
+- **Postgres contract test (added 2026-10-22)**: `internal/indexstore/store_postgres_test.go`
+  runs the shared store-contract suite against a real Postgres when
+  `VOD_TEST_POSTGRES_DSN` is set and skips cleanly otherwise; it has never been
+  executed locally, so only the CI service-container job can prove it.
 - **Not started.**
 
 ### B3. Memory-tier cap by bytes (added 2026-10-21, deferred by decision)

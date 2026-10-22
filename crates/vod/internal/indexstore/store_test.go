@@ -1,6 +1,8 @@
 // indexstore tests (stage 4b step 3). SQLite is exercised for real through
 // modernc.org/sqlite (test-only import; the package itself imports no driver).
-// Postgres has no server here, so only its generated SQL is pinned.
+// The shared contract suite in store_postgres_test.go also runs against a real
+// Postgres when VOD_TEST_POSTGRES_DSN is set (otherwise it skips); the
+// dialect-specific tests here pin the generated SQL.
 
 package indexstore
 
