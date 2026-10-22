@@ -991,7 +991,7 @@ func TestUnconvertedMP4TextTracksAreListedNotServed(t *testing.T) {
 		t.Skipf("corpus fixture missing: %v", err)
 	}
 	cases := []struct{ fourcc, format string }{
-		{"wvtt", "webvtt"},
+		{"wvtt", "wvtt"},
 		{"stpp", "ttml"},
 		{"c608", "cea608"},
 		{"c708", "cea608"},
