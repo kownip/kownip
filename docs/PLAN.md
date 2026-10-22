@@ -16,7 +16,7 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 2.1 Watch progress (after 1.3)
 - [x] 3.1 DELETE library
 - [x] 3.2 Periodic rescans, PATCH library
-- [ ] 4.1 Shows schema and store
+- [x] 4.1 Shows schema and store
 - [x] 4.2 Show filename parser (after 4.1)
 - [ ] 4.3 Show scanner (after 4.1)
 - [ ] 4.4 TMDB TV provider (after 4.1)
