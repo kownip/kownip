@@ -34,6 +34,8 @@ func TestTrackName(t *testing.T) {
 		{"ASS", media.CodecASS, "ass"},
 		{"SSA", media.CodecSSA, "ass"},
 		{"MovText", media.CodecMovText, "mov_text"},
+		{"TTML", media.CodecTTML, "ttml"},
+		{"CEA608", media.CodecCEA608, "cea608"},
 		{"PGS", media.CodecPGS, "hdmv_pgs_subtitle"},
 		{"VobSub", media.CodecVobSub, "dvd_subtitle"},
 		{"DVBSub", media.CodecDVBSub, "dvb_subtitle"},

@@ -721,6 +721,195 @@
   },
   {
     "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "encryption.key",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 38,
+    "sha256": "7b96fb74c5053664f1d88cdd4c6dc20e1aedc01804c1da411d1528d3ed28624e"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-0-v1-x3.m4s",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 30,
+    "sha256": "8ffa37be4d4697086e66c702c12fdbe898490c767ed6124d86e0ada5bc32323c"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-a1-x3.m4s",
+    "status": 200,
+    "content_type": "audio/mp4",
+    "content_length": 65908,
+    "sha256": "baa8de430c287fc3e0296a702f4a97af1b791881fcb6405a5ce75d2f0d1aa85e"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-f0-v1-x3.m4s",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 42,
+    "sha256": "ce7da728938028dc13b22ab9c780373f78c0b442803607bc015379fc1f894d6e"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-f2-v1-x3.m4s",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1004257,
+    "sha256": "a43b77b4d7d8fd239559c3c43de956abac37cb771d3180cd9b8d71dc1b0126a2"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-i0-v1-x3.m4s",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 36,
+    "sha256": "03f42d83d9a39379876d998148ae1b0543470f9438e3d045d16f2f6c56cf454b"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-i1-v1-x3.m4s",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1012658,
+    "sha256": "65434231ac0362e9264eb107e193ba47cdd0a07c87dd2a889466d0fe76ec212f"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-s2-v1-x3.m4s",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1004257,
+    "sha256": "a43b77b4d7d8fd239559c3c43de956abac37cb771d3180cd9b8d71dc1b0126a2"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "fragment-1-v1-x3.m4s",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1004257,
+    "sha256": "a43b77b4d7d8fd239559c3c43de956abac37cb771d3180cd9b8d71dc1b0126a2"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-a1.mp4",
+    "status": 200,
+    "content_type": "audio/mp4",
+    "content_length": 627,
+    "sha256": "f050f04eacd85a1e41019e1bff5fb94066980ac678183831022ffe31256a1e57"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-s2-v1-x3.mp4",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 695,
+    "sha256": "031f242b4708bacaf0d039e54310b0e1ce2e9bbc0666f320377a6245b5fae35b"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-v1-x3.mp4",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 695,
+    "sha256": "031f242b4708bacaf0d039e54310b0e1ce2e9bbc0666f320377a6245b5fae35b"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-v1.mp4",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 691,
+    "sha256": "5181a494f5caf63ce93fb85e44f705160aca5bc6042942a6491a6a3fdac6bbc3"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "manifest-a1.mpd",
+    "status": 200,
+    "content_type": "application/dash+xml",
+    "content_length": 1239,
+    "sha256": "3bc501d6a9d5092b8cef65aa78aeb7cee27fdcc984a58a753e811b69816de289"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "manifest-dt2.mpd",
+    "status": 200,
+    "content_type": "application/dash+xml",
+    "content_length": 2690,
+    "sha256": "9a9b073e865f5f55c1899c5a147313e28c5f7602c220b4f4ab0e43a7e14e73b2"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "manifest-t2.mpd",
+    "status": 200,
+    "content_type": "application/dash+xml",
+    "content_length": 788,
+    "sha256": "6b86f5cd94117e466ac658c5ec22ce483446c13455d1e1279560d74ed7f54c9b"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "manifest-v1.mpd",
+    "status": 200,
+    "content_type": "application/dash+xml",
+    "content_length": 1207,
+    "sha256": "06087cc24f288c6ea65d816ae71e0defd9145391f8b869e09b9ede1023668d36"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "manifest.mpd",
+    "status": 200,
+    "content_type": "application/dash+xml",
+    "content_length": 2690,
+    "sha256": "f36cf0840ed827e9fb261e870d0a4503d6ed938686403f0c0a791851039a2a78"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "sub-t1.vtt",
+    "status": 200,
+    "content_type": "text/vtt",
+    "content_length": 233,
+    "sha256": "65fc55cb3c3ba456ee2ce1dbad413b59f7e33e1a99ba23133994076a948a5d99"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "sub-t2.vtt",
+    "status": 200,
+    "content_type": "text/vtt",
+    "content_length": 102,
+    "sha256": "4217c8abc81700caa0c37a1531172faf273a93febe6b2c6a328bffb85c37acb7"
+  },
+  {
+    "proto": "dash",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "sub-t3.vtt",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
+  },
+  {
+    "proto": "dash",
     "fixture": "avc_aac_negcts.mp4",
     "artifact": "encryption.key",
     "status": 400,
@@ -3259,6 +3448,213 @@
   },
   {
     "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "encryption.key",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 21,
+    "sha256": "f80f11c68a35d474e775d15a54a0ae7bc9052e5bc7983be52b5780a0de020d76"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "iframes-v1-a1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 845,
+    "sha256": "d2a5a61983f4c34667aae976e7e5fb1fe99d27c4060acfd9c614ade4cec54845"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "iframes.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 845,
+    "sha256": "d2a5a61983f4c34667aae976e7e5fb1fe99d27c4060acfd9c614ade4cec54845"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-a1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 244,
+    "sha256": "263ee65cf2525fbf36b1ae398daf2410ac8b11ddee7b0238b570139801d3a5ce"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-c1.m3u8",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 37,
+    "sha256": "ca3bd3b875892f1551a4e43ae057677b1b97fa358e2f94669034f4a1469396be"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-s2-v1-a1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 256,
+    "sha256": "d788348378424b821cfd086f82ce44679e28c2ac7ef2499b1ea93b3f3c27eb58"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-t1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 248,
+    "sha256": "c8423cc8652679634a319ad17f529fb964f908c55ea9e17ec2ac0e3475eb8706"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-t2.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 248,
+    "sha256": "a87af3d03c530b64ff21668695a55f166d88d7de54b252ee18a034d75f66f115"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-v1-a1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 256,
+    "sha256": "d788348378424b821cfd086f82ce44679e28c2ac7ef2499b1ea93b3f3c27eb58"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-v1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 217,
+    "sha256": "5d7059853a47c81c946ac9923c35c90458a44f70c53156d83a76539a953705d7"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-v9.m3u8",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 256,
+    "sha256": "d788348378424b821cfd086f82ce44679e28c2ac7ef2499b1ea93b3f3c27eb58"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "master-dt2.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 502,
+    "sha256": "c4376ff9bc27f7c50706e64d53ec7aa417ce743f482f74ff7e0831d881581135"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "master-t1.m3u8",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "master.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 500,
+    "sha256": "8cbe48e7ae9df2e0aa074ca2d65a6ca6d352c777a779a37fd67ca0ff70603f35"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-0-v1-a1.ts",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 30,
+    "sha256": "8ffa37be4d4697086e66c702c12fdbe898490c767ed6124d86e0ada5bc32323c"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-1-s2-v1-a1.ts",
+    "status": 200,
+    "content_type": "video/MP2T",
+    "content_length": 1113336,
+    "sha256": "8ce06e3633ccda27ca3aedf4908ff2377ba81797126524e8dc26e06389393333"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-1-t1.vtt",
+    "status": 200,
+    "content_type": "text/vtt",
+    "content_length": 132,
+    "sha256": "92f6d2d316c3e06de30f1f38b7ccd022319f6c7e73e04c23718748e5c1bda174"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-1-v1-a1.ts",
+    "status": 200,
+    "content_type": "video/MP2T",
+    "content_length": 1113336,
+    "sha256": "8ce06e3633ccda27ca3aedf4908ff2377ba81797126524e8dc26e06389393333"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-2-t2.vtt",
+    "status": 200,
+    "content_type": "text/vtt",
+    "content_length": 55,
+    "sha256": "90d95b843468b74e24269bead3abb970885fa72a2336de2491d2111aa9c9f48a"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-2-v1-a1.ts",
+    "status": 200,
+    "content_type": "video/MP2T",
+    "content_length": 1122360,
+    "sha256": "fcfaafaa493ecce571fcf87d06550541a53d3611264a7b78d7276a4e4cd26308"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "thumb-1.jpg",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 35,
+    "sha256": "6dc9d329dd9d167ea13b2b4091cbccff578d2b5496e89029e0b3e163b603f015"
+  },
+  {
+    "proto": "hls",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "unknown.m3u8",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 41,
+    "sha256": "eebaa884c376358eb0014cd10849c178ccc09427242c9b7fba1eb199e766c89d"
+  },
+  {
+    "proto": "hls",
     "fixture": "avc_aac_negcts.mp4",
     "artifact": "encryption.key",
     "status": 400,
@@ -5551,6 +5947,141 @@
     "content_type": "video/mp4",
     "content_length": 1070452,
     "sha256": "b5613b467c2040618bd488e54b19057864405fa403d4f6cb875f696b988c2a9b"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "encryption.key",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 21,
+    "sha256": "f80f11c68a35d474e775d15a54a0ae7bc9052e5bc7983be52b5780a0de020d76"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "iframes.m3u8",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 51,
+    "sha256": "197176efad50e96878ec48dabfd0f7df7c4165bad28cbf60c9abc17f4ef03afe"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-t1.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 248,
+    "sha256": "c8423cc8652679634a319ad17f529fb964f908c55ea9e17ec2ac0e3475eb8706"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index-t2.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 248,
+    "sha256": "a87af3d03c530b64ff21668695a55f166d88d7de54b252ee18a034d75f66f115"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "index.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 292,
+    "sha256": "06e7011ee0d56e50bec9ce0b414259949d6ff448111db59395062595b7b81132"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-s2-v1-a1.mp4",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1170,
+    "sha256": "5f3568d8e8df48363bd13701a8d18434a3f7509f4eb6068ca9222b2f1a96210a"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-v1-a1.mp4",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1170,
+    "sha256": "5f3568d8e8df48363bd13701a8d18434a3f7509f4eb6068ca9222b2f1a96210a"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "init-v1.mp4",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 691,
+    "sha256": "5181a494f5caf63ce93fb85e44f705160aca5bc6042942a6491a6a3fdac6bbc3"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "master-dt2.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 394,
+    "sha256": "12ca29cadd6a379c9123e070709bceef72cc7f065d6230d82ed5ce7eac42a993"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "master-t1.m3u8",
+    "status": 400,
+    "content_type": "text/plain; charset=utf-8",
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "master.m3u8",
+    "status": 200,
+    "content_type": "application/vnd.apple.mpegurl",
+    "content_length": 392,
+    "sha256": "6238e3fd3e20b2eea4679d7cacee0c7d533990e1ee3d61b29028623a6f4f3a1a"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-1-s2-v1-a1.m4s",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1070565,
+    "sha256": "a449760daa493e3c31d6fdfef55191a4c37c0f7f6c2d101838d87dd9ceb03be8"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-1-t1.vtt",
+    "status": 200,
+    "content_type": "text/vtt",
+    "content_length": 132,
+    "sha256": "92f6d2d316c3e06de30f1f38b7ccd022319f6c7e73e04c23718748e5c1bda174"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-1-v1-a1.m4s",
+    "status": 200,
+    "content_type": "video/mp4",
+    "content_length": 1070565,
+    "sha256": "a449760daa493e3c31d6fdfef55191a4c37c0f7f6c2d101838d87dd9ceb03be8"
+  },
+  {
+    "proto": "hlsfmp4",
+    "fixture": "avc_aac_movtext.mp4",
+    "artifact": "seg-2-t2.vtt",
+    "status": 200,
+    "content_type": "text/vtt",
+    "content_length": 55,
+    "sha256": "90d95b843468b74e24269bead3abb970885fa72a2336de2491d2111aa9c9f48a"
   },
   {
     "proto": "hlsfmp4",

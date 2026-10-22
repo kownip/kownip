@@ -71,10 +71,11 @@ func subtitleDuration(asset *Asset) uint64 {
 }
 
 // embeddedSubtitleDoc returns the converted document of one served embedded
-// Matroska subtitle track. SubDocs is keyed by the track's position in
-// Asset.Tracks, not by its per-type Index, so the two are matched here.
+// subtitle track (Matroska text or MP4 mov_text; task B1b/B1c). SubDocs is
+// keyed by the track's position in Asset.Tracks, not by its per-type Index, so
+// the two are matched here.
 func (e *Engine) embeddedSubtitleDoc(asset *Asset, t media.Track) *subtitles.Doc {
-	if asset.SubDocs == nil || asset.Format != media.FormatIDMKV {
+	if asset.SubDocs == nil {
 		return nil
 	}
 	for i := range asset.Tracks {

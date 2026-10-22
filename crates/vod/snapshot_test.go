@@ -113,6 +113,7 @@ var snapshotFixtures = []string{
 	"avc_aac_2audio.mp4",
 	"avc_aac_allkey.mp4",
 	"avc_aac_faststart.mp4",
+	"avc_aac_movtext.mp4",
 	"avc_aac_negcts.mp4",
 	"avc_aac_vfr.mp4",
 	"avc_ac3.mp4",
@@ -129,11 +130,50 @@ var snapshotFixtures = []string{
 }
 
 // snapshotExtraShapes adds artifacts that only make sense for one fixture.
-// The shared shapes above stay identical for every other fixture; the
-// embedded-subtitle fixture is the only corpus item with t<N>/dt<N> URL
-// tokens, so its subtitle renditions and text sets are recorded here.
+// The shared shapes above stay identical for every other fixture; the two
+// embedded-subtitle fixtures (Matroska text and MP4 mov_text) are the only
+// corpus items with t<N>/dt<N> URL tokens, so their subtitle renditions and
+// text sets are recorded here.
 var snapshotExtraShapes = map[string][]snapshotProto{
 	"avc_aac_subs.mkv": {
+		{
+			name: "hls",
+			shapes: []string{
+				"master-t1.m3u8",
+				"master-dt2.m3u8",
+				"index-t1.m3u8",
+				"index-t2.m3u8",
+				"seg-1-t1.vtt",
+				"seg-2-t2.vtt",
+			},
+		},
+		{
+			name: "hlsfmp4",
+			shapes: []string{
+				"master-t1.m3u8",
+				"master-dt2.m3u8",
+				"index-t1.m3u8",
+				"index-t2.m3u8",
+				"seg-1-t1.vtt",
+				"seg-2-t2.vtt",
+			},
+		},
+		{
+			name: "dash",
+			shapes: []string{
+				"manifest-t2.mpd",
+				"manifest-dt2.mpd",
+				"sub-t1.vtt",
+				"sub-t2.vtt",
+				"sub-t3.vtt",
+			},
+		},
+	},
+	// Task B1c: the MP4 mov_text fixture has two subtitle tracks. The shape
+	// list mirrors the Matroska fixture (there is no t3, so sub-t3.vtt is the
+	// pinned 404), and master-t1.m3u8 is the pinned 400 a subtitle-only
+	// master gets for either container.
+	"avc_aac_movtext.mp4": {
 		{
 			name: "hls",
 			shapes: []string{

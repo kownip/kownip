@@ -488,20 +488,27 @@ func hlsTracks(asset *httpx.Asset, tracks []media.Track) []*hls.Track {
 	for i := range tracks {
 		t := hls.TrackFromMediaInfo(&tracks[i].MediaInfo, tracks[i].Index, tracks[i].MediaInfo.CodecName, containerDefaults)
 		t.Forced = tracks[i].Forced
-		// Embedded Matroska subtitles are addressed with -t<N>; a side-file
-		// .vtt asset keeps its un-tokened URLs (task B1b).
-		t.EmbeddedSubtitle = containerDefaults &&
+		// Embedded text subtitles (Matroska, task B1b; MP4 mov_text, task
+		// B1c) are addressed with -t<N>; a side-file .vtt asset keeps its
+		// un-tokened URLs.
+		t.EmbeddedSubtitle = embeddedSubtitleAsset(asset) &&
 			tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle
 		out[i] = &t
 	}
 	return out
 }
 
+// embeddedSubtitleAsset reports whether the asset can carry embedded text
+// subtitle renditions: Matroska and ISO BMFF do, a WebVTT side file does not.
+func embeddedSubtitleAsset(asset *httpx.Asset) bool {
+	return asset != nil && (asset.Format == media.FormatIDMKV || asset.Format == media.FormatIDMP4)
+}
+
 // subtitleToken is the DASH track spec of an embedded subtitle track: "t<N>"
-// for a Matroska subtitle, empty for a side file (whose URL stays un-tokened).
+// for a Matroska or MP4 subtitle, empty for a side file (whose URL stays
+// un-tokened).
 func subtitleToken(asset *httpx.Asset, t media.Track) string {
-	if asset == nil || asset.Format != media.FormatIDMKV ||
-		t.MediaInfo.MediaType != media.MediaTypeSubtitle {
+	if !embeddedSubtitleAsset(asset) || t.MediaInfo.MediaType != media.MediaTypeSubtitle {
 		return ""
 	}
 	return "t" + strconv.FormatUint(uint64(t.Index+1), 10)
@@ -867,11 +874,13 @@ func (s *Server) handleDASHManifest(route *httpx.Route, asset *httpx.Asset) (*re
 	// must not stretch the timeline (task B1b). A subtitle-only request keeps
 	// the asset duration.
 	mediaDuration := httpx.TrackSetDurationMillis(tracks)
-	if asset.Format == media.FormatIDMKV {
+	if asset.Format == media.FormatIDMKV ||
+		(asset.Format == media.FormatIDMP4 && len(asset.SubDocs) > 0) {
 		// An embedded subtitle rendition is not A/V: the MPD duration stays
 		// on the media timeline (a t-only request would otherwise report 0,
-		// and a subtitle extent must never stretch it). MP4/WebVTT keep the
-		// old expression so the pinned side-file MPD (and G8) is unchanged.
+		// and a subtitle extent must never stretch it). MP4 assets without
+		// embedded subtitles and WebVTT side files keep the old expression so
+		// the pinned side-file MPD (and G8) is unchanged.
 		mediaDuration = httpx.TrackSetDurationMillis(avTracks(tracks))
 		if mediaDuration == 0 {
 			mediaDuration = httpx.TrackSetDurationMillis(httpx.AVTracks(asset))

@@ -147,6 +147,52 @@ func FromWebVTTBlocks(blocks []Block) *Doc {
 	return buildDoc(cues)
 }
 
+// FromMovTextBlocks converts 3GPP timed text (mp4 sample entry "tx3g", the
+// format ffmpeg calls mov_text), task B1c. Each sample is a 2-byte big-endian
+// text length followed by UTF-8 text and, optionally, modifier atoms (styl,
+// hlit, tbox) that carry styling. Styling is not converted: the atoms are
+// ignored and only the text is served. A zero-length sample is a cue gap, and
+// an empty text is skipped, exactly like an empty SRT cue.
+//
+// A sample whose declared length runs past its payload is malformed: it is
+// skipped rather than reading the modifier atoms as text, and never panics.
+// The text is escaped the way WebVTT requires (&, <, >), because tx3g text is
+// plain (its styling lives in the atoms, not in tags).
+func FromMovTextBlocks(blocks []Block) *Doc {
+	escape := strings.NewReplacer("&", "&amp;", "<", "&lt;", ">", "&gt;")
+	cues := make([]Cue, 0, len(blocks))
+	for i, b := range blocks {
+		text, ok := movTextPayload(b.Data)
+		if !ok {
+			continue
+		}
+		payload := strings.Trim(escape.Replace(text), " \t\n")
+		if payload == "" {
+			continue
+		}
+		start := b.StartMs
+		end := cueEnd(b, nextStart(blocks, i))
+		if end <= start {
+			continue
+		}
+		cues = append(cues, Cue{StartMs: start, EndMs: end, Tail: cueTail("", payload)})
+	}
+	return buildDoc(cues)
+}
+
+// movTextPayload returns the text of one tx3g sample. Empty and malformed
+// (too short, truncated) samples report ok=false.
+func movTextPayload(data []byte) (string, bool) {
+	if len(data) < 2 {
+		return "", false
+	}
+	length := int(data[0])<<8 | int(data[1])
+	if length == 0 || length > len(data)-2 {
+		return "", false
+	}
+	return normalizeNewlines(data[2 : 2+length]), true
+}
+
 // nextStart returns the next block's start time, or 0 at the end.
 func nextStart(blocks []Block, i int) int64 {
 	if i+1 < len(blocks) {

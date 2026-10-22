@@ -214,7 +214,20 @@ func collectTrakAtoms(trakPayload []byte) (trakAtoms, error) {
 			t.senc = c
 		}
 	}
-	_ = udta
+	for _, u := range udta {
+		sub, err := childAtoms(u.payload)
+		if err != nil {
+			return t, err
+		}
+		for _, c := range sub {
+			if c.name == "name" {
+				// Task B1c: trak/udta/name is the text track's title (what
+				// ffmpeg writes for -metadata:s:s:N title=...). Recorded here
+				// because the metadata walk is the only place that sees it.
+				t.udtaName = c
+			}
+		}
+	}
 	for _, m := range mdia {
 		sub, err := childAtoms(m.payload)
 		if err != nil {

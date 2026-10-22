@@ -64,25 +64,27 @@ var targets = []Target{
 // WebVTT and the embedded text subtitle formats are listed for every target:
 // HLS serves subtitles as side-file renditions (WebVTT per segment) and DASH
 // as a whole-file Representation, neither of which is tied to the A/V segment
-// packager. SRT/ASS/SSA are input formats: the engine converts them to WebVTT,
-// so a caller that probed a Matroska subtitle gets a truthful verdict (task
-// B1b). Image-based formats are never in the table.
+// packager. SRT/ASS/SSA are Matroska input formats and mov_text is the ISO
+// BMFF one (task B1c): the engine converts them to WebVTT, so a caller that
+// probed a container subtitle gets a truthful verdict. Image-based formats and
+// the recognised-but-unconverted MP4 text entries (webvtt-in-MP4, TTML, CEA)
+// are never in the table.
 var table = map[Target][]string{
 	{ProtocolHLS, PackagerFMP4}: {
 		"h264", "hevc", "av1", "aac", "ac3", "eac3", "mp3", "dts", "flac",
-		SubtitleWebVTT, "srt", "ass", "ssa",
+		SubtitleWebVTT, "srt", "ass", "ssa", "mov_text",
 	},
 	{ProtocolHLS, PackagerMPEGTS}: {
 		"h264", "aac", "ac3", "eac3", "mp3", "dts",
-		SubtitleWebVTT, "srt", "ass", "ssa",
+		SubtitleWebVTT, "srt", "ass", "ssa", "mov_text",
 	},
 	{ProtocolDASH, PackagerFMP4}: {
 		"h264", "hevc", "aac", "ac3", "eac3", "mp3", "dts", "flac",
-		SubtitleWebVTT, "srt", "ass", "ssa",
+		SubtitleWebVTT, "srt", "ass", "ssa", "mov_text",
 	},
 	{ProtocolDASH, PackagerWebM}: {
 		"vp8", "vp9", "av1", "vorbis", "opus",
-		SubtitleWebVTT, "srt", "ass", "ssa",
+		SubtitleWebVTT, "srt", "ass", "ssa", "mov_text",
 	},
 }
 

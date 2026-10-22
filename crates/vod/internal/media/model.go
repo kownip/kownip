@@ -51,6 +51,13 @@ const (
 	CodecPGS
 	CodecVobSub
 	CodecDVBSub
+
+	// Task B1c: ISO BMFF text tracks that Probe must list but this build
+	// cannot convert yet. Appended after the image formats so every existing
+	// codec's bit position (and every request's accepted-codec mask) is
+	// unchanged.
+	CodecTTML   // stpp (TTML in MP4)
+	CodecCEA608 // c608 / c708 closed captions
 )
 
 // CodecFlag ports VOD_CODEC_FLAG (vod/media_format.h:121).
@@ -271,7 +278,9 @@ type Track struct {
 	Index     uint32 // index within its media type
 
 	// Forced is the container's forced-narrative flag (Matroska
-	// TrackFlagForced, 0x55AA); ISO BMFF has no equivalent.
+	// TrackFlagForced, 0x55AA). ISO BMFF has no model flag: ffmpeg writes a
+	// urn:mpeg:dash:role "forced-subtitle" kind box, which this build does not
+	// map (task B1c), so an MP4 forced track reports Forced=false.
 	Forced bool
 
 	// SubtitleBlocks is the per-block table of a subtitle track (task B1a):
@@ -280,6 +289,14 @@ type Track struct {
 	// its hard cap, so the extractor must not build a partial document.
 	SubtitleBlocks    []SubtitleBlock
 	SubtitleTruncated bool
+	// SubtitlePayloads optionally carries the block payloads alongside the
+	// table: the Matroska streaming parse copies them out of the frame window
+	// it already reads, so converting the cues costs no extra ReadAt (task
+	// B1c). It is parallel to SubtitleBlocks and nil when the reader did not
+	// capture them (ISO BMFF, or a track over the payload cap). The engine
+	// clears it after conversion; it is deliberately not part of the index
+	// blob (a warm start carries the converted documents instead).
+	SubtitlePayloads [][]byte
 
 	Frames           []Frame
 	FrameCount       uint32

@@ -217,6 +217,24 @@ type trackParseCtx struct {
 	mdIndex   int
 	subBlocks []media.SubtitleBlock
 	truncated bool
+	// Task B1c: copy the cue payload bytes out of the frame window the parser
+	// already holds, so the engine's WebVTT conversion performs no extra
+	// ReadAt. captureSubtitle is enabled only for the text codecs that are
+	// converted; subData is parallel to subBlocks and dropped (nil) if any
+	// block cannot be captured, leaving the extractor's read path in charge.
+	captureSubtitle bool
+	subData         [][]byte
+	subDataBytes    uint64
+}
+
+// subtitleTextCodec reports whether an MKV subtitle codec is converted to
+// WebVTT by the engine (and therefore worth capturing during the parse).
+func subtitleTextCodec(id media.CodecID) bool {
+	switch id {
+	case media.CodecSRT, media.CodecASS, media.CodecSSA, media.CodecWebVTT:
+		return true
+	}
+	return false
 }
 
 // frameParser ports mkv_frame_parse_context_t (vod/mkv/mkv_format.c:299-307)
@@ -776,6 +794,23 @@ func (p *frameParser) parseSubtitleBlock(tc *trackParseCtx, buf []byte, pos, buf
 			StartMS:    startMS,
 			DurationMS: durationMS,
 		})
+		// Task B1c: the payload is inside buf; copy it out while it is here.
+		// off is relative to the frame data at p.bufBase, buf starts at
+		// bufOff, so the payload starts at off-bufOff in buf.
+		if tc.captureSubtitle {
+			rel := off - bufOff
+			if tc.subDataBytes+uint64(size) > maxSubtitlePayloadBytes {
+				tc.truncated = true
+				tc.captureSubtitle = false
+				tc.subData = nil
+			} else if rel >= 0 && rel+int(size) <= len(buf) {
+				tc.subData = append(tc.subData, append([]byte(nil), buf[rel:rel+int(size)]...))
+				tc.subDataBytes += uint64(size)
+			} else {
+				tc.captureSubtitle = false
+				tc.subData = nil
+			}
+		}
 		off += int(size)
 	}
 	return nil
@@ -1047,6 +1082,7 @@ func newFrameParser(md *baseMetadata) *frameParser {
 		// B1a): their blocks are cues with explicit timing, not key frames.
 		if md.tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle {
 			tc.subtitle = true
+			tc.captureSubtitle = subtitleTextCodec(md.tracks[i].MediaInfo.CodecID)
 			p.subs[tc.trackNumber] = tc
 			continue
 		}
@@ -1067,6 +1103,11 @@ func (p *frameParser) applyTo(md *baseMetadata) {
 		if tc.subtitle {
 			md.tracks[i].SubtitleBlocks = tc.subBlocks
 			md.tracks[i].SubtitleTruncated = tc.truncated
+			// Only hand over a complete, parallel copy; a partial capture
+			// leaves SubtitlePayloads nil so the extractor reads instead.
+			if len(tc.subData) > 0 && len(tc.subData) == len(tc.subBlocks) {
+				md.tracks[i].SubtitlePayloads = tc.subData
+			}
 			continue
 		}
 		md.tracks[i].Frames = tc.frames

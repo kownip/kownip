@@ -180,6 +180,98 @@ func TestFromWebVTTBlocks(t *testing.T) {
 	})
 }
 
+// movTextSample builds one 3GPP timed-text sample: a 2-byte big-endian text
+// length followed by the payload and, optionally, trailing modifier atoms
+// (styl/hlit/tbox), which the converter must ignore.
+func movTextSample(text string, atoms ...string) []byte {
+	out := []byte{byte(len(text) >> 8), byte(len(text))}
+	out = append(out, text...)
+	for _, a := range atoms {
+		out = append(out, a...)
+	}
+	return out
+}
+
+func TestFromMovTextBlocks(t *testing.T) {
+	t.Run("length prefix and trailing atoms", func(t *testing.T) {
+		// "Hello & welcome" + a styl atom (italic range, 12 bytes).
+		styl := "\x00\x00\x00\x16styl\x00\x01\x00\x00\x00\x05"
+		doc := FromMovTextBlocks([]Block{{
+			StartMs: 500, DurationMs: 1500,
+			Data: movTextSample("Hello & welcome", styl),
+		}})
+		if len(doc.Cues) != 1 {
+			t.Fatalf("cues = %d, want 1", len(doc.Cues))
+		}
+		if got, want := doc.Cues[0].Tail, "\nHello &amp; welcome\n\n"; got != want {
+			t.Errorf("tail = %q, want %q (styl atom must be ignored, text escaped)", got, want)
+		}
+		if doc.Cues[0].StartMs != 500 || doc.Cues[0].EndMs != 2000 {
+			t.Errorf("timing = %d..%d, want 500..2000", doc.Cues[0].StartMs, doc.Cues[0].EndMs)
+		}
+		if doc.Header != DocHeader || doc.DurationMs != 2000 {
+			t.Errorf("header %q duration %d", doc.Header, doc.DurationMs)
+		}
+	})
+
+	t.Run("empty samples are cue gaps", func(t *testing.T) {
+		doc := FromMovTextBlocks([]Block{
+			{StartMs: 0, DurationMs: 500, Data: []byte{0, 0}},
+			{StartMs: 500, DurationMs: 1500, Data: movTextSample("shown")},
+			{StartMs: 2000, DurationMs: 1000, Data: []byte{0, 0}},
+		})
+		if len(doc.Cues) != 1 {
+			t.Fatalf("cues = %d, want 1: %+v", len(doc.Cues), doc.Cues)
+		}
+		if doc.Cues[0].StartMs != 500 || !strings.Contains(doc.Cues[0].Tail, "shown") {
+			t.Errorf("cue = %+v", doc.Cues[0])
+		}
+	})
+
+	t.Run("newlines and escaping", func(t *testing.T) {
+		doc := FromMovTextBlocks([]Block{{
+			StartMs: 0, DurationMs: 1000,
+			Data: movTextSample("a\r\n<b> & c"),
+		}})
+		if len(doc.Cues) != 1 {
+			t.Fatalf("cues = %d, want 1", len(doc.Cues))
+		}
+		if got, want := doc.Cues[0].Tail, "\na\n&lt;b&gt; &amp; c\n\n"; got != want {
+			t.Errorf("tail = %q, want %q", got, want)
+		}
+	})
+
+	t.Run("truncated and malformed samples never panic", func(t *testing.T) {
+		doc := FromMovTextBlocks([]Block{
+			{StartMs: 0, DurationMs: 1000, Data: nil},
+			{StartMs: 1000, DurationMs: 1000, Data: []byte{0}},
+			// Declares 200 bytes of text but carries 3: skip, never panic and
+			// never turn the trailing atoms into visible text.
+			{StartMs: 2000, DurationMs: 1000, Data: []byte{0, 200, 'a', 'b', 'c'}},
+			{StartMs: 3000, DurationMs: 1000, Data: movTextSample("")},
+		})
+		if len(doc.Cues) != 0 {
+			t.Fatalf("cues = %d, want 0: %+v", len(doc.Cues), doc.Cues)
+		}
+		if doc.DurationMs != 0 {
+			t.Errorf("duration = %d, want 0", doc.DurationMs)
+		}
+	})
+
+	t.Run("duration falls back to the next start then 2s", func(t *testing.T) {
+		doc := FromMovTextBlocks([]Block{
+			{StartMs: 0, Data: movTextSample("a")},
+			{StartMs: 1200, Data: movTextSample("b")},
+		})
+		if len(doc.Cues) != 2 {
+			t.Fatalf("cues = %d, want 2", len(doc.Cues))
+		}
+		if doc.Cues[0].EndMs != 1200 || doc.Cues[1].EndMs != 3200 {
+			t.Errorf("ends = %d,%d, want 1200,3200", doc.Cues[0].EndMs, doc.Cues[1].EndMs)
+		}
+	})
+}
+
 // TestConvertedDocsServe checks that a converted Doc flows through the
 // existing builder unchanged (phase B1b relies on this).
 func TestConvertedDocsServe(t *testing.T) {

@@ -14,7 +14,8 @@ import (
 // remains before the next entry is parsed for codec atoms. Multiple entries
 // are walked; the last one wins, like the C's loop.
 func parseStsd(mp *metaParse, a atomInfo) error {
-	if mp.info.MediaType != media.MediaTypeVideo && mp.info.MediaType != media.MediaTypeAudio {
+	if mp.info.MediaType != media.MediaTypeVideo && mp.info.MediaType != media.MediaTypeAudio &&
+		mp.info.MediaType != media.MediaTypeSubtitle {
 		return nil
 	}
 	if !a.present() || len(a.payload) < 8 {
@@ -28,11 +29,21 @@ func parseStsd(mp *metaParse, a atomInfo) error {
 		}
 		size := be32(cur[:4])
 		mp.info.Format = le32(cur[4:8])
+		if size < 8 {
+			return fmt.Errorf("%w: stsd entry size %d is smaller than its header", ErrBadData, size)
+		}
 		if uint64(size) > uint64(len(cur)) {
 			return fmt.Errorf("%w: stsd entry overflow the stream", ErrBadData)
 		}
 		entry := cur[:size]
 		cur = cur[size:]
+		if mp.info.MediaType == media.MediaTypeSubtitle {
+			// 3GPP timed-text (tx3g) and the other text entries carry their
+			// payload format in the 4CC only; the entry body (display flags,
+			// justification, style, ftab) and any child boxes (vttC, etc.)
+			// carry nothing the WebVTT conversion needs (task B1c).
+			continue
+		}
 		pos := 8
 		if size >= 16 {
 			pos += 8 // stsd_large_entry_header_t

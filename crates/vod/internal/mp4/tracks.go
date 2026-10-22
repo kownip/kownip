@@ -2,6 +2,7 @@ package mp4
 
 import (
 	"fmt"
+	"strings"
 
 	"github.com/kownip/vod/internal/media"
 )
@@ -29,9 +30,38 @@ const (
 	hdlrVide = 0x65646976
 	hdlrSoun = 0x6e756f73
 
+	// Task B1c: text-track handler types. sbtl is what ffmpeg/ISO writers use
+	// for subtitle tracks; text and subt are the QuickTime/3GPP spellings.
+	hdlrSbtl = 0x6c746273 // "sbtl"
+	hdlrText = 0x74786574 // "text"
+	hdlrSubt = 0x74627573 // "subt"
+
+	// Text sample entries (4CCs read little-endian like the A/V ones).
+	fmtTX3G = 0x67337874 // "tx3g" 3GPP timed text (mov_text)
+	fmtWVTT = 0x74747677 // "wvtt" WebVTT in ISO BMFF
+	fmtSTPP = 0x70707473 // "stpp" TTML in ISO BMFF
+	fmtC608 = 0x38303663 // "c608"
+	fmtC708 = 0x38303763 // "c708"
+
 	ftypMP42 = 0x3234706d
 	dcomZlib = 0x62696c7a
 )
+
+// maxSubtitleBlocks bounds the per-track subtitle block table, matching the
+// design's 20000-cue cap (internal/mkv enforces the same bound while reading
+// Matroska). A track over it reports SubtitleTruncated and is never converted.
+const maxSubtitleBlocks = 20000
+
+// genericHandlerNames are the stock handler names ffmpeg/QuickTime write when
+// the track carries no title. They are not titles, so Probe's Title stays
+// empty for them (a real trak/udta/name or an explicit handler_name wins).
+var genericHandlerNames = map[string]bool{
+	"":                true,
+	"SubtitleHandler": true,
+	"TextHandler":     true,
+	"Subtitle":        true,
+	"Text":            true,
+}
 
 // trackMeta ports mp4_track_base_metadata_t (vod/mp4/mp4_parser.c:137-141):
 // port of mp4_track_base_metadata_t (vod/mp4/mp4_parser.c:137)
@@ -134,8 +164,8 @@ func processTrak(ctx *moovContext, trakBox atomInfo) error {
 	mp := &metaParse{params: ctx.params}
 
 	// hdlr -> media type (mp4_parser_parse_hdlr_atom, mp4_parser.c:253-321).
-	// Anything but vide/soun -> MEDIA_TYPE_NONE: the track is dropped, there
-	// is no MP4-subtitle mapping.
+	// Task B1c adds the text handlers (sbtl/text/subt) as subtitle tracks;
+	// anything else stays MEDIA_TYPE_NONE and the track is dropped.
 	if err := parseHdlr(mp, trak.hdlr); err != nil {
 		return err
 	}
@@ -187,6 +217,22 @@ func processTrak(ctx *moovContext, trakBox atomInfo) error {
 		case fmtOpus:
 			mp.info.CodecID = media.CodecOpus
 		}
+	case media.MediaTypeSubtitle:
+		// Task B1c: only tx3g is converted to WebVTT in this build. The other
+		// text entries are recognised so Probe lists them (and CanServe
+		// refuses the ones it cannot serve); an unknown entry drops the track
+		// like an unknown A/V 4CC.
+		switch mp.info.Format {
+		case fmtTX3G:
+			mp.info.CodecID = media.CodecMovText
+		case fmtWVTT:
+			mp.info.CodecID = media.CodecWebVTT
+		case fmtSTPP:
+			mp.info.CodecID = media.CodecTTML
+		case fmtC608, fmtC708:
+			mp.info.CodecID = media.CodecCEA608
+		}
+		extraDataRequired = false
 	}
 	if mp.info.CodecID == media.CodecInvalid {
 		return nil
@@ -212,6 +258,23 @@ func processTrak(ctx *moovContext, trakBox atomInfo) error {
 	// (mp4_parser_parse_mdhd_atom, mp4_parser.c:474-543).
 	if err := parseMdhd(mp, trak.mdhd); err != nil {
 		return err
+	}
+
+	// Task B1c: ISO BMFF text tracks carry their label in trak/udta/name
+	// (what ffmpeg writes for -metadata title=) or in the hdlr name. The
+	// manifest builders need a non-empty Label to advertise the rendition
+	// (DASH drops a label-less text set), so fall back to the language code
+	// exactly as Matroska's TrackName/language fallback does. A/V tracks keep
+	// their historical empty Label: only subtitles read these fields.
+	if mp.info.MediaType == media.MediaTypeSubtitle {
+		if trak.udtaName.present() {
+			mp.info.Tags.Title = strings.TrimRight(string(trak.udtaName.payload), "\x00")
+		}
+		if mp.info.Tags.Title != "" {
+			mp.info.Tags.Label = mp.info.Tags.Title
+		} else {
+			mp.info.Tags.Label = mp.info.Tags.LangStr
+		}
 	}
 
 	// Per-media-type index increments BEFORE the mask/language filters, so
@@ -304,21 +367,45 @@ func parseHdlr(mp *metaParse, a atomInfo) error {
 		mp.info.MediaType = media.MediaTypeVideo
 	case hdlrSoun:
 		mp.info.MediaType = media.MediaTypeAudio
+	case hdlrSbtl, hdlrText, hdlrSubt:
+		// Task B1c: text tracks are subtitle tracks. The sample entry decides
+		// whether this build can convert them.
+		mp.info.MediaType = media.MediaTypeSubtitle
 	default:
 		mp.info.MediaType = media.MediaTypeNone
+	}
+	if mp.info.MediaType == media.MediaTypeSubtitle {
+		// The hdlr name is the track's display name in QuickTime; ffmpeg
+		// writes a generic "SubtitleHandler" unless the caller overrides it.
+		// A generic name is not a title, so it is ignored (Probe's Title
+		// stays empty); trak/udta/name overrides this later when present.
+		if name := hdlrName(a.payload); !genericHandlerNames[name] {
+			mp.info.Tags.Title = name
+		}
+		return nil
 	}
 	if mp.params.ParseType&media.ParseFlagHdlrName == 0 || mp.info.Tags.Label != "" {
 		return nil
 	}
-	name := a.payload[24:]
+	mp.info.Tags.Label = hdlrName(a.payload)
+	return nil
+}
+
+// hdlrName decodes the name field of an hdlr box payload: a Pascal string in
+// QuickTime (the length byte counts itself, hence the len-1 test) or a
+// NUL-terminated string in ISO BMFF.
+func hdlrName(payload []byte) string {
+	if len(payload) <= 24 {
+		return ""
+	}
+	name := payload[24:]
 	if len(name) > 0 && name[0] == byte(len(name)-1) {
 		name = name[1:]
 	}
 	for len(name) > 0 && name[len(name)-1] == 0 {
 		name = name[:len(name)-1]
 	}
-	mp.info.Tags.Label = string(name)
-	return nil
+	return string(name)
 }
 
 // parseTkhd ports mp4_parser_parse_tkhd_atom (vod/mp4/mp4_parser.c:324-360).

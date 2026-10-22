@@ -11,20 +11,23 @@
 //
 //	Probe:
 //	  all MP4/MOV      2 calls, 65 536-82 959 bytes   (faststart: 1 call, 65 536)
+//	  avc_aac_movtext  9 calls, 78 682 bytes (head + moov + 7 coalesced text
+//	                   sample spans; the mdat is never read; B1c)
 //	  avc_aac.mkv      3 calls, 3 202 021 bytes == file size
 //	  avc_flac.mkv     3 calls, 3 163 796 bytes == file size
 //	  vp9_opus.mkv     3 calls, 667 087 bytes == file size
 //	  avc_aac_nocues   2 calls, 3 203 094 bytes == file size (G6: full scan)
-//	  avc_aac_subs     11 calls, 3 203 635 bytes == file size + 220 (8 cue
-//	                   blocks re-read for the WebVTT conversion; B1b-2)
+//	  avc_aac_subs     3 calls, 3 203 415 bytes == file size (the cue payloads
+//	                   are captured from the frame window, B1c)
 //	Cold master/manifest:
-//	  MP4/MOV          1-2 calls, same bytes as Probe
+//	  MP4/MOV          1-2 calls, same bytes as Probe (mov_text: 13 calls,
+//	                   78 690 bytes; still no mdat byte)
 //	  MKV              3 calls, file size + 65 536 (the head read is not
 //	                   memoised on the serving path; Probe memoises it)
 //	  nocues           2 calls, file size (the head is reused as the window
 //	                   prefix on the full-segment scan)
-//	  avc_aac_subs     11 calls, file size + 627 (the cue payloads are read
-//	                   a second time after the window parse)
+//	  avc_aac_subs     3 calls, file size + 407 (the cue payloads come from
+//	                   the window parse; only the head overlap is re-read)
 //	  vp9 over HLS     400 after the same parse as the DASH cell
 //	Warm manifest (same engine): 0 ReadAt, 0 Open.
 //	Warm segment after the load: 1 span read, 0 Open (both tracks share one
@@ -129,14 +132,9 @@ type profile struct {
 	sizeBytes  int64
 	probeCalls int64
 	probeBytes int64
-	// probeOverread is the byte allowance above the file size for a Probe.
-	// It is 0 for every fixture whose parse reads only the window; the
-	// embedded-subtitle fixture re-reads its cue blocks during conversion,
-	// so it gets a tight explicit allowance instead of a blanket relaxation.
-	probeOverread int64
-	probeErr      string // expected error substring; empty on success
-	avTracks      int    // A/V track count, the per-segment span-read ceiling
-	cells         []cell
+	probeErr   string // expected error substring; empty on success
+	avTracks   int    // A/V track count, the per-segment span-read ceiling
+	cells      []cell
 }
 
 func masterURI(proto, name string) string {
@@ -186,6 +184,18 @@ func profiles() []profile {
 		all200("avc_aac_2audio.mp4", 3352043, 2, 79415, 3, fmp4Segment),
 		all200("avc_aac_allkey.mp4", 4855725, 2, 77241, 2, fmp4Segment),
 		all200("avc_aac_faststart.mp4", 3206152, 1, 65536, 2, fmp4Segment),
+		// Embedded mov_text subtitles (task B1c): the parse reads the head and
+		// moov, then the text samples coalesced into 7 spans (contiguous or
+		// within 64 KiB); it never touches the mdat.
+		{
+			name: "avc_aac_movtext.mp4", sizeBytes: 3207642,
+			probeCalls: 9, probeBytes: 78682, avTracks: 2,
+			cells: []cell{
+				cellFor("hls", "avc_aac_movtext.mp4", "seg-1-v1-a1.ts", http.StatusOK, 13, 78690),
+				cellFor("hlsfmp4", "avc_aac_movtext.mp4", "seg-1-v1-a1.m4s", http.StatusOK, 13, 78690),
+				cellFor("dash", "avc_aac_movtext.mp4", fmp4Segment, http.StatusOK, 13, 78690),
+			},
+		},
 		all200("avc_aac_negcts.mp4", 1369685, 2, 79959, 2, fmp4Segment),
 		all200("avc_aac_vfr.mp4", 2953915, 2, 76646, 2, fmp4Segment),
 		all200("avc_ac3.mp4", 3295895, 2, 71521, 2, fmp4Segment),
@@ -199,11 +209,11 @@ func profiles() []profile {
 		// pinned separately from mkv200.
 		{
 			name: "avc_aac_subs.mkv", sizeBytes: 3203415,
-			probeCalls: 11, probeBytes: 3203635, probeOverread: 4096, avTracks: 2,
+			probeCalls: 3, probeBytes: 3203415, avTracks: 2,
 			cells: []cell{
-				cellFor("hls", "avc_aac_subs.mkv", "seg-1-v1-a1.ts", http.StatusOK, 11, 3204042),
-				cellFor("hlsfmp4", "avc_aac_subs.mkv", "seg-1-v1-a1.m4s", http.StatusOK, 11, 3204042),
-				cellFor("dash", "avc_aac_subs.mkv", fmp4Segment, http.StatusOK, 11, 3204042),
+				cellFor("hls", "avc_aac_subs.mkv", "seg-1-v1-a1.ts", http.StatusOK, 3, 3203822),
+				cellFor("hlsfmp4", "avc_aac_subs.mkv", "seg-1-v1-a1.m4s", http.StatusOK, 3, 3203822),
+				cellFor("dash", "avc_aac_subs.mkv", fmp4Segment, http.StatusOK, 3, 3203822),
 			},
 		},
 		// vp9 over an MP4: both HLS locations refuse VP9 (400) after the
@@ -315,11 +325,10 @@ func TestHighLatencyProbeManifestSegment(t *testing.T) {
 			if bytes > budget(p.probeBytes) {
 				t.Errorf("Probe: %d bytes, budget %d", bytes, budget(p.probeBytes))
 			}
-			// (a) an MKV probe must not read more bytes than the file holds;
-			// the subtitle fixture's cue re-reads get an explicit allowance.
-			if strings.HasSuffix(p.name, ".mkv") && bytes > size+p.probeOverread {
-				t.Errorf("MKV probe read %d bytes > file size %d (+%d allowed)",
-					bytes, size, p.probeOverread)
+			// (a) an MKV probe must not read more bytes than the file holds
+			// (the subtitle payloads are captured from the window, task B1c).
+			if strings.HasSuffix(p.name, ".mkv") && bytes > size {
+				t.Errorf("MKV probe read %d bytes > file size %d", bytes, size)
 			}
 
 			// (b) cold master/manifest.

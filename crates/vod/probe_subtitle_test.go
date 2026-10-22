@@ -159,6 +159,8 @@ func TestProbeSubtitleFormatMapping(t *testing.T) {
 		{media.CodecASS, "ass"},
 		{media.CodecSSA, "ssa"},
 		{media.CodecMovText, "mov_text"},
+		{media.CodecTTML, "ttml"},
+		{media.CodecCEA608, "cea608"},
 		{media.CodecPGS, "pgs"},
 		{media.CodecVobSub, "vobsub"},
 		{media.CodecDVBSub, "dvb"},
@@ -167,5 +169,26 @@ func TestProbeSubtitleFormatMapping(t *testing.T) {
 		if got := probeSubtitleFormat(tc.codec); got != tc.want {
 			t.Errorf("probeSubtitleFormat(%d) = %q, want %q", tc.codec, got, tc.want)
 		}
+	}
+}
+
+func TestProbeMP4WebVTTIsNotServable(t *testing.T) {
+	tr := &media.Track{MediaInfo: media.MediaInfo{MediaType: media.MediaTypeSubtitle, CodecID: media.CodecWebVTT}}
+	if got := probeTrack(0, media.FormatIDMP4, tr).SubtitleFormat; got != "wvtt" {
+		t.Errorf("MP4 wvtt format = %q, want wvtt (unserved)", got)
+	}
+	if got := probeTrack(0, media.FormatIDMKV, tr).SubtitleFormat; got != "webvtt" {
+		t.Errorf("MKV webvtt format = %q, want webvtt", got)
+	}
+	info := &MediaInfo{Tracks: []Track{
+		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "h264"},
+		{Index: 1, Number: 1, Type: TrackSubtitle, SubtitleFormat: "wvtt"},
+	}}
+	v, err := CanServe(info, Target{Protocol: ProtocolHLS, Packager: PackagerFMP4})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if v.Tracks[1].Served || v.Tracks[1].Reason != ReasonCodecUnsupportedForTarget {
+		t.Errorf("MP4 wvtt verdict = %+v, want unserved codec_unsupported_for_target", v.Tracks[1])
 	}
 }

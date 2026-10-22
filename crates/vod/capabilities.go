@@ -28,7 +28,9 @@ import (
 // 2 (task A1): dash+fmp4 gained MP3, DTS and FLAC (backlog G2/G3 closed).
 // 3 (task B1b): every target gained the embedded text subtitle formats
 // srt/ass/ssa, which are served as WebVTT renditions.
-const CapabilitiesVersion = 3
+// 4 (task B1c): every target gained mov_text (ISO BMFF tx3g), also served as
+// a WebVTT rendition.
+const CapabilitiesVersion = 4
 
 // CapabilityMatrix returns the capability matrix this build advertises.
 // Entries are sorted by protocol, packager and codec name, so the JSON is
@@ -164,8 +166,9 @@ func trackVerdict(tr *Track, protocol Protocol, packager Packager, hasAV bool) (
 			return false, ReasonSubtitleImageBased
 		}
 		// A text format the engine can convert to WebVTT is served on every
-		// target (task B1b). Unknown/unsupported text codecs (e.g. mov_text
-		// before backlog B1c) are refused for the target.
+		// target (tasks B1b/B1c: Matroska text and ISO BMFF mov_text).
+		// Recognised but unconverted text codecs (TTML, CEA-608/708) are
+		// refused for the target.
 		if !capability.Serves(string(protocol), string(packager), format) {
 			return false, ReasonCodecUnsupportedForTarget
 		}

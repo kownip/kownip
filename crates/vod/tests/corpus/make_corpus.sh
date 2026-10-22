@@ -190,6 +190,32 @@ ffmpeg -hide_banner -loglevel error -y \
 say avc_aac_subs.mkv "H.264 + AAC in MKV with SRT/forced-SRT/ASS subtitles"
 
 # ---------------------------------------------------------------------------
+# 11e. Embedded mov_text (3GPP timed text) subtitles in MP4 (task B1c). Same
+#      12 s media and the same two SRT sources as 11d, muxed as MP4 text
+#      tracks (handler sbtl, sample entry tx3g):
+#        s1 SRT->mov_text eng      4 cues; tx3g drops the <i> styling and
+#                                  keeps the text (the & survives)
+#        s2 SRT->mov_text jpn      2 cues, forced (ffmpeg writes the
+#                                  urn:mpeg:dash:role "forced-subtitle" kind)
+#      Samples are 2-byte length + UTF-8 text + modifier atoms; empty samples
+#      carry the gaps between cues. Bitexact output flags and no metadata
+#      dates make two builds byte-identical.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -i "$SRC/avc_aac_subs_en.srt" \
+  -i "$SRC/avc_aac_subs_jp.srt" \
+  -map 0:v -map 1:a -map 2:s -map 3:s \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 30 -keyint_min 30 -flags:v +bitexact \
+  -c:a aac -b:a 128k -ar 48000 -ac 2 -flags:a +bitexact \
+  -c:s mov_text -flags:s +bitexact \
+  -disposition:s:0 default -metadata:s:s:0 language=eng \
+  -disposition:s:1 forced -metadata:s:s:1 language=jpn \
+  -fflags +bitexact \
+  "$OUT/avc_aac_movtext.mp4"
+say avc_aac_movtext.mp4 "H.264 + AAC in MP4 with mov_text subtitles (eng, forced jpn)"
+
+# ---------------------------------------------------------------------------
 # 12. WebVTT side file. Subtitles are ALWAYS side files in this architecture -
 #     there are no embedded subtitle tracks to read.
 # ---------------------------------------------------------------------------

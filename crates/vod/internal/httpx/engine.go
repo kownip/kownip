@@ -33,6 +33,7 @@ import (
 	"io"
 	"log"
 	"net/http"
+	"sort"
 	"sync"
 	"sync/atomic"
 	"time"
@@ -694,6 +695,10 @@ func (e *Engine) parseMP4Asset(f io.ReaderAt, id string, size int64, modTime tim
 		return nil, mapDemuxerError(err)
 	}
 	asset := &Asset{Format: demux.ID(), Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
+	// Task B1c: convert the embedded mov_text tracks once, here, so the cached
+	// asset serves the cue tables. The sample payloads are read through the
+	// same File, coalesced; nothing else is retained.
+	asset.SubDocs = e.extractSubtitleDocs(f, id, asset.Tracks)
 	// Retain the moov payload: the parsed trak tables alias it
 	// (baseMetadata.moov, "retained: frame-table atoms slice into it",
 	// internal/mp4/tracks.go:53), and base is dropped after ReadFrames.
@@ -839,6 +844,12 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	// cached asset (and the index blob) carries the cue tables. The payloads
 	// are read by offset through the same File; nothing else is retained.
 	asset.SubDocs = e.extractSubtitleDocs(f, id, asset.Tracks)
+	// The captured payloads were only needed for the conversion above. Drop
+	// them so the cached asset matches what the index blob carries (a warm
+	// start rebuilds the same documents without them).
+	for i := range asset.Tracks {
+		asset.Tracks[i].SubtitlePayloads = nil
+	}
 	for i := range asset.Tracks {
 		fillBitrate(&asset.Tracks[i])
 	}
@@ -865,16 +876,77 @@ func subtitleDocConverter(codec media.CodecID) func([]subtitles.Block) *subtitle
 		return subtitles.FromASSBlocks
 	case media.CodecWebVTT:
 		return subtitles.FromWebVTTBlocks
+	case media.CodecMovText:
+		// Task B1c: ISO BMFF 3GPP timed text (tx3g) has the same cue table
+		// and renders through the same WebVTT document.
+		return subtitles.FromMovTextBlocks
 	}
 	return nil
 }
 
+// subtitleCoalesceGap is how close two subtitle block payloads must be for one
+// ReadAt to serve both (task B1c): contiguous or within 64 KiB, otherwise a
+// per-sample read. Coalescing never reads a large gap between cues, so the
+// bytes moved stay proportional to the cue payloads.
+const subtitleCoalesceGap = 64 << 10
+
+// subtitleBlockData returns the payload bytes for every block of t. A reader
+// that captured them alongside the frame window (the Matroska streaming parse,
+// task B1c) hands them over with no I/O at all; otherwise the blocks are read
+// through f, coalescing payloads that are contiguous or within
+// subtitleCoalesceGap. The result is parallel to t.SubtitleBlocks (nil entries
+// for zero-size blocks). ok=false means a read failed.
+func (e *Engine) subtitleBlockData(f io.ReaderAt, t *media.Track) (data [][]byte, ok bool) {
+	blocks := t.SubtitleBlocks
+	if len(t.SubtitlePayloads) == len(blocks) {
+		return t.SubtitlePayloads, true
+	}
+	data = make([][]byte, len(blocks))
+	order := make([]int, 0, len(blocks))
+	for i := range blocks {
+		if blocks[i].Size > 0 {
+			order = append(order, i)
+		}
+	}
+	sort.SliceStable(order, func(a, b int) bool {
+		return blocks[order[a]].Offset < blocks[order[b]].Offset
+	})
+	for k := 0; k < len(order); {
+		first := order[k]
+		start := blocks[first].Offset
+		end := start + uint64(blocks[first].Size)
+		last := k
+		for last+1 < len(order) {
+			b := blocks[order[last+1]]
+			if b.Offset > end && b.Offset-end > subtitleCoalesceGap {
+				break
+			}
+			if b.Offset+uint64(b.Size) > end {
+				end = b.Offset + uint64(b.Size)
+			}
+			last++
+		}
+		span, err := e.readAt(f, start, end-start, false, 0)
+		if err != nil || uint64(len(span)) != end-start {
+			return nil, false
+		}
+		for m := k; m <= last; m++ {
+			b := blocks[order[m]]
+			rel := b.Offset - start
+			data[order[m]] = span[rel : rel+uint64(b.Size)]
+		}
+		k = last + 1
+	}
+	return data, true
+}
+
 // extractSubtitleDocs builds the WebVTT document for every text subtitle track
-// of an MKV asset. Cue payloads are read from the file by their recorded
-// offset/size in bounded chunks; the media window itself is not retained. A
-// track over the byte or cue cap, or one whose payload cannot be read, is left
-// without a Doc and logged: it stays in the track list (Probe still lists it)
-// but phase B1b will not offer it.
+// of an MKV or MP4 asset (task B1a/B1c). Cue payloads come from the reader when
+// it captured them with the frame window (Matroska) or are read from the file
+// by their recorded offset/size, coalesced where they are close; the media
+// window itself is not retained. A track over the byte or cue cap, or one whose
+// payload cannot be read, is left without a Doc and logged: it stays in the
+// track list (Probe still lists it) but is not offered.
 func (e *Engine) extractSubtitleDocs(f io.ReaderAt, id string, tracks []media.Track) map[int]*subtitles.Doc {
 	var docs map[int]*subtitles.Doc
 	for i := range tracks {
@@ -907,28 +979,19 @@ func (e *Engine) extractSubtitleDocs(f io.ReaderAt, id string, tracks []media.Tr
 				t.MediaInfo.TrackID, id, subtitleDocMaxBytes)
 			continue
 		}
+		payloads, ok := e.subtitleBlockData(f, t)
+		if !ok {
+			log.Printf("vod: subtitle track %d of %q dropped: reading its cue payloads failed",
+				t.MediaInfo.TrackID, id)
+			continue
+		}
 		out := make([]subtitles.Block, 0, len(blocks))
-		failed := false
-		for _, b := range blocks {
-			var data []byte
-			if b.Size > 0 {
-				got, err := e.readAt(f, b.Offset, uint64(b.Size), false, 0)
-				if err != nil || len(got) != int(b.Size) {
-					log.Printf("vod: subtitle track %d of %q dropped: reading cue at %d: %v",
-						t.MediaInfo.TrackID, id, b.Offset, err)
-					failed = true
-					break
-				}
-				data = got
-			}
+		for j, b := range blocks {
 			out = append(out, subtitles.Block{
 				StartMs:    int64(b.StartMS),
 				DurationMs: int64(b.DurationMS),
-				Data:       data,
+				Data:       payloads[j],
 			})
-		}
-		if failed {
-			continue
 		}
 		if doc := convert(out); doc != nil {
 			if docs == nil {
@@ -1326,13 +1389,16 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 		if t.MediaInfo.MediaType >= media.MediaTypeCount {
 			continue
 		}
-		// Task B1b: an embedded Matroska text subtitle is served as WebVTT
-		// whatever its source codec, so the codec mask is checked against
-		// CodecWebVTT, not the container codec (SRT/ASS/SSA are not in any
-		// descriptor's mask). Image-based tracks never get a Doc and are
+		// Task B1b/B1c: an embedded text subtitle (Matroska SRT/ASS/SSA/WebVTT
+		// or MP4 mov_text) is served as WebVTT whatever its source codec, so
+		// the codec mask is checked against CodecWebVTT, not the container
+		// codec (none of them is in a descriptor's mask). Image-based tracks
+		// and recognised-but-unconverted text tracks never get a Doc and are
 		// never served. Side-file WebVTT assets (FormatIDWebVTT) keep their
 		// one subtitle track and its legacy serving path below.
-		if asset.Format == media.FormatIDMKV && t.MediaInfo.MediaType == media.MediaTypeSubtitle {
+		embedded := (asset.Format == media.FormatIDMKV || asset.Format == media.FormatIDMP4) &&
+			t.MediaInfo.MediaType == media.MediaTypeSubtitle
+		if embedded {
 			if !embeddedSubtitleRouteAllows(route) {
 				continue
 			}

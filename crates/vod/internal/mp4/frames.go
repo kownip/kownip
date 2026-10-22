@@ -1040,6 +1040,37 @@ func alignTracks(tracks []trackMeta) {
 	})
 }
 
+// subtitleBlocksFromFrames turns a subtitle track's sample table into the
+// per-block table the extractor consumes (task B1c). A 3GPP text sample's
+// start is its presentation time (DTS + the ctts offset) and its duration is
+// the stts sample duration; offsets and sizes are the real file positions
+// resolved by the regular frame walk. The table is capped like Matroska's
+// (maxSubtitleBlocks); a track over the cap reports truncated so the
+// extractor drops it instead of building a partial document.
+func subtitleBlocksFromFrames(frames []media.Frame, firstOffset uint64, timescale uint32) (blocks []media.SubtitleBlock, truncated bool) {
+	if len(frames) == 0 {
+		return nil, false
+	}
+	if len(frames) > maxSubtitleBlocks {
+		frames = frames[:maxSubtitleBlocks]
+		truncated = true
+	}
+	blocks = make([]media.SubtitleBlock, 0, len(frames))
+	dts := firstOffset
+	for i := range frames {
+		f := &frames[i]
+		pts := dts + uint64(f.PTSDelay)
+		blocks = append(blocks, media.SubtitleBlock{
+			Offset:     f.Offset,
+			Size:       f.Size,
+			StartMS:    uint32(media.RescaleTime(pts, timescale, 1000)),
+			DurationMS: uint32(media.RescaleTime(uint64(f.Duration), timescale, 1000)),
+		})
+		dts += uint64(f.Duration)
+	}
+	return blocks, truncated
+}
+
 // segConf is the minimal media.SegmenterConf for direct reads.
 type segConf struct{ align bool }
 
@@ -1150,8 +1181,11 @@ func (Demuxer) ReadFrames(p media.ParseParams, base media.BaseMetadata, seg medi
 
 		// Bitrate from frame size when the file gave none
 		// (mp4_parser.c:3292-3312; key-frame bitrate needs the SPS walk,
-		// owned by T-CODEC, and is skipped with the flag honoured).
-		if tm.info.FullDuration > 0 && tm.info.Bitrate == 0 {
+		// owned by T-CODEC, and is skipped with the flag honoured). Subtitle
+		// tracks match Matroska, where no frame table is kept and the
+		// estimate is 0 (task B1c).
+		if tm.info.MediaType != media.MediaTypeSubtitle &&
+			tm.info.FullDuration > 0 && tm.info.Bitrate == 0 {
 			tm.info.Bitrate = uint32(fc.totalSize * uint64(tm.info.Timescale) * 8 / tm.info.FullDuration)
 		}
 
@@ -1173,6 +1207,21 @@ func (Demuxer) ReadFrames(p media.ParseParams, base media.BaseMetadata, seg medi
 			ClipFromFrameOffset:  fc.clipFromFrameOffset,
 			ClipTo:               fc.clipTo,
 			RawStsd:              rawStsd(tm, parseType),
+		}
+		if tm.info.MediaType == media.MediaTypeSubtitle {
+			// Task B1c: the sample table is a cue table, not a GOP table.
+			// Only mov_text is converted to WebVTT in this build; the other
+			// text codecs stay listable by Probe but carry no blocks, so the
+			// extractor never offers them.
+			if tm.info.CodecID == media.CodecMovText {
+				out.SubtitleBlocks, out.SubtitleTruncated =
+					subtitleBlocksFromFrames(fc.frames, fc.firstTimeOffset, tm.info.Timescale)
+			}
+			out.Frames = nil
+			out.FrameCount = 0
+			out.KeyFrameCount = 0
+			out.TotalFramesSize = 0
+			out.TotalFramesDuration = 0
 		}
 		result.Tracks = append(result.Tracks, out)
 		result.TrackCount[tm.info.MediaType]++

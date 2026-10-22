@@ -307,6 +307,27 @@ func probeWantCorpus() []struct {
 				},
 			},
 		}},
+		{"avc_aac_movtext.mp4", wantProbe{
+			// Task B1c: the ISO BMFF companion of avc_aac_subs.mkv. Two
+			// mov_text tracks; ISO BMFF has no default/forced flag, so Default
+			// is the first-track-of-type convention and Forced is false (the
+			// kind box ffmpeg writes for a forced track is not a model field).
+			container: "mp4", durationMS: 12021, bitrateBPS: 2134692,
+			tracks: []wantTrack{
+				videoTrack(0, 1, "avc1.42c01e", avc, 12000, 2001238),
+				audioTrack(1, 1, "mp4a.40.2", "aac", "und", aac(2, "stereo"), true, 12021, 128162),
+				{
+					index: 2, number: 1, typ: TrackSubtitle,
+					codecName: "mov_text", language: "eng",
+					isDefault: true, forced: false, subtitleFormat: "mov_text", durationMS: 11500,
+				},
+				{
+					index: 3, number: 2, typ: TrackSubtitle,
+					codecName: "mov_text", language: "jpn",
+					isDefault: false, forced: false, subtitleFormat: "mov_text", durationMS: 9000,
+				},
+			},
+		}},
 		{"subs_en.vtt", wantProbe{
 			// §4.2 #9: codec is "" for subtitles, duration is the cue
 			// estimate, language comes from the side-file track.
@@ -576,14 +597,11 @@ func TestProbeClosesTheSourceFile(t *testing.T) {
 
 // TestProbeMKVReadsAtMostFileSize is test-plan #11: a counting File must see
 // no more bytes than the file holds, even for a cold full-range MKV parse.
-//
-// avc_aac_subs.mkv is deliberately excluded: converting its embedded cue
-// payloads re-reads those eight blocks on top of the frame window, so Probe
-// moves 220 bytes past the file (0.007%). Its exact budget, with a 4 KiB
-// overread allowance, is pinned in internal/httpx/highlatency_test.go.
+// Embedded subtitle payloads (avc_aac_subs.mkv) are captured from the frame
+// window the parse already reads (task B1c), so they add no bytes either.
 func TestProbeMKVReadsAtMostFileSize(t *testing.T) {
 	dir := probeCorpusDir(t)
-	for _, name := range []string{"avc_aac.mkv", "avc_aac_nocues.mkv", "avc_flac.mkv", "vp9_opus.mkv"} {
+	for _, name := range []string{"avc_aac.mkv", "avc_aac_nocues.mkv", "avc_aac_subs.mkv", "avc_flac.mkv", "vp9_opus.mkv"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(dir, name)
 			st, err := os.Stat(path)

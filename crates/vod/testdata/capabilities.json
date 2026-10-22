@@ -1,5 +1,5 @@
 {
-  "version": 3,
+  "version": 4,
   "entries": [
     {
       "target": {
@@ -70,6 +70,14 @@
         "protocol": "dash",
         "packager": "fmp4"
       },
+      "codec": "mov_text",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
       "codec": "mp3",
       "mode": "remux"
     },
@@ -111,6 +119,14 @@
         "packager": "webm"
       },
       "codec": "av1",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "mov_text",
       "mode": "remux"
     },
     {
@@ -246,6 +262,14 @@
         "protocol": "hls",
         "packager": "fmp4"
       },
+      "codec": "mov_text",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
       "codec": "mp3",
       "mode": "remux"
     },
@@ -319,6 +343,14 @@
         "packager": "mpegts"
       },
       "codec": "h264",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "mov_text",
       "mode": "remux"
     },
     {

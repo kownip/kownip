@@ -182,6 +182,12 @@ const (
 	// engine then refuses to build a partial document. It matches the
 	// extractor's cue cap.
 	maxSubtitleBlocks = 20000
+
+	// maxSubtitlePayloadBytes caps the cue payload bytes the reader copies out
+	// of the frame window for text subtitle tracks (task B1c). It matches the
+	// design's 16 MiB per-track extraction cap; beyond it the track is marked
+	// truncated and the engine drops it.
+	maxSubtitlePayloadBytes = 16 << 20
 )
 
 // NanosPerSec ports NANOS_PER_SEC (vod/mkv/mkv_defs.h:7).

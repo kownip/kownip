@@ -1033,6 +1033,10 @@ func TrackName(id media.CodecID) string {
 		return "dvd_subtitle"
 	case media.CodecDVBSub:
 		return "dvb_subtitle"
+	case media.CodecTTML:
+		return "ttml"
+	case media.CodecCEA608:
+		return "cea608"
 	}
 	return ""
 }

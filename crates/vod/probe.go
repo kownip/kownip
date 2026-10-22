@@ -18,10 +18,15 @@ package vod
 //     (VideoInfo.TransferChr) is untouched so HLS VIDEO-RANGE output does not
 //     move for files that newly parse these values.
 //
-// Known deviations, returned empty and listed in the stage report: MP4/MKV
-// subtitle formats, MP4 Title, edit-list-adjusted durations, MKV per-track
-// durations, and the missing-Duration MKV fallback (such a file fails to
-// parse, as it does on the serving path).
+// Subtitles: Probe reports the container's own codec/format for every text
+// track (Matroska SRT/ASS/SSA/WebVTT, ISO BMFF mov_text) and Title from the
+// container (Matroska TrackName, ISO BMFF trak/udta/name or a non-generic
+// hdlr name).
+//
+// Known deviations, returned empty and listed in the stage report:
+// edit-list-adjusted durations, MKV per-track durations, and the
+// missing-Duration MKV fallback (such a file fails to parse, as it does on the
+// serving path).
 
 import (
 	"github.com/kownip/vod/internal/codec"
@@ -89,6 +94,12 @@ func probeTrack(index int, format media.FormatID, t *media.Track) Track {
 	}
 	if t.MediaInfo.MediaType == media.MediaTypeSubtitle {
 		out.SubtitleFormat = probeSubtitleFormat(t.MediaInfo.CodecID)
+		if format == media.FormatIDMP4 && t.MediaInfo.CodecID == media.CodecWebVTT {
+			// WebVTT stored in ISO BMFF samples (wvtt boxes) is not packaged
+			// by vod yet: a distinct format string keeps CanServe honest
+			// (webvtt is servable only from MKV and sidecar .vtt files).
+			out.SubtitleFormat = "wvtt"
+		}
 	}
 	if v := t.MediaInfo.Video; v != nil {
 		out.Video = &VideoInfo{
@@ -129,6 +140,10 @@ func probeSubtitleFormat(codecID media.CodecID) string {
 		return "vobsub"
 	case media.CodecDVBSub:
 		return "dvb"
+	case media.CodecTTML:
+		return "ttml"
+	case media.CodecCEA608:
+		return "cea608"
 	}
 	return ""
 }
@@ -146,14 +161,16 @@ func probeTrackType(mt media.MediaType) TrackType {
 	return ""
 }
 
-// probeTitle reports the container's own track title. Only Matroska carries
-// one in this build (TrackName); the MP4 hdlr/udta title is a known stage-4
-// deviation and stays empty.
+// probeTitle reports the container's own track title: Matroska's TrackName, or
+// an ISO BMFF text track's trak/udta/name (task B1c). MP4 A/V tracks carry no
+// title in this build (the stage-4 deviation): the reader fills Tags.Title for
+// subtitle tracks only.
 func probeTitle(format media.FormatID, t *media.Track) string {
-	if format != media.FormatIDMKV {
-		return ""
+	switch format {
+	case media.FormatIDMKV, media.FormatIDMP4:
+		return t.MediaInfo.Tags.Title
 	}
-	return t.MediaInfo.Tags.Title
+	return ""
 }
 
 // probeDefault: Matroska parses TrackFlagDefault (0x88, default 1); ISO BMFF

@@ -25,10 +25,10 @@ var documentedMatrix = []struct {
 	packager Packager
 	codecs   []string
 }{
-	{ProtocolDASH, PackagerFMP4, []string{"aac", "ac3", "ass", "dts", "eac3", "flac", "h264", "hevc", "mp3", "srt", "ssa", "webvtt"}},
-	{ProtocolDASH, PackagerWebM, []string{"ass", "av1", "opus", "srt", "ssa", "vorbis", "vp8", "vp9", "webvtt"}},
-	{ProtocolHLS, PackagerFMP4, []string{"aac", "ac3", "ass", "av1", "dts", "eac3", "flac", "h264", "hevc", "mp3", "srt", "ssa", "webvtt"}},
-	{ProtocolHLS, PackagerMPEGTS, []string{"aac", "ac3", "ass", "dts", "eac3", "h264", "mp3", "srt", "ssa", "webvtt"}},
+	{ProtocolDASH, PackagerFMP4, []string{"aac", "ac3", "ass", "dts", "eac3", "flac", "h264", "hevc", "mov_text", "mp3", "srt", "ssa", "webvtt"}},
+	{ProtocolDASH, PackagerWebM, []string{"ass", "av1", "mov_text", "opus", "srt", "ssa", "vorbis", "vp8", "vp9", "webvtt"}},
+	{ProtocolHLS, PackagerFMP4, []string{"aac", "ac3", "ass", "av1", "dts", "eac3", "flac", "h264", "hevc", "mov_text", "mp3", "srt", "ssa", "webvtt"}},
+	{ProtocolHLS, PackagerMPEGTS, []string{"aac", "ac3", "ass", "dts", "eac3", "h264", "mov_text", "mp3", "srt", "ssa", "webvtt"}},
 }
 
 func TestCapabilitiesMatchesDocumentedMatrix(t *testing.T) {
@@ -240,9 +240,10 @@ func TestCanServeSubtitleOnlyAsset(t *testing.T) {
 	}
 }
 
-// TestCanServeTextSubtitleFormats pins the B1b mapping for every text input
-// format on every target, and that a text format this build cannot convert
-// (mov_text, backlog B1c) is refused for the target rather than promised.
+// TestCanServeTextSubtitleFormats pins the B1b/B1c mapping for every text
+// input format on every target, and that a text format this build cannot
+// convert (TTML, CEA-608) is refused for the target rather than promised.
+// mov_text joined the served set in task B1c.
 func TestCanServeTextSubtitleFormats(t *testing.T) {
 	base := func(format, codecName string) *MediaInfo {
 		return &MediaInfo{Tracks: []Track{
@@ -262,6 +263,7 @@ func TestCanServeTextSubtitleFormats(t *testing.T) {
 		{"srt", "subrip"},
 		{"ass", "ass"},
 		{"ssa", "ass"},
+		{"mov_text", "mov_text"},
 	} {
 		for _, target := range targets {
 			v, err := CanServe(base(tc.format, tc.codecName), target)
@@ -280,14 +282,21 @@ func TestCanServeTextSubtitleFormats(t *testing.T) {
 		}
 	}
 
-	movText := base("mov_text", "mov_text")
-	for _, target := range targets {
-		v, err := CanServe(movText, target)
-		if err != nil {
-			t.Fatalf("%+v: %v", target, err)
-		}
-		if v.Tracks[2].Served || v.Tracks[2].Reason != ReasonCodecUnsupportedForTarget {
-			t.Errorf("mov_text %+v = %+v, want refused as %q", target, v.Tracks[2], ReasonCodecUnsupportedForTarget)
+	// The MP4 text entries this build recognises but cannot convert are
+	// refused for every target (Probe still lists them). wvtt reports the
+	// "webvtt" format, which is a servable output, so it is not covered here;
+	// the handler does not emit it yet (backlog B1d candidate).
+	for _, format := range []string{"ttml", "cea608"} {
+		info := base(format, format)
+		for _, target := range targets {
+			v, err := CanServe(info, target)
+			if err != nil {
+				t.Fatalf("%s %+v: %v", format, target, err)
+			}
+			if v.Tracks[2].Served || v.Tracks[2].Reason != ReasonCodecUnsupportedForTarget {
+				t.Errorf("%s %+v = %+v, want refused as %q",
+					format, target, v.Tracks[2], ReasonCodecUnsupportedForTarget)
+			}
 		}
 	}
 }
