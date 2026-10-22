@@ -38,6 +38,19 @@ const (
 	CodecVolumeMap
 	CodecFLAC
 	CodecWebVTT // VOD_CODEC_ID_SUBTITLE
+
+	// Subtitle codecs (task B1a). They sit after CodecWebVTT so every
+	// existing codec's bit position — and therefore every request's
+	// accepted-codec mask — is unchanged. Only the text ones can be served
+	// (as WebVTT renditions in phase B1b); the image ones are recognised so
+	// Probe can list them and CanServe can refuse them as image based.
+	CodecSRT
+	CodecASS
+	CodecSSA
+	CodecMovText
+	CodecPGS
+	CodecVobSub
+	CodecDVBSub
 )
 
 // CodecFlag ports VOD_CODEC_FLAG (vod/media_format.h:121).
@@ -233,6 +246,19 @@ type MediaInfo struct {
 	Audio *AudioInfo
 }
 
+// SubtitleBlock is one container subtitle block: the payload range in the
+// source file plus its media time. Subtitle blocks carry their own start
+// (the block timecode) and, in Matroska, an optional BlockDuration; unlike
+// audio/video frames they have no decode-order or GOP semantics, and the
+// generic Frame table — whose start is implied by the running sum of
+// durations — cannot represent a gap between cues without losing the cue end.
+type SubtitleBlock struct {
+	Offset     uint64
+	Size       uint32
+	StartMS    uint32
+	DurationMS uint32 // 0 when the container carried no duration
+}
+
 // Track ports media_track_t (vod/media_format.h:293-311).
 //
 // Deviation: the C holds frames as a linked list of frame_list_part_t arrays
@@ -247,6 +273,13 @@ type Track struct {
 	// Forced is the container's forced-narrative flag (Matroska
 	// TrackFlagForced, 0x55AA); ISO BMFF has no equivalent.
 	Forced bool
+
+	// SubtitleBlocks is the per-block table of a subtitle track (task B1a):
+	// payload range plus start/duration. Frames stays empty for subtitle
+	// tracks. Truncated reports that the reader stopped recording blocks at
+	// its hard cap, so the extractor must not build a partial document.
+	SubtitleBlocks    []SubtitleBlock
+	SubtitleTruncated bool
 
 	Frames           []Frame
 	FrameCount       uint32

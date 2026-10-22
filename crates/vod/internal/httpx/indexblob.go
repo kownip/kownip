@@ -30,21 +30,28 @@ import (
 	"errors"
 	"hash/crc32"
 	"io"
+	"sort"
 	"time"
 
 	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/subtitles"
 )
 
 // IndexFormatVersion is the blob layout version. Bump it when a field changes
 // meaning, is added, or is removed.
-const IndexFormatVersion uint16 = 1
+//
+// 2 (task B1a): subtitle block tables on Track and the per-track converted
+// Documents (Asset.SubDocs).
+const IndexFormatVersion uint16 = 2
 
 // IndexParserVersion identifies the output of the MKV reader (internal/mkv):
 // bump it whenever a change there changes what a cold parse produces (a new
 // parsed field, a different duration rule, ...), so already-stored blobs for
 // the same file version are treated as misses instead of serving stale
 // metadata. It is independent of IndexFormatVersion.
-const IndexParserVersion uint16 = 1
+//
+// 2 (task B1a): subtitle tracks enter the parsed track list.
+const IndexParserVersion uint16 = 2
 
 var indexMagic = [8]byte{'V', 'O', 'D', 'I', 'D', 'X', '\r', '\n'}
 
@@ -78,6 +85,7 @@ func EncodeIndex(asset *Asset) ([]byte, error) {
 	}
 	w.u64(asset.DurationMillis)
 	w.time(asset.ModTime)
+	w.docs(asset.SubDocs)
 
 	var comp bytes.Buffer
 	zw := zlib.NewWriter(&comp)
@@ -285,6 +293,51 @@ func (w *indexWriter) track(t *media.Track) {
 	w.varint(int64(t.ClipFromFrameOffset))
 	w.u32(t.ClipTo)
 	w.optBytes(t.RawStsd)
+
+	// Task B1a: the per-block subtitle table (empty for A/V tracks).
+	w.bool(t.SubtitleTruncated)
+	w.bool(t.SubtitleBlocks != nil)
+	w.uvarint(uint64(len(t.SubtitleBlocks)))
+	blockEnd := int64(0)
+	for i := range t.SubtitleBlocks {
+		b := &t.SubtitleBlocks[i]
+		w.varint(int64(b.Offset) - blockEnd)
+		w.uvarint(uint64(b.Size))
+		w.uvarint(uint64(b.StartMS))
+		w.uvarint(uint64(b.DurationMS))
+		blockEnd = int64(b.Offset) + int64(b.Size)
+	}
+}
+
+// docs writes the converted subtitle documents, keyed by track index in
+// ascending order so the blob is deterministic.
+func (w *indexWriter) docs(docs map[int]*subtitles.Doc) {
+	w.uvarint(uint64(len(docs)))
+	if len(docs) == 0 {
+		return
+	}
+	keys := make([]int, 0, len(docs))
+	for k := range docs {
+		keys = append(keys, k)
+	}
+	sort.Ints(keys)
+	for _, k := range keys {
+		w.varint(int64(k))
+		w.doc(docs[k])
+	}
+}
+
+func (w *indexWriter) doc(d *subtitles.Doc) {
+	w.str(d.Header)
+	w.uvarint(d.DurationMs)
+	w.uvarint(uint64(len(d.Cues)))
+	for i := range d.Cues {
+		c := &d.Cues[i]
+		w.str(c.ID)
+		w.varint(c.StartMs)
+		w.varint(c.EndMs)
+		w.str(c.Tail)
+	}
 }
 
 // indexReader consumes the field stream. Every read is bounds-checked and
@@ -447,6 +500,9 @@ func (r *indexReader) asset() (*Asset, error) {
 		return nil, err
 	}
 	if a.ModTime, err = r.time(); err != nil {
+		return nil, err
+	}
+	if a.SubDocs, err = r.docs(); err != nil {
 		return nil, err
 	}
 	if a.Format != media.FormatIDMKV {
@@ -709,5 +765,120 @@ func (r *indexReader) track(t *media.Track) error {
 	if t.RawStsd, err = r.optBytes(); err != nil {
 		return err
 	}
+	if t.SubtitleTruncated, err = r.bool(); err != nil {
+		return err
+	}
+	blocksPresent, err := r.bool()
+	if err != nil {
+		return err
+	}
+	blockCount, err := r.uvarint()
+	if err != nil {
+		return err
+	}
+	if !blocksPresent && blockCount != 0 {
+		return indexTruncated
+	}
+	// Every block costs at least four bytes (three one-byte varints plus the
+	// size), which bounds a corrupt count.
+	if blockCount > uint64(r.remaining()/4) {
+		return indexTruncated
+	}
+	if blocksPresent {
+		t.SubtitleBlocks = make([]media.SubtitleBlock, blockCount)
+	}
+	blockEnd := int64(0)
+	for i := range t.SubtitleBlocks {
+		b := &t.SubtitleBlocks[i]
+		blockDelta, err := r.varint()
+		if err != nil {
+			return err
+		}
+		off := blockEnd + blockDelta
+		if off < 0 {
+			return indexTruncated
+		}
+		b.Offset = uint64(off)
+		size, err := r.uvarint()
+		if err != nil {
+			return err
+		}
+		b.Size = uint32(size)
+		start, err := r.uvarint()
+		if err != nil {
+			return err
+		}
+		b.StartMS = uint32(start)
+		dur, err := r.uvarint()
+		if err != nil {
+			return err
+		}
+		b.DurationMS = uint32(dur)
+		blockEnd = off + int64(b.Size)
+	}
 	return nil
+}
+
+// docs reads the converted subtitle documents written by indexWriter.docs.
+func (r *indexReader) docs() (map[int]*subtitles.Doc, error) {
+	n, err := r.uvarint()
+	if err != nil {
+		return nil, err
+	}
+	if n == 0 {
+		return nil, nil
+	}
+	if n > uint64(r.remaining()/2) {
+		return nil, indexTruncated
+	}
+	docs := make(map[int]*subtitles.Doc, n)
+	for i := uint64(0); i < n; i++ {
+		key, err := r.varint()
+		if err != nil {
+			return nil, err
+		}
+		doc, err := r.doc()
+		if err != nil {
+			return nil, err
+		}
+		docs[int(key)] = doc
+	}
+	return docs, nil
+}
+
+func (r *indexReader) doc() (*subtitles.Doc, error) {
+	header, err := r.str()
+	if err != nil {
+		return nil, err
+	}
+	duration, err := r.uvarint()
+	if err != nil {
+		return nil, err
+	}
+	n, err := r.uvarint()
+	if err != nil {
+		return nil, err
+	}
+	// Each cue costs at least four bytes (three one-byte varints and the
+	// tail length), bounding a corrupt count.
+	if n > uint64(r.remaining()/4) {
+		return nil, indexTruncated
+	}
+	doc := &subtitles.Doc{Header: header, DurationMs: duration, Cues: make([]subtitles.Cue, n)}
+	for i := range doc.Cues {
+		c := &doc.Cues[i]
+		if c.ID, err = r.str(); err != nil {
+			return nil, err
+		}
+		if c.StartMs, err = r.varint(); err != nil {
+			return nil, err
+		}
+		if c.EndMs, err = r.varint(); err != nil {
+			return nil, err
+		}
+		if c.Tail, err = r.str(); err != nil {
+			return nil, err
+		}
+	}
+	return doc, nil
 }

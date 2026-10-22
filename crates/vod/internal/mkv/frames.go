@@ -207,6 +207,16 @@ type trackParseCtx struct {
 	// record because it assigns durations GOP-locally.
 	frameTCs   []uint64
 	blockFirst []bool
+
+	// Subtitle tracks (task B1a) do not use the frame/GOP machinery: they
+	// record one SubtitleBlock per lace with its own start and BlockDuration.
+	// mdIndex is the track's position in md.tracks, needed because subtitle
+	// contexts are kept out of frameParser.tracks (which stays the A/V list
+	// the state machine and finishTracks operate on).
+	subtitle  bool
+	mdIndex   int
+	subBlocks []media.SubtitleBlock
+	truncated bool
 }
 
 // frameParser ports mkv_frame_parse_context_t (vod/mkv/mkv_format.c:299-307)
@@ -221,9 +231,18 @@ type trackParseCtx struct {
 // a time and sets bufBase to that element's base before each block, so both
 // paths record identical absolute offsets.
 type frameParser struct {
-	buf        []byte // frame data currently loaded; Frame.Offset indexes into it
-	bufBase    uint64 // file offset of buf[0]
-	tracks     []*trackParseCtx
+	buf     []byte // frame data currently loaded; Frame.Offset indexes into it
+	bufBase uint64 // file offset of buf[0]
+	tracks  []*trackParseCtx
+	// subs holds the subtitle track contexts, keyed by Matroska track number.
+	// They are deliberately not in tracks: the reader state machine and
+	// finishTracks operate on A/V tracks only, so adding subtitle tracks to a
+	// file cannot change an A/V frame table.
+	subs map[uint64]*trackParseCtx
+	// byIndex is aligned with md.tracks and includes every context (A/V and
+	// subtitle), so applyTo can copy tables back without index arithmetic.
+	byIndex    []*trackParseCtx
+	timescale  uint32
 	state      int
 	startTime  uint64
 	endTime    uint64
@@ -576,7 +595,11 @@ func tailTimecode(p *frameParser, tc *trackParseCtx, lastTC, defaultDur uint64) 
 // absolute file position (p.windowBase + buffer index); the C records the
 // buffer index (mkv_format.c:1836) and this port adds the base when the frame
 // is recorded, so the table never depends on the retained window.
-func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyParam int) error {
+//
+// Task B1a: a subtitle track's blocks take parseSubtitleBlock instead. A
+// BlockGroup's BlockDuration is honored for them (subtitle blocks have no
+// successor-derived duration); SimpleBlocks pass 0.
+func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyParam int, blockDuration uint64) error {
 	c := &ebml.Cursor{Buf: buf, Pos: 0, End: len(buf)}
 	trackNum, _, err := c.ReadNum(8, true)
 	if err != nil {
@@ -590,6 +613,9 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 		}
 	}
 	if tc == nil {
+		if sub := p.subs[trackNum]; sub != nil {
+			return p.parseSubtitleBlock(sub, buf, c.Pos, bufOff, clusterTC, blockDuration)
+		}
 		return nil // unneeded track (mkv_format.c:1665-1670)
 	}
 	if tc.done {
@@ -707,13 +733,63 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 	return nil
 }
 
+// parseSubtitleBlock records one subtitle block (one SubtitleBlock per lace):
+// the payload range as an absolute file position plus the block's start and,
+// when the container carried one, its BlockDuration. pos is the offset of the
+// two timing bytes within buf; bufOff is buf's offset within the loaded frame
+// data, and that data lives at p.bufBase in the file (the whole-window and
+// streaming parsers use the same arithmetic as parseBlock).
+//
+// Subtitle blocks never enter the GOP/state-machine bookkeeping: a cue is not
+// a keyframe, and durations are explicit rather than successor-derived. The
+// block count is capped so a malformed file cannot grow the table without
+// bound; SubtitleTruncated then tells the extractor to drop the track instead
+// of converting a partial document.
+func (p *frameParser) parseSubtitleBlock(tc *trackParseCtx, buf []byte, pos, bufOff int, clusterTC, blockDuration uint64) error {
+	if len(buf)-pos < 3 {
+		return fmt.Errorf("mkv_parse_frame: block too small: %w", ErrBadData)
+	}
+	relTC := int16(binary.BigEndian.Uint16(buf[pos : pos+2]))
+	flags := buf[pos+2]
+	signed := int64(clusterTC) + int64(relTC)
+	if signed < 0 {
+		return fmt.Errorf("mkv_parse_frame: negative timecode: %w", ErrBadData)
+	}
+	startMS := uint32(media.RescaleTime(uint64(signed), p.timescale, 1000))
+	var durationMS uint32
+	if blockDuration > 0 {
+		durationMS = uint32(media.RescaleTime(blockDuration, p.timescale, 1000))
+	}
+	laceSizes, laceHdr, err := parseLaces(buf[pos+3:], flags)
+	if err != nil {
+		return err
+	}
+	off := bufOff + pos + 3 + laceHdr
+	for _, size := range laceSizes {
+		if len(tc.subBlocks) >= maxSubtitleBlocks {
+			tc.truncated = true
+			return nil
+		}
+		tc.subBlocks = append(tc.subBlocks, media.SubtitleBlock{
+			Offset:     p.bufBase + uint64(off),
+			Size:       size,
+			StartMS:    startMS,
+			DurationMS: durationMS,
+		})
+		off += int(size)
+	}
+	return nil
+}
+
 // parseBlockGroup ports mkv_block_group (vod/mkv/mkv_format.c:1878-1917):
 // count ReferenceBlocks (mkv_reference_block counts only, :1920-1930), then
-// parse the Block payload with key = (references == 0).
+// parse the Block payload with key = (references == 0). BlockDuration is read
+// for subtitle tracks (task B1a); audio/video frames ignore it as before.
 func (p *frameParser) parseBlockGroup(c *ebml.Cursor, end int, clusterTC uint64) error {
 	var block []byte
 	var blockOff int
 	var references uint32
+	var blockDuration uint64
 	inner := []*ebml.Spec{
 		{ID: IDBlock, Type: ebml.TypeCustom, Truncate: true, Custom: func(c *ebml.Cursor, end int) error {
 			block = c.Buf[c.Pos:end]
@@ -724,6 +800,7 @@ func (p *frameParser) parseBlockGroup(c *ebml.Cursor, end int, clusterTC uint64)
 			references++
 			return nil
 		}},
+		{ID: IDBlockDuration, Type: ebml.TypeUint, Set: func(v ebml.Value) { blockDuration = v.Uint }},
 	}
 	sub := &ebml.Cursor{Buf: c.Buf, Pos: c.Pos, End: end}
 	if err := sub.ParseMaster(inner); err != nil {
@@ -736,7 +813,7 @@ func (p *frameParser) parseBlockGroup(c *ebml.Cursor, end int, clusterTC uint64)
 	if references == 0 {
 		key = 1
 	}
-	return p.parseBlock(block, blockOff, clusterTC, key)
+	return p.parseBlock(block, blockOff, clusterTC, key, blockDuration)
 }
 
 // clusterSpecs ports mkv_spec_cluster_fields (vod/mkv/mkv_format.c:177-187):
@@ -746,7 +823,7 @@ func (p *frameParser) clusterSpecs(cluster *uint64) []*ebml.Spec {
 		{ID: IDClusterTimecode, Type: ebml.TypeUint, Set: func(v ebml.Value) { *cluster = v.Uint }},
 		{ID: IDSimpleBlock, Type: ebml.TypeCustom, Truncate: true, Custom: func(c *ebml.Cursor, end int) error {
 			// mkv_simple_block (mkv_format.c:1933-1942): key from flags.
-			return p.parseBlock(c.Buf[c.Pos:end], c.Pos, *cluster, -1)
+			return p.parseBlock(c.Buf[c.Pos:end], c.Pos, *cluster, -1, 0)
 		}},
 		{ID: IDBlockGroup, Type: ebml.TypeCustom, Truncate: true, Custom: func(c *ebml.Cursor, end int) error {
 			return p.parseBlockGroup(c, end, *cluster)
@@ -802,9 +879,15 @@ func (p *frameParser) parseClusters(defaultDurs []uint64) error {
 // and normalises pts_delay. It is the post-walk half of parseClusters, shared
 // by the whole-window and streaming parsers so both produce identical tables.
 func (p *frameParser) finishTracks(defaultDurs []uint64) {
-	for i, tc := range p.tracks {
+	for _, tc := range p.tracks {
 		if tc.frameCount == 0 {
 			continue
+		}
+		// defaultDurs is indexed by md.tracks position, which subtitle
+		// contexts (absent from p.tracks) would otherwise shift.
+		var defaultDur uint64
+		if tc.mdIndex < len(defaultDurs) {
+			defaultDur = defaultDurs[tc.mdIndex]
 		}
 		if !tc.done && len(tc.gop) > 0 {
 			// Close the last GOP. D1: the dummy timecode comes from the
@@ -815,7 +898,7 @@ func (p *frameParser) finishTracks(defaultDurs []uint64) {
 					lastTC = e.timecode
 				}
 			}
-			dummy := tailTimecode(p, tc, lastTC, defaultDurs[i])
+			dummy := tailTimecode(p, tc, lastTC, defaultDur)
 			tc.gop = append(tc.gop, gopEntry{timecode: dummy, unsortedTimecode: dummy, frameIdx: -1, unsortedIdx: -1})
 			updateFrameTimestamps(tc)
 		}
@@ -950,9 +1033,24 @@ func newFrameParser(md *baseMetadata) *frameParser {
 		startTime: md.startTime,
 		endTime:   md.endTime,
 		maxFrames: md.maxFrameCount,
+		timescale: md.timescale,
+		subs:      make(map[uint64]*trackParseCtx),
+		byIndex:   make([]*trackParseCtx, len(md.tracks)),
 	}
 	for i := range md.tracks {
-		p.tracks = append(p.tracks, &trackParseCtx{trackNumber: uint64(md.tracks[i].MediaInfo.TrackID)})
+		tc := &trackParseCtx{
+			trackNumber: uint64(md.tracks[i].MediaInfo.TrackID),
+			mdIndex:     i,
+		}
+		p.byIndex[i] = tc
+		// Subtitle tracks are recorded outside the A/V state machine (task
+		// B1a): their blocks are cues with explicit timing, not key frames.
+		if md.tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle {
+			tc.subtitle = true
+			p.subs[tc.trackNumber] = tc
+			continue
+		}
+		p.tracks = append(p.tracks, tc)
 	}
 	return p
 }
@@ -962,7 +1060,15 @@ func newFrameParser(md *baseMetadata) *frameParser {
 // (backlog G6).
 func (p *frameParser) applyTo(md *baseMetadata) {
 	for i := range md.tracks {
-		tc := p.tracks[i]
+		tc := p.byIndex[i]
+		if tc == nil {
+			continue
+		}
+		if tc.subtitle {
+			md.tracks[i].SubtitleBlocks = tc.subBlocks
+			md.tracks[i].SubtitleTruncated = tc.truncated
+			continue
+		}
 		md.tracks[i].Frames = tc.frames
 		md.tracks[i].FrameCount = tc.frameCount
 		md.tracks[i].KeyFrameCount = tc.keyFrameCount
@@ -1213,7 +1319,7 @@ func (p *frameParser) parseClusterStream(s *windowStream, pos, end uint64, clust
 				}
 			}
 			p.bufBase = base
-			if err := p.parseBlock(buf, 0, *clusterTC, -1); err != nil {
+			if err := p.parseBlock(buf, 0, *clusterTC, -1, 0); err != nil {
 				return err
 			}
 		case IDBlockGroup:

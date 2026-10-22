@@ -199,7 +199,7 @@ func TestGOPSizeLimit(t *testing.T) {
 	run := func(n int) error {
 		p := mkParser()
 		for i := 0; i < n; i++ {
-			if err := p.parseBlock(block, 0, 0, 0); err != nil {
+			if err := p.parseBlock(block, 0, 0, 0, 0); err != nil {
 				return err
 			}
 		}

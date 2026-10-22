@@ -102,6 +102,14 @@ type Asset struct {
 	// empty (port of subtitle_parse, which never fills a frame table —
 	// cues become frames only per request range in webvtt_parse_frames).
 	Subtitle *subtitles.Doc
+	// SubDocs holds the converted WebVTT document of every text subtitle
+	// track embedded in an MKV, keyed by the track's index in Tracks (task
+	// B1a). It is built once per cold parse and carried by the index blob, so
+	// a warm start needs no cue extraction. Nil when the file has none. An
+	// image-based subtitle track never gets a Doc, and neither does a text
+	// track whose extraction hit a cap or a read error (it stays listed for
+	// Probe but is unservable).
+	SubDocs map[int]*subtitles.Doc
 	// Bitrates/CodecNames are filled per track below; CodecName is computed
 	// at serve time from ExtraData (media_format_finalize_track).
 

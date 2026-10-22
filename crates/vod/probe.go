@@ -87,9 +87,8 @@ func probeTrack(index int, format media.FormatID, t *media.Track) Track {
 		DurationMS: uint64(t.MediaInfo.DurationMillis),
 		BitrateBPS: uint64(t.MediaInfo.Bitrate),
 	}
-	if t.MediaInfo.MediaType == media.MediaTypeSubtitle &&
-		t.MediaInfo.CodecID == media.CodecWebVTT {
-		out.SubtitleFormat = "webvtt"
+	if t.MediaInfo.MediaType == media.MediaTypeSubtitle {
+		out.SubtitleFormat = probeSubtitleFormat(t.MediaInfo.CodecID)
 	}
 	if v := t.MediaInfo.Video; v != nil {
 		out.Video = &VideoInfo{
@@ -109,6 +108,32 @@ func probeTrack(index int, format media.FormatID, t *media.Track) Track {
 	return out
 }
 
+// probeSubtitleFormat maps a subtitle codec to the DTO's format string
+// (docs/api.md §3). Image-based formats are listed so CanServe can refuse
+// them as subtitle_image_based; no OCR and no burn-in exists.
+func probeSubtitleFormat(codecID media.CodecID) string {
+	switch codecID {
+	case media.CodecWebVTT:
+		return "webvtt"
+	case media.CodecSRT:
+		return "srt"
+	case media.CodecASS:
+		return "ass"
+	case media.CodecSSA:
+		return "ssa"
+	case media.CodecMovText:
+		return "mov_text"
+	case media.CodecPGS:
+		return "pgs"
+	case media.CodecVobSub:
+		return "vobsub"
+	case media.CodecDVBSub:
+		return "dvb"
+	}
+	return ""
+}
+
+// probeTrackType maps a media.MediaType to the DTO's TrackType.
 func probeTrackType(mt media.MediaType) TrackType {
 	switch mt {
 	case media.MediaTypeVideo:

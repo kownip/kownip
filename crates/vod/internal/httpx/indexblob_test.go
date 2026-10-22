@@ -190,6 +190,43 @@ func indexBody(engine *Engine, route *Route, asset *Asset) ([]byte, error) {
 	return body, err
 }
 
+// TestIndexBlobRoundTripSubtitleMKV is the task-B1a round trip: an MKV with
+// embedded text subtitle tracks keeps its block tables and converted documents
+// across EncodeIndex/DecodeIndex, and still serves byte-identical A/V bodies.
+func TestIndexBlobRoundTripSubtitleMKV(t *testing.T) {
+	dir := t.TempDir()
+	name := subtitleMKVFixture(t, dir)
+	engine, err := NewEngine(source.DirSource{Root: dir}, 4000)
+	if err != nil {
+		t.Fatal(err)
+	}
+	cold, release, err := engine.loadAssetLease(context.Background(), name)
+	if err != nil {
+		t.Fatalf("cold load: %v", err)
+	}
+	defer release()
+	if len(cold.SubDocs) == 0 {
+		t.Fatal("cold asset carries no subtitle documents")
+	}
+	blob, err := EncodeIndex(cold)
+	if err != nil {
+		t.Fatalf("EncodeIndex: %v", err)
+	}
+	decoded, err := DecodeIndex(blob)
+	if err != nil {
+		t.Fatalf("DecodeIndex: %v", err)
+	}
+	if got, want := normalizeAsset(decoded), normalizeAsset(cold); !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded asset differs from the cold parse\n got: %+v\nwant: %+v", got, want)
+	}
+	if len(decoded.SubDocs) != len(cold.SubDocs) {
+		t.Fatalf("decoded docs = %d, want %d", len(decoded.SubDocs), len(cold.SubDocs))
+	}
+	decoded.file = cold.file
+	compareIndexBodies(t, engine, name, cold, decoded)
+	t.Logf("%s: %d tracks, %d docs, %d blob bytes", name, len(cold.Tracks), len(cold.SubDocs), len(blob))
+}
+
 func TestIndexBlobRejectsNonMKV(t *testing.T) {
 	for _, format := range []media.FormatID{media.FormatIDMP4, media.FormatIDWebVTT} {
 		if _, err := EncodeIndex(&Asset{Format: format}); err == nil {
