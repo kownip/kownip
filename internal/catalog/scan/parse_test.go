@@ -1,6 +1,9 @@
 package scan
 
-import "testing"
+import (
+	"reflect"
+	"testing"
+)
 
 func TestParseMovie(t *testing.T) {
 	tests := []struct {
@@ -26,6 +29,100 @@ func TestParseMovie(t *testing.T) {
 				t.Errorf("ParseMovie(%q) = %+v, want %+v", tc.rel, got, tc.want)
 			}
 		})
+	}
+}
+
+func TestParseShow(t *testing.T) {
+	tests := []struct {
+		rel  string
+		want ParsedShow
+	}{
+		{
+			rel:  "Show Name (2019)/Season 01/Show Name - S01E02 - The Pilot.mkv",
+			want: ParsedShow{Title: "Show Name", Year: 2019, Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show Name (2019)/Season 01/Show Name - 1x02 - The Pilot.mkv",
+			want: ParsedShow{Title: "Show Name", Year: 2019, Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show.Name.2020.S01E02.720p.mkv",
+			want: ParsedShow{Title: "Show Name", Year: 2020, Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show.Name.S01E01E02.1080p.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 1}, {Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show.Name.S01E01-E02.1080p.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 1}, {Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show.Name.S01E01E02E03.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 1}, {Season: 1, Number: 2}, {Season: 1, Number: 3}}},
+		},
+		{
+			rel:  "show.name.s01e02.mkv",
+			want: ParsedShow{Title: "show name", Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show Name/Season 1/Show.Name.1x02.HDTV.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  `Show Name (2020)\Season 01\Show Name - S01E02.mkv`,
+			want: ParsedShow{Title: "Show Name", Year: 2020, Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show Name (2020)/Season 01/S01E02 - The Pilot.mkv",
+			want: ParsedShow{Title: "Show Name", Year: 2020, Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show Name - S01E02 - The Pilot.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Show.Name.S00E05.1080p.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 0, Number: 5}}},
+		},
+		{
+			rel:  "Show.Name.S01E100.mkv",
+			want: ParsedShow{Title: "Show Name", Episodes: []EpisodeRef{{Season: 1, Number: 100}}},
+		},
+		{
+			rel:  "S01E02.mkv",
+			want: ParsedShow{Episodes: []EpisodeRef{{Season: 1, Number: 2}}},
+		},
+		{
+			rel:  "Dune (2021).mkv",
+			want: ParsedShow{Title: "Dune", Year: 2021},
+		},
+		{
+			rel:  "Show.Name.2020.1080p.mkv",
+			want: ParsedShow{Title: "Show Name", Year: 2020},
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.rel, func(t *testing.T) {
+			if got := ParseShow(tc.rel); !reflect.DeepEqual(got, tc.want) {
+				t.Errorf("ParseShow(%q) = %+v, want %+v", tc.rel, got, tc.want)
+			}
+		})
+	}
+}
+
+func TestParsedShowKey(t *testing.T) {
+	a := ParseShow("Show.Name.S01E02.mkv")
+	b := ParseShow("Show Name/Season 02/Show Name - S02E05.mkv")
+	if a.Key() != b.Key() {
+		t.Errorf("same series got different keys: %q vs %q", a.Key(), b.Key())
+	}
+	if c := ParseShow("Show.Name.2020.S01E02.mkv"); c.Key() == a.Key() {
+		t.Error("different years share a key")
 	}
 }
 
