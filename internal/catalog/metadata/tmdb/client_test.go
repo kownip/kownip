@@ -41,6 +41,7 @@ type fake struct {
 func newFake(t *testing.T) *fake {
 	f := &fake{t: t}
 	movie, search, cfg := fixture(t, "movie.json"), fixture(t, "search.json"), fixture(t, "configuration.json")
+	tv, tvSearch, tvSeason := fixture(t, "tv.json"), fixture(t, "tv_search.json"), fixture(t, "tv_season.json")
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.reqs = append(f.reqs, r)
@@ -54,6 +55,12 @@ func newFake(t *testing.T) *fake {
 			w.Write(search)
 		case "/movie/603":
 			w.Write(movie)
+		case "/search/tv":
+			w.Write(tvSearch)
+		case "/tv/1399":
+			w.Write(tv)
+		case "/tv/1399/season/1":
+			w.Write(tvSeason)
 		case "/configuration":
 			w.Write(cfg)
 		default:

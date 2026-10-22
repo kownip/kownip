@@ -179,6 +179,7 @@ type imageConfig struct {
 	baseURL       string
 	posterSizes   []string
 	backdropSizes []string
+	stillSizes    []string
 }
 
 // images returns the cached /configuration, fetching it on first use. The
@@ -198,6 +199,7 @@ func (c *Client) images(ctx context.Context) (*imageConfig, error) {
 			SecureBaseURL string   `json:"secure_base_url"`
 			PosterSizes   []string `json:"poster_sizes"`
 			BackdropSizes []string `json:"backdrop_sizes"`
+			StillSizes    []string `json:"still_sizes"`
 		} `json:"images"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -206,7 +208,7 @@ func (c *Client) images(ctx context.Context) (*imageConfig, error) {
 	if r.Images.SecureBaseURL == "" {
 		return nil, errors.New("tmdb: configuration has no secure_base_url")
 	}
-	c.imgs = &imageConfig{r.Images.SecureBaseURL, r.Images.PosterSizes, r.Images.BackdropSizes}
+	c.imgs = &imageConfig{r.Images.SecureBaseURL, r.Images.PosterSizes, r.Images.BackdropSizes, r.Images.StillSizes}
 	return c.imgs, nil
 }
 

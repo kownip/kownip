@@ -18,8 +18,11 @@ import (
 //     movies table ("title", "overview", "content_rating", ...). It sets
 //     metadata_updated_at and updated_at to now, and match_status to
 //     u.MatchStatus. It returns catalog.ErrNotFound for an unknown movie.
+//   - ApplySeriesMetadata and ApplyEpisodeMetadata follow the same semantics
+//     for series and episodes, using their own LockedFields.
 //   - SetExternalID inserts or replaces the id for (owner, provider).
-//   - SaveProviderData inserts or replaces the payload for (movie, provider).
+//   - SaveProviderData and SaveSeriesProviderData insert or replace the raw
+//     payload for (owner, provider).
 //   - ReplaceImages replaces all images of one kind for one owner, in one
 //     transaction.
 type Store interface {
@@ -34,4 +37,15 @@ type Store interface {
 	SaveProviderData(ctx context.Context, movieID, provider string, fetchedAt time.Time, payload []byte) error
 	ReplaceImages(ctx context.Context, ownerKind, ownerID, imageKind string, images []catalog.Image) error
 	ListImages(ctx context.Context, ownerKind, ownerID string) ([]catalog.Image, error)
+
+	GetSeries(ctx context.Context, id string) (catalog.Series, error)
+	// ListSeries returns every series in the library, ordered by sort title.
+	ListSeries(ctx context.Context, libraryID string) ([]catalog.Series, error)
+	ApplySeriesMetadata(ctx context.Context, seriesID string, u catalog.SeriesUpdate) error
+	SaveSeriesProviderData(ctx context.Context, seriesID, provider string, fetchedAt time.Time, payload []byte) error
+	// ListSeasons returns the series' seasons ordered by number.
+	ListSeasons(ctx context.Context, seriesID string) ([]catalog.Season, error)
+	// ListEpisodes returns the season's episodes ordered by number.
+	ListEpisodes(ctx context.Context, seasonID string) ([]catalog.Episode, error)
+	ApplyEpisodeMetadata(ctx context.Context, episodeID string, u catalog.EpisodeUpdate) error
 }

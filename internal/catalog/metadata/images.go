@@ -50,19 +50,28 @@ func redact(raw string) string {
 	return u.Host + u.Path
 }
 
+// imageKinds pairs an image kind with the candidate refs to choose from.
+type imageKinds struct {
+	kind string
+	refs []ImageRef
+}
+
 // refreshImages downloads the best poster and backdrop. Failures are logged
 // and leave the previous record in place; only store errors are returned.
 func (s *Service) refreshImages(ctx context.Context, movieID string, m MovieInfo) error {
-	existing, err := s.store.ListImages(ctx, catalog.OwnerMovie, movieID)
-	if err != nil {
-		return fmt.Errorf("metadata: list images: %w", err)
-	}
-	kinds := []struct {
-		kind string
-		refs []ImageRef
-	}{
+	return s.refreshImagesFor(ctx, catalog.OwnerMovie, movieID, []imageKinds{
 		{catalog.ImagePoster, m.Posters},
 		{catalog.ImageBackdrop, m.Backdrops},
+	})
+}
+
+// refreshImagesFor downloads the first candidate of each kind for one owner.
+// Failures are logged and leave the previous record in place; only store
+// errors are returned.
+func (s *Service) refreshImagesFor(ctx context.Context, ownerKind, ownerID string, kinds []imageKinds) error {
+	existing, err := s.store.ListImages(ctx, ownerKind, ownerID)
+	if err != nil {
+		return fmt.Errorf("metadata: list images: %w", err)
 	}
 	for _, k := range kinds {
 		if len(k.refs) == 0 {
@@ -83,20 +92,20 @@ func (s *Service) refreshImages(ctx context.Context, movieID string, m MovieInfo
 				}
 			}
 		}
-		rel, err := s.download(ctx, movieID, k.kind, src)
+		rel, err := s.download(ctx, ownerID, k.kind, src)
 		if err != nil {
-			s.log.Warn("image download failed", "movie", movieID, "kind", k.kind, "url", redact(src), "err", err)
+			s.log.Warn("image download failed", "owner_kind", ownerKind, "owner", ownerID, "kind", k.kind, "url", redact(src), "err", err)
 			continue
 		}
 		img := catalog.Image{
-			OwnerKind: catalog.OwnerMovie,
-			OwnerID:   movieID,
+			OwnerKind: ownerKind,
+			OwnerID:   ownerID,
 			Kind:      k.kind,
 			FilePath:  rel,
 			SourceURL: src,
 			CreatedAt: s.now(),
 		}
-		if err := s.store.ReplaceImages(ctx, catalog.OwnerMovie, movieID, k.kind, []catalog.Image{img}); err != nil {
+		if err := s.store.ReplaceImages(ctx, ownerKind, ownerID, k.kind, []catalog.Image{img}); err != nil {
 			return fmt.Errorf("metadata: replace images: %w", err)
 		}
 		// The extension may differ from the old file's; drop the orphan.
@@ -109,9 +118,9 @@ func (s *Service) refreshImages(ctx context.Context, movieID string, m MovieInfo
 	return nil
 }
 
-// download fetches src into <DataDir>/images/<movieID>/<kind><ext> atomically
+// download fetches src into <DataDir>/images/<ownerID>/<kind><ext> atomically
 // and returns the slash-separated path relative to DataDir.
-func (s *Service) download(ctx context.Context, movieID, kind, src string) (string, error) {
+func (s *Service) download(ctx context.Context, ownerID, kind, src string) (string, error) {
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, src, nil)
 	if err != nil {
 		return "", errors.New("bad url")
@@ -141,7 +150,7 @@ func (s *Service) download(ctx context.Context, movieID, kind, src string) (stri
 		return "", errors.New("image too large")
 	}
 
-	dir := filepath.Join(s.dataDir, "images", movieID)
+	dir := filepath.Join(s.dataDir, "images", ownerID)
 	if err := os.MkdirAll(dir, 0o755); err != nil {
 		return "", err
 	}
@@ -171,5 +180,5 @@ func (s *Service) download(ctx context.Context, movieID, kind, src string) (stri
 	if err := os.Rename(tmp.Name(), final); err != nil {
 		return "", err
 	}
-	return path.Join("images", movieID, kind+ext), nil
+	return path.Join("images", ownerID, kind+ext), nil
 }

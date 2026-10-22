@@ -20,8 +20,8 @@ var (
 
 // Provider is one external metadata source.
 type Provider interface {
-	// Name is the stable id used in external_ids and movie_provider_data,
-	// for example "tmdb".
+	// Name is the stable id used in external_ids and the provider data
+	// tables, for example "tmdb".
 	Name() string
 	// SearchMovie returns candidates best-first. An empty result is not an
 	// error. It returns ErrNotConfigured when it cannot work.
@@ -30,7 +30,23 @@ type Provider interface {
 	Movie(ctx context.Context, externalID string) (*MovieInfo, error)
 }
 
-// Query describes the movie to look for, as parsed from a filename.
+// SeriesProvider is implemented by providers that also describe TV series.
+// A provider that only knows movies keeps implementing Provider alone and is
+// skipped by series refreshes.
+type SeriesProvider interface {
+	// SearchSeries returns candidates best-first, with Year being the first
+	// air year. An empty result is not an error.
+	SearchSeries(ctx context.Context, q Query) ([]Candidate, error)
+	// Series fetches full details for the provider's id, or ErrNotFound.
+	Series(ctx context.Context, externalID string) (*SeriesInfo, error)
+	// Season fetches one season, including its episodes and images, or
+	// ErrNotFound. Season 0 is the specials season.
+	Season(ctx context.Context, externalID string, seasonNumber int) (*SeasonInfo, error)
+}
+
+// Query describes the movie or series to look for, as parsed from a filename
+// or directory name. Year is the release year for a movie and the first air
+// year for a series.
 type Query struct {
 	Title string
 	Year  int // 0 = unknown
@@ -95,4 +111,76 @@ type ImageRef struct {
 	Width    int
 	Height   int
 	Language string // ISO 639-1, "" if the image has no text
+}
+
+// SeriesInfo is the provider-neutral description of a TV series. It mirrors
+// MovieInfo; a zero value means the provider has nothing for that field.
+type SeriesInfo struct {
+	Provider   string // Provider.Name()
+	ExternalID string // the series' id at that provider
+
+	// Ids of the same series at other providers, keyed by provider name.
+	OtherIDs map[string]string
+
+	Title            string
+	OriginalTitle    string
+	OriginalLanguage string // ISO 639-1
+	Year             int    // first air year
+	FirstAirDate     string // ISO 8601 date
+	Status           string
+	Overview         string
+	Tagline          string
+	Homepage         string
+	ContentRating    string // for the provider's configured region, e.g. "TV-MA"
+	Adult            bool
+	Ratings          []Rating
+
+	Genres              []string
+	Keywords            []string
+	ProductionCompanies []string
+	ProductionCountries []string
+	SpokenLanguages     []string
+	Networks            []string
+
+	// Candidate images, best first.
+	Posters   []ImageRef
+	Backdrops []ImageRef
+
+	// Seasons is the series' season list as reported by the series endpoint,
+	// without episodes or season images; Season fills those in.
+	Seasons []SeasonInfo
+
+	// Raw is the provider's response as received, stored so new fields can be
+	// extracted later without refetching.
+	Raw []byte
+}
+
+// SeasonInfo is one season of a series, including its episodes.
+type SeasonInfo struct {
+	Provider string // Provider.Name()
+	SeriesID string // the series' id at that provider
+	Number   int
+	Title    string
+	Overview string
+	AirDate  string // ISO 8601 date
+
+	// Candidate poster images, best first.
+	Posters []ImageRef
+
+	Episodes []EpisodeInfo
+}
+
+// EpisodeInfo is one episode of a season.
+type EpisodeInfo struct {
+	ExternalID     string // the episode's id at that provider
+	SeasonNumber   int
+	Number         int
+	AbsoluteNumber int // show-wide number; 0 = unknown
+	Title          string
+	Overview       string
+	AirDate        string // ISO 8601 date
+	RuntimeS       int
+
+	// Candidate still images, best first.
+	Stills []ImageRef
 }

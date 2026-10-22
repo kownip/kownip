@@ -46,6 +46,7 @@ func newManagerFixture(t *testing.T, gate chan struct{}, movies int) *managerFix
 	store.libraries["lib1"] = catalog.Library{ID: "lib1", Name: "Films", Kind: catalog.KindMovies}
 	store.libraries["lib2"] = catalog.Library{ID: "lib2", Name: "Other", Kind: catalog.KindMovies}
 	store.libraries["shows"] = catalog.Library{ID: "shows", Name: "Shows", Kind: catalog.KindShows}
+	store.libraries["music"] = catalog.Library{ID: "music", Name: "Music", Kind: "music"}
 	for i := 0; i < movies; i++ {
 		id := string(rune('a' + i))
 		store.movies[id] = catalog.Movie{ID: id, LibraryID: "lib1", Title: "Movie " + id, MatchStatus: catalog.MatchUnmatched}
@@ -156,11 +157,33 @@ func TestManagerRejectsBadLibraries(t *testing.T) {
 	if _, err := f.m.Start(context.Background(), "nope"); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("unknown library err = %v, want ErrNotFound", err)
 	}
-	if _, err := f.m.Start(context.Background(), "shows"); err == nil {
-		t.Error("refreshed a shows library")
+	if _, err := f.m.Start(context.Background(), "shows"); !errors.Is(err, ErrUnsupportedLibrary) {
+		t.Error("Start refreshed a shows library")
+	}
+	if _, err := f.m.StartSeries(context.Background(), "lib1"); !errors.Is(err, ErrUnsupportedLibrary) {
+		t.Error("StartSeries refreshed a movies library")
+	}
+	if _, err := f.m.StartSeries(context.Background(), "music"); !errors.Is(err, ErrUnsupportedLibrary) {
+		t.Error("StartSeries refreshed an unsupported library")
 	}
 	if _, ok := f.m.Latest("nope"); ok {
 		t.Error("a job exists for an unknown library")
+	}
+}
+
+func TestManagerRefreshesSeriesLibrary(t *testing.T) {
+	f := newManagerFixture(t, nil, 0)
+	f.store.series["s1"] = catalog.Series{ID: "s1", LibraryID: "shows", Title: "Show", Year: 2000, MatchStatus: catalog.MatchUnmatched}
+	f.store.seriesOrder = append(f.store.seriesOrder, "s1")
+	f.m.svc.providers = []Provider{tmdbSeriesProvider(&SeriesInfo{ExternalID: "1", Title: "Show", Year: 2000}, nil)}
+
+	started, err := f.m.StartSeries(context.Background(), "shows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := f.waitDone(started.ID)
+	if job.State != jobs.StateSucceeded || job.Result.Matched != 1 || job.Progress.Total != 1 {
+		t.Errorf("job = %+v", job)
 	}
 }
 

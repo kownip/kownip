@@ -1,0 +1,5 @@
+{"_id":"5256d5e9760e120000000000","air_date":"2011-04-17","episodes":[
+{"air_date":"2011-04-17","episode_number":1,"episode_type":"standard","id":63056,"name":"Winter Is Coming","overview":"Ned Stark is asked to serve the king.","production_code":"101","runtime":62,"season_number":1,"show_id":1399,"still_path":"/still_ep1.jpg","vote_average":8.0,"vote_count":100},
+{"air_date":"2011-04-24","episode_number":2,"episode_type":"standard","id":63057,"name":"The Kingsroad","overview":"The Starks head south.","production_code":"102","runtime":56,"season_number":1,"show_id":1399,"still_path":"/still_ep2.jpg","vote_average":7.9,"vote_count":90},
+{"air_date":"2011-05-01","episode_number":3,"episode_type":"standard","id":63058,"name":"Lord Snow","overview":"Ned arrives in King's Landing.","production_code":"103","runtime":58,"season_number":1,"show_id":1399,"still_path":null,"vote_average":7.6,"vote_count":80}],
+"id":3624,"name":"Season 1","overview":"The first season.","poster_path":"/s1_poster.jpg","season_number":1}

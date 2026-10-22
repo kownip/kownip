@@ -34,6 +34,7 @@ type world struct {
 	movieJS []byte
 
 	searches, details, configs, images atomic.Int32
+	tvSearches, tvDetails, tvSeasons   atomic.Int32
 }
 
 func readFixture(t *testing.T, name string) []byte {
@@ -68,10 +69,20 @@ func newWorld(t *testing.T, key string) *world {
 		case r.URL.Path == "/movie/603":
 			w.details.Add(1)
 			rw.Write(w.movieJS)
+		case r.URL.Path == "/search/tv":
+			w.tvSearches.Add(1)
+			rw.Write(readFixture(t, "tv_search.json"))
+		case r.URL.Path == "/tv/1399":
+			w.tvDetails.Add(1)
+			rw.Write(readFixture(t, "tv.json"))
+		case r.URL.Path == "/tv/1399/season/1":
+			w.tvSeasons.Add(1)
+			rw.Write(readFixture(t, "tv_season.json"))
 		case r.URL.Path == "/configuration":
 			w.configs.Add(1)
 			io.WriteString(rw, `{"images":{"secure_base_url":"`+cdn.URL+`/t/p/",
-				"poster_sizes":["w500","w780","original"],"backdrop_sizes":["w1280","original"]}}`)
+				"poster_sizes":["w500","w780","original"],"backdrop_sizes":["w1280","original"],
+				"still_sizes":["w185","w300","original"]}}`)
 		default:
 			http.NotFound(rw, r)
 		}

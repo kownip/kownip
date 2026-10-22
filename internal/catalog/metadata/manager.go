@@ -13,12 +13,12 @@ import (
 // JobKind tags metadata refresh jobs in the shared job runner.
 const JobKind = "metadata"
 
-// ErrUnsupportedLibrary is returned by Start for a library that is not a movies
-// library.
+// ErrUnsupportedLibrary is returned by Start or StartSeries for a library of
+// the wrong kind.
 var ErrUnsupportedLibrary = errors.New("metadata: unsupported library kind")
 
-// ErrAlreadyRunning is returned by Start when the library is being refreshed;
-// the Job returned alongside it is the running one.
+// ErrAlreadyRunning is returned by Start or StartSeries when the library is
+// being refreshed; the Job returned alongside it is the running one.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one library refresh.
@@ -57,8 +57,32 @@ func (m *Manager) Start(ctx context.Context, libraryID string) (Job, error) {
 	if lib.Kind != catalog.KindMovies {
 		return Job{}, fmt.Errorf("%w: library %q is %q, only movies libraries are supported", ErrUnsupportedLibrary, lib.Name, lib.Kind)
 	}
+	return m.start(libraryID, func(ctx context.Context, report func(Progress)) (Result, error) {
+		return m.svc.RefreshLibrary(ctx, libraryID, report)
+	})
+}
+
+// StartSeries begins refreshing every series of a shows library in the
+// background. It mirrors Start; the HTTP layer for it is left to the shows
+// browse task.
+func (m *Manager) StartSeries(ctx context.Context, libraryID string) (Job, error) {
+	lib, err := m.svc.store.GetLibrary(ctx, libraryID)
+	if err != nil {
+		return Job{}, fmt.Errorf("metadata: %w", err)
+	}
+	if lib.Kind != catalog.KindShows {
+		return Job{}, fmt.Errorf("%w: library %q is %q, only shows libraries are supported", ErrUnsupportedLibrary, lib.Name, lib.Kind)
+	}
+	return m.start(libraryID, func(ctx context.Context, report func(Progress)) (Result, error) {
+		return m.svc.RefreshSeriesLibrary(ctx, libraryID, report)
+	})
+}
+
+// start runs one library refresh as a job, sharing the one-per-library rule
+// across movie and series refreshes.
+func (m *Manager) start(libraryID string, refresh func(context.Context, func(Progress)) (Result, error)) (Job, error) {
 	job, err := m.runner.Start(JobKind, libraryID, func(ctx context.Context, report func(any)) (any, error) {
-		return m.svc.RefreshLibrary(ctx, libraryID, func(p Progress) { report(p) })
+		return refresh(ctx, func(p Progress) { report(p) })
 	})
 	if job.ID == "" {
 		return Job{}, err
