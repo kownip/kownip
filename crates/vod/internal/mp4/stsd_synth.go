@@ -13,7 +13,22 @@ import (
 
 // esdsBoxSize ports mp4_esds_atom_size (vod/mp4/mp4_init_segment.c:9):
 // ATOM_HEADER_SIZE + 29 + extra_data_len.
-func esdsBoxSize(extraLen int) uint64 { return 8 + 29 + uint64(extraLen) }
+//
+// Deviation (task A3): when there is no DecSpecificInfo payload there is no
+// descriptor either. The reference always emits `05 00` (a zero-length
+// descriptor), which ffmpeg's MP4 header parser rejects outright ("error
+// reading header"). DTS-in-Matroska and MP3-in-Matroska are the codecs that
+// reach this path with no extra data.
+func esdsBoxSize(extraLen int) uint64 { return 8 + 27 + uint64(esdsDecSpecificSize(extraLen)) }
+
+// esdsDecSpecificSize is the DecSpecificInfo descriptor's tag+length+payload,
+// or zero when there is no payload.
+func esdsDecSpecificSize(extraLen int) int {
+	if extraLen == 0 {
+		return 0
+	}
+	return 2 + extraLen
+}
 
 // synthStsdSize ports mp4_init_segment_get_stsd_atom_size
 // (vod/mp4/mp4_init_segment.c:654).
@@ -217,25 +232,37 @@ func writeAudioEntry(w *boxWriter, info *media.MediaInfo) error { // port of mp4
 // writeEsds ports mp4_init_segment_write_esds_atom
 // (vod/mp4/mp4_init_segment.c:546). Descriptor lengths are single bytes,
 // not varints; avg and max bitrate are both media_info->bitrate.
+//
+// The DecSpecificInfo descriptor is omitted when ExtraData is empty (task A3);
+// a zero-length one is rejected by ffmpeg's MP4 header parser. esdsBoxSize
+// makes the same choice, so the allocation and the write cannot disagree.
 func writeEsds(w *boxWriter, info *media.MediaInfo) { // port of mp4_init_segment_write_esds_atom (vod/mp4/mp4_init_segment.c:546)
 	extraLen := len(info.ExtraData)
 	var objectType uint8
 	if info.Audio != nil {
 		objectType = info.Audio.ObjectTypeID
 	}
+	esLen := 21 // ES_ID + flags + DecConfig + SL, no DecSpecificInfo
+	configLen := 13
+	if extraLen > 0 {
+		esLen = 23 + extraLen
+		configLen = 15 + extraLen
+	}
 	w.u32(uint32(esdsBoxSize(extraLen)))
 	w.bytes([]byte{'e', 's', 'd', 's'})
 	w.u32(0)
-	w.bytes([]byte{0x03, byte(23 + extraLen)}) // ES descr tag + len
-	w.u16(1)                                   // track id
-	w.bytes([]byte{0x00})                      // flags
-	w.bytes([]byte{0x04, byte(15 + extraLen)}) // DecConfig descr tag + len
+	w.bytes([]byte{0x03, byte(esLen)})     // ES descr tag + len
+	w.u16(1)                               // track id
+	w.bytes([]byte{0x00})                  // flags
+	w.bytes([]byte{0x04, byte(configLen)}) // DecConfig descr tag + len
 	w.bytes([]byte{objectType})
 	w.bytes([]byte{0x15}) // stream type
 	w.bytes([]byte{0x00, 0x00, 0x00})
 	w.u32(info.Bitrate)
 	w.u32(info.Bitrate)
-	w.bytes([]byte{0x05, byte(extraLen)}) // DecSpecific descr tag + len
-	w.bytes(info.ExtraData)
+	if extraLen > 0 {
+		w.bytes([]byte{0x05, byte(extraLen)}) // DecSpecific descr tag + len
+		w.bytes(info.ExtraData)
+	}
 	w.bytes([]byte{0x06, 0x01, 0x02}) // SL descr
 }

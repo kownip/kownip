@@ -428,7 +428,16 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 			continue
 		}
 		if codec.ExtraDataRequired && len(t.codecPrivate) == 0 {
-			return nil, fmt.Errorf("mkv_metadata_parse: no extra data for track: %w", ErrBadData)
+			if t.typ == TrackTypeVideo {
+				// H.264/HEVC cannot be described without their decoder
+				// configuration: the file stays unparseable, as before.
+				return nil, fmt.Errorf("mkv_metadata_parse: no extra data for track: %w", ErrBadData)
+			}
+			// Task A3 fallback: an audio track that needs decoder config
+			// but has none is dropped instead of failing the whole file.
+			// DTS never reaches this branch (it derives its parameters from
+			// the first core frame, see deriveDTS).
+			continue
 		}
 		if media.TrackCountExceeded(len(tracks)) {
 			return nil, fmt.Errorf("mkv_metadata_parse: track count exceeded: %w", ErrBadRequest)
@@ -465,6 +474,11 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 				} else {
 					info.Audio.ObjectTypeID = 0x69
 				}
+			case media.CodecDTS:
+				// The MP4 sample entry the writer synthesises is the same
+				// one ffmpeg writes for DTS-in-MP4: an mp4a entry whose esds
+				// declares object type 0xA9 and carries no DecSpecificInfo.
+				info.Audio.ObjectTypeID = 0xA9
 			}
 		}
 		info.Tags.LangStr = langStr
