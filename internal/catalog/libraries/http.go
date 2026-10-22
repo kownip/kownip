@@ -32,6 +32,7 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries", api.Handle(h.list, h.log))
 	r.Handle("POST /api/v1/libraries", api.Handle(h.create, h.log))
 	r.Handle("GET /api/v1/libraries/{id}", api.Handle(h.get, h.log))
+	r.Handle("PATCH /api/v1/libraries/{id}", api.Handle(h.patch, h.log))
 }
 
 type library struct {
@@ -113,8 +114,8 @@ func (h *Handler) validate(r *http.Request, req createRequest) (catalog.Library,
 	default:
 		return catalog.Library{}, api.BadRequest("invalid_kind", "kind must be %q", catalog.KindMovies)
 	}
-	if req.ScanIntervalS != 0 {
-		return catalog.Library{}, api.BadRequest("unsupported_scan_interval", "periodic scans are not available yet; use 0 and start scans manually")
+	if err := validateScanInterval(req.ScanIntervalS); err != nil {
+		return catalog.Library{}, err
 	}
 
 	if !filepath.IsAbs(req.RootPath) {
@@ -135,5 +136,5 @@ func (h *Handler) validate(r *http.Request, req createRequest) (catalog.Library,
 				WithDetails(map[string]string{"library_id": e.ID})
 		}
 	}
-	return catalog.Library{Name: name, Kind: req.Kind, RootPath: root}, nil
+	return catalog.Library{Name: name, Kind: req.Kind, RootPath: root, ScanIntervalS: req.ScanIntervalS}, nil
 }
