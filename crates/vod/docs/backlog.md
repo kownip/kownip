@@ -306,22 +306,35 @@ storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
   executed locally, so only the CI service-container job can prove it.
 - **Not started.**
 
-### B3. Memory-tier cap by bytes (added 2026-10-21, deferred by decision)
+### B3. Memory-tier cap by bytes (added 2026-10-21; byte cap implemented 2026-10-22)
 
 The in-memory metadata cache is an LRU of 64 entries (`newMetaCache(64)`,
-`internal/httpx/cache.go`), no TTL, counted in entries not bytes. Since C1 an entry
-holds only the MP4 `moov` (tens to hundreds of KB) or the MKV frame tables
-(24 B/frame: about 2 MB for a 24 min episode, roughly 10 MB for a 2 h film by
-extrapolation), so the worst case is about 130 MB (64 episodes) to 600 MB (64
-films). Owner decision: 64 entries is acceptable for now.
+`internal/httpx/cache.go`), no TTL. Since C1 an entry holds only the MP4 `moov`
+(tens to hundreds of KB) or the MKV frame tables (24 B/frame: about 2 MB for a
+24 min episode, roughly 10 MB for a 2 h film by extrapolation), so the worst case
+is about 130 MB (64 episodes) to 600 MB (64 films). Owner decision: 64 entries is
+acceptable for now, and that default is unchanged.
 
-- **If it becomes a problem**: cap by bytes (configurable, small default, `0`
-  disables); measure first: process RSS after touching a whole library, and the
-  per-request cost of reloading metadata with the memory tier off (MKV blob decode
-  from the B2 index, MP4 `moov` re-read from storage).
-- **Gate**: RSS stays under the configured cap in a full-library touch test; hit
-  rate and decode cost reported.
-- **Not started.**
+- **Implemented**: an optional byte cap on top of the entry cap. `Options.CacheBytes`
+  (public) and `Engine.SetCacheBytes` (`internal/httpx/engine.go`) set it; `0` or
+  negative means unlimited, which is the default, so existing behaviour is
+  unchanged. Sizes come from `Asset.memBytes()`: `Data`, `FrameWindow` and `Moov`
+  bytes, 24 B per frame (`unsafe.Sizeof(media.Frame{})`), codec extra data, and
+  subtitle documents at a fixed 64 B per cue plus cue tail text and header.
+  Eviction takes the LRU tail while over either cap. The entry just inserted is
+  never evicted, so one asset above the cap is still served. Byte evictions are
+  counted in the existing `evictions` counter.
+- **Estimate, not accounting**: slice and map headers, the held `File`, and
+  allocator rounding are not counted. The byte total covers live cache entries
+  only; retired entries still held by leases are not included.
+- **Tests**: `internal/httpx/cache_bytes_test.go` (estimate growth, cap held,
+  LRU order, lone oversized entry, zero cap, no double count on replacement, total
+  back to zero after invalidate and close, leased eviction closes only on release).
+- **Not done**: the full-library RSS touch test and the hit-rate / decode-cost
+  measurements. Without those, no cap value is recommended; the default stays
+  unlimited.
+- **Gate (open)**: RSS stays under the configured cap in a full-library touch test;
+  hit rate and decode cost reported. Only the cap mechanics are in place.
 
 ### B4. Subtitle extraction from containers (added 2026-10-21)
 

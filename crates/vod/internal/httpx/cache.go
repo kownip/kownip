@@ -19,6 +19,7 @@ import (
 	"encoding/hex"
 	"sync"
 	"time"
+	"unsafe"
 
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/source"
@@ -122,6 +123,42 @@ type Asset struct {
 	file source.File
 }
 
+// subtitleCueBytes is the estimated fixed cost of one subtitle cue: the Cue
+// struct, its ID, and its share of the cue slice. It is a rough constant, not a
+// measurement (see memBytes).
+const subtitleCueBytes = 64
+
+// memBytes estimates the heap cost of one cached asset for the byte cap: the
+// retained source bytes (Data, FrameWindow, Moov), the frame tables, the codec
+// extra data, and the subtitle documents (a fixed cost per cue plus its tail
+// text). It is an estimate, not an accounting: slice and map headers, the
+// held File and allocator rounding are not counted.
+func (a *Asset) memBytes() int64 {
+	n := int64(len(a.Data) + len(a.FrameWindow) + len(a.Moov))
+	frameSize := int64(unsafe.Sizeof(media.Frame{}))
+	for i := range a.Tracks {
+		t := &a.Tracks[i]
+		n += int64(len(t.Frames))*frameSize + int64(len(t.MediaInfo.ExtraData))
+	}
+	n += docBytes(a.Subtitle)
+	for _, doc := range a.SubDocs {
+		n += docBytes(doc)
+	}
+	return n
+}
+
+// docBytes estimates one subtitle document (see memBytes).
+func docBytes(doc *subtitles.Doc) int64 {
+	if doc == nil {
+		return 0
+	}
+	n := int64(len(doc.Header)) + int64(len(doc.Cues))*subtitleCueBytes
+	for i := range doc.Cues {
+		n += int64(len(doc.Cues[i].Tail))
+	}
+	return n
+}
+
 // cacheEntry is one LRU row: the parsed asset plus the handle it was parsed
 // from and the lifecycle state that decides when that handle may close.
 //
@@ -130,6 +167,7 @@ type cacheEntry struct {
 	key       string
 	asset     *Asset
 	file      source.File
+	size      int64     // asset.memBytes() at insert; counted in metaCache.curBytes
 	version   string    // File.Version() of the held handle
 	checkedAt time.Time // when the version was last confirmed (or parsed)
 	leases    int       // outstanding LoadAsset leases
@@ -153,7 +191,11 @@ func (ent *cacheEntry) stale(interval time.Duration, now time.Time) bool {
 
 // metaCache is a mutex-guarded LRU of parsed assets. Capacity is in entries
 // (the reference sizes its cache in bytes: vod_metadata_cache 256m; entries
-// is the honest v1 equivalent for whole-file assets — documented).
+// is the honest v1 equivalent for whole-file assets — documented). B3 adds an
+// optional byte cap on top: maxBytes 0 means unlimited, the default.
+//
+// curBytes is the sum of size over the live entries (items), not the retired
+// ones still held open by leases: it bounds what the cache itself keeps.
 //
 // The same mutex also owns the lease count and the closed flag, so acquiring a
 // lease and checking Close() are atomic: Close cannot return while a new
@@ -161,6 +203,8 @@ func (ent *cacheEntry) stale(interval time.Duration, now time.Time) bool {
 type metaCache struct {
 	mu        sync.Mutex
 	cap       int
+	maxBytes  int64 // 0 = no byte cap
+	curBytes  int64 // estimated bytes of the live entries
 	items     map[string]*list.Element
 	order     *list.List // front = most recently used
 	hits      uint64
@@ -276,9 +320,12 @@ func (c *metaCache) markChecked(ent *cacheEntry, now time.Time) {
 }
 
 // insert publishes a freshly parsed entry, retiring any previous entry for the
-// same key and evicting the LRU tail. It reports false (after closing the
-// handle) when the cache is closed.
+// same key and evicting the LRU tail while the cache is over its entry cap or
+// its byte cap. The entry just inserted is never evicted, so a single asset
+// larger than maxBytes is still cached and served. It reports false (after
+// closing the handle) when the cache is closed.
 func (c *metaCache) insert(ent *cacheEntry) bool {
+	ent.size = ent.asset.memBytes() // outside the lock: walks the cue tables
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if c.closed {
@@ -286,23 +333,35 @@ func (c *metaCache) insert(ent *cacheEntry) bool {
 		return false
 	}
 	if el, ok := c.items[ent.key]; ok {
-		c.order.Remove(el)
-		delete(c.items, ent.key)
-		c.retireLocked(el.Value.(*cacheEntry))
+		c.dropLocked(el)
 	}
 	c.items[ent.key] = c.order.PushFront(ent)
-	for len(c.items) > c.cap {
+	c.curBytes += ent.size
+	for c.overLocked() {
 		back := c.order.Back()
-		if back == nil {
+		if back == nil || back.Value.(*cacheEntry) == ent {
 			break
 		}
-		c.order.Remove(back)
-		old := back.Value.(*cacheEntry)
-		delete(c.items, old.key)
-		c.retireLocked(old)
+		c.dropLocked(back)
 		c.evictions++
 	}
 	return true
+}
+
+// overLocked reports whether the live cache exceeds its entry cap or, when a
+// byte cap is set, its byte cap.
+func (c *metaCache) overLocked() bool {
+	return len(c.items) > c.cap || (c.maxBytes > 0 && c.curBytes > c.maxBytes)
+}
+
+// dropLocked removes el from the live cache, deducts its bytes and retires
+// its entry (closing the File now unless a lease still holds it).
+func (c *metaCache) dropLocked(el *list.Element) {
+	ent := el.Value.(*cacheEntry)
+	c.order.Remove(el)
+	delete(c.items, ent.key)
+	c.curBytes -= ent.size
+	c.retireLocked(ent)
 }
 
 // invalidate retires key's entry. In-flight readers keep their handle.
@@ -310,9 +369,7 @@ func (c *metaCache) invalidate(key string) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	if el, ok := c.items[key]; ok {
-		c.order.Remove(el)
-		delete(c.items, key)
-		c.retireLocked(el.Value.(*cacheEntry))
+		c.dropLocked(el)
 	}
 }
 
@@ -334,6 +391,7 @@ func (c *metaCache) closeAllUntil(deadline time.Time) (timedOut bool) {
 	}
 	c.items = make(map[string]*list.Element)
 	c.order.Init()
+	c.curBytes = 0
 	for _, ent := range ents {
 		c.retireLocked(ent)
 	}

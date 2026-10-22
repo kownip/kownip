@@ -82,8 +82,16 @@ type Options struct {
 
 	// CacheSize is the metadata cache capacity in parsed-asset entries. Zero
 	// means 64. The cache holds frame tables (plus the moov for MP4), never
-	// media bytes; the byte cap is backlog B3.
+	// media bytes.
 	CacheSize int
+
+	// CacheBytes caps the metadata cache by the estimated bytes of its parsed
+	// assets (frame tables, moov, codec extra data, subtitle cues), in
+	// addition to CacheSize. Zero or negative means no byte cap, the default.
+	// The estimate is approximate: it omits slice headers and allocator
+	// overhead. A single asset larger than the cap is still cached alone so it
+	// can be served.
+	CacheBytes int64
 
 	// RevalidateAfter is the staleness window of the metadata cache: a cached
 	// file is re-checked against Source.File.Version once it is older than
@@ -298,6 +306,7 @@ func New(opts Options) (*Engine, error) {
 	}
 	engine.SetRevalidateAfter(opts.RevalidateAfter)
 	engine.SetCacheSize(opts.CacheSize)
+	engine.SetCacheBytes(opts.CacheBytes)
 	if opts.IndexDB != nil {
 		dialect, err := indexStoreDialect(opts.IndexDialect)
 		if err != nil {

@@ -132,9 +132,25 @@ func (e *Engine) Invalidate(id string) {
 
 // SetCacheSize sets the metadata cache capacity in parsed-asset entries. It
 // must be called before serving begins; a non-positive value keeps the default
-// of 64 (docs/api.md §2: Options.CacheSize).
+// of 64 (docs/api.md §2: Options.CacheSize). A byte cap set by SetCacheBytes
+// survives the replacement.
 func (e *Engine) SetCacheSize(capacity int) {
+	maxBytes := e.cache.maxBytes
 	e.cache = newMetaCache(capacity)
+	e.cache.maxBytes = maxBytes
+}
+
+// SetCacheBytes caps the metadata cache by estimated bytes (Asset.memBytes),
+// on top of the entry cap. It must be called before serving begins; zero or a
+// negative value means no byte cap, the default (Options.CacheBytes). A single
+// asset above the cap is still cached alone so it can be served.
+func (e *Engine) SetCacheBytes(n int64) {
+	if n < 0 {
+		n = 0
+	}
+	e.cache.mu.Lock()
+	defer e.cache.mu.Unlock()
+	e.cache.maxBytes = n
 }
 
 // Close refuses new loads, retires every cached entry and waits until all
