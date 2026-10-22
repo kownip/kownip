@@ -3,7 +3,7 @@ package vod_test
 import (
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,13 +35,14 @@ func TestNewWithCustomSource(t *testing.T) {
 	}
 
 	counting := sourcetest.NewCountingSource(source.DirSource{Root: corpus})
-	h, err := vod.New(vod.Options{
+	e, err := vod.New(vod.Options{
 		Source: counting,
-		Logger: log.New(io.Discard, "", 0),
+		Logger: slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatalf("vod.New(Source): %v", err)
 	}
+	h := e.Handler()
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet,
 		"/hls/avc_aac.mp4/master.m3u8", nil))

@@ -1,0 +1,125 @@
+# vod
+
+A video-on-demand engine in Go: it serves HLS and DASH from MP4, MKV and WebM
+files by **remuxing** — the compressed frames are copied out of the source, never
+re-encoded. One process, no database, no FFmpeg at runtime.
+
+It is both a CLI and an embeddable library (`github.com/kownip/vod`), sharing one
+code path. The output is byte-verified against the reference implementation
+(`reference/nginx-vod-module`, see `docs/parity-report.md`).
+
+## Run the server
+
+```bash
+go run ./cmd/vod -root tests/corpus/files -listen 127.0.0.1:8000
+```
+
+Then ask for what a player asks for:
+
+```bash
+# URL grammar: /<hls|hlsfmp4|dash>/<id>/<artifact>
+curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/master.m3u8
+curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/index-v1-a1.m3u8
+curl -o seg1.ts http://127.0.0.1:8000/hls/avc_aac.mp4/seg-1-v1-a1.ts
+```
+
+Manifests contain only relative URLs (bare artifact names such as
+`index-v1-a1.m3u8`), so they work behind any mount path or TLS terminator. The
+binary also accepts the pre-library grammar `/local/<proto>/content/<id>/<x>` as
+a compatibility shim; the library handler does not.
+
+Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db`
+(SQLite file for the persistent MKV index), `-close-timeout`, `-pprof`.
+
+## Embed it
+
+```go
+e, err := vod.New(vod.Options{
+    Source:            vod.DirSource{Root: "/srv/vod"}, // or your own Source
+    SegmentDurationMS: 4000,                            // 0 => 4000
+    CacheSize:         64,                              // 0 => 64 parsed assets
+    Logger:            slog.Default(),                  // nil => slog.Default()
+})
+if err != nil {
+    log.Fatal(err)
+}
+defer e.Close()
+
+mux := http.NewServeMux()
+mux.Handle("/video/", http.StripPrefix("/video", e.Handler()))
+```
+
+`Options.Root` is shorthand for a `DirSource`; set exactly one of `Root` and
+`Source`. IDs are opaque strings (one path segment); a `Source` for remote
+storage maps an ID to a URL and returns `vod.OpenURL(ctx, url, client)`.
+
+### Decide, then play
+
+```go
+info, err := e.Probe(ctx, "9f3a")                 // no cache side effects
+verdict, err := e.CanServe(info, target)          // per-track served/refused
+path, err := e.Location("9f3a", target)           // "hls/9f3a/master-v1-a2.m3u8"
+roster := e.Capabilities()                        // the advertised codec matrix
+```
+
+A `Target` is a protocol (`hls`, `dash`), a packager (`mpegts`, `fmp4`, `webm`)
+and a track selection (`Video`, `Audio`, `Subtitle`, `OnlySelected`). `Location`
+returns a path relative to the mount, with no leading slash and no ID in the
+artifacts.
+
+### Authorize requests
+
+```go
+e, _ := vod.New(vod.Options{
+    Source: src,
+    Authorizer: func(r *http.Request, id string) error {
+        if !verify(r.URL.Query().Get("token"), id) {
+            return vod.ErrForbidden       // 401: ErrUnauthorized, 404: ErrNotFound
+        }
+        return nil
+    },
+})
+```
+
+The Authorizer runs on every request — manifests, segments, `Range`, `HEAD`,
+`304` — after the ID is parsed and before the source is opened, so a denial
+cannot reveal whether an item exists.
+
+### Observe it
+
+```go
+Hooks: vod.Hooks{
+    OnRequest: func(ev vod.RequestEvent) { /* kind, status, bytes, range, media window */ },
+    OnLoad:    func(ev vod.LoadEvent)    { /* "index" or "parse", bytes read, duration */ },
+}
+```
+
+Events carry no URLs or tokens. `OnLoad` fires once per memory-cache miss, never
+per request; a panic in a hook is recovered and logged.
+
+### Persistent MKV index
+
+```go
+db, _ := sql.Open("sqlite", "/var/lib/vod/index.db") // your driver, your handle
+e, _ := vod.New(vod.Options{
+    Source:       src,
+    IndexDB:      db,
+    IndexDialect: vod.IndexSQLite, // or vod.IndexPostgres
+})
+```
+
+vod creates and owns its table but imports no driver. The lookup order is memory
+→ database → cold parse; a cold MKV parse warms the database for the next
+process.
+
+## Documentation
+
+- `docs/library.md` — embedding guide, hard constraints, what the media server owns
+- `docs/api.md` — exact public declarations
+- `docs/request-flow.md` — a guided tour from file to playing stream
+- `docs/backlog.md` — known gaps and planned work
+
+## Requirements
+
+Go 1.26+. MP4, Matroska/WebM and WebVTT side files are read; HLS (MPEG-TS and
+fMP4) and DASH (fMP4 and WebM) are written. No transcoding, no live, no DRM.

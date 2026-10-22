@@ -128,6 +128,13 @@ func (e *Engine) Invalidate(id string) {
 	e.cache.invalidate(id)
 }
 
+// SetCacheSize sets the metadata cache capacity in parsed-asset entries. It
+// must be called before serving begins; a non-positive value keeps the default
+// of 64 (docs/api.md §2: Options.CacheSize).
+func (e *Engine) SetCacheSize(capacity int) {
+	e.cache = newMetaCache(capacity)
+}
+
 // Close refuses new loads, retires every cached entry and waits until all
 // leases are released, closing the entry Files as they go.
 //
@@ -139,6 +146,52 @@ func (e *Engine) Close() error {
 	e.cache.closeAll()
 	e.indexWrites.Wait()
 	return nil
+}
+
+// ErrCloseTimeout reports that Close gave up waiting and force-closed the
+// remaining Files (or abandoned pending index writes).
+var ErrCloseTimeout = errors.New("httpx: close timed out")
+
+// CloseWithTimeout refuses new loads, then waits up to d for outstanding
+// leases and background index writes. A non-positive d waits forever (the
+// historical Close behaviour). When the deadline passes, every File still held
+// by a lease is force-closed and ErrCloseTimeout is returned; the Leases may
+// still release later, which closes the already-closed File again harmlessly.
+func (e *Engine) CloseWithTimeout(d time.Duration) error {
+	var deadline time.Time
+	if d > 0 {
+		deadline = time.Now().Add(d)
+	}
+	timedOut := e.cache.closeAllUntil(deadline)
+	if !waitGroupUntil(&e.indexWrites, deadline) {
+		timedOut = true
+	}
+	if timedOut {
+		return ErrCloseTimeout
+	}
+	return nil
+}
+
+// waitGroupUntil waits for wg until the deadline (zero: forever) and reports
+// false when the deadline passed first.
+func waitGroupUntil(wg *sync.WaitGroup, deadline time.Time) bool {
+	if deadline.IsZero() {
+		wg.Wait()
+		return true
+	}
+	done := make(chan struct{})
+	go func() {
+		wg.Wait()
+		close(done)
+	}()
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	select {
+	case <-done:
+		return true
+	case <-timer.C:
+		return false
+	}
 }
 
 // NewEngine builds an engine over a content source with the reference's

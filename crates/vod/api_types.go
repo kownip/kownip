@@ -8,6 +8,7 @@ package vod
 // this file has behaviour beyond the zero-value-safe Hooks helpers.
 
 import (
+	"errors"
 	"net/http"
 	"time"
 
@@ -248,3 +249,8 @@ var (
 	// ErrUnsupportedCodec reports a codec the target cannot carry.
 	ErrUnsupportedCodec = verr.ErrUnsupportedCodec
 )
+
+// ErrCloseTimeout reports that Engine.Close gave up waiting for in-flight
+// leases or index writes at Options.CloseTimeout and force-closed the Files
+// that were still held.
+var ErrCloseTimeout = errors.New("vod: close timeout")

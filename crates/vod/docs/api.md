@@ -1,9 +1,8 @@
-# Public API — `github.com/kownip/vod` (stage 0, DRAFT for approval)
+# Public API — `github.com/kownip/vod`
 
-Status: **proposal, nothing implemented; all §9 questions answered.** Exact exported
-declarations for the library refactor (`docs/plans/handoff.md` §2, §5), as agreed in
-discussion on 2026-10-21. These are sketches until compiled in stage 2a/8; field
-names may still move. Items I could not verify in the code are listed at the end of §9.
+Status: **implemented (stage 8).** The declarations below match the compiled
+package; `go doc github.com/kownip/vod` is authoritative if this page drifts.
+The design history and the questions behind it are at the end of §9.
 
 Everything not listed here stays under `internal/`. DTOs are flat structs with
 JSON tags, **not** re-exports of `internal/media`, so internals can change without
@@ -71,31 +70,58 @@ optional, so cache correctness never depends on mtime alone.
 
 ```go
 type Options struct {
-    Source            Source        // required
+    Root              string        // directory shorthand for DirSource; exactly one of Root/Source
+    Source            Source        // required (or Root)
     SegmentDurationMS uint64        // 0 => 4000
     CacheSize         int           // memory tier, parsed-asset entries; 0 => 64 (byte cap deferred, backlog B3)
-    IndexDB           *sql.DB       // optional persistent MKV index (stage 4b): memory -> DB -> cold parse; vod owns its table, no driver import; SQLite or Postgres only; nil => memory tier only
+    RevalidateAfter   time.Duration // staleness window; 0 => 2s, negative => every request
+    IndexDB           *sql.DB       // optional persistent MKV index (stage 4b): memory -> DB -> cold parse;
+                                    // vod owns its table, no driver import; SQLite or Postgres only
+    IndexDialect      IndexDialect  // IndexSQLite | IndexPostgres; required when IndexDB != nil
     Authorizer        Authorizer    // nil => allow all
     Hooks             Hooks         // zero value => no-ops
     Logger            *slog.Logger  // nil => slog.Default()
+    CloseTimeout      time.Duration // 0 => 30s
 }
 
+type IndexDialect string
+const (
+    IndexSQLite   IndexDialect = "sqlite"
+    IndexPostgres IndexDialect = "postgres"
+)
+
+type Engine struct{ /* unexported state */ }
+
 func New(opts Options) (*Engine, error)
-func (e *Engine) Close() error                       // waits for in-flight handles
 func (e *Engine) Handler() http.Handler              // see §6 for the URL grammar
 func (e *Engine) Probe(ctx context.Context, id string) (*MediaInfo, error)
 func (e *Engine) Capabilities() Capabilities
 func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error)
 func (e *Engine) Location(id string, t Target) (string, error)
 func (e *Engine) Invalidate(id string)               // drop cached metadata; open requests finish on their handle
+func (e *Engine) Close() error                       // bounded by CloseTimeout; wraps ErrCloseTimeout
 ```
 
-`Options.Root`, `BaseURL`, `ManifestURL` and `CacheValidation` are gone:
-validation is always on (the `File.Version` key), and manifests are relative.
-`Logger` changes from `*log.Logger` to `*slog.Logger`.
-`Probe` never goes through the serving cache (handoff §2.11). When `IndexDB` is set,
-a `Probe` that has to cold-parse an MKV also saves its index, so a library scan at
-ingest warms the index (stage 4b).
+`BaseURL`, `ManifestURL` and `CacheValidation` are gone: validation is always on
+(the `File.Version` key), and manifests are relative. `Root` stays as the
+directory shorthand (exactly one of `Root`/`Source`). `Logger` is a
+`*slog.Logger`. `Probe` never goes through the serving cache (handoff §2.11).
+When `IndexDB` is set, a `Probe` that has to cold-parse an MKV also saves its
+index, so a library scan at ingest warms the index (stage 4b).
+
+The package-level forms of the decisions are kept too:
+
+```go
+func CapabilityMatrix() Capabilities      // method form: Engine.Capabilities()
+func CanServe(info *MediaInfo, t Target) (Verdict, error)
+func Location(id string, t Target) (string, error)
+const CapabilitiesVersion = 1
+```
+
+`Close` refuses new loads immediately, then waits for in-flight leases and
+background index writes up to `CloseTimeout`. If the deadline passes it
+force-closes the remaining `File`s and returns an error that satisfies
+`errors.Is(err, ErrCloseTimeout)`; a normal close returns as soon as they finish.
 
 ## 3. MediaInfo
 
@@ -211,7 +237,8 @@ type CapabilityEntry struct {
 ```
 
 **Packager mapping** (from audit B, 2026-10-21; measured on the corpus, see
-`docs/plans/audit-track-selection.md`; confirm or overrule):
+`docs/plans/audit-track-selection.md`; confirmed and implemented in
+`internal/capability`, which `CanServe` and `CapabilityMatrix` both read):
 
 | Protocol | Packager | Served by | Valid when |
 |---|---|---|---|
@@ -294,12 +321,13 @@ var (
     ErrUnsupportedCodec  = errors.New("vod: unsupported codec for target")
     ErrUnauthorized      = errors.New("vod: unauthorized")
     ErrForbidden         = errors.New("vod: forbidden")
+    ErrCloseTimeout      = errors.New("vod: close timeout")     // Engine.Close gave up waiting
 )
 ```
 
 ## 6. URL grammar and mounting
 
-Today: `/local/<hls|hlsfmp4|dash>/content/<file>/<artifact>`. Proposed:
+The handler serves paths **without** a prefix:
 
 ```
 /<hls|hlsfmp4|dash>/<id>/<artifact>        e.g.  /hls/9f3a/master.m3u8
@@ -326,26 +354,35 @@ Today: `/local/<hls|hlsfmp4|dash>/content/<file>/<artifact>`. Proposed:
   - `Subtitle > 0` is an error for now (backlog B4).
   - A container default (Matroska `TrackFlagDefault`) applies when no `da` token
     is present; ISO BMFF has no flag and keeps "first track of each type".
-  - The mount path is the media server's; `Location` returns
-    `hls/<id>/master.m3u8`, `hlsfmp4/<id>/master.m3u8` or `dash/<id>/manifest.mpd`
-    with the ID percent-escaped as one path segment.
-- The `/local/` prefix and the `content/` segment are dropped. This is a breaking
-  grammar change, so it lands in its own stage and the snapshot suite shows it
-  as a reviewed diff.
+- The mount path is the media server's; `Location` returns
+  `hls/<id>/master.m3u8`, `hlsfmp4/<id>/master.m3u8` or `dash/<id>/manifest.mpd`
+  with the ID percent-escaped as one path segment.
+- Every URL inside a manifest is a bare artifact file name (`index-v1-a1.m3u8`,
+  `init-v1-a1.mp4`, `seg-1-v1-a1.ts`, `sub-.vtt`, iframes URI, EXT-X-MAP URI,
+  DASH BaseURL/SegmentTemplate). There is no scheme, host, leading slash or ID
+  in any manifest, so the mount path and TLS terminator are entirely the media
+  server's business.
+- `cmd/vod` alone keeps a `/local/<proto>/content/<id>/<artifact>` rewrite shim
+  for the old developer commands; the library handler does 404 on it.
 
 ## 7. What changes for `cmd/vod`
 
-It builds `e, _ := vod.New(Options{Source: DirSource{Root}})` and serves `e.Handler()`
-at `/local/` with `StripPrefix`, plus a small shim that rewrites
-`/local/<proto>/content/<file>/<x>` to `/<proto>/<file>/<x>`, so the dev curl commands in
-`docs/request-flow.md` keep working. Library-only for now.
+It builds `e, _ := vod.New(Options{Source: DirSource{Root}})` and serves
+`e.Handler()` at `/local/` with `StripPrefix`, plus a small shim that rewrites
+`/local/<proto>/content/<file>/<x>` to `/<proto>/<file>/<x>`, so the dev curl
+commands in `docs/request-flow.md` keep working. Library-only for now.
+
+Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db
+<path>` (a SQLite file; the command, unlike the library, imports the driver),
+`-close-timeout`, `-pprof`. On SIGINT/SIGTERM it shuts the HTTP server down and
+then calls `Engine.Close()` with the configured timeout.
 
 ## 8. Not in this API (deferred, logged)
 
 Thumbnails, subtitle extraction, transcoding (`Mode "transcode"` is reserved),
 full Matroska metadata (backlog B1), AES-128, live/growing files.
 
-## 9. Questions
+## 9. Design history
 
 Resolved (owner, 2026-10-21; all six questions):
 1. **URL grammar:** drop `/local/` and `content/`; the media server mounts the handler
@@ -367,11 +404,10 @@ Resolved (owner, 2026-10-21; all six questions):
    cache entries. A UUID is not an access check: segment requests still carry a signed
    token verified by the `Authorizer`. Only `DirSource` is stricter (a plain file name).
 
-Unverified, to check before stage 6: whether `master.m3u8` accepts the `v`/`a` track
-tokens, how subtitle tracks are selected in each protocol, and whether alternate audio
-is presented as separate renditions in every protocol/packager (needed for in-player
-audio switching). Also unverified: how `Packager` maps to today's locations. `/hls/`
-is the AUTO container (MPEG-TS for AVC/audio, fMP4 for HEVC), `/hlsfmp4/` forces fMP4,
-and the DASH WebM path is chosen somewhere in `dash` today; `Target{hls, mpegts}` must
-not promise TS where the engine would pick fMP4. Resolve in stage 5 together with the
-capability table.
+All six were verified in the stage-5/5b/6 work: `master.m3u8` and `manifest.mpd`
+accept the `v`/`a` tokens, `da<N>` is the default-audio token, and the Packager
+mapping in §4 is generated from the same table the handler reads
+(`internal/capability`). The `/hls/` location is AUTO (MPEG-TS for AVC/audio,
+fMP4 for HEVC), `/hlsfmp4/` forces fMP4, and DASH WebM is chosen per codec, so
+`Target{hls, mpegts}` refuses HEVC instead of promising TS the engine would not
+emit.

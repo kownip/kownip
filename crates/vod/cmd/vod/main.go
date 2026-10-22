@@ -5,8 +5,10 @@ package main
 
 import (
 	"context"
+	"database/sql"
 	"flag"
 	"log"
+	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
@@ -17,6 +19,8 @@ import (
 
 	"github.com/kownip/vod"
 	"github.com/kownip/vod/internal/httpx"
+
+	_ "modernc.org/sqlite"
 )
 
 // legacyGrammarHandler rewrites the pre-stage-2b URL grammar
@@ -71,25 +75,44 @@ func main() {
 		"deprecated: accepted and ignored; cache validation is always on (see -revalidate)")
 	revalidate := flag.Duration("revalidate", 2*time.Second,
 		"re-check a cached file's File.Version after this interval; negative = every request")
+	indexDB := flag.String("index-db", "",
+		"path to a SQLite database for the persistent MKV index (empty = memory tier only)")
+	closeTimeout := flag.Duration("close-timeout", 30*time.Second,
+		"how long shutdown waits for in-flight requests before force-closing their files")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
+	// Options.Logger is a *slog.Logger; emit the same text lines to stderr.
+	slogger := slog.New(slog.NewTextHandler(os.Stderr, nil))
 	if *cacheValidate {
 		logger.Printf("-cache-validate is deprecated: cache validation is always on (see -revalidate)")
 	}
 
-	handler, err := vod.New(vod.Options{
+	var db *sql.DB
+	if *indexDB != "" {
+		var err error
+		db, err = openIndexDB(*indexDB)
+		if err != nil {
+			logger.Fatalf("index database %q: %v", *indexDB, err)
+		}
+		defer db.Close()
+	}
+
+	engine, err := vod.New(vod.Options{
 		Root:              *root,
 		SegmentDurationMS: *segmentDuration,
 		RevalidateAfter:   *revalidate,
-		Logger:            logger,
+		IndexDB:           db,
+		IndexDialect:      vod.IndexSQLite,
+		Logger:            slogger,
+		CloseTimeout:      *closeTimeout,
 	})
 	if err != nil {
 		logger.Fatalf("%v", err)
 	}
 	srv := &http.Server{
 		Addr:              *listen,
-		Handler:           legacyGrammarHandler{next: handler},
+		Handler:           legacyGrammarHandler{next: engine.Handler()},
 		ReadHeaderTimeout: 10 * time.Second,
 		IdleTimeout:       60 * time.Second,
 	}
@@ -131,5 +154,24 @@ func main() {
 			logger.Printf("pprof shutdown: %v", err)
 		}
 	}
+	if err := engine.Close(); err != nil {
+		logger.Printf("close: %v", err)
+	}
 	logger.Printf("stopped")
+}
+
+// openIndexDB opens (and creates when absent) the SQLite database behind
+// -index-db. cmd/vod is an application, so it may import the driver; the vod
+// package does not.
+func openIndexDB(path string) (*sql.DB, error) {
+	db, err := sql.Open("sqlite", path)
+	if err != nil {
+		return nil, err
+	}
+	db.SetMaxOpenConns(4)
+	if err := db.Ping(); err != nil {
+		_ = db.Close()
+		return nil, err
+	}
+	return db, nil
 }

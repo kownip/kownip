@@ -162,6 +162,10 @@ type metaCache struct {
 	closed bool
 	leases int        // outstanding leases across every entry, retired included
 	cond   *sync.Cond // signalled when leases reaches zero
+	// pending holds retired entries whose File is still open because a lease
+	// is outstanding. release closes them as the last lease drops; a Close
+	// timeout force-closes whatever remains.
+	pending map[*cacheEntry]struct{}
 }
 
 func newMetaCache(capacity int) *metaCache {
@@ -169,9 +173,10 @@ func newMetaCache(capacity int) *metaCache {
 		capacity = 64
 	}
 	c := &metaCache{
-		cap:   capacity,
-		items: make(map[string]*list.Element),
-		order: list.New(),
+		cap:     capacity,
+		items:   make(map[string]*list.Element),
+		order:   list.New(),
+		pending: make(map[*cacheEntry]struct{}),
 	}
 	c.cond = sync.NewCond(&c.mu)
 	return c
@@ -306,8 +311,14 @@ func (c *metaCache) invalidate(key string) {
 // closeAll refuses new leases, retires every entry and waits for readers to
 // release their leases.
 func (c *metaCache) closeAll() {
+	c.closeAllUntil(time.Time{})
+}
+
+// closeAllUntil is closeAll with a deadline: a zero deadline waits forever,
+// otherwise it reports true when the deadline passed with leases outstanding
+// and force-closed their Files.
+func (c *metaCache) closeAllUntil(deadline time.Time) (timedOut bool) {
 	c.mu.Lock()
-	defer c.mu.Unlock()
 	c.closed = true
 	ents := make([]*cacheEntry, 0, len(c.items))
 	for _, el := range c.items {
@@ -318,19 +329,53 @@ func (c *metaCache) closeAll() {
 	for _, ent := range ents {
 		c.retireLocked(ent)
 	}
-	for c.leases > 0 {
+	if c.leases == 0 {
+		c.mu.Unlock()
+		return false
+	}
+	if deadline.IsZero() {
+		for c.leases > 0 {
+			c.cond.Wait()
+		}
+		c.mu.Unlock()
+		return false
+	}
+
+	timer := time.NewTimer(time.Until(deadline))
+	defer timer.Stop()
+	done := make(chan struct{})
+	go func() {
+		select {
+		case <-timer.C:
+			c.mu.Lock()
+			timedOut = true
+			for ent := range c.pending {
+				c.closeLocked(ent)
+			}
+			c.cond.Broadcast()
+			c.mu.Unlock()
+		case <-done:
+		}
+	}()
+	for c.leases > 0 && !timedOut {
 		c.cond.Wait()
 	}
+	close(done)
+	c.mu.Unlock()
+	return timedOut
 }
 
 func (c *metaCache) retireLocked(ent *cacheEntry) {
 	ent.retired = true
 	if ent.leases == 0 {
 		c.closeLocked(ent)
+		return
 	}
+	c.pending[ent] = struct{}{}
 }
 
 func (c *metaCache) closeLocked(ent *cacheEntry) {
+	delete(c.pending, ent)
 	if ent.closed {
 		return
 	}

@@ -6,7 +6,7 @@ package vod_test
 import (
 	"bytes"
 	"errors"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"strings"
@@ -53,11 +53,11 @@ func hookHandler(t *testing.T, hooks vod.Hooks, extra func(*vod.Options)) http.H
 	if extra != nil {
 		extra(&opts)
 	}
-	h, err := vod.New(opts)
+	e, err := vod.New(opts)
 	if err != nil {
 		t.Fatalf("vod.New: %v", err)
 	}
-	return h
+	return e.Handler()
 }
 
 // TestHookEventOrderAndFields drives one request of each shape and pins the
@@ -137,7 +137,7 @@ func TestHookEventOrderAndFields(t *testing.T) {
 // the request nor escapes: it is recovered and reported through Options.Logger.
 func TestHookPanicIsRecoveredAndLogged(t *testing.T) {
 	var buf bytes.Buffer
-	logger := log.New(&buf, "", 0)
+	logger := slog.New(slog.NewTextHandler(&buf, nil))
 	h := hookHandler(t, vod.Hooks{
 		OnRequest: func(vod.RequestEvent) { panic("request boom") },
 		OnLoad:    func(vod.LoadEvent) { panic("load boom") },

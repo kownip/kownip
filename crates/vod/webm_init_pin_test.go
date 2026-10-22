@@ -16,10 +16,11 @@ import (
 // grammar cutover (/local/dash/content/<file>/...).
 func TestWebMInitBytesStableAcrossGrammar(t *testing.T) {
 	dir := snapshotCorpusDir(t)
-	h, err := vod.New(vod.Options{Root: dir})
+	e, err := vod.New(vod.Options{Root: dir})
 	if err != nil {
 		t.Fatal(err)
 	}
+	h := e.Handler()
 	for _, c := range []struct{ file, artifact, sha string }{
 		{"vp9_opus.mkv", "init-v1-x3.webm", "670da85d4710853c14ee8455d10cc69a76b86aeeab763c23825ba036ac6d8657"},
 		{"vp9_opus.mkv", "init-a1-x3.webm", "824551339e9b6af49bc50367cb2fadfee58ed6a41121c094b6d55432232fb260"},

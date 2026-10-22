@@ -30,11 +30,11 @@ func newHandler(t *testing.T) http.Handler {
 	if _, err := os.Stat(filepath.Join(root, "avc_aac.mp4")); err != nil {
 		t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)
 	}
-	h, err := vod.New(vod.Options{Root: root})
+	e, err := vod.New(vod.Options{Root: root})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
-	return h
+	return e.Handler()
 }
 
 func get(t *testing.T, h http.Handler, target string) *httptest.ResponseRecorder {
@@ -162,10 +162,11 @@ func TestNewGrammarAtTheHandler(t *testing.T) {
 			t.Fatalf("symlink %q: %v", name, err)
 		}
 	}
-	h, err := vod.New(vod.Options{Root: root})
+	e, err := vod.New(vod.Options{Root: root})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
+	h := e.Handler()
 
 	for _, c := range []struct{ target, want, id string }{
 		{"/hls/a%20b.mp4/master.m3u8", "index-v1-a1.m3u8", "a%20b.mp4"},
