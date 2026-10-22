@@ -100,6 +100,26 @@ type response struct {
 	// startMS/endMS is the media time covered by a segment/fragment body,
 	// reported to the request hook. Zero for every other kind.
 	startMS, endMS uint64
+	// payload, when set, is an attachment: its bytes are not held in body but
+	// read range by range as writeResponse sends them.
+	payload *httpx.AttachmentPayload
+}
+
+// length is the body length in bytes: the payload's size for an attachment.
+func (resp *response) length() int {
+	if resp.payload != nil {
+		return int(resp.payload.Size)
+	}
+	return len(resp.body)
+}
+
+// bytes returns the body bytes [off, off+n), read from the source for an
+// attachment and sliced from body otherwise.
+func (resp *response) bytes(off, n int) ([]byte, error) {
+	if resp.payload != nil {
+		return resp.payload.ReadRange(int64(off), int64(n))
+	}
+	return resp.body[off : off+n], nil
 }
 
 // Mux assembles the route table. It deliberately does NOT use http.ServeMux:
@@ -226,6 +246,8 @@ func requestKind(k httpx.Kind) string {
 		return "fragment"
 	case httpx.KindHLSVTT, httpx.KindDASHVTT, httpx.KindDASHTTML:
 		return "subtitle"
+	case httpx.KindAttachment:
+		return "attachment"
 	}
 	return ""
 }
@@ -345,8 +367,8 @@ func rangeNotSatisfiableBody() []byte {
 // It reports the status written, the body bytes actually written (0 for a 304
 // and for HEAD) and a typed error for a 416, for the request hook.
 func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *response) (status int, written int64, err error) {
-	body := resp.body
-	etag := vodETag(len(body))
+	size := resp.length()
+	etag := vodETag(size)
 	h := w.Header()
 	h.Set("Content-Type", resp.contentType)
 	h.Set("Access-Control-Allow-Origin", "*")
@@ -354,7 +376,7 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 
 	// If-None-Match precedes Range (a match is 304 even with a Range).
 	if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatches(inm, etag) {
-		s.logger.Printf("%s %s -> 304 (%d bytes, %s)", r.Method, r.URL.Path, len(body), resp.contentType)
+		s.logger.Printf("%s %s -> 304 (%d bytes, %s)", r.Method, r.URL.Path, size, resp.contentType)
 		h.Del("Content-Type")
 		w.WriteHeader(http.StatusNotModified)
 		return http.StatusNotModified, 0, nil
@@ -368,25 +390,29 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 			// matches — exactly like the reference, which has no
 			// time-based conditional support at all.
 			if ir := r.Header.Get("If-Range"); ir == "" || etagMatches(ir, etag) {
-				start, end, ok, unsat := singleRange(rng, len(body))
+				start, end, ok, unsat := singleRange(rng, size)
 				switch {
 				case unsat:
-					s.logger.Printf("%s %s -> 416 (range %q on %d bytes)", r.Method, r.URL.Path, rng, len(body))
+					s.logger.Printf("%s %s -> 416 (range %q on %d bytes)", r.Method, r.URL.Path, rng, size)
 					ebody := rangeNotSatisfiableBody()
 					h.Set("Content-Type", "text/html")
 					h.Del("ETag")
-					h.Set("Content-Range", fmt.Sprintf("bytes */%d", len(body)))
+					h.Set("Content-Range", fmt.Sprintf("bytes */%d", size))
 					h.Set("Content-Length", strconv.Itoa(len(ebody)))
 					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 					_, _ = w.Write(ebody)
 					return http.StatusRequestedRangeNotSatisfiable, int64(len(ebody)), httpx.RangeNotSatisfiable()
 				case ok:
-					s.logger.Printf("%s %s -> 206 (bytes %d-%d/%d)", r.Method, r.URL.Path, start, end, len(body))
+					part, err := resp.bytes(start, end+1-start)
+					if err != nil {
+						return s.failBody(w, r, err)
+					}
+					s.logger.Printf("%s %s -> 206 (bytes %d-%d/%d)", r.Method, r.URL.Path, start, end, size)
 					h.Del("Accept-Ranges")
-					h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(body)))
+					h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 					h.Set("Content-Length", strconv.Itoa(end-start+1))
 					w.WriteHeader(http.StatusPartialContent)
-					n, err := w.Write(body[start : end+1])
+					n, err := w.Write(part)
 					if err != nil {
 						s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, end-start+1, err)
 					}
@@ -396,19 +422,34 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 		}
 	}
 
-	// 200 (Range absent, ignored, or gated off; HEAD included).
-	s.logger.Printf("%s %s -> 200 (%d bytes, %s)", r.Method, r.URL.Path, len(body), resp.contentType)
+	// 200 (Range absent, ignored, or gated off; HEAD included). The body is read
+	// before the status is written, so a failed attachment read still answers.
+	var body []byte
+	if r.Method == http.MethodGet {
+		if body, err = resp.bytes(0, size); err != nil {
+			return s.failBody(w, r, err)
+		}
+	}
+	s.logger.Printf("%s %s -> 200 (%d bytes, %s)", r.Method, r.URL.Path, size, resp.contentType)
 	h.Set("Accept-Ranges", "bytes")
-	h.Set("Content-Length", strconv.Itoa(len(body)))
+	h.Set("Content-Length", strconv.Itoa(size))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
 		n, err := w.Write(body)
 		if err != nil {
-			s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, len(body), err)
+			s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, size, err)
 		}
 		return http.StatusOK, int64(n), err
 	}
 	return http.StatusOK, 0, nil
+}
+
+// failBody answers a body read that failed before any header was written: the
+// status is the read error's own, and the ETag of the body that was not sent is
+// withdrawn. writeError sets the rest of the error page.
+func (s *Server) failBody(w http.ResponseWriter, r *http.Request, err error) (int, int64, error) {
+	w.Header().Del("ETag")
+	return s.writeError(w, r, err), 0, err
 }
 
 // relativeBase is the only base URL the server passes to the manifest
@@ -468,6 +509,8 @@ func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, erro
 			return nil, err
 		}
 		return &response{body: body, contentType: contentType}, nil
+	case httpx.KindAttachment:
+		return s.handleAttachment(route, asset)
 	case httpx.KindDASHTTML:
 		// No subtitle tracks exist in the served assets; track validation
 		// rejects these first (404 for segments, 400 for manifests).
@@ -765,6 +808,17 @@ func (s *Server) handleHLSSegment(route *httpx.Route, asset *httpx.Asset) (*resp
 		return nil, err
 	}
 	return s.withWindow(route, asset, &response{body: body, contentType: contentType}), nil
+}
+
+// handleAttachment serves attachment-<N>: the payload is located by the engine
+// and read range by range when writeResponse sends it, so the Content-Type is
+// the attachment's own MIME type and nothing is held in body.
+func (s *Server) handleAttachment(route *httpx.Route, asset *httpx.Asset) (*response, error) {
+	p, err := s.engine.AttachmentPayload(asset, route.AttachmentIndex)
+	if err != nil {
+		return nil, err
+	}
+	return &response{contentType: p.MimeType, payload: p}, nil
 }
 
 // withWindow attaches the media time the segment/fragment covers, for the
