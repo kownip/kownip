@@ -27,6 +27,8 @@ type fakeEngine struct {
 	probes      int
 	invalidated []string
 	failPaths   map[string]bool // rel paths whose probe fails
+	panicPaths  map[string]bool // rel paths whose probe panics
+	gate        chan struct{}   // when set, Probe blocks until it is closed or ctx ends
 }
 
 func (e *fakeEngine) Probe(ctx context.Context, id string) (*vodengine.MediaInfo, error) {
@@ -39,10 +41,20 @@ func (e *fakeEngine) Probe(ctx context.Context, id string) (*vodengine.MediaInfo
 	}
 	e.mu.Lock()
 	e.probes++
-	fail := e.failPaths[f.RelPath]
+	fail, boom := e.failPaths[f.RelPath], e.panicPaths[f.RelPath]
 	e.mu.Unlock()
+	if boom {
+		panic("parser bug")
+	}
 	if fail {
 		return nil, vodengine.ErrUnsupportedFormat
+	}
+	if e.gate != nil {
+		select {
+		case <-e.gate:
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
 	}
 	return &vodengine.MediaInfo{
 		ID: id, Container: "matroska", DurationMS: 7_200_000,
@@ -349,6 +361,51 @@ func TestScanPurgesAfterGracePeriod(t *testing.T) {
 	}
 	if _, err := f.store.FindMovie(ctx, f.lib.ID, "Arrival", 2016); err != nil {
 		t.Errorf("unrelated movie lost: %v", err)
+	}
+}
+
+func TestScanSurvivesProbePanic(t *testing.T) {
+	f := newFixture(t)
+	f.write("Evil (2000).mkv", "xx")
+	f.write("Fine (2001).mkv", "yy")
+	f.engine.panicPaths = map[string]bool{"Evil (2000).mkv": true}
+
+	res := f.scan()
+	if res.Added != 2 || len(res.Failed) != 1 || res.Failed[0].RelPath != "Evil (2000).mkv" {
+		t.Fatalf("Result = %+v", res)
+	}
+	if !f.file("Evil (2000).mkv").ProbedAt.IsZero() || f.file("Fine (2001).mkv").ProbedAt.IsZero() {
+		t.Error("probe state wrong after a panic")
+	}
+}
+
+func TestScanReportsProgress(t *testing.T) {
+	f := newFixture(t)
+	f.write("Dune (2021).mkv", "aa")
+	f.write("Arrival (2016).mkv", "bb")
+
+	var mu sync.Mutex
+	var seen []Progress
+	_, err := f.scanner.ScanWithProgress(context.Background(), f.lib.ID, func(p Progress) {
+		mu.Lock()
+		seen = append(seen, p)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	phases := []string{}
+	for _, p := range seen {
+		if len(phases) == 0 || phases[len(phases)-1] != p.Phase {
+			phases = append(phases, p.Phase)
+		}
+	}
+	if want := []string{"walking", "indexing", "probing", "cleaning"}; !reflect.DeepEqual(phases, want) {
+		t.Errorf("phases = %v, want %v", phases, want)
+	}
+	last := seen[len(seen)-1]
+	if last.Found != 2 || last.ToProbe != 2 || last.Probed != 2 {
+		t.Errorf("final progress = %+v", last)
 	}
 }
 

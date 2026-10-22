@@ -68,11 +68,28 @@ type diskFile struct {
 	info os.FileInfo
 }
 
+// Progress is a snapshot of a running scan.
+type Progress struct {
+	Phase   string // walking, indexing, probing or cleaning
+	Found   int    // video files seen on disk
+	ToProbe int    // files that need probing
+	Probed  int    // files probed so far, successfully or not
+}
+
 // Scan walks the library, probes new and changed files, flags missing ones and
 // purges old removals. A failure on one file is recorded in Result.Failed and
 // does not stop the scan. If the root or a subdirectory cannot be read, the
 // files beneath it are left alone instead of being flagged as removed.
 func (s *Scanner) Scan(ctx context.Context, libraryID string) (Result, error) {
+	return s.ScanWithProgress(ctx, libraryID, nil)
+}
+
+// ScanWithProgress is Scan, reporting progress to report (which may be nil).
+// report is called from several goroutines and must be safe for that.
+func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report func(Progress)) (Result, error) {
+	if report == nil {
+		report = func(Progress) {}
+	}
 	var res Result
 	lib, err := s.store.GetLibrary(ctx, libraryID)
 	if err != nil {
@@ -88,12 +105,14 @@ func (s *Scanner) Scan(ctx context.Context, libraryID string) (Result, error) {
 		return res, fmt.Errorf("scan: library root %q is unavailable", lib.RootPath)
 	}
 
+	report(Progress{Phase: "walking"})
 	found, unreadable, walkErrs := walk(lib.RootPath)
 	res.Found = len(found)
 	res.Failed = append(res.Failed, walkErrs...)
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
+	report(Progress{Phase: "indexing", Found: res.Found})
 
 	stored, err := s.store.ListVideoFiles(ctx, lib.ID)
 	if err != nil {
@@ -156,12 +175,16 @@ func (s *Scanner) Scan(ctx context.Context, libraryID string) (Result, error) {
 	}
 
 	// Phase 2, concurrent: probe and record.
-	res.Failed = append(res.Failed, s.probeAll(ctx, toProbe)...)
+	report(Progress{Phase: "probing", Found: res.Found, ToProbe: len(toProbe)})
+	res.Failed = append(res.Failed, s.probeAll(ctx, toProbe, func(done int) {
+		report(Progress{Phase: "probing", Found: res.Found, ToProbe: len(toProbe), Probed: done})
+	})...)
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
 
 	// Phase 3: files that vanished.
+	report(Progress{Phase: "cleaning", Found: res.Found, ToProbe: len(toProbe), Probed: len(toProbe)})
 	now := s.now()
 	for _, ex := range stored {
 		if seen[ex.RelPath] || ex.Removed() || underAny(ex.RelPath, unreadable) {
@@ -204,7 +227,9 @@ func (s *Scanner) movieFor(ctx context.Context, libraryID string, p ParsedMovie,
 	return m.ID, nil
 }
 
-func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile) []FileError {
+// probeAll probes files with a pool of workers and returns the failures.
+// onProbed is told how many files are done after each one, in order.
+func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile, onProbed func(done int)) []FileError {
 	workers := s.Workers
 	if workers < 1 {
 		workers = 1
@@ -213,22 +238,27 @@ func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile) []Fil
 		wg     sync.WaitGroup
 		mu     sync.Mutex
 		failed []FileError
+		done   int
 		queue  = make(chan catalog.VideoFile)
 	)
-	fail := func(rel string, err error) {
-		s.Logger.Warn("scan: probe failed", "path", rel, "error", err)
+	finish := func(rel string, err error) {
+		if err != nil {
+			s.Logger.Warn("scan: probe failed", "path", rel, "error", err)
+		}
 		mu.Lock()
-		failed = append(failed, FileError{RelPath: rel, Message: err.Error()})
-		mu.Unlock()
+		defer mu.Unlock()
+		if err != nil {
+			failed = append(failed, FileError{RelPath: rel, Message: err.Error()})
+		}
+		done++
+		onProbed(done)
 	}
 	for i := 0; i < workers; i++ {
 		wg.Add(1)
 		go func() {
 			defer wg.Done()
 			for f := range queue {
-				if err := s.probeOne(ctx, f); err != nil {
-					fail(f.RelPath, err)
-				}
+				finish(f.RelPath, s.probeOne(ctx, f))
 			}
 		}()
 	}
@@ -243,7 +273,15 @@ func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile) []Fil
 	return failed
 }
 
-func (s *Scanner) probeOne(ctx context.Context, f catalog.VideoFile) error {
+// probeOne probes and records one file. A panic inside the engine (a malformed
+// file hitting a parser bug) becomes an error for that file instead of taking
+// the server down.
+func (s *Scanner) probeOne(ctx context.Context, f catalog.VideoFile) (err error) {
+	defer func() {
+		if r := recover(); r != nil {
+			err = fmt.Errorf("probe panicked: %v", r)
+		}
+	}()
 	info, err := s.engine.Probe(ctx, f.ID)
 	if err != nil {
 		return err
