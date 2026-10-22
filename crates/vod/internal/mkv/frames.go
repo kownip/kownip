@@ -210,14 +210,19 @@ type trackParseCtx struct {
 }
 
 // frameParser ports mkv_frame_parse_context_t (vod/mkv/mkv_format.c:299-307)
-// plus the buffer the offsets point into. buf is the frame-data window
-// starting at file position windowBase; Frame.Offset is the absolute file
-// position (windowBase + buffer index). The C records buffer indexes
-// (mkv_format.c:1836); this port repins them at parse time (C1 stage 2) so a
-// cached table is servable later by ReadAt without retaining the window.
+// plus the buffer the offsets point into. buf is the frame data at file
+// position bufBase; Frame.Offset is the absolute file position (bufBase +
+// buffer index). The C records buffer indexes (mkv_format.c:1836); this port
+// repins them at parse time (C1 stage 2) so a cached table is servable later
+// by ReadAt without retaining the window.
+//
+// The whole-window parser (parseClusters) sets buf once and leaves bufBase
+// fixed. The bounded-memory parser (parseClustersStream) loads one element at
+// a time and sets bufBase to that element's base before each block, so both
+// paths record identical absolute offsets.
 type frameParser struct {
-	buf        []byte // frameData window; Frame.Offset indexes into it
-	windowBase uint64 // file offset of buf[0]; added to every Frame.Offset
+	buf        []byte // frame data currently loaded; Frame.Offset indexes into it
+	bufBase    uint64 // file offset of buf[0]
 	tracks     []*trackParseCtx
 	state      int
 	startTime  uint64
@@ -677,7 +682,7 @@ func (p *frameParser) parseBlock(buf []byte, bufOff int, clusterTC uint64, keyPa
 			return fmt.Errorf("mkv_parse_frame: frame count exceeds the limit: %w", ErrBadData)
 		}
 		tc.frames = append(tc.frames, media.Frame{
-			Offset:   uint64(off) + p.windowBase,
+			Offset:   p.bufBase + uint64(off),
 			Size:     size,
 			KeyFrame: uint32(keyFrame),
 		})
@@ -789,6 +794,14 @@ func (p *frameParser) parseClusters(defaultDurs []uint64) error {
 		p.clusterTCs = append(p.clusterTCs, clusterTC)
 	}
 
+	p.finishTracks(defaultDurs)
+	return nil
+}
+
+// finishTracks closes the trailing GOP of every track, applies the A5 retime
+// and normalises pts_delay. It is the post-walk half of parseClusters, shared
+// by the whole-window and streaming parsers so both produce identical tables.
+func (p *frameParser) finishTracks(defaultDurs []uint64) {
 	for i, tc := range p.tracks {
 		if tc.frameCount == 0 {
 			continue
@@ -817,7 +830,6 @@ func (p *frameParser) parseClusters(defaultDurs []uint64) error {
 			}
 		}
 	}
-	return nil
 }
 
 // ParseAll reads a whole Matroska file in memory: layout, metadata, the
@@ -912,21 +924,40 @@ func metadataParts(data []byte, layout *fileLayout, sizeLimit uint64) ([][]byte,
 // of window[0]; every Frame.Offset is recorded as windowBase + buffer index
 // (C1 stage 2: absolute file positions, repinning the C's buffer indexes,
 // mkv_format.c:1836, at parse time).
+//
+// This is the whole-window reference implementation. The server uses
+// parseFrameWindowStream (bounded memory); tests compare the two.
 func parseFrameWindow(window []byte, md *baseMetadata, windowBase uint64) error {
+	p := newFrameParser(md)
+	p.buf = window
+	p.bufBase = windowBase
+	if err := p.parseClusters(md.defaultDurs); err != nil {
+		return err
+	}
+	p.applyTo(md)
+	return nil
+}
+
+// newFrameParser builds the parser state for md, one track context per parsed
+// track. startTime/endTime/maxFrames come from the metadata (set by the
+// ReadFrames planning step or ParseAll).
+func newFrameParser(md *baseMetadata) *frameParser {
 	p := &frameParser{
-		buf:        window,
-		windowBase: windowBase,
-		state:      frsWaitStartKeyFrame,
-		startTime:  md.startTime,
-		endTime:    md.endTime,
-		maxFrames:  md.maxFrameCount,
+		state:     frsWaitStartKeyFrame,
+		startTime: md.startTime,
+		endTime:   md.endTime,
+		maxFrames: md.maxFrameCount,
 	}
 	for i := range md.tracks {
 		p.tracks = append(p.tracks, &trackParseCtx{trackNumber: uint64(md.tracks[i].MediaInfo.TrackID)})
 	}
-	if err := p.parseClusters(md.defaultDurs); err != nil {
-		return err
-	}
+	return p
+}
+
+// applyTo copies the parsed per-track tables onto md.tracks and, for a
+// file whose Segment carried no Duration, derives the duration from the frames
+// (backlog G6).
+func (p *frameParser) applyTo(md *baseMetadata) {
 	for i := range md.tracks {
 		tc := p.tracks[i]
 		md.tracks[i].Frames = tc.frames
@@ -939,7 +970,283 @@ func parseFrameWindow(window []byte, md *baseMetadata, windowBase uint64) error 
 	if md.durationUnknown {
 		md.deriveDuration(p.tracks)
 	}
+}
+
+// readWindowChunk is the fixed read-ahead of the streaming frame-window
+// parser: 8 MiB. The whole cluster region is walked chunk by chunk, so a cold
+// parse allocates one chunk (plus the largest single element), never the file
+// (gap-verification C9). Tests lower it through parseFrameWindowStreamChunk to
+// force element and block boundaries onto a window edge.
+const readWindowChunk = 8 << 20
+
+// WindowReader supplies the planned MKV frame window on demand. ReadWindow
+// fills dst with the bytes at absolute file offset off and returns how many it
+// filled. The frame parser never asks for bytes outside [start, end) of the
+// planned window, and a short read inside it is a truncation.
+//
+// The engine implements it over the source File (internal/httpx), reusing the
+// already-read identification head for the window prefix; tests implement it
+// over an in-memory file.
+type WindowReader interface {
+	ReadWindow(dst []byte, off uint64) (int, error)
+}
+
+// windowStream is a rolling, reused buffer over the frame window [start,end).
+// It keeps the not-yet-consumed tail when the anchor moves forward (a memmove,
+// not a re-read), so every file byte crosses the wire at most once while the
+// allocation stays at chunk size (or the largest single element).
+type windowStream struct {
+	r     WindowReader
+	start uint64
+	end   uint64
+	chunk uint64
+
+	buf    []byte
+	bufOff uint64
+	bufLen int
+}
+
+func newWindowStream(r WindowReader, start, size, chunk uint64) *windowStream {
+	if chunk == 0 {
+		chunk = readWindowChunk
+	}
+	return &windowStream{r: r, start: start, end: start + size, chunk: chunk}
+}
+
+// fill returns the bytes at [off, off+need), loading them (plus at most chunk
+// bytes of read-ahead) when the rolling buffer does not cover them. The
+// returned slice is valid only until the next fill call.
+func (s *windowStream) fill(off, need uint64) ([]byte, uint64, error) {
+	if need == 0 {
+		return nil, off, nil
+	}
+	if off < s.start || off+need > s.end {
+		return nil, 0, fmt.Errorf("mkv frame window: read [%d,+%d) outside [%d,%d): %w",
+			off, need, s.start, s.end, ErrBadData)
+	}
+	if s.bufLen > 0 && off >= s.bufOff && off+need <= s.bufOff+uint64(s.bufLen) {
+		rel := off - s.bufOff
+		return s.buf[rel : rel+need], off, nil
+	}
+	// Move the anchor to off, keeping the unconsumed tail of the current
+	// buffer. Forward-only parsing makes this a memmove, never a re-read.
+	// The tail is captured before a possible reallocation: growing the
+	// buffer must not drop bytes that were already read.
+	var tail []byte
+	if off >= s.bufOff && off < s.bufOff+uint64(s.bufLen) {
+		tail = s.buf[int(off-s.bufOff):s.bufLen]
+	}
+	s.bufOff = off
+	target := s.chunk
+	if target < need {
+		target = need
+	}
+	if off+target > s.end {
+		target = s.end - off
+	}
+	if uint64(cap(s.buf)) < target {
+		s.buf = make([]byte, target)
+	}
+	s.buf = s.buf[:target]
+	keep := copy(s.buf, tail)
+	n, err := s.r.ReadWindow(s.buf[keep:], off+uint64(keep))
+	if err != nil {
+		return nil, 0, err
+	}
+	s.bufLen = keep + n
+	if uint64(s.bufLen) < need {
+		return nil, 0, fmt.Errorf("mkv frame window: short read at offset %d (%d of %d bytes): %w",
+			off, s.bufLen, need, ErrBadData)
+	}
+	return s.buf[:need], off, nil
+}
+
+// readID reads the element id at pos, bounded by the enclosing scope like an
+// ebml cursor would.
+func (s *windowStream) readID(pos, scopeEnd uint64) (uint32, int, error) {
+	avail := scopeEnd - pos
+	if avail > 4 {
+		avail = 4
+	}
+	buf, _, err := s.fill(pos, avail)
+	if err != nil {
+		return 0, 0, err
+	}
+	c := &ebml.Cursor{Buf: buf, Pos: 0, End: len(buf)}
+	return c.ReadID()
+}
+
+// readSize reads the element size at pos and resolves its payload position.
+// truncate mirrors the EBML spec flag: a declared size running past the scope
+// is clamped instead of rejected. Unknown sizes consume the rest of the scope.
+func (s *windowStream) readSize(pos, scopeEnd uint64, truncate bool) (size, payload uint64, err error) {
+	avail := scopeEnd - pos
+	if avail > 8 {
+		avail = 8
+	}
+	buf, _, err := s.fill(pos, avail)
+	if err != nil {
+		return 0, 0, err
+	}
+	c := &ebml.Cursor{Buf: buf, Pos: 0, End: len(buf)}
+	val, numBytes, err := c.ReadNum(8, true)
+	if err != nil {
+		return 0, 0, err
+	}
+	payload = pos + uint64(numBytes)
+	switch {
+	case ebml.IsUnknownSize(val, numBytes):
+		size = scopeEnd - payload
+	case payload+val > scopeEnd:
+		if !truncate {
+			return 0, 0, fmt.Errorf("ebml: bad data: ebml_read_size: size greater than the remaining stream bytes: %w", ebml.ErrBadData)
+		}
+		size = scopeEnd - payload
+	default:
+		size = val
+	}
+	return size, payload, nil
+}
+
+// parseFrameWindowStream parses the Cues-selected window [offset,
+// offset+size) without retaining it: the cluster region is walked through a
+// fixed-size rolling window. Output is identical to parseFrameWindow over the
+// same range (TestWindowStreamEquivalence).
+func parseFrameWindowStream(md *baseMetadata, r WindowReader, offset, size uint64) error {
+	return parseFrameWindowStreamChunk(md, r, offset, size, readWindowChunk)
+}
+
+// parseFrameWindowStreamChunk is parseFrameWindowStream with an explicit
+// window size (tests use tiny values to put boundaries everywhere).
+func parseFrameWindowStreamChunk(md *baseMetadata, r WindowReader, offset, size, chunk uint64) error {
+	if size == 0 {
+		return fmt.Errorf("mkv_read_frames: empty frame data: %w", ErrBadData)
+	}
+	p := newFrameParser(md)
+	p.bufBase = offset
+	s := newWindowStream(r, offset, size, chunk)
+	if err := p.parseClustersStream(s); err != nil {
+		return err
+	}
+	p.finishTracks(md.defaultDurs)
+	p.applyTo(md)
 	return nil
+}
+
+// parseClustersStream ports parseClusters for a rolling window: walk every
+// top-level element, parse Cluster children one at a time (Timecode,
+// SimpleBlock, BlockGroup), and skip everything else by size without reading
+// it. The parser state machine and the D1/A5 bookkeeping are shared with the
+// whole-window path.
+func (p *frameParser) parseClustersStream(s *windowStream) error {
+	pos := s.start
+	for pos < s.end {
+		id, idLen, err := s.readID(pos, s.end)
+		if err != nil {
+			return err
+		}
+		size, payload, err := s.readSize(pos+uint64(idLen), s.end, id == IDCluster)
+		if err != nil {
+			return err
+		}
+		if id != IDCluster {
+			// Unknown/non-cluster top-level element: skip its payload
+			// (mkv_parse_frames' ParseElement(nil) branch).
+			pos = payload + size
+			continue
+		}
+		var clusterTC uint64
+		if err := p.parseClusterStream(s, payload, payload+size, &clusterTC); err != nil {
+			if errors.Is(err, errAllDone) {
+				break
+			}
+			return err
+		}
+		p.clusterTCs = append(p.clusterTCs, clusterTC)
+		pos = payload + size
+	}
+	return nil
+}
+
+// parseClusterStream walks one Cluster's children with the same spec table as
+// clusterSpecs: Timecode is a uint (strict size), SimpleBlock and BlockGroup
+// are truncated custom elements, anything else is skipped by size.
+func (p *frameParser) parseClusterStream(s *windowStream, pos, end uint64, clusterTC *uint64) error {
+	for pos < end {
+		id, idLen, err := s.readID(pos, end)
+		if err != nil {
+			return err
+		}
+		truncate := id == IDSimpleBlock || id == IDBlockGroup
+		size, payload, err := s.readSize(pos+uint64(idLen), end, truncate)
+		if err != nil {
+			return err
+		}
+		childEnd := payload + size
+		switch id {
+		case IDClusterTimecode:
+			if size > 8 {
+				return fmt.Errorf("ebml: bad data: ebml_parse_element: invalid size for element: %w", ebml.ErrBadData)
+			}
+			*clusterTC = 0
+			if size > 0 {
+				buf, _, err := s.fill(payload, size)
+				if err != nil {
+					return err
+				}
+				var v uint64
+				for _, b := range buf {
+					v = v<<8 | uint64(b)
+				}
+				*clusterTC = v
+			}
+		case IDSimpleBlock:
+			buf, base := []byte(nil), payload
+			if size > 0 {
+				var err error
+				buf, base, err = s.fill(payload, size)
+				if err != nil {
+					return err
+				}
+			}
+			p.bufBase = base
+			if err := p.parseBlock(buf, 0, *clusterTC, -1); err != nil {
+				return err
+			}
+		case IDBlockGroup:
+			buf, base := []byte(nil), payload
+			if size > 0 {
+				var err error
+				buf, base, err = s.fill(payload, size)
+				if err != nil {
+					return err
+				}
+			}
+			p.bufBase = base
+			sub := &ebml.Cursor{Buf: buf, Pos: 0, End: len(buf)}
+			if err := p.parseBlockGroup(sub, len(buf), *clusterTC); err != nil {
+				return err
+			}
+		}
+		pos = childEnd
+	}
+	return nil
+}
+
+// ReadFramesWindow parses the frame window planned by ReadFrames
+// ([offset, offset+size)) by streaming it through r with a fixed window. It
+// produces the same tables as ReadFrames with the whole window in memory; the
+// window itself is never retained (md.frameWindow stays nil).
+func (Demuxer) ReadFramesWindow(base media.BaseMetadata, r WindowReader, offset, size uint64) (media.TrackArray, error) {
+	md, ok := base.(*baseMetadata)
+	if !ok {
+		return media.TrackArray{}, fmt.Errorf("mkv_read_frames: bad base metadata: %w", ErrBadData)
+	}
+	md.readOffset = offset
+	if err := parseFrameWindowStream(md, r, offset, size); err != nil {
+		return media.TrackArray{}, err
+	}
+	return trackArrayOf(md), nil
 }
 
 // deriveDuration fills a missing Segment Duration from the parsed frames
