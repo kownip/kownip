@@ -47,6 +47,25 @@ curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
 
+The same walkthrough works for shows. Create the library with `"kind":"shows"` and a
+root laid out as `Show Name (Year)/Season 01/Show - S01E02 - Title.ext` (the scanner also
+understands `1x02`, scene style, and multi-episode files).
+
+```sh
+curl -s -X POST localhost:8080/api/v1/libraries \
+  -d '{"name":"Series","kind":"shows","root_path":"/media/series"}'     # -> {"id": "<lib>", ...}
+curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # series/seasons/episodes from TMDB
+curl -s "localhost:8080/api/v1/libraries/<lib>/series?limit=50"         # browse; follow next_cursor
+curl -s localhost:8080/api/v1/series/<series>                           # detail with seasons
+curl -s localhost:8080/api/v1/seasons/<season>/episodes                 # episodes of one season
+curl -s localhost:8080/api/v1/episodes/<episode>                        # detail, files and tracks
+curl -s localhost:8080/images/series/<series>/poster -o poster.jpg       # artwork (also seasons/<s>/poster, episodes/<e>/thumb)
+curl -s -X POST localhost:8080/api/v1/items/<episode>/playback \
+  -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": ..., "next_episode": {...}}
+```
+Progress, continue-watching, and resume work for episodes with the same calls as for
+movies; `GET /api/v1/continue-watching` items carry `next_episode` for episodes.
+
 ## API conventions
 
 `/api/v1/` is JSON only. Errors always look like
