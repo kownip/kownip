@@ -530,3 +530,9 @@ performance workstream starts from the register rather than from memory.
 | I3 | **CORS preflight**: `OPTIONS` answers 405 with no `Access-Control-Allow-*`; cross-origin clients sending `Authorization` (bearer-header signing) fail the preflight. | annoying for header-token clients | S |
 | I4 | **Cold MKV parse peaks at ~2x file size in allocations** (577 MiB RSS for a 277 MiB file; ~3.5 MB live after GC): garbage, not retention, but a 20 GB remux would try to allocate 40 GB. Ties to backlog C1 / B3. | blocker for big files | M-L |
 | I5 | FLAC over `/hls/` is *silently dropped* from the muxed TS (the listed URIs are 200; only the unlisted `seg-*-a1.ts` are 404). Corrects G1's wording. Measured drift is 20 of 64 cells (not 19 of 60), all in G1/G2/G4/G8/G11. | | |
+
+## J. Reported by the browser tests (vod-test RW10, 2026-10-22; measured in Chrome 156, NOT yet diagnosed)
+
+- J1: `bunny_qt.mov` over DASH is rejected by Chrome's fMP4 demuxer under dash.js ("refuses" in `regression/browser/expectations.json`; see its `notes`). The bytes pass ffprobe/ffmpeg, so this is an MSE-strictness bug (init/fragment layout, QuickTime-specific boxes). Needs a diagnosis against `chrome://media-internals`-level errors.
+- J2: `hevc_aac.mp4` over HLS (hls.js): one non-fatal `fragParsingError` and a reported duration of 23.99 s for a 12 s file (plays). Possible duplicate timeline/`tfdt` or `EXT-X-MAP` issue left after G10; check the hlsfmp4 init/segment timeline in a browser.
+- J3: AC-3 is not decodable by this Chrome build in MSE, so `avc_ac3.mp4` plays video-only in dash.js and is refused by hls.js. Not a vod bug; the media server's client profile must not offer AC-3 to browsers (note for moss).
