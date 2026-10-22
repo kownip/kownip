@@ -185,6 +185,8 @@ func TestRoutes(t *testing.T) {
 		"GET /healthz",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
+		"GET /api/v1/libraries/{id}/movies", "GET /api/v1/movies/{id}",
+		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /api/v1/libraries/{id}/scan", "POST /api/v1/libraries/{id}/scan",
 		"GET /api/v1/libraries/{id}/metadata/refresh", "POST /api/v1/libraries/{id}/metadata/refresh",
 	}
@@ -204,8 +206,9 @@ func TestRoutesStayInsideReservedPrefixes(t *testing.T) {
 		if _, after, ok := strings.Cut(route, " "); ok {
 			path = after
 		}
-		if !strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/video/") && path != "/healthz" {
-			t.Errorf("route %q is outside /api/, /video/ and /healthz", route)
+		if !strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/video/") &&
+			!strings.HasPrefix(path, "/images/") && path != "/healthz" {
+			t.Errorf("route %q is outside /api/, /video/, /images/ and /healthz", route)
 		}
 	}
 }

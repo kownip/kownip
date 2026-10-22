@@ -35,6 +35,9 @@ curl -s -X POST localhost:8080/api/v1/libraries/<lib>/scan              # -> a r
 curl -s localhost:8080/api/v1/libraries/<lib>/scan                      # poll until "succeeded"
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # manual, needs a TMDB key
 curl -s localhost:8080/api/v1/jobs                                      # every job, newest first
+curl -s "localhost:8080/api/v1/libraries/<lib>/movies?limit=50"         # browse; follow next_cursor
+curl -s localhost:8080/api/v1/movies/<movie>                            # detail, files and tracks
+curl -s localhost:8080/images/movies/<movie>/poster -o poster.jpg       # artwork
 ```
 
 ## API conventions

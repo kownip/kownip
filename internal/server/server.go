@@ -2,7 +2,8 @@
 // in one place so the full route list can be pinned by a test.
 //
 // Reserved prefixes: /api/ answers JSON only, /video/ is vod's media handler,
-// /healthz is the health check. Anything else is left for the web UI.
+// /images/ serves movie artwork, /healthz is the health check. Anything else
+// is left for the web UI.
 package server
 
 import (
@@ -14,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/app"
+	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/platform/api"
 )
@@ -30,6 +32,7 @@ func New(a *app.App) *Server {
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
 	libraries.New(a.Store, log).Routes(mux)
+	browse.New(a.Store, a.Config.DataDir, log).Routes(mux)
 	a.Scans.Routes(mux)
 	a.Metadata.Routes(mux)
 	a.Jobs.Routes(mux)
