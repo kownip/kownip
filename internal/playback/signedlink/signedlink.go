@@ -93,7 +93,7 @@ func parsePayload(payload []byte) (Claims, error) {
 		return Claims{}, ErrMalformed
 	}
 	n, err := strconv.Atoi(string(payload[:sep]))
-	if err != nil || n < 0 || len(payload) < sep+1+n+1 {
+	if err != nil || n < 0 || n > len(payload) || len(payload) < sep+1+n+1 {
 		return Claims{}, ErrMalformed
 	}
 	fileID := string(payload[sep+1 : sep+1+n])
