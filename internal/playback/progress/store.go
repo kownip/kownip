@@ -1,0 +1,146 @@
+// Package progress stores and serves per-user watch progress: the resume
+// position of an item, whether it has been watched, and the continue-watching
+// list.
+package progress
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	mossdb "github.com/kownip/moss/internal/platform/db"
+)
+
+// Owner kinds stored in watch_progress. Only movies are served through HTTP
+// today; episodes use the same table.
+const (
+	KindMovie   = "movie"
+	KindEpisode = "episode"
+)
+
+// ErrNotFound is returned by Get when no progress is stored for an item.
+var ErrNotFound = errors.New("progress not found")
+
+// Entry is one stored progress row.
+type Entry struct {
+	UserID      string
+	OwnerKind   string
+	OwnerID     string
+	VideoFileID string
+	PositionMS  int64
+	DurationMS  int64
+	Watched     bool
+	UpdatedAt   time.Time
+}
+
+// Store reads and writes the watch_progress table.
+type Store struct {
+	conn *sql.DB
+	now  func() time.Time
+}
+
+// NewStore builds a Store. now may be nil, which uses time.Now.
+func NewStore(database *sql.DB, now func() time.Time) *Store {
+	if now == nil {
+		now = time.Now
+	}
+	return &Store{conn: database, now: now}
+}
+
+func (s *Store) q(query string) string { return mossdb.Rebind(s.conn, query) }
+
+// Upsert stores e, replacing any progress already saved for the same user,
+// kind and item. UpdatedAt is stamped from the store clock.
+func (s *Store) Upsert(ctx context.Context, e Entry) error {
+	e.UpdatedAt = s.now()
+	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO watch_progress
+		(user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, owner_kind, owner_id) DO UPDATE SET
+			video_file_id = excluded.video_file_id,
+			position_ms = excluded.position_ms,
+			duration_ms = excluded.duration_ms,
+			watched = excluded.watched,
+			updated_at = excluded.updated_at`),
+		e.UserID, e.OwnerKind, e.OwnerID, nullString(e.VideoFileID), e.PositionMS,
+		e.DurationMS, e.Watched, e.UpdatedAt.UnixMilli())
+	if err != nil {
+		return fmt.Errorf("progress: upsert: %w", err)
+	}
+	return nil
+}
+
+// Get returns the stored progress for one item, or ErrNotFound.
+func (s *Store) Get(ctx context.Context, user, kind, id string) (Entry, error) {
+	e, err := scanEntry(s.conn.QueryRowContext(ctx, s.q(`SELECT
+		user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at
+		FROM watch_progress WHERE user_id = ? AND owner_kind = ? AND owner_id = ?`), user, kind, id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return Entry{}, ErrNotFound
+	}
+	if err != nil {
+		return Entry{}, fmt.Errorf("progress: get: %w", err)
+	}
+	return e, nil
+}
+
+// Delete forgets the progress for one item. It is idempotent.
+func (s *Store) Delete(ctx context.Context, user, kind, id string) error {
+	if _, err := s.conn.ExecContext(ctx, s.q(`DELETE FROM watch_progress
+		WHERE user_id = ? AND owner_kind = ? AND owner_id = ?`), user, kind, id); err != nil {
+		return fmt.Errorf("progress: delete: %w", err)
+	}
+	return nil
+}
+
+// ListContinue returns unwatched entries with a non-zero position, newest
+// first.
+func (s *Store) ListContinue(ctx context.Context, user string, limit int) ([]Entry, error) {
+	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT
+		user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at
+		FROM watch_progress
+		WHERE user_id = ? AND watched = FALSE AND position_ms > 0
+		ORDER BY updated_at DESC, owner_id
+		LIMIT ?`), user, limit)
+	if err != nil {
+		return nil, fmt.Errorf("progress: list continue: %w", err)
+	}
+	defer rows.Close()
+
+	out := make([]Entry, 0)
+	for rows.Next() {
+		e, err := scanEntry(rows)
+		if err != nil {
+			return nil, fmt.Errorf("progress: list continue: %w", err)
+		}
+		out = append(out, e)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("progress: list continue: %w", err)
+	}
+	return out, nil
+}
+
+func scanEntry(row interface{ Scan(...any) error }) (Entry, error) {
+	var (
+		e         Entry
+		videoFile sql.NullString
+		updatedAt int64
+	)
+	if err := row.Scan(&e.UserID, &e.OwnerKind, &e.OwnerID, &videoFile, &e.PositionMS,
+		&e.DurationMS, &e.Watched, &updatedAt); err != nil {
+		return Entry{}, err
+	}
+	e.VideoFileID = videoFile.String
+	e.UpdatedAt = time.UnixMilli(updatedAt)
+	return e, nil
+}
+
+func nullString(s string) any {
+	if s == "" {
+		return nil
+	}
+	return s
+}
