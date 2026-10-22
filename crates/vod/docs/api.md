@@ -240,9 +240,13 @@ The matrix is generated from **one table** that the handler also reads, so
 ## 5. Authorizer, Hooks, errors
 
 ```go
-// Authorizer runs on every request the Handler serves, including segments, Range
-// and HEAD. Return a non-nil error to refuse: ErrUnauthorized => 401,
-// ErrForbidden => 403, ErrNotFound => 404, anything else => 500.
+// Authorizer runs on every request the Handler serves, including segments, Range,
+// HEAD and conditional (304) requests. It runs after the route has been parsed
+// (the item ID is known) and before the source is opened, so a denial cannot
+// reveal whether an item exists. Return a non-nil error to refuse:
+// ErrUnauthorized => 401, ErrForbidden => 403, ErrNotFound => 404, anything
+// else => 500. The response is a short status text and carries no
+// WWW-Authenticate (the media server owns the challenge).
 // The root package exports vod.ErrNotFound (an alias of the source error, added
 // with the engine item of stage 2a) so callers can return it.
 type Authorizer func(r *http.Request, id string) error
@@ -252,8 +256,9 @@ type Authorizer func(r *http.Request, id string) error
 // with tokens, or storage URLs (those are credentials).
 //
 // Called synchronously after the work finished (after the response is written for
-// OnRequest). Must return quickly and must not block; a panic in a hook is
-// recovered (the engine logs it through Options.Logger) and never fails the request.
+// OnRequest). Must return quickly and must not block; hooks run outside every
+// engine lock. A panic in a hook is recovered, logged through Options.Logger
+// and never fails the request.
 // RequestEvent and LoadEvent are in-process payloads: they have no JSON tags and
 // no wire form.
 type Hooks struct {
@@ -299,15 +304,22 @@ var (
 
 ## 6. URL grammar and mounting
 
-Today: `/local/<hls|hlsfmp4|dash>/content/<file>/<artifact>`. Proposed:
+Implemented (stage 6):
 
 ```
 /<hls|hlsfmp4|dash>/<id>/<artifact>        e.g.  /hls/9f3a/master.m3u8
 ```
 
 - `Handler()` serves paths **without** a prefix; the media server mounts it with
-  `http.StripPrefix("/video", e.Handler())`. The mount path is the media server's
-  business because manifests are relative-only (handoff §2.5).
+  `http.StripPrefix("/video", e.Handler())`.
+- **Manifests are relative-only.** Every artifact of an item lives in the same
+  directory as the manifest that references it, so every URL a manifest emits
+  is the bare file name (`index-v1-a1.m3u8`, `init-v1-a1.mp4`,
+  `seg-1-v1-a1.ts`, `sub-.vtt`, the iframes URI, `EXT-X-MAP`, DASH
+  `BaseURL`/`SegmentTemplate`). No scheme, host, mount path, item ID or leading
+  slash appears anywhere in a manifest; players resolve each name against the
+  manifest's own URL. The same item therefore works behind any mount and any
+  origin, and signed query strings are the media server's business.
 - `Location(id, Target)` returns the relative path (`hls/9f3a/master.m3u8`); the
   media server prepends its own mount and origin and signs it if it wants.
 - `<id>` is a single path segment, percent-decoded then passed to `Source.Open`.
