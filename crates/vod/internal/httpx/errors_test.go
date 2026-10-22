@@ -9,7 +9,6 @@ import (
 	"net/http"
 	"os"
 	"path/filepath"
-	"strings"
 	"testing"
 
 	"github.com/kownip/vod/internal/source"
@@ -48,22 +47,38 @@ func TestTypedErrorsOnRealPaths(t *testing.T) {
 		}
 	})
 
-	t.Run("nocues mkv is an unreadable container", func(t *testing.T) {
-		_, err := engine.LoadAsset(context.Background(), "avc_aac_nocues.mkv")
+	t.Run("nocues mkv loads (backlog G6)", func(t *testing.T) {
+		asset, err := engine.LoadAsset(context.Background(), "avc_aac_nocues.mkv")
+		if err != nil {
+			t.Fatalf("LoadAsset(avc_aac_nocues.mkv): %v (pipe-written MKVs are supported since G6)", err)
+		}
+		if len(asset.Tracks) != 2 || asset.DurationMillis == 0 {
+			t.Errorf("asset = %d tracks, %d ms", len(asset.Tracks), asset.DurationMillis)
+		}
+	})
+
+	t.Run("truncated nocues mkv is a 404", func(t *testing.T) {
+		dir := t.TempDir()
+		data, err := os.ReadFile(filepath.Join(corpus, "avc_aac_nocues.mkv"))
+		if err != nil {
+			t.Skipf("corpus missing: %v", err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, "short.mkv"), data[:200], 0o600); err != nil {
+			t.Fatal(err)
+		}
+		e, err := NewEngine(source.DirSource{Root: dir}, 4000)
+		if err != nil {
+			t.Fatalf("NewEngine: %v", err)
+		}
+		_, err = e.LoadAsset(context.Background(), "short.mkv")
 		if err == nil {
-			t.Fatal("LoadAsset succeeded for avc_aac_nocues.mkv")
+			t.Fatal("LoadAsset accepted a truncated MKV")
 		}
 		if got := StatusCode(err); got != http.StatusNotFound {
-			t.Errorf("status = %d, want 404 (unchanged)", got)
+			t.Errorf("status = %d, want 404 (%v)", got, err)
 		}
 		if !errors.Is(err, source.ErrNotFound) {
 			t.Errorf("errors.Is(err, source.ErrNotFound) = false: %v", err)
-		}
-		if !errors.Is(err, verr.ErrUnsupportedFormat) {
-			t.Errorf("errors.Is(err, ErrUnsupportedFormat) = false: %v", err)
-		}
-		if !strings.Contains(err.Error(), "segment size is unknown") {
-			t.Errorf("message = %q, want the demuxer's text unchanged", err.Error())
 		}
 	})
 

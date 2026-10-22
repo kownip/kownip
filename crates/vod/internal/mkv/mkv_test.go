@@ -5,7 +5,6 @@ import (
 	"errors"
 	"fmt"
 	"os"
-	"strings"
 	"testing"
 
 	"github.com/kownip/vod/internal/media"
@@ -118,26 +117,23 @@ func TestLastFrameDurationD1(t *testing.T) {
 	}
 }
 
-// TestCuesLessRejected asserts the pipe-written fixture is rejected with the
-// reference's error class (mkv_get_file_layout: segment size is unknown —
-// mkv_format.c:520-525). Classification: VOD_BAD_DATA (→ HTTP 404), carried
-// here by ErrBadData; the unknown-size Segment is a corrupt-for-VOD input,
-// not a bad request.
-func TestCuesLessRejected(t *testing.T) {
+// TestCuesLessAccepted replaces the pre-G6 rejection assertion: a
+// pipe-written fixture (unknown Segment size, no Duration, no Cues) is now
+// accepted by design (backlog G6). The unknown Segment size runs to EOF, the
+// Duration is derived from the frames and the cluster scan replaces the Cues
+// index; the reference's rejection class (VOD_BAD_DATA -> 404) is no longer
+// the contract for this input.
+func TestCuesLessAccepted(t *testing.T) {
 	data := corpusFile(t, "avc_aac_nocues.mkv")
-	_, _, err := ParseAll(data, fullParams())
-	if err == nil {
-		t.Fatal("expected rejection of unknown Segment size, got nil")
+	tracks, md, err := ParseAll(data, fullParams())
+	if err != nil {
+		t.Fatalf("ParseAll(avc_aac_nocues.mkv): %v (the G6 fix accepts pipe-written MKVs)", err)
 	}
-	if !strings.Contains(err.Error(), "segment size is unknown") {
-		t.Fatalf("error %q does not match the reference's class %q", err,
-			"mkv_get_file_layout: segment size is unknown")
+	if errors.Is(err, ErrUnknownSegmentSize) {
+		t.Fatalf("unknown Segment size is still rejected: %v", err)
 	}
-	if !errors.Is(err, ErrBadData) {
-		t.Fatalf("error %v is not ErrBadData (VOD_BAD_DATA → 404)", err)
-	}
-	if !errors.Is(err, ErrUnknownSegmentSize) {
-		t.Fatalf("error %v is not ErrUnknownSegmentSize", err)
+	if len(tracks) == 0 || md.duration == 0 {
+		t.Fatalf("parsed without media: %d tracks, duration %d", len(tracks), md.duration)
 	}
 }
 

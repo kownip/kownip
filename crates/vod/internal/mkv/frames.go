@@ -38,6 +38,26 @@ func getReadFramesRequest(md *baseMetadata, startTime, endTime uint64) (readRequ
 	var out readRequest
 	out.startTime, out.endTime = startTime, endTime
 
+	// Backlog G6: a pipe-written MKV has no Cues and/or no Duration. Without
+	// a time index the window is the whole Segment payload (unknown Segment
+	// size already resolved to EOF by GetFileLayoutSize); the cluster walk
+	// then scans it, and the duration is derived from the parsed frames.
+	// With a known Duration the walk still stops at the end keyframe.
+	if len(md.cues) == 0 || md.durationUnknown {
+		if md.layout.segmentSize == 0 {
+			return out, nil
+		}
+		out.offset = md.layout.positionReference
+		out.size = md.layout.segmentSize
+		out.startTime = 0
+		out.endTime = md.duration
+		if md.durationUnknown {
+			out.endTime = maxUint64
+		}
+		out.hasFrames = true
+		return out, nil
+	}
+
 	readOffset := maxUint64
 	var initialTime uint64
 	var prevClusterPos = maxUint64
@@ -92,10 +112,10 @@ func getReadFramesRequest(md *baseMetadata, startTime, endTime uint64) (readRequ
 				// That code is dead upstream (Matroska input is disabled in
 				// the shipped build, CONTEXT.md §0) and never validated; no
 				// working behaviour changes, only the error becomes a read.
-				// Cues are mandatory (GetFileLayout rejects a missing Cues
-				// position), so prevClusterPos is valid whenever a real cue
-				// was seen; with no cues at all this still yields no-frames
-				// below instead of the C's error.
+				// Cues are optional since backlog G6 (a pipe-written file
+				// has none; getReadFramesRequest then plans the whole
+				// Segment payload), so with no cues at all this still yields
+				// no-frames here instead of the C's error.
 				readOffset = prevClusterPos
 				initialTime = prevTime
 			}
@@ -916,7 +936,39 @@ func parseFrameWindow(window []byte, md *baseMetadata, windowBase uint64) error 
 		md.tracks[i].TotalFramesDuration = tc.totalDuration
 		md.tracks[i].FirstFrameTimeOffset = tc.firstTimecode
 	}
+	if md.durationUnknown {
+		md.deriveDuration(p.tracks)
+	}
 	return nil
+}
+
+// deriveDuration fills a missing Segment Duration from the parsed frames
+// (backlog G6): the media end is the largest track end, where a track's end
+// is its first recorded timecode plus the total of its (retiled) frame
+// durations. Every track then shares that duration, which is the rule the
+// normal metadata path applies when Info carries one.
+func (m *baseMetadata) deriveDuration(tracks []*trackParseCtx) {
+	var maxEnd uint64
+	for _, tc := range tracks {
+		if tc.frameCount == 0 {
+			continue
+		}
+		end := tc.firstTimecode + tc.totalDuration
+		if end > maxEnd {
+			maxEnd = end
+		}
+	}
+	if maxEnd == 0 {
+		return
+	}
+	m.duration = maxEnd
+	m.durationUnknown = false
+	millis := uint32(media.RescaleTime(maxEnd, m.timescale, 1000))
+	for i := range m.tracks {
+		m.tracks[i].MediaInfo.Duration = maxEnd
+		m.tracks[i].MediaInfo.FullDuration = maxEnd
+		m.tracks[i].MediaInfo.DurationMillis = millis
+	}
 }
 
 // Demuxer implements media.Demuxer (vod/media_format.h:335-400, mkv_format

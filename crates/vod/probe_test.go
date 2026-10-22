@@ -10,10 +10,14 @@ import (
 	"context"
 	"encoding/json"
 	"flag"
+	"net/http"
+	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
+	"regexp"
 	"strconv"
+	"strings"
 	"testing"
 
 	"github.com/kownip/vod/internal/httpx"
@@ -256,9 +260,21 @@ func probeWantCorpus() []struct {
 			},
 		}},
 		{"avc_aac_nocues.mkv", wantProbe{
-			// §4.2 #10: no Duration element; parseMetadata rejects it, so
-			// Probe fails exactly like the serving path (known deviation).
-			err: true,
+			// Backlog G6: pipe-written Matroska (unknown Segment size, no
+			// Duration, no Cues) now parses: the duration is derived from
+			// the frames and the cluster scan replaces the Cues index. Same
+			// streams as avc_aac.mkv (12021 ms container duration); the
+			// derived end is 12031 ms, within the audit's 100 ms tolerance.
+			container: "matroska", durationMS: 12031, bitrateBPS: 2129893,
+			tracks: []wantTrack{
+				{
+					index: 0, number: 1, typ: TrackVideo,
+					codec: "avc1.42c01e", codecName: "h264", language: "und",
+					isDefault: false, forced: false, durationMS: 12031, bitrateBPS: 1996082,
+					video: avcVideo(640, 360, mkvRate),
+				},
+				audioTrack(1, 1, "mp4a.40.2", "aac", "und", aac(2, "stereo"), false, 12031, 127986),
+			},
 		}},
 		{"subs_en.vtt", wantProbe{
 			// §4.2 #9: codec is "" for subtitles, duration is the cue
@@ -531,7 +547,7 @@ func TestProbeClosesTheSourceFile(t *testing.T) {
 // no more bytes than the file holds, even for a cold full-range MKV parse.
 func TestProbeMKVReadsAtMostFileSize(t *testing.T) {
 	dir := probeCorpusDir(t)
-	for _, name := range []string{"avc_aac.mkv", "avc_flac.mkv", "vp9_opus.mkv"} {
+	for _, name := range []string{"avc_aac.mkv", "avc_aac_nocues.mkv", "avc_flac.mkv", "vp9_opus.mkv"} {
 		t.Run(name, func(t *testing.T) {
 			path := filepath.Join(dir, name)
 			st, err := os.Stat(path)
@@ -553,6 +569,99 @@ func TestProbeMKVReadsAtMostFileSize(t *testing.T) {
 			}
 		})
 	}
+}
+
+// probeGet fetches path through the handler and requires a non-empty 200.
+func probeGet(t *testing.T, h http.Handler, path string) []byte {
+	t.Helper()
+	rec := httptest.NewRecorder()
+	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://vod.test"+path, nil))
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET %s: status %d: %s", path, rec.Code, rec.Body.String())
+	}
+	if rec.Body.Len() == 0 {
+		t.Fatalf("GET %s: empty body", path)
+	}
+	return rec.Body.Bytes()
+}
+
+// probeFirstURI returns the first playlist URI (the first non-comment line).
+func probeFirstURI(body []byte) string {
+	for _, line := range strings.Split(string(body), "\n") {
+		line = strings.TrimSpace(line)
+		if line != "" && !strings.HasPrefix(line, "#") {
+			return line
+		}
+	}
+	return ""
+}
+
+var (
+	probeAttrRe = regexp.MustCompile(`(?:initialization|media)="([^"]*)"`)
+	probeRepRe  = regexp.MustCompile(`(?s)<Representation[^>]*\bid="([^"]+)"`)
+)
+
+// TestNoCuesServesLikeAnMKV is the end-to-end G6 contract: Probe describes
+// the pipe-written fixture and every protocol serves a manifest whose listed
+// playlist, init and first segment are real non-empty bodies. The normal MKV
+// with the same streams is the reference for the media shape.
+func TestNoCuesServesLikeAnMKV(t *testing.T) {
+	dir := probeCorpusDir(t)
+	const name = "avc_aac_nocues.mkv"
+	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
+		t.Skipf("corpus file missing: %v", err)
+	}
+	e, err := New(Options{Root: dir})
+	if err != nil {
+		t.Fatalf("New: %v", err)
+	}
+	h := e.Handler()
+
+	info, err := e.Probe(context.Background(), name)
+	if err != nil {
+		t.Fatalf("Probe: %v", err)
+	}
+	if info.Container != "matroska" || info.DurationMS == 0 || len(info.Tracks) != 2 {
+		t.Fatalf("Probe = container %q, %d ms, %d tracks", info.Container, info.DurationMS, len(info.Tracks))
+	}
+
+	for _, proto := range []string{"hls", "hlsfmp4"} {
+		master := probeGet(t, h, "/"+proto+"/"+name+"/master.m3u8")
+		playlist := probeFirstURI(master)
+		if playlist == "" {
+			t.Fatalf("%s master lists no playlist: %s", proto, master)
+		}
+		media := probeGet(t, h, "/"+proto+"/"+name+"/"+playlist)
+		first := probeFirstURI(media)
+		if first == "" {
+			t.Fatalf("%s playlist lists no segment: %s", proto, media)
+		}
+		segBody := probeGet(t, h, "/"+proto+"/"+name+"/"+first)
+		// The same streams in avc_aac.mkv must produce the same segment
+		// sample bytes: the G6 fallback must not shift the timeline.
+		if _, err := os.Stat(filepath.Join(dir, "avc_aac.mkv")); err == nil {
+			refBody := probeGet(t, h, "/"+proto+"/avc_aac.mkv/"+first)
+			if !bytes.Equal(segBody, refBody) {
+				t.Errorf("%s %s: segment bytes differ from avc_aac.mkv (%d vs %d bytes)",
+					proto, first, len(segBody), len(refBody))
+			}
+		}
+	}
+
+	mpd := probeGet(t, h, "/dash/"+name+"/manifest.mpd")
+	attrs := probeAttrRe.FindAllStringSubmatch(string(mpd), -1)
+	rep := probeRepRe.FindStringSubmatch(string(mpd))
+	if len(attrs) < 2 || rep == nil {
+		t.Fatalf("DASH manifest lacks SegmentTemplate/Representation: %s", mpd)
+	}
+	expand := func(tpl string) string {
+		tpl = strings.ReplaceAll(tpl, "$RepresentationID$", rep[1])
+		tpl = strings.ReplaceAll(tpl, "$Number$", "1")
+		return tpl
+	}
+	// attrs[0] is initialization, attrs[1] is media (document order).
+	probeGet(t, h, "/dash/"+name+"/"+expand(attrs[0][1]))
+	probeGet(t, h, "/dash/"+name+"/"+expand(attrs[1][1]))
 }
 
 // TestProbeContainerNameWebM pins the EBML DocType retention: a Matroska

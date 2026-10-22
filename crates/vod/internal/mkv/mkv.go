@@ -26,9 +26,10 @@ var (
 	ErrBadData = errors.New("mkv: bad data")
 	// ErrBadRequest ports VOD_BAD_REQUEST.
 	ErrBadRequest = errors.New("mkv: bad request")
-	// ErrUnknownSegmentSize is the unknown-Segment-size rejection (fatal for
-	// files written through a pipe): "mkv_get_file_layout: segment size is
-	// unknown" (mkv_format.c:520-525). It wraps ErrBadData.
+	// ErrUnknownSegmentSize is the reference's unknown-Segment-size rejection
+	// ("mkv_get_file_layout: segment size is unknown", mkv_format.c:520-525).
+	// It is retained for compatibility but no longer returned (backlog G6:
+	// an unknown Segment size now means "to end of file").
 	ErrUnknownSegmentSize = errors.New("mkv_get_file_layout: segment size is unknown")
 )
 

@@ -14,12 +14,13 @@
 //	  avc_aac.mkv      3 calls, 3 202 021 bytes == file size
 //	  avc_flac.mkv     3 calls, 3 163 796 bytes == file size
 //	  vp9_opus.mkv     3 calls, 667 087 bytes == file size
-//	  avc_aac_nocues   1 call,  65 536 bytes, fails (unknown Segment size)
+//	  avc_aac_nocues   2 calls, 3 203 094 bytes == file size (G6: full scan)
 //	Cold master/manifest:
 //	  MP4/MOV          1-2 calls, same bytes as Probe
 //	  MKV              3 calls, file size + 65 536 (the head read is not
 //	                   memoised on the serving path; Probe memoises it)
-//	  nocues           1 call, 65 536 bytes, 404 (fails in identification)
+//	  nocues           2 calls, file size (the head is reused as the window
+//	                   prefix on the full-segment scan)
 //	  vp9 over HLS     400 after the same parse as the DASH cell
 //	Warm manifest (same engine): 0 ReadAt, 0 Open.
 //	Warm segment after the load: 1 span read, 0 Open (both tracks share one
@@ -204,15 +205,15 @@ func profiles() []profile {
 				cellFor("dash", "vp9_opus.mkv", webmSegment, http.StatusOK, 3, 731963),
 			},
 		},
-		// No Cues: identification fails after the head read; every location
-		// is a 404 and Probe fails the same way (known deviation).
+		// No Cues / no Duration (backlog G6): the full Segment payload is
+		// read, but the head is reused for the window prefix, so the cold
+		// cost is exactly one file in 2 ReadAt calls.
 		{
-			name: "avc_aac_nocues.mkv", sizeBytes: 3203094, probeCalls: 1, probeBytes: 65536,
-			probeErr: "segment size is unknown", avTracks: 0,
+			name: "avc_aac_nocues.mkv", sizeBytes: 3203094, probeCalls: 2, probeBytes: 3203094, avTracks: 2,
 			cells: []cell{
-				cellFor("hls", "avc_aac_nocues.mkv", "", http.StatusNotFound, 1, 65536),
-				cellFor("hlsfmp4", "avc_aac_nocues.mkv", "", http.StatusNotFound, 1, 65536),
-				cellFor("dash", "avc_aac_nocues.mkv", "", http.StatusNotFound, 1, 65536),
+				cellFor("hls", "avc_aac_nocues.mkv", "seg-1-v1-a1.ts", http.StatusOK, 2, 3203094),
+				cellFor("hlsfmp4", "avc_aac_nocues.mkv", "seg-1-v1-a1.m4s", http.StatusOK, 2, 3203094),
+				cellFor("dash", "avc_aac_nocues.mkv", fmp4Segment, http.StatusOK, 2, 3203094),
 			},
 		},
 	}
@@ -367,7 +368,7 @@ func TestHighLatencyProbeManifestSegment(t *testing.T) {
 // TestHighLatencyIndexWarm covers (d): with the persistent MKV index a warm
 // master costs at most 2 ReadAt calls (head only). Measured: 0 calls, 1 Open
 // (the index lookup precedes the head read; the Open exists to read Version).
-// A no-Cues MKV never writes an index, so it stays a miss and 404.
+// Every MKV is indexable, including a Cues-less/Duration-less one (G6).
 func TestHighLatencyIndexWarm(t *testing.T) {
 	dir := sourceCorpus(t)
 	cases := []struct {
@@ -380,7 +381,7 @@ func TestHighLatencyIndexWarm(t *testing.T) {
 		{"avc_aac.mkv", "/hls/avc_aac.mkv/master.m3u8", http.StatusOK, 1, 0},
 		{"avc_flac.mkv", "/hls/avc_flac.mkv/master.m3u8", http.StatusOK, 1, 0},
 		{"vp9_opus.mkv", "/dash/vp9_opus.mkv/manifest.mpd", http.StatusOK, 1, 0},
-		{"avc_aac_nocues.mkv", "/hls/avc_aac_nocues.mkv/master.m3u8", http.StatusNotFound, 0, 1},
+		{"avc_aac_nocues.mkv", "/hls/avc_aac_nocues.mkv/master.m3u8", http.StatusOK, 1, 0},
 	}
 	for _, tc := range cases {
 		tc := tc
@@ -388,7 +389,7 @@ func TestHighLatencyIndexWarm(t *testing.T) {
 			st := newIndexStore(t, indexDB(t))
 
 			// Cold engine populates the store (Probe is the uncached parse
-			// path; for a no-Cues MKV it fails and writes nothing).
+			// path; its index write runs off the response path).
 			e1, _ := engineWith(t, dir, st)
 			_, _, perr := e1.ProbeAsset(context.Background(), tc.name)
 			e1.FlushIndexWrites()

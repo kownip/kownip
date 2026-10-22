@@ -97,8 +97,8 @@ func TestEngineProbeErrors(t *testing.T) {
 	}
 
 	_, err = e.Probe(context.Background(), "avc_aac_nocues.mkv")
-	if !errors.Is(err, vod.ErrNotFound) || !errors.Is(err, vod.ErrUnsupportedFormat) {
-		t.Errorf("nocues MKV: errors.Is(ErrNotFound/ErrUnsupportedFormat) = false: %v", err)
+	if err != nil {
+		t.Errorf("nocues MKV (backlog G6): Probe failed: %v", err)
 	}
 }
 

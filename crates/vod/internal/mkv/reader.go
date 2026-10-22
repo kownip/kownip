@@ -30,17 +30,31 @@ type fileLayout struct {
 }
 
 type sectionPos struct {
-	id    uint32
-	index int    // SectionInfo/Tracks/Cues
-	pos   uint64 // Segment-relative until resolved, then absolute
+	id      uint32
+	index   int    // SectionInfo/Tracks/Cues
+	pos     uint64 // Segment-relative until resolved, then absolute
+	present bool   // a SeekEntry named this section
 }
 
-// GetFileLayout ports mkv_get_file_layout (vod/mkv/mkv_format.c:472-558):
-// EBML header, Segment id + known size, then the SeekHead entries for
-// Info/Tracks/Cues, resolved against the Segment payload offset and sorted
-// into file order. An unknown Segment size is rejected: files written through
-// a pipe cannot be indexed (mkv_format.c:520-525).
+// GetFileLayout is the whole-buffer form of GetFileLayoutSize: an unknown
+// Segment size runs to the end of the supplied bytes.
 func GetFileLayout(buf []byte) (*fileLayout, error) {
+	return GetFileLayoutSize(buf, uint64(len(buf)))
+}
+
+// GetFileLayoutSize ports mkv_get_file_layout (vod/mkv/mkv_format.c:472-558):
+// EBML header, Segment id + size, then the SeekHead entries for
+// Info/Tracks/Cues, resolved against the Segment payload offset and sorted
+// into file order.
+//
+// Deviation (backlog G6): an unknown (all-ones) Segment size is accepted and
+// means "to end of file", using fileSize — the size the caller knows from the
+// source. Files written through a pipe carry it and are otherwise normal
+// Matroska; the reference rejected them (mkv_format.c:520-525) because the
+// nginx input layer could not seek. A missing Cues seek entry is likewise
+// accepted: the frame reader falls back to the cluster scan. Info and Tracks
+// remain mandatory.
+func GetFileLayoutSize(buf []byte, fileSize uint64) (*fileLayout, error) {
 	c := &ebml.Cursor{Buf: buf, Pos: 0, End: len(buf)}
 	if _, err := c.ParseHeader(); err != nil {
 		return nil, fmt.Errorf("mkv_get_file_layout: ebml header: %w", err)
@@ -56,31 +70,39 @@ func GetFileLayout(buf []byte) (*fileLayout, error) {
 	if err != nil {
 		return nil, fmt.Errorf("mkv_get_file_layout: segment size: %w", err)
 	}
-	// port of mkv_format.c:520-525
-	if ebml.IsUnknownSize(segSize, sizeLen) {
-		return nil, fmt.Errorf("%w: %w", ErrUnknownSegmentSize, ErrBadData)
-	}
-	layout := &fileLayout{segmentSize: segSize}
+	layout := &fileLayout{}
 	layout.positionReference = uint64(c.Pos)
+	if ebml.IsUnknownSize(segSize, sizeLen) {
+		if fileSize < layout.positionReference {
+			return nil, fmt.Errorf("mkv_get_file_layout: file size %d is below the segment payload: %w",
+				fileSize, ErrBadData)
+		}
+		segSize = fileSize - layout.positionReference
+	}
+	layout.segmentSize = segSize
 
 	positions := make([]sectionPos, sectionFileCount)
 	specs := seekHeadSpecs(positions)
 	if err := c.ParseSingle(specs); err != nil {
 		return nil, fmt.Errorf("mkv_get_file_layout: seekhead: %w", err)
 	}
+	layout.positions = make([]sectionPos, 0, sectionFileCount)
 	for i := range positions {
-		if positions[i].pos == 0 {
-			return nil, fmt.Errorf("mkv_get_file_layout: missing position for index %d: %w", i, ErrBadData)
+		if !positions[i].present {
+			if i == SectionInfo || i == SectionTracks {
+				return nil, fmt.Errorf("mkv_get_file_layout: missing position for index %d: %w", i, ErrBadData)
+			}
+			continue // Cues are optional (G6: cluster-scan fallback)
 		}
 		positions[i].pos += layout.positionReference
+		layout.positions = append(layout.positions, positions[i])
 	}
 	// port of the qsort at mkv_format.c:551-555: file order optimises reading
-	for i := 1; i < len(positions); i++ {
-		for j := i; j > 0 && positions[j].pos < positions[j-1].pos; j-- {
-			positions[j], positions[j-1] = positions[j-1], positions[j]
+	for i := 1; i < len(layout.positions); i++ {
+		for j := i; j > 0 && layout.positions[j].pos < layout.positions[j-1].pos; j-- {
+			layout.positions[j], layout.positions[j-1] = layout.positions[j-1], layout.positions[j]
 		}
 	}
-	layout.positions = positions
 	return layout, nil
 }
 
@@ -108,7 +130,7 @@ func seekHeadSpecs(positions []sectionPos) []*ebml.Spec {
 			index = SectionCues
 		}
 		if index >= 0 {
-			positions[index] = sectionPos{id: uint32(id), index: index, pos: pos}
+			positions[index] = sectionPos{id: uint32(id), index: index, pos: pos, present: true}
 		}
 		return nil
 	}
@@ -505,12 +527,16 @@ func nativeName(id media.LanguageID, langStr string) string {
 // parsed tracks plus the Cues index and the frame-window state carried across
 // the read-frames AGAIN boundary.
 type baseMetadata struct {
-	tracks      []media.Track
-	timescale   uint32
-	duration    uint64 // track-timescale ticks
-	cues        []cueEntry
-	layout      fileLayout
-	defaultDurs []uint64 // per track, rescaled to timescale; D1 fallback
+	tracks    []media.Track
+	timescale uint32
+	duration  uint64 // track-timescale ticks
+	// durationUnknown records that Info carried no usable Duration
+	// (backlog G6): the reader then plans a full-segment frame window and
+	// derives the duration from the parsed frames.
+	durationUnknown bool
+	cues            []cueEntry
+	layout          fileLayout
+	defaultDurs     []uint64 // per track, rescaled to timescale; D1 fallback
 
 	startTime     uint64
 	endTime       uint64
@@ -559,9 +585,10 @@ func parseMetadata(p media.ParseParams, parts [][]byte, src sourceTags) (*baseMe
 		return nil, fmt.Errorf("mkv_metadata_parse: timescale does not divide 1e9: %w", ErrBadData)
 	}
 	if info.duration == 0 {
-		return nil, fmt.Errorf("mkv_metadata_parse: duration is zero: %w", ErrBadData)
-	}
-	if info.duration > float64(uint64(media.MaxDurationSec)*uint64(timescale)) {
+		// Backlog G6: a pipe-written MKV omits the Segment Duration. The
+		// frames carry the timeline, so the duration is derived after the
+		// cluster scan instead of rejecting the file.
+	} else if info.duration > float64(uint64(media.MaxDurationSec)*uint64(timescale)) {
 		return nil, fmt.Errorf("mkv_metadata_parse: duration too big: %w", ErrBadData)
 	}
 	raw, err := parseTracks(parts[SectionTracks])
@@ -584,11 +611,12 @@ func parseMetadata(p media.ParseParams, parts [][]byte, src sourceTags) (*baseMe
 		layout.segmentSize = binary.LittleEndian.Uint64(parts[SectionLayout][8:])
 	}
 	md := &baseMetadata{
-		tracks:    tracks,
-		timescale: timescale,
-		duration:  uint64(info.duration),
-		cues:      cues,
-		layout:    layout,
+		tracks:          tracks,
+		timescale:       timescale,
+		duration:        uint64(info.duration),
+		durationUnknown: info.duration == 0,
+		cues:            cues,
+		layout:          layout,
 	}
 	for i := range raw {
 		_ = i
@@ -628,6 +656,11 @@ type metadataReader struct {
 	section   int
 	sections  [SectionCount][]byte
 	sizeLimit uint64
+	// fileSize is the source's total size when the caller knows it (the
+	// engine's ReadAt path). It resolves an unknown Segment size to the end
+	// of the file (backlog G6). Zero means "use the supplied buffer's end",
+	// which is right for the whole-file parse.
+	fileSize uint64
 	// docType is the EBML DocType ("matroska" or "webm"). Retained so a Probe
 	// can report the container honestly instead of collapsing both to
 	// "matroska" (the header parse used to discard it).
@@ -658,6 +691,15 @@ func InitMetadataReader(buf []byte, maxMetadataSize uint64) (*metadataReader, er
 // "webm"). The engine copies it onto the asset for Probe.
 func (r *metadataReader) DocType() string { return r.docType }
 
+// SetFileSize supplies the source's total size, used to resolve an unknown
+// Segment size (backlog G6). The engine's ReadAt path calls it before the
+// first ReadMetadata; the whole-file path leaves it zero.
+func (r *metadataReader) SetFileSize(size int64) {
+	if size > 0 {
+		r.fileSize = uint64(size)
+	}
+}
+
 // ReadMetadata implements media.MetadataReader. Offset is an absolute file
 // offset; buf holds file[offset:offset+len(buf)).
 func (r *metadataReader) ReadMetadata(offset uint64, buf []byte) ([][]byte, media.ReadRequest, error) {
@@ -665,7 +707,11 @@ func (r *metadataReader) ReadMetadata(offset uint64, buf []byte) ([][]byte, medi
 		if offset != 0 {
 			return nil, media.ReadRequest{}, fmt.Errorf("mkv reader: first read must start at 0: %w", ErrBadData)
 		}
-		layout, err := GetFileLayout(buf)
+		fileSize := r.fileSize
+		if fileSize == 0 {
+			fileSize = uint64(len(buf))
+		}
+		layout, err := GetFileLayoutSize(buf, fileSize)
 		if err != nil {
 			if errors.Is(err, ebml.ErrBadData) && uint64(len(buf)) < r.maxSize {
 				// Possibly just a short head buffer; ask for more before
@@ -676,7 +722,7 @@ func (r *metadataReader) ReadMetadata(offset uint64, buf []byte) ([][]byte, medi
 		}
 		r.layout = layout
 	}
-	for r.section < sectionFileCount {
+	for r.section < len(r.layout.positions) {
 		sp := r.layout.positions[r.section]
 		want := [...]uint32{IDInfo, IDTracks, IDCues}[sp.index]
 		// Pause unless the whole section (id+size+payload) is present.

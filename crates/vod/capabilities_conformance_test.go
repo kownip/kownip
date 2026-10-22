@@ -79,6 +79,7 @@ var conformanceGaps = map[string]string{
 	"avc_aac_allkey.mp4|dash|webm":    "G11",
 	"avc_aac_faststart.mp4|dash|webm": "G11",
 	"avc_aac_negcts.mp4|dash|webm":    "G11",
+	"avc_aac_nocues.mkv|dash|webm":    "G11",
 	"avc_aac_vfr.mp4|dash|webm":       "G11",
 	"avc_ac3.mp4|dash|webm":           "G11",
 	"avc_flac.mkv|dash|webm":          "G11",

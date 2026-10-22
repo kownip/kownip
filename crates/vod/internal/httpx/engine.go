@@ -736,6 +736,9 @@ func (e *Engine) parseMP4Asset(f io.ReaderAt, id string, size int64, modTime tim
 // retime needs the presentation successor past the window end), which would
 // change body bytes (internal/mkv TestWindowedTail* pins both cases).
 func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime time.Time, mr media.MetadataReader, head []byte) (*Asset, error) {
+	// A pipe-written MKV has an unknown Segment size (backlog G6): the
+	// reader resolves it to the end of the file, so it needs the size.
+	setReaderFileSize(mr, size)
 	demux := mkv.Demuxer{}
 	var parts [][]byte
 	var offset uint64
@@ -816,7 +819,11 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	if end := req.Offset + want; end > uint64(size) {
 		want = uint64(size) - req.Offset
 	}
-	window, err := e.readAt(f, req.Offset, want, false, req.Flags)
+	// A full-segment window (no Cues / no Duration, backlog G6) starts at
+	// the Segment payload, inside the head just read. Reusing those bytes
+	// keeps a Probe at or below one file's worth of reads instead of reading
+	// the head twice.
+	window, err := e.readFrameWindow(f, req.Offset, want, req.Flags, head)
 	if err != nil {
 		return nil, err
 	}
@@ -830,6 +837,42 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	}
 	asset.DurationMillis = assetTotalDuration(asset.Tracks)
 	return asset, nil
+}
+
+// setReaderFileSize tells a metadata reader the source's total size when it
+// can use it. Only the MKV reader does (an unknown Segment size resolves to
+// the end of the file, backlog G6); other readers ignore it.
+func setReaderFileSize(mr media.MetadataReader, size int64) {
+	if fs, ok := mr.(interface{ SetFileSize(int64) }); ok {
+		fs.SetFileSize(size)
+	}
+}
+
+// readFrameWindow serves one frame-data window. When it starts inside the
+// already-read head, those bytes are reused instead of read a second time;
+// the remainder is a normal ReadAt (counted like every metadata read). This
+// keeps a full-segment window (backlog G6) within one file's worth of bytes.
+func (e *Engine) readFrameWindow(f io.ReaderAt, offset, size uint64, flags uint32, head []byte) ([]byte, error) {
+	if size == 0 || offset >= uint64(len(head)) {
+		return e.readAt(f, offset, size, false, flags)
+	}
+	end := offset + size
+	prefixEnd := uint64(len(head))
+	if prefixEnd > end {
+		prefixEnd = end
+	}
+	prefix := head[offset:prefixEnd]
+	if prefixEnd == end {
+		return append([]byte(nil), prefix...), nil
+	}
+	rest, err := e.readAt(f, prefixEnd, end-prefixEnd, false, flags)
+	if err != nil {
+		return nil, err
+	}
+	window := make([]byte, 0, int(prefixEnd-offset)+len(rest))
+	window = append(window, prefix...)
+	window = append(window, rest...)
+	return window, nil
 }
 
 // assetTotalDuration is the "longest track wins" summary (mp4_parser.c:2980-2985)
@@ -898,6 +941,7 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 	}
 	// Drive the metadata reader to completion from the whole-file buffer.
 	// Offsets are file positions, so every follow-up read is a slice.
+	setReaderFileSize(mr, int64(len(data)))
 	var parts [][]byte
 	offset := uint64(0)
 	buf := head
@@ -1044,10 +1088,10 @@ func mapDemuxerError(err error) error {
 	if isBadRequestError(err) {
 		return BadRequest("%s", err.Error())
 	}
-	// Containers the engine recognises but cannot read: a pipe-written MKV
-	// with an unknown Segment size and a fragmented MP4. Both keep the
-	// reference's 404 class and message; the typed cause is what stage 6
-	// Part C adds.
+	// Containers the engine recognises but cannot read: a fragmented MP4.
+	// It keeps the reference's 404 class and message; the typed cause is
+	// what stage 6 Part C adds. (A pipe-written MKV with an unknown Segment
+	// size used to be here; backlog G6 reads it to EOF instead.)
 	if isUnsupportedContainerError(err) {
 		return unsupportedFormat("%s", err.Error())
 	}
@@ -1448,10 +1492,10 @@ func isBadRequestError(err error) bool {
 }
 
 // isUnsupportedContainerError reports the recognised-but-unreadable container
-// classes (stage 6 Part C): an MKV whose Segment size is unknown (pipe-written)
-// and a fragmented MP4.
+// classes (stage 6 Part C): a fragmented MP4. An MKV with an unknown Segment
+// size is readable since backlog G6 (it runs to EOF).
 func isUnsupportedContainerError(err error) bool {
-	return errors.Is(err, mkv.ErrUnknownSegmentSize) || errors.Is(err, mp4.ErrFragmented)
+	return errors.Is(err, mp4.ErrFragmented)
 }
 
 // SegmentConf exposes the segmenter config (durations mode, max segment
