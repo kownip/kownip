@@ -22,26 +22,24 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 4.4 TMDB TV provider (after 4.1)
 - [x] 4.5 Show browse (after 4.1)
 - [x] 4.6 Episode playback and progress (after 2.1, 4.3, 4.5)
-- [ ] 5.1 Web UI (decided: React SPA; start only on go-ahead)
+- [ ] 5.1 Web UI (deferred, not scheduled; see Phase 5)
 - [ ] 6.1 Hooks consumer
-- [ ] 6.2 `Invalidate` on change
+- [x] 6.2 `Invalidate` on change
 - [ ] 6.3 Postgres contract tests
 - [ ] 6.4 Metrics (only if wanted)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
 
-Done and committed: config, SQLite/Postgres layer + migration `0001_init.sql`, `storage/local` Source,
-scanner (movies) with rescan/soft-delete/purge, generic job runner (`platform/jobs`), TMDB metadata
-service with manual refresh, `app` composition root, real vod engine wired in, HTTP server with
-libraries, scan, metadata refresh, jobs, movie browse (`GET /api/v1/libraries/{id}/movies`), movie
-detail (`GET /api/v1/movies/{id}`, files and tracks), artwork (`GET /images/movies/{id}/{poster|backdrop}`),
-and `/video/` mounted to vod with no Authorizer.
+Phases 0-4 are merged on `main`: config, SQLite/Postgres layer (migrations 0001-0003), local storage,
+scanner for movies and shows (rescan, soft-delete, purge, periodic scans), job runner, TMDB metadata for
+movies and series, `app` composition root, real vod engine, and an HTTP server with libraries (create,
+patch, delete), scan, jobs, movie and show browse, artwork, signed playback links, the playback endpoint
+(movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
+links (no authentication).
 
-Uncommitted: a malformed-query-string fix in `internal/catalog/browse/http.go` + test (done, review and commit: task 0.1).
-
-Not built: playback start and signed links, watch progress, DELETE library, periodic rescans,
-shows (series/seasons/episodes), web UI, activity hooks, accounts.
+Not built: web UI (deferred), activity hooks, accounts, transcode (vod-dependent, backlog B5). Metadata
+refresh over HTTP works for movies only (see "Verification debt").
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -207,8 +205,8 @@ ones (create/upsert, get, list with cursor, files for episode). Tests via the st
 
 **4.2 Filename parser** (`internal/catalog/scan/parse*.go`, behind the existing parse function seam): `Show Name
 (Year)/Season 01/Show Name - S01E02 - Title.ext`, `1x02`, scene `Show.Name.S01E02.`, multi-episode
-`S01E01E02` / `S01E01-E02` (one file, several episodes: decide how the schema represents this and write it
-down before coding; ask the integrator if `video_files.owner_id` single-owner is a blocker). Table tests.
+`S01E01E02` / `S01E01-E02` (one file, several episodes: decided, one `video_files` row with `owner_id` = the first
+episode; the parser returns an ordered list of episode refs). Table tests.
 
 **4.3 Scanner for shows** (`internal/catalog/scan`): library kind `shows`; same rescan/soft-delete semantics
 as movies; lift the `kind` validation in `libraries` to allow `shows`.
@@ -219,20 +217,54 @@ fields as for movies; images (poster/backdrop for series and season, thumb for e
 hand-written, so mark them as unverified (see "Verification debt").
 
 **4.5 Browse** (`internal/catalog/browse`): `GET /api/v1/libraries/{id}/series`, `GET /api/v1/series/{id}`
-(seasons), `GET /api/v1/series/{id}/seasons/{n}/episodes` or `GET /api/v1/seasons/{id}/episodes`,
+(seasons), `GET /api/v1/seasons/{id}/episodes`,
 `GET /api/v1/episodes/{id}`; images routes for series/season/episode.
 
 **4.6 Playback + progress for episodes.** `items/{id}` resolves movie or episode (consumer interface
 returns `owner_kind`); progress and continue-watching include episodes; "next episode" in the playback
 response.
 
-## Phase 5: web UI (decided 2026-10-22; not started — build only on explicit go-ahead)
+## Phase 5: web UI (deferred: not planned, do not build)
 
-Decision: React SPA, embedded build (Node toolchain in `web/`) served under `/assets` with an index.html
-fallback for GETs outside the reserved prefixes; single-binary deployment unchanged. Rationale: client-side
-state again — persistent player across navigation, playback preload (gated on intent/connection signals),
-pagination prefetch (data layer), bandwidth inference from playback telemetry instead of active probing.
-Reserved-prefix collision test is mandatory when Phase 5 starts.
+Status: deferred (user, 2026-10-22). Do not start, brief, or scaffold `web/`. The decision and client contract
+below are kept so they are not lost if the UI is picked up later.
+
+**Decision.** React SPA: a Vite/React build in `web/`, embedded with `go:embed` and served under `/assets`, with
+`index.html` as the fallback for GETs outside the reserved prefixes. Single-binary deployment unchanged. (Open
+question 4, answered: the client-side optimizations below need an app, not served pages.)
+
+**Client contract (agreed; do not re-litigate in subagent briefs).**
+
+- One HTML document per session. After boot the client owns routing (History API); `/api/v1` is data, `/images`
+  is artwork, `/video` is media. The server never renders a page.
+- Routing: screens are paths (`/libraries`, `/libraries/{id}`, `/series/{id}`, `/play/{itemId}`); overlays are
+  search params (`?item=`) so the base screen stays mounted and Back dismisses the layer instead of leaving the
+  app; the player is a route, not an overlay. The URL is the only durable state — refresh restores whatever it
+  encodes; transient view state that must survive a refresh (grid scroll, filters) goes to `sessionStorage`.
+  In-memory-only screen state is a bug.
+- Because every view is reachable by URL, the fallback is mandatory: a refresh on a deep link boots the app.
+- API notes for the client: list responses are lean cards (`poster_url`/`thumb_url` present only when the image
+  exists, `playable` flags, opaque cursors, `next_cursor: null` ends the list); detail endpoints carry the fat
+  model (movie/series add `backdrop_url` beside the poster; series embed seasons). Use image URLs verbatim
+  (server-relative, unsigned). `POST /api/v1/items/{id}/playback` returns `{url, expires_at}`; never build
+  `/video` URLs in the client.
+- Entry cost: route-level code splitting, player (and hls.js once transcode lands) lazily loaded, modulepreload
+  for entry chunks, boot data fetched in parallel with the bundle, skeleton shell for first paint.
+- Memory discipline (long-lived tab): virtualize grids, cap the query cache, one uniform player teardown
+  (`src=""`, `load()`, revoke object URLs, destroy hls.js), every effect/subscription cleans up on unmount.
+  Review checklist, not a later optimization.
+
+**Static mount.** Live in `internal/server` (not `api.Router`): `/assets/*` from the embedded FS, plus the index
+fallback for everything outside `/api/`, `/video/`, `/images/`, `/assets/`, `/healthz`, `/metrics`. Extend
+`TestRoutesStayInsideReservedPrefixes` with `/assets` and add the mandatory collision test: API/video/image paths
+are never answered by the fallback, and `/assets` misses stay 404.
+
+**Suggested order when started** (scaffold first, embed wiring last):
+1. `web/` Vite + React + router + data layer, dev proxy to a locally running moss; browse screens against the
+   real API.
+2. Library dashboard, virtualized grids, detail overlays via `?item=`.
+3. Player route: playback POST, progress PUT on pause/close, continue-watching strip.
+4. Embed `web/dist` under `/assets`, fallback + collision test, then `go build ./... && go vet ./... && go test ./...`.
 
 ## Phase 6: hardening and operations
 
@@ -250,6 +282,8 @@ Reserved-prefix collision test is mandatory when Phase 5 starts.
 - TMDB fixtures in `internal/catalog/metadata/tmdb/testdata` were written from memory. Run the skipped live
   test with `MOSS_TEST_TMDB_KEY` and diff real responses against the fixtures.
 - vod has no tags; `go.mod` uses `replace ... => ../vod`.
+- Purging a removed movie leaves its `watch_progress` rows behind (episodes are cleaned up). Harmless until
+  continue-watching is checked against missing movie ids; decide whether movie purge should match episodes.
 - Shows metadata refresh over HTTP: `Manager.StartSeries` exists (4.4) but the refresh route still returns
   `400 unsupported_library` for shows libraries. Wire it and update that server test.
 
@@ -263,12 +297,17 @@ Reserved-prefix collision test is mandatory when Phase 5 starts.
 - Radarr-style configurable naming formats (parser stays behind its function seam).
 - Automatic metadata refresh after a scan (leave the seam in `app`, keep it disabled).
 - Shared typed job-manager wrapper once a third job kind exists (3.2 does not add one; 6.x might).
+- Web UI polish (recorded 2026-10-22; keep out of the first UI pass): player preload on detail open, gated on
+  intent and `navigator.connection` (Save-Data/effectiveType) — direct-play `preload` now, HLS head-buffer once
+  transcode exists; hover/viewport prefetch of the next page through the data layer; passive bandwidth inference
+  from playback telemetry (persisted estimates, no active probes) for quality/transcode defaults once B5 exists.
+  Transcode pre-negotiation waits on B5.
 - vod-dependent: transcode, thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
 ## Open questions for the user
 
-1. Playback link TTL default (6h proposed) and whether links should be refreshable.
-2. `user_id = 'local'` seam in `watch_progress` (proposed) vs adding the column with accounts.
-3. Multi-episode files: one file, several episodes (representation).
-4. ~~Web UI approach (SPA vs server-rendered).~~ Answered 2026-10-22: React SPA, embedded under `/assets` + fallback (see Phase 5 header).
+1. Playback link TTL: 6h default shipped (`MOSS_PLAYBACK_LINK_TTL`). Still open: should links be refreshable?
+2. Settled: the `user_id = 'local'` seam in `watch_progress` shipped; accounts add the real column later.
+3. Settled: a multi-episode file is one `video_files` row owned by its first episode.
+4. Settled: React SPA, but deferred (see Phase 5).
 5. Is `/metrics` wanted?
