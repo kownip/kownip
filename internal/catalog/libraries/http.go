@@ -22,6 +22,7 @@ const maxNameLen = 200
 type Handler struct {
 	store *catalog.Store
 	log   *slog.Logger
+	del   *deleteConfig
 }
 
 func New(store *catalog.Store, log *slog.Logger) *Handler {
@@ -32,6 +33,7 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries", api.Handle(h.list, h.log))
 	r.Handle("POST /api/v1/libraries", api.Handle(h.create, h.log))
 	r.Handle("GET /api/v1/libraries/{id}", api.Handle(h.get, h.log))
+	r.Handle("DELETE /api/v1/libraries/{id}", api.Handle(h.delete, h.log))
 }
 
 type library struct {

@@ -1,0 +1,102 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+)
+
+// DeletedLibrary is what DeleteLibrary removed. The caller needs the file ids
+// to invalidate caches and the image paths to delete the files after the
+// transaction commits.
+type DeletedLibrary struct {
+	FileIDs    []string
+	ImagePaths []string
+}
+
+// DeleteLibrary permanently deletes a library with its movies, files, tracks,
+// images, external ids and provider data in one transaction. It returns
+// ErrNotFound when the library does not exist, and changes nothing then.
+//
+// external_ids and images have no foreign key to movies, so they are deleted
+// through a subquery on the library's movies. Subqueries also keep the
+// statement parameter count independent of the number of movies.
+func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, error) {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	defer tx.Rollback()
+
+	var one int
+	err = tx.QueryRowContext(ctx, s.q("SELECT 1 FROM libraries WHERE id = ?"), id).Scan(&one)
+	if errors.Is(err, sql.ErrNoRows) {
+		return DeletedLibrary{}, ErrNotFound
+	}
+	if err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+
+	var out DeletedLibrary
+	rows, err := tx.QueryContext(ctx, s.q("SELECT id FROM video_files WHERE library_id = ?"), id)
+	if err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	for rows.Next() {
+		var fileID string
+		if err := rows.Scan(&fileID); err != nil {
+			rows.Close()
+			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+		}
+		out.FileIDs = append(out.FileIDs, fileID)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+
+	rows, err = tx.QueryContext(ctx, s.q(`SELECT file_path FROM images
+		WHERE owner_kind = ? AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`),
+		OwnerMovie, id)
+	if err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	for rows.Next() {
+		var path string
+		if err := rows.Scan(&path); err != nil {
+			rows.Close()
+			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+		}
+		out.ImagePaths = append(out.ImagePaths, path)
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+
+	for _, stmt := range []string{
+		`DELETE FROM external_ids WHERE owner_kind = ?
+			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
+		`DELETE FROM images WHERE owner_kind = ?
+			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
+	} {
+		if _, err := tx.ExecContext(ctx, s.q(stmt), OwnerMovie, id); err != nil {
+			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+		}
+	}
+	// tracks cascade from video_files and movie_provider_data from movies.
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM video_files WHERE library_id = ?"), id); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM movies WHERE library_id = ?"), id); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM libraries WHERE id = ?"), id); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	if err := tx.Commit(); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
+	return out, nil
+}
