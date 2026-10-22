@@ -377,7 +377,7 @@ needs a decision (fix, refuse in `CanServe`, or accept) when stage 5 builds the 
 | G10 | HEVC fMP4 segments: `baseMediaDecodeTime` steps by 357000 per 4 s of a 90 kHz timebase instead of 360000 (measured tfdt 0, 357000, 717000), so each segment boundary overlaps or leaves a one-frame hole; HLS/DASH repeat a PTS/DTS, hlsfmp4 has a 0.0667 s presentation gap where the source has 0.0333 s | `hevc_aac.mp4` (vod-test `test_c4_segment_timeline`, xfail) | a real timeline defect on HEVC; needs diagnosis (rescale or last-frame duration) before HEVC is advertised in `Capabilities` | **FIXED (c2e16a5)**: tfdt was a presentation time; now the first sample DTS. Verified by vod-test C4 (strict xfail flipped).
 | G11 | `/dash/` is packager-blind: it emits the container the file's codecs fit (fMP4 or WebM), so `Target{dash, <other packager>}` still gets a 200 manifest that works; `CanServe` refuses it (correct per the mapping) | any AVC file with `dash`+`webm`; `vp9_opus.*` with `dash`+`fmp4` | decide: make the handler honour the packager (400) or let `Location` choose the packager from the codecs; conformance test lists the 14 cells | **CLOSED BY DESIGN**: no packager in the URL; CanServe refuses a mismatch.
 
-**B4 "handler reads the capability table" (finish-plan) — CLOSED BY DESIGN.** The 20
+**B4 "handler reads the capability table" (finish-plan) — CLOSED BY DESIGN.** The 21
 conformance cells where `CanServe` and the handler disagree are all explained and
 accepted, so the handler will not start refusing from the table:
 
