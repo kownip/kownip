@@ -81,7 +81,11 @@ const (
 	IDBlockGroup      = 0xA0
 	IDBlock           = 0xA1
 	IDReferenceBlock  = 0xFB
-	IDCluster         = 0x1F43B675
+	// IDBlockDuration is the BlockGroup's duration in TimecodeScale units
+	// (task B1a). Subtitle blocks carry their own duration here; a
+	// SimpleBlock has no duration element.
+	IDBlockDuration = 0x9B
+	IDCluster       = 0x1F43B675
 
 	IDSegment = 0x18538067
 	IDInfo    = 0x1549A966
@@ -91,8 +95,9 @@ const (
 
 // Track types (vod/mkv/mkv_defs.h:81-84).
 const (
-	TrackTypeVideo = 0x1
-	TrackTypeAudio = 0x2
+	TrackTypeVideo    = 0x1
+	TrackTypeAudio    = 0x2
+	TrackTypeSubtitle = 0x11
 )
 
 // 4CC formats, little-endian wire values (vod/mp4/mp4_defs.h:67-88).
@@ -131,6 +136,24 @@ var CodecTypes = []CodecType{
 	{`A_EAC3`, media.CodecEAC3, FormatEAC3, false},
 	{`A_DTS`, media.CodecDTS, FormatMP4A, false},
 	{`A_FLAC`, media.CodecFLAC, FormatFLAC, true},
+
+	// Subtitle tracks (task B1a). Format 0: no ISO sample entry is written
+	// for them in this phase. Text formats are converted to WebVTT documents;
+	// the image formats are recognised only so Probe can list them and
+	// CanServe can refuse them (design: no OCR, no burn-in).
+	{`S_TEXT/UTF8`, media.CodecSRT, 0, false},
+	{`S_TEXT/ASS`, media.CodecASS, 0, false},
+	{`S_TEXT/SSA`, media.CodecSSA, 0, false},
+	{`S_TEXT/WEBVTT`, media.CodecWebVTT, 0, false},
+	// Matroska's WebVTT-in-Matroska codec IDs (the muxing guidelines' and
+	// ffmpeg's spelling). All four carry WebVTT cue payloads.
+	{`D_WEBVTT/SUBTITLES`, media.CodecWebVTT, 0, false},
+	{`D_WEBVTT/CAPTIONS`, media.CodecWebVTT, 0, false},
+	{`D_WEBVTT/DESCRIPTIONS`, media.CodecWebVTT, 0, false},
+	{`D_WEBVTT/METADATA`, media.CodecWebVTT, 0, false},
+	{`S_HDMV/PGS`, media.CodecPGS, 0, false},
+	{`S_VOBSUB`, media.CodecVobSub, 0, false},
+	{`S_DVBSUB`, media.CodecDVBSub, 0, false},
 }
 
 // LookupCodec finds the codec row for a Matroska CodecID, or nil (unknown
@@ -153,6 +176,12 @@ const (
 	// worst-case headers of the next cluster. It is the extra read when every
 	// required track appeared in the Cues index (mkv_format.c:1170-1175).
 	readFramesExtraSize = 51
+
+	// maxSubtitleBlocks bounds the per-track subtitle block table (task B1a).
+	// Beyond it the reader stops recording and marks the track truncated; the
+	// engine then refuses to build a partial document. It matches the
+	// extractor's cue cap.
+	maxSubtitleBlocks = 20000
 )
 
 // NanosPerSec ports NANOS_PER_SEC (vod/mkv/mkv_defs.h:7).

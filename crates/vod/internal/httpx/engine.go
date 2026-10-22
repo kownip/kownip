@@ -31,6 +31,7 @@ import (
 	"context"
 	"errors"
 	"io"
+	"log"
 	"net/http"
 	"sync"
 	"sync/atomic"
@@ -834,11 +835,109 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	}
 	e.deriveDTSTracks(f, tracks.Tracks)
 	asset := &Asset{Format: demux.ID(), DocType: docType, Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
+	// Task B1a: convert the embedded text subtitle tracks once, here, so the
+	// cached asset (and the index blob) carries the cue tables. The payloads
+	// are read by offset through the same File; nothing else is retained.
+	asset.SubDocs = e.extractSubtitleDocs(f, id, asset.Tracks)
 	for i := range asset.Tracks {
 		fillBitrate(&asset.Tracks[i])
 	}
 	asset.DurationMillis = assetTotalDuration(asset.Tracks)
 	return asset, nil
+}
+
+// Subtitle extraction bounds (task B1a, design: "hard cap 16 MiB of cue
+// payload per track and 20000 cues; beyond the cap the track is dropped with a
+// log line"). The reader additionally caps its block table at the same cue
+// count and reports SubtitleTruncated.
+const (
+	subtitleDocMaxBytes = subtitles.MaxCueBytes
+	subtitleDocMaxCues  = subtitles.MaxCues
+)
+
+// subtitleDocConverter returns the converter for a text subtitle codec, or nil
+// for an image-based/unknown one (those are never converted).
+func subtitleDocConverter(codec media.CodecID) func([]subtitles.Block) *subtitles.Doc {
+	switch codec {
+	case media.CodecSRT:
+		return subtitles.FromSRTBlocks
+	case media.CodecASS, media.CodecSSA:
+		return subtitles.FromASSBlocks
+	case media.CodecWebVTT:
+		return subtitles.FromWebVTTBlocks
+	}
+	return nil
+}
+
+// extractSubtitleDocs builds the WebVTT document for every text subtitle track
+// of an MKV asset. Cue payloads are read from the file by their recorded
+// offset/size in bounded chunks; the media window itself is not retained. A
+// track over the byte or cue cap, or one whose payload cannot be read, is left
+// without a Doc and logged: it stays in the track list (Probe still lists it)
+// but phase B1b will not offer it.
+func (e *Engine) extractSubtitleDocs(f io.ReaderAt, id string, tracks []media.Track) map[int]*subtitles.Doc {
+	var docs map[int]*subtitles.Doc
+	for i := range tracks {
+		t := &tracks[i]
+		if t.MediaInfo.MediaType != media.MediaTypeSubtitle {
+			continue
+		}
+		convert := subtitleDocConverter(t.MediaInfo.CodecID)
+		if convert == nil {
+			continue // image based or unknown: listed, never converted
+		}
+		blocks := t.SubtitleBlocks
+		if len(blocks) == 0 {
+			continue
+		}
+		if t.SubtitleTruncated || len(blocks) > subtitleDocMaxCues {
+			log.Printf("vod: subtitle track %d of %q dropped: over the %d-cue cap",
+				t.MediaInfo.TrackID, id, subtitleDocMaxCues)
+			continue
+		}
+		var total uint64
+		for _, b := range blocks {
+			total += uint64(b.Size)
+			if total > subtitleDocMaxBytes {
+				break
+			}
+		}
+		if total > subtitleDocMaxBytes {
+			log.Printf("vod: subtitle track %d of %q dropped: over the %d-byte cap",
+				t.MediaInfo.TrackID, id, subtitleDocMaxBytes)
+			continue
+		}
+		out := make([]subtitles.Block, 0, len(blocks))
+		failed := false
+		for _, b := range blocks {
+			var data []byte
+			if b.Size > 0 {
+				got, err := e.readAt(f, b.Offset, uint64(b.Size), false, 0)
+				if err != nil || len(got) != int(b.Size) {
+					log.Printf("vod: subtitle track %d of %q dropped: reading cue at %d: %v",
+						t.MediaInfo.TrackID, id, b.Offset, err)
+					failed = true
+					break
+				}
+				data = got
+			}
+			out = append(out, subtitles.Block{
+				StartMs:    int64(b.StartMS),
+				DurationMs: int64(b.DurationMS),
+				Data:       data,
+			})
+		}
+		if failed {
+			continue
+		}
+		if doc := convert(out); doc != nil {
+			if docs == nil {
+				docs = make(map[int]*subtitles.Doc)
+			}
+			docs[i] = doc
+		}
+	}
+	return docs
 }
 
 // deriveDTSTracks reads the first frame of every DTS track (a few dozen bytes
@@ -1224,6 +1323,15 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 	codecMatched := false
 	for _, t := range asset.Tracks {
 		if t.MediaInfo.MediaType >= media.MediaTypeCount {
+			continue
+		}
+		// Task B1a: embedded MKV subtitle tracks are parsed, converted and
+		// cached, but no manifest or segment addresses them until phase B1b
+		// (track token t<N>, HLS EXT-X-MEDIA groups, DASH text
+		// AdaptationSets). Filtering them here keeps every existing body
+		// byte-identical. Side-file WebVTT assets (FormatIDWebVTT) keep
+		// their one subtitle track and its legacy serving path.
+		if asset.Format == media.FormatIDMKV && t.MediaInfo.MediaType == media.MediaTypeSubtitle {
 			continue
 		}
 		if !media.CodecInMask(t.MediaInfo.CodecID, route.Desc.CodecsMask) {

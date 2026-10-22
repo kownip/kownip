@@ -393,12 +393,24 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 			mediaType = media.MediaTypeVideo
 		case TrackTypeAudio:
 			mediaType = media.MediaTypeAudio
+		case TrackTypeSubtitle:
+			// Task B1a: subtitle tracks enter the track list with their
+			// language/title/default/forced flags and (below) a per-block
+			// table. They are not served until phase B1b.
+			mediaType = media.MediaTypeSubtitle
 		default:
 			continue // non-AV track dropped (mkv_format.c:807-809)
 		}
 		codec := LookupCodec(t.codecID)
 		if codec == nil {
 			continue // unsupported format dropped (mkv_format.c:821-827)
+		}
+		if codecMediaType(codec.Codec) != mediaType {
+			// A track whose declared type contradicts its CodecID (e.g.
+			// TrackTypeVideo carrying S_TEXT/UTF8) has no usable media
+			// description; drop it rather than build a track with the wrong
+			// info struct.
+			continue
 		}
 		if !media.CodecInMask(codec.Codec, p.CodecsMask) {
 			continue // not supported for this request (mkv_format.c:829-835)
@@ -480,6 +492,9 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 				// declares object type 0xA9 and carries no DecSpecificInfo.
 				info.Audio.ObjectTypeID = 0xA9
 			}
+		case TrackTypeSubtitle:
+			// Subtitle blocks carry their own timing (see frames.go); there
+			// is no Video/Audio info struct to fill.
 		}
 		info.Tags.LangStr = langStr
 		info.Tags.Language = langID
@@ -525,6 +540,23 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 		tracks = append(tracks, media.Track{MediaInfo: info, Index: trackIndex, Forced: t.forcedFlag})
 	}
 	return tracks, nil
+}
+
+// codecMediaType reports which media type a codec belongs to, so a track whose
+// declared TrackType contradicts its CodecID is dropped instead of producing a
+// track with the wrong info struct.
+func codecMediaType(c media.CodecID) media.MediaType {
+	switch c {
+	case media.CodecAVC, media.CodecHEVC, media.CodecVP8, media.CodecVP9, media.CodecAV1:
+		return media.MediaTypeVideo
+	case media.CodecAAC, media.CodecAC3, media.CodecEAC3, media.CodecMP3,
+		media.CodecDTS, media.CodecVorbis, media.CodecOpus, media.CodecFLAC:
+		return media.MediaTypeAudio
+	case media.CodecWebVTT, media.CodecSRT, media.CodecASS, media.CodecSSA,
+		media.CodecMovText, media.CodecPGS, media.CodecVobSub, media.CodecDVBSub:
+		return media.MediaTypeSubtitle
+	}
+	return media.MediaTypeNone
 }
 
 // nativeName is the label fallback (lang_get_native_name). Only a handful of

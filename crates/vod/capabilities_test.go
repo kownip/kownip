@@ -177,6 +177,42 @@ func TestCanServePerTrackAndSelection(t *testing.T) {
 	}
 }
 
+// TestCanServeEmbeddedTextSubtitlesNotPackagedYet pins the phase-B1a state:
+// the reader and Probe expose embedded text subtitle tracks, but no manifest
+// can address them until phase B1b (t<N> tokens, EXT-X-MEDIA groups, DASH text
+// AdaptationSets). CanServe must therefore refuse them rather than claim a
+// rendition that does not exist. Phase B1b flips the two text assertions to
+// served; the image-based refusal stays.
+func TestCanServeEmbeddedTextSubtitlesNotPackagedYet(t *testing.T) {
+	info := &MediaInfo{Tracks: []Track{
+		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "h264"},
+		{Index: 1, Number: 1, Type: TrackAudio, CodecName: "aac"},
+		{Index: 2, Number: 1, Type: TrackSubtitle, CodecName: "subrip", SubtitleFormat: "srt"},
+		{Index: 3, Number: 2, Type: TrackSubtitle, CodecName: "ass", SubtitleFormat: "ass"},
+		{Index: 4, Number: 3, Type: TrackSubtitle, CodecName: "hdmv_pgs_subtitle", SubtitleFormat: "pgs"},
+	}}
+	for _, target := range []Target{
+		{Protocol: ProtocolHLS, Packager: PackagerFMP4},
+		{Protocol: ProtocolHLS, Packager: PackagerMPEGTS},
+		{Protocol: ProtocolDASH, Packager: PackagerFMP4},
+		{Protocol: ProtocolDASH, Packager: PackagerWebM},
+	} {
+		v, err := CanServe(info, target)
+		if err != nil {
+			t.Fatalf("CanServe(%+v): %v", target, err)
+		}
+		for _, i := range []int{2, 3} {
+			if v.Tracks[i].Served || v.Tracks[i].Reason != ReasonCodecUnsupportedForTarget {
+				t.Errorf("%+v track %d = %+v, want refused as %q until phase B1b",
+					target, i, v.Tracks[i], ReasonCodecUnsupportedForTarget)
+			}
+		}
+		if v.Tracks[4].Served || v.Tracks[4].Reason != ReasonSubtitleImageBased {
+			t.Errorf("%+v pgs = %+v, want refused as %q", target, v.Tracks[4], ReasonSubtitleImageBased)
+		}
+	}
+}
+
 func TestCanServeSubtitleOnlyAsset(t *testing.T) {
 	info := &MediaInfo{Tracks: []Track{
 		{Index: 0, Number: 1, Type: TrackSubtitle, CodecName: "webvtt", SubtitleFormat: "webvtt"},

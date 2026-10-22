@@ -1017,6 +1017,22 @@ func TrackName(id media.CodecID) string {
 		return "flac"
 	case media.CodecWebVTT:
 		return "webvtt"
+	// Subtitle formats (task B1a). S_TEXT/SSA shares ffmpeg's ass decoder,
+	// so ffprobe reports "ass" for it too; the image formats keep ffprobe's
+	// long names. The DTO's friendly names ("srt", "ssa", "pgs", ...) live
+	// in Probe's SubtitleFormat field, not here.
+	case media.CodecSRT:
+		return "subrip"
+	case media.CodecASS, media.CodecSSA:
+		return "ass"
+	case media.CodecMovText:
+		return "mov_text"
+	case media.CodecPGS:
+		return "hdmv_pgs_subtitle"
+	case media.CodecVobSub:
+		return "dvd_subtitle"
+	case media.CodecDVBSub:
+		return "dvb_subtitle"
 	}
 	return ""
 }

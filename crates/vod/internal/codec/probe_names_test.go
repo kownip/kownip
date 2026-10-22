@@ -30,6 +30,13 @@ func TestTrackName(t *testing.T) {
 		{"Opus", media.CodecOpus, "opus"},
 		{"FLAC", media.CodecFLAC, "flac"},
 		{"WebVTT", media.CodecWebVTT, "webvtt"},
+		{"SRT", media.CodecSRT, "subrip"},
+		{"ASS", media.CodecASS, "ass"},
+		{"SSA", media.CodecSSA, "ass"},
+		{"MovText", media.CodecMovText, "mov_text"},
+		{"PGS", media.CodecPGS, "hdmv_pgs_subtitle"},
+		{"VobSub", media.CodecVobSub, "dvd_subtitle"},
+		{"DVBSub", media.CodecDVBSub, "dvb_subtitle"},
 		{"Invalid", media.CodecInvalid, ""},
 	} {
 		if got := TrackName(tc.id); got != tc.want {
