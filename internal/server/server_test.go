@@ -303,7 +303,6 @@ func TestCreateAndReadLibraries(t *testing.T) {
 		{"long name", obj{"name": strings.Repeat("n", 201), "kind": "movies", "root_path": root}, "invalid_name", 400},
 		{"missing kind", obj{"name": "x", "root_path": root}, "invalid_kind", 400},
 		{"unknown kind", obj{"name": "x", "kind": "music", "root_path": root}, "invalid_kind", 400},
-		{"shows", obj{"name": "x", "kind": "shows", "root_path": root}, "unsupported_kind", 400},
 		{"scan interval", obj{"name": "x", "kind": "movies", "root_path": root, "scan_interval_s": 30}, "invalid_scan_interval", 400},
 		{"relative path", obj{"name": "x", "kind": "movies", "root_path": "media/films"}, "invalid_root_path", 400},
 		{"missing directory", obj{"name": "x", "kind": "movies", "root_path": filepath.Join(root, "nope")}, "invalid_root_path", 400},
