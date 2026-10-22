@@ -226,13 +226,24 @@ var dashFragmentDesc = dashDescriptor{
 }
 
 // port of SUPPORTED_CODECS_MP4 / SUPPORTED_CODECS_WEBM / SUPPORTED_CODECS
-// (ngx_http_vod_dash.c:18-20)
+// (ngx_http_vod_dash.c:18-20).
+//
+// Deviation (backlog G2/G3, task A1): the C's DASH MP4 mask lists only
+// AVC/HEVC/AAC/AC-3/E-AC-3 while its own dash_codecs[] table knows MP3, DTS
+// and FLAC. The mask is what decides whether a track survives parsing, so the
+// table entries were unreachable: MP3/DTS were silently dropped from every
+// DASH manifest and FLAC (audio/mp4, fLaC+dfLa via the shared MP4 writer) was
+// dropped too. The mask now follows codecInfoFor, which is the authority for
+// what the MPD writer can address.
 var (
 	dashSupportedCodecsMP4 = media.CodecFlag(media.CodecAVC) |
 		media.CodecFlag(media.CodecHEVC) |
 		media.CodecFlag(media.CodecAAC) |
 		media.CodecFlag(media.CodecAC3) |
-		media.CodecFlag(media.CodecEAC3)
+		media.CodecFlag(media.CodecEAC3) |
+		media.CodecFlag(media.CodecMP3) |
+		media.CodecFlag(media.CodecDTS) |
+		media.CodecFlag(media.CodecFLAC)
 	dashSupportedCodecsWebM = media.CodecFlag(media.CodecVP8) |
 		media.CodecFlag(media.CodecVP9) |
 		media.CodecFlag(media.CodecAV1) |

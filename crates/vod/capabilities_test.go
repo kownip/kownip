@@ -25,7 +25,7 @@ var documentedMatrix = []struct {
 	packager Packager
 	codecs   []string
 }{
-	{ProtocolDASH, PackagerFMP4, []string{"aac", "ac3", "eac3", "h264", "hevc", "webvtt"}},
+	{ProtocolDASH, PackagerFMP4, []string{"aac", "ac3", "dts", "eac3", "flac", "h264", "hevc", "mp3", "webvtt"}},
 	{ProtocolDASH, PackagerWebM, []string{"av1", "opus", "vorbis", "vp8", "vp9", "webvtt"}},
 	{ProtocolHLS, PackagerFMP4, []string{"aac", "ac3", "av1", "dts", "eac3", "flac", "h264", "hevc", "mp3", "webvtt"}},
 	{ProtocolHLS, PackagerMPEGTS, []string{"aac", "ac3", "dts", "eac3", "h264", "mp3", "webvtt"}},

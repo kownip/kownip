@@ -24,7 +24,9 @@ import (
 
 // CapabilitiesVersion is bumped whenever the matrix changes. It is not the
 // build version: a client caches the matrix against this number.
-const CapabilitiesVersion = 1
+//
+// 2 (task A1): dash+fmp4 gained MP3, DTS and FLAC (backlog G2/G3 closed).
+const CapabilitiesVersion = 2
 
 // CapabilityMatrix returns the capability matrix this build advertises.
 // Entries are sorted by protocol, packager and codec name, so the JSON is

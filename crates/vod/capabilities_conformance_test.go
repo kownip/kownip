@@ -64,8 +64,13 @@ var conformanceUnsupported = []Target{
 // (fMP4 for AVC/AAC, WebM for VP9/Opus). The verdict is right and the URL
 // cannot express the refusal today.
 var conformanceGaps = map[string]string{
-	"avc_flac.mkv|hls|mpegts": "G1", // FLAC over HLS/TS: segments drop the audio
-	"avc_flac.mkv|dash|fmp4":  "G2", // FLAC over DASH is silently dropped
+	// Task A1 closed G1 (FLAC was silently dropped from the .ts segments) and
+	// G2 (FLAC was dropped from DASH): the handler now delivers both. What
+	// remains is the AUTO-container class G4: /hls/ picks fMP4 because
+	// MPEG-TS cannot carry FLAC, so the URL named "mpegts" still serves a
+	// playable fMP4 stream while CanServe (correctly, per the mapping)
+	// refuses FLAC for the mpegts packager.
+	"avc_flac.mkv|hls|mpegts": "G4",
 	"hevc_aac.mp4|hls|mpegts": "G4", // /hls/ AUTO silently emits fMP4 for HEVC
 	"subs_en.vtt|dash|fmp4":   "G8", // subtitle-only MPD is 200 with no A/V to play
 	"subs_en.vtt|dash|webm":   "G8",

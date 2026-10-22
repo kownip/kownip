@@ -1,5 +1,5 @@
 {
-  "version": 1,
+  "version": 2,
   "entries": [
     {
       "target": {
@@ -22,7 +22,23 @@
         "protocol": "dash",
         "packager": "fmp4"
       },
+      "codec": "dts",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
       "codec": "eac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "flac",
       "mode": "remux"
     },
     {
@@ -39,6 +55,14 @@
         "packager": "fmp4"
       },
       "codec": "hevc",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "mp3",
       "mode": "remux"
     },
     {

@@ -83,21 +83,26 @@ func DefaultConfig() Config {
 
 // codecInfo ports one row of dash_codecs[] (vod/dash/dash_packager.c:283-303):
 // the mime type and file extensions per codec. Codecs the table leaves empty
-// (VolumeMap, FLAC) are not servable over DASH.
+// (VolumeMap) are not servable over DASH.
 type codecInfo struct {
 	mimeType string
 	initExt  string
 	fragExt  string
 }
 
-// port of dash_codecs[] (vod/dash/dash_packager.c:283-303)
+// port of dash_codecs[] (vod/dash/dash_packager.c:283-303).
+//
+// FLAC is audio/mp4: ISO/IEC 14496-3 carries it in a fLaC sample entry with a
+// dfLa box, which the shared MP4 writer already synthesises for the HLS fMP4
+// path (internal/mp4/stsd_synth.go). The DASH mask used to drop the track
+// before the writer ever saw it (backlog G2); now both halves agree.
 func codecInfoFor(c media.CodecID) codecInfo {
 	switch c {
 	case media.CodecAVC, media.CodecHEVC:
 		return codecInfo{"video/mp4", "mp4", "m4s"}
 	case media.CodecVP8, media.CodecVP9, media.CodecAV1:
 		return codecInfo{"video/webm", "webm", "webm"}
-	case media.CodecAAC, media.CodecAC3, media.CodecEAC3, media.CodecMP3, media.CodecDTS:
+	case media.CodecAAC, media.CodecAC3, media.CodecEAC3, media.CodecMP3, media.CodecDTS, media.CodecFLAC:
 		return codecInfo{"audio/mp4", "mp4", "m4s"}
 	case media.CodecVorbis, media.CodecOpus:
 		return codecInfo{"audio/webm", "webm", "webm"}
@@ -105,6 +110,19 @@ func codecInfoFor(c media.CodecID) codecInfo {
 		return codecInfo{"application/mp4", "mp4", "ttml"}
 	}
 	return codecInfo{}
+}
+
+// dashCodecName is the MPD codecs attribute for one representation. It is the
+// RFC 6381 name the demuxer computed (media.MediaInfo.CodecName), except for
+// FLAC: the reference's DASH writer names it "flac" (its own codec table),
+// while the HLS CODECS attribute keeps "fLaC" (measured against the reference
+// golden, tests/goldens/ffmpeg/avc_flac.mkv/dash.json). Emitting "fLaC" in an
+// audio/mp4 Representation would also be a different (HLS) spelling.
+func dashCodecName(info *media.MediaInfo) string {
+	if info.CodecID == media.CodecFLAC {
+		return "flac"
+	}
+	return info.CodecName
 }
 
 // Track is one filtered track feeding the MPD writer.
@@ -1013,7 +1031,7 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 					"          sar=\"1:1\"\n"+
 					"          startWithSAP=\"1\"\n"+
 					"          bandwidth=\"%d\">\n",
-					repID, ci.mimeType, cur.Info.CodecName,
+					repID, ci.mimeType, dashCodecName(&cur.Info),
 					w, h,
 					frameRate(cur.Info.MinFrameDuration),
 					cur.Info.Bitrate)
@@ -1031,7 +1049,7 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 					"          audioSamplingRate=\"%d\"\n"+
 					"          startWithSAP=\"1\"\n"+
 					"          bandwidth=\"%d\">\n",
-					repID, ci.mimeType, cur.Info.CodecName,
+					repID, ci.mimeType, dashCodecName(&cur.Info),
 					sampleRate, cur.Info.Bitrate)
 			case media.MediaTypeSubtitle:
 				repID = strings.TrimSuffix(repID, "-")

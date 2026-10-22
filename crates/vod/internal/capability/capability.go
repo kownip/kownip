@@ -51,12 +51,14 @@ var targets = []Target{
 // table is the confirmed Packager mapping. Codec names are MediaInfo
 // CodecName values (internal/codec.TrackName), lower case.
 //
-//	hls+fmp4   every codec in the HLS MP4 mask (mask drift is backlog G1/G4)
+//	hls+fmp4   every codec in the HLS MP4 mask
 //	hls+mpegts the TS mask minus HEVC: /hls/ is AUTO and silently emits fMP4
 //	           for an HEVC first track, so mpegts cannot promise HEVC; FLAC is
-//	           excluded because seg-*.ts 404s (backlog G1)
-//	dash+fmp4  the DASH MP4 mask; MP3/DTS are not advertised until the mask
-//	           drift is closed (backlog G3), FLAC because it is dropped (G2)
+//	           excluded for the same reason (task A1 made FLAC force fMP4;
+//	           MPEG-TS cannot carry it, backlog G1/G4)
+//	dash+fmp4  the DASH MP4 mask, aligned with the MPD writer's codecInfoFor
+//	           (task A1 closed backlog G2/G3: MP3, DTS and FLAC audio are
+//	           served as audio/mp4; FLAC uses the shared fLaC+dfLa entry)
 //	dash+webm  the DASH WebM mask
 //
 // WebVTT is listed for every target: HLS serves subtitles as side-file
@@ -72,7 +74,7 @@ var table = map[Target][]string{
 		SubtitleWebVTT,
 	},
 	{ProtocolDASH, PackagerFMP4}: {
-		"h264", "hevc", "aac", "ac3", "eac3",
+		"h264", "hevc", "aac", "ac3", "eac3", "mp3", "dts", "flac",
 		SubtitleWebVTT,
 	},
 	{ProtocolDASH, PackagerWebM}: {
