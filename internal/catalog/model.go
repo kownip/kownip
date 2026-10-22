@@ -28,6 +28,16 @@ type Library struct {
 	CreatedAt     time.Time
 }
 
+const (
+	MatchUnmatched = "unmatched" // no provider match yet
+	MatchMatched   = "matched"   // matched automatically
+	MatchManual    = "manual"    // set by an admin; automatic refreshes must leave it alone
+
+	ImagePoster   = "poster"
+	ImageBackdrop = "backdrop"
+	ImageThumb    = "thumb"
+)
+
 type Movie struct {
 	ID          string
 	LibraryID   string
@@ -37,6 +47,69 @@ type Movie struct {
 	MatchStatus string
 	AddedAt     time.Time
 	UpdatedAt   time.Time
+
+	// Provider-derived fields. Zero values mean unknown. The list fields are
+	// stored as JSON arrays; Ratings as a JSON array of {source, value, votes}.
+	OriginalTitle       string
+	OriginalLanguage    string
+	ReleaseDate         string // ISO 8601 date
+	RuntimeS            int
+	Status              string
+	Overview            string
+	Tagline             string
+	Homepage            string
+	ContentRating       string
+	Adult               bool
+	Ratings             json.RawMessage
+	Genres              []string
+	Keywords            []string
+	ProductionCompanies []string
+	ProductionCountries []string
+	SpokenLanguages     []string
+	CollectionName      string
+
+	// LockedFields names movies-table columns ("title", "overview", ...) that
+	// metadata refreshes must not overwrite.
+	LockedFields      []string
+	MetadataUpdatedAt time.Time // zero if never refreshed
+}
+
+// MovieUpdate is the provider-derived part of a Movie, as written by
+// Store.ApplyMovieMetadata (see metadata.Store for the exact semantics).
+type MovieUpdate struct {
+	Title               string
+	SortTitle           string
+	OriginalTitle       string
+	OriginalLanguage    string
+	Year                int
+	ReleaseDate         string
+	RuntimeS            int
+	Status              string
+	Overview            string
+	Tagline             string
+	Homepage            string
+	ContentRating       string
+	Adult               bool
+	Ratings             json.RawMessage
+	Genres              []string
+	Keywords            []string
+	ProductionCompanies []string
+	ProductionCountries []string
+	SpokenLanguages     []string
+	CollectionName      string
+	MatchStatus         string
+}
+
+// Image is a downloaded picture belonging to a movie (later series, seasons
+// and episodes).
+type Image struct {
+	ID        string
+	OwnerKind string // OwnerMovie, ...
+	OwnerID   string
+	Kind      string // ImagePoster, ImageBackdrop or ImageThumb
+	FilePath  string // relative to the data directory
+	SourceURL string
+	CreatedAt time.Time
 }
 
 // VideoFile is one file on disk. Its ID is the id handed to vod.
