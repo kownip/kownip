@@ -1,0 +1,237 @@
+package progress
+
+import (
+	"errors"
+	"log/slog"
+	"net/http"
+	"net/url"
+	"strconv"
+	"time"
+
+	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/playback"
+)
+
+const (
+	defaultLimit = 20
+	maxLimit     = 100
+)
+
+// Handler serves the watch-progress and continue-watching endpoints.
+type Handler struct {
+	store *Store
+	items Items
+	log   *slog.Logger
+}
+
+// New builds a progress handler. log may be nil, which suppresses logging.
+func New(store *Store, items Items, log *slog.Logger) *Handler {
+	return &Handler{store: store, items: items, log: log}
+}
+
+func (h *Handler) Routes(r api.Router) {
+	r.Handle("PUT /api/v1/items/{id}/progress", api.Handle(h.put, h.log))
+	r.Handle("DELETE /api/v1/items/{id}/progress", api.Handle(h.delete, h.log))
+	r.Handle("GET /api/v1/items/{id}/progress", api.Handle(h.get, h.log))
+	r.Handle("GET /api/v1/continue-watching", api.Handle(h.continueWatching, h.log))
+}
+
+type putBody struct {
+	PositionMS *int64 `json:"position_ms"`
+	DurationMS *int64 `json:"duration_ms"`
+	FileID     string `json:"file_id"`
+	Watched    *bool  `json:"watched"`
+}
+
+type stateResponse struct {
+	ItemID     string    `json:"item_id"`
+	PositionMS int64     `json:"position_ms"`
+	DurationMS int64     `json:"duration_ms"`
+	Watched    bool      `json:"watched"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+func stateFrom(e Entry) stateResponse {
+	return stateResponse{
+		ItemID:     e.OwnerID,
+		PositionMS: e.PositionMS,
+		DurationMS: e.DurationMS,
+		Watched:    e.Watched,
+		UpdatedAt:  e.UpdatedAt,
+	}
+}
+
+func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	var body putBody
+	if err := api.DecodeJSON(w, r, &body); err != nil {
+		return err
+	}
+	if body.PositionMS == nil || body.DurationMS == nil {
+		return api.BadRequest("invalid_position", "position_ms and duration_ms are required")
+	}
+	position, duration := *body.PositionMS, *body.DurationMS
+	if position < 0 || duration <= 0 || position > duration {
+		return api.BadRequest("invalid_position", "duration_ms must be positive and position_ms must be between 0 and duration_ms")
+	}
+
+	ctx := r.Context()
+	exists, err := h.items.MovieExists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return api.NotFound("item %q not found", id)
+	}
+	if body.FileID != "" {
+		ok, err := h.items.MovieFileExists(ctx, id, body.FileID)
+		if err != nil {
+			return err
+		}
+		if !ok {
+			return api.Errorf(http.StatusNotFound, "file_not_found", "file %q not found for item %q", body.FileID, id)
+		}
+	}
+
+	// A heartbeat is idempotent: reaching 90% marks the item watched unless
+	// the client says otherwise.
+	watched := position*10 >= duration*9
+	if body.Watched != nil {
+		watched = *body.Watched
+	}
+
+	entry := Entry{
+		UserID:      playback.UserID(ctx),
+		OwnerKind:   KindMovie,
+		OwnerID:     id,
+		VideoFileID: body.FileID,
+		PositionMS:  position,
+		DurationMS:  duration,
+		Watched:     watched,
+	}
+	if err := h.store.Upsert(ctx, entry); err != nil {
+		return err
+	}
+	stored, err := h.store.Get(ctx, entry.UserID, entry.OwnerKind, entry.OwnerID)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, stateFrom(stored))
+	return nil
+}
+
+func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	ctx := r.Context()
+	exists, err := h.items.MovieExists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return api.NotFound("item %q not found", id)
+	}
+	if err := h.store.Delete(ctx, playback.UserID(ctx), KindMovie, id); err != nil {
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
+}
+
+func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
+	ctx := r.Context()
+	exists, err := h.items.MovieExists(ctx, id)
+	if err != nil {
+		return err
+	}
+	if !exists {
+		return api.NotFound("item %q not found", id)
+	}
+	stored, err := h.store.Get(ctx, playback.UserID(ctx), KindMovie, id)
+	if errors.Is(err, ErrNotFound) {
+		return api.Errorf(http.StatusNotFound, "no_progress", "no progress stored for item %q", id)
+	}
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, stateFrom(stored))
+	return nil
+}
+
+type continueItem struct {
+	ItemID     string    `json:"item_id"`
+	Title      string    `json:"title"`
+	Year       int       `json:"year"`
+	PositionMS int64     `json:"position_ms"`
+	DurationMS int64     `json:"duration_ms"`
+	UpdatedAt  time.Time `json:"updated_at"`
+}
+
+type continueResponse struct {
+	Items []continueItem `json:"items"`
+}
+
+func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error {
+	// r.URL.Query() silently drops a malformed query string; parse it
+	// ourselves so a bad request does not turn into the default list.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return api.BadRequest("invalid_query_string", "the query string is malformed")
+	}
+	limit, err := parseLimit(query.Get("limit"))
+	if err != nil {
+		return err
+	}
+
+	ctx := r.Context()
+	entries, err := h.store.ListContinue(ctx, playback.UserID(ctx), limit)
+	if err != nil {
+		return err
+	}
+	items := make([]continueItem, 0, len(entries))
+	for _, e := range entries {
+		if e.OwnerKind != KindMovie {
+			continue
+		}
+		exists, err := h.items.MovieExists(ctx, e.OwnerID)
+		if err != nil {
+			h.warn("progress: continue-watching: check movie", "item_id", e.OwnerID, "error", err)
+			continue
+		}
+		if !exists {
+			continue
+		}
+		summary, err := h.items.MovieSummary(ctx, e.OwnerID)
+		if err != nil {
+			h.warn("progress: continue-watching: load movie", "item_id", e.OwnerID, "error", err)
+			continue
+		}
+		items = append(items, continueItem{
+			ItemID:     e.OwnerID,
+			Title:      summary.Title,
+			Year:       summary.Year,
+			PositionMS: e.PositionMS,
+			DurationMS: e.DurationMS,
+			UpdatedAt:  e.UpdatedAt,
+		})
+	}
+	api.WriteJSON(w, http.StatusOK, continueResponse{Items: items})
+	return nil
+}
+
+func (h *Handler) warn(msg string, args ...any) {
+	if h.log != nil {
+		h.log.Warn(msg, args...)
+	}
+}
+
+func parseLimit(raw string) (int, error) {
+	if raw == "" {
+		return defaultLimit, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxLimit {
+		return 0, api.BadRequest("invalid_limit", "limit must be between 1 and %d", maxLimit)
+	}
+	return n, nil
+}
