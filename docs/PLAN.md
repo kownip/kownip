@@ -19,7 +19,7 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 4.1 Shows schema and store
 - [x] 4.2 Show filename parser (after 4.1)
 - [ ] 4.3 Show scanner (after 4.1)
-- [ ] 4.4 TMDB TV provider (after 4.1)
+- [x] 4.4 TMDB TV provider (after 4.1)
 - [ ] 4.5 Show browse (after 4.1)
 - [ ] 4.6 Episode playback and progress (after 2.1, 4.3, 4.5)
 - [ ] 5.1 Web UI (blocked on a decision)
