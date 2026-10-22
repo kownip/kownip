@@ -43,8 +43,16 @@ func New(store *catalog.Store, dataDir string, log *slog.Logger) *Handler {
 func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries/{id}/movies", api.Handle(h.listMovies, h.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(h.getMovie, h.log))
-	r.Handle("GET /images/movies/{id}/poster", api.Handle(h.serveImage(catalog.ImagePoster), h.log))
-	r.Handle("GET /images/movies/{id}/backdrop", api.Handle(h.serveImage(catalog.ImageBackdrop), h.log))
+	r.Handle("GET /api/v1/libraries/{id}/series", api.Handle(h.listSeries, h.log))
+	r.Handle("GET /api/v1/series/{id}", api.Handle(h.getSeries, h.log))
+	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(h.listEpisodes, h.log))
+	r.Handle("GET /api/v1/episodes/{id}", api.Handle(h.getEpisode, h.log))
+	r.Handle("GET /images/movies/{id}/poster", api.Handle(h.serveImage(catalog.OwnerMovie, catalog.ImagePoster), h.log))
+	r.Handle("GET /images/movies/{id}/backdrop", api.Handle(h.serveImage(catalog.OwnerMovie, catalog.ImageBackdrop), h.log))
+	r.Handle("GET /images/series/{id}/poster", api.Handle(h.serveImage(catalog.OwnerSeries, catalog.ImagePoster), h.log))
+	r.Handle("GET /images/series/{id}/backdrop", api.Handle(h.serveImage(catalog.OwnerSeries, catalog.ImageBackdrop), h.log))
+	r.Handle("GET /images/seasons/{id}/poster", api.Handle(h.serveImage(catalog.OwnerSeason, catalog.ImagePoster), h.log))
+	r.Handle("GET /images/episodes/{id}/thumb", api.Handle(h.serveImage(catalog.OwnerEpisode, catalog.ImageThumb), h.log))
 }
 
 // --- list --------------------------------------------------------------
@@ -86,10 +94,11 @@ func (h *Handler) listMovies(w http.ResponseWriter, r *http.Request) error {
 	}
 	var after *catalog.MovieCursor
 	if raw := query.Get("cursor"); raw != "" {
-		after, err = decodeCursor(raw)
+		sortTitle, id, err := decodeCursor(raw)
 		if err != nil {
 			return api.BadRequest("invalid_cursor", "cursor is malformed")
 		}
+		after = &catalog.MovieCursor{SortTitle: sortTitle, ID: id}
 	}
 	search := query.Get("q")
 	if utf8.RuneCountInString(search) > maxQueryLen {
@@ -117,7 +126,7 @@ func (h *Handler) listMovies(w http.ResponseWriter, r *http.Request) error {
 	if len(rows) > limit {
 		rows = rows[:limit]
 		last := rows[len(rows)-1]
-		encoded := encodeCursor(catalog.MovieCursor{SortTitle: last.SortTitle, ID: last.ID})
+		encoded := encodeCursor(last.SortTitle, last.ID)
 		next = &encoded
 	}
 	items := make([]listItem, 0, len(rows))
@@ -139,21 +148,21 @@ func parseLimit(raw string) (int, error) {
 	return n, nil
 }
 
-func encodeCursor(c catalog.MovieCursor) string {
-	raw, _ := json.Marshal(cursor{SortTitle: c.SortTitle, ID: c.ID}) // two strings cannot fail
+func encodeCursor(sortTitle, id string) string {
+	raw, _ := json.Marshal(cursor{SortTitle: sortTitle, ID: id}) // two strings cannot fail
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func decodeCursor(raw string) (*catalog.MovieCursor, error) {
+func decodeCursor(raw string) (sortTitle, id string, err error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil {
-		return nil, err
+		return "", "", err
 	}
 	var c cursor
 	if err := json.Unmarshal(decoded, &c); err != nil {
-		return nil, err
+		return "", "", err
 	}
-	return &catalog.MovieCursor{SortTitle: c.SortTitle, ID: c.ID}, nil
+	return c.SortTitle, c.ID, nil
 }
 
 func toListItem(l catalog.MovieListing) listItem {
@@ -257,7 +266,7 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	files, err := h.files(ctx, id)
+	files, err := h.movieFiles(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -329,11 +338,15 @@ func (h *Handler) imageURLs(ctx context.Context, movieID string) (poster, backdr
 	return poster, backdrop, nil
 }
 
-func (h *Handler) files(ctx context.Context, movieID string) ([]fileJSON, error) {
+func (h *Handler) movieFiles(ctx context.Context, movieID string) ([]fileJSON, error) {
 	files, err := h.store.ListMovieFiles(ctx, movieID)
 	if err != nil {
 		return nil, err
 	}
+	return h.filesFrom(ctx, files)
+}
+
+func (h *Handler) filesFrom(ctx context.Context, files []catalog.VideoFile) ([]fileJSON, error) {
 	out := make([]fileJSON, 0, len(files))
 	for _, f := range files {
 		tracks, err := h.store.ListTracks(ctx, f.ID)
@@ -377,10 +390,10 @@ var imageTypes = map[string]string{
 	".webp": "image/webp",
 }
 
-func (h *Handler) serveImage(kind string) api.HandlerFunc {
+func (h *Handler) serveImage(ownerKind, kind string) api.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		id := r.PathValue("id")
-		images, err := h.store.ListImages(r.Context(), catalog.OwnerMovie, id)
+		images, err := h.store.ListImages(r.Context(), ownerKind, id)
 		if err != nil {
 			return err
 		}
