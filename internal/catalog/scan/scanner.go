@@ -1,0 +1,333 @@
+package scan
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"fmt"
+	"io/fs"
+	"log/slog"
+	"os"
+	"path/filepath"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kownip/moss/internal/catalog"
+	"github.com/kownip/moss/internal/storage/local"
+	"github.com/kownip/moss/internal/vodapi"
+)
+
+const (
+	DefaultWorkers    = 4
+	DefaultPurgeGrace = 30 * 24 * time.Hour
+)
+
+// Scanner brings the catalog in line with the files of a movies library.
+type Scanner struct {
+	store  *catalog.Store
+	engine vodapi.Engine
+
+	Workers    int           // concurrent probes
+	PurgeGrace time.Duration // how long removed files are kept; negative disables purging
+	Logger     *slog.Logger
+
+	now func() time.Time
+}
+
+func New(store *catalog.Store, engine vodapi.Engine) *Scanner {
+	return &Scanner{
+		store:      store,
+		engine:     engine,
+		Workers:    DefaultWorkers,
+		PurgeGrace: DefaultPurgeGrace,
+		Logger:     slog.Default(),
+		now:        time.Now,
+	}
+}
+
+// Result counts what one scan did.
+type Result struct {
+	Found     int // video files seen on disk
+	Added     int // new files
+	Updated   int // changed files, plus files whose earlier probe failed
+	Unchanged int
+	Restored  int // removed files that came back unchanged
+	Removed   int // files that disappeared
+	Purged    int // removed files deleted after the grace period
+	Failed    []FileError
+}
+
+type FileError struct {
+	RelPath string
+	Message string
+}
+
+type diskFile struct {
+	rel  string // slash-separated, relative to the library root
+	info os.FileInfo
+}
+
+// Scan walks the library, probes new and changed files, flags missing ones and
+// purges old removals. A failure on one file is recorded in Result.Failed and
+// does not stop the scan. If the root or a subdirectory cannot be read, the
+// files beneath it are left alone instead of being flagged as removed.
+func (s *Scanner) Scan(ctx context.Context, libraryID string) (Result, error) {
+	var res Result
+	lib, err := s.store.GetLibrary(ctx, libraryID)
+	if err != nil {
+		return res, fmt.Errorf("scan: %w", err)
+	}
+	if lib.Kind != catalog.KindMovies {
+		return res, fmt.Errorf("scan: library %q is %q, only movies libraries are supported", lib.Name, lib.Kind)
+	}
+	if lib.StorageType != "local" {
+		return res, fmt.Errorf("scan: library %q has unsupported storage %q", lib.Name, lib.StorageType)
+	}
+	if st, err := os.Stat(lib.RootPath); err != nil || !st.IsDir() {
+		return res, fmt.Errorf("scan: library root %q is unavailable", lib.RootPath)
+	}
+
+	found, unreadable, walkErrs := walk(lib.RootPath)
+	res.Found = len(found)
+	res.Failed = append(res.Failed, walkErrs...)
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+
+	stored, err := s.store.ListVideoFiles(ctx, lib.ID)
+	if err != nil {
+		return res, fmt.Errorf("scan: %w", err)
+	}
+	existing := make(map[string]catalog.VideoFile, len(stored))
+	for _, f := range stored {
+		existing[f.RelPath] = f
+	}
+
+	// Phase 1, sequential: decide what each file needs and create movie and
+	// file rows, so concurrent probes never race on movie creation and every
+	// id handed to Probe is already resolvable by the Source.
+	var toProbe []catalog.VideoFile
+	movieIDs := map[string]string{}
+	seen := make(map[string]bool, len(found))
+	for _, d := range found {
+		seen[d.rel] = true
+		version := local.VersionOf(d.info)
+		ex, ok := existing[d.rel]
+		switch {
+		case !ok:
+			parsed := ParseMovie(d.rel)
+			movieID, err := s.movieFor(ctx, lib.ID, parsed, movieIDs)
+			if err != nil {
+				return res, err
+			}
+			f := catalog.VideoFile{
+				OwnerKind: catalog.OwnerMovie, OwnerID: movieID, LibraryID: lib.ID,
+				RelPath: d.rel, Size: d.info.Size(), MTime: d.info.ModTime(),
+				Version: version, Edition: parsed.Edition,
+			}
+			if err := s.store.SaveVideoFile(ctx, &f, nil); err != nil {
+				return res, fmt.Errorf("scan: %w", err)
+			}
+			res.Added++
+			toProbe = append(toProbe, f)
+		case ex.Version != version:
+			s.engine.Invalidate(ex.ID)
+			ex.Size, ex.MTime, ex.Version = d.info.Size(), d.info.ModTime(), version
+			ex.MediaInfo, ex.ProbedAt, ex.RemovedAt = nil, time.Time{}, time.Time{}
+			if err := s.store.SaveVideoFile(ctx, &ex, nil); err != nil {
+				return res, fmt.Errorf("scan: %w", err)
+			}
+			res.Updated++
+			toProbe = append(toProbe, ex)
+		case ex.ProbedAt.IsZero():
+			// An earlier probe failed; try again.
+			ex.RemovedAt = time.Time{}
+			res.Updated++
+			toProbe = append(toProbe, ex)
+		case ex.Removed():
+			if err := s.store.MarkFileRestored(ctx, ex.ID); err != nil {
+				return res, fmt.Errorf("scan: %w", err)
+			}
+			res.Restored++
+		default:
+			res.Unchanged++
+		}
+	}
+
+	// Phase 2, concurrent: probe and record.
+	res.Failed = append(res.Failed, s.probeAll(ctx, toProbe)...)
+	if err := ctx.Err(); err != nil {
+		return res, err
+	}
+
+	// Phase 3: files that vanished.
+	now := s.now()
+	for _, ex := range stored {
+		if seen[ex.RelPath] || ex.Removed() || underAny(ex.RelPath, unreadable) {
+			continue
+		}
+		s.engine.Invalidate(ex.ID)
+		if err := s.store.MarkFileRemoved(ctx, ex.ID, now); err != nil {
+			return res, fmt.Errorf("scan: %w", err)
+		}
+		res.Removed++
+	}
+
+	if s.PurgeGrace >= 0 {
+		n, err := s.store.PurgeRemoved(ctx, lib.ID, now.Add(-s.PurgeGrace))
+		if err != nil {
+			return res, fmt.Errorf("scan: %w", err)
+		}
+		res.Purged = n
+	}
+	if err := s.store.TouchScan(ctx, lib.ID, now); err != nil {
+		return res, fmt.Errorf("scan: %w", err)
+	}
+	return res, nil
+}
+
+func (s *Scanner) movieFor(ctx context.Context, libraryID string, p ParsedMovie, cache map[string]string) (string, error) {
+	key := p.Key()
+	if id, ok := cache[key]; ok {
+		return id, nil
+	}
+	m, err := s.store.FindMovie(ctx, libraryID, p.Title, p.Year)
+	if errors.Is(err, catalog.ErrNotFound) {
+		m = catalog.Movie{LibraryID: libraryID, Title: p.Title, SortTitle: SortTitle(p.Title), Year: p.Year}
+		err = s.store.CreateMovie(ctx, &m)
+	}
+	if err != nil {
+		return "", fmt.Errorf("scan: %w", err)
+	}
+	cache[key] = m.ID
+	return m.ID, nil
+}
+
+func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile) []FileError {
+	workers := s.Workers
+	if workers < 1 {
+		workers = 1
+	}
+	var (
+		wg     sync.WaitGroup
+		mu     sync.Mutex
+		failed []FileError
+		queue  = make(chan catalog.VideoFile)
+	)
+	fail := func(rel string, err error) {
+		s.Logger.Warn("scan: probe failed", "path", rel, "error", err)
+		mu.Lock()
+		failed = append(failed, FileError{RelPath: rel, Message: err.Error()})
+		mu.Unlock()
+	}
+	for i := 0; i < workers; i++ {
+		wg.Add(1)
+		go func() {
+			defer wg.Done()
+			for f := range queue {
+				if err := s.probeOne(ctx, f); err != nil {
+					fail(f.RelPath, err)
+				}
+			}
+		}()
+	}
+	for _, f := range files {
+		if ctx.Err() != nil {
+			break
+		}
+		queue <- f
+	}
+	close(queue)
+	wg.Wait()
+	return failed
+}
+
+func (s *Scanner) probeOne(ctx context.Context, f catalog.VideoFile) error {
+	info, err := s.engine.Probe(ctx, f.ID)
+	if err != nil {
+		return err
+	}
+	raw, err := json.Marshal(info)
+	if err != nil {
+		return err
+	}
+	f.Container = info.Container
+	f.DurationMS = int64(info.DurationMS)
+	f.MediaInfo = raw
+	f.ProbedAt = s.now()
+	return s.store.SaveVideoFile(ctx, &f, tracksFrom(info))
+}
+
+func tracksFrom(info *vodapi.MediaInfo) []catalog.Track {
+	tracks := make([]catalog.Track, 0, len(info.Tracks))
+	for _, t := range info.Tracks {
+		track := catalog.Track{
+			Type: string(t.Type), Number: t.Number, Codec: t.CodecName,
+			Language: t.Language, Title: t.Title, Default: t.Default, Forced: t.Forced,
+		}
+		if t.Video != nil {
+			track.Width, track.Height = t.Video.Width, t.Video.Height
+		}
+		if t.Audio != nil {
+			track.Channels = t.Audio.Channels
+		}
+		tracks = append(tracks, track)
+	}
+	return tracks
+}
+
+// walk lists the video files under root. Hidden directories are skipped,
+// symlinked files are followed, and anything that could not be read is
+// reported both as an error and as an unreadable path.
+func walk(root string) (found []diskFile, unreadable []string, errs []FileError) {
+	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
+		rel, relErr := filepath.Rel(root, p)
+		if relErr != nil {
+			return nil
+		}
+		rel = filepath.ToSlash(rel)
+		if err != nil {
+			errs = append(errs, FileError{RelPath: rel, Message: err.Error()})
+			unreadable = append(unreadable, rel)
+			if d != nil && d.IsDir() {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if rel == "." {
+			return nil
+		}
+		if d.IsDir() {
+			if strings.HasPrefix(d.Name(), ".") {
+				return fs.SkipDir
+			}
+			return nil
+		}
+		if !IsVideoFile(d.Name()) {
+			return nil
+		}
+		info, err := os.Stat(p) // follows symlinks, like local.Source
+		if err != nil {
+			if !errors.Is(err, fs.ErrNotExist) { // a dangling symlink counts as missing
+				errs = append(errs, FileError{RelPath: rel, Message: err.Error()})
+				unreadable = append(unreadable, rel)
+			}
+			return nil
+		}
+		if info.Mode().IsRegular() {
+			found = append(found, diskFile{rel: rel, info: info})
+		}
+		return nil
+	})
+	return found, unreadable, errs
+}
+
+func underAny(rel string, prefixes []string) bool {
+	for _, p := range prefixes {
+		if rel == p || strings.HasPrefix(rel, p+"/") {
+			return true
+		}
+	}
+	return false
+}

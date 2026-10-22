@@ -173,6 +173,17 @@ func (s *Store) MarkFileRemoved(ctx context.Context, id string, at time.Time) er
 	return nil
 }
 
+// MarkFileRestored clears the removed flag of a file that is back on disk
+// unchanged, keeping its probe result and tracks.
+func (s *Store) MarkFileRestored(ctx context.Context, id string) error {
+	_, err := s.conn.ExecContext(ctx,
+		s.q("UPDATE video_files SET removed_at = NULL WHERE id = ?"), id)
+	if err != nil {
+		return fmt.Errorf("catalog: mark file restored: %w", err)
+	}
+	return nil
+}
+
 // Locate resolves a vod id to its library root and relative path. It makes
 // Store usable as a local.Locator. Removed files are reported as not found.
 func (s *Store) Locate(ctx context.Context, id string) (root, relPath string, err error) {
