@@ -110,11 +110,9 @@ func (h *Handler) validate(r *http.Request, req createRequest) (catalog.Library,
 		return catalog.Library{}, api.BadRequest("invalid_name", "name is required and at most %d characters", maxNameLen)
 	}
 	switch req.Kind {
-	case catalog.KindMovies:
-	case catalog.KindShows:
-		return catalog.Library{}, api.BadRequest("unsupported_kind", "shows libraries are not supported yet")
+	case catalog.KindMovies, catalog.KindShows:
 	default:
-		return catalog.Library{}, api.BadRequest("invalid_kind", "kind must be %q", catalog.KindMovies)
+		return catalog.Library{}, api.BadRequest("invalid_kind", "kind must be %q or %q", catalog.KindMovies, catalog.KindShows)
 	}
 	if err := validateScanInterval(req.ScanIntervalS); err != nil {
 		return catalog.Library{}, err

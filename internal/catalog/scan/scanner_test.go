@@ -89,6 +89,16 @@ type fixture struct {
 
 func newFixture(t *testing.T) *fixture {
 	t.Helper()
+	return newKindFixture(t, catalog.KindMovies, "Films")
+}
+
+func newShowFixture(t *testing.T) *fixture {
+	t.Helper()
+	return newKindFixture(t, catalog.KindShows, "Shows")
+}
+
+func newKindFixture(t *testing.T, kind, name string) *fixture {
+	t.Helper()
 	database, err := db.Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
 	if err != nil {
 		t.Fatal(err)
@@ -99,7 +109,7 @@ func newFixture(t *testing.T) *fixture {
 	}
 	store := catalog.NewStore(database)
 	root := t.TempDir()
-	lib := catalog.Library{Name: "Films", Kind: catalog.KindMovies, RootPath: root}
+	lib := catalog.Library{Name: name, Kind: kind, RootPath: root}
 	if err := store.CreateLibrary(context.Background(), &lib); err != nil {
 		t.Fatal(err)
 	}
@@ -411,16 +421,11 @@ func TestScanReportsProgress(t *testing.T) {
 	}
 }
 
-func TestScanRejectsUnsupportedLibraries(t *testing.T) {
+func TestScanAcceptsShowsLibraries(t *testing.T) {
 	ctx := context.Background()
-	f := newFixture(t)
-	shows := catalog.Library{Name: "Shows", Kind: catalog.KindShows, RootPath: f.root}
-	if err := f.store.CreateLibrary(ctx, &shows); err != nil {
-		t.Fatal(err)
-	}
-	if _, err := f.scanner.Scan(ctx, shows.ID); err == nil {
-		t.Error("scanned a shows library")
-	}
+	f := newShowFixture(t)
+	f.write("Show (2020)/Season 1/Show - S01E01.mkv", "aa")
+	expect(t, "shows", f.scan(), Result{Found: 1, Added: 1})
 	if _, err := f.scanner.Scan(ctx, "nope"); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("unknown library err = %v, want ErrNotFound", err)
 	}
