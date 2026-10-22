@@ -14,7 +14,10 @@ const (
 	KindMovies = "movies"
 	KindShows  = "shows"
 
-	OwnerMovie = "movie"
+	OwnerMovie   = "movie"
+	OwnerSeries  = "series"
+	OwnerSeason  = "season"
+	OwnerEpisode = "episode"
 )
 
 type Library struct {
@@ -100,8 +103,113 @@ type MovieUpdate struct {
 	MatchStatus         string
 }
 
-// Image is a downloaded picture belonging to a movie (later series, seasons
-// and episodes).
+// Series is a show. Seasons and episodes hang off it, and its provider-derived
+// fields mirror Movie's.
+type Series struct {
+	ID          string
+	LibraryID   string
+	Title       string
+	SortTitle   string
+	Year        int // 0 = unknown
+	MatchStatus string
+	AddedAt     time.Time
+	UpdatedAt   time.Time
+
+	OriginalTitle       string
+	OriginalLanguage    string
+	FirstAirDate        string // ISO 8601 date
+	Status              string
+	Overview            string
+	Tagline             string
+	Homepage            string
+	ContentRating       string
+	Adult               bool
+	Ratings             json.RawMessage
+	Genres              []string
+	Keywords            []string
+	ProductionCompanies []string
+	ProductionCountries []string
+	SpokenLanguages     []string
+	Networks            []string
+
+	// LockedFields names series-table columns ("title", "overview", ...) that
+	// metadata refreshes must not overwrite.
+	LockedFields      []string
+	MetadataUpdatedAt time.Time // zero if never refreshed
+}
+
+// SeriesUpdate is the provider-derived part of a Series, as written by
+// Store.ApplySeriesMetadata.
+type SeriesUpdate struct {
+	Title               string
+	SortTitle           string
+	OriginalTitle       string
+	OriginalLanguage    string
+	Year                int
+	FirstAirDate        string
+	Status              string
+	Overview            string
+	Tagline             string
+	Homepage            string
+	ContentRating       string
+	Adult               bool
+	Ratings             json.RawMessage
+	Genres              []string
+	Keywords            []string
+	ProductionCompanies []string
+	ProductionCountries []string
+	SpokenLanguages     []string
+	Networks            []string
+	MatchStatus         string
+}
+
+// Season groups a series' episodes by number.
+type Season struct {
+	ID        string
+	SeriesID  string
+	Number    int
+	Title     string
+	Overview  string
+	AirDate   string // ISO 8601 date
+	AddedAt   time.Time
+	UpdatedAt time.Time
+}
+
+// Episode belongs to a season and a series. AbsoluteNumber is the show-wide
+// number (anime and other continuous numbering); 0 = unknown.
+type Episode struct {
+	ID             string
+	SeasonID       string
+	SeriesID       string
+	Number         int
+	AbsoluteNumber int // 0 = unknown
+	Title          string
+	Overview       string
+	AirDate        string // ISO 8601 date
+	RuntimeS       int
+	MatchStatus    string
+	AddedAt        time.Time
+	UpdatedAt      time.Time
+
+	// LockedFields names episodes-table columns ("title", "overview", ...) that
+	// metadata refreshes must not overwrite.
+	LockedFields      []string
+	MetadataUpdatedAt time.Time // zero if never refreshed
+}
+
+// EpisodeUpdate is the provider-derived part of an Episode, as written by
+// Store.ApplyEpisodeMetadata.
+type EpisodeUpdate struct {
+	AbsoluteNumber int
+	Title          string
+	Overview       string
+	AirDate        string
+	RuntimeS       int
+	MatchStatus    string
+}
+
+// Image is a downloaded picture belonging to a movie, series, season or
+// episode.
 type Image struct {
 	ID        string
 	OwnerKind string // OwnerMovie, ...
