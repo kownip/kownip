@@ -823,11 +823,12 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	// the Segment payload, inside the head just read. Reusing those bytes
 	// keeps a Probe at or below one file's worth of reads instead of reading
 	// the head twice.
-	window, err := e.readFrameWindow(f, req.Offset, want, req.Flags, head)
-	if err != nil {
-		return nil, err
-	}
-	tracks, _, err = demux.ReadFrames(params, base, nil, nil, window)
+	//
+	// Task A2: the window is streamed, not materialised. mkv walks it in
+	// fixed chunks through this reader, so a cold parse allocates one chunk
+	// (8 MiB) instead of the whole cluster region (gap-verification C9).
+	window := e.readFrameWindow(f, req.Offset, want, head)
+	tracks, err = demux.ReadFramesWindow(base, window, req.Offset, want)
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
@@ -848,31 +849,72 @@ func setReaderFileSize(mr media.MetadataReader, size int64) {
 	}
 }
 
-// readFrameWindow serves one frame-data window. When it starts inside the
-// already-read head, those bytes are reused instead of read a second time;
-// the remainder is a normal ReadAt (counted like every metadata read). This
-// keeps a full-segment window (backlog G6) within one file's worth of bytes.
-func (e *Engine) readFrameWindow(f io.ReaderAt, offset, size uint64, flags uint32, head []byte) ([]byte, error) {
-	if size == 0 || offset >= uint64(len(head)) {
-		return e.readAt(f, offset, size, false, flags)
+// frameWindowReader serves the planned MKV frame window [offset,
+// offset+size) on demand (mkv.WindowReader). It never materialises the window:
+// the bounded-memory parser asks for one chunk / element at a time, and the
+// bytes are read straight into its reused buffer.
+type frameWindowReader struct {
+	e      *Engine
+	f      io.ReaderAt
+	offset uint64
+	size   uint64
+	head   []byte
+}
+
+// readFrameWindow returns the on-demand reader for one frame-data window. When
+// the window starts inside the already-read identification head, those bytes
+// are reused instead of read a second time (the head covered the window prefix
+// before this change too); the remainder is a direct ReadAt counted as metadata
+// bytes, exactly like the single-buffer form it replaces. This keeps a
+// full-segment window (backlog G6) within one file's worth of bytes.
+func (e *Engine) readFrameWindow(f io.ReaderAt, offset, size uint64, head []byte) *frameWindowReader {
+	return &frameWindowReader{e: e, f: f, offset: offset, size: size, head: head}
+}
+
+// ReadWindow implements mkv.WindowReader.
+func (r *frameWindowReader) ReadWindow(dst []byte, off uint64) (int, error) {
+	// The parser never asks outside its window; clamp defensively so a
+	// malformed request cannot escape it.
+	if off < r.offset || off > r.offset+r.size {
+		return 0, NotFound("frame window read at %d outside [%d,+%d)", off, r.offset, r.size)
 	}
-	end := offset + size
-	prefixEnd := uint64(len(head))
-	if prefixEnd > end {
-		prefixEnd = end
+	n := uint64(len(dst))
+	if off+n > r.offset+r.size {
+		n = r.offset + r.size - off
 	}
-	prefix := head[offset:prefixEnd]
-	if prefixEnd == end {
-		return append([]byte(nil), prefix...), nil
+	if n == 0 {
+		return 0, nil
 	}
-	rest, err := e.readAt(f, prefixEnd, end-prefixEnd, false, flags)
-	if err != nil {
-		return nil, err
+	written := 0
+	if off < uint64(len(r.head)) {
+		take := n
+		if avail := uint64(len(r.head)) - off; take > avail {
+			take = avail
+		}
+		copy(dst, r.head[off:off+take])
+		written = int(take)
 	}
-	window := make([]byte, 0, int(prefixEnd-offset)+len(rest))
-	window = append(window, prefix...)
-	window = append(window, rest...)
-	return window, nil
+	if uint64(written) == n {
+		return written, nil
+	}
+	readOff := off + uint64(written)
+	got, err := r.f.ReadAt(dst[written:n], int64(readOff))
+	r.e.metaReads.Add(uint64(got))
+	written += got
+	if err != nil && err != io.EOF {
+		// ErrChanged is preserved so the caller can retire the entry and
+		// answer 503 instead of pretending the file is corrupt (404).
+		if errors.Is(err, source.ErrChanged) {
+			return written, err
+		}
+		return written, NotFound("failed to read at offset %d: %v", readOff, err)
+	}
+	if got == 0 && err == io.EOF {
+		// The window is clamped to the source size, so EOF here means the
+		// source shrank under the parse: fail like readAt does.
+		return written, NotFound("failed to read at offset %d: end of file", readOff)
+	}
+	return written, nil
 }
 
 // assetTotalDuration is the "longest track wins" summary (mp4_parser.c:2980-2985)
