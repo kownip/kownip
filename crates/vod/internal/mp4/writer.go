@@ -64,9 +64,12 @@ type FragmentTrack struct {
 	TotalFrameSize      uint64
 	TotalFramesDuration uint64
 
-	// EarliestPresentationTime is THIS track's tfdt: the rebased presentation
-	// time of its first sample in the fragment (firstDTS + pts_delay - initial
-	// pts delay). The C writes one tfdt per traf with the track's own value
+	// EarliestPresentationTime is THIS track's tfdt: the DECODE time
+	// (baseMediaDecodeTime) of its first sample in the fragment, i.e. the
+	// fragment window's first DTS. It is NOT a presentation time and must
+	// not be adjusted by the first sample's composition offset; the trun
+	// writer already rebases those offsets by InitialPTSDelay. The C writes
+	// one tfdt per traf with the track's own value
 	// (mp4_fragment_write_tfdt_atom, called per traf), and the tracks can
 	// differ by their A/V start skew (e.g. video 360000 vs audio 360960).
 	// Zero is correct for a track with no samples in the fragment, which is

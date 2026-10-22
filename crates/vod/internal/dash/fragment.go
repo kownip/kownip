@@ -54,13 +54,20 @@ func SidxDuration(tracks []media.Track) uint64 {
 }
 
 // SingleTrackParams builds the mp4.FragmentParams for one DASH fragment
-// (one representation): tfhd without sample_description_index, tfdt/sidx
-// from the earliest presentation time, trun composition offsets rebased by
-// the track's initial pts delay.
+// (one representation): tfhd without sample_description_index, sidx from the
+// earliest PRESENTATION time, tfdt from the track's decode time, and trun
+// composition offsets rebased by the track's initial pts delay.
 func SingleTrackParams(segmentIndex, version uint32, clipStartMs, segBaseMs uint64, track media.Track) mp4.FragmentParams {
 	var initial uint32
 	if track.MediaInfo.MediaType == media.MediaTypeVideo && track.MediaInfo.Video != nil {
 		initial = track.MediaInfo.Video.InitialPTSDelay
+	}
+	// tfdt is baseMediaDecodeTime: the decode time of the window's first
+	// sample, with no composition-offset adjustment (the trun offsets carry
+	// that rebase). Empty windows keep 0, as the reference emits.
+	var tfdt uint64
+	if len(track.Frames) > 0 {
+		tfdt = track.FirstFrameTimeOffset
 	}
 	frames := append([]media.Frame(nil), track.Frames...)
 	return mp4.FragmentParams{
@@ -73,6 +80,8 @@ func SingleTrackParams(segmentIndex, version uint32, clipStartMs, segBaseMs uint
 			TotalFrameCount:     track.FrameCount,
 			TotalFrameSize:      track.TotalFramesSize,
 			TotalFramesDuration: track.TotalFramesDuration,
+
+			EarliestPresentationTime: tfdt,
 		}},
 		SampleDescriptionIndex:   0,
 		EarliestPresentationTime: EarliestPresentationTime(clipStartMs, segBaseMs, &track, version),

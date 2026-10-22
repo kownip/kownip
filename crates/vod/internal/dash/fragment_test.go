@@ -68,6 +68,12 @@ func TestSingleTrackParams(t *testing.T) {
 	if p.EarliestPresentationTime != 357000 {
 		t.Fatalf("ept = %d, want 357000", p.EarliestPresentationTime)
 	}
+	// tfdt is the decode time of the window's first sample, not the
+	// presentation time (G10: the reference wrote 357000 here, one frame
+	// early, because it reused the sidx value for baseMediaDecodeTime).
+	if got := p.Tracks[0].EarliestPresentationTime; got != 360000 {
+		t.Fatalf("tfdt = %d, want 360000", got)
+	}
 	if p.InitialPTSDelay != 6000 {
 		t.Fatalf("initial = %d, want 6000", p.InitialPTSDelay)
 	}
