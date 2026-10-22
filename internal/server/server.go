@@ -18,6 +18,7 @@ import (
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/start"
 )
 
@@ -32,12 +33,14 @@ func New(a *app.App) *Server {
 	mux := api.NewMux()
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
-	libraries.New(a.Store, log).Routes(mux)
+	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).Routes(mux)
 	browse.New(a.Store, a.Config.DataDir, log).Routes(mux)
 	a.Scans.Routes(mux)
 	a.Metadata.Routes(mux)
 	a.Jobs.Routes(mux)
-	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackTTL, log).Routes(mux)
+	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackTTL, log,
+		start.WithProgress(progress.NewResumeLookup(a.Progress, log))).Routes(mux)
+	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 
 	// vod serves paths without a prefix. Every /video request must carry a
 	// valid signed token as its first segment; the middleware checks it and

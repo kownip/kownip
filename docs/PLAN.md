@@ -13,9 +13,9 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 1.2 Track selection
 - [x] 1.3 Playback endpoint (after 1.1, 1.2)
 - [x] 1.4 Wire-up and end-to-end test (after 1.3)
-- [ ] 2.1 Watch progress (after 1.3)
-- [ ] 3.1 DELETE library
-- [ ] 3.2 Periodic rescans, PATCH library
+- [x] 2.1 Watch progress (after 1.3)
+- [x] 3.1 DELETE library
+- [x] 3.2 Periodic rescans, PATCH library
 - [ ] 4.1 Shows schema and store
 - [ ] 4.2 Show filename parser (after 4.1)
 - [ ] 4.3 Show scanner (after 4.1)

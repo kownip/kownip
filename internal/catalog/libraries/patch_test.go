@@ -83,7 +83,7 @@ func callJSON(t *testing.T, ts *httptest.Server, method, path string, body any) 
 	return resp.StatusCode, out
 }
 
-func errorCode(body map[string]any) string {
+func patchErrorCode(body map[string]any) string {
 	e, _ := body["error"].(map[string]any)
 	code, _ := e["code"].(string)
 	return code
@@ -148,14 +148,14 @@ func TestPatchLibraryRejectsInvalidInput(t *testing.T) {
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
 			status, body := callJSON(t, ts, "PATCH", "/api/v1/libraries/"+lib.ID, tc.body)
-			if status != http.StatusBadRequest || errorCode(body) != tc.wantCode {
+			if status != http.StatusBadRequest || patchErrorCode(body) != tc.wantCode {
 				t.Errorf("PATCH = %d %v, want 400 %s", status, body, tc.wantCode)
 			}
 		})
 	}
 
 	status, body := callJSON(t, ts, "PATCH", "/api/v1/libraries/missing", map[string]any{"name": "X"})
-	if status != http.StatusNotFound || errorCode(body) != "not_found" {
+	if status != http.StatusNotFound || patchErrorCode(body) != "not_found" {
 		t.Errorf("unknown library = %d %v, want 404 not_found", status, body)
 	}
 
@@ -192,7 +192,7 @@ func TestCreateLibraryScanInterval(t *testing.T) {
 				t.Fatalf("POST = %d %v, want %d", status, body, tc.status)
 			}
 			if tc.code != "" {
-				if errorCode(body) != tc.code {
+				if patchErrorCode(body) != tc.code {
 					t.Errorf("POST = %v, want %s", body, tc.code)
 				}
 				return

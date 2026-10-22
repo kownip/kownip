@@ -139,3 +139,25 @@ func TestSchedulerStartStops(t *testing.T) {
 		t.Errorf("scheduler kept running after stop: %d -> %d calls", before, after)
 	}
 }
+
+// A scan that fails never records LastScanAt, so the scheduler must remember
+// its own attempts or it would retry a broken library on every tick.
+func TestSchedulerThrottlesRetriesOfUnrecordedScans(t *testing.T) {
+	now := time.Unix(1_000_000, 0)
+	s, starter, _ := newTestScheduler([]catalog.Library{{ID: "broken", ScanIntervalS: 600}}, now)
+	starter.errFn = func(string) error { return errors.New("root missing") }
+
+	for _, offset := range []time.Duration{0, 30 * time.Second, 5 * time.Minute} {
+		s.Now = func() time.Time { return now.Add(offset) }
+		s.scanDue(context.Background())
+	}
+	if got := starter.started(); len(got) != 1 {
+		t.Errorf("started %d times within one interval, want 1", len(got))
+	}
+
+	s.Now = func() time.Time { return now.Add(11 * time.Minute) }
+	s.scanDue(context.Background())
+	if got := starter.started(); len(got) != 2 {
+		t.Errorf("started %d times after the interval, want 2", len(got))
+	}
+}

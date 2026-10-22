@@ -19,6 +19,7 @@ import (
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/platform/jobs"
+	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
 	"github.com/kownip/moss/internal/vodengine"
@@ -52,8 +53,10 @@ type App struct {
 	// long an issued link stays valid.
 	Signer      *signedlink.Signer
 	PlaybackTTL time.Duration
+	Progress    *progress.Store
 
-	ownsEngine bool
+	ownsEngine    bool
+	stopScheduler func()
 }
 
 // New creates the data directory, opens the database and applies migrations,
@@ -118,6 +121,11 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		ttl = config.DefaultPlaybackLinkTTL
 	}
 
+	scans := scan.NewManager(scanner, runner)
+
+	// Periodic rescans only start scans; a metadata refresh stays manual.
+	stopScheduler := scan.NewScheduler(store, scans, logger).Start(context.Background())
+
 	return &App{
 		Config:   cfg,
 		Logger:   logger,
@@ -125,13 +133,15 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Store:    store,
 		Engine:   engine,
 		Jobs:     runner,
-		Scans:    scan.NewManager(scanner, runner),
+		Scans:    scans,
 		Metadata: metadata.NewManager(svc, runner),
 
 		Signer:      signer,
 		PlaybackTTL: ttl,
+		Progress:    progress.NewStore(database, nil),
 
-		ownsEngine: ownsEngine,
+		ownsEngine:    ownsEngine,
+		stopScheduler: stopScheduler,
 	}, nil
 }
 
@@ -160,10 +170,23 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 // Close stops running jobs, waits for them, closes the engine if App built it,
 // then closes the database.
 func (a *App) Close() error {
+	a.stopScheduler()
 	a.Jobs.Close()
 	var engineErr error
 	if a.ownsEngine {
 		engineErr = a.Engine.Close()
 	}
 	return errors.Join(engineErr, a.DB.Close())
+}
+
+// Busy reports whether a scan or metadata refresh is running for the library,
+// so it is not deleted underneath the job.
+func (a *App) Busy(libraryID string) bool {
+	if j, ok := a.Scans.Latest(libraryID); ok && j.State == jobs.StateRunning {
+		return true
+	}
+	if j, ok := a.Metadata.Latest(libraryID); ok && j.State == jobs.StateRunning {
+		return true
+	}
+	return false
 }

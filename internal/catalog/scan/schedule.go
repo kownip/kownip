@@ -32,13 +32,20 @@ type Scheduler struct {
 
 	Tick time.Duration    // how often due libraries are checked
 	Now  func() time.Time // clock; time.Now when nil
+
+	// attempted is when a scan was last started per library. A scan that fails
+	// never records LastScanAt, so without this a library with a broken root
+	// would be retried every Tick instead of every interval. Only scanDue
+	// touches it, and it runs on one goroutine.
+	attempted map[string]time.Time
 }
 
 func NewScheduler(store LibraryLister, starter ScanStarter, log *slog.Logger) *Scheduler {
 	if log == nil {
 		log = slog.Default()
 	}
-	return &Scheduler{store: store, starter: starter, log: log, Tick: DefaultTick, Now: time.Now}
+	return &Scheduler{store: store, starter: starter, log: log, Tick: DefaultTick, Now: time.Now,
+		attempted: make(map[string]time.Time)}
 }
 
 // Run checks for due libraries every Tick and blocks until ctx is cancelled.
@@ -93,13 +100,18 @@ func (s *Scheduler) scanDue(ctx context.Context) {
 		if ctx.Err() != nil {
 			return
 		}
+		if last := s.attempted[lib.ID]; last.After(lib.LastScanAt) {
+			lib.LastScanAt = last
+		}
 		if !due(lib, now) {
 			continue
 		}
-		if _, err := s.starter.Start(ctx, lib.ID); err != nil {
-			if errors.Is(err, ErrAlreadyRunning) {
-				continue
-			}
+		_, err := s.starter.Start(ctx, lib.ID)
+		if errors.Is(err, ErrAlreadyRunning) {
+			continue
+		}
+		s.attempted[lib.ID] = now
+		if err != nil {
 			s.log.Warn("scan: scheduled scan", "library_id", lib.ID, "error", err)
 		}
 	}

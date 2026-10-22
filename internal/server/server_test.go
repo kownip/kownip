@@ -187,6 +187,9 @@ func TestRoutes(t *testing.T) {
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/libraries/{id}/movies", "GET /api/v1/movies/{id}",
 		"POST /api/v1/items/{id}/playback",
+		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
+		"GET /api/v1/continue-watching",
+		"DELETE /api/v1/libraries/{id}", "PATCH /api/v1/libraries/{id}",
 		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /api/v1/libraries/{id}/scan", "POST /api/v1/libraries/{id}/scan",
 		"GET /api/v1/libraries/{id}/metadata/refresh", "POST /api/v1/libraries/{id}/metadata/refresh",
@@ -301,7 +304,7 @@ func TestCreateAndReadLibraries(t *testing.T) {
 		{"missing kind", obj{"name": "x", "root_path": root}, "invalid_kind", 400},
 		{"unknown kind", obj{"name": "x", "kind": "music", "root_path": root}, "invalid_kind", 400},
 		{"shows", obj{"name": "x", "kind": "shows", "root_path": root}, "unsupported_kind", 400},
-		{"scan interval", obj{"name": "x", "kind": "movies", "root_path": root, "scan_interval_s": 60}, "unsupported_scan_interval", 400},
+		{"scan interval", obj{"name": "x", "kind": "movies", "root_path": root, "scan_interval_s": 30}, "invalid_scan_interval", 400},
 		{"relative path", obj{"name": "x", "kind": "movies", "root_path": "media/films"}, "invalid_root_path", 400},
 		{"missing directory", obj{"name": "x", "kind": "movies", "root_path": filepath.Join(root, "nope")}, "invalid_root_path", 400},
 		{"a file, not a directory", obj{"name": "x", "kind": "movies", "root_path": file}, "invalid_root_path", 400},
@@ -616,5 +619,46 @@ func TestServesARealFileEndToEnd(t *testing.T) {
 	// The path of the file on disk never appears in what a client can see.
 	if strings.Contains(string(manifest), root) {
 		t.Error("the manifest exposes the library path")
+	}
+}
+
+// The wiring of the newer endpoints: patching and deleting a library, and the
+// progress round trip with its cleanup on delete.
+func TestLibraryPatchDeleteAndProgress(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	root := t.TempDir()
+	status, lib, _ := e.call("POST", "/api/v1/libraries", obj{"name": "Films", "kind": "movies", "root_path": root})
+	if status != 201 {
+		t.Fatalf("create library = %d %v", status, lib)
+	}
+	id := str(lib, "id")
+
+	status, patched, _ := e.call("PATCH", "/api/v1/libraries/"+id, obj{"name": "Movies", "scan_interval_s": 3600})
+	if status != 200 || str(patched, "name") != "Movies" || num(patched, "scan_interval_s") != 3600 {
+		t.Fatalf("patch = %d %v", status, patched)
+	}
+
+	movie := catalog.Movie{LibraryID: id, Title: "Dune", SortTitle: "Dune"}
+	if err := e.app.Store.CreateMovie(context.Background(), &movie); err != nil {
+		t.Fatal(err)
+	}
+	status, state, _ := e.call("PUT", "/api/v1/items/"+movie.ID+"/progress", obj{"position_ms": 60000, "duration_ms": 600000})
+	if status != 200 || num(state, "position_ms") != 60000 {
+		t.Fatalf("put progress = %d %v", status, state)
+	}
+	status, cont, _ := e.call("GET", "/api/v1/continue-watching", nil)
+	if items, _ := cont["items"].([]any); status != 200 || len(items) != 1 {
+		t.Fatalf("continue-watching = %d %v", status, cont)
+	}
+
+	if status, _, _ := e.call("DELETE", "/api/v1/libraries/"+id, nil); status != 204 {
+		t.Fatalf("delete library = %d", status)
+	}
+	if status, _, _ := e.call("GET", "/api/v1/libraries/"+id, nil); status != 404 {
+		t.Errorf("deleted library still readable: %d", status)
+	}
+	var left int
+	if err := e.app.DB.QueryRow("SELECT COUNT(*) FROM watch_progress").Scan(&left); err != nil || left != 0 {
+		t.Errorf("watch_progress rows after delete = %d, %v", left, err)
 	}
 }

@@ -34,10 +34,15 @@ curl -s -X POST localhost:8080/api/v1/libraries \
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/scan              # -> a running job
 curl -s localhost:8080/api/v1/libraries/<lib>/scan                      # poll until "succeeded"
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # manual, needs a TMDB key
+curl -s -X PATCH localhost:8080/api/v1/libraries/<lib> -d '{"scan_interval_s":3600}'  # rescan hourly; 0 = manual
+curl -s -X DELETE localhost:8080/api/v1/libraries/<lib>                   # 204; 409 while a scan runs
 curl -s localhost:8080/api/v1/jobs                                      # every job, newest first
 curl -s "localhost:8080/api/v1/libraries/<lib>/movies?limit=50"         # browse; follow next_cursor
 curl -s localhost:8080/api/v1/movies/<movie>                            # detail, files and tracks
 curl -s localhost:8080/images/movies/<movie>/poster -o poster.jpg       # artwork
+curl -s -X PUT localhost:8080/api/v1/items/<movie>/progress \
+  -d '{"position_ms":60000,"duration_ms":600000}'                       # heartbeat; >= 90% marks watched
+curl -s localhost:8080/api/v1/continue-watching                         # unwatched, newest first
 curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
