@@ -5,6 +5,7 @@ package main
 
 import (
 	"context"
+	"crypto/subtle"
 	"database/sql"
 	"flag"
 	"log"
@@ -79,6 +80,8 @@ func main() {
 		"path to a SQLite database for the persistent MKV index (empty = memory tier only)")
 	closeTimeout := flag.Duration("close-timeout", 30*time.Second,
 		"how long shutdown waits for in-flight requests before force-closing their files")
+	authToken := flag.String("auth-token", "",
+		"test/dev only: when set, every request must carry `Authorization: Bearer <token>` (401 without, 403 for a wrong token)")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
@@ -106,6 +109,7 @@ func main() {
 		IndexDialect:      vod.IndexSQLite,
 		Logger:            slogger,
 		CloseTimeout:      *closeTimeout,
+		Authorizer:        bearerAuthorizer(*authToken),
 	})
 	if err != nil {
 		logger.Fatalf("%v", err)
@@ -174,4 +178,24 @@ func openIndexDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// bearerAuthorizer is a fixed-token Authorizer for tests and local runs (the
+// regression suite's token mode). Empty token = no authorizer. A missing or
+// malformed Authorization header is 401; a wrong token is 403.
+func bearerAuthorizer(token string) vod.Authorizer {
+	if token == "" {
+		return nil
+	}
+	return func(r *http.Request, id string) error {
+		h := r.Header.Get("Authorization")
+		got, ok := strings.CutPrefix(h, "Bearer ")
+		if !ok || got == "" {
+			return vod.ErrUnauthorized
+		}
+		if subtle.ConstantTimeCompare([]byte(got), []byte(token)) != 1 {
+			return vod.ErrForbidden
+		}
+		return nil
+	}
 }

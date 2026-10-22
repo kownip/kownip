@@ -1,6 +1,9 @@
 package main
 
 import (
+	"errors"
+
+	"github.com/kownip/vod"
 	"net/http"
 	"net/http/httptest"
 	"path/filepath"
@@ -75,5 +78,33 @@ func TestLegacyGrammarHandler(t *testing.T) {
 		httptest.NewRequest(http.MethodGet, "/hls/a%20b.mp4/master.m3u8", nil))
 	if rec.Code != http.StatusNoContent {
 		t.Fatalf("new-grammar request status = %d, want 204", rec.Code)
+	}
+}
+
+func TestBearerAuthorizer(t *testing.T) {
+	if bearerAuthorizer("") != nil {
+		t.Fatal("empty token must disable the authorizer")
+	}
+	a := bearerAuthorizer("s3cret")
+	mk := func(h string) *http.Request {
+		r := httptest.NewRequest(http.MethodGet, "/hls/x/master.m3u8", nil)
+		if h != "" {
+			r.Header.Set("Authorization", h)
+		}
+		return r
+	}
+	for _, c := range []struct {
+		hdr  string
+		want error
+	}{
+		{"", vod.ErrUnauthorized},
+		{"Basic abc", vod.ErrUnauthorized},
+		{"Bearer ", vod.ErrUnauthorized},
+		{"Bearer wrong", vod.ErrForbidden},
+		{"Bearer s3cret", nil},
+	} {
+		if got := a(mk(c.hdr), "x"); !errors.Is(got, c.want) || (c.want == nil) != (got == nil) {
+			t.Errorf("header %q: got %v, want %v", c.hdr, got, c.want)
+		}
 	}
 }
