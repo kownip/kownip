@@ -1413,10 +1413,11 @@ func (e *Engine) SegmentRange(totalMillis uint64, segIndex uint32) (startMs, end
 }
 
 // SegmentRangeAligned is SegmentRange with the window snapped to the
-// asset's video key frames (see keyFrameGrid). Only the HLS fMP4 path uses
-// it (FragmentBody selects on route.Proto): fMP4 segments must start on a
-// key frame for random access, while TS keeps the nominal grid the
-// reference emits.
+// asset's video key frames (see keyFrameGrid). It is used whenever the
+// resolved HLS container is fMP4 (FragmentBody/SegmentWindow select on
+// hlsSegmentsAligned, mirroring the server's container choice): fMP4 segments
+// must start on a key frame for random access, while TS keeps the nominal grid
+// the reference emits.
 func (e *Engine) SegmentRangeAligned(asset *Asset, totalMillis uint64, segIndex uint32) (startMs, endMs uint64, ok bool) {
 	return e.segmentRange(totalMillis, segIndex, alignedSeq(asset))
 }
@@ -1433,7 +1434,7 @@ func (e *Engine) SegmentWindow(route *Route, asset *Asset) (startMS, endMS uint6
 		return 0, 0, false
 	}
 	total := initDurationMillis(tracks)
-	if route.Proto == ProtoHLSFMP4 {
+	if hlsSegmentsAligned(route, tracks) {
 		return e.SegmentRangeAligned(asset, total, route.SegmentIndex)
 	}
 	return e.SegmentRange(total, route.SegmentIndex)

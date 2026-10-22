@@ -1192,7 +1192,54 @@ func rawStsd(tm *trackMeta, parseType uint32) []byte {
 		return nil
 	}
 	a := tm.trak.stsd
-	return append([]byte(nil), a.walkBuf[a.start:a.start+a.hdrSize+int(a.size)]...)
+	raw := a.walkBuf[a.start : a.start+a.hdrSize+int(a.size)]
+	if tm.info.MediaType == media.MediaTypeAudio && !isoAudioSampleEntry(raw) {
+		// QuickTime sound sample entries (version 1/2, or an esds hidden in
+		// a wave box) are rejected by Chrome's MSE MP4 parser, which reads
+		// the ISO version-0 body and treats the QuickTime extension as a
+		// child box. MediaInfo already carries everything the ISO entry
+		// needs (parseStsd unwraps wave), so synthesise instead of copying.
+		return nil
+	}
+	return append([]byte(nil), raw...)
+}
+
+// isoAudioSampleEntry reports whether the first entry of an stsd box (header
+// included) is the ISO/IEC 14496-12 version-0 audio layout. Only QuickTime
+// markers make it false: a version 1/2 extension, or a codec box hidden in a
+// wave box (which Chromium does not unwrap, so the AudioSpecificConfig is
+// never found). Non-AAC ISO entries (dac3/dec3/dOps/dfLa) have no esds and
+// must stay on the raw path: writeAudioEntry would emit an empty codec box
+// for them.
+//
+// Offsets: stsd header 8, version/flags 4, entry count 4, entry size 4,
+// fourcc 4, then 6 reserved + 2 data_reference_index. The sound sample entry
+// version follows the 8-byte sample_entry header.
+func isoAudioSampleEntry(stsd []byte) bool {
+	entryStart := 16 // stsd header + version/flags + entry count
+	const minEntry = 8 + 8 + 20
+	if len(stsd) < entryStart+minEntry {
+		return false
+	}
+	size := int(be32(stsd[entryStart:]))
+	if size < minEntry || size > len(stsd)-entryStart {
+		return false
+	}
+	entry := stsd[entryStart : entryStart+size]
+	if be16(entry[16:18]) != 0 {
+		return false // QuickTime sound sample entry version 1/2 extension
+	}
+	for off := 36; off+8 <= len(entry); {
+		size := int(be32(entry[off:]))
+		if size < 8 || off+size > len(entry) {
+			break
+		}
+		if string(entry[off+4:off+8]) == "wave" {
+			return false
+		}
+		off += size
+	}
+	return true
 }
 
 // ParseOptions tunes ParseFile. Zero values select reference-like defaults.

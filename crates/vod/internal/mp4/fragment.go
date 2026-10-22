@@ -418,7 +418,21 @@ func multiTrackHeader(p FragmentParams) ([]byte, uint64, error) {
 	// Sizes first (analytic, like mp4_muxer.c:622-646).
 	var moofSize uint64 = 8 + uint64(8+8) // moof header + mfhd
 	trafSizes := make([]uint64, len(p.Tracks))
+	haveTraf := make([]bool, len(p.Tracks))
 	for i := range p.Tracks {
+		if len(byTrack[i]) == 0 {
+			// A track with no samples in this window gets no traf at all.
+			// A tfhd+tfdt-only traf (or a zero-sample trun) makes hls.js's
+			// passthrough remuxer reject the fragment ("audio and video
+			// sample timestamps do not overlap", "Duration parsed from mp4
+			// should be greater than zero") and fall back to playlist
+			// timing, which sets timestampOffset to the fragment start and
+			// doubles the reported duration (hevc_aac.mp4: 24.02 s for a
+			// 12.02 s file). tfdt would also be 0 for such a track - a
+			// backwards jump.
+			continue
+		}
+		haveTraf[i] = true
 		video := trackKind(&p.Tracks[i].Info)
 		trafSizes[i] = trafSize(uint32(i+1), 0, true, byTrack[i], video)
 		moofSize += trafSizes[i]
@@ -432,6 +446,9 @@ func multiTrackHeader(p FragmentParams) ([]byte, uint64, error) {
 	w.bytes([]byte{'m', 'o', 'o', 'f'})
 	writeMfhd(w, p.SegmentIndex)
 	for i := range p.Tracks {
+		if !haveTraf[i] {
+			continue
+		}
 		t := &p.Tracks[i]
 		video := trackKind(&t.Info)
 		var initial uint32

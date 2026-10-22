@@ -154,7 +154,11 @@ func g10Corpus(t *testing.T) (*Engine, []string) {
 // first 404.
 func checkFragmentTimeline(t *testing.T, e *Engine, asset *Asset, name, tmpl string) [][]uint64 {
 	t.Helper()
-	acc := map[int]uint64{}
+	// Keyed by tfhd track_ID, not by traf position: since a fragment omits a
+	// traf for a track with no samples (J2), a tail segment carries one traf
+	// for track 2 where earlier segments carried tracks 1 and 2. Keying by
+	// position would compare the audio tfdt against the video accumulator.
+	acc := map[uint32]uint64{}
 	var chain [][]uint64
 	for seg := 1; seg <= 64; seg++ {
 		route, err := ParseRoute(fmt.Sprintf(tmpl, seg))
@@ -178,11 +182,11 @@ func checkFragmentTimeline(t *testing.T, e *Engine, asset *Asset, name, tmpl str
 			if tr.samples == 0 {
 				continue
 			}
-			if tr.tfdt != acc[i] {
+			if tr.tfdt != acc[tr.track] {
 				t.Errorf("%s %s seg %d traf %d (track %d): tfdt %d, want the previous segments' decode total %d (off by %d)",
-					name, tmpl, seg, i, tr.track, tr.tfdt, acc[i], int64(tr.tfdt)-int64(acc[i]))
+					name, tmpl, seg, i, tr.track, tr.tfdt, acc[tr.track], int64(tr.tfdt)-int64(acc[tr.track]))
 			}
-			acc[i] += tr.dur
+			acc[tr.track] += tr.dur
 		}
 		chain = append(chain, row)
 	}

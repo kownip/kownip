@@ -153,8 +153,8 @@ func (r fileSampleReader) ReadFrame(f *media.Frame) ([]byte, error) {
 // instead of 360000 — repeating the previous segment's last DTS and leaving a
 // one-frame hole at the next boundary.
 //
-// An empty selection carries 0 (the reference emits an empty traf with
-// tfdt 0 — measured on the last segment of avc_aac.mp4).
+// A track with no samples in the window still gets a value here (0), but it
+// no longer reaches the wire: multiTrackHeader omits its traf entirely (J2).
 func fragmentTrackTiming(t *media.Track, frames []media.Frame, firstDTS uint64) (tfdt uint64, initial uint32) {
 	if len(frames) == 0 {
 		return 0, 0
@@ -180,6 +180,41 @@ func fragmentPresentationEPT(frames []media.Frame, tfdt uint64, initial uint32) 
 	return tfdt + uint64(frames[0].PTSDelay) - uint64(initial)
 }
 
+// hlsSegmentsAligned reports whether the HLS segment bodies for this request
+// use the key-frame-aligned grid. It mirrors the container selection the
+// server makes for the same request (handleHLSIndex -> hlsContainer ->
+// hls.SelectContainerForTracks): /hlsfmp4/ forces fMP4; /hls/ is AUTO and
+// selects fMP4 when the first track is a non-AVC video or when any A/V track
+// carries a codec MPEG-TS cannot (HEVC video, FLAC audio). DASH fragments are
+// always single-track and keep the nominal grid.
+//
+// The rule is restated here because internal/hls imports this package, so the
+// selector cannot be called from here (same reason the codec masks in
+// router.go are restated); the server grid test pins the mirror against
+// hlsContainer/hls.SelectContainerForTracks over the whole corpus.
+func hlsSegmentsAligned(route *Route, tracks []media.Track) bool {
+	if route.Proto == ProtoHLSFMP4 {
+		return true
+	}
+	if route.Proto != ProtoHLS || len(tracks) == 0 {
+		return false
+	}
+	first := &tracks[0].MediaInfo
+	if first.MediaType == media.MediaTypeVideo && first.CodecID != media.CodecAVC {
+		return true
+	}
+	for i := range tracks {
+		mi := &tracks[i].MediaInfo
+		if mi.MediaType != media.MediaTypeVideo && mi.MediaType != media.MediaTypeAudio {
+			continue
+		}
+		if !media.CodecInMask(mi.CodecID, hlsSupportedCodecsTS) {
+			return true
+		}
+	}
+	return false
+}
+
 // FragmentBody slices each track's frames for the segment window and streams
 // the fragment through the verified writer. One track takes the single-track
 // DASH path (styp+sidx+moof+mdat, one trun); several tracks take the HLS
@@ -193,10 +228,14 @@ func (e *Engine) FragmentBody(route *Route, asset *Asset) ([]byte, string, error
 		return nil, "", err
 	}
 	// fMP4 segments start on a video key frame (aligned grid); every other
-	// container keeps the nominal grid the reference emits.
+	// container keeps the nominal grid the reference emits. The choice must
+	// follow the container actually resolved for the request, not the URL:
+	// /hls/ serves fMP4 for non-AVC video (HEVC) and for audio codecs TS
+	// cannot carry (FLAC), and the media playlist is built on the aligned
+	// grid for exactly those sets (handleHLSIndex -> hlsContainer).
 	var startMs, endMs uint64
 	var ok bool
-	if route.Proto == ProtoHLSFMP4 {
+	if hlsSegmentsAligned(route, tracks) {
 		startMs, endMs, ok = e.SegmentRangeAligned(asset, initDurationMillis(tracks), route.SegmentIndex)
 	} else {
 		startMs, endMs, ok = e.SegmentRange(initDurationMillis(tracks), route.SegmentIndex)

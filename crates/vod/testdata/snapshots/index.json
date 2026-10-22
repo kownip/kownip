@@ -1526,8 +1526,8 @@
     "artifact": "init-a1.mp4",
     "status": 200,
     "content_type": "audio/mp4",
-    "content_length": 684,
-    "sha256": "d3f904aef5de8a88029994ba2c237c7e603f4d80dc8bf3218017978ec68435bd"
+    "content_length": 592,
+    "sha256": "049eedf3d7c72770b738754a4dd8d5575e1dba0b7e5a5705b361672fcd8f9b03"
   },
   {
     "proto": "dash",
@@ -5594,8 +5594,8 @@
     "artifact": "init-s2-v1-a1.mp4",
     "status": 200,
     "content_type": "video/mp4",
-    "content_length": 1205,
-    "sha256": "91a9437cc3939cf1b060b9bfe6f91f81d83960581727d25bd3dc95e54e399f49"
+    "content_length": 1113,
+    "sha256": "9574fb89a7dbf840c331cdde57b4da276352ff857a989295b064be86366ff0cd"
   },
   {
     "proto": "hlsfmp4",
@@ -5603,8 +5603,8 @@
     "artifact": "init-v1-a1.mp4",
     "status": 200,
     "content_type": "video/mp4",
-    "content_length": 1205,
-    "sha256": "91a9437cc3939cf1b060b9bfe6f91f81d83960581727d25bd3dc95e54e399f49"
+    "content_length": 1113,
+    "sha256": "9574fb89a7dbf840c331cdde57b4da276352ff857a989295b064be86366ff0cd"
   },
   {
     "proto": "hlsfmp4",
