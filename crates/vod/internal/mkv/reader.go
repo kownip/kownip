@@ -220,8 +220,11 @@ func parseTracks(payload []byte) ([]rawTrack, error) {
 	var tracks []rawTrack
 	entry := func(c *ebml.Cursor, end int) error {
 		// Matroska's default for TrackFlagDefault is 1 (the element is absent
-		// in files that want the default track).
-		t := rawTrack{defaultFlag: true}
+		// in files that want the default track). The default Language is
+		// "eng". mkvmerge omits Language when it equals that default and
+		// writes only LanguageIETF, so an absent element must not leave the
+		// track with an empty label. An explicit Language overwrites this.
+		t := rawTrack{defaultFlag: true, language: []byte("eng")}
 		fields := []*ebml.Spec{
 			{ID: IDTrackNumber, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.num = v.Uint }},
 			{ID: IDTrackType, Type: ebml.TypeUint, Set: func(v ebml.Value) { t.typ = v.Uint }},
