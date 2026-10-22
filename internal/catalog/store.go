@@ -4,6 +4,7 @@ import (
 	"context"
 	"crypto/rand"
 	"database/sql"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"time"
@@ -137,19 +138,85 @@ func (s *Store) TouchScan(ctx context.Context, id string, at time.Time) error {
 
 // --- movies ------------------------------------------------------------
 
-const movieCols = "id, library_id, title, sort_title, year, match_status, added_at, updated_at"
+// movieCols lists every movies column read by scanMovie, in scan order.
+const movieCols = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, " +
+	"original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, " +
+	"content_rating, adult, ratings, genres, keywords, production_companies, production_countries, " +
+	"spoken_languages, collection_name, locked_fields, metadata_updated_at"
+
+// listJSON encodes a list for a TEXT column; an empty list is NULL.
+func listJSON(l []string) any {
+	if len(l) == 0 {
+		return nil
+	}
+	b, _ := json.Marshal(l) // []string cannot fail to marshal
+	return string(b)
+}
+
+// parseList decodes a TEXT column written by listJSON; NULL or empty is nil.
+func parseList(v sql.NullString) ([]string, error) {
+	if !v.Valid || v.String == "" {
+		return nil, nil
+	}
+	var l []string
+	if err := json.Unmarshal([]byte(v.String), &l); err != nil {
+		return nil, err
+	}
+	if len(l) == 0 {
+		return nil, nil
+	}
+	return l, nil
+}
+
+func ratingsOrNil(r json.RawMessage) any {
+	if len(r) == 0 {
+		return nil
+	}
+	return string(r)
+}
 
 func scanMovie(row scanner) (Movie, error) {
 	var (
-		m              Movie
-		year           sql.NullInt64
-		added, updated int64
+		m                                  Movie
+		year, runtime, meta                sql.NullInt64
+		added, updated                     int64
+		origTitle, origLang, release, stat sql.NullString
+		overview, tagline, homepage        sql.NullString
+		rating, ratings, genres, keywords  sql.NullString
+		companies, countries, languages    sql.NullString
+		collection, locked                 sql.NullString
 	)
-	err := row.Scan(&m.ID, &m.LibraryID, &m.Title, &m.SortTitle, &year, &m.MatchStatus, &added, &updated)
+	err := row.Scan(&m.ID, &m.LibraryID, &m.Title, &m.SortTitle, &year, &m.MatchStatus, &added, &updated,
+		&origTitle, &origLang, &release, &runtime, &stat, &overview, &tagline, &homepage,
+		&rating, &m.Adult, &ratings, &genres, &keywords, &companies, &countries,
+		&languages, &collection, &locked, &meta)
+	if err != nil {
+		return m, err
+	}
 	m.Year = int(year.Int64)
 	m.AddedAt = time.UnixMilli(added)
 	m.UpdatedAt = time.UnixMilli(updated)
-	return m, err
+	m.OriginalTitle, m.OriginalLanguage, m.ReleaseDate = origTitle.String, origLang.String, release.String
+	m.RuntimeS = int(runtime.Int64)
+	m.Status, m.Overview, m.Tagline, m.Homepage = stat.String, overview.String, tagline.String, homepage.String
+	m.ContentRating = rating.String
+	if ratings.Valid && ratings.String != "" {
+		m.Ratings = json.RawMessage(ratings.String)
+	}
+	m.CollectionName = collection.String
+	m.MetadataUpdatedAt = fromMs(meta)
+	for _, f := range []struct {
+		src sql.NullString
+		dst *[]string
+	}{
+		{genres, &m.Genres}, {keywords, &m.Keywords}, {companies, &m.ProductionCompanies},
+		{countries, &m.ProductionCountries}, {languages, &m.SpokenLanguages}, {locked, &m.LockedFields},
+	} {
+		if *f.dst, err = parseList(f.src); err != nil {
+			return m, fmt.Errorf("decode list: %w", err)
+		}
+	}
+	return m, nil
 }
 
 // CreateMovie inserts m, filling ID, MatchStatus and the timestamps.
@@ -158,14 +225,19 @@ func (s *Store) CreateMovie(ctx context.Context, m *Movie) error {
 		m.ID = newID()
 	}
 	if m.MatchStatus == "" {
-		m.MatchStatus = "unmatched"
+		m.MatchStatus = MatchUnmatched
 	}
 	m.AddedAt = s.now()
 	m.UpdatedAt = m.AddedAt
 	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO movies
-		(`+movieCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+		(`+movieCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 		m.ID, m.LibraryID, m.Title, m.SortTitle, intOrNil(m.Year), m.MatchStatus,
-		m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli())
+		m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
+		strOrNil(m.OriginalTitle), strOrNil(m.OriginalLanguage), strOrNil(m.ReleaseDate), intOrNil(m.RuntimeS),
+		strOrNil(m.Status), strOrNil(m.Overview), strOrNil(m.Tagline), strOrNil(m.Homepage),
+		strOrNil(m.ContentRating), m.Adult, ratingsOrNil(m.Ratings), listJSON(m.Genres), listJSON(m.Keywords),
+		listJSON(m.ProductionCompanies), listJSON(m.ProductionCountries), listJSON(m.SpokenLanguages),
+		strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt))
 	if err != nil {
 		return fmt.Errorf("catalog: create movie: %w", err)
 	}

@@ -245,6 +245,12 @@ func TestPurgeRemoved(t *testing.T) {
 			t.Fatal(err)
 		}
 	}
+	if err := s.ReplaceImages(ctx, OwnerMovie, gone.ID, ImagePoster, []Image{{FilePath: "p.jpg"}}); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.SaveProviderData(ctx, gone.ID, "tmdb", time.UnixMilli(1), []byte(`{}`)); err != nil {
+		t.Fatal(err)
+	}
 	goneFile := mustFile(t, s, lib, gone, "gone.mkv", []Track{{Type: "audio", Number: 1}})
 	sharedOld := mustFile(t, s, lib, shared, "shared-1080p.mkv", nil)
 	mustFile(t, s, lib, shared, "shared-4k.mkv", nil)
@@ -267,6 +273,12 @@ func TestPurgeRemoved(t *testing.T) {
 	}
 	if got := count("SELECT COUNT(*) FROM external_ids WHERE owner_id = ?", gone.ID); got != 0 {
 		t.Errorf("external ids of purged movie = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM images WHERE owner_id = ?", gone.ID); got != 0 {
+		t.Errorf("images of purged movie = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM movie_provider_data WHERE movie_id = ?", gone.ID); got != 0 {
+		t.Errorf("provider data of purged movie = %d, want 0", got)
 	}
 	if got := count("SELECT COUNT(*) FROM tracks"); got != 0 {
 		t.Errorf("tracks of purged file = %d, want 0", got)
