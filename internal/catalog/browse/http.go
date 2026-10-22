@@ -11,6 +11,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"net/url"
 	"os"
 	"path"
 	"path/filepath"
@@ -73,18 +74,24 @@ type cursor struct {
 
 func (h *Handler) listMovies(w http.ResponseWriter, r *http.Request) error {
 	libraryID := r.PathValue("id")
-	limit, err := parseLimit(r.URL.Query().Get("limit"))
+	// r.URL.Query() silently drops a malformed query string, which would turn
+	// a bad request into an unfiltered first page; parse it ourselves.
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return api.BadRequest("invalid_query_string", "the query string is malformed")
+	}
+	limit, err := parseLimit(query.Get("limit"))
 	if err != nil {
 		return err
 	}
 	var after *catalog.MovieCursor
-	if raw := r.URL.Query().Get("cursor"); raw != "" {
+	if raw := query.Get("cursor"); raw != "" {
 		after, err = decodeCursor(raw)
 		if err != nil {
 			return api.BadRequest("invalid_cursor", "cursor is malformed")
 		}
 	}
-	search := r.URL.Query().Get("q")
+	search := query.Get("q")
 	if utf8.RuneCountInString(search) > maxQueryLen {
 		return api.BadRequest("invalid_query", "q must be at most %d characters", maxQueryLen)
 	}

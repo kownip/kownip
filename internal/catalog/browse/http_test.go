@@ -786,3 +786,19 @@ func TestServeImage(t *testing.T) {
 		}
 	})
 }
+
+// A raw, malformed query string must be refused, not ignored (Go's
+// URL.Query() would drop it and serve the unfiltered first page).
+func TestListMoviesMalformedQueryString(t *testing.T) {
+	e := newEnv(t)
+	lib := e.library()
+	e.file(lib, e.movie(lib, "Dune"), "Dune.mkv")
+	for _, rawQuery := range []string{"cursor=%%%", "limit=1&q=%zz", "q=%"} {
+		t.Run(rawQuery, func(t *testing.T) {
+			resp, raw := request(t, "GET", e.ts.URL+"/api/v1/libraries/"+lib.ID+"/movies?"+rawQuery, nil)
+			if resp.StatusCode != http.StatusBadRequest || errorCode(t, raw) != "invalid_query_string" {
+				t.Errorf("?%s = %d %s", rawQuery, resp.StatusCode, raw)
+			}
+		})
+	}
+}
