@@ -214,7 +214,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		Unavailable: unavailable,
 	}
 	if h.progress != nil {
-		if ms, ok := h.progress.ResumePosition(r.Context(), file.ID); ok {
+		if ms, ok := h.progress.ResumePosition(r.Context(), movieID); ok {
 			resp.ResumePositionMS = &ms
 		}
 	}

@@ -72,7 +72,11 @@ type fakeProgress struct {
 	ok bool
 }
 
-func (p fakeProgress) ResumePosition(context.Context, string) (int64, bool) { return p.ms, p.ok }
+// ResumePosition answers only for the movie id "m1": progress is keyed by item,
+// not by file, so a lookup by file id must miss.
+func (p fakeProgress) ResumePosition(_ context.Context, itemID string) (int64, bool) {
+	return p.ms, p.ok && itemID == "m1"
+}
 
 var testMediaInfo = func() json.RawMessage {
 	raw, err := json.Marshal(vodengine.MediaInfo{
