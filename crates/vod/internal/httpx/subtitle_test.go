@@ -162,11 +162,11 @@ func TestExtractSubtitleDocsFromMKV(t *testing.T) {
 	}
 }
 
-// TestEmbeddedSubtitleTracksAreNotServed pins the phase-a decision: even
-// though the master/manifest descriptor masks include WebVTT (for side-file
-// assets), an MKV's embedded subtitle tracks are filtered out of the served
-// track set, so every body stays as it was before phase B1b.
-func TestEmbeddedSubtitleTracksAreNotServed(t *testing.T) {
+// TestEmbeddedSubtitleTracksServedPerManifest pins the phase-B1b serving
+// decision (it supersedes phase B1a's "never served"): the master and the DASH
+// manifest list every convertible subtitle track, while an A/V media playlist
+// keeps its A/V-only set (the subtitle rendition is index-tN.m3u8).
+func TestEmbeddedSubtitleTracksServedPerManifest(t *testing.T) {
 	dir := t.TempDir()
 	name := subtitleMKVFixture(t, dir)
 	engine, err := NewEngine(source.DirSource{Root: dir}, 4000)
@@ -179,10 +179,11 @@ func TestEmbeddedSubtitleTracksAreNotServed(t *testing.T) {
 	}
 	defer release()
 
+	// Manifest requests list the video, audio and all four convertible
+	// subtitle tracks (2 SRT, ASS, WebVTT).
 	for _, uri := range []string{
 		"/hls/" + name + "/master.m3u8",
 		"/dash/" + name + "/manifest.mpd",
-		"/hls/" + name + "/index-v1-a1.m3u8",
 	} {
 		route, err := ParseRoute(uri)
 		if err != nil {
@@ -192,13 +193,36 @@ func TestEmbeddedSubtitleTracksAreNotServed(t *testing.T) {
 		if err != nil {
 			t.Fatalf("%s: ServeTracks: %v", uri, err)
 		}
+		subs := 0
 		for _, tr := range tracks {
 			if tr.MediaInfo.MediaType == media.MediaTypeSubtitle {
-				t.Fatalf("%s: served a subtitle track (phase B1a must not)", uri)
+				subs++
 			}
 		}
-		if len(tracks) != 2 {
-			t.Fatalf("%s: served %d tracks, want the video and audio tracks", uri, len(tracks))
+		if subs != 4 {
+			t.Fatalf("%s: served %d subtitle tracks, want 4", uri, subs)
+		}
+		if len(tracks) != 6 {
+			t.Fatalf("%s: served %d tracks, want 6", uri, len(tracks))
+		}
+	}
+
+	// An A/V media playlist keeps its two tracks: subtitles are their own
+	// rendition (index-tN.m3u8), not part of the muxed segment stream.
+	route, err := ParseRoute("/hls/" + name + "/index-v1-a1.m3u8")
+	if err != nil {
+		t.Fatal(err)
+	}
+	tracks, err := engine.ServeTracks(route, asset)
+	if err != nil {
+		t.Fatalf("index-v1-a1: ServeTracks: %v", err)
+	}
+	if len(tracks) != 2 {
+		t.Fatalf("index-v1-a1: served %d tracks, want the video and audio tracks", len(tracks))
+	}
+	for _, tr := range tracks {
+		if tr.MediaInfo.MediaType == media.MediaTypeSubtitle {
+			t.Fatalf("index-v1-a1: served a subtitle track")
 		}
 	}
 }

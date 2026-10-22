@@ -60,8 +60,17 @@ func AppendTracksSpec(b []byte, tracks []*Track, multiSeq bool) []byte {
 			b = append(b, '-', 'v')
 		case media.MediaTypeAudio:
 			b = append(b, '-', 'a')
+		case media.MediaTypeSubtitle:
+			// Task B1b: an embedded subtitle rendition is addressed by the
+			// -t<N> token (per-type Number, 1-based). A side-file .vtt asset
+			// keeps the reference's "subtitles emit nothing" shape and its
+			// un-tokened URLs.
+			if !t.EmbeddedSubtitle {
+				continue
+			}
+			b = append(b, '-', 't')
 		default:
-			continue // must match MEDIA_TYPE_xxx order; subtitles emit nothing
+			continue // must match MEDIA_TYPE_xxx order
 		}
 		b = strconv.AppendUint(b, uint64(t.Index+1), 10)
 	}

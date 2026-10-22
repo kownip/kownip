@@ -270,6 +270,11 @@ type MasterParams struct {
 	// (the -da<N> token). Zero keeps the container flags (DefaultSet) or the
 	// first-group fallback.
 	DefaultAudio int
+	// DefaultSubtitle is the 1-based per-type Number of the subtitle track
+	// that becomes DEFAULT=YES (the -dt<N> token). Zero keeps the container
+	// flag; unlike audio there is no first-group fallback — subtitles are off
+	// by default (task B1b).
+	DefaultSubtitle int
 }
 
 // BuildMasterPlaylist ports m3u8_builder_build_master_playlist
@@ -454,7 +459,7 @@ func appendStreamInf(out []byte, p *MasterParams, sets *AdaptationSets, tracks [
 		out = append(out, '"')
 	}
 	if len(sets.Subtitle) > 0 {
-		out = append(out, ",SUBTITLES=\"subs0\""...)
+		out = append(out, ",SUBTITLES=\"subs\""...)
 	}
 	if p.ClosedCaptionsSet && len(p.ClosedCaptions) > 0 {
 		out = append(out, ",CLOSED-CAPTIONS=\"cc0\""...)
@@ -511,10 +516,6 @@ func appendExtXMediaTags(out []byte, p *MasterParams, groups [][]*Track, mt medi
 	out = append(out, '\n')
 	for gi, g := range groups {
 		rep := g[0]
-		var groupIndex uint32
-		if mt == media.MediaTypeAudio {
-			groupIndex = uint32(rep.CodecID) - uint32(media.CodecAAC)
-		}
 		label := rep.Label
 		if label == "" {
 			label = "default"
@@ -523,7 +524,10 @@ func appendExtXMediaTags(out []byte, p *MasterParams, groups [][]*Track, mt medi
 		out = append(out, typ...)
 		out = append(out, ",GROUP-ID=\""...)
 		out = append(out, groupID...)
-		out = strconv.AppendUint(out, uint64(groupIndex), 10)
+		if mt == media.MediaTypeAudio {
+			// Audio groups are split per codec: audio0, audio1, ...
+			out = strconv.AppendUint(out, uint64(uint32(rep.CodecID)-uint32(media.CodecAAC)), 10)
+		}
 		out = append(out, "\",NAME=\""...)
 		out = append(out, label...)
 		out = append(out, "\","...)
@@ -534,30 +538,56 @@ func appendExtXMediaTags(out []byte, p *MasterParams, groups [][]*Track, mt medi
 		}
 		// The -da<N> token wins over both the container flag and the
 		// first-group fallback: exactly the selected group is DEFAULT=YES.
+		// A -dt<N> token is the subtitle counterpart. Without one, a subtitle
+		// rendition defaults only when the container says so: subtitles are
+		// off by default, so there is no first-group fallback (task B1b).
 		defaultSet := rep.DefaultSet
 		isDefault := rep.IsDefault
-		if mt == media.MediaTypeAudio && p.DefaultAudio > 0 {
-			defaultSet = true
-			isDefault = false
-			for _, t := range g {
-				if t != nil && int(t.Index)+1 == p.DefaultAudio {
-					isDefault = true
-					break
+		autoselect := isDefault
+		switch mt {
+		case media.MediaTypeAudio:
+			if p.DefaultAudio > 0 {
+				defaultSet = true
+				isDefault = false
+				for _, t := range g {
+					if t != nil && int(t.Index)+1 == p.DefaultAudio {
+						isDefault = true
+						break
+					}
 				}
 			}
-		}
-		if !defaultSet {
-			// is_default < 0: the first set is default
-			// (m3u8_builder.c:1017-1021)
-			if gi == 0 {
-				out = append(out, "AUTOSELECT=YES,DEFAULT=YES,"...)
-			} else {
-				out = append(out, "AUTOSELECT=NO,DEFAULT=NO,"...)
+			if !defaultSet {
+				// is_default < 0: the first set is default
+				// (m3u8_builder.c:1017-1021)
+				isDefault = gi == 0
 			}
-		} else if isDefault {
-			out = append(out, "AUTOSELECT=YES,DEFAULT=YES,"...)
+			autoselect = isDefault
+		case media.MediaTypeSubtitle:
+			if p.DefaultSubtitle > 0 {
+				isDefault = false
+				for _, t := range g {
+					if t != nil && int(t.Index)+1 == p.DefaultSubtitle {
+						isDefault = true
+						break
+					}
+				}
+			} else if !defaultSet {
+				isDefault = false
+			}
+			autoselect = isDefault || rep.Forced
+		}
+		if autoselect {
+			out = append(out, "AUTOSELECT=YES,"...)
 		} else {
-			out = append(out, "AUTOSELECT=NO,DEFAULT=NO,"...)
+			out = append(out, "AUTOSELECT=NO,"...)
+		}
+		if isDefault {
+			out = append(out, "DEFAULT=YES,"...)
+		} else {
+			out = append(out, "DEFAULT=NO,"...)
+		}
+		if mt == media.MediaTypeSubtitle && rep.Forced {
+			out = append(out, "FORCED=YES,"...)
 		}
 		if mt == media.MediaTypeAudio {
 			out = append(out, "CHANNELS=\""...)

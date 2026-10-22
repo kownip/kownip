@@ -1,5 +1,5 @@
 {
-  "version": 2,
+  "version": 3,
   "entries": [
     {
       "target": {
@@ -15,6 +15,14 @@
         "packager": "fmp4"
       },
       "codec": "ac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "ass",
       "mode": "remux"
     },
     {
@@ -70,7 +78,31 @@
         "protocol": "dash",
         "packager": "fmp4"
       },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
+      "codec": "ssa",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "fmp4"
+      },
       "codec": "webvtt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "ass",
       "mode": "remux"
     },
     {
@@ -87,6 +119,22 @@
         "packager": "webm"
       },
       "codec": "opus",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "dash",
+        "packager": "webm"
+      },
+      "codec": "ssa",
       "mode": "remux"
     },
     {
@@ -142,6 +190,14 @@
         "protocol": "hls",
         "packager": "fmp4"
       },
+      "codec": "ass",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
       "codec": "av1",
       "mode": "remux"
     },
@@ -198,6 +254,22 @@
         "protocol": "hls",
         "packager": "fmp4"
       },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
+      "codec": "ssa",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "fmp4"
+      },
       "codec": "webvtt",
       "mode": "remux"
     },
@@ -215,6 +287,14 @@
         "packager": "mpegts"
       },
       "codec": "ac3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "ass",
       "mode": "remux"
     },
     {
@@ -247,6 +327,22 @@
         "packager": "mpegts"
       },
       "codec": "mp3",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "srt",
+      "mode": "remux"
+    },
+    {
+      "target": {
+        "protocol": "hls",
+        "packager": "mpegts"
+      },
+      "codec": "ssa",
       "mode": "remux"
     },
     {

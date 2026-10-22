@@ -76,6 +76,24 @@ func TrackSetDurationMillis(tracks []media.Track) uint64 {
 	return max
 }
 
+// AVTracks returns the asset's audio and video tracks in demuxer order. It is
+// the track set that defines the media timeline: an embedded subtitle
+// rendition segments on the same grid (task B1b), and manifests keep the media
+// duration when subtitle tracks are also served.
+func AVTracks(asset *Asset) []media.Track {
+	if asset == nil {
+		return nil
+	}
+	out := make([]media.Track, 0, len(asset.Tracks))
+	for i := range asset.Tracks {
+		switch asset.Tracks[i].MediaInfo.MediaType {
+		case media.MediaTypeVideo, media.MediaTypeAudio:
+			out = append(out, asset.Tracks[i])
+		}
+	}
+	return out
+}
+
 func initDurationMillis(tracks []media.Track) uint64 {
 	var max uint64
 	for i := range tracks {

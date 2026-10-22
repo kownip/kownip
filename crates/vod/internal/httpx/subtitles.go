@@ -12,6 +12,8 @@
 package httpx
 
 import (
+	"strings"
+
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/subtitles"
 )
@@ -68,35 +70,150 @@ func subtitleDuration(asset *Asset) uint64 {
 	return total
 }
 
+// embeddedSubtitleDoc returns the converted document of one served embedded
+// Matroska subtitle track. SubDocs is keyed by the track's position in
+// Asset.Tracks, not by its per-type Index, so the two are matched here.
+func (e *Engine) embeddedSubtitleDoc(asset *Asset, t media.Track) *subtitles.Doc {
+	if asset.SubDocs == nil || asset.Format != media.FormatIDMKV {
+		return nil
+	}
+	for i := range asset.Tracks {
+		tr := &asset.Tracks[i]
+		if tr.MediaInfo.MediaType != media.MediaTypeSubtitle || tr.Index != t.Index {
+			continue
+		}
+		return asset.SubDocs[i]
+	}
+	return nil
+}
+
+// MediaRenditionTracks returns the asset's A/V rendition exactly as the media
+// playlist of the same asset serves it: one track per A/V type (the
+// index-v1-a1 selection), filtered by the HLS codec mask and rescaled to
+// timescale. An embedded subtitle rendition derives its segment grid from
+// these tracks, so it cannot drift from the media playlist (task B1b).
+func (e *Engine) MediaRenditionTracks(asset *Asset, timescale uint32) ([]media.Track, error) {
+	route := &Route{
+		Kind: KindHLSIndex,
+		Desc: RequestDesc{
+			Flags:      ReqFlagSingleTrackPerMediaType,
+			Class:      ClassManifest,
+			CodecsMask: hlsSupportedCodecs | media.CodecFlag(media.CodecWebVTT),
+			Timescale:  timescale,
+		},
+	}
+	media.TrackMaskSetBit(&route.TracksMask[media.MediaTypeVideo], 0)
+	media.TrackMaskSetBit(&route.TracksMask[media.MediaTypeAudio], 0)
+	tracks, err := e.ServeTracks(route, asset)
+	if err != nil {
+		return nil, err
+	}
+	// A side-file WebVTT asset ignores the track masks and would come back
+	// here as a "media rendition" with no A/V; drop it so every caller sees
+	// the A/V set only (empty for a subtitle-only asset).
+	av := make([]media.Track, 0, len(tracks))
+	for i := range tracks {
+		switch tracks[i].MediaInfo.MediaType {
+		case media.MediaTypeVideo, media.MediaTypeAudio:
+			av = append(av, tracks[i])
+		}
+	}
+	return av, nil
+}
+
+// embeddedSubtitleWindow returns the media-time window an embedded subtitle
+// segment covers. It uses exactly the grid the media playlist for this asset
+// uses: the video key-frame grid when HLS resolves to fMP4, the nominal grid
+// otherwise, over the media rendition's duration (never a cue end).
+func (e *Engine) embeddedSubtitleWindow(route *Route, asset *Asset, segIndex uint32) (startMs, endMs uint64, ok bool) {
+	av, err := e.MediaRenditionTracks(asset, media.HLSTimescale)
+	var total uint64
+	if err == nil {
+		total = TrackSetDurationMillis(av)
+	}
+	if total == 0 {
+		total = asset.DurationMillis
+	}
+	if hlsSegmentsAligned(route, av) {
+		return e.SegmentRangeAligned(asset, total, segIndex)
+	}
+	return e.SegmentRange(total, segIndex)
+}
+
 // SubtitleSegmentBody serves one HLS .vtt segment: the cues intersecting the
 // segment's window, built by the subtitles package. A well-formed but
 // out-of-range segment index has no clip ranges and 404s, exactly like media
 // (seg-4.vtt on the 11 s corpus asset).
+//
+// Two sources reach this path: a side-file WebVTT asset (asset.Subtitle, the
+// legacy shape) and an embedded Matroska text track converted at parse time
+// (asset.SubDocs, task B1b). They differ only in the document and the grid:
+// a side file keeps its own nominal timeline, an embedded track follows the
+// media rendition's grid.
 func (e *Engine) SubtitleSegmentBody(route *Route, asset *Asset) ([]byte, string, error) {
-	if asset.Subtitle == nil {
-		return nil, "", NotFound("no subtitle streams were found")
-	}
-	if _, err := e.subtitleTrack(route, asset); err != nil {
+	track, err := e.subtitleTrack(route, asset)
+	if err != nil {
 		return nil, "", err
 	}
-	startMs, endMs, ok := e.SegmentRange(subtitleDuration(asset), route.SegmentIndex)
+	if asset.Subtitle != nil {
+		startMs, endMs, ok := e.SegmentRange(subtitleDuration(asset), route.SegmentIndex)
+		if !ok {
+			return nil, "", NotFound("no matching streams were found, probably invalid segment index")
+		}
+		return subtitles.SegmentBody(asset.Subtitle, startMs, endMs), SubtitleContentType, nil
+	}
+	doc := e.embeddedSubtitleDoc(asset, track)
+	if doc == nil {
+		return nil, "", NotFound("no subtitle streams were found")
+	}
+	startMs, endMs, ok := e.embeddedSubtitleWindow(route, asset, route.SegmentIndex)
 	if !ok {
 		return nil, "", NotFound("no matching streams were found, probably invalid segment index")
 	}
-	return subtitles.SegmentBody(asset.Subtitle, startMs, endMs), SubtitleContentType, nil
+	return subtitles.SegmentBody(doc, startMs, endMs), SubtitleContentType, nil
 }
 
-// SubtitleFileBody serves the DASH whole-file sub-.vtt: the source bytes
-// verbatim. The reference rebuilds the file through webvtt_builder_build,
-// which for canonical inputs reproduces the source exactly (measured:
-// byte-identical, cmp clean); returning the parsed bytes directly pins that
-// identity instead of re-rendering it.
+// SubtitleFileBody serves the DASH whole-file sub-.vtt. For a side-file
+// WebVTT asset it is the source bytes verbatim: the reference rebuilds the
+// file through webvtt_builder_build, which for canonical inputs reproduces
+// the source exactly, and returning the parsed bytes pins that identity. An
+// embedded Matroska track is rendered from its converted document (header,
+// every cue with its Tail), which is the same WebVTT the HLS segments carry.
 func (e *Engine) SubtitleFileBody(route *Route, asset *Asset) ([]byte, string, error) {
-	if asset.Subtitle == nil {
-		return nil, "", NotFound("no subtitle streams were found")
-	}
-	if _, err := e.subtitleTrack(route, asset); err != nil {
+	track, err := e.subtitleTrack(route, asset)
+	if err != nil {
 		return nil, "", err
 	}
-	return asset.Data, SubtitleContentType, nil
+	if asset.Subtitle != nil {
+		return asset.Data, SubtitleContentType, nil
+	}
+	doc := e.embeddedSubtitleDoc(asset, track)
+	if doc == nil {
+		return nil, "", NotFound("no subtitle streams were found")
+	}
+	return embeddedSubtitleFileBody(doc), SubtitleContentType, nil
+}
+
+// embeddedSubtitleFileBody renders a whole WebVTT file from a converted
+// document: the document header, then every cue with its identifier, canonical
+// timestamps and Tail (task B1b). The side-file path keeps serving the source
+// bytes verbatim.
+func embeddedSubtitleFileBody(doc *subtitles.Doc) []byte {
+	var b strings.Builder
+	b.WriteString(doc.Header)
+	for _, c := range doc.Cues {
+		if c.ID != "" {
+			b.WriteString(c.ID)
+			b.WriteString("\n")
+		}
+		b.WriteString(subtitles.FormatTimestamp(c.StartMs))
+		b.WriteString(" --> ")
+		b.WriteString(subtitles.FormatTimestamp(c.EndMs))
+		b.WriteString(c.Tail)
+	}
+	out := b.String()
+	for len(out) < subtitles.MinSegmentSize {
+		out += "\n"
+	}
+	return []byte(out)
 }

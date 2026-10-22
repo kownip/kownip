@@ -492,19 +492,22 @@ func TestMasterShapes(t *testing.T) {
 		!strings.Contains(s, ",CLOSED-CAPTIONS=\"cc0\"\n") {
 		t.Errorf("cc group:\n%s", s)
 	}
-	// Subtitle rendition group + SUBTITLES tag. Note the rendition URI is
-	// bare "index.m3u8": the tracks spec skips subtitle types
-	// (manifest_utils.c:392), so a subtitle-only row contributes no token.
+	// Subtitle rendition group + SUBTITLES tag. A side-file track (no
+	// EmbeddedSubtitle) keeps the bare "index.m3u8" URI: the tracks spec
+	// emits nothing for it (manifest_utils.c:392). Subtitles are off by
+	// default unless the container says otherwise, so there is no
+	// first-group fallback (task B1b; the embedded/token forms are covered
+	// in subtitle_master_test.go).
 	sub := &Track{MediaType: media.MediaTypeSubtitle, Index: 0, Label: "English", LangStr: "en"}
 	g, _ = BuildMasterPlaylist(&MasterParams{
 		Conf: DefaultConfig(), Tracks: []*Track{v, a, sub}, Container: ContainerFMP4,
 		MediaTypeVOD: true, ClipCount: 1,
 	})
 	s = string(g)
-	if !strings.Contains(s, "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs0\",NAME=\"English\",LANGUAGE=\"en\",AUTOSELECT=YES,DEFAULT=YES,URI=\"index.m3u8\"") {
+	if !strings.Contains(s, "#EXT-X-MEDIA:TYPE=SUBTITLES,GROUP-ID=\"subs\",NAME=\"English\",LANGUAGE=\"en\",AUTOSELECT=NO,DEFAULT=NO,URI=\"index.m3u8\"") {
 		t.Errorf("subtitle rendition:\n%s", s)
 	}
-	if !strings.Contains(s, ",SUBTITLES=\"subs0\"") {
+	if !strings.Contains(s, ",SUBTITLES=\"subs\"") {
 		t.Errorf("subtitle tag:\n%s", s)
 	}
 }

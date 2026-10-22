@@ -61,25 +61,28 @@ var targets = []Target{
 //	           served as audio/mp4; FLAC uses the shared fLaC+dfLa entry)
 //	dash+webm  the DASH WebM mask
 //
-// WebVTT is listed for every target: HLS serves subtitles as side-file
-// renditions and DASH as a whole-file Representation, neither of which is
-// tied to the A/V segment packager.
+// WebVTT and the embedded text subtitle formats are listed for every target:
+// HLS serves subtitles as side-file renditions (WebVTT per segment) and DASH
+// as a whole-file Representation, neither of which is tied to the A/V segment
+// packager. SRT/ASS/SSA are input formats: the engine converts them to WebVTT,
+// so a caller that probed a Matroska subtitle gets a truthful verdict (task
+// B1b). Image-based formats are never in the table.
 var table = map[Target][]string{
 	{ProtocolHLS, PackagerFMP4}: {
 		"h264", "hevc", "av1", "aac", "ac3", "eac3", "mp3", "dts", "flac",
-		SubtitleWebVTT,
+		SubtitleWebVTT, "srt", "ass", "ssa",
 	},
 	{ProtocolHLS, PackagerMPEGTS}: {
 		"h264", "aac", "ac3", "eac3", "mp3", "dts",
-		SubtitleWebVTT,
+		SubtitleWebVTT, "srt", "ass", "ssa",
 	},
 	{ProtocolDASH, PackagerFMP4}: {
 		"h264", "hevc", "aac", "ac3", "eac3", "mp3", "dts", "flac",
-		SubtitleWebVTT,
+		SubtitleWebVTT, "srt", "ass", "ssa",
 	},
 	{ProtocolDASH, PackagerWebM}: {
 		"vp8", "vp9", "av1", "vorbis", "opus",
-		SubtitleWebVTT,
+		SubtitleWebVTT, "srt", "ass", "ssa",
 	},
 }
 

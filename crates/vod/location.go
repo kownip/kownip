@@ -13,14 +13,13 @@ package vod
 //	hls+fmp4    hlsfmp4/<id>/master...
 //	dash+*      dash/<id>/manifest...mpd
 //
-// OnlySelected uses the existing v/a tokens (a zero Number omits the token,
-// meaning "all tracks of that type"). Without it the manifest still lists all
-// tracks and -da<N> marks audio N as the default; the container's own flags
-// apply when no -da token is present. Subtitle selection has no packaging path
-// yet (backlog B4).
+// OnlySelected uses the existing v/a tokens and the new t<N> subtitle token (a
+// zero Number omits the token, meaning "all tracks of that type"). Without it
+// the manifest still lists all tracks and -da<N>/ -dt<N> mark audio N /
+// subtitle N as the rendition default; the container's own flags apply when no
+// default token is present.
 
 import (
-	"errors"
 	"fmt"
 	"net/url"
 
@@ -45,12 +44,6 @@ func Location(id string, t Target) (string, error) {
 			return "", fmt.Errorf("vod: negative %s track number %d", sel.name, sel.n)
 		}
 	}
-	if t.Subtitle > 0 {
-		// There is no MKV/MP4 subtitle packaging yet; guessing a manifest
-		// name would produce a URL that does not serve the selection.
-		return "", errors.New("vod: subtitle selection is not supported yet (backlog B4)")
-	}
-
 	var dir, name, ext string
 	switch t.Protocol {
 	case ProtocolHLS:
@@ -70,6 +63,15 @@ func Location(id string, t Target) (string, error) {
 			name += fmt.Sprintf("-a%d", t.Audio)
 		} else {
 			name += fmt.Sprintf("-da%d", t.Audio)
+		}
+	}
+	if t.Subtitle > 0 {
+		// OnlySelected narrows the manifest with t<N>; otherwise the track
+		// stays listed and dt<N> makes it the default (task B1b).
+		if t.OnlySelected {
+			name += fmt.Sprintf("-t%d", t.Subtitle)
+		} else {
+			name += fmt.Sprintf("-dt%d", t.Subtitle)
 		}
 	}
 	return dir + "/" + url.PathEscape(id) + "/" + name + ext, nil

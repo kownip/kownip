@@ -341,6 +341,7 @@ func rangeNotSatisfiableBody() []byte {
 //     live slice of the object (the suite re-verifies this per case).
 //   - Range + stale If-Range: 200 full (Range ignored).
 //   - Unsatisfiable Range: 416 with Content-Range "bytes */<len>".
+//
 // It reports the status written, the body bytes actually written (0 for a 304
 // and for HEAD) and a typed error for a 416, for the request hook.
 func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *response) (status int, written int64, err error) {
@@ -486,7 +487,35 @@ func hlsTracks(asset *httpx.Asset, tracks []media.Track) []*hls.Track {
 	out := make([]*hls.Track, len(tracks))
 	for i := range tracks {
 		t := hls.TrackFromMediaInfo(&tracks[i].MediaInfo, tracks[i].Index, tracks[i].MediaInfo.CodecName, containerDefaults)
+		t.Forced = tracks[i].Forced
+		// Embedded Matroska subtitles are addressed with -t<N>; a side-file
+		// .vtt asset keeps its un-tokened URLs (task B1b).
+		t.EmbeddedSubtitle = containerDefaults &&
+			tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle
 		out[i] = &t
+	}
+	return out
+}
+
+// subtitleToken is the DASH track spec of an embedded subtitle track: "t<N>"
+// for a Matroska subtitle, empty for a side file (whose URL stays un-tokened).
+func subtitleToken(asset *httpx.Asset, t media.Track) string {
+	if asset == nil || asset.Format != media.FormatIDMKV ||
+		t.MediaInfo.MediaType != media.MediaTypeSubtitle {
+		return ""
+	}
+	return "t" + strconv.FormatUint(uint64(t.Index+1), 10)
+}
+
+// avTracks filters a served track set down to its audio and video tracks: the
+// set that defines the media timeline (and the MPD duration).
+func avTracks(tracks []media.Track) []media.Track {
+	out := make([]media.Track, 0, len(tracks))
+	for i := range tracks {
+		switch tracks[i].MediaInfo.MediaType {
+		case media.MediaTypeVideo, media.MediaTypeAudio:
+			out = append(out, tracks[i])
+		}
 	}
 	return out
 }
@@ -554,6 +583,7 @@ func (s *Server) handleHLSMaster(route *httpx.Route, asset *httpx.Asset) (*respo
 		ClipCount:         1,
 		HasMultiSequences: false,
 		DefaultAudio:      route.DefaultAudio,
+		DefaultSubtitle:   route.DefaultSubtitle,
 	})
 	if err != nil {
 		return nil, err
@@ -603,20 +633,86 @@ func (s *Server) handleIframe(route *httpx.Route, asset *httpx.Asset) (*response
 	return &response{body: body, contentType: hls.ContentTypeM3U8}, nil
 }
 
+// subtitleOnly reports whether the served set consists only of subtitle
+// tracks (task B1b): an embedded `index-t2.m3u8` rendition. A side-file WebVTT
+// asset reaches handleHLSIndex through the asset.Subtitle branch instead.
+func subtitleOnly(tracks []media.Track) bool {
+	if len(tracks) == 0 {
+		return false
+	}
+	for i := range tracks {
+		if tracks[i].MediaInfo.MediaType != media.MediaTypeSubtitle {
+			return false
+		}
+	}
+	return true
+}
+
+// handleHLSSubtitleIndex builds the media playlist of one embedded subtitle
+// rendition. The segment windows are the media rendition's (the video
+// key-frame grid under fMP4, the nominal grid under MPEG-TS), so
+// `index-t2.m3u8` lists exactly the seg-N-t2.vtt the A/V playlist would cover
+// in each interval; BuildIndexPlaylist emits the .vtt suffix and no MAP for a
+// subtitle-only set.
+func (s *Server) handleHLSSubtitleIndex(route *httpx.Route, asset *httpx.Asset, tracks []media.Track) (*response, error) {
+	// Derive the grid from the A/V rendition of the SAME asset, served
+	// through ServeTracks exactly as index-v1-a1.m3u8 is: same track masks
+	// (one per A/V type), same timescale normalisation, same duration
+	// functions. Subtitles are derived from the MEDIA duration, never from
+	// the last cue end, so the rendition cannot drift from the media playlist
+	// (a cue at 5.5 s must land in seg-2, and an asset whose cues stop at 4 s
+	// still has the media rendition's segments).
+	av, avErr := s.engine.MediaRenditionTracks(asset, media.HLSTimescale)
+	var durs *segment.SegmentDurations
+	var err error
+	if avErr != nil || len(av) == 0 {
+		// No A/V rendition (a subtitle-only asset): fall back to the item's
+		// own timeline, as the side-file path does.
+		durs, err = s.engine.ManifestDurations(asset)
+	} else if hlsContainer(route, asset, av) == hls.ContainerFMP4 {
+		durs, err = s.engine.ManifestDurationsForTracksAligned(asset, av)
+	} else {
+		durs, err = s.engine.ManifestDurationsForTracks(av)
+	}
+	if err != nil {
+		return nil, err
+	}
+	conf := hls.DefaultConfig()
+	base := relativeBase
+	body, err := hls.BuildIndexPlaylist(&hls.IndexParams{
+		Conf:            conf,
+		BaseURL:         base,
+		SegmentsBaseURL: base,
+		Container:       hls.ContainerMPEGTS,
+		Set: hls.PlaylistSet{
+			Tracks:          hlsTracks(asset, tracks),
+			MediaTypeVOD:    true,
+			PresentationEnd: true,
+		},
+		Durations:          durs,
+		MaxSegmentDuration: s.engine.SegmentConf().MaxSegmentDuration,
+		Encryption:         hls.EncNone,
+	})
+	if err != nil {
+		return nil, err
+	}
+	return &response{body: body, contentType: hls.ContentTypeM3U8}, nil
+}
+
 func (s *Server) handleHLSIndex(route *httpx.Route, asset *httpx.Asset) (*response, error) {
 	tracks, err := s.engine.ServeTracks(route, asset)
 	if err != nil {
 		return nil, err
 	}
+	// An embedded subtitle rendition is a playlist of .vtt files, not a
+	// segment stream: it has its own builder and the media grid.
+	if subtitleOnly(tracks) {
+		return s.handleHLSSubtitleIndex(route, asset, tracks)
+	}
 	// The segment grid is the max over the SERVED tracks (see
-	// ManifestDurationsForTracks), except for a subtitle asset: its "track"
-	// carries cues, not frames, so its frame extent is zero and the duration
-	// lives on the asset (T9's webvtt_estimate_duration). Using the track there
-	// yields "hls: no segment durations" and a 500 - measured 2026-10-20.
+	// ManifestDurationsForTracks).
 	var durs *segment.SegmentDurations
-	if asset.Subtitle != nil {
-		durs, err = s.engine.ManifestDurations(asset)
-	} else if hlsContainer(route, asset, tracks) == hls.ContainerFMP4 {
+	if hlsContainer(route, asset, tracks) == hls.ContainerFMP4 {
 		// fMP4 segments start on a video key frame (aligned grid); TS
 		// keeps the nominal grid the reference emits.
 		durs, err = s.engine.ManifestDurationsForTracksAligned(asset, tracks)
@@ -727,6 +823,7 @@ func (s *Server) handleDASHManifest(route *httpx.Route, asset *httpx.Asset) (*re
 			Info:                tracks[i].MediaInfo,
 			Index:               tracks[i].Index,
 			RFC5646Lang:         rfcLang,
+			SubtitleToken:       subtitleToken(asset, tracks[i]),
 			Frames:              tracks[i].Frames,
 			TotalFramesDuration: tracks[i].TotalFramesDuration,
 		}
@@ -745,24 +842,51 @@ func (s *Server) handleDASHManifest(route *httpx.Route, asset *httpx.Asset) (*re
 			}
 		}
 	}
+	// The -dt<N> selection moves that text set to the first text position.
+	defaultSubtitle := -1
+	if route.DefaultSubtitle > 0 {
+		for i := range tracks {
+			if tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle &&
+				int(tracks[i].Index)+1 == route.DefaultSubtitle {
+				defaultSubtitle = i
+				break
+			}
+		}
+	}
 	// Timing carries no clip timeline (nil Durations) for local files —
 	// exactly like the reference's media_set (segmenter_get_segment_durations
 	// then derives per-type totals via segmenter_get_total_duration, so
 	// video gets 3 segments and audio 4 on avc_aac.mp4). TotalDuration feeds
 	// only the MPD mediaPresentationDuration header.
+	//
+	// mediaPresentationDuration is the max over the SERVED A/V tracks, not
+	// over the whole asset and never over a subtitle track: for a single-track
+	// request the reference reports that track's duration (measured:
+	// manifest-v1.mpd on avc_aac.mp4 is PT12.000S video-only, while the asset
+	// is 12.021 s because of the longer audio), and a subtitle's own extent
+	// must not stretch the timeline (task B1b). A subtitle-only request keeps
+	// the asset duration.
+	mediaDuration := httpx.TrackSetDurationMillis(tracks)
+	if asset.Format == media.FormatIDMKV {
+		// An embedded subtitle rendition is not A/V: the MPD duration stays
+		// on the media timeline (a t-only request would otherwise report 0,
+		// and a subtitle extent must never stretch it). MP4/WebVTT keep the
+		// old expression so the pinned side-file MPD (and G8) is unchanged.
+		mediaDuration = httpx.TrackSetDurationMillis(avTracks(tracks))
+		if mediaDuration == 0 {
+			mediaDuration = httpx.TrackSetDurationMillis(httpx.AVTracks(asset))
+		}
+		if mediaDuration == 0 {
+			mediaDuration = asset.DurationMillis
+		}
+	}
 	out, err := dash.BuildMPD(cfg, s.engine.SegmentConf(), base, dash.Input{
-		Type: media.MediaSetVOD,
-		// mediaPresentationDuration is the max over the SERVED tracks, not over
-		// the whole asset: for a single-track request the reference reports that
-		// track's duration (measured: manifest-v1.mpd on avc_aac.mp4 is PT12.000S
-		// video-only, while the asset is 12.021 s because of the longer audio;
-		// audio-only happens to agree with the asset, which is why this only
-		// showed up on the video-only form). initDurationMillis is the same
-		// max-over-tracks helper the init segment uses.
-		Timing: media.ClipTiming{TotalDuration: httpx.TrackSetDurationMillis(tracks)},
+		Type:   media.MediaSetVOD,
+		Timing: media.ClipTiming{TotalDuration: mediaDuration},
 		Clips:  [][]dash.Track{dt},
 
-		DefaultAudioTrack: defaultAudio,
+		DefaultAudioTrack:    defaultAudio,
+		DefaultSubtitleTrack: defaultSubtitle,
 	})
 	if err != nil {
 		return nil, err

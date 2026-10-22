@@ -115,7 +115,7 @@ The package-level forms of the decisions are kept too:
 func CapabilityMatrix() Capabilities      // method form: Engine.Capabilities()
 func CanServe(info *MediaInfo, t Target) (Verdict, error)
 func Location(id string, t Target) (string, error)
-const CapabilitiesVersion = 1
+const CapabilitiesVersion = 3
 ```
 
 `Close` refuses new loads immediately, then waits for in-flight leases and
@@ -200,8 +200,8 @@ type Target struct {
     Subtitle     int  `json:"subtitle,omitempty"`  // 0 = no subtitle selected (none is the default)
     OnlySelected bool `json:"only_selected,omitempty"` // true: manifest lists only the selected tracks;
                                                        // false: selected tracks are the defaults, the rest stay listed so a player menu can switch
-    // On the wire (Location, §6): OnlySelected uses master-v<V>-a<A>; with
-    // OnlySelected false, Audio becomes the new da<N> default-audio token.
+    // On the wire (Location, §6): OnlySelected uses master-v<V>-a<A>-t<T>; with
+    // OnlySelected false, Audio/Subtitle become the da<N>/dt<N> default tokens.
 }
 
 type Verdict struct {
@@ -247,6 +247,14 @@ type CapabilityEntry struct {
 | `dash` | `fmp4` | `/dash/` | AVC, HEVC, AAC, AC-3, E-AC-3 |
 | `dash` | `webm` | `/dash/` | VP8, VP9, AV1, Vorbis, Opus (the MPD picks per codec) |
 | `hls`+`webm`, `dash`+`mpegts` | | | not supported: `ErrUnsupportedFormat` |
+
+Embedded text subtitles (Matroska SRT, ASS, SSA and WebVTT, task B1b) are
+carried by every target as WebVTT renditions: HLS gets an `EXT-X-MEDIA`
+subtitle group and per-segment `.vtt` files, DASH a text `AdaptationSet` with a
+whole-file `<BaseURL>sub-t<N>.vtt</BaseURL>`. The matrix therefore lists
+`webvtt`, `srt`, `ass` and `ssa` for all four targets; image-based formats
+(PGS, VobSub, DVB) are never listed and `CanServe` refuses them with
+`subtitle_image_based` (`mov_text`, backlog B1c, is `codec_unsupported_for_target`).
 
 There is no `auto` packager: an explicit packager keeps `CanServe` and the URL honest. Not
 advertised until fixed: FLAC over HLS/TS (manifest succeeds, `seg-*.ts` is 404), FLAC over DASH
@@ -343,8 +351,8 @@ The handler serves paths **without** a prefix:
 - **Manifests are relative-only.** Every artifact of an item lives in the same
   directory as the manifest that references it, so every URL a manifest emits
   is the bare file name (`index-v1-a1.m3u8`, `init-v1-a1.mp4`,
-  `seg-1-v1-a1.ts`, `sub-.vtt`, the iframes URI, `EXT-X-MAP`, DASH
-  `BaseURL`/`SegmentTemplate`). No scheme, host, mount path, item ID or leading
+  `seg-1-v1-a1.ts`, `seg-1-t2.vtt`, `index-t2.m3u8`, `sub-.vtt`, the iframes
+  URI, `EXT-X-MAP`, DASH `BaseURL`/`SegmentTemplate`). No scheme, host, mount path, item ID or leading
   slash appears anywhere in a manifest; players resolve each name against the
   manifest's own URL. The same item therefore works behind any mount and any
   origin, and signed query strings are the media server's business.
@@ -354,8 +362,9 @@ The handler serves paths **without** a prefix:
   Slashes in an ID must be escaped by the caller (`url.PathEscape`).
 - With a track selection in `Target`, `Location` returns the path of the manifest for
   that selection. The selection is carried in the existing track tokens:
-  - `OnlySelected`: `master-v<V>-a<A>.m3u8` / `manifest-v<V>-a<A>.mpd`; a zero
-    `Video`/`Audio` omits that token, which means "all tracks of that type".
+  - `OnlySelected`: `master-v<V>-a<A>-t<T>.m3u8` / `manifest-v<V>-a<A>-t<T>.mpd`;
+    a zero `Video`/`Audio`/`Subtitle` omits that token, which means "all tracks
+    of that type".
   - `OnlySelected == false` with `Audio = N`: the existing `v`/`a` tokens stay
     available, and the new `da<N>` token ("default audio N") marks audio N as the
     rendition default while every track stays listed. `da` combines with `v`/`a`
@@ -363,7 +372,16 @@ The handler serves paths **without** a prefix:
     `DEFAULT=NO`); DASH has no default flag, so the selected audio's
     `AdaptationSet` moves to the first audio position. `da` naming a track that
     does not exist is a 400, like any other bad track token.
-  - `Subtitle > 0` is an error for now (backlog B4).
+  - `Subtitle > 0`: `OnlySelected` adds the new `t<N>` subtitle token
+    (`master-v1-a1-t2.m3u8`, `manifest-t2.mpd`); without it the `dt<N>`
+    token ("default subtitle N") keeps every track listed and marks that
+    rendition the default. HLS emits `DEFAULT=YES AUTOSELECT=YES` on it
+    (a forced track is `FORCED=YES AUTOSELECT=YES`); DASH moves its text
+    `AdaptationSet` to the first text position. Subtitles are off by default
+    when neither a `dt` token nor the container's default flag says
+    otherwise. `t`/`dt` naming a track that does not exist is a 400. A
+    subtitle-only HLS master (`master-t2.m3u8`, no variant) is a 400: HLS
+    needs at least one A/V variant.
   - A container default (Matroska `TrackFlagDefault`) applies when no `da` token
     is present; ISO BMFF has no flag and keeps "first track of each type".
 - The mount path is the media server's; `Location` returns

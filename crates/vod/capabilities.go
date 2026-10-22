@@ -26,7 +26,9 @@ import (
 // build version: a client caches the matrix against this number.
 //
 // 2 (task A1): dash+fmp4 gained MP3, DTS and FLAC (backlog G2/G3 closed).
-const CapabilitiesVersion = 2
+// 3 (task B1b): every target gained the embedded text subtitle formats
+// srt/ass/ssa, which are served as WebVTT renditions.
+const CapabilitiesVersion = 3
 
 // CapabilityMatrix returns the capability matrix this build advertises.
 // Entries are sorted by protocol, packager and codec name, so the JSON is
@@ -153,10 +155,18 @@ func trackVerdict(tr *Track, protocol Protocol, packager Packager, hasAV bool) (
 		if format == "" {
 			format = tr.CodecName
 		}
-		if format != capability.SubtitleWebVTT {
-			if capability.ImageBasedSubtitle(format) {
-				return false, ReasonSubtitleImageBased
-			}
+		// The container's own spelling for SRT is "subrip"; the capability
+		// table uses the Probe/SubtitleFormat names.
+		if format == "subrip" {
+			format = "srt"
+		}
+		if capability.ImageBasedSubtitle(format) {
+			return false, ReasonSubtitleImageBased
+		}
+		// A text format the engine can convert to WebVTT is served on every
+		// target (task B1b). Unknown/unsupported text codecs (e.g. mov_text
+		// before backlog B1c) are refused for the target.
+		if !capability.Serves(string(protocol), string(packager), format) {
 			return false, ReasonCodecUnsupportedForTarget
 		}
 		if !hasAV && protocol == ProtocolHLS {

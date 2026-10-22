@@ -182,6 +182,10 @@ type Route struct {
 	// audio track that becomes the manifest default while every track stays
 	// listed. Zero means "no da token".
 	DefaultAudio int
+	// DefaultSubtitle is the -dt<N> token: the 1-based per-type Number of the
+	// embedded subtitle track that becomes the manifest default while every
+	// track stays listed (task B1b). Zero means "no dt token".
+	DefaultSubtitle int
 }
 
 const invalidClipIndex = ^uint32(0)
@@ -650,10 +654,11 @@ func parseClipIndex(s string, route *Route) (string, error) {
 	return skipDash(next), nil
 }
 
-// isTrackToken reports whether s starts a v/a/da token run.
+// isTrackToken reports whether s starts a v/a/t/da/dt token run.
 func isTrackToken(s string) bool {
 	return strings.HasPrefix(s, "v") || strings.HasPrefix(s, "a") ||
-		strings.HasPrefix(s, "da")
+		strings.HasPrefix(s, "t") || strings.HasPrefix(s, "da") ||
+		strings.HasPrefix(s, "dt")
 }
 
 // parseTrackTokens ports ngx_http_vod_extract_track_tokens (:139-207) and
@@ -693,6 +698,14 @@ func parseTrackTokens(s string, route *Route) (string, error) {
 			}
 			route.DefaultAudio = int(idx)
 			s = next
+		} else if strings.HasPrefix(s, "dt") {
+			rest := s
+			idx, next, err := parseUintToken(s[2:])
+			if err != nil || idx == 0 || idx > media.MaxTrackCount {
+				return s, BadRequest("failed to parse default subtitle track in %q", rest)
+			}
+			route.DefaultSubtitle = int(idx)
+			s = next
 		} else {
 			var mt media.MediaType
 			switch s[0] {
@@ -700,6 +713,8 @@ func parseTrackTokens(s string, route *Route) (string, error) {
 				mt = media.MediaTypeVideo
 			case 'a':
 				mt = media.MediaTypeAudio
+			case 't':
+				mt = media.MediaTypeSubtitle
 			default:
 				return s, nil
 			}

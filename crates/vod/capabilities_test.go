@@ -25,10 +25,10 @@ var documentedMatrix = []struct {
 	packager Packager
 	codecs   []string
 }{
-	{ProtocolDASH, PackagerFMP4, []string{"aac", "ac3", "dts", "eac3", "flac", "h264", "hevc", "mp3", "webvtt"}},
-	{ProtocolDASH, PackagerWebM, []string{"av1", "opus", "vorbis", "vp8", "vp9", "webvtt"}},
-	{ProtocolHLS, PackagerFMP4, []string{"aac", "ac3", "av1", "dts", "eac3", "flac", "h264", "hevc", "mp3", "webvtt"}},
-	{ProtocolHLS, PackagerMPEGTS, []string{"aac", "ac3", "dts", "eac3", "h264", "mp3", "webvtt"}},
+	{ProtocolDASH, PackagerFMP4, []string{"aac", "ac3", "ass", "dts", "eac3", "flac", "h264", "hevc", "mp3", "srt", "ssa", "webvtt"}},
+	{ProtocolDASH, PackagerWebM, []string{"ass", "av1", "opus", "srt", "ssa", "vorbis", "vp8", "vp9", "webvtt"}},
+	{ProtocolHLS, PackagerFMP4, []string{"aac", "ac3", "ass", "av1", "dts", "eac3", "flac", "h264", "hevc", "mp3", "srt", "ssa", "webvtt"}},
+	{ProtocolHLS, PackagerMPEGTS, []string{"aac", "ac3", "ass", "dts", "eac3", "h264", "mp3", "srt", "ssa", "webvtt"}},
 }
 
 func TestCapabilitiesMatchesDocumentedMatrix(t *testing.T) {
@@ -177,13 +177,12 @@ func TestCanServePerTrackAndSelection(t *testing.T) {
 	}
 }
 
-// TestCanServeEmbeddedTextSubtitlesNotPackagedYet pins the phase-B1a state:
-// the reader and Probe expose embedded text subtitle tracks, but no manifest
-// can address them until phase B1b (t<N> tokens, EXT-X-MEDIA groups, DASH text
-// AdaptationSets). CanServe must therefore refuse them rather than claim a
-// rendition that does not exist. Phase B1b flips the two text assertions to
-// served; the image-based refusal stays.
-func TestCanServeEmbeddedTextSubtitlesNotPackagedYet(t *testing.T) {
+// TestCanServeEmbeddedTextSubtitles pins the phase-B1b contract: every text
+// subtitle format (webvtt, srt, ass, ssa) is served — converted to WebVTT — on
+// every valid target, while an image-based track stays
+// subtitle_image_based. (Phase B1a pinned the opposite until the renditions
+// existed.)
+func TestCanServeEmbeddedTextSubtitles(t *testing.T) {
 	info := &MediaInfo{Tracks: []Track{
 		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "h264"},
 		{Index: 1, Number: 1, Type: TrackAudio, CodecName: "aac"},
@@ -202,9 +201,9 @@ func TestCanServeEmbeddedTextSubtitlesNotPackagedYet(t *testing.T) {
 			t.Fatalf("CanServe(%+v): %v", target, err)
 		}
 		for _, i := range []int{2, 3} {
-			if v.Tracks[i].Served || v.Tracks[i].Reason != ReasonCodecUnsupportedForTarget {
-				t.Errorf("%+v track %d = %+v, want refused as %q until phase B1b",
-					target, i, v.Tracks[i], ReasonCodecUnsupportedForTarget)
+			if !v.Tracks[i].Served {
+				t.Errorf("%+v track %d = %+v, want served (text subtitles are output as WebVTT)",
+					target, i, v.Tracks[i])
 			}
 		}
 		if v.Tracks[4].Served || v.Tracks[4].Reason != ReasonSubtitleImageBased {
@@ -237,6 +236,58 @@ func TestCanServeSubtitleOnlyAsset(t *testing.T) {
 			}
 		} else if !v.Tracks[0].Served {
 			t.Errorf("DASH subtitle verdict = %+v, want served (the MPD lists it)", v.Tracks[0])
+		}
+	}
+}
+
+// TestCanServeTextSubtitleFormats pins the B1b mapping for every text input
+// format on every target, and that a text format this build cannot convert
+// (mov_text, backlog B1c) is refused for the target rather than promised.
+func TestCanServeTextSubtitleFormats(t *testing.T) {
+	base := func(format, codecName string) *MediaInfo {
+		return &MediaInfo{Tracks: []Track{
+			{Index: 0, Number: 1, Type: TrackVideo, CodecName: "h264"},
+			{Index: 1, Number: 1, Type: TrackAudio, CodecName: "aac"},
+			{Index: 2, Number: 1, Type: TrackSubtitle, CodecName: codecName, SubtitleFormat: format},
+		}}
+	}
+	targets := []Target{
+		{Protocol: ProtocolHLS, Packager: PackagerFMP4},
+		{Protocol: ProtocolHLS, Packager: PackagerMPEGTS},
+		{Protocol: ProtocolDASH, Packager: PackagerFMP4},
+		{Protocol: ProtocolDASH, Packager: PackagerWebM},
+	}
+	for _, tc := range []struct{ format, codecName string }{
+		{"webvtt", "webvtt"},
+		{"srt", "subrip"},
+		{"ass", "ass"},
+		{"ssa", "ass"},
+	} {
+		for _, target := range targets {
+			v, err := CanServe(base(tc.format, tc.codecName), target)
+			if err != nil {
+				t.Fatalf("%s %+v: %v", tc.format, target, err)
+			}
+			if !v.Tracks[2].Served || v.Tracks[2].Reason != "" {
+				t.Errorf("%s %+v: track verdict = %+v, want served", tc.format, target, v.Tracks[2])
+			}
+			// The fixture's AVC/AAC tracks are not WebM codecs, so
+			// dash+webm correctly reports OK=false; only the subtitle
+			// verdict is format-independent.
+			if target.Packager != PackagerWebM && !v.OK {
+				t.Errorf("%s %+v: OK = false, want true: %+v", tc.format, target, v.Tracks)
+			}
+		}
+	}
+
+	movText := base("mov_text", "mov_text")
+	for _, target := range targets {
+		v, err := CanServe(movText, target)
+		if err != nil {
+			t.Fatalf("%+v: %v", target, err)
+		}
+		if v.Tracks[2].Served || v.Tracks[2].Reason != ReasonCodecUnsupportedForTarget {
+			t.Errorf("mov_text %+v = %+v, want refused as %q", target, v.Tracks[2], ReasonCodecUnsupportedForTarget)
 		}
 	}
 }

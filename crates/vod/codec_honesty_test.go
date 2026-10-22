@@ -320,8 +320,10 @@ func TestProbeAndCapabilityFLACDash(t *testing.T) {
 			t.Errorf("CanServe(%+v).OK = %v, want %v: %+v", tc.target, v.OK, tc.ok, v.Tracks)
 		}
 	}
-	if CapabilitiesVersion != 2 {
-		t.Errorf("CapabilitiesVersion = %d, want 2 (the matrix changed)", CapabilitiesVersion)
+	// 2 was task A1 (dash+fmp4 gained MP3/DTS/FLAC); task B1b bumped it to 3
+	// for the embedded text subtitle formats.
+	if CapabilitiesVersion != 3 {
+		t.Errorf("CapabilitiesVersion = %d, want 3 (the matrix changed)", CapabilitiesVersion)
 	}
 }
 

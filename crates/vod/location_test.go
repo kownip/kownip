@@ -60,6 +60,36 @@ func TestLocation(t *testing.T) {
 			"dash/9f3a/manifest-da2.mpd",
 		},
 		{
+			"only selected subtitle", "9f3a",
+			Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Video: 1, Audio: 2, Subtitle: 3, OnlySelected: true},
+			"hlsfmp4/9f3a/master-v1-a2-t3.m3u8",
+		},
+		{
+			"only selected subtitle without a/v", "9f3a",
+			Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Subtitle: 2, OnlySelected: true},
+			"hlsfmp4/9f3a/master-t2.m3u8",
+		},
+		{
+			"default subtitle token", "9f3a",
+			Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Subtitle: 2},
+			"hlsfmp4/9f3a/master-dt2.m3u8",
+		},
+		{
+			"default subtitle with video", "9f3a",
+			Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Video: 1, Subtitle: 2},
+			"hlsfmp4/9f3a/master-v1-dt2.m3u8",
+		},
+		{
+			"dash default subtitle", "9f3a",
+			Target{Protocol: ProtocolDASH, Packager: PackagerFMP4, Subtitle: 2},
+			"dash/9f3a/manifest-dt2.mpd",
+		},
+		{
+			"dash only selected subtitle", "9f3a",
+			Target{Protocol: ProtocolDASH, Packager: PackagerFMP4, Subtitle: 2, OnlySelected: true},
+			"dash/9f3a/manifest-t2.mpd",
+		},
+		{
 			"escaped id", "a/b c",
 			hlsFMP4,
 			"hlsfmp4/a%2Fb%20c/master.m3u8",
@@ -123,18 +153,6 @@ func TestLocationErrors(t *testing.T) {
 			}
 		})
 	}
-
-	// No subtitle packaging exists yet; the error points at the backlog item.
-	t.Run("subtitle selection", func(t *testing.T) {
-		tgt := Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Subtitle: 1}
-		_, err := Location("id", tgt)
-		if err == nil {
-			t.Fatal("Location accepted a subtitle selection")
-		}
-		if !strings.Contains(err.Error(), "B4") {
-			t.Errorf("subtitle error must mention backlog B4: %v", err)
-		}
-	})
 
 	// Subtitle zero is simply "none".
 	if _, err := Location("id", Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Subtitle: 0}); err != nil {

@@ -56,6 +56,13 @@ type Track struct {
 	LangStr          string // tags.lang_str (RFC 5646), for LANGUAGE="..."
 	DefaultSet       bool   // tags.is_default meaningful (C: is_default >= 0)
 	IsDefault        bool
+	// Forced is the container's forced-narrative flag (Matroska TrackFlagForced);
+	// only subtitles set it, and the master renders FORCED=YES (task B1b).
+	Forced bool
+	// EmbeddedSubtitle marks a subtitle track carried inside the media file
+	// (Matroska text subtitles, task B1b). Its rendition URL carries the
+	// -t<N> token; a side-file .vtt asset keeps its un-tokened URL.
+	EmbeddedSubtitle bool
 	SequenceIndex    uint32 // file_info.source->sequence->index
 	SequenceID       string // sequence->id, for -s<id>
 	FileURI          string // file_info.uri, for absolute master URLs

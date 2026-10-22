@@ -1321,17 +1321,32 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 	// VOD_NO_STREAMS, but only the first is an unsupported-codec error
 	// (stage 6 Part C).
 	codecMatched := false
-	for _, t := range asset.Tracks {
+	for i := range asset.Tracks {
+		t := asset.Tracks[i]
 		if t.MediaInfo.MediaType >= media.MediaTypeCount {
 			continue
 		}
-		// Task B1a: embedded MKV subtitle tracks are parsed, converted and
-		// cached, but no manifest or segment addresses them until phase B1b
-		// (track token t<N>, HLS EXT-X-MEDIA groups, DASH text
-		// AdaptationSets). Filtering them here keeps every existing body
-		// byte-identical. Side-file WebVTT assets (FormatIDWebVTT) keep
-		// their one subtitle track and its legacy serving path.
+		// Task B1b: an embedded Matroska text subtitle is served as WebVTT
+		// whatever its source codec, so the codec mask is checked against
+		// CodecWebVTT, not the container codec (SRT/ASS/SSA are not in any
+		// descriptor's mask). Image-based tracks never get a Doc and are
+		// never served. Side-file WebVTT assets (FormatIDWebVTT) keep their
+		// one subtitle track and its legacy serving path below.
 		if asset.Format == media.FormatIDMKV && t.MediaInfo.MediaType == media.MediaTypeSubtitle {
+			if !embeddedSubtitleRouteAllows(route) {
+				continue
+			}
+			if asset.SubDocs == nil || asset.SubDocs[i] == nil {
+				continue
+			}
+			if !media.CodecInMask(media.CodecWebVTT, route.Desc.CodecsMask) {
+				continue
+			}
+			if !media.TrackMaskIsBitSet(&route.TracksMask[media.MediaTypeSubtitle], t.Index) {
+				continue
+			}
+			codecMatched = true
+			out = append(out, t)
 			continue
 		}
 		if !media.CodecInMask(t.MediaInfo.CodecID, route.Desc.CodecsMask) {
@@ -1387,6 +1402,30 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 	return out, nil
 }
 
+// embeddedSubtitleRouteAllows reports whether a route can carry an embedded
+// Matroska subtitle track in its served set. Subtitle-specific artifacts
+// (master, text manifest, .vtt) can; A/V payloads (init, fragment, TS/fMP4
+// segment, iframes) cannot. An HLS media playlist mixes its tracks into one
+// segment stream, so it carries subtitles only when the request selects
+// nothing else: `index-t2.m3u8` is the subtitle rendition, `index-v1-a1.m3u8`
+// is the A/V one.
+func embeddedSubtitleRouteAllows(route *Route) bool {
+	switch route.Kind {
+	case KindHLSMaster, KindDASHManifest, KindHLSVTT, KindDASHVTT:
+		return true
+	case KindHLSIndex:
+		for _, mt := range []media.MediaType{media.MediaTypeVideo, media.MediaTypeAudio} {
+			for _, w := range route.TracksMask[mt] {
+				if w != 0 {
+					return false
+				}
+			}
+		}
+		return true
+	}
+	return false
+}
+
 // ServeTracks returns request-filtered tracks rescaled to the descriptor
 // timescale, with RFC 6381 codec names attached. The asset's cached tables
 // are never mutated: filtering copies the slice header and rescaling copies
@@ -1409,6 +1448,20 @@ func (e *Engine) ServeTracks(route *Route, asset *Asset) ([]media.Track, error) 
 		}
 		if !found {
 			return nil, BadRequest("default audio track %d does not exist", route.DefaultAudio)
+		}
+	}
+	// The -dt<N> default-subtitle token names a servable subtitle Number.
+	if route.DefaultSubtitle > 0 {
+		found := false
+		for i := range tracks {
+			if tracks[i].MediaInfo.MediaType == media.MediaTypeSubtitle &&
+				int(tracks[i].Index)+1 == route.DefaultSubtitle {
+				found = true
+				break
+			}
+		}
+		if !found {
+			return nil, BadRequest("default subtitle track %d does not exist", route.DefaultSubtitle)
 		}
 	}
 	out := make([]media.Track, len(tracks))

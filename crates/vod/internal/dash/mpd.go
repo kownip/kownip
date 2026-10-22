@@ -146,6 +146,11 @@ type Track struct {
 	// RFC5646Lang is lang_get_rfc_5646_name(tags.language), used only for the
 	// WebVTT representation id (`textstream_<lang>_<n>`).
 	RFC5646Lang string
+	// SubtitleToken is the "t<N>" track spec of an embedded subtitle track
+	// (task B1b), making its whole-file URL `sub-t2.vtt`. It is empty for a
+	// side-file .vtt asset, which keeps the reference's un-tokened `sub-.vtt`
+	// (pinned by snapshots).
+	SubtitleToken string
 	// Frames is the track's frame table, used only for accurate segment
 	// durations (media_track_t.frames).
 	Frames []media.Frame
@@ -188,6 +193,10 @@ type Input struct {
 	// must lead the audio AdaptationSets (the -da<N> token); -1 means none.
 	// DASH has no DEFAULT flag, so position is the only way to express it.
 	DefaultAudioTrack int
+	// DefaultSubtitleTrack is the position in Clips[0] of the subtitle track
+	// that must lead the text AdaptationSets (the -dt<N> token); -1 means
+	// none. Like DefaultAudioTrack, the sets keep their ids.
+	DefaultSubtitleTrack int
 }
 
 // InvalidClipIndex mirrors INVALID_CLIP_INDEX (vod/media_set.h:14).
@@ -238,13 +247,20 @@ func BuildMPD(cfg Config, segConf *segment.Conf, baseURL string, in Input) (stri
 	if in.DefaultAudioTrack >= 0 {
 		sets = moveDefaultAudioFirst(sets, in.DefaultAudioTrack)
 	}
+	if in.DefaultSubtitleTrack >= 0 {
+		sets = moveDefaultSubtitleFirst(sets, in.DefaultSubtitleTrack)
+	}
 
 	// get segment durations and count for each media type
-	// (dash_packager.c:1330-1349)
+	// (dash_packager.c:1330-1349). A WebVTT subtitle set is a whole-file
+	// Representation with no SegmentTemplate, so it needs no durations (and a
+	// subtitle track's own extent must never drive the timeline); the
+	// SMPTE-TT form does use one and keeps them.
 	durs := [media.MediaTypeCount]*segment.SegmentDurations{}
 	counts := trackCounts(clips[0])
 	for mt := media.MediaType(0); mt < media.MediaTypeCount; mt++ {
-		if counts[mt] == 0 {
+		if counts[mt] == 0 ||
+			(mt == media.MediaTypeSubtitle && cfg.SubtitleFormat != SubtitleSMPTETT) {
 			continue
 		}
 		d, err := durationsForType(segConf, in, clips, mt)
@@ -559,6 +575,45 @@ func moveDefaultAudioFirst(sets []adaptationSet, track int) []adaptationSet {
 	out := make([]adaptationSet, 0, len(sets))
 	for i, s := range sets {
 		if i == audioFirst {
+			out = append(out, moved)
+		}
+		if i == move {
+			continue
+		}
+		out = append(out, s)
+	}
+	return out
+}
+
+// moveDefaultSubtitleFirst moves the text AdaptationSet that holds the given
+// clip-0 track position to the first text position (the -dt<N> token, task
+// B1b). The other sets keep their order and ids; non-text sets are untouched.
+func moveDefaultSubtitleFirst(sets []adaptationSet, track int) []adaptationSet {
+	subFirst, move := -1, -1
+	for i, s := range sets {
+		if s.mediaType != media.MediaTypeSubtitle {
+			continue
+		}
+		if subFirst < 0 {
+			subFirst = i
+		}
+		for _, ti := range s.tracks {
+			if ti == track {
+				move = i
+				break
+			}
+		}
+		if move >= 0 {
+			break
+		}
+	}
+	if move < 0 || move == subFirst {
+		return sets
+	}
+	moved := sets[move]
+	out := make([]adaptationSet, 0, len(sets))
+	for i, s := range sets {
+		if i == subFirst {
 			out = append(out, moved)
 		}
 		if i == move {
@@ -939,13 +994,22 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 				break
 			}
 			// WebVTT: one adaptation set with a single whole-file
-			// representation (dash_packager.c:897-932)
+			// representation (dash_packager.c:897-932). An embedded Matroska
+			// track is addressed by its -t<N> token (sub-t2.vtt, task B1b); a
+			// side-file .vtt asset keeps the reference's un-tokened shape,
+			// including no Role element (pinned by snapshots).
 			cur := tracks[set.tracks[0]]
-			repID := trackSpec(in.HasMultiSequences, cur.SequenceIndex, cur.Index, cur.Info.MediaType)
-			repID = strings.TrimSuffix(repID, "-")
+			repID := cur.SubtitleToken
+			if repID == "" {
+				repID = strings.TrimSuffix(trackSpec(in.HasMultiSequences, cur.SequenceIndex, cur.Index, cur.Info.MediaType), "-")
+			}
 			curBase := c.base
 			if c.cfg.Format == FormatSegmentList {
 				curBase, _ = segmentListBase(c.base, c.setURI, cur)
+			}
+			role := ""
+			if cur.SubtitleToken != "" {
+				role = "      <Role schemeIdUri=\"urn:mpeg:dash:role:2011\" value=\"subtitle\"/>\n"
 			}
 			// port of VOD_DASH_MANIFEST_ADAPTATION_SUBTITLE_VTT
 			// (dash_packager.c:133-144; A2b/D12: same empty-lang default as
@@ -956,6 +1020,7 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 				"        lang=\"%s\"\n"+
 				"        label=\"%s\"\n"+
 				"        mimeType=\"text/vtt\">\n"+
+				"%s"+
 				"      <Representation\n"+
 				"          id=\"textstream_%s_%d\"\n"+
 				"          bandwidth=\"0\">\n"+
@@ -963,6 +1028,7 @@ func writePeriod(b *strings.Builder, c *periodCtx, clip int, clipStartTime, segm
 				"      </Representation>\n"+
 				"    </AdaptationSet>\n",
 				dashLang(cur.Info.Tags.LangStr), cur.Info.Tags.Label,
+				role,
 				cur.RFC5646Lang, c.subID,
 				curBase, c.cfg.SubtitlePrefix, spec, repID)
 			c.subID++
