@@ -203,7 +203,8 @@ func (s *Store) Locate(ctx context.Context, id string) (root, relPath string, er
 // before the cutoff, then deletes any movie left with no files at all along
 // with its external ids and images. For shows it deletes the emptied chain:
 // episodes whose file rows are all gone, then their empty seasons and series,
-// each with its external ids and images. An episode without a file row that a
+// each with its external ids and images, and the purged episodes' watch
+// progress. An episode without a file row that a
 // still-present file named (the later part of a multi-episode file) is
 // recreated by the next scan, so sweeping by emptiness is safe. It returns the
 // number of files purged.
@@ -323,6 +324,12 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 		// and its refs, then the series and its refs, so each level is judged
 		// after the level below it is gone.
 		refs(OwnerEpisode, episodeEmpty, a.seasonID, OwnerEpisode)
+		// watch_progress only knows the movie and episode owner kinds, and the
+		// episodes selected by the guard are about to disappear.
+		steps = append(steps, step{
+			sql:  `DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id IN (` + episodeEmpty + `)`,
+			args: []any{OwnerEpisode, a.seasonID, OwnerEpisode},
+		})
 		steps = append(steps, step{
 			sql:  `DELETE FROM episodes WHERE id IN (` + episodeEmpty + `)`,
 			args: []any{a.seasonID, OwnerEpisode},

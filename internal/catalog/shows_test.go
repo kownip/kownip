@@ -122,6 +122,50 @@ func TestPurgeRemovedShows(t *testing.T) {
 	}
 }
 
+func TestPurgeRemovedEpisodeWatchProgress(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	lib := mustShowLibrary(t, s)
+	ser := mustSeries(t, s, lib, "Progress", 2020)
+	season := mustSeason(t, s, ser, 1)
+	purgedEp := mustEpisode(t, s, season, 1, "One")
+	liveEp := mustEpisode(t, s, season, 2, "Two")
+	purgedFile := mustEpisodeFile(t, s, lib, purgedEp, "progress-1.mkv")
+	mustEpisodeFile(t, s, lib, liveEp, "progress-2.mkv")
+
+	for _, ep := range []Episode{purgedEp, liveEp} {
+		if _, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO watch_progress
+			(user_id, owner_kind, owner_id, position_ms, duration_ms, watched, updated_at)
+			VALUES ('local', 'episode', ?, 1000, 5000, FALSE, 1)`), ep.ID); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkFileRemoved(ctx, purgedFile.ID, time.UnixMilli(1000)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.PurgeRemoved(ctx, lib.ID, time.UnixMilli(9000))
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeRemoved = %d, %v; want 1", n, err)
+	}
+	count := func(id string) int {
+		t.Helper()
+		var got int
+		if err := s.conn.QueryRowContext(ctx, s.q(
+			"SELECT COUNT(*) FROM watch_progress WHERE owner_kind = ? AND owner_id = ?"),
+			OwnerEpisode, id).Scan(&got); err != nil {
+			t.Fatal(err)
+		}
+		return got
+	}
+	if got := count(purgedEp.ID); got != 0 {
+		t.Errorf("watch progress of purged episode = %d, want 0", got)
+	}
+	if got := count(liveEp.ID); got != 1 {
+		t.Errorf("watch progress of live episode = %d, want 1", got)
+	}
+}
+
 func TestPurgeRemovedKeepsLiveSeriesRefs(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)

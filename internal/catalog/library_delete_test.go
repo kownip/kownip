@@ -139,3 +139,123 @@ func TestDeleteLibrary(t *testing.T) {
 		t.Errorf("video files after unknown delete = %d, want 2", got)
 	}
 }
+
+func TestDeleteLibraryShows(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := s.conn.QueryRowContext(ctx, s.q(query), args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	type fixture struct {
+		library Library
+		series  Series
+		season  Season
+		episode Episode
+	}
+	populate := func(name, root string) fixture {
+		t.Helper()
+		lib := Library{Name: name, Kind: KindShows, RootPath: root}
+		if err := s.CreateLibrary(ctx, &lib); err != nil {
+			t.Fatal(err)
+		}
+		ser := mustSeries(t, s, lib, name, 2000)
+		season := mustSeason(t, s, ser, 1)
+		ep := mustEpisode(t, s, season, 1, "Pilot")
+		for _, o := range []struct{ kind, id string }{
+			{OwnerSeries, ser.ID},
+			{OwnerSeason, season.ID},
+			{OwnerEpisode, ep.ID},
+		} {
+			if err := s.SetExternalID(ctx, o.kind, o.id, "tmdb", o.id); err != nil {
+				t.Fatal(err)
+			}
+			if err := s.ReplaceImages(ctx, o.kind, o.id, ImagePoster,
+				[]Image{{FilePath: name + "/" + o.id + ".jpg"}}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		if _, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO watch_progress
+			(user_id, owner_kind, owner_id, position_ms, duration_ms, watched, updated_at)
+			VALUES ('local', 'episode', ?, 1000, 5000, FALSE, 1)`), ep.ID); err != nil {
+			t.Fatal(err)
+		}
+		return fixture{library: lib, series: ser, season: season, episode: ep}
+	}
+
+	doomed := populate("Doomed", "/media/doomed-shows")
+	kept := populate("Kept", "/media/kept-shows")
+
+	deleted, err := s.DeleteLibrary(ctx, doomed.library.ID)
+	if err != nil {
+		t.Fatalf("DeleteLibrary: %v", err)
+	}
+	wantPaths := []string{
+		"Doomed/" + doomed.series.ID + ".jpg",
+		"Doomed/" + doomed.season.ID + ".jpg",
+		"Doomed/" + doomed.episode.ID + ".jpg",
+	}
+	slices.Sort(deleted.ImagePaths)
+	slices.Sort(wantPaths)
+	if !slices.Equal(deleted.ImagePaths, wantPaths) {
+		t.Errorf("ImagePaths = %v, want %v", deleted.ImagePaths, wantPaths)
+	}
+	if got := count("SELECT COUNT(*) FROM series WHERE id = ?", doomed.series.ID); got != 0 {
+		t.Errorf("series of deleted library = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM seasons WHERE id = ?", doomed.season.ID); got != 0 {
+		t.Errorf("seasons of deleted library = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM episodes WHERE id = ?", doomed.episode.ID); got != 0 {
+		t.Errorf("episodes of deleted library = %d, want 0", got)
+	}
+	for _, o := range []struct{ kind, id string }{
+		{OwnerSeries, doomed.series.ID},
+		{OwnerSeason, doomed.season.ID},
+		{OwnerEpisode, doomed.episode.ID},
+	} {
+		if got := count("SELECT COUNT(*) FROM external_ids WHERE owner_kind = ? AND owner_id = ?", o.kind, o.id); got != 0 {
+			t.Errorf("external ids of deleted %s = %d, want 0", o.kind, got)
+		}
+		if got := count("SELECT COUNT(*) FROM images WHERE owner_kind = ? AND owner_id = ?", o.kind, o.id); got != 0 {
+			t.Errorf("images of deleted %s = %d, want 0", o.kind, got)
+		}
+	}
+	if got := count("SELECT COUNT(*) FROM watch_progress WHERE owner_kind = ? AND owner_id = ?", OwnerEpisode, doomed.episode.ID); got != 0 {
+		t.Errorf("watch progress of deleted episode = %d, want 0", got)
+	}
+
+	// The other library and everything below it is untouched.
+	if _, err := s.GetLibrary(ctx, kept.library.ID); err != nil {
+		t.Fatalf("kept library vanished: %v", err)
+	}
+	if _, err := s.GetSeries(ctx, kept.series.ID); err != nil {
+		t.Errorf("kept series vanished: %v", err)
+	}
+	if _, err := s.GetSeason(ctx, kept.season.ID); err != nil {
+		t.Errorf("kept season vanished: %v", err)
+	}
+	if _, err := s.GetEpisode(ctx, kept.episode.ID); err != nil {
+		t.Errorf("kept episode vanished: %v", err)
+	}
+	for _, o := range []struct{ kind, id string }{
+		{OwnerSeries, kept.series.ID},
+		{OwnerSeason, kept.season.ID},
+		{OwnerEpisode, kept.episode.ID},
+	} {
+		if got := count("SELECT COUNT(*) FROM external_ids WHERE owner_kind = ? AND owner_id = ?", o.kind, o.id); got != 1 {
+			t.Errorf("external ids of kept %s = %d, want 1", o.kind, got)
+		}
+		if got := count("SELECT COUNT(*) FROM images WHERE owner_kind = ? AND owner_id = ?", o.kind, o.id); got != 1 {
+			t.Errorf("images of kept %s = %d, want 1", o.kind, got)
+		}
+	}
+	if got := count("SELECT COUNT(*) FROM watch_progress WHERE owner_kind = ? AND owner_id = ?", OwnerEpisode, kept.episode.ID); got != 1 {
+		t.Errorf("watch progress of kept episode = %d, want 1", got)
+	}
+}
