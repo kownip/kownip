@@ -23,7 +23,8 @@ const (
 	DefaultPurgeGrace = 30 * 24 * time.Hour
 )
 
-// Scanner brings the catalog in line with the files of a movies library.
+// Scanner brings the catalog in line with the files of a movies or shows
+// library.
 type Scanner struct {
 	store  *catalog.Store
 	engine vodengine.Engine
@@ -48,7 +49,7 @@ func New(store *catalog.Store, engine vodengine.Engine) *Scanner {
 
 // Result counts what one scan did.
 type Result struct {
-	Found     int         `json:"found"`   // video files seen on disk
+	Found     int         `json:"found"`   // video files seen on disk (a shows library also counts files it cannot map to an episode)
 	Added     int         `json:"added"`   // new files
 	Updated   int         `json:"updated"` // changed files, plus files whose earlier probe failed
 	Unchanged int         `json:"unchanged"`
@@ -105,8 +106,10 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	if err != nil {
 		return res, fmt.Errorf("scan: %w", err)
 	}
-	if lib.Kind != catalog.KindMovies {
-		return res, fmt.Errorf("scan: library %q is %q, only movies libraries are supported", lib.Name, lib.Kind)
+	switch lib.Kind {
+	case catalog.KindMovies, catalog.KindShows:
+	default:
+		return res, fmt.Errorf("scan: library %q is %q, only movies and shows libraries are supported", lib.Name, lib.Kind)
 	}
 	if lib.StorageType != "local" {
 		return res, fmt.Errorf("scan: library %q has unsupported storage %q", lib.Name, lib.StorageType)
@@ -133,11 +136,11 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 		existing[f.RelPath] = f
 	}
 
-	// Phase 1, sequential: decide what each file needs and create movie and
-	// file rows, so concurrent probes never race on movie creation and every
+	// Phase 1, sequential: decide what each file needs and create owner and
+	// file rows, so concurrent probes never race on owner creation and every
 	// id handed to Probe is already resolvable by the Source.
 	var toProbe []catalog.VideoFile
-	movieIDs := map[string]string{}
+	resolve := s.ownerResolver(lib)
 	seen := make(map[string]bool, len(found))
 	for _, d := range found {
 		seen[d.rel] = true
@@ -145,15 +148,17 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 		ex, ok := existing[d.rel]
 		switch {
 		case !ok:
-			parsed := ParseMovie(d.rel)
-			movieID, err := s.movieFor(ctx, lib.ID, parsed, movieIDs)
+			o, keep, err := resolve(ctx, d.rel)
 			if err != nil {
 				return res, err
 			}
+			if !keep {
+				continue
+			}
 			f := catalog.VideoFile{
-				OwnerKind: catalog.OwnerMovie, OwnerID: movieID, LibraryID: lib.ID,
+				OwnerKind: o.kind, OwnerID: o.id, LibraryID: lib.ID,
 				RelPath: d.rel, Size: d.info.Size(), MTime: d.info.ModTime(),
-				Version: version, Edition: parsed.Edition,
+				Version: version, Edition: o.edition,
 			}
 			if err := s.store.SaveVideoFile(ctx, &f, nil); err != nil {
 				return res, fmt.Errorf("scan: %w", err)
@@ -218,6 +223,24 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 		return res, fmt.Errorf("scan: %w", err)
 	}
 	return res, nil
+}
+
+// ownerResolver returns the resolver for the library's kind. A movies library
+// resolves every video file to a movie; a shows library resolves episode files
+// and skips the rest.
+func (s *Scanner) ownerResolver(lib catalog.Library) ownerResolver {
+	if lib.Kind == catalog.KindShows {
+		return newShowIndex(s.store, lib.ID).ownerFor
+	}
+	movieIDs := map[string]string{}
+	return func(ctx context.Context, rel string) (owner, bool, error) {
+		parsed := ParseMovie(rel)
+		id, err := s.movieFor(ctx, lib.ID, parsed, movieIDs)
+		if err != nil {
+			return owner{}, false, err
+		}
+		return owner{kind: catalog.OwnerMovie, id: id, edition: parsed.Edition}, true, nil
+	}
 }
 
 func (s *Scanner) movieFor(ctx context.Context, libraryID string, p ParsedMovie, cache map[string]string) (string, error) {
