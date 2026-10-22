@@ -187,6 +187,63 @@ func TestManagerRefreshesSeriesLibrary(t *testing.T) {
 	}
 }
 
+func TestManagerStartLibraryDispatchesOnKind(t *testing.T) {
+	f := newManagerFixture(t, nil, 2)
+
+	movies, err := f.m.StartLibrary(context.Background(), "lib1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if movies.State != jobs.StateRunning || movies.LibraryID != "lib1" {
+		t.Errorf("StartLibrary of a movies library = %+v", movies)
+	}
+	if job := f.waitDone(movies.ID); job.State != jobs.StateSucceeded || job.Result.Unmatched != 2 {
+		t.Errorf("movie refresh job = %+v", job)
+	}
+
+	f.store.series["s1"] = catalog.Series{ID: "s1", LibraryID: "shows", Title: "Show", Year: 2000, MatchStatus: catalog.MatchUnmatched}
+	f.store.seriesOrder = append(f.store.seriesOrder, "s1")
+	f.m.svc.providers = []Provider{tmdbSeriesProvider(&SeriesInfo{ExternalID: "1", Title: "Show", Year: 2000}, nil)}
+
+	shows, err := f.m.StartLibrary(context.Background(), "shows")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job := f.waitDone(shows.ID); job.State != jobs.StateSucceeded || job.Result.Matched != 1 || job.Progress.Total != 1 {
+		t.Errorf("series refresh job = %+v", job)
+	}
+}
+
+func TestManagerStartLibraryRejectsBadLibraries(t *testing.T) {
+	f := newManagerFixture(t, nil, 0)
+	if _, err := f.m.StartLibrary(context.Background(), "music"); !errors.Is(err, ErrUnsupportedLibrary) {
+		t.Errorf("StartLibrary of an unsupported library err = %v, want ErrUnsupportedLibrary", err)
+	}
+	if _, err := f.m.StartLibrary(context.Background(), "nope"); !errors.Is(err, catalog.ErrNotFound) {
+		t.Errorf("StartLibrary of an unknown library err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestManagerStartLibraryReportsRunningJob(t *testing.T) {
+	gate := make(chan struct{})
+	f := newManagerFixture(t, gate, 2)
+
+	first, err := f.m.StartLibrary(context.Background(), "lib1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "progress to be reported", func() bool {
+		j, _ := f.m.Get(first.ID)
+		return j.Progress.Total == 2
+	})
+	dup, err := f.m.StartLibrary(context.Background(), "lib1")
+	if !errors.Is(err, ErrAlreadyRunning) || dup.ID != first.ID {
+		t.Errorf("second StartLibrary = %+v, %v; want the running job and ErrAlreadyRunning", dup, err)
+	}
+	close(gate)
+	f.waitDone(first.ID)
+}
+
 func TestManagerOnlySeesMetadataJobs(t *testing.T) {
 	f := newManagerFixture(t, nil, 0)
 	release := make(chan struct{})
