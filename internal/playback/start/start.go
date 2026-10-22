@@ -18,14 +18,24 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/playback"
 	"github.com/kownip/moss/internal/playback/selection"
 	"github.com/kownip/moss/internal/vodengine"
 )
 
-// Items supplies the live files of a movie. MovieFiles returns
-// catalog.ErrNotFound for a movie that does not exist.
+// ItemFiles is an item id resolved to the kind of owner it names and that
+// owner's live files.
+type ItemFiles struct {
+	OwnerKind string // catalog.OwnerMovie or catalog.OwnerEpisode
+	Files     []catalog.VideoFile
+}
+
+// Items supplies the live files of a movie or an episode and, for episodes,
+// the next episode. ItemFiles returns catalog.ErrNotFound for an id that names
+// neither.
 type Items interface {
-	MovieFiles(ctx context.Context, movieID string) ([]catalog.VideoFile, error)
+	ItemFiles(ctx context.Context, itemID string) (ItemFiles, error)
+	NextEpisode(ctx context.Context, episodeID string) (playback.NextEpisode, bool, error)
 }
 
 // Engine is the subset of vodengine.Engine the start endpoint needs.
@@ -41,9 +51,10 @@ type Signer interface {
 }
 
 // Progress is optional saved-position lookup. A nil Progress leaves
-// resume_position_ms null; phase 2 will provide a store-backed implementation.
+// resume_position_ms null; the progress package provides the store-backed
+// implementation.
 type Progress interface {
-	ResumePosition(ctx context.Context, itemID string) (ms int64, ok bool)
+	ResumePosition(ctx context.Context, ownerKind, itemID string) (ms int64, ok bool)
 }
 
 // Handler serves POST /api/v1/items/{id}/playback.
@@ -96,9 +107,11 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("POST /api/v1/items/{id}/playback", api.Handle(h.start, h.log))
 }
 
-// CatalogItems adapts a catalog.Store to Items. ListMovieFiles alone does not
-// distinguish an unknown movie from a movie with no files, so GetMovie runs
-// first to surface catalog.ErrNotFound.
+// CatalogItems adapts a catalog.Store to Items. The store's file listing alone
+// does not distinguish an unknown id from an item with no files, so the item
+// lookup runs first to surface catalog.ErrNotFound. A movie wins when an id
+// somehow names both, because ids are opaque and movie resolution is the
+// historical case.
 func CatalogItems(store *catalog.Store) Items {
 	return catalogItems{store: store}
 }
@@ -107,11 +120,29 @@ type catalogItems struct {
 	store *catalog.Store
 }
 
-func (c catalogItems) MovieFiles(ctx context.Context, movieID string) ([]catalog.VideoFile, error) {
-	if _, err := c.store.GetMovie(ctx, movieID); err != nil {
-		return nil, err
+func (c catalogItems) ItemFiles(ctx context.Context, itemID string) (ItemFiles, error) {
+	if _, err := c.store.GetMovie(ctx, itemID); err == nil {
+		files, err := c.store.ListMovieFiles(ctx, itemID)
+		if err != nil {
+			return ItemFiles{}, err
+		}
+		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files}, nil
+	} else if !errors.Is(err, catalog.ErrNotFound) {
+		return ItemFiles{}, err
 	}
-	return c.store.ListMovieFiles(ctx, movieID)
+
+	if _, err := c.store.GetEpisode(ctx, itemID); err != nil {
+		return ItemFiles{}, err
+	}
+	files, err := c.store.ListEpisodeFiles(ctx, itemID)
+	if err != nil {
+		return ItemFiles{}, err
+	}
+	return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files}, nil
+}
+
+func (c catalogItems) NextEpisode(ctx context.Context, episodeID string) (playback.NextEpisode, bool, error) {
+	return playback.FindNextEpisode(ctx, c.store, episodeID)
 }
 
 type startRequest struct {
@@ -135,6 +166,9 @@ type startResponse struct {
 	Tracks           trackSelection               `json:"tracks"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
 	ResumePositionMS *int64                       `json:"resume_position_ms"`
+	// NextEpisode is null for movies, for the last episode and when no next
+	// episode could be resolved.
+	NextEpisode *playback.NextEpisode `json:"next_episode"`
 }
 
 func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
@@ -152,19 +186,19 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		return api.BadRequest("invalid_preferences", "%v", err)
 	}
 
-	movieID := r.PathValue("id")
-	files, err := h.items.MovieFiles(r.Context(), movieID)
+	itemID := r.PathValue("id")
+	item, err := h.items.ItemFiles(r.Context(), itemID)
 	if err != nil {
 		if errors.Is(err, catalog.ErrNotFound) {
-			return api.NotFound("movie not found")
+			return api.NotFound("item not found")
 		}
-		return fmt.Errorf("start: list files for movie %s: %w", movieID, err)
+		return fmt.Errorf("start: resolve item %s: %w", itemID, err)
 	}
-	if len(files) == 0 {
-		return api.Conflict("no_playable_file", "movie has no files")
+	if len(item.Files) == 0 {
+		return api.Conflict("no_playable_file", "%s has no files", kindName(item.OwnerKind))
 	}
 
-	file, err := chooseFile(files, req.FileID)
+	file, err := chooseFile(item.Files, req.FileID)
 	if err != nil {
 		return err
 	}
@@ -214,12 +248,33 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		Unavailable: unavailable,
 	}
 	if h.progress != nil {
-		if ms, ok := h.progress.ResumePosition(r.Context(), movieID); ok {
+		if ms, ok := h.progress.ResumePosition(r.Context(), item.OwnerKind, itemID); ok {
 			resp.ResumePositionMS = &ms
+		}
+	}
+	if item.OwnerKind == catalog.OwnerEpisode {
+		next, ok, err := h.items.NextEpisode(r.Context(), itemID)
+		if err != nil {
+			return fmt.Errorf("start: next episode after %s: %w", itemID, err)
+		}
+		if ok {
+			resp.NextEpisode = &next
 		}
 	}
 	api.WriteJSON(w, http.StatusOK, resp)
 	return nil
+}
+
+// kindName is the noun used in client-facing messages.
+func kindName(kind string) string {
+	switch kind {
+	case catalog.OwnerMovie:
+		return "movie"
+	case catalog.OwnerEpisode:
+		return "episode"
+	default:
+		return "item"
+	}
 }
 
 // chooseFile returns the requested file, or picks one deterministically:

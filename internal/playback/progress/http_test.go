@@ -3,6 +3,7 @@ package progress
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"io"
 	"log/slog"
 	"net/http"
@@ -11,25 +12,50 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/playback"
 )
 
 type fakeItems struct {
-	movies map[string]Summary
-	files  map[string]map[string]bool // movie id -> file ids
+	movies   map[string]Summary
+	episodes map[string]Summary
+	files    map[string]map[string]bool // item id -> file ids
+	next     map[string]playback.NextEpisode
 }
 
-func (f *fakeItems) MovieExists(_ context.Context, id string) (bool, error) {
-	_, ok := f.movies[id]
-	return ok, nil
+func (f *fakeItems) ItemKind(_ context.Context, id string) (string, bool, error) {
+	if _, ok := f.movies[id]; ok {
+		return KindMovie, true, nil
+	}
+	if _, ok := f.episodes[id]; ok {
+		return KindEpisode, true, nil
+	}
+	return "", false, nil
 }
 
-func (f *fakeItems) MovieFileExists(_ context.Context, movieID, fileID string) (bool, error) {
-	return f.files[movieID][fileID], nil
+func (f *fakeItems) FileExists(_ context.Context, _, itemID, fileID string) (bool, error) {
+	return f.files[itemID][fileID], nil
 }
 
-func (f *fakeItems) MovieSummary(_ context.Context, id string) (Summary, error) {
-	return f.movies[id], nil
+func (f *fakeItems) Summary(_ context.Context, kind, id string) (Summary, error) {
+	if kind == KindEpisode {
+		summary, ok := f.episodes[id]
+		if !ok {
+			return Summary{}, catalog.ErrNotFound
+		}
+		return summary, nil
+	}
+	summary, ok := f.movies[id]
+	if !ok {
+		return Summary{}, catalog.ErrNotFound
+	}
+	return summary, nil
+}
+
+func (f *fakeItems) NextEpisode(_ context.Context, id string) (playback.NextEpisode, bool, error) {
+	next, ok := f.next[id]
+	return next, ok, nil
 }
 
 type handlerEnv struct {
@@ -49,7 +75,18 @@ func newHandlerEnv(t *testing.T) *handlerEnv {
 			"m2": {ID: "m2", Title: "Second", Year: 2002},
 			"m3": {ID: "m3", Title: "Third", Year: 2003},
 		},
-		files: map[string]map[string]bool{"m1": {"f1": true}},
+		episodes: map[string]Summary{
+			"e1": {ID: "e1", Title: "The Show", Year: 2010},
+			"e2": {ID: "e2", Title: "The Show", Year: 2010},
+			"e3": {ID: "e3", Title: "The Show", Year: 2010},
+		},
+		files: map[string]map[string]bool{
+			"m1": {"f1": true},
+			"e1": {"ef1": true},
+		},
+		next: map[string]playback.NextEpisode{
+			"e1": {ID: "e2", SeriesID: "s1", SeasonID: "se1", SeasonNumber: 1, Number: 2, Title: "Second"},
+		},
 	}
 	mux := api.NewMux()
 	New(store, items, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes(mux)
@@ -258,6 +295,117 @@ func TestContinueWatching(t *testing.T) {
 	}
 }
 
+func TestEpisodeHeartbeat(t *testing.T) {
+	e := newHandlerEnv(t)
+	ctx := context.Background()
+
+	rec := e.do(http.MethodPut, "/api/v1/items/e1/progress",
+		`{"position_ms":2000,"duration_ms":10000,"file_id":"ef1"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("put status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if got := decode[stateResponse](t, rec); got.ItemID != "e1" || got.PositionMS != 2000 {
+		t.Errorf("state = %+v", got)
+	}
+	stored, err := e.store.Get(ctx, "local", KindEpisode, "e1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if stored.OwnerKind != KindEpisode || stored.PositionMS != 2000 {
+		t.Errorf("stored = %+v", stored)
+	}
+	// The same id never writes a movie row.
+	if _, err := e.store.Get(ctx, "local", KindMovie, "e1"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("movie row for e1 err = %v, want ErrNotFound", err)
+	}
+
+	rec = e.do(http.MethodGet, "/api/v1/items/e1/progress", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("get status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if got := decode[stateResponse](t, rec); got.PositionMS != 2000 {
+		t.Errorf("get state = %+v", got)
+	}
+
+	// A file must belong to the resolved item: a movie's file is not an
+	// episode's file.
+	rec = e.do(http.MethodPut, "/api/v1/items/e1/progress",
+		`{"position_ms":1,"duration_ms":10,"file_id":"f1"}`)
+	if rec.Code != http.StatusNotFound || errorCode(t, rec) != "file_not_found" {
+		t.Errorf("foreign file = %d %s", rec.Code, rec.Body)
+	}
+
+	if rec := e.do(http.MethodDelete, "/api/v1/items/e1/progress", ""); rec.Code != http.StatusNoContent {
+		t.Fatalf("delete status = %d, body = %s", rec.Code, rec.Body)
+	}
+	rec = e.do(http.MethodGet, "/api/v1/items/e1/progress", "")
+	if rec.Code != http.StatusNotFound || errorCode(t, rec) != "no_progress" {
+		t.Errorf("after delete = %d %s", rec.Code, rec.Body)
+	}
+}
+
+func TestEpisodeWatchedRule(t *testing.T) {
+	e := newHandlerEnv(t)
+	rec := e.do(http.MethodPut, "/api/v1/items/e1/progress", `{"position_ms":9000,"duration_ms":10000}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	if got := decode[stateResponse](t, rec); !got.Watched {
+		t.Errorf("watched = %v, want true at 90%%", got.Watched)
+	}
+}
+
+func TestContinueWatchingWithEpisodes(t *testing.T) {
+	e := newHandlerEnv(t)
+	ctx := context.Background()
+	upsert := func(kind, id string) {
+		t.Helper()
+		if err := e.store.Upsert(ctx, Entry{
+			UserID: "local", OwnerKind: kind, OwnerID: id,
+			PositionMS: 1000, DurationMS: 10000,
+		}); err != nil {
+			t.Fatal(err)
+		}
+		*e.now = (*e.now).Add(time.Second)
+	}
+	upsert(KindEpisode, "e1")
+	upsert(KindMovie, "m1")
+	upsert(KindEpisode, "e2") // e2 has no next episode
+	upsert(KindEpisode, "gone")
+	delete(e.items.episodes, "gone") // deleted from the catalog after progress
+
+	rec := e.do(http.MethodGet, "/api/v1/continue-watching", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	got := decode[continueResponse](t, rec)
+	if len(got.Items) != 3 {
+		t.Fatalf("items = %+v", got.Items)
+	}
+	// Newest first, and the vanished episode is skipped.
+	want := []string{"e2", "m1", "e1"}
+	for i, id := range want {
+		if got.Items[i].ItemID != id {
+			t.Errorf("items[%d] = %q, want %q", i, got.Items[i].ItemID, id)
+		}
+	}
+	if got.Items[0].Title != "The Show" || got.Items[0].Year != 2010 {
+		t.Errorf("episode summary = %+v", got.Items[0])
+	}
+	if got.Items[0].NextEpisode != nil {
+		t.Errorf("last episode next_episode = %+v, want null", got.Items[0].NextEpisode)
+	}
+	if ep := got.Items[2].NextEpisode; ep == nil || ep.ID != "e2" || ep.SeasonNumber != 1 || ep.Number != 2 {
+		t.Errorf("e1 next_episode = %+v", ep)
+	}
+	if got.Items[1].NextEpisode != nil {
+		t.Errorf("movie next_episode = %+v, want null", got.Items[1].NextEpisode)
+	}
+	if !strings.Contains(rec.Body.String(), `"next_episode":null`) {
+		t.Errorf("movie next_episode must encode as null, body = %s", rec.Body)
+	}
+}
+
 func TestContinueWatchingMalformedQuery(t *testing.T) {
 	e := newHandlerEnv(t)
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/continue-watching", nil)
@@ -277,7 +425,7 @@ func TestResumeLookup(t *testing.T) {
 	ctx := context.Background()
 	lookup := NewResumeLookup(e.store, nil)
 
-	if ms, ok := lookup.ResumePosition(ctx, "m1"); ok || ms != 0 {
+	if ms, ok := lookup.ResumePosition(ctx, KindMovie, "m1"); ok || ms != 0 {
 		t.Fatalf("missing = (%d, %v), want (0, false)", ms, ok)
 	}
 
@@ -287,7 +435,7 @@ func TestResumeLookup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ms, ok := lookup.ResumePosition(ctx, "m1"); !ok || ms != 1234 {
+	if ms, ok := lookup.ResumePosition(ctx, KindMovie, "m1"); !ok || ms != 1234 {
 		t.Errorf("resume = (%d, %v), want (1234, true)", ms, ok)
 	}
 
@@ -297,7 +445,7 @@ func TestResumeLookup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ms, ok := lookup.ResumePosition(ctx, "m1"); ok || ms != 0 {
+	if ms, ok := lookup.ResumePosition(ctx, KindMovie, "m1"); ok || ms != 0 {
 		t.Errorf("watched = (%d, %v), want (0, false)", ms, ok)
 	}
 
@@ -307,7 +455,21 @@ func TestResumeLookup(t *testing.T) {
 	}); err != nil {
 		t.Fatal(err)
 	}
-	if ms, ok := lookup.ResumePosition(ctx, "m1"); ok || ms != 0 {
+	if ms, ok := lookup.ResumePosition(ctx, KindMovie, "m1"); ok || ms != 0 {
 		t.Errorf("zero position = (%d, %v), want (0, false)", ms, ok)
+	}
+
+	// Progress is keyed by owner kind: an episode id never reads a movie row.
+	if err := e.store.Upsert(ctx, Entry{
+		UserID: "local", OwnerKind: KindEpisode, OwnerID: "e1",
+		PositionMS: 4321, DurationMS: 10000,
+	}); err != nil {
+		t.Fatal(err)
+	}
+	if ms, ok := lookup.ResumePosition(ctx, KindEpisode, "e1"); !ok || ms != 4321 {
+		t.Errorf("episode resume = (%d, %v), want (4321, true)", ms, ok)
+	}
+	if ms, ok := lookup.ResumePosition(ctx, KindMovie, "e1"); ok || ms != 0 {
+		t.Errorf("movie lookup of an episode = (%d, %v), want (0, false)", ms, ok)
 	}
 }

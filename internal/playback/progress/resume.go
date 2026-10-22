@@ -20,13 +20,15 @@ func NewResumeLookup(store *Store, log *slog.Logger) *ResumeLookup {
 }
 
 // ResumePosition returns the saved position of an item when it exists, has a
-// non-zero position and was not watched. Any error is logged and reported as
-// no saved position, because failing to resume must not block playback.
-func (l *ResumeLookup) ResumePosition(ctx context.Context, itemID string) (int64, bool) {
-	e, err := l.store.Get(ctx, playback.UserID(ctx), KindMovie, itemID)
+// non-zero position and was not watched. ownerKind is the owner kind of the
+// item, so movies and episodes with unrelated ids never collide. Any error is
+// logged and reported as no saved position, because failing to resume must not
+// block playback.
+func (l *ResumeLookup) ResumePosition(ctx context.Context, ownerKind, itemID string) (int64, bool) {
+	e, err := l.store.Get(ctx, playback.UserID(ctx), ownerKind, itemID)
 	if err != nil {
 		if !errors.Is(err, ErrNotFound) && l.log != nil {
-			l.log.Warn("progress: resume position", "item_id", itemID, "error", err)
+			l.log.Warn("progress: resume position", "item_id", itemID, "owner_kind", ownerKind, "error", err)
 		}
 		return 0, false
 	}
