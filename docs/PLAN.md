@@ -18,11 +18,11 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 3.2 Periodic rescans, PATCH library
 - [x] 4.1 Shows schema and store
 - [x] 4.2 Show filename parser (after 4.1)
-- [ ] 4.3 Show scanner (after 4.1)
+- [x] 4.3 Show scanner (after 4.1)
 - [x] 4.4 TMDB TV provider (after 4.1)
 - [x] 4.5 Show browse (after 4.1)
 - [x] 4.6 Episode playback and progress (after 2.1, 4.3, 4.5)
-- [ ] 5.1 Web UI (blocked on a decision)
+- [ ] 5.1 Web UI (decided: React SPA; start only on go-ahead)
 - [ ] 6.1 Hooks consumer
 - [ ] 6.2 `Invalidate` on change
 - [ ] 6.3 Postgres contract tests
@@ -226,10 +226,13 @@ hand-written, so mark them as unverified (see "Verification debt").
 returns `owner_kind`); progress and continue-watching include episodes; "next episode" in the playback
 response.
 
-## Phase 5: web UI (needs a decision first)
+## Phase 5: web UI (decided 2026-10-22; not started — build only on explicit go-ahead)
 
-Stop and ask the user: SPA (embedded build under `/assets` + fallback) vs server-rendered. Do not start
-before that is answered; reserved-prefix collision test is mandatory either way.
+Decision: React SPA, embedded build (Node toolchain in `web/`) served under `/assets` with an index.html
+fallback for GETs outside the reserved prefixes; single-binary deployment unchanged. Rationale: client-side
+state again — persistent player across navigation, playback preload (gated on intent/connection signals),
+pagination prefetch (data layer), bandwidth inference from playback telemetry instead of active probing.
+Reserved-prefix collision test is mandatory when Phase 5 starts.
 
 ## Phase 6: hardening and operations
 
@@ -247,6 +250,8 @@ before that is answered; reserved-prefix collision test is mandatory either way.
 - TMDB fixtures in `internal/catalog/metadata/tmdb/testdata` were written from memory. Run the skipped live
   test with `MOSS_TEST_TMDB_KEY` and diff real responses against the fixtures.
 - vod has no tags; `go.mod` uses `replace ... => ../vod`.
+- Shows metadata refresh over HTTP: `Manager.StartSeries` exists (4.4) but the refresh route still returns
+  `400 unsupported_library` for shows libraries. Wire it and update that server test.
 
 ## Backlog (decided, do not build)
 
@@ -265,5 +270,5 @@ before that is answered; reserved-prefix collision test is mandatory either way.
 1. Playback link TTL default (6h proposed) and whether links should be refreshable.
 2. `user_id = 'local'` seam in `watch_progress` (proposed) vs adding the column with accounts.
 3. Multi-episode files: one file, several episodes (representation).
-4. Web UI approach (SPA vs server-rendered).
+4. ~~Web UI approach (SPA vs server-rendered).~~ Answered 2026-10-22: React SPA, embedded under `/assets` + fallback (see Phase 5 header).
 5. Is `/metrics` wanted?
