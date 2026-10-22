@@ -9,28 +9,37 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+
+	"github.com/kownip/moss/internal/platform/secrets"
 )
 
 // Config is the process configuration.
 type Config struct {
-	HTTPAddr          string // MOSS_HTTP_ADDR, ":8080"
-	DataDir           string // MOSS_DATA_DIR, "data"
-	DBDriver          string // MOSS_DB_DRIVER, "sqlite" | "postgres"
-	DBDSN             string // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
-	LogLevel          string // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
-	SegmentDurationMS uint64 // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
-	SigningKey        string // MOSS_SIGNING_KEY, HMAC key for signed playback links
+	HTTPAddr          string         // MOSS_HTTP_ADDR, ":8080"
+	DataDir           string         // MOSS_DATA_DIR, "data"
+	DBDriver          string         // MOSS_DB_DRIVER, "sqlite" | "postgres"
+	DBDSN             string         // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
+	LogLevel          string         // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
+	SegmentDurationMS uint64         // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
+	SigningKey        secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	TMDBAPIKey        secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 }
 
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr:   env("MOSS_HTTP_ADDR", ":8080"),
-		DataDir:    env("MOSS_DATA_DIR", "data"),
-		DBDriver:   env("MOSS_DB_DRIVER", "sqlite"),
-		DBDSN:      env("MOSS_DB_DSN", ""),
-		LogLevel:   strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
-		SigningKey: env("MOSS_SIGNING_KEY", ""),
+		HTTPAddr: env("MOSS_HTTP_ADDR", ":8080"),
+		DataDir:  env("MOSS_DATA_DIR", "data"),
+		DBDriver: env("MOSS_DB_DRIVER", "sqlite"),
+		DBDSN:    env("MOSS_DB_DSN", ""),
+		LogLevel: strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+	}
+	var err error
+	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
+		return Config{}, err
+	}
+	if cfg.TMDBAPIKey, err = secretEnv("MOSS_TMDB_API_KEY"); err != nil {
+		return Config{}, err
 	}
 	if cfg.DBDSN == "" && cfg.DBDriver == "sqlite" {
 		cfg.DBDSN = filepath.Join(cfg.DataDir, "moss.db")
@@ -74,11 +83,37 @@ func (c Config) Validate() error {
 		errs = append(errs, fmt.Errorf("config: MOSS_LOG_LEVEL %q must be debug, info, warn or error", c.LogLevel))
 	}
 
-	if c.SigningKey == "" {
-		errs = append(errs, errors.New("config: MOSS_SIGNING_KEY is required"))
+	if !c.SigningKey.IsSet() {
+		errs = append(errs, errors.New("config: MOSS_SIGNING_KEY (or MOSS_SIGNING_KEY_FILE) is required"))
 	}
 
 	return errors.Join(errs...)
+}
+
+// secretEnv reads a secret from the variable key, or from the file named by
+// key+"_FILE" (the convention for Docker and Kubernetes secrets, which keeps
+// the value out of the process environment). Setting both is an error. A
+// secret that is set in neither is the zero Secret. Errors name the variable or
+// path, never the value.
+func secretEnv(key string) (secrets.Secret, error) {
+	value, fileKey := os.Getenv(key), key+"_FILE"
+	path := os.Getenv(fileKey)
+	switch {
+	case value != "" && path != "":
+		return secrets.Secret{}, fmt.Errorf("config: set %s or %s, not both", key, fileKey)
+	case path != "":
+		data, err := os.ReadFile(path)
+		if err != nil {
+			return secrets.Secret{}, fmt.Errorf("config: %s: %w", fileKey, err)
+		}
+		content := strings.TrimSpace(string(data))
+		if content == "" {
+			return secrets.Secret{}, fmt.Errorf("config: %s %q is empty", fileKey, path)
+		}
+		return secrets.New(content), nil
+	default:
+		return secrets.New(value), nil
+	}
 }
 
 func env(key, fallback string) string {

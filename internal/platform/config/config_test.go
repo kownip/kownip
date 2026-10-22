@@ -1,10 +1,14 @@
 package config
 
 import (
+	"fmt"
+	"os"
 	"path/filepath"
 	"reflect"
 	"strings"
 	"testing"
+
+	"github.com/kownip/moss/internal/platform/secrets"
 )
 
 var allEnv = []string{
@@ -15,6 +19,9 @@ var allEnv = []string{
 	"MOSS_LOG_LEVEL",
 	"MOSS_SEGMENT_DURATION_MS",
 	"MOSS_SIGNING_KEY",
+	"MOSS_SIGNING_KEY_FILE",
+	"MOSS_TMDB_API_KEY",
+	"MOSS_TMDB_API_KEY_FILE",
 }
 
 func setEnv(t *testing.T, env map[string]string) {
@@ -43,7 +50,7 @@ func TestLoad(t *testing.T) {
 				DBDriver:   "sqlite",
 				DBDSN:      filepath.Join("data", "moss.db"),
 				LogLevel:   "info",
-				SigningKey: "secret",
+				SigningKey: secrets.New("secret"),
 			},
 		},
 		{
@@ -64,7 +71,7 @@ func TestLoad(t *testing.T) {
 				DBDSN:             "postgres://moss@localhost/moss",
 				LogLevel:          "debug",
 				SegmentDurationMS: 6000,
-				SigningKey:        "secret",
+				SigningKey:        secrets.New("secret"),
 			},
 		},
 		{
@@ -131,7 +138,7 @@ func TestValidate(t *testing.T) {
 		DBDriver:   "sqlite",
 		DBDSN:      filepath.Join("data", "moss.db"),
 		LogLevel:   "info",
-		SigningKey: "secret",
+		SigningKey: secrets.New("secret"),
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid Config: %v", err)
@@ -148,7 +155,7 @@ func TestValidate(t *testing.T) {
 		{name: "empty driver", mutate: func(c *Config) { c.DBDriver = "" }, wantErr: "MOSS_DB_DRIVER"},
 		{name: "empty DSN", mutate: func(c *Config) { c.DBDSN = "" }, wantErr: "MOSS_DB_DSN"},
 		{name: "empty log level", mutate: func(c *Config) { c.LogLevel = "" }, wantErr: "MOSS_LOG_LEVEL"},
-		{name: "empty signing key", mutate: func(c *Config) { c.SigningKey = "" }, wantErr: "MOSS_SIGNING_KEY"},
+		{name: "empty signing key", mutate: func(c *Config) { c.SigningKey = secrets.Secret{} }, wantErr: "MOSS_SIGNING_KEY"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -162,5 +169,139 @@ func TestValidate(t *testing.T) {
 				t.Errorf("error %q does not contain %q", err, tc.wantErr)
 			}
 		})
+	}
+}
+
+func TestTMDBAPIKey(t *testing.T) {
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		t.Helper()
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o600); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+
+	tests := []struct {
+		name    string
+		env     func() map[string]string
+		wantKey string
+		wantErr string
+	}{
+		{name: "unset is allowed", env: func() map[string]string { return nil }},
+		{
+			name:    "from the environment",
+			env:     func() map[string]string { return map[string]string{"MOSS_TMDB_API_KEY": "abc123"} },
+			wantKey: "abc123",
+		},
+		{
+			name: "from a file, trailing newline trimmed",
+			env: func() map[string]string {
+				return map[string]string{"MOSS_TMDB_API_KEY_FILE": write("tmdb", "abc123\n")}
+			},
+			wantKey: "abc123",
+		},
+		{
+			name: "both set",
+			env: func() map[string]string {
+				return map[string]string{"MOSS_TMDB_API_KEY": "abc123", "MOSS_TMDB_API_KEY_FILE": write("both", "x")}
+			},
+			wantErr: "not both",
+		},
+		{
+			name: "empty file",
+			env: func() map[string]string {
+				return map[string]string{"MOSS_TMDB_API_KEY_FILE": write("empty", " \n")}
+			},
+			wantErr: "MOSS_TMDB_API_KEY_FILE",
+		},
+		{
+			name: "missing file",
+			env: func() map[string]string {
+				return map[string]string{"MOSS_TMDB_API_KEY_FILE": filepath.Join(dir, "nope")}
+			},
+			wantErr: "MOSS_TMDB_API_KEY_FILE",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			env := tc.env()
+			if env == nil {
+				env = map[string]string{}
+			}
+			env["MOSS_SIGNING_KEY"] = "secret"
+			setEnv(t, env)
+			cfg, err := Load()
+			if tc.wantErr != "" {
+				if err == nil || !strings.Contains(err.Error(), tc.wantErr) {
+					t.Fatalf("err = %v, want one containing %q", err, tc.wantErr)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatal(err)
+			}
+			if got := cfg.TMDBAPIKey.Reveal(); got != tc.wantKey {
+				t.Errorf("TMDBAPIKey = %q, want %q", got, tc.wantKey)
+			}
+			if cfg.TMDBAPIKey.IsSet() != (tc.wantKey != "") {
+				t.Errorf("IsSet = %v for key %q", cfg.TMDBAPIKey.IsSet(), tc.wantKey)
+			}
+			if err := cfg.Validate(); err != nil {
+				t.Errorf("an optional TMDB key broke Validate: %v", err)
+			}
+		})
+	}
+}
+
+func TestSigningKeyFromFile(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "signing")
+	if err := os.WriteFile(path, []byte("from-file\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setEnv(t, map[string]string{"MOSS_SIGNING_KEY_FILE": path})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if err := cfg.Validate(); err != nil {
+		t.Fatal(err)
+	}
+	if cfg.SigningKey.Reveal() != "from-file" {
+		t.Errorf("SigningKey = %q", cfg.SigningKey.Reveal())
+	}
+}
+
+func TestConfigDoesNotLeakSecrets(t *testing.T) {
+	setEnv(t, map[string]string{
+		"MOSS_SIGNING_KEY":  "signing-key-value",
+		"MOSS_TMDB_API_KEY": "tmdb-key-value",
+	})
+	cfg, err := Load()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, out := range []string{
+		fmt.Sprintf("%v", cfg), fmt.Sprintf("%+v", cfg), fmt.Sprintf("%#v", cfg),
+	} {
+		if strings.Contains(out, "signing-key-value") || strings.Contains(out, "tmdb-key-value") {
+			t.Errorf("printing the config leaked a secret: %s", out)
+		}
+	}
+}
+
+func TestSecretFileErrorsDoNotRevealContents(t *testing.T) {
+	path := filepath.Join(t.TempDir(), "both")
+	if err := os.WriteFile(path, []byte("file-secret-value"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	setEnv(t, map[string]string{"MOSS_TMDB_API_KEY": "env-secret-value", "MOSS_TMDB_API_KEY_FILE": path})
+	_, err := Load()
+	if err == nil {
+		t.Fatal("expected an error")
+	}
+	if strings.Contains(err.Error(), "env-secret-value") || strings.Contains(err.Error(), "file-secret-value") {
+		t.Errorf("error leaked a secret: %v", err)
 	}
 }
