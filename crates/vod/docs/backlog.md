@@ -365,17 +365,17 @@ needs a decision (fix, refuse in `CanServe`, or accept) when stage 5 builds the 
 
 | # | Finding | Evidence | Consequence |
 |---|---|---|---|
-| G1 | FLAC over HLS/TS: master and `index-a1` advertise `fLaC`, `seg-*.ts` is 404 | `avc_flac.mkv` on `/hls/` | manifest lies; `CanServe` must refuse FLAC for `mpegts` |
-| G2 | FLAC over DASH is silently dropped (manifest 200, video only); `manifest-a1.mpd` is 400 | `avc_flac.mkv` on `/dash/` | same |
-| G3 | DASH masks omit MP3/DTS while `codecInfoFor` supports them | `router.go:177-189` vs `dash/mpd.go:94-108` | table drift |
-| G4 | `/hls/` is AUTO: HEVC silently becomes fMP4; forced `.ts` HEVC already serves 200 but is not advertised and the iframes playlist is 400 | `hevc_aac.mp4` | `Packager "mpegts"` + HEVC must be refused or TS forced explicitly |
+| G1 | FLAC over HLS/TS: master and `index-a1` advertise `fLaC`, `seg-*.ts` is 404 | `avc_flac.mkv` on `/hls/` | manifest lies; `CanServe` must refuse FLAC for `mpegts` | **FIXED (A1)**: FLAC now selects fMP4 on /hls/ AUTO
+| G2 | FLAC over DASH is silently dropped (manifest 200, video only); `manifest-a1.mpd` is 400 | `avc_flac.mkv` on `/dash/` | same | **FIXED (A1)**: DASH serves FLAC
+| G3 | DASH masks omit MP3/DTS while `codecInfoFor` supports them | `router.go:177-189` vs `dash/mpd.go:94-108` | table drift | **FIXED (A1)**: DASH masks include MP3/DTS/FLAC
+| G4 | `/hls/` is AUTO: HEVC silently becomes fMP4; forced `.ts` HEVC already serves 200 but is not advertised and the iframes playlist is 400 | `hevc_aac.mp4` | `Packager "mpegts"` + HEVC must be refused or TS forced explicitly | **CLOSED BY DESIGN**: CanServe refuses hls+mpegts for HEVC; Location never promises it.
 | G5 | Container `IsDefault` is never populated by either demuxer, so HLS `DEFAULT=YES` is always "first audio group" and `MediaInfo.Default` would be wrong | `hls/m3u8.go:67-91`; no assignment to `Tags.IsDefault` | stage 4 (`Default`) and stage 5b (default selection) need it | **FIXED in stage 5b**
 | G6 | MKV with an unknown Segment size (pipe-written) is 404 on every protocol | `avc_aac_nocues.mkv`: `mkv_get_file_layout: segment size is unknown` | `Probe` cannot describe such files; the fixture is unservable by design today | **FIXED (a5922dc)**: unknown segment size = to EOF, Duration derived, Cues optional
 | G7 | MKV embedded subtitle tracks are invisible (`buildTracks` skips non-A/V) | embedded SRT in MKV: no subtitle in any manifest | B4; `Probe` reports no subtitle track |
 | G8 | DASH subtitle MPD says `PT0.000S` and `init-*.mp4` is 500 (`cannot synthesise stsd for media type 2`) | `subs_en.vtt` | pinned oddity; fix or refuse init for subtitle-only |
 | G9 | `master-a2` on a 2-audio file lists a2 only with no `EXT-X-MEDIA`; token order never changes DEFAULT | `avc_aac_2audio.mp4` | per-request default needs the selection plumbed into the master builder (stage 5b) | **FIXED in stage 5b**
 | G10 | HEVC fMP4 segments: `baseMediaDecodeTime` steps by 357000 per 4 s of a 90 kHz timebase instead of 360000 (measured tfdt 0, 357000, 717000), so each segment boundary overlaps or leaves a one-frame hole; HLS/DASH repeat a PTS/DTS, hlsfmp4 has a 0.0667 s presentation gap where the source has 0.0333 s | `hevc_aac.mp4` (vod-test `test_c4_segment_timeline`, xfail) | a real timeline defect on HEVC; needs diagnosis (rescale or last-frame duration) before HEVC is advertised in `Capabilities` | **FIXED (c2e16a5)**: tfdt was a presentation time; now the first sample DTS. Verified by vod-test C4 (strict xfail flipped).
-| G11 | `/dash/` is packager-blind: it emits the container the file's codecs fit (fMP4 or WebM), so `Target{dash, <other packager>}` still gets a 200 manifest that works; `CanServe` refuses it (correct per the mapping) | any AVC file with `dash`+`webm`; `vp9_opus.*` with `dash`+`fmp4` | decide: make the handler honour the packager (400) or let `Location` choose the packager from the codecs; conformance test lists the 14 cells |
+| G11 | `/dash/` is packager-blind: it emits the container the file's codecs fit (fMP4 or WebM), so `Target{dash, <other packager>}` still gets a 200 manifest that works; `CanServe` refuses it (correct per the mapping) | any AVC file with `dash`+`webm`; `vp9_opus.*` with `dash`+`fmp4` | decide: make the handler honour the packager (400) or let `Location` choose the packager from the codecs; conformance test lists the 14 cells | **CLOSED BY DESIGN**: no packager in the URL; CanServe refuses a mismatch.
 
 ---
 
