@@ -1,4 +1,4 @@
-// Package stub provides a canned in-memory vodapi.Engine for tests and for
+// Package stub provides a canned in-memory vodengine.Engine for tests and for
 // development before vod stage 8 ships the real engine.
 package stub
 
@@ -14,16 +14,16 @@ import (
 	"strings"
 	"sync"
 
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
-var _ vodapi.Engine = (*Engine)(nil)
+var _ vodengine.Engine = (*Engine)(nil)
 
-// Engine is a fake vodapi.Engine backed by canned MediaInfo values.
+// Engine is a fake vodengine.Engine backed by canned MediaInfo values.
 type Engine struct {
 	mu          sync.Mutex
-	probes      map[string]*vodapi.MediaInfo
-	source      vodapi.Source
+	probes      map[string]*vodengine.MediaInfo
+	source      vodengine.Source
 	invalidated []string
 }
 
@@ -31,13 +31,13 @@ type Engine struct {
 type Option func(*Engine)
 
 // WithSource attaches a Source; the stub does not read from it.
-func WithSource(s vodapi.Source) Option {
+func WithSource(s vodengine.Source) Option {
 	return func(e *Engine) { e.source = s }
 }
 
 // New returns an Engine serving the given MediaInfo keyed by item ID.
-func New(probes map[string]*vodapi.MediaInfo, opts ...Option) *Engine {
-	e := &Engine{probes: make(map[string]*vodapi.MediaInfo, len(probes))}
+func New(probes map[string]*vodengine.MediaInfo, opts ...Option) *Engine {
+	e := &Engine{probes: make(map[string]*vodengine.MediaInfo, len(probes))}
 	for id, info := range probes {
 		if info != nil {
 			e.probes[id] = cloneInfo(info)
@@ -50,29 +50,29 @@ func New(probes map[string]*vodapi.MediaInfo, opts ...Option) *Engine {
 }
 
 // LoadProbeDir reads *.json probe fixtures from dir into a map keyed by ID.
-func LoadProbeDir(dir string) (map[string]*vodapi.MediaInfo, error) {
+func LoadProbeDir(dir string) (map[string]*vodengine.MediaInfo, error) {
 	entries, err := os.ReadDir(dir)
 	if err != nil {
-		return nil, fmt.Errorf("vodapi/stub: read probe dir: %w", err)
+		return nil, fmt.Errorf("vodengine/stub: read probe dir: %w", err)
 	}
-	probes := make(map[string]*vodapi.MediaInfo, len(entries))
+	probes := make(map[string]*vodengine.MediaInfo, len(entries))
 	for _, entry := range entries {
 		if entry.IsDir() || filepath.Ext(entry.Name()) != ".json" {
 			continue
 		}
 		data, err := os.ReadFile(filepath.Join(dir, entry.Name()))
 		if err != nil {
-			return nil, fmt.Errorf("vodapi/stub: read %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("vodengine/stub: read %s: %w", entry.Name(), err)
 		}
-		var info vodapi.MediaInfo
+		var info vodengine.MediaInfo
 		if err := json.Unmarshal(data, &info); err != nil {
-			return nil, fmt.Errorf("vodapi/stub: decode %s: %w", entry.Name(), err)
+			return nil, fmt.Errorf("vodengine/stub: decode %s: %w", entry.Name(), err)
 		}
 		if info.ID == "" {
-			return nil, fmt.Errorf("vodapi/stub: %s has no id", entry.Name())
+			return nil, fmt.Errorf("vodengine/stub: %s has no id", entry.Name())
 		}
 		if _, ok := probes[info.ID]; ok {
-			return nil, fmt.Errorf("vodapi/stub: duplicate id %q in %s", info.ID, entry.Name())
+			return nil, fmt.Errorf("vodengine/stub: duplicate id %q in %s", info.ID, entry.Name())
 		}
 		probes[info.ID] = &info
 	}
@@ -80,10 +80,10 @@ func LoadProbeDir(dir string) (map[string]*vodapi.MediaInfo, error) {
 }
 
 // Source returns the Source passed to New, if any.
-func (e *Engine) Source() vodapi.Source { return e.source }
+func (e *Engine) Source() vodengine.Source { return e.source }
 
 // Probe returns the canned MediaInfo for id or ErrNotFound.
-func (e *Engine) Probe(ctx context.Context, id string) (*vodapi.MediaInfo, error) {
+func (e *Engine) Probe(ctx context.Context, id string) (*vodengine.MediaInfo, error) {
 	if err := ctx.Err(); err != nil {
 		return nil, err
 	}
@@ -91,76 +91,76 @@ func (e *Engine) Probe(ctx context.Context, id string) (*vodapi.MediaInfo, error
 	info, ok := e.probes[id]
 	e.mu.Unlock()
 	if !ok {
-		return nil, vodapi.ErrNotFound
+		return nil, vodengine.ErrNotFound
 	}
 	return cloneInfo(info), nil
 }
 
 // Capabilities returns a fixed remux-only matrix.
-func (e *Engine) Capabilities() vodapi.Capabilities {
-	target := func(p vodapi.Protocol, k vodapi.Packager) vodapi.Target {
-		return vodapi.Target{Protocol: p, Packager: k}
+func (e *Engine) Capabilities() vodengine.Capabilities {
+	target := func(p vodengine.Protocol, k vodengine.Packager) vodengine.Target {
+		return vodengine.Target{Protocol: p, Packager: k}
 	}
-	return vodapi.Capabilities{
+	return vodengine.Capabilities{
 		Version: 1,
-		Entries: []vodapi.CapabilityEntry{
-			{Target: target(vodapi.ProtocolHLS, vodapi.PackagerMPEGTS), Codec: "h264", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolHLS, vodapi.PackagerMPEGTS), Codec: "aac", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolHLS, vodapi.PackagerFMP4), Codec: "h264", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolHLS, vodapi.PackagerFMP4), Codec: "aac", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolHLS, vodapi.PackagerFMP4), Codec: "hevc", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolDASH, vodapi.PackagerFMP4), Codec: "h264", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolDASH, vodapi.PackagerFMP4), Codec: "aac", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolDASH, vodapi.PackagerWebM), Codec: "vp9", Mode: vodapi.ModeRemux},
-			{Target: target(vodapi.ProtocolDASH, vodapi.PackagerWebM), Codec: "opus", Mode: vodapi.ModeRemux},
+		Entries: []vodengine.CapabilityEntry{
+			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerMPEGTS), Codec: "h264", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerMPEGTS), Codec: "aac", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "h264", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "aac", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "hevc", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerFMP4), Codec: "h264", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerFMP4), Codec: "aac", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerWebM), Codec: "vp9", Mode: vodengine.ModeRemux},
+			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerWebM), Codec: "opus", Mode: vodengine.ModeRemux},
 		},
 	}
 }
 
 // CanServe reports which tracks would appear for t, refusing image-based
 // subtitles and HEVC over HLS/MPEG-TS.
-func (e *Engine) CanServe(info *vodapi.MediaInfo, t vodapi.Target) (vodapi.Verdict, error) {
+func (e *Engine) CanServe(info *vodengine.MediaInfo, t vodengine.Target) (vodengine.Verdict, error) {
 	if info == nil {
-		return vodapi.Verdict{}, fmt.Errorf("vodapi/stub: nil MediaInfo")
+		return vodengine.Verdict{}, fmt.Errorf("vodengine/stub: nil MediaInfo")
 	}
 	if _, _, err := locationParts(t); err != nil {
-		return vodapi.Verdict{}, err
+		return vodengine.Verdict{}, err
 	}
 	for _, sel := range []struct {
-		typ    vodapi.TrackType
+		typ    vodengine.TrackType
 		number int
 	}{
-		{vodapi.TrackVideo, t.Video},
-		{vodapi.TrackAudio, t.Audio},
-		{vodapi.TrackSubtitle, t.Subtitle},
+		{vodengine.TrackVideo, t.Video},
+		{vodengine.TrackAudio, t.Audio},
+		{vodengine.TrackSubtitle, t.Subtitle},
 	} {
 		if sel.number > 0 && !hasTrack(info, sel.typ, sel.number) {
-			return vodapi.Verdict{}, fmt.Errorf("vodapi/stub: no %s track %d", sel.typ, sel.number)
+			return vodengine.Verdict{}, fmt.Errorf("vodengine/stub: no %s track %d", sel.typ, sel.number)
 		}
 	}
 
-	verdict := vodapi.Verdict{OK: true, Mode: vodapi.ModeRemux}
+	verdict := vodengine.Verdict{OK: true, Mode: vodengine.ModeRemux}
 	avTracks, servedAV := 0, 0
 	for _, track := range info.Tracks {
-		if track.Type == vodapi.TrackVideo || track.Type == vodapi.TrackAudio {
+		if track.Type == vodengine.TrackVideo || track.Type == vodengine.TrackAudio {
 			avTracks++
 		}
-		tv := vodapi.TrackVerdict{Index: track.Index, Served: true}
+		tv := vodengine.TrackVerdict{Index: track.Index, Served: true}
 		switch {
-		case track.Type == vodapi.TrackSubtitle && isImageSubtitle(track.SubtitleFormat):
-			tv.Served, tv.Reason = false, vodapi.ReasonSubtitleImageBased
-		case track.CodecName == "hevc" && t.Protocol == vodapi.ProtocolHLS && t.Packager == vodapi.PackagerMPEGTS:
-			tv.Served, tv.Reason = false, vodapi.ReasonCodecUnsupportedForTarget
-		case track.Type == vodapi.TrackVideo || track.Type == vodapi.TrackAudio:
+		case track.Type == vodengine.TrackSubtitle && isImageSubtitle(track.SubtitleFormat):
+			tv.Served, tv.Reason = false, vodengine.ReasonSubtitleImageBased
+		case track.CodecName == "hevc" && t.Protocol == vodengine.ProtocolHLS && t.Packager == vodengine.PackagerMPEGTS:
+			tv.Served, tv.Reason = false, vodengine.ReasonCodecUnsupportedForTarget
+		case track.Type == vodengine.TrackVideo || track.Type == vodengine.TrackAudio:
 			servedAV++
 		}
 		verdict.Tracks = append(verdict.Tracks, tv)
 	}
 	if servedAV == 0 {
 		verdict.OK = false
-		reason := vodapi.ReasonNoAVTracks
+		reason := vodengine.ReasonNoAVTracks
 		if avTracks == 0 {
-			reason = vodapi.ReasonSubtitleOnly
+			reason = vodengine.ReasonSubtitleOnly
 		}
 		for i := range verdict.Tracks {
 			if verdict.Tracks[i].Reason == "" {
@@ -173,9 +173,9 @@ func (e *Engine) CanServe(info *vodapi.MediaInfo, t vodapi.Target) (vodapi.Verdi
 }
 
 // Location returns the relative manifest path for t.
-func (e *Engine) Location(id string, t vodapi.Target) (string, error) {
+func (e *Engine) Location(id string, t vodengine.Target) (string, error) {
 	if id == "" {
-		return "", vodapi.ErrNotFound
+		return "", vodengine.ErrNotFound
 	}
 	prefix, artifact, err := locationParts(t)
 	if err != nil {
@@ -198,7 +198,7 @@ func (e *Engine) Invalidated() []string {
 	return append([]string(nil), e.invalidated...)
 }
 
-// Close implements vodapi.Engine.
+// Close implements vodengine.Engine.
 func (e *Engine) Close() error { return nil }
 
 // Handler serves a fake master manifest per known item.
@@ -245,9 +245,9 @@ func (e *Engine) Handler() http.Handler {
 	})
 }
 
-func cloneInfo(info *vodapi.MediaInfo) *vodapi.MediaInfo {
+func cloneInfo(info *vodengine.MediaInfo) *vodengine.MediaInfo {
 	cp := *info
-	cp.Tracks = append([]vodapi.Track(nil), info.Tracks...)
+	cp.Tracks = append([]vodengine.Track(nil), info.Tracks...)
 	for i := range cp.Tracks {
 		if info.Tracks[i].Video != nil {
 			v := *info.Tracks[i].Video
@@ -265,22 +265,22 @@ func cloneInfo(info *vodapi.MediaInfo) *vodapi.MediaInfo {
 	return &cp
 }
 
-func locationParts(t vodapi.Target) (prefix, artifact string, err error) {
+func locationParts(t vodengine.Target) (prefix, artifact string, err error) {
 	switch {
-	case t.Protocol == vodapi.ProtocolHLS && t.Packager == vodapi.PackagerMPEGTS:
+	case t.Protocol == vodengine.ProtocolHLS && t.Packager == vodengine.PackagerMPEGTS:
 		return "hls", "master.m3u8", nil
-	case t.Protocol == vodapi.ProtocolHLS && t.Packager == vodapi.PackagerFMP4:
+	case t.Protocol == vodengine.ProtocolHLS && t.Packager == vodengine.PackagerFMP4:
 		return "hlsfmp4", "master.m3u8", nil
-	case t.Protocol == vodapi.ProtocolDASH && t.Packager == vodapi.PackagerFMP4:
+	case t.Protocol == vodengine.ProtocolDASH && t.Packager == vodengine.PackagerFMP4:
 		return "dash", "manifest.mpd", nil
-	case t.Protocol == vodapi.ProtocolDASH && t.Packager == vodapi.PackagerWebM:
+	case t.Protocol == vodengine.ProtocolDASH && t.Packager == vodengine.PackagerWebM:
 		return "dash", "manifest.mpd", nil
 	default:
-		return "", "", fmt.Errorf("vodapi/stub: target %s/%s: %w", t.Protocol, t.Packager, vodapi.ErrUnsupportedFormat)
+		return "", "", fmt.Errorf("vodengine/stub: target %s/%s: %w", t.Protocol, t.Packager, vodengine.ErrUnsupportedFormat)
 	}
 }
 
-func hasTrack(info *vodapi.MediaInfo, typ vodapi.TrackType, number int) bool {
+func hasTrack(info *vodengine.MediaInfo, typ vodengine.TrackType, number int) bool {
 	for _, track := range info.Tracks {
 		if track.Type == typ && track.Number == number {
 			return true

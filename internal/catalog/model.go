@@ -52,7 +52,7 @@ type VideoFile struct {
 	Edition    string
 	Container  string
 	DurationMS int64
-	MediaInfo  json.RawMessage // vodapi.MediaInfo as JSON
+	MediaInfo  json.RawMessage // vodengine.MediaInfo as JSON
 	ProbedAt   time.Time       // zero if never probed
 	AddedAt    time.Time
 	RemovedAt  time.Time // zero while the file is present
@@ -60,7 +60,7 @@ type VideoFile struct {
 
 func (f VideoFile) Removed() bool { return !f.RemovedAt.IsZero() }
 
-// Track is the queryable copy of one vodapi.Track.
+// Track is the queryable copy of one vodengine.Track.
 type Track struct {
 	ID          string
 	VideoFileID string

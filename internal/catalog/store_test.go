@@ -9,7 +9,7 @@ import (
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/storage/local"
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 var _ local.Locator = (*Store)(nil)
@@ -195,15 +195,15 @@ func TestRemovedFileLifecycle(t *testing.T) {
 	if err != nil || root != "/media/films" || rel != "Dune (2021).mkv" {
 		t.Fatalf("Locate = %q, %q, %v", root, rel, err)
 	}
-	if _, _, err := s.Locate(ctx, "nope"); !errors.Is(err, vodapi.ErrNotFound) {
-		t.Errorf("Locate unknown err = %v, want vodapi.ErrNotFound", err)
+	if _, _, err := s.Locate(ctx, "nope"); !errors.Is(err, vodengine.ErrNotFound) {
+		t.Errorf("Locate unknown err = %v, want vodengine.ErrNotFound", err)
 	}
 
 	if err := s.MarkFileRemoved(ctx, f.ID, time.UnixMilli(3000)); err != nil {
 		t.Fatal(err)
 	}
-	if _, _, err := s.Locate(ctx, f.ID); !errors.Is(err, vodapi.ErrNotFound) {
-		t.Errorf("Locate removed err = %v, want vodapi.ErrNotFound", err)
+	if _, _, err := s.Locate(ctx, f.ID); !errors.Is(err, vodengine.ErrNotFound) {
+		t.Errorf("Locate removed err = %v, want vodengine.ErrNotFound", err)
 	}
 	files, err := s.ListVideoFiles(ctx, lib.ID)
 	if err != nil || len(files) != 1 || !files[0].Removed() {

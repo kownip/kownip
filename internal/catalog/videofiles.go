@@ -7,7 +7,7 @@ import (
 	"fmt"
 	"time"
 
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 const fileCols = `id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version,
@@ -191,7 +191,7 @@ func (s *Store) Locate(ctx context.Context, id string) (root, relPath string, er
 		FROM video_files f JOIN libraries l ON l.id = f.library_id
 		WHERE f.id = ? AND f.removed_at IS NULL`), id).Scan(&root, &relPath)
 	if errors.Is(err, sql.ErrNoRows) {
-		return "", "", vodapi.ErrNotFound
+		return "", "", vodengine.ErrNotFound
 	}
 	if err != nil {
 		return "", "", fmt.Errorf("catalog: locate %q: %w", id, err)

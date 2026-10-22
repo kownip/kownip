@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 const probeDir = "../../../testdata/probe"
@@ -27,8 +27,8 @@ func TestProbe(t *testing.T) {
 	}{
 		{name: "hit", id: "avc_aac.mp4"},
 		{name: "second audio", id: "avc_aac_2audio.mp4"},
-		{name: "miss", id: "missing.mp4", wantErr: vodapi.ErrNotFound},
-		{name: "empty id", id: "", wantErr: vodapi.ErrNotFound},
+		{name: "miss", id: "missing.mp4", wantErr: vodengine.ErrNotFound},
+		{name: "empty id", id: "", wantErr: vodengine.ErrNotFound},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -61,7 +61,7 @@ func TestProbe(t *testing.T) {
 }
 
 func TestProbeReturnsCopy(t *testing.T) {
-	e := New(map[string]*vodapi.MediaInfo{"x": baseInfo("x")})
+	e := New(map[string]*vodengine.MediaInfo{"x": baseInfo("x")})
 
 	first, err := e.Probe(context.Background(), "x")
 	if err != nil {
@@ -95,79 +95,79 @@ func TestLoadProbeDir(t *testing.T) {
 
 func TestCanServe(t *testing.T) {
 	subInfo := baseInfo("subs")
-	subInfo.Tracks = append(subInfo.Tracks, vodapi.Track{
-		Index: 2, Number: 1, Type: vodapi.TrackSubtitle,
+	subInfo.Tracks = append(subInfo.Tracks, vodengine.Track{
+		Index: 2, Number: 1, Type: vodengine.TrackSubtitle,
 		CodecName: "pgs", SubtitleFormat: "pgs",
 	})
 	hevcInfo := baseInfo("hevc")
 	hevcInfo.Tracks[0].CodecName = "hevc"
-	subtitleOnly := &vodapi.MediaInfo{
+	subtitleOnly := &vodengine.MediaInfo{
 		ID: "subs-only", Container: "webvtt",
-		Tracks: []vodapi.Track{{
-			Index: 0, Number: 1, Type: vodapi.TrackSubtitle,
+		Tracks: []vodengine.Track{{
+			Index: 0, Number: 1, Type: vodengine.TrackSubtitle,
 			CodecName: "webvtt", SubtitleFormat: "webvtt",
 		}},
 	}
-	onlyHEVC := &vodapi.MediaInfo{
+	onlyHEVC := &vodengine.MediaInfo{
 		ID: "hevc-only", Container: "mp4",
-		Tracks: []vodapi.Track{{
-			Index: 0, Number: 1, Type: vodapi.TrackVideo,
+		Tracks: []vodengine.Track{{
+			Index: 0, Number: 1, Type: vodengine.TrackVideo,
 			CodecName: "hevc", Default: true,
 		}},
 	}
 
-	hlsTS := vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerMPEGTS}
-	hlsFMP4 := vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerFMP4}
+	hlsTS := vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS}
+	hlsFMP4 := vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerFMP4}
 
 	tests := []struct {
 		name       string
-		info       *vodapi.MediaInfo
-		target     vodapi.Target
+		info       *vodengine.MediaInfo
+		target     vodengine.Target
 		wantOK     bool
 		wantServed []bool
-		wantReason []vodapi.Reason
+		wantReason []vodengine.Reason
 		wantErr    bool
 	}{
 		{
 			name: "hls mpegts remux", info: baseInfo("x"), target: hlsTS,
-			wantOK: true, wantServed: []bool{true, true}, wantReason: []vodapi.Reason{"", ""},
+			wantOK: true, wantServed: []bool{true, true}, wantReason: []vodengine.Reason{"", ""},
 		},
 		{
 			name: "image subtitle refused", info: subInfo, target: hlsTS,
 			wantOK:     true,
 			wantServed: []bool{true, true, false},
-			wantReason: []vodapi.Reason{"", "", vodapi.ReasonSubtitleImageBased},
+			wantReason: []vodengine.Reason{"", "", vodengine.ReasonSubtitleImageBased},
 		},
 		{
 			name: "hevc over mpegts refused", info: hevcInfo, target: hlsTS,
 			wantOK:     true,
 			wantServed: []bool{false, true},
-			wantReason: []vodapi.Reason{vodapi.ReasonCodecUnsupportedForTarget, ""},
+			wantReason: []vodengine.Reason{vodengine.ReasonCodecUnsupportedForTarget, ""},
 		},
 		{
 			name: "hevc over fmp4 served", info: hevcInfo, target: hlsFMP4,
-			wantOK: true, wantServed: []bool{true, true}, wantReason: []vodapi.Reason{"", ""},
+			wantOK: true, wantServed: []bool{true, true}, wantReason: []vodengine.Reason{"", ""},
 		},
 		{
 			name: "subtitle only", info: subtitleOnly, target: hlsTS,
 			wantOK:     false,
 			wantServed: []bool{false},
-			wantReason: []vodapi.Reason{vodapi.ReasonSubtitleOnly},
+			wantReason: []vodengine.Reason{vodengine.ReasonSubtitleOnly},
 		},
 		{
 			name: "no serveable A/V", info: onlyHEVC, target: hlsTS,
 			wantOK:     false,
 			wantServed: []bool{false},
-			wantReason: []vodapi.Reason{vodapi.ReasonCodecUnsupportedForTarget},
+			wantReason: []vodengine.Reason{vodengine.ReasonCodecUnsupportedForTarget},
 		},
 		{
 			name: "missing selected track", info: baseInfo("x"),
-			target:  vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerMPEGTS, Audio: 9},
+			target:  vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS, Audio: 9},
 			wantErr: true,
 		},
 		{
 			name: "unsupported packager", info: baseInfo("x"),
-			target:  vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerWebM},
+			target:  vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerWebM},
 			wantErr: true,
 		},
 		{
@@ -209,44 +209,44 @@ func TestLocation(t *testing.T) {
 	tests := []struct {
 		name    string
 		id      string
-		target  vodapi.Target
+		target  vodengine.Target
 		want    string
 		wantErr error
 	}{
 		{
 			name: "hls mpegts", id: "abc",
-			target: vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerMPEGTS},
+			target: vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS},
 			want:   "hls/abc/master.m3u8",
 		},
 		{
 			name: "hls fmp4", id: "abc",
-			target: vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerFMP4},
+			target: vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerFMP4},
 			want:   "hlsfmp4/abc/master.m3u8",
 		},
 		{
 			name: "dash fmp4", id: "abc",
-			target: vodapi.Target{Protocol: vodapi.ProtocolDASH, Packager: vodapi.PackagerFMP4},
+			target: vodengine.Target{Protocol: vodengine.ProtocolDASH, Packager: vodengine.PackagerFMP4},
 			want:   "dash/abc/manifest.mpd",
 		},
 		{
 			name: "dash webm", id: "abc",
-			target: vodapi.Target{Protocol: vodapi.ProtocolDASH, Packager: vodapi.PackagerWebM},
+			target: vodengine.Target{Protocol: vodengine.ProtocolDASH, Packager: vodengine.PackagerWebM},
 			want:   "dash/abc/manifest.mpd",
 		},
 		{
 			name: "escaped id", id: "a/b",
-			target: vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerMPEGTS},
+			target: vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS},
 			want:   "hls/a%2Fb/master.m3u8",
 		},
 		{
 			name: "empty id", id: "",
-			target:  vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerMPEGTS},
-			wantErr: vodapi.ErrNotFound,
+			target:  vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS},
+			wantErr: vodengine.ErrNotFound,
 		},
 		{
 			name: "unsupported target", id: "abc",
-			target:  vodapi.Target{Protocol: vodapi.ProtocolHLS, Packager: vodapi.PackagerWebM},
-			wantErr: vodapi.ErrUnsupportedFormat,
+			target:  vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerWebM},
+			wantErr: vodengine.ErrUnsupportedFormat,
 		},
 	}
 	for _, tc := range tests {
@@ -263,7 +263,7 @@ func TestLocation(t *testing.T) {
 }
 
 func TestHandler(t *testing.T) {
-	e := New(map[string]*vodapi.MediaInfo{"avc_aac.mp4": baseInfo("avc_aac.mp4")})
+	e := New(map[string]*vodengine.MediaInfo{"avc_aac.mp4": baseInfo("avc_aac.mp4")})
 	tests := []struct {
 		name       string
 		path       string
@@ -311,21 +311,21 @@ func TestCapabilities(t *testing.T) {
 	}
 }
 
-func baseInfo(id string) *vodapi.MediaInfo {
-	return &vodapi.MediaInfo{
+func baseInfo(id string) *vodengine.MediaInfo {
+	return &vodengine.MediaInfo{
 		ID:        id,
 		Container: "mp4",
 		Version:   "v1",
-		Tracks: []vodapi.Track{
+		Tracks: []vodengine.Track{
 			{
-				Index: 0, Number: 1, Type: vodapi.TrackVideo,
+				Index: 0, Number: 1, Type: vodengine.TrackVideo,
 				Codec: "avc1.42c01e", CodecName: "h264", Default: true,
-				Video: &vodapi.VideoInfo{Width: 640, Height: 360, FrameRate: 30},
+				Video: &vodengine.VideoInfo{Width: 640, Height: 360, FrameRate: 30},
 			},
 			{
-				Index: 1, Number: 1, Type: vodapi.TrackAudio,
+				Index: 1, Number: 1, Type: vodengine.TrackAudio,
 				Codec: "mp4a.40.2", CodecName: "aac", Default: true,
-				Audio: &vodapi.AudioInfo{Channels: 2, SampleRate: 48000, Layout: "stereo"},
+				Audio: &vodengine.AudioInfo{Channels: 2, SampleRate: 48000, Layout: "stereo"},
 			},
 		},
 	}

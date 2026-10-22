@@ -15,7 +15,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/storage/local"
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 const (
@@ -26,7 +26,7 @@ const (
 // Scanner brings the catalog in line with the files of a movies library.
 type Scanner struct {
 	store  *catalog.Store
-	engine vodapi.Engine
+	engine vodengine.Engine
 
 	Workers    int           // concurrent probes
 	PurgeGrace time.Duration // how long removed files are kept; negative disables purging
@@ -35,7 +35,7 @@ type Scanner struct {
 	now func() time.Time
 }
 
-func New(store *catalog.Store, engine vodapi.Engine) *Scanner {
+func New(store *catalog.Store, engine vodengine.Engine) *Scanner {
 	return &Scanner{
 		store:      store,
 		engine:     engine,
@@ -259,7 +259,7 @@ func (s *Scanner) probeOne(ctx context.Context, f catalog.VideoFile) error {
 	return s.store.SaveVideoFile(ctx, &f, tracksFrom(info))
 }
 
-func tracksFrom(info *vodapi.MediaInfo) []catalog.Track {
+func tracksFrom(info *vodengine.MediaInfo) []catalog.Track {
 	tracks := make([]catalog.Track, 0, len(info.Tracks))
 	for _, t := range info.Tracks {
 		track := catalog.Track{

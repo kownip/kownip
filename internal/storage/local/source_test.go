@@ -8,7 +8,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 type fakeLocator map[string][2]string // id -> {root, relPath}
@@ -16,7 +16,7 @@ type fakeLocator map[string][2]string // id -> {root, relPath}
 func (l fakeLocator) Locate(_ context.Context, id string) (string, string, error) {
 	loc, ok := l[id]
 	if !ok {
-		return "", "", vodapi.ErrNotFound
+		return "", "", vodengine.ErrNotFound
 	}
 	return loc[0], loc[1], nil
 }
@@ -68,7 +68,7 @@ func TestOpen(t *testing.T) {
 		t.Run(tc.id, func(t *testing.T) {
 			f, err := src.Open(context.Background(), tc.id)
 			if tc.notFound {
-				if !errors.Is(err, vodapi.ErrNotFound) {
+				if !errors.Is(err, vodengine.ErrNotFound) {
 					t.Fatalf("err = %v, want ErrNotFound", err)
 				}
 				return

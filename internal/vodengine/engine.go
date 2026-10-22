@@ -1,7 +1,7 @@
-// Package vodapi is the boundary between moss and the vod packaging engine: the
+// Package vodengine is the boundary between moss and the vod packaging engine: the
 // DTOs plus the interfaces moss codes against. It imports nothing from moss, so
 // the stub can later be replaced by github.com/kownip/vod.
-package vodapi
+package vodengine
 
 import (
 	"context"
@@ -11,7 +11,7 @@ import (
 )
 
 // Engine is the vod contract moss depends on. The real engine arrives in vod
-// stage 8; internal/vodapi/stub implements it meanwhile.
+// stage 8; internal/vodengine/stub implements it meanwhile.
 type Engine interface {
 	Handler() http.Handler                                    // serves /<hls|hlsfmp4|dash>/<id>/<artifact>, NO prefix; mount with http.StripPrefix
 	Probe(ctx context.Context, id string) (*MediaInfo, error) // ingest: container facts + tracks; never cached by vod; warms vod's MKV index

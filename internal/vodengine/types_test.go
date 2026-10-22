@@ -1,4 +1,4 @@
-package vodapi_test
+package vodengine_test
 
 import (
 	"encoding/json"
@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 func TestProbeFixturesRoundTrip(t *testing.T) {
@@ -25,7 +25,7 @@ func TestProbeFixturesRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatal(err)
 			}
-			var first vodapi.MediaInfo
+			var first vodengine.MediaInfo
 			if err := json.Unmarshal(data, &first); err != nil {
 				t.Fatalf("decode: %v", err)
 			}
@@ -40,7 +40,7 @@ func TestProbeFixturesRoundTrip(t *testing.T) {
 			if err != nil {
 				t.Fatalf("encode: %v", err)
 			}
-			var second vodapi.MediaInfo
+			var second vodengine.MediaInfo
 			if err := json.Unmarshal(encoded, &second); err != nil {
 				t.Fatalf("re-decode: %v", err)
 			}
@@ -52,7 +52,7 @@ func TestProbeFixturesRoundTrip(t *testing.T) {
 }
 
 func TestReasonConstants(t *testing.T) {
-	if got, want := string(vodapi.ReasonSubtitleImageBased), "subtitle_image_based"; got != want {
+	if got, want := string(vodengine.ReasonSubtitleImageBased), "subtitle_image_based"; got != want {
 		t.Errorf("ReasonSubtitleImageBased = %q, want %q", got, want)
 	}
 }

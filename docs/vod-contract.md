@@ -11,11 +11,11 @@ and UI. It does NOT parse containers, remux, or package HLS/DASH: that is the `v
 ## 2. The vod contract you code against (a Go copy of docs/api.md; authoritative source is
 `../vod/docs/api.md`, compiled DTOs in `../vod/api_types.go`)
 
-Define this in your repo as `internal/vodapi/engine.go` (an interface your code depends on)
-and implement `internal/vodapi/stub` (a fake used until vod's stage 8 ships `vod.Engine`):
+Define this in your repo as `internal/vodengine/engine.go` (an interface your code depends on)
+and implement `internal/vodengine/stub` (a fake used until vod's stage 8 ships `vod.Engine`):
 
 ```go
-package vodapi
+package vodengine
 
 type Engine interface {
     Handler() http.Handler                                  // serves /<hls|hlsfmp4|dash>/<id>/<artifact>, NO prefix; mount with http.StripPrefix

@@ -13,13 +13,13 @@ import (
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
-	"github.com/kownip/moss/internal/vodapi"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 // fakeEngine stands in for vod. Like the real engine it can only probe an id
 // that the Source (here: Store.Locate) resolves.
 type fakeEngine struct {
-	vodapi.Engine // unused methods panic on the nil interface
+	vodengine.Engine // unused methods panic on the nil interface
 
 	store *catalog.Store
 
@@ -29,7 +29,7 @@ type fakeEngine struct {
 	failPaths   map[string]bool // rel paths whose probe fails
 }
 
-func (e *fakeEngine) Probe(ctx context.Context, id string) (*vodapi.MediaInfo, error) {
+func (e *fakeEngine) Probe(ctx context.Context, id string) (*vodengine.MediaInfo, error) {
 	if _, _, err := e.store.Locate(ctx, id); err != nil {
 		return nil, err
 	}
@@ -42,17 +42,17 @@ func (e *fakeEngine) Probe(ctx context.Context, id string) (*vodapi.MediaInfo, e
 	fail := e.failPaths[f.RelPath]
 	e.mu.Unlock()
 	if fail {
-		return nil, vodapi.ErrUnsupportedFormat
+		return nil, vodengine.ErrUnsupportedFormat
 	}
-	return &vodapi.MediaInfo{
+	return &vodengine.MediaInfo{
 		ID: id, Container: "matroska", DurationMS: 7_200_000,
-		Tracks: []vodapi.Track{
-			{Type: vodapi.TrackVideo, Number: 1, CodecName: "h264", Default: true,
-				Video: &vodapi.VideoInfo{Width: 1920, Height: 1080}},
-			{Type: vodapi.TrackAudio, Number: 1, CodecName: "aac", Language: "eng", Default: true,
-				Audio: &vodapi.AudioInfo{Channels: 6}},
-			{Type: vodapi.TrackAudio, Number: 2, CodecName: "aac", Language: "fra",
-				Audio: &vodapi.AudioInfo{Channels: 2}},
+		Tracks: []vodengine.Track{
+			{Type: vodengine.TrackVideo, Number: 1, CodecName: "h264", Default: true,
+				Video: &vodengine.VideoInfo{Width: 1920, Height: 1080}},
+			{Type: vodengine.TrackAudio, Number: 1, CodecName: "aac", Language: "eng", Default: true,
+				Audio: &vodengine.AudioInfo{Channels: 6}},
+			{Type: vodengine.TrackAudio, Number: 2, CodecName: "aac", Language: "fra",
+				Audio: &vodengine.AudioInfo{Channels: 2}},
 		},
 	}, nil
 }
@@ -230,7 +230,7 @@ func TestScanLifecycle(t *testing.T) {
 	if f.invalidations() != invalidatedBefore+1 {
 		t.Error("removed file not invalidated")
 	}
-	if _, _, err := f.store.Locate(ctx, arrival.ID); !errors.Is(err, vodapi.ErrNotFound) {
+	if _, _, err := f.store.Locate(ctx, arrival.ID); !errors.Is(err, vodengine.ErrNotFound) {
 		t.Errorf("Locate of removed file err = %v", err)
 	}
 	if _, err := f.store.FindMovie(ctx, f.lib.ID, "Arrival", 2016); err != nil {

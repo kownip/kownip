@@ -1,4 +1,4 @@
-package vodapi
+package vodengine
 
 // Public DTOs, copied from github.com/kownip/vod/api_types.go (docs/api.md
 // §3-§5) so moss can depend on an interface instead of the vod module. Keep

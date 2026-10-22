@@ -77,11 +77,11 @@ CREATE TABLE video_files (
 	rel_path    TEXT NOT NULL, -- relative to the library root
 	size        BIGINT NOT NULL,
 	mtime_ms    BIGINT NOT NULL,
-	version     TEXT NOT NULL, -- vodapi File.Version(); re-probe when it changes
+	version     TEXT NOT NULL, -- vodengine File.Version(); re-probe when it changes
 	edition     TEXT,
 	container   TEXT,
 	duration_ms BIGINT,
-	media_info  TEXT, -- full vodapi.MediaInfo JSON
+	media_info  TEXT, -- full vodengine.MediaInfo JSON
 	probed_at   BIGINT,
 	added_at    BIGINT NOT NULL,
 	removed_at  BIGINT, -- soft delete, so a returning file is recognised
@@ -94,7 +94,7 @@ CREATE TABLE tracks (
 	id            TEXT PRIMARY KEY,
 	video_file_id TEXT NOT NULL REFERENCES video_files (id) ON DELETE CASCADE,
 	type          TEXT NOT NULL CHECK (type IN ('video', 'audio', 'subtitle')),
-	number        INTEGER NOT NULL, -- per-type, 1-based; vodapi Track.Number
+	number        INTEGER NOT NULL, -- per-type, 1-based; vodengine Track.Number
 	codec         TEXT,
 	language      TEXT,
 	title         TEXT,
