@@ -15,13 +15,17 @@ type DeletedLibrary struct {
 	ImagePaths []string
 }
 
-// DeleteLibrary permanently deletes a library with its movies, files, tracks,
-// images, external ids and provider data in one transaction. It returns
-// ErrNotFound when the library does not exist, and changes nothing then.
+// DeleteLibrary permanently deletes a library with its movies, shows, files,
+// tracks, images, external ids, watch progress and provider data in one
+// transaction. It returns ErrNotFound when the library does not exist, and
+// changes nothing then.
 //
-// external_ids and images have no foreign key to movies, so they are deleted
-// through a subquery on the library's movies. Subqueries also keep the
-// statement parameter count independent of the number of movies.
+// external_ids and images have no foreign key to their owner, and neither does
+// watch_progress, so they are deleted through subqueries on the library's
+// owners. Subqueries also keep the statement parameter count independent of
+// the number of owners. Series, seasons and episodes only cascade from
+// libraries, so their rows are cleaned up before the library itself is
+// deleted.
 func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, error) {
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -89,6 +93,59 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 		}
 	}
+	// Shows: series, seasons and episodes cascade from the library, but their
+	// external ids, images and (for episodes) watch progress have no foreign
+	// key, so they need the same subquery treatment before the cascade runs.
+	// Episodes carry series_id as well as season_id, so one series subquery
+	// reaches every level.
+	levels := []struct {
+		ownerKind string
+		owners    string
+		watch     bool
+	}{
+		{OwnerSeries, `SELECT id FROM series WHERE library_id = ?`, false},
+		{OwnerSeason, `SELECT id FROM seasons
+			WHERE series_id IN (SELECT id FROM series WHERE library_id = ?)`, false},
+		{OwnerEpisode, `SELECT id FROM episodes
+			WHERE series_id IN (SELECT id FROM series WHERE library_id = ?)`, true},
+	}
+	for _, level := range levels {
+		imgRows, err := tx.QueryContext(ctx, s.q(`SELECT file_path FROM images
+			WHERE owner_kind = ? AND owner_id IN (`+level.owners+`)`), level.ownerKind, id)
+		if err != nil {
+			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+		}
+		for imgRows.Next() {
+			var path string
+			if err := imgRows.Scan(&path); err != nil {
+				imgRows.Close()
+				return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+			}
+			out.ImagePaths = append(out.ImagePaths, path)
+		}
+		imgRows.Close()
+		if err := imgRows.Err(); err != nil {
+			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+		}
+
+		stmts := []string{
+			`DELETE FROM external_ids WHERE owner_kind = ?
+				AND owner_id IN (` + level.owners + `)`,
+			`DELETE FROM images WHERE owner_kind = ?
+				AND owner_id IN (` + level.owners + `)`,
+		}
+		// watch_progress only knows the movie and episode owner kinds.
+		if level.watch {
+			stmts = append(stmts, `DELETE FROM watch_progress WHERE owner_kind = ?
+				AND owner_id IN (`+level.owners+`)`)
+		}
+		for _, stmt := range stmts {
+			if _, err := tx.ExecContext(ctx, s.q(stmt), level.ownerKind, id); err != nil {
+				return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+			}
+		}
+	}
+
 	// tracks cascade from video_files and movie_provider_data from movies.
 	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM video_files WHERE library_id = ?"), id); err != nil {
 		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
