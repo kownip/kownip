@@ -381,8 +381,11 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 					h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, len(body)))
 					h.Set("Content-Length", strconv.Itoa(end-start+1))
 					w.WriteHeader(http.StatusPartialContent)
-					_, _ = w.Write(body[start : end+1])
-					return http.StatusPartialContent, int64(end - start + 1), nil
+					n, err := w.Write(body[start : end+1])
+					if err != nil {
+						s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, end-start+1, err)
+					}
+					return http.StatusPartialContent, int64(n), err
 				}
 			}
 		}
@@ -394,8 +397,11 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
-		n, _ := w.Write(body)
-		return http.StatusOK, int64(n), nil
+		n, err := w.Write(body)
+		if err != nil {
+			s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, len(body), err)
+		}
+		return http.StatusOK, int64(n), err
 	}
 	return http.StatusOK, 0, nil
 }

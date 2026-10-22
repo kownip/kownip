@@ -216,7 +216,7 @@ type RequestEvent struct {
 	// comes from player heartbeats.
 	StartMS, EndMS uint64
 	Duration       time.Duration // total handler time
-	Err            error         // set when Status >= 400; a typed error where one applies
+	Err            error         // set when Status >= 400 (a typed error where one applies) or when writing the body failed (the client went away)
 }
 
 // LoadEvent describes one metadata load. It fires only on a memory miss, never
