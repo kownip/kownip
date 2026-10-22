@@ -1,0 +1,183 @@
+package db
+
+import (
+	"context"
+	"database/sql"
+	"os"
+	"path/filepath"
+	"strings"
+	"testing"
+
+	"github.com/kownip/moss/internal/platform/config"
+)
+
+func TestMigrateSQLite(t *testing.T) {
+	tests := []struct {
+		name string
+		dsn  func(t *testing.T) string
+	}{
+		{
+			name: "temp file",
+			dsn:  func(t *testing.T) string { return filepath.Join(t.TempDir(), "moss.db") },
+		},
+		{
+			name: "in memory",
+			dsn:  func(t *testing.T) string { return ":memory:" },
+		},
+	}
+	names, err := migrationNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(names) == 0 {
+		t.Fatal("no embedded migrations")
+	}
+
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			database, err := Open(config.Config{DBDriver: "sqlite", DBDSN: tc.dsn(t)})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer database.Close()
+
+			ctx := context.Background()
+			if err := Migrate(ctx, database); err != nil {
+				t.Fatalf("first Migrate: %v", err)
+			}
+			assertApplied(t, database, names)
+			if err := Migrate(ctx, database); err != nil {
+				t.Fatalf("second Migrate: %v", err)
+			}
+			assertApplied(t, database, names)
+		})
+	}
+}
+
+func TestCatalogSchemaSQLite(t *testing.T) {
+	ctx := context.Background()
+	database, err := Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+
+	exec := func(query string, args ...any) error {
+		_, err := database.ExecContext(ctx, query, args...)
+		return err
+	}
+	count := func(table string) int {
+		t.Helper()
+		var n int
+		if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM "+table).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+	mustExec := func(query string, args ...any) {
+		t.Helper()
+		if err := exec(query, args...); err != nil {
+			t.Fatalf("%s: %v", query, err)
+		}
+	}
+
+	mustExec(`INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('lib', 'Films', 'movies', '/m', 1)`)
+	mustExec(`INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('mov', 'lib', 'Dune', 'dune', 1, 1)`)
+	mustExec(`INSERT INTO movie_provider_data (movie_id, provider, fetched_at, payload) VALUES ('mov', 'tmdb', 1, '{}')`)
+	mustExec(`INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES ('movie', 'mov', 'tmdb', '438631')`)
+	mustExec(`INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES ('movie', 'mov', 'imdb', 'tt1160419')`)
+	mustExec(`INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) VALUES ('vf', 'movie', 'mov', 'lib', 'Dune.mkv', 1, 1, 'v1', 1)`)
+	mustExec(`INSERT INTO tracks (id, video_file_id, type, number) VALUES ('t1', 'vf', 'audio', 1)`)
+
+	rejected := []struct {
+		name  string
+		query string
+	}{
+		{"movie in unknown library", `INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('x', 'nope', 'A', 'a', 1, 1)`},
+		{"track on unknown file", `INSERT INTO tracks (id, video_file_id, type, number) VALUES ('x', 'nope', 'audio', 1)`},
+		{"duplicate track number", `INSERT INTO tracks (id, video_file_id, type, number) VALUES ('t2', 'vf', 'audio', 1)`},
+		{"bad track type", `INSERT INTO tracks (id, video_file_id, type, number) VALUES ('t3', 'vf', 'data', 1)`},
+		{"duplicate path in library", `INSERT INTO video_files (id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, added_at) VALUES ('vf2', 'movie', 'mov', 'lib', 'Dune.mkv', 1, 1, 'v1', 1)`},
+		{"bad library kind", `INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES ('l2', 'X', 'music', '/x', 1)`},
+		{"second id from one provider", `INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES ('movie', 'mov', 'tmdb', '1')`},
+		{"bad external id owner kind", `INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES ('album', 'mov', 'tmdb', '1')`},
+		{"bad match status", `UPDATE movies SET match_status = 'maybe' WHERE id = 'mov'`},
+	}
+	for _, tc := range rejected {
+		if err := exec(tc.query); err == nil {
+			t.Errorf("%s: statement was accepted", tc.name)
+		}
+	}
+
+	// Deleting a video file cascades to its tracks; deleting the movie
+	// cascades to provider data; deleting the library cascades to everything
+	// that references it.
+	mustExec(`DELETE FROM video_files WHERE id = 'vf'`)
+	if n := count("tracks"); n != 0 {
+		t.Errorf("tracks after file delete = %d, want 0", n)
+	}
+	mustExec(`DELETE FROM movies WHERE id = 'mov'`)
+	if n := count("movie_provider_data"); n != 0 {
+		t.Errorf("provider data after movie delete = %d, want 0", n)
+	}
+	mustExec(`INSERT INTO movies (id, library_id, title, sort_title, added_at, updated_at) VALUES ('m2', 'lib', 'Arrival', 'arrival', 1, 1)`)
+	mustExec(`DELETE FROM libraries WHERE id = 'lib'`)
+	if n := count("movies"); n != 0 {
+		t.Errorf("movies after library delete = %d, want 0", n)
+	}
+}
+
+func TestOpenRejectsUnknownDriver(t *testing.T) {
+	if _, err := Open(config.Config{DBDriver: "mysql", DBDSN: "dsn"}); err == nil {
+		t.Fatal("Open accepted an unknown driver")
+	}
+	if _, err := Open(config.Config{DBDriver: "sqlite"}); err == nil {
+		t.Fatal("Open accepted an empty DSN")
+	}
+}
+
+func TestMigratePostgres(t *testing.T) {
+	dsn := os.Getenv("MOSS_TEST_POSTGRES_DSN")
+	if dsn == "" {
+		t.Skip("MOSS_TEST_POSTGRES_DSN not set")
+	}
+	database, err := Open(config.Config{DBDriver: "postgres", DBDSN: dsn})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+
+	ctx := context.Background()
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatalf("first Migrate: %v", err)
+	}
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatalf("second Migrate: %v", err)
+	}
+}
+
+func assertApplied(t *testing.T, database *sql.DB, names []string) {
+	t.Helper()
+	var count int
+	if err := database.QueryRowContext(context.Background(),
+		"SELECT COUNT(*) FROM schema_migrations").Scan(&count); err != nil {
+		t.Fatal(err)
+	}
+	if count != len(names) {
+		t.Fatalf("schema_migrations row count = %d, want %d", count, len(names))
+	}
+	for _, name := range names {
+		version := strings.TrimSuffix(name, ".sql")
+		var found int
+		if err := database.QueryRowContext(context.Background(),
+			"SELECT COUNT(*) FROM schema_migrations WHERE version = ?", version).Scan(&found); err != nil {
+			t.Fatal(err)
+		}
+		if found != 1 {
+			t.Errorf("migration %q recorded %d times", version, found)
+		}
+	}
+}

@@ -1,0 +1,89 @@
+// Package config loads moss settings from MOSS_* environment variables.
+package config
+
+import (
+	"errors"
+	"fmt"
+	"net"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+)
+
+// Config is the process configuration.
+type Config struct {
+	HTTPAddr          string // MOSS_HTTP_ADDR, ":8080"
+	DataDir           string // MOSS_DATA_DIR, "data"
+	DBDriver          string // MOSS_DB_DRIVER, "sqlite" | "postgres"
+	DBDSN             string // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
+	LogLevel          string // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
+	SegmentDurationMS uint64 // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
+	SigningKey        string // MOSS_SIGNING_KEY, HMAC key for signed playback links
+}
+
+// Load reads the environment and applies defaults. Call Validate on the result.
+func Load() (Config, error) {
+	cfg := Config{
+		HTTPAddr:   env("MOSS_HTTP_ADDR", ":8080"),
+		DataDir:    env("MOSS_DATA_DIR", "data"),
+		DBDriver:   env("MOSS_DB_DRIVER", "sqlite"),
+		DBDSN:      env("MOSS_DB_DSN", ""),
+		LogLevel:   strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+		SigningKey: env("MOSS_SIGNING_KEY", ""),
+	}
+	if cfg.DBDSN == "" && cfg.DBDriver == "sqlite" {
+		cfg.DBDSN = filepath.Join(cfg.DataDir, "moss.db")
+	}
+	if raw := env("MOSS_SEGMENT_DURATION_MS", ""); raw != "" {
+		ms, err := strconv.ParseUint(raw, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SEGMENT_DURATION_MS %q: %w", raw, err)
+		}
+		cfg.SegmentDurationMS = ms
+	}
+	return cfg, nil
+}
+
+// Validate reports every invalid setting in one error.
+func (c Config) Validate() error {
+	var errs []error
+
+	if c.HTTPAddr == "" {
+		errs = append(errs, errors.New("config: MOSS_HTTP_ADDR is required"))
+	} else if _, _, err := net.SplitHostPort(c.HTTPAddr); err != nil {
+		errs = append(errs, fmt.Errorf("config: MOSS_HTTP_ADDR %q must be host:port: %w", c.HTTPAddr, err))
+	}
+
+	if c.DataDir == "" {
+		errs = append(errs, errors.New("config: MOSS_DATA_DIR is required"))
+	}
+
+	switch c.DBDriver {
+	case "sqlite", "postgres":
+	default:
+		errs = append(errs, fmt.Errorf("config: MOSS_DB_DRIVER %q must be sqlite or postgres", c.DBDriver))
+	}
+	if c.DBDSN == "" {
+		errs = append(errs, errors.New("config: MOSS_DB_DSN is required for "+c.DBDriver))
+	}
+
+	switch c.LogLevel {
+	case "debug", "info", "warn", "error":
+	default:
+		errs = append(errs, fmt.Errorf("config: MOSS_LOG_LEVEL %q must be debug, info, warn or error", c.LogLevel))
+	}
+
+	if c.SigningKey == "" {
+		errs = append(errs, errors.New("config: MOSS_SIGNING_KEY is required"))
+	}
+
+	return errors.Join(errs...)
+}
+
+func env(key, fallback string) string {
+	if v := os.Getenv(key); v != "" {
+		return v
+	}
+	return fallback
+}
