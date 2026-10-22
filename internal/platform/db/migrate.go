@@ -9,8 +9,6 @@ import (
 	"path"
 	"sort"
 	"strings"
-
-	"github.com/jackc/pgx/v5/stdlib"
 )
 
 //go:embed migrations/*.sql
@@ -65,10 +63,7 @@ func applyMigration(ctx context.Context, database *sql.DB, name, version string)
 	if _, err := tx.ExecContext(ctx, string(body)); err != nil {
 		return fmt.Errorf("db: apply migration %s: %w", name, err)
 	}
-	insert := "INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)"
-	if _, ok := database.Driver().(*stdlib.Driver); ok {
-		insert = "INSERT INTO schema_migrations (version, applied_at) VALUES ($1, CURRENT_TIMESTAMP)"
-	}
+	insert := Rebind(database, "INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)")
 	if _, err := tx.ExecContext(ctx, insert, version); err != nil {
 		return fmt.Errorf("db: record migration %s: %w", name, err)
 	}

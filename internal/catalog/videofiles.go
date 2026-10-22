@@ -1,0 +1,255 @@
+package catalog
+
+import (
+	"context"
+	"database/sql"
+	"errors"
+	"fmt"
+	"time"
+
+	"github.com/kownip/moss/internal/vodapi"
+)
+
+const fileCols = `id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version,
+	edition, container, duration_ms, media_info, probed_at, added_at, removed_at`
+
+func scanFile(row scanner) (VideoFile, error) {
+	var (
+		f                  VideoFile
+		mtime, added       int64
+		edition, container sql.NullString
+		duration, probed   sql.NullInt64
+		mediaInfo          sql.NullString
+		removed            sql.NullInt64
+	)
+	err := row.Scan(&f.ID, &f.OwnerKind, &f.OwnerID, &f.LibraryID, &f.RelPath, &f.Size, &mtime,
+		&f.Version, &edition, &container, &duration, &mediaInfo, &probed, &added, &removed)
+	f.MTime = time.UnixMilli(mtime)
+	f.Edition = edition.String
+	f.Container = container.String
+	f.DurationMS = duration.Int64
+	if mediaInfo.Valid {
+		f.MediaInfo = []byte(mediaInfo.String)
+	}
+	f.ProbedAt = fromMs(probed)
+	f.AddedAt = time.UnixMilli(added)
+	f.RemovedAt = fromMs(removed)
+	return f, err
+}
+
+func mediaInfoOrNil(b []byte) any {
+	if len(b) == 0 {
+		return nil
+	}
+	return string(b)
+}
+
+// SaveVideoFile inserts f when f.ID is empty and updates it otherwise, then
+// replaces the file's tracks with tracks, all in one transaction. Updating
+// also clears RemovedAt unless f carries one.
+func (s *Store) SaveVideoFile(ctx context.Context, f *VideoFile, tracks []Track) error {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("catalog: save video file: %w", err)
+	}
+	defer tx.Rollback()
+
+	if f.ID == "" {
+		f.ID = newID()
+		f.AddedAt = s.now()
+		_, err = tx.ExecContext(ctx, s.q(`INSERT INTO video_files (`+fileCols+`)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			f.ID, f.OwnerKind, f.OwnerID, f.LibraryID, f.RelPath, f.Size, f.MTime.UnixMilli(),
+			f.Version, strOrNil(f.Edition), strOrNil(f.Container), intOrNil(int(f.DurationMS)),
+			mediaInfoOrNil(f.MediaInfo), msOrNil(f.ProbedAt), f.AddedAt.UnixMilli(), msOrNil(f.RemovedAt))
+	} else {
+		var res sql.Result
+		res, err = tx.ExecContext(ctx, s.q(`UPDATE video_files SET
+			owner_kind = ?, owner_id = ?, rel_path = ?, size = ?, mtime_ms = ?, version = ?,
+			edition = ?, container = ?, duration_ms = ?, media_info = ?, probed_at = ?, removed_at = ?
+			WHERE id = ?`),
+			f.OwnerKind, f.OwnerID, f.RelPath, f.Size, f.MTime.UnixMilli(), f.Version,
+			strOrNil(f.Edition), strOrNil(f.Container), intOrNil(int(f.DurationMS)),
+			mediaInfoOrNil(f.MediaInfo), msOrNil(f.ProbedAt), msOrNil(f.RemovedAt), f.ID)
+		if err == nil {
+			if n, _ := res.RowsAffected(); n == 0 {
+				return ErrNotFound
+			}
+		}
+	}
+	if err != nil {
+		return fmt.Errorf("catalog: save video file: %w", err)
+	}
+
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM tracks WHERE video_file_id = ?"), f.ID); err != nil {
+		return fmt.Errorf("catalog: replace tracks: %w", err)
+	}
+	for i := range tracks {
+		t := &tracks[i]
+		t.ID = newID()
+		t.VideoFileID = f.ID
+		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO tracks
+			(id, video_file_id, type, number, codec, language, title, is_default, is_forced, channels, width, height)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			t.ID, t.VideoFileID, t.Type, t.Number, strOrNil(t.Codec), strOrNil(t.Language),
+			strOrNil(t.Title), t.Default, t.Forced, intOrNil(t.Channels), intOrNil(t.Width), intOrNil(t.Height))
+		if err != nil {
+			return fmt.Errorf("catalog: insert track: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return fmt.Errorf("catalog: save video file: %w", err)
+	}
+	return nil
+}
+
+func (s *Store) GetVideoFile(ctx context.Context, id string) (VideoFile, error) {
+	f, err := scanFile(s.conn.QueryRowContext(ctx,
+		s.q("SELECT "+fileCols+" FROM video_files WHERE id = ?"), id))
+	if errors.Is(err, sql.ErrNoRows) {
+		return VideoFile{}, ErrNotFound
+	}
+	if err != nil {
+		return VideoFile{}, fmt.Errorf("catalog: get video file: %w", err)
+	}
+	return f, nil
+}
+
+// ListVideoFiles returns every file of the library, removed ones included, so
+// a scan can recognise a file that came back.
+func (s *Store) ListVideoFiles(ctx context.Context, libraryID string) ([]VideoFile, error) {
+	rows, err := s.conn.QueryContext(ctx,
+		s.q("SELECT "+fileCols+" FROM video_files WHERE library_id = ? ORDER BY rel_path"), libraryID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list video files: %w", err)
+	}
+	defer rows.Close()
+	var out []VideoFile
+	for rows.Next() {
+		f, err := scanFile(rows)
+		if err != nil {
+			return nil, fmt.Errorf("catalog: list video files: %w", err)
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+func (s *Store) ListTracks(ctx context.Context, videoFileID string) ([]Track, error) {
+	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT id, video_file_id, type, number, codec,
+		language, title, is_default, is_forced, channels, width, height
+		FROM tracks WHERE video_file_id = ? ORDER BY type, number`), videoFileID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list tracks: %w", err)
+	}
+	defer rows.Close()
+	var out []Track
+	for rows.Next() {
+		var (
+			t                       Track
+			codec, language, title  sql.NullString
+			channels, width, height sql.NullInt64
+		)
+		err := rows.Scan(&t.ID, &t.VideoFileID, &t.Type, &t.Number, &codec, &language, &title,
+			&t.Default, &t.Forced, &channels, &width, &height)
+		if err != nil {
+			return nil, fmt.Errorf("catalog: list tracks: %w", err)
+		}
+		t.Codec, t.Language, t.Title = codec.String, language.String, title.String
+		t.Channels, t.Width, t.Height = int(channels.Int64), int(width.Int64), int(height.Int64)
+		out = append(out, t)
+	}
+	return out, rows.Err()
+}
+
+// MarkFileRemoved flags a file as gone from disk. The row, its tracks and its
+// movie stay, so a returning file (or a remounted drive) loses nothing.
+func (s *Store) MarkFileRemoved(ctx context.Context, id string, at time.Time) error {
+	_, err := s.conn.ExecContext(ctx,
+		s.q("UPDATE video_files SET removed_at = ? WHERE id = ? AND removed_at IS NULL"), at.UnixMilli(), id)
+	if err != nil {
+		return fmt.Errorf("catalog: mark file removed: %w", err)
+	}
+	return nil
+}
+
+// Locate resolves a vod id to its library root and relative path. It makes
+// Store usable as a local.Locator. Removed files are reported as not found.
+func (s *Store) Locate(ctx context.Context, id string) (root, relPath string, err error) {
+	err = s.conn.QueryRowContext(ctx, s.q(`SELECT l.root_path, f.rel_path
+		FROM video_files f JOIN libraries l ON l.id = f.library_id
+		WHERE f.id = ? AND f.removed_at IS NULL`), id).Scan(&root, &relPath)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", "", vodapi.ErrNotFound
+	}
+	if err != nil {
+		return "", "", fmt.Errorf("catalog: locate %q: %w", id, err)
+	}
+	return root, relPath, nil
+}
+
+// PurgeRemoved permanently deletes files of the library that were removed
+// before the cutoff, then deletes any movie left with no files at all along
+// with its external ids and images. It returns the number of files purged.
+func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.Time) (int, error) {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return 0, fmt.Errorf("catalog: purge: %w", err)
+	}
+	defer tx.Rollback()
+
+	rows, err := tx.QueryContext(ctx, s.q(`SELECT id, owner_kind, owner_id FROM video_files
+		WHERE library_id = ? AND removed_at IS NOT NULL AND removed_at < ?`), libraryID, before.UnixMilli())
+	if err != nil {
+		return 0, fmt.Errorf("catalog: purge: %w", err)
+	}
+	type owner struct{ kind, id string }
+	var ids []string
+	owners := map[owner]bool{}
+	for rows.Next() {
+		var id string
+		var o owner
+		if err := rows.Scan(&id, &o.kind, &o.id); err != nil {
+			rows.Close()
+			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+		ids = append(ids, id)
+		owners[o] = true
+	}
+	rows.Close()
+	if err := rows.Err(); err != nil {
+		return 0, fmt.Errorf("catalog: purge: %w", err)
+	}
+
+	for _, id := range ids {
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM video_files WHERE id = ?"), id); err != nil {
+			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+	}
+	for o := range owners {
+		var left int
+		err := tx.QueryRowContext(ctx, s.q(
+			"SELECT COUNT(*) FROM video_files WHERE owner_kind = ? AND owner_id = ?"), o.kind, o.id).Scan(&left)
+		if err != nil {
+			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+		if left > 0 || o.kind != OwnerMovie {
+			continue
+		}
+		for _, stmt := range []string{
+			"DELETE FROM external_ids WHERE owner_kind = ? AND owner_id = ?",
+			"DELETE FROM images WHERE owner_kind = ? AND owner_id = ?",
+		} {
+			if _, err := tx.ExecContext(ctx, s.q(stmt), o.kind, o.id); err != nil {
+				return 0, fmt.Errorf("catalog: purge: %w", err)
+			}
+		}
+		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM movies WHERE id = ?"), o.id); err != nil {
+			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+	}
+	if err := tx.Commit(); err != nil {
+		return 0, fmt.Errorf("catalog: purge: %w", err)
+	}
+	return len(ids), nil
+}
