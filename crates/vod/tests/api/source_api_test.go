@@ -26,7 +26,7 @@ var (
 // TestNewWithCustomSource is the stage-2a public API gate: Options.Source
 // builds a working handler, and the engine really reads through it.
 func TestNewWithCustomSource(t *testing.T) {
-	corpus := filepath.Join("tests", "corpus", "files")
+	corpus := filepath.Join("..", "corpus", "files")
 	if _, err := os.Stat(filepath.Join(corpus, "avc_aac.mp4")); err != nil {
 		if os.Getenv("VOD_ALLOW_NO_CORPUS") == "1" {
 			t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)

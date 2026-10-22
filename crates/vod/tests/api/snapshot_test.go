@@ -38,7 +38,7 @@ import (
 // The shared golden convention (internal/testutil) registers -update-goldens,
 // which is not part of this package's test binary. This suite therefore defines
 // its own plain -update flag, as the test plan allows.
-var updateSnapshots = flag.Bool("update", false, "rewrite vod/testdata/snapshots from the current handler")
+var updateSnapshots = flag.Bool("update", false, "rewrite testdata/snapshots from the current handler")
 
 // snapshotProto is one protocol and the artifacts the parity harness probes for
 // it. Shapes are copied from tests/parity/probe_matrix.py; keep them in sync by
@@ -240,11 +240,11 @@ type snapshotResult struct {
 }
 
 func snapshotIndexPath() string {
-	return filepath.Join("testdata", "snapshots", "index.json")
+	return filepath.Join("..", "..", "testdata", "snapshots", "index.json")
 }
 
 func snapshotBodiesDir() string {
-	return filepath.Join("testdata", "snapshots", "bodies")
+	return filepath.Join("..", "..", "testdata", "snapshots", "bodies")
 }
 
 func snapshotBodyPath(proto, fixture, artifact string) string {
@@ -279,7 +279,7 @@ func snapshotCorpusDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv("VOD_CORPUS_DIR")
 	if dir == "" {
-		dir = filepath.Join("tests", "corpus", "files")
+		dir = filepath.Join("..", "corpus", "files")
 	}
 
 	var missing []string

@@ -59,7 +59,7 @@ func replaceCorpusDir(t *testing.T) string {
 	t.Helper()
 	dir := os.Getenv("VOD_CORPUS_DIR")
 	if dir == "" {
-		dir = filepath.Join("tests", "corpus", "files")
+		dir = filepath.Join("..", "corpus", "files")
 	}
 	st, err := os.Stat(dir)
 	if err == nil && !st.IsDir() {

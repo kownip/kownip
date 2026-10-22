@@ -1,4 +1,4 @@
-package vod
+package vod_test
 
 // End-to-end task A3 regression: an ffmpeg-made Matroska with H.264 + DTS
 // (no CodecPrivate for A_DTS) must probe and serve on every protocol. The
@@ -17,6 +17,8 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+
+	"github.com/kownip/vod"
 )
 
 // dtsGet fetches path through the handler with a cancellable request context:
@@ -67,7 +69,7 @@ func dtsFixture(t *testing.T) (dir, name string) {
 
 func TestDTSProbeAndServe(t *testing.T) {
 	dir, name := dtsFixture(t)
-	e, err := New(Options{Root: dir})
+	e, err := vod.New(vod.Options{Root: dir})
 	if err != nil {
 		t.Fatalf("New: %v", err)
 	}
@@ -83,9 +85,9 @@ func TestDTSProbeAndServe(t *testing.T) {
 	if info.DurationMS == 0 {
 		t.Error("duration is zero")
 	}
-	var track *Track
+	var track *vod.Track
 	for i := range info.Tracks {
-		if info.Tracks[i].Type == TrackAudio {
+		if info.Tracks[i].Type == vod.TrackAudio {
 			track = &info.Tracks[i]
 		}
 	}
@@ -133,7 +135,7 @@ func TestDTSProbeAndServe(t *testing.T) {
 	// / backlog G3 adds it). When the capability table says the target serves
 	// the audio track, the manifest must list it and init+fragment must decode
 	// as DTS. When it says no, the handler must not pretend otherwise.
-	verdict, err := e.CanServe(info, Target{Protocol: ProtocolDASH, Packager: PackagerFMP4})
+	verdict, err := e.CanServe(info, vod.Target{Protocol: vod.ProtocolDASH, Packager: vod.PackagerFMP4})
 	if err != nil {
 		t.Fatalf("CanServe: %v", err)
 	}

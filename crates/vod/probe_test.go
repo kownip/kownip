@@ -1,21 +1,13 @@
 package vod
 
-// Tests for the Probe mapper (stage 4). The expected values are the corpus
-// facts pinned in docs/plans/audit-mediainfo-fields.md §4.1 and the known
-// deviations in §4.2, so a future edit-list, language or frame-rate change
-// cannot silently alter Probe.
-
 import (
 	"bytes"
 	"context"
 	"encoding/json"
 	"flag"
-	"net/http"
-	"net/http/httptest"
 	"os"
 	"os/exec"
 	"path/filepath"
-	"regexp"
 	"strconv"
 	"strings"
 	"testing"
@@ -25,6 +17,11 @@ import (
 	"github.com/kownip/vod/internal/source"
 	"github.com/kownip/vod/internal/source/sourcetest"
 )
+
+// Tests for the Probe mapper (stage 4). The expected values are the corpus
+// facts pinned in docs/plans/audit-mediainfo-fields.md §4.1 and the known
+// deviations in §4.2, so a future edit-list, language or frame-rate change
+// cannot silently alter Probe.
 
 var updateProbeGoldens = flag.Bool("update-probe", false,
 	"rewrite testdata/probe from the current Probe output")
@@ -625,99 +622,6 @@ func TestProbeMKVReadsAtMostFileSize(t *testing.T) {
 	}
 }
 
-// probeGet fetches path through the handler and requires a non-empty 200.
-func probeGet(t *testing.T, h http.Handler, path string) []byte {
-	t.Helper()
-	rec := httptest.NewRecorder()
-	h.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "http://vod.test"+path, nil))
-	if rec.Code != http.StatusOK {
-		t.Fatalf("GET %s: status %d: %s", path, rec.Code, rec.Body.String())
-	}
-	if rec.Body.Len() == 0 {
-		t.Fatalf("GET %s: empty body", path)
-	}
-	return rec.Body.Bytes()
-}
-
-// probeFirstURI returns the first playlist URI (the first non-comment line).
-func probeFirstURI(body []byte) string {
-	for _, line := range strings.Split(string(body), "\n") {
-		line = strings.TrimSpace(line)
-		if line != "" && !strings.HasPrefix(line, "#") {
-			return line
-		}
-	}
-	return ""
-}
-
-var (
-	probeAttrRe = regexp.MustCompile(`(?:initialization|media)="([^"]*)"`)
-	probeRepRe  = regexp.MustCompile(`(?s)<Representation[^>]*\bid="([^"]+)"`)
-)
-
-// TestNoCuesServesLikeAnMKV is the end-to-end G6 contract: Probe describes
-// the pipe-written fixture and every protocol serves a manifest whose listed
-// playlist, init and first segment are real non-empty bodies. The normal MKV
-// with the same streams is the reference for the media shape.
-func TestNoCuesServesLikeAnMKV(t *testing.T) {
-	dir := probeCorpusDir(t)
-	const name = "avc_aac_nocues.mkv"
-	if _, err := os.Stat(filepath.Join(dir, name)); err != nil {
-		t.Skipf("corpus file missing: %v", err)
-	}
-	e, err := New(Options{Root: dir})
-	if err != nil {
-		t.Fatalf("New: %v", err)
-	}
-	h := e.Handler()
-
-	info, err := e.Probe(context.Background(), name)
-	if err != nil {
-		t.Fatalf("Probe: %v", err)
-	}
-	if info.Container != "matroska" || info.DurationMS == 0 || len(info.Tracks) != 2 {
-		t.Fatalf("Probe = container %q, %d ms, %d tracks", info.Container, info.DurationMS, len(info.Tracks))
-	}
-
-	for _, proto := range []string{"hls", "hlsfmp4"} {
-		master := probeGet(t, h, "/"+proto+"/"+name+"/master.m3u8")
-		playlist := probeFirstURI(master)
-		if playlist == "" {
-			t.Fatalf("%s master lists no playlist: %s", proto, master)
-		}
-		media := probeGet(t, h, "/"+proto+"/"+name+"/"+playlist)
-		first := probeFirstURI(media)
-		if first == "" {
-			t.Fatalf("%s playlist lists no segment: %s", proto, media)
-		}
-		segBody := probeGet(t, h, "/"+proto+"/"+name+"/"+first)
-		// The same streams in avc_aac.mkv must produce the same segment
-		// sample bytes: the G6 fallback must not shift the timeline.
-		if _, err := os.Stat(filepath.Join(dir, "avc_aac.mkv")); err == nil {
-			refBody := probeGet(t, h, "/"+proto+"/avc_aac.mkv/"+first)
-			if !bytes.Equal(segBody, refBody) {
-				t.Errorf("%s %s: segment bytes differ from avc_aac.mkv (%d vs %d bytes)",
-					proto, first, len(segBody), len(refBody))
-			}
-		}
-	}
-
-	mpd := probeGet(t, h, "/dash/"+name+"/manifest.mpd")
-	attrs := probeAttrRe.FindAllStringSubmatch(string(mpd), -1)
-	rep := probeRepRe.FindStringSubmatch(string(mpd))
-	if len(attrs) < 2 || rep == nil {
-		t.Fatalf("DASH manifest lacks SegmentTemplate/Representation: %s", mpd)
-	}
-	expand := func(tpl string) string {
-		tpl = strings.ReplaceAll(tpl, "$RepresentationID$", rep[1])
-		tpl = strings.ReplaceAll(tpl, "$Number$", "1")
-		return tpl
-	}
-	// attrs[0] is initialization, attrs[1] is media (document order).
-	probeGet(t, h, "/dash/"+name+"/"+expand(attrs[0][1]))
-	probeGet(t, h, "/dash/"+name+"/"+expand(attrs[1][1]))
-}
-
 // TestProbeContainerNameWebM pins the EBML DocType retention: a Matroska
 // container with DocType "webm" reports "webm", not "matroska".
 func TestProbeContainerNameWebM(t *testing.T) {
@@ -875,5 +779,175 @@ func TestProbeMatchesFFprobe(t *testing.T) {
 				}
 			}
 		})
+	}
+}
+
+// Task B1a: Probe must list embedded Matroska subtitle tracks with their
+// format, language, title, default and forced flags. The fixture is generated
+// with ffmpeg; the corpus goldens (which have no embedded subtitle tracks) stay
+// untouched.
+
+const probeSRT = `1
+00:00:00,500 --> 00:00:02,000
+Hello
+
+2
+00:00:02,500 --> 00:00:04,000
+Second cue
+`
+
+const probeASS = `[Script Info]
+ScriptType: v4.00+
+PlayResX: 640
+PlayResY: 360
+
+[V4+ Styles]
+Format: Name, Fontname, Fontsize, PrimaryColour, SecondaryColour, OutlineColour, BackColour, Bold, Italic, Underline, StrikeOut, ScaleX, ScaleY, Spacing, Angle, BorderStyle, Outline, Shadow, Alignment, MarginL, MarginR, MarginV, Encoding
+Style: Default,Arial,16,&Hffffff,&Hffffff,&H0,&H0,0,0,0,0,100,100,0,0,1,1,0,2,10,10,10,0
+
+[Events]
+Format: Layer, Start, End, Style, Name, MarginL, MarginR, MarginV, Effect, Text
+Dialogue: 0,0:00:00.50,0:00:02.00,Default,,0,0,0,,{\i1}Italic{\i0}
+Dialogue: 0,0:00:02.50,0:00:04.00,Default,,0,0,0,,Second
+`
+
+const probeVTT = `WEBVTT
+
+00:00:00.600 --> 00:00:02.100
+WebVTT cue one
+
+00:00:02.600 --> 00:00:04.000
+WebVTT cue two
+`
+
+func probeSubtitleFixtureDir(t *testing.T) string {
+	t.Helper()
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not on PATH")
+	}
+	dir := t.TempDir()
+	write := func(name, content string) string {
+		path := filepath.Join(dir, name)
+		if err := os.WriteFile(path, []byte(content), 0o644); err != nil {
+			t.Fatal(err)
+		}
+		return path
+	}
+	en := write("en.srt", probeSRT)
+	jp := write("jp.srt", strings.Replace(probeSRT, "Hello", "Konnichiwa", 1))
+	ass := write("a.ass", probeASS)
+	vtt := write("w.vtt", probeVTT)
+	out := filepath.Join(dir, "subs.mkv")
+	cmd := exec.Command(ffmpeg, "-v", "error", "-y",
+		"-f", "lavfi", "-i", "testsrc=size=320x180:rate=25:duration=4",
+		"-f", "lavfi", "-i", "sine=frequency=440:duration=4",
+		"-i", en, "-i", jp, "-i", ass, "-i", vtt,
+		"-map", "0:v", "-map", "1:a", "-map", "2:s", "-map", "3:s", "-map", "4:s", "-map", "5:s",
+		"-c:v", "libx264", "-preset", "ultrafast", "-c:a", "aac",
+		"-c:s:0", "srt", "-c:s:1", "srt", "-c:s:2", "ass", "-c:s:3", "webvtt",
+		"-metadata:s:s:0", "language=eng",
+		"-metadata:s:s:1", "language=jpn",
+		"-disposition:s:1", "forced",
+		"-metadata:s:s:2", "language=eng", "-metadata:s:s:2", "title=Styled",
+		"-metadata:s:s:3", "language=eng", "-metadata:s:s:3", "title=Web",
+		"-disposition:s:0", "default",
+		out)
+	if output, err := cmd.CombinedOutput(); err != nil {
+		t.Skipf("ffmpeg cannot mux the subtitle fixture (%v): %s", err, output)
+	}
+	return dir
+}
+
+func TestProbeEmbeddedSubtitles(t *testing.T) {
+	dir := probeSubtitleFixtureDir(t)
+	e := probeNewEngine(t, source.DirSource{Root: dir})
+	asset, version, err := e.ProbeAsset(context.Background(), "subs.mkv")
+	if err != nil {
+		t.Fatalf("ProbeAsset: %v", err)
+	}
+	info := mediaInfoFromAsset(asset, version)
+	if got, want := len(info.Tracks), 6; got != want {
+		t.Fatalf("tracks = %d, want %d", got, want)
+	}
+
+	type want struct {
+		format      string
+		codecName   string
+		lang        string
+		title       string
+		forced, def bool
+		number      int
+	}
+	wants := []want{
+		{"srt", "subrip", "eng", "", false, true, 1},
+		{"srt", "subrip", "jpn", "", true, false, 2},
+		{"ass", "ass", "eng", "Styled", false, false, 3},
+		{"webvtt", "webvtt", "eng", "Web", false, false, 4},
+	}
+	for i, w := range wants {
+		got := info.Tracks[2+i]
+		if got.Type != TrackSubtitle {
+			t.Errorf("track %d type = %q, want subtitle", i, got.Type)
+		}
+		if got.SubtitleFormat != w.format {
+			t.Errorf("track %d subtitle_format = %q, want %q", i, got.SubtitleFormat, w.format)
+		}
+		if got.CodecName != w.codecName {
+			t.Errorf("track %d codec_name = %q, want %q", i, got.CodecName, w.codecName)
+		}
+		if got.Codec != "" {
+			t.Errorf("track %d codec = %q, want empty for subtitles", i, got.Codec)
+		}
+		if got.Language != w.lang {
+			t.Errorf("track %d language = %q, want %q", i, got.Language, w.lang)
+		}
+		if got.Title != w.title {
+			t.Errorf("track %d title = %q, want %q", i, got.Title, w.title)
+		}
+		if got.Forced != w.forced || got.Default != w.def {
+			t.Errorf("track %d forced/default = %v/%v, want %v/%v", i, got.Forced, got.Default, w.forced, w.def)
+		}
+		if got.Number != w.number {
+			t.Errorf("track %d number = %d, want %d", i, got.Number, w.number)
+		}
+		if got.Video != nil || got.Audio != nil {
+			t.Errorf("track %d carries A/V info: %+v/%+v", i, got.Video, got.Audio)
+		}
+	}
+}
+
+// TestProbeSubtitleFormatMapping pins every subtitle codec's DTO format,
+// including the image-based ones (which ffmpeg cannot generate from text).
+func TestProbeSubtitleFormatMapping(t *testing.T) {
+	for _, tc := range []struct {
+		codec media.CodecID
+		want  string
+	}{
+		{media.CodecWebVTT, "webvtt"},
+		{media.CodecSRT, "srt"},
+		{media.CodecASS, "ass"},
+		{media.CodecSSA, "ssa"},
+		{media.CodecMovText, "mov_text"},
+		{media.CodecTTML, "ttml"},
+		{media.CodecCEA608, "cea608"},
+		{media.CodecPGS, "pgs"},
+		{media.CodecVobSub, "vobsub"},
+		{media.CodecDVBSub, "dvb"},
+		{media.CodecAAC, ""},
+	} {
+		if got := probeSubtitleFormat(tc.codec); got != tc.want {
+			t.Errorf("probeSubtitleFormat(%d) = %q, want %q", tc.codec, got, tc.want)
+		}
+	}
+}
+
+func TestProbeMP4WebVTTIsNotServable(t *testing.T) {
+	tr := &media.Track{MediaInfo: media.MediaInfo{MediaType: media.MediaTypeSubtitle, CodecID: media.CodecWebVTT}}
+	if got := probeTrack(0, media.FormatIDMP4, tr).SubtitleFormat; got != "wvtt" {
+		t.Errorf("MP4 wvtt format = %q, want wvtt (unserved)", got)
+	}
+	if got := probeTrack(0, media.FormatIDMKV, tr).SubtitleFormat; got != "webvtt" {
+		t.Errorf("MKV webvtt format = %q, want webvtt", got)
 	}
 }

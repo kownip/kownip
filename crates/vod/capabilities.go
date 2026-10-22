@@ -11,7 +11,7 @@ package vod
 //
 // The table follows the confirmed Packager mapping in docs/api.md §4; where
 // today's handler disagrees (backlog G1-G4, G8) the verdict is deliberately
-// the mapping's answer, not the handler's. capabilities_conformance_test.go
+// the mapping's answer, not the handler's. capabilities_test.go
 // records those cells as known gaps and fails once the handler catches up.
 
 import (

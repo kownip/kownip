@@ -133,7 +133,7 @@ func TestEngineProbeFiresNoHook(t *testing.T) {
 // request to reparse (observable as a new OnLoad event).
 func TestEngineInvalidateReloads(t *testing.T) {
 	root := t.TempDir()
-	src, err := filepath.Abs(filepath.Join("tests", "corpus", "files", "avc_aac.mp4"))
+	src, err := filepath.Abs(filepath.Join("..", "corpus", "files", "avc_aac.mp4"))
 	if err != nil {
 		t.Fatal(err)
 	}

@@ -17,7 +17,7 @@ import (
 // without it skips visibly rather than silently passing.
 func corpusFile(t *testing.T, name string) string {
 	t.Helper()
-	path := filepath.Join("tests", "corpus", "files", name)
+	path := filepath.Join("..", "corpus", "files", name)
 	if _, err := os.Stat(path); err != nil {
 		t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)
 	}
@@ -26,7 +26,7 @@ func corpusFile(t *testing.T, name string) string {
 
 func newHandler(t *testing.T) http.Handler {
 	t.Helper()
-	root := filepath.Join("tests", "corpus", "files")
+	root := filepath.Join("..", "corpus", "files")
 	if _, err := os.Stat(filepath.Join(root, "avc_aac.mp4")); err != nil {
 		t.Skipf("test corpus not built (%v); run: make -C tests corpus", err)
 	}
@@ -148,7 +148,7 @@ func TestServesTheGrammar(t *testing.T) {
 // ids reach the Source, manifests stay relative (the id never appears in a
 // URL), and the old grammar is a 404 from the library handler.
 func TestNewGrammarAtTheHandler(t *testing.T) {
-	corpus := filepath.Join("tests", "corpus", "files")
+	corpus := filepath.Join("..", "corpus", "files")
 	src, err := filepath.Abs(filepath.Join(corpus, "avc_aac.mp4"))
 	if err != nil {
 		t.Fatal(err)

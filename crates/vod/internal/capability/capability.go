@@ -6,7 +6,7 @@
 // and the public verdict can both be checked against the same data. The
 // handler's own codec masks stay where they are for now (stage 5 must not
 // change handler behaviour); this table is the contract the handler is expected
-// to match, and capabilities_conformance_test.go measures the drift.
+// to match, and capabilities_test.go measures the drift.
 package capability
 
 import "sort"

@@ -62,7 +62,7 @@ func TestOpenURLServes(t *testing.T) {
 	}
 	defer f.Close()
 
-	want, err := os.ReadFile(filepath.Join("tests", "corpus", "files", "avc_aac.mp4"))
+	want, err := os.ReadFile(filepath.Join("..", "corpus", "files", "avc_aac.mp4"))
 	if err != nil {
 		t.Fatal(err)
 	}
