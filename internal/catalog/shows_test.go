@@ -57,6 +57,71 @@ func mustEpisodeFile(t *testing.T, s *Store, lib Library, ep Episode, rel string
 	return f
 }
 
+func TestPurgeRemovedShows(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	lib := mustShowLibrary(t, s)
+	count := func(query string, args ...any) int {
+		t.Helper()
+		var n int
+		if err := s.conn.QueryRowContext(ctx, s.q(query), args...).Scan(&n); err != nil {
+			t.Fatal(err)
+		}
+		return n
+	}
+
+	// Agone series: one episode whose file is removed long ago, one later
+	// part of a multi-episode file with no video_files row of its own.
+	gone := mustSeries(t, s, lib, "Gone", 2000)
+	goneSeason := mustSeason(t, s, gone, 1)
+	goneEp := mustEpisode(t, s, goneSeason, 1, "Pilot")
+	mustEpisode(t, s, goneSeason, 2, "Second part")
+	alive := mustSeries(t, s, lib, "Staying", 2001)
+	aliveEp := mustEpisode(t, s, mustSeason(t, s, alive, 1), 1, "One")
+	mustEpisodeFile(t, s, lib, aliveEp, "staying-1.mkv")
+
+	for _, o := range []struct{ kind, id string }{
+		{OwnerEpisode, goneEp.ID},
+		{OwnerSeries, gone.ID},
+	} {
+		if _, err := s.conn.ExecContext(ctx, s.q(
+			"INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) VALUES (?, ?, 'tmdb', ?)"),
+			o.kind, o.id, o.id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReplaceImages(ctx, o.kind, o.id, ImagePoster, []Image{{FilePath: o.id + ".jpg"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	file := mustEpisodeFile(t, s, lib, goneEp, "gone-1.mkv")
+	if err := s.MarkFileRemoved(ctx, file.ID, time.UnixMilli(1000)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.PurgeRemoved(ctx, lib.ID, time.UnixMilli(9000))
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeRemoved = %d, %v; want 1", n, err)
+	}
+	for _, tc := range []struct {
+		table   string
+		want    int
+		wantMsg string
+	}{
+		{"episodes", 1, "episodes left = %d, want the live one"},
+		{"seasons", 1, "seasons left = %d, want the live one"},
+		{"series", 1, "series left = %d, want the live one"},
+		{"external_ids", 0, "external_ids left = %d, want none of the purged chain"},
+		{"images", 0, "images left = %d, want none of the purged chain"},
+	} {
+		if got := count("SELECT COUNT(*) FROM " + tc.table); got != tc.want {
+			t.Errorf(tc.wantMsg, got)
+		}
+	}
+	if _, err := s.GetEpisode(ctx, aliveEp.ID); err != nil {
+		t.Errorf("the live episode was swept: %v", err)
+	}
+}
+
 func TestSeriesRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)

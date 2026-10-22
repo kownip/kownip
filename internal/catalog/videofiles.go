@@ -201,7 +201,12 @@ func (s *Store) Locate(ctx context.Context, id string) (root, relPath string, er
 
 // PurgeRemoved permanently deletes files of the library that were removed
 // before the cutoff, then deletes any movie left with no files at all along
-// with its external ids and images. It returns the number of files purged.
+// with its external ids and images. For shows it deletes the emptied chain:
+// episodes whose file rows are all gone, then their empty seasons and series,
+// each with its external ids and images. An episode without a file row that a
+// still-present file named (the later part of a multi-episode file) is
+// recreated by the next scan, so sweeping by emptiness is safe. It returns the
+// number of files purged.
 func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.Time) (int, error) {
 	tx, err := s.conn.BeginTx(ctx, nil)
 	if err != nil {
@@ -257,6 +262,79 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 		}
 		if _, err := tx.ExecContext(ctx, s.q("DELETE FROM movies WHERE id = ?"), o.id); err != nil {
 			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+	}
+
+	// Shows: the purged episode files hand their owner rows to the emptied
+	// chain. An episode that loses its last file row deletes its external ids
+	// and images, then itself; its emptied season and series follow, same
+	// order. Episodes without a file row that a still-present file named (the
+	// later part of a multi-episode file) are swept only when their season is
+	// affected; the next scan recreates them, so nothing is lost.
+	type purged struct{ seasonID, seriesID string }
+	var affected []purged
+	for o := range owners {
+		if o.kind != OwnerEpisode {
+			continue
+		}
+		var left int
+		if err := tx.QueryRowContext(ctx, s.q(
+			"SELECT COUNT(*) FROM video_files WHERE owner_kind = ? AND owner_id = ?"), o.kind, o.id).Scan(&left); err != nil {
+			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+		if left > 0 {
+			continue
+		}
+		var seasonID, seriesID string
+		if err := tx.QueryRowContext(ctx, s.q(
+			"SELECT season_id, series_id FROM episodes WHERE id = ?"), o.id).Scan(&seasonID, &seriesID); err != nil {
+			if errors.Is(err, sql.ErrNoRows) {
+				continue
+			}
+			return 0, fmt.Errorf("catalog: purge: %w", err)
+		}
+		affected = append(affected, purged{seasonID: seasonID, seriesID: seriesID})
+	}
+	for _, a := range affected {
+		steps := []struct {
+			sql  string
+			args []any
+		}{
+			{`DELETE FROM episodes
+				WHERE id IN (SELECT e.id FROM episodes e
+					WHERE e.season_id = ? AND NOT EXISTS (
+						SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id))`,
+				[]any{a.seasonID, OwnerEpisode}},
+			{`DELETE FROM seasons WHERE id = ? AND NOT EXISTS (
+				SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)`,
+				[]any{a.seasonID}},
+			{`DELETE FROM series WHERE id = ? AND NOT EXISTS (
+				SELECT 1 FROM seasons se WHERE se.series_id = series.id)`,
+				[]any{a.seriesID}},
+		}
+		for _, table := range []string{"external_ids", "images"} {
+			for _, st := range []struct {
+				sql  string
+				args []any
+			}{
+				{fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id IN (SELECT e.id
+					FROM episodes e WHERE e.season_id = ? AND NOT EXISTS (
+						SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id))`, table),
+					[]any{OwnerEpisode, a.seasonID, OwnerEpisode}},
+				{fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id IN (SELECT se.id
+					FROM seasons se WHERE se.id = ?)`, table), []any{OwnerSeason, a.seasonID}},
+				{fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id = ?`, table),
+					[]any{OwnerSeries, a.seriesID}},
+			} {
+				if _, err := tx.ExecContext(ctx, s.q(st.sql), st.args...); err != nil {
+					return 0, fmt.Errorf("catalog: purge: %w", err)
+				}
+			}
+		}
+		for _, st := range steps {
+			if _, err := tx.ExecContext(ctx, s.q(st.sql), st.args...); err != nil {
+				return 0, fmt.Errorf("catalog: purge: %w", err)
+			}
 		}
 	}
 	if err := tx.Commit(); err != nil {

@@ -239,9 +239,16 @@ func TestScanShowPurgesAfterGracePeriod(t *testing.T) {
 	if _, err := f.store.GetVideoFile(context.Background(), file.ID); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("file survived the purge: %v", err)
 	}
-	// PurgeRemoved only deletes movie owners; the series and episode rows stay
-	// for the metadata and browse tasks. This documents that limit.
-	if _, err := f.store.GetSeries(context.Background(), series.ID); err != nil {
-		t.Errorf("series row disappeared: %v", err)
+	// The emptied owner chain goes with the file: no episode, no season,
+	// no series.
+	if _, err := f.store.GetEpisode(context.Background(), file.OwnerID); !errors.Is(err, catalog.ErrNotFound) {
+		t.Errorf("episode row survived the purge: %v", err)
+	}
+	seasons, err := f.store.ListSeasons(context.Background(), series.ID)
+	if err != nil || len(seasons) != 0 {
+		t.Errorf("seasons after purge = %+v, %v; want none", seasons, err)
+	}
+	if _, err := f.store.GetSeries(context.Background(), series.ID); !errors.Is(err, catalog.ErrNotFound) {
+		t.Errorf("series row survived the purge: %v", err)
 	}
 }
