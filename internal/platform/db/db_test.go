@@ -3,10 +3,13 @@ package db
 import (
 	"context"
 	"database/sql"
+	"fmt"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"testing"
+	"time"
 
 	"github.com/kownip/moss/internal/platform/config"
 )
@@ -127,6 +130,152 @@ func TestCatalogSchemaSQLite(t *testing.T) {
 	mustExec(`DELETE FROM libraries WHERE id = 'lib'`)
 	if n := count("movies"); n != 0 {
 		t.Errorf("movies after library delete = %d, want 0", n)
+	}
+}
+
+func openFileDB(t *testing.T) *sql.DB {
+	t.Helper()
+	database, err := Open(config.Config{DBDriver: "sqlite", DBDSN: filepath.Join(t.TempDir(), "moss.db")})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { database.Close() })
+	if err := Migrate(context.Background(), database); err != nil {
+		t.Fatal(err)
+	}
+	return database
+}
+
+const insertLibrary = `INSERT INTO libraries (id, name, kind, root_path, created_at) VALUES (?, 'n', 'movies', '/r', 1)`
+
+func TestSQLiteFileDatabaseSettingsApplyToEveryConnection(t *testing.T) {
+	ctx := context.Background()
+	database := openFileDB(t)
+
+	// Hold several connections at once so the pool has to open more than one.
+	var conns []*sql.Conn
+	for i := 0; i < 3; i++ {
+		c, err := database.Conn(ctx)
+		if err != nil {
+			t.Fatal(err)
+		}
+		defer c.Close()
+		conns = append(conns, c)
+	}
+	for i, c := range conns {
+		for pragma, want := range map[string]string{
+			"journal_mode": "wal", "foreign_keys": "1", "busy_timeout": "5000",
+		} {
+			var got string
+			if err := c.QueryRowContext(ctx, "PRAGMA "+pragma).Scan(&got); err != nil {
+				t.Fatal(err)
+			}
+			if got != want {
+				t.Errorf("connection %d: PRAGMA %s = %q, want %q", i, pragma, got, want)
+			}
+		}
+	}
+}
+
+func TestSQLiteWriterCommitsWhileReaderIsMidRead(t *testing.T) {
+	ctx := context.Background()
+	database := openFileDB(t)
+	for _, id := range []string{"a", "b", "c"} {
+		if _, err := database.ExecContext(ctx, insertLibrary, id); err != nil {
+			t.Fatal(err)
+		}
+	}
+
+	// A reader that has fetched one row and not finished holds a read lock. In
+	// SQLite's default journal mode a writer cannot commit until it is done;
+	// in WAL mode it can.
+	rows, err := database.QueryContext(ctx, "SELECT id FROM libraries ORDER BY id")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer rows.Close()
+	if !rows.Next() {
+		t.Fatal("no rows to read")
+	}
+
+	written := make(chan error, 1)
+	go func() {
+		_, err := database.ExecContext(ctx, insertLibrary, "d")
+		written <- err
+	}()
+	select {
+	case err := <-written:
+		if err != nil {
+			t.Errorf("write while a reader is mid-read: %v", err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("a write blocked behind a reader")
+	}
+
+	// The reader's view is unaffected by the new row.
+	n := 1
+	for rows.Next() {
+		n++
+	}
+	if err := rows.Err(); err != nil || n != 3 {
+		t.Errorf("reader saw %d rows, %v; want its snapshot of 3", n, err)
+	}
+}
+
+func TestSQLiteConcurrentWritersWait(t *testing.T) {
+	ctx := context.Background()
+	database := openFileDB(t)
+
+	const writers = 16
+	var wg sync.WaitGroup
+	errs := make(chan error, writers*2)
+	for i := 0; i < writers; i++ {
+		wg.Add(2)
+		go func() { // a plain write
+			defer wg.Done()
+			_, err := database.ExecContext(ctx, insertLibrary, fmt.Sprintf("plain-%d", i))
+			errs <- err
+		}()
+		go func() { // read, then write, in one transaction
+			defer wg.Done()
+			errs <- func() error {
+				tx, err := database.BeginTx(ctx, nil)
+				if err != nil {
+					return err
+				}
+				defer tx.Rollback()
+				var n int
+				if err := tx.QueryRowContext(ctx, "SELECT COUNT(*) FROM libraries").Scan(&n); err != nil {
+					return err
+				}
+				if _, err := tx.ExecContext(ctx, insertLibrary, fmt.Sprintf("tx-%d", i)); err != nil {
+					return err
+				}
+				return tx.Commit()
+			}()
+		}()
+	}
+	wg.Wait()
+	close(errs)
+	for err := range errs {
+		if err != nil {
+			t.Errorf("concurrent write failed: %v", err)
+		}
+	}
+	var n int
+	if err := database.QueryRowContext(ctx, "SELECT COUNT(*) FROM libraries").Scan(&n); err != nil || n != writers*2 {
+		t.Errorf("rows = %d, %v; want %d", n, err, writers*2)
+	}
+}
+
+func TestSQLiteMemoryDatabaseUsesOneConnection(t *testing.T) {
+	database, err := Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if got := database.Stats().MaxOpenConnections; got != 1 {
+		t.Errorf("MaxOpenConnections = %d, want 1", got)
 	}
 }
 
