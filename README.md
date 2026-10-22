@@ -38,6 +38,8 @@ curl -s localhost:8080/api/v1/jobs                                      # every 
 curl -s "localhost:8080/api/v1/libraries/<lib>/movies?limit=50"         # browse; follow next_cursor
 curl -s localhost:8080/api/v1/movies/<movie>                            # detail, files and tracks
 curl -s localhost:8080/images/movies/<movie>/poster -o poster.jpg       # artwork
+curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
+  -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
 
 ## API conventions
@@ -45,5 +47,6 @@ curl -s localhost:8080/images/movies/<movie>/poster -o poster.jpg       # artwor
 `/api/v1/` is JSON only. Errors always look like
 `{"error": {"code": "...", "message": "...", "details": {...}}}`; clients should branch on
 `code`. Long operations return `202` with a job and are followed at the job's status
-endpoint. `/video/` is the vod media handler, `/healthz` the health check; nothing else is
+endpoint. `/video/` is the vod media handler and only answers to the signed links the playback endpoint
+returns (valid for `MOSS_PLAYBACK_LINK_TTL`, default 6h; a signed link is not authentication), `/healthz` the health check; nothing else is
 served yet.

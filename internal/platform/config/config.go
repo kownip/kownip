@@ -9,6 +9,7 @@ import (
 	"path/filepath"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kownip/moss/internal/platform/secrets"
 )
@@ -23,7 +24,14 @@ type Config struct {
 	SegmentDurationMS uint64         // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
 	SigningKey        secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
 	TMDBAPIKey        secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
+	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
+	// DefaultPlaybackLinkTTL.
+	PlaybackLinkTTL time.Duration
 }
+
+// DefaultPlaybackLinkTTL covers a long film plus pauses.
+const DefaultPlaybackLinkTTL = 6 * time.Hour
 
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
@@ -44,6 +52,14 @@ func Load() (Config, error) {
 	if cfg.DBDSN == "" && cfg.DBDriver == "sqlite" {
 		cfg.DBDSN = filepath.Join(cfg.DataDir, "moss.db")
 	}
+	cfg.PlaybackLinkTTL = DefaultPlaybackLinkTTL
+	if raw := env("MOSS_PLAYBACK_LINK_TTL", ""); raw != "" {
+		ttl, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_PLAYBACK_LINK_TTL %q: %w", raw, err)
+		}
+		cfg.PlaybackLinkTTL = ttl
+	}
 	if raw := env("MOSS_SEGMENT_DURATION_MS", ""); raw != "" {
 		ms, err := strconv.ParseUint(raw, 10, 64)
 		if err != nil {
@@ -57,6 +73,9 @@ func Load() (Config, error) {
 // Validate reports every invalid setting in one error.
 func (c Config) Validate() error {
 	var errs []error
+	if c.PlaybackLinkTTL < 0 {
+		errs = append(errs, errors.New("config: MOSS_PLAYBACK_LINK_TTL must not be negative"))
+	}
 
 	if c.HTTPAddr == "" {
 		errs = append(errs, errors.New("config: MOSS_HTTP_ADDR is required"))

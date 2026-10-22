@@ -18,6 +18,7 @@ import (
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/playback/start"
 )
 
 // Server is the http.Handler for a running App.
@@ -36,10 +37,12 @@ func New(a *app.App) *Server {
 	a.Scans.Routes(mux)
 	a.Metadata.Routes(mux)
 	a.Jobs.Routes(mux)
+	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackTTL, log).Routes(mux)
 
-	// vod serves paths without a prefix; every request goes through its
-	// Authorizer (allow-all until accounts exist).
-	mux.Handle("/video/", http.StripPrefix("/video", a.Engine.Handler()))
+	// vod serves paths without a prefix. Every /video request must carry a
+	// valid signed token as its first segment; the middleware checks it and
+	// strips it. vod's own Authorizer stays allow-all until accounts exist.
+	mux.Handle("/video/", http.StripPrefix("/video", a.Signer.Middleware(a.Engine.Handler())))
 	// Anything else under /api/ is a JSON 404, never an HTML page.
 	mux.Handle("/api/", api.Handle(func(http.ResponseWriter, *http.Request) error {
 		return api.NotFound("no such endpoint")

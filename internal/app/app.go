@@ -10,6 +10,7 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"time"
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/catalog/metadata"
@@ -18,6 +19,7 @@ import (
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/platform/jobs"
+	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
 	"github.com/kownip/moss/internal/vodengine"
 	"github.com/kownip/vod"
@@ -46,6 +48,10 @@ type App struct {
 	Jobs     *jobs.Runner
 	Scans    *scan.Manager
 	Metadata *metadata.Manager
+	// Signer issues and verifies the tokens in /video links; PlaybackTTL is how
+	// long an issued link stays valid.
+	Signer      *signedlink.Signer
+	PlaybackTTL time.Duration
 
 	ownsEngine bool
 }
@@ -99,6 +105,19 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Logger:  logger,
 	})
 
+	signer, err := signedlink.New(cfg.SigningKey)
+	if err != nil {
+		if ownsEngine {
+			_ = engine.Close()
+		}
+		_ = database.Close()
+		return nil, fmt.Errorf("app: %w", err)
+	}
+	ttl := cfg.PlaybackLinkTTL
+	if ttl == 0 {
+		ttl = config.DefaultPlaybackLinkTTL
+	}
+
 	return &App{
 		Config:   cfg,
 		Logger:   logger,
@@ -108,6 +127,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Jobs:     runner,
 		Scans:    scan.NewManager(scanner, runner),
 		Metadata: metadata.NewManager(svc, runner),
+
+		Signer:      signer,
+		PlaybackTTL: ttl,
 
 		ownsEngine: ownsEngine,
 	}, nil

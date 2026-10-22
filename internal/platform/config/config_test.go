@@ -7,6 +7,7 @@ import (
 	"reflect"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kownip/moss/internal/platform/secrets"
 )
@@ -17,6 +18,7 @@ var allEnv = []string{
 	"MOSS_DB_DRIVER",
 	"MOSS_DB_DSN",
 	"MOSS_LOG_LEVEL",
+	"MOSS_PLAYBACK_LINK_TTL",
 	"MOSS_SEGMENT_DURATION_MS",
 	"MOSS_SIGNING_KEY",
 	"MOSS_SIGNING_KEY_FILE",
@@ -51,6 +53,8 @@ func TestLoad(t *testing.T) {
 				DBDSN:      filepath.Join("data", "moss.db"),
 				LogLevel:   "info",
 				SigningKey: secrets.New("secret"),
+
+				PlaybackLinkTTL: DefaultPlaybackLinkTTL,
 			},
 		},
 		{
@@ -62,6 +66,7 @@ func TestLoad(t *testing.T) {
 				"MOSS_DB_DSN":              "postgres://moss@localhost/moss",
 				"MOSS_LOG_LEVEL":           "DEBUG",
 				"MOSS_SEGMENT_DURATION_MS": "6000",
+				"MOSS_PLAYBACK_LINK_TTL":   "90m",
 				"MOSS_SIGNING_KEY":         "secret",
 			},
 			want: Config{
@@ -71,6 +76,7 @@ func TestLoad(t *testing.T) {
 				DBDSN:             "postgres://moss@localhost/moss",
 				LogLevel:          "debug",
 				SegmentDurationMS: 6000,
+				PlaybackLinkTTL:   90 * time.Minute,
 				SigningKey:        secrets.New("secret"),
 			},
 		},
@@ -98,6 +104,16 @@ func TestLoad(t *testing.T) {
 			name:    "missing signing key",
 			env:     map[string]string{},
 			wantErr: "MOSS_SIGNING_KEY",
+		},
+		{
+			name:    "unparsable playback link ttl",
+			env:     map[string]string{"MOSS_PLAYBACK_LINK_TTL": "long", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_PLAYBACK_LINK_TTL",
+		},
+		{
+			name:    "negative playback link ttl",
+			env:     map[string]string{"MOSS_PLAYBACK_LINK_TTL": "-1h", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_PLAYBACK_LINK_TTL",
 		},
 		{
 			name:    "unparsable segment duration",

@@ -186,6 +186,7 @@ func TestRoutes(t *testing.T) {
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/libraries/{id}/movies", "GET /api/v1/movies/{id}",
+		"POST /api/v1/items/{id}/playback",
 		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /api/v1/libraries/{id}/scan", "POST /api/v1/libraries/{id}/scan",
 		"GET /api/v1/libraries/{id}/metadata/refresh", "POST /api/v1/libraries/{id}/metadata/refresh",
@@ -238,14 +239,44 @@ func TestUnknownAPIPathsAreJSON(t *testing.T) {
 
 func TestVideoIsMountedWithoutItsPrefix(t *testing.T) {
 	e := newEnv(t, &fakeEngine{})
-	resp, err := http.Get(e.ts.URL + "/video/hls/abc/master.m3u8")
+	token := e.app.Signer.Issue("abc", time.Hour, time.Now())
+	resp, err := http.Get(e.ts.URL + "/video/" + token + "/hls/abc/master.m3u8")
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	body, _ := io.ReadAll(resp.Body)
 	if string(body) != "video:/hls/abc/master.m3u8" {
-		t.Errorf("vod handler saw %q, want the path without /video", body)
+		t.Errorf("vod handler saw %q, want the path without /video and the token", body)
+	}
+}
+
+// /video answers only to a valid signed token for the file in the path.
+func TestVideoRequiresASignedLink(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	valid := e.app.Signer.Issue("abc", time.Hour, time.Now())
+	expired := e.app.Signer.Issue("abc", time.Hour, time.Now().Add(-2*time.Hour))
+	for _, tc := range []struct {
+		name, path string
+		want       int
+	}{
+		{"no token", "/video/", 404},
+		{"unsigned path", "/video/hls/abc/master.m3u8", 401},
+		{"garbage token", "/video/not-a-token/hls/abc/master.m3u8", 401},
+		{"expired token", "/video/" + expired + "/hls/abc/master.m3u8", 401},
+		{"token for another file", "/video/" + valid + "/hls/other/master.m3u8", 403},
+		{"valid token", "/video/" + valid + "/hls/abc/master.m3u8", 200},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			resp, err := http.Get(e.ts.URL + tc.path)
+			if err != nil {
+				t.Fatal(err)
+			}
+			resp.Body.Close()
+			if resp.StatusCode != tc.want {
+				t.Errorf("GET %s = %d, want %d", tc.path, resp.StatusCode, tc.want)
+			}
+		})
 	}
 }
 
@@ -549,18 +580,38 @@ func TestServesARealFileEndToEnd(t *testing.T) {
 	if err != nil || len(files) != 1 {
 		t.Fatalf("video files = %+v, %v", files, err)
 	}
-	loc, err := a.Engine.Location(files[0].ID, vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerFMP4})
-	if err != nil {
-		t.Fatal(err)
+	movies, err := a.Store.ListMoviesPage(context.Background(), catalog.MovieQuery{LibraryID: id, Limit: 10})
+	if err != nil || len(movies) != 1 {
+		t.Fatalf("movies = %+v, %v", movies, err)
 	}
-	resp, err := http.Get(e.ts.URL + "/video/" + loc)
+	status, play, _ := e.call("POST", "/api/v1/items/"+movies[0].ID+"/playback", obj{
+		"profile": obj{"protocols": []string{"hls"}, "packagers": []string{"fmp4", "mpegts"}},
+	})
+	if status != 200 {
+		t.Fatalf("playback = %d %v", status, play)
+	}
+	playURL := str(play, "url")
+	if !strings.HasPrefix(playURL, "/video/") || str(play, "file_id") != files[0].ID {
+		t.Fatalf("playback response = %v", play)
+	}
+	resp, err := http.Get(e.ts.URL + playURL)
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer resp.Body.Close()
 	manifest, _ := io.ReadAll(resp.Body)
 	if resp.StatusCode != 200 || !strings.HasPrefix(string(manifest), "#EXTM3U") {
-		t.Errorf("GET /video/%s = %d %.80q", loc, resp.StatusCode, manifest)
+		t.Errorf("GET %s = %d %.80q", playURL, resp.StatusCode, manifest)
+	}
+	// The same path without its token is refused.
+	parts := strings.SplitN(playURL, "/", 4) // "", "video", token, rest
+	bare, err := http.Get(e.ts.URL + "/video/" + parts[3])
+	if err != nil {
+		t.Fatal(err)
+	}
+	bare.Body.Close()
+	if bare.StatusCode != 401 {
+		t.Errorf("tokenless /video request = %d, want 401", bare.StatusCode)
 	}
 	// The path of the file on disk never appears in what a client can see.
 	if strings.Contains(string(manifest), root) {
