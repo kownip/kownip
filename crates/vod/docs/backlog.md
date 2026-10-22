@@ -274,7 +274,30 @@ Colour/Projection, EditionEntry, and everything else in the Matroska spec.
   go-mkvparse used test-only) agrees on title, tags, chapters and attachment
   names/sizes; fuzz target covers the new parsers; bytes read by `Probe` stay
   bounded by the section sizes.
-- **Not started.** Sequenced after `Probe` (implementation stage 4).
+- **Landed.** `Probe` reports `Extra` (the Info Title, MuxingApp, WritingApp and
+  DateUTC; Tags; Chapters; Attachments) for Matroska and WebM, and
+  `Engine.ReadAttachment` returns an attachment's bytes by `ReadAt`. Parsing is
+  table-driven in `internal/mkv/extras.go` on the `internal/ebml` primitives
+  (`ReadElementHeader` is the one addition there). The fallback walk handles a
+  SeekHead that omits or misplaces Tags/Chapters/Attachments; attachments are
+  listed by header only. The caps are 10000 simple tags, 10000 chapters, 1000
+  attachments, 64 KiB per string, depth 8, 16 MiB per section, and 100000
+  element headers per read. Corrupt or truncated sections are dropped. The
+  Matroska TrackNumber is exposed as `Tag.TrackNumber`, not the per-type
+  `Track.Number`.
+- **Gate evidence.** Corpus fixture `avc_aac_meta.mkv` (ffmpeg, built by
+  `tests/corpus/make_corpus.sh` recipe 11f; sources in `tests/corpus/src`). The
+  oracle is **ffprobe**, not mkvmerge, because mkvtoolnix is not installed here:
+  `TestProbeMetaMatchesFFprobe` (root package) checks the title, global and
+  per-stream tags, chapter times and titles, and attachment names, MIME types and
+  sizes, and that `ReadAttachment` returns the source bytes. It also checks every
+  other corpus MKV/WebM against ffprobe. `TestExtra*` in `internal/mkv` cover the
+  fallback walk, each cap, truncation, garbage, and a counting reader that proves
+  an 8 MiB FileData is never read. `FuzzMKVExtra` runs under `go test -fuzz`.
+- **Not done (out of scope by the B1 design).** The Colour, Projection and
+  ContentEncodings elements; MP4 metadata; an mkvmerge-based oracle (mkvtoolnix
+  is not installed, so ffprobe is the oracle). Tags that target a chapter,
+  edition or attachment keep `TrackNumber` 0 and are not filed under a track.
 
 ### B2. Persistent index cache in a database (added 2026-10-21, **HIGH priority**: goal is one cold parse per .mkv version)
 

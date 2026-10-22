@@ -30,6 +30,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"log/slog"
 	"net/http"
@@ -40,6 +41,7 @@ import (
 	"github.com/kownip/vod/internal/httpx"
 	"github.com/kownip/vod/internal/httpx/server"
 	"github.com/kownip/vod/internal/indexstore"
+	"github.com/kownip/vod/internal/mkv"
 	"github.com/kownip/vod/internal/source"
 )
 
@@ -218,7 +220,8 @@ type Engine struct {
 // concurrently.
 func (e *Engine) Handler() http.Handler { return e.handler }
 
-// Probe reads id and returns its track list, without going through the serving
+// Probe reads id and returns its track list and, for Matroska and WebM, its
+// Extra (tags, chapters, attachments), without going through the serving
 // cache: it neither populates nor evicts a cached asset, and it fires no Hooks
 // event. When Options.IndexDB is set, a cold MKV parse also saves its index, so
 // a library scan at ingest warms the persistent tier.
@@ -227,11 +230,101 @@ func (e *Engine) Handler() http.Handler { return e.handler }
 // ErrUnsupportedFormat for a container the engine cannot read, and
 // ErrUnsupportedCodec where a codec is the cause.
 func (e *Engine) Probe(ctx context.Context, id string) (*MediaInfo, error) {
-	asset, version, err := e.engine.ProbeAsset(ctx, id)
+	asset, version, extra, err := e.engine.ProbeAssetExtra(ctx, id)
 	if err != nil {
 		return nil, err
 	}
-	return mediaInfoFromAsset(asset, version), nil
+	info := mediaInfoFromAsset(asset, version)
+	if extra != nil {
+		info.Extra = extraFromMKV(extra)
+	}
+	return info, nil
+}
+
+// ReadAttachment returns the payload of attachment index, the position in
+// MediaInfo.Extra.Attachments that Probe reported for id. The bytes are read
+// from the Source on demand and never cached, so a large font costs nothing
+// until it is read. The index is valid for the Version Probe reported: a
+// changed file is re-read, and an index it no longer has is ErrNotFound. The
+// caller must Close the reader.
+func (e *Engine) ReadAttachment(ctx context.Context, id string, index int) (io.ReadCloser, error) {
+	return e.engine.ReadAttachment(ctx, id, index)
+}
+
+// extraFromMKV converts the parsed Matroska extras to the public DTO. The
+// DateUTC is RFC 3339 in UTC, or empty when Info has none.
+func extraFromMKV(x *mkv.Extra) *Extra {
+	out := &Extra{
+		Title:       x.Title,
+		MuxingApp:   x.MuxingApp,
+		WritingApp:  x.WritingApp,
+		Tags:        tagsFromMKV(x.Tags),
+		Chapters:    chaptersFromMKV(x.Chapters),
+		Attachments: attachmentsFromMKV(x.Attachments),
+	}
+	if !x.DateUTC.IsZero() {
+		out.DateUTC = x.DateUTC.UTC().Format(time.RFC3339)
+	}
+	return out
+}
+
+func tagsFromMKV(in []mkv.Tag) []Tag {
+	var out []Tag
+	for _, t := range in {
+		out = append(out, Tag{
+			TargetType:      t.TargetType,
+			TargetTypeValue: t.TargetTypeValue,
+			TrackNumber:     t.TrackNumber,
+			Items:           simpleTagsFromMKV(t.Items),
+		})
+	}
+	return out
+}
+
+func simpleTagsFromMKV(in []mkv.SimpleTag) []SimpleTag {
+	var out []SimpleTag
+	for _, s := range in {
+		out = append(out, SimpleTag{
+			Name:     s.Name,
+			Value:    s.Value,
+			Language: s.Language,
+			Default:  s.Default,
+			Children: simpleTagsFromMKV(s.Children),
+		})
+	}
+	return out
+}
+
+func chaptersFromMKV(in []mkv.Chapter) []Chapter {
+	var out []Chapter
+	for _, c := range in {
+		out = append(out, Chapter{
+			Edition:  c.Edition,
+			UID:      c.UID,
+			StartMS:  c.StartMS,
+			EndMS:    c.EndMS,
+			Title:    c.Title,
+			Language: c.Language,
+			Hidden:   c.Hidden,
+			Children: chaptersFromMKV(c.Children),
+		})
+	}
+	return out
+}
+
+func attachmentsFromMKV(in []mkv.Attachment) []Attachment {
+	var out []Attachment
+	for _, a := range in {
+		out = append(out, Attachment{
+			Index:       a.Index,
+			Name:        a.Name,
+			MimeType:    a.MimeType,
+			Description: a.Description,
+			SizeBytes:   a.SizeBytes,
+			Offset:      a.Offset,
+		})
+	}
+	return out
 }
 
 // Capabilities returns the capability matrix this build advertises, the same

@@ -158,3 +158,27 @@ func TestParseHeader(t *testing.T) {
 		t.Fatalf("expected ErrBadData, got %v", err)
 	}
 }
+
+// ReadElementHeader reads id and size without the payload: a 4-byte id with a
+// 1-byte size, an 8-byte unknown size, and a header cut short.
+func TestReadElementHeader(t *testing.T) {
+	h, err := ReadElementHeader([]byte{0x1F, 0x43, 0xB6, 0x75, 0x84, 0x00, 0x00, 0x01, 0x02})
+	if err != nil {
+		t.Fatalf("Cluster header: %v", err)
+	}
+	if h.ID != 0x1F43B675 || h.Size != 4 || h.Unknown || h.Len != 5 {
+		t.Errorf("Cluster header = %+v, want id 0x1F43B675 size 4 len 5", h)
+	}
+
+	h, err = ReadElementHeader([]byte{0x18, 0x53, 0x80, 0x67, 0x01, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF, 0xFF})
+	if err != nil {
+		t.Fatalf("unknown-size Segment header: %v", err)
+	}
+	if !h.Unknown || h.Len != 12 {
+		t.Errorf("Segment header = %+v, want unknown size, len 12", h)
+	}
+
+	if _, err := ReadElementHeader([]byte{0x1F, 0x43, 0xB6}); !errors.Is(err, ErrBadData) {
+		t.Errorf("truncated header error = %v, want ErrBadData", err)
+	}
+}

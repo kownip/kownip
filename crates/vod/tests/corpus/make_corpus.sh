@@ -216,6 +216,31 @@ ffmpeg -hide_banner -loglevel error -y \
 say avc_aac_movtext.mp4 "H.264 + AAC in MP4 with mov_text subtitles (eng, forced jpn)"
 
 # ---------------------------------------------------------------------------
+# 11f. Matroska metadata (task B1): a global title, two chapters, a global tag,
+#      a per-stream tag on the audio track, and two attachments. Probe's extras
+#      (Info Title, Tags, Chapters, Attachments) have no other fixture, and
+#      ffprobe is the oracle for them. The chapters come from an ffmetadata file
+#      (ffmpeg writes CHAPTER atoms only from one), so the chapter times are
+#      exact integers. Attachments are small committed files: ffmpeg writes
+#      them as attachment streams with FileName from the source name and
+#      FileMediaType from mimetype=, and the sizes are known from the sources.
+#      Probe must report the sizes without reading the FileData bytes.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -f ffmetadata -i "$SRC/avc_aac_meta.ffmeta" \
+  -map 0:v -map 1:a -map_chapters 2 \
+  $x264 $aac -shortest \
+  -metadata title="Corpus metadata fixture" -metadata artist="vod corpus" \
+  -metadata:s:a:0 title="Audio note" -metadata:s:a:0 language=eng \
+  -metadata:s:a:0 comment="per-stream tag" \
+  -attach "$SRC/cover.jpg" -metadata:s:t:0 mimetype=image/jpeg \
+  -attach "$SRC/tiny.ttf" -metadata:s:t:1 mimetype=font/ttf \
+  -fflags +bitexact \
+  "$OUT/avc_aac_meta.mkv"
+say avc_aac_meta.mkv "H.264 + AAC in MKV: title, 2 chapters, tags, 2 attachments"
+
+# ---------------------------------------------------------------------------
 # 12. WebVTT side file. Subtitles are ALWAYS side files in this architecture -
 #     there are no embedded subtitle tracks to read.
 # ---------------------------------------------------------------------------

@@ -113,6 +113,7 @@ A/V check meaningless.
 | `avc_aac_2audio.mp4` | two audio tracks, eng/deu → rendition selection |
 | `avc_aac.mkv` | H.264+AAC in Matroska WITH Cues — the canonical MKV case (only readable by the MKV-enabled reference) |
 | `avc_aac_nocues.mkv` | Matroska written through a pipe: unknown Segment size, no Cues → rejected by design |
+| `avc_aac_meta.mkv` | Matroska metadata for Probe (B1): Info title, a global and a per-stream tag, 2 chapters, 2 attachments (sizes 225 and 1024 bytes). Oracle: ffprobe (`probe_meta_test.go`); not in the reference or the snapshot matrix |
 | `hevc_aac.mp4` | HEVC → forces the fMP4 container path. x265 uses B-frames even at `ultrafast`, so this file also has ctts (first offset 1024) |
 | `avc_ac3.mp4` | AC-3, which TS carries in private_stream_1 with several sync frames per PES |
 | `vp9_opus.mp4` | VP9 + Opus in MP4 → the DASH WebM output path |

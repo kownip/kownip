@@ -347,6 +347,31 @@ func (c *Cursor) ParseHeader() (*Header, error) {
 	return h, nil
 }
 
+// ElementHeader is one element's id and size, read without its payload. The
+// B1 extras walk top-level Segment children with it, so a multi-megabyte
+// attachment is skipped by size and its bytes are never read.
+type ElementHeader struct {
+	ID      uint32
+	Size    uint64 // payload bytes; meaningless when Unknown
+	Unknown bool   // all-ones size: the payload runs to the enclosing scope end
+	Len     int    // bytes of id plus size
+}
+
+// ReadElementHeader parses the id and size at the start of buf. buf needs only
+// the header bytes (at most 12), not the payload.
+func ReadElementHeader(buf []byte) (ElementHeader, error) {
+	c := &Cursor{Buf: buf, Pos: 0, End: len(buf)}
+	id, _, err := c.ReadID()
+	if err != nil {
+		return ElementHeader{}, err
+	}
+	size, n, err := c.ReadNum(8, true)
+	if err != nil {
+		return ElementHeader{}, err
+	}
+	return ElementHeader{ID: id, Size: size, Unknown: IsUnknownSize(size, n), Len: c.Pos}, nil
+}
+
 type badDataError struct {
 	id  uint32
 	msg string

@@ -25,7 +25,7 @@ type MediaInfo struct {
 	DurationMS uint64  `json:"duration_ms"`
 	BitrateBPS uint64  `json:"bitrate_bps"` // 0 if unknown
 	Tracks     []Track `json:"tracks"`
-	Extra      *Extra  `json:"extra,omitempty"` // reserved for B1, see below
+	Extra      *Extra  `json:"extra,omitempty"` // Matroska and WebM only (never nil there); nil for MP4 and WebVTT
 }
 
 // Track is one elementary stream. Tracks are addressed by Number, not by a
@@ -74,9 +74,71 @@ type AudioInfo struct {
 	Layout     string `json:"layout"` // "mono", "stereo", "5.1", ...
 }
 
-// Extra is where B1 (docs/backlog.md) lands: Tags, Chapters, Attachments.
-// Declared now as an empty struct so adding fields is not a breaking change.
-type Extra struct{}
+// Extra is the container metadata beyond the tracks: the Matroska Info strings,
+// Tags, Chapters and Attachments (docs/api.md §3). Probe sets it for a Matroska
+// or WebM file, where it is never nil (an empty Extra when the file has none).
+// MP4 and WebVTT leave MediaInfo.Extra nil. Every field is omitted when empty.
+type Extra struct {
+	Title       string       `json:"title,omitempty"`       // Info Title
+	MuxingApp   string       `json:"muxing_app,omitempty"`  // Info MuxingApp
+	WritingApp  string       `json:"writing_app,omitempty"` // Info WritingApp
+	DateUTC     string       `json:"date_utc,omitempty"`    // Info DateUTC, RFC 3339; empty if absent
+	Tags        []Tag        `json:"tags,omitempty"`        // one entry per Tag with at least one SimpleTag
+	Chapters    []Chapter    `json:"chapters,omitempty"`    // top-level chapters of every edition, in file order
+	Attachments []Attachment `json:"attachments,omitempty"` // in file order; see ReadAttachment
+}
+
+// Tag is one Matroska Tag: the SimpleTags it carries and what they describe.
+// TrackNumber is the Matroska TrackNumber (not Track.Number, which is the
+// per-type ordinal); it is 0 when the tag is not about one track. That covers
+// the whole file, and also chapter, edition and attachment targets, which
+// TargetTypeValue tells apart. A tag that targets a track UID missing from the
+// file's Tracks is dropped.
+type Tag struct {
+	TargetType      string      `json:"target_type,omitempty"`       // Targets/TargetType, e.g. "ALBUM", "TRACK"
+	TargetTypeValue int         `json:"target_type_value,omitempty"` // Targets/TargetTypeValue; 50 (the spec default) when absent
+	TrackNumber     int         `json:"track_number,omitempty"`      // Matroska TrackNumber, 0 = not one track
+	Items           []SimpleTag `json:"items,omitempty"`
+}
+
+// SimpleTag is one name/value pair of a Tag. Language is empty when the file
+// has no TagLanguage; Default is true unless the file says otherwise (the
+// Matroska default). Children are the nested SimpleTags, up to 8 levels deep.
+type SimpleTag struct {
+	Name     string      `json:"name"`
+	Value    string      `json:"value,omitempty"`
+	Language string      `json:"language,omitempty"`
+	Default  bool        `json:"default,omitempty"`
+	Children []SimpleTag `json:"children,omitempty"`
+}
+
+// Chapter is one ChapterAtom. Times are in milliseconds (the Matroska
+// nanoseconds, rounded down); EndMS is 0 when the file gives no end. Edition
+// is the 1-based ordinal of the EditionEntry the chapter is in. Title and
+// Language come from the chapter's first ChapterDisplay.
+type Chapter struct {
+	Edition  int       `json:"edition,omitempty"`
+	UID      uint64    `json:"uid,omitempty"`
+	StartMS  uint64    `json:"start_ms"`
+	EndMS    uint64    `json:"end_ms,omitempty"`
+	Title    string    `json:"title,omitempty"`
+	Language string    `json:"language,omitempty"`
+	Hidden   bool      `json:"hidden,omitempty"`
+	Children []Chapter `json:"children,omitempty"`
+}
+
+// Attachment is one attached file. Index is its position in Extra.Attachments,
+// the value ReadAttachment takes. SizeBytes and Offset describe the FileData
+// payload: Offset is its absolute position in the file. Probe never reads the
+// payload, so an attachment of any size costs the same to list.
+type Attachment struct {
+	Index       int    `json:"index"`
+	Name        string `json:"name,omitempty"`
+	MimeType    string `json:"mime_type,omitempty"`
+	Description string `json:"description,omitempty"`
+	SizeBytes   int64  `json:"size_bytes"`
+	Offset      int64  `json:"offset"`
+}
 
 // Protocol is the streaming protocol a Target asks for.
 type Protocol string

@@ -91,6 +91,44 @@ const (
 	IDInfo    = 0x1549A966
 	IDTracks  = 0x1654AE6B
 	IDCues    = 0x1C53BB6B
+
+	// Probe-only elements (task B1, extras.go). None of them is read on the
+	// serving path.
+	IDEBML = 0x1A45DFA3
+
+	IDTitle       = 0x7BA9
+	IDMuxingApp   = 0x4D80
+	IDWritingApp  = 0x5741
+	IDDateUTC     = 0x4461
+	IDTags        = 0x1254C367
+	IDTag         = 0x7373
+	IDTargets     = 0x63C0
+	IDTargetType  = 0x63CA
+	IDTargetValue = 0x68CA
+	IDTagTrackUID = 0x63C5
+	IDSimpleTag   = 0x67C8
+	IDTagName     = 0x45A3
+	IDTagString   = 0x4487
+	IDTagLanguage = 0x447A
+	IDTagDefault  = 0x4484
+
+	IDChapters       = 0x1043A770
+	IDEditionEntry   = 0x45B9
+	IDChapterAtom    = 0xB6
+	IDChapterUID     = 0x73C4
+	IDChapterStart   = 0x91
+	IDChapterEnd     = 0x92
+	IDChapterHidden  = 0x98
+	IDChapterDisplay = 0x80
+	IDChapString     = 0x85
+	IDChapLanguage   = 0x437C
+
+	IDAttachments     = 0x1941A469
+	IDAttachedFile    = 0x61A7
+	IDFileDescription = 0x467E
+	IDFileName        = 0x466E
+	IDFileMediaType   = 0x4660
+	IDFileData        = 0x465C
 )
 
 // Track types (vod/mkv/mkv_defs.h:81-84).

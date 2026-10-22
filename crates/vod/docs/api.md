@@ -95,6 +95,7 @@ type Engine struct{ /* unexported state */ }
 func New(opts Options) (*Engine, error)
 func (e *Engine) Handler() http.Handler              // see §6 for the URL grammar
 func (e *Engine) Probe(ctx context.Context, id string) (*MediaInfo, error)
+func (e *Engine) ReadAttachment(ctx context.Context, id string, index int) (io.ReadCloser, error) // §3
 func (e *Engine) Capabilities() Capabilities
 func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error)
 func (e *Engine) Location(id string, t Target) (string, error)
@@ -134,7 +135,7 @@ type MediaInfo struct {
     DurationMS uint64        `json:"duration_ms"`
     BitrateBPS uint64        `json:"bitrate_bps"` // 0 if unknown
     Tracks     []Track       `json:"tracks"`
-    Extra      *Extra        `json:"extra,omitempty"` // reserved for B1, see below
+    Extra      *Extra        `json:"extra,omitempty"` // Matroska and WebM only (never nil there); nil for MP4 and WebVTT
 }
 
 type Track struct {
@@ -169,16 +170,95 @@ type AudioInfo struct {
     Layout     string `json:"layout"` // "mono", "stereo", "5.1", ...
 }
 
-// Extra is where B1 (docs/backlog.md) lands: Tags, Chapters, Attachments.
-// Declared now as an empty struct so adding fields is not a breaking change.
-type Extra struct{}
+// Extra is the container metadata beyond the tracks (backlog B1). Probe sets it
+// for Matroska and WebM, where it is never nil (empty when the file has none).
+type Extra struct {
+    Title       string       `json:"title,omitempty"`        // Info Title
+    MuxingApp   string       `json:"muxing_app,omitempty"`   // Info MuxingApp
+    WritingApp  string       `json:"writing_app,omitempty"`  // Info WritingApp
+    DateUTC     string       `json:"date_utc,omitempty"`     // Info DateUTC, RFC 3339; empty if absent
+    Tags        []Tag        `json:"tags,omitempty"`         // one entry per Tag with at least one SimpleTag
+    Chapters    []Chapter    `json:"chapters,omitempty"`     // top-level chapters of every edition, in file order
+    Attachments []Attachment `json:"attachments,omitempty"`  // in file order; see ReadAttachment
+}
+
+// Tag is one Matroska Tag. TrackNumber is the Matroska TrackNumber (not
+// Track.Number, which is the per-type ordinal) and 0 when the tag is not about
+// one track. That covers the whole file, and chapter, edition and attachment
+// targets, which TargetTypeValue tells apart. A tag targeting a track UID that
+// the file's Tracks do not list is dropped.
+type Tag struct {
+    TargetType      string      `json:"target_type,omitempty"`       // "ALBUM", "TRACK", ...
+    TargetTypeValue int         `json:"target_type_value,omitempty"` // 50 (the spec default) when absent
+    TrackNumber     int         `json:"track_number,omitempty"`      // Matroska TrackNumber, 0 = not one track
+    Items           []SimpleTag `json:"items,omitempty"`
+}
+
+// SimpleTag is one name/value pair. Language is empty when the file has no
+// TagLanguage; Default is true unless the file says false (the Matroska
+// default). Children are nested SimpleTags, at most 8 levels deep.
+type SimpleTag struct {
+    Name     string      `json:"name"`
+    Value    string      `json:"value,omitempty"`
+    Language string      `json:"language,omitempty"`
+    Default  bool        `json:"default,omitempty"`
+    Children []SimpleTag `json:"children,omitempty"`
+}
+
+// Chapter is one ChapterAtom. StartMS and EndMS are milliseconds (the Matroska
+// nanoseconds, rounded down); EndMS is 0 when the file gives none. Edition is
+// the 1-based ordinal of its EditionEntry. Title and Language come from its
+// first ChapterDisplay.
+type Chapter struct {
+    Edition  int       `json:"edition,omitempty"`
+    UID      uint64    `json:"uid,omitempty"`
+    StartMS  uint64    `json:"start_ms"`
+    EndMS    uint64    `json:"end_ms,omitempty"`
+    Title    string    `json:"title,omitempty"`
+    Language string    `json:"language,omitempty"`
+    Hidden   bool      `json:"hidden,omitempty"`
+    Children []Chapter `json:"children,omitempty"`
+}
+
+// Attachment is one attached file. Index is its position in Extra.Attachments,
+// the value ReadAttachment takes. Offset is the absolute file offset of the
+// FileData payload; Probe does not read the payload.
+type Attachment struct {
+    Index       int    `json:"index"`
+    Name        string `json:"name,omitempty"`
+    MimeType    string `json:"mime_type,omitempty"`
+    Description string `json:"description,omitempty"`
+    SizeBytes   int64  `json:"size_bytes"`
+    Offset      int64  `json:"offset"`
+}
 ```
 
 Decisions: tracks are addressed by `Number` (per type, 1-based, the same numbers the
 URL grammar uses: `v1`, `a2`); `Index` is the position in `Tracks`, valid for one
 `Version`. No stable container IDs (TrackUID / track_ID). The track list carries what a
 library page needs to show: language, title, codec, channels/layout, default, forced.
-`Extra` is reserved but empty until backlog B1.
+
+Extra rules (backlog B1):
+
+- **Probe only.** The serving path never reads these sections, and they are not in
+  the metadata cache or the index blob. A library scan that calls `Probe` pays for
+  them; playback does not.
+- **Where they are.** The SeekHead names Tags, Chapters and Attachments. A missing
+  or wrong entry is tolerated: the reader walks the Segment's top-level children by
+  header and skips Clusters by size.
+- **Bounded reads.** A section is read whole up to 16 MiB. Attachment payloads are
+  never read: their offset and size come from the element header.
+- **Caps.** Exceeding one truncates the list and parsing goes on; nothing fails.
+  Caps: 10000 simple tags, 10000 chapters, 1000 attachments, 64 KiB per string,
+  nesting depth 8.
+- **Corrupt is absent.** A section that is truncated or does not parse contributes
+  nothing. `Probe` still succeeds and returns the tracks.
+- **Trailing NUL padding** on strings is dropped.
+
+`ReadAttachment` returns the payload of `Extra.Attachments[index]`, read from the
+source by `ReadAt` on each `Read` and never cached. Close the reader. An index out
+of range, or an unknown id, is `ErrNotFound`. The index is valid for the `Version`
+`Probe` reported; a changed file is read as it is now.
 
 ## 4. Targets, verdicts, capabilities
 
@@ -410,7 +490,8 @@ then calls `Engine.Close()` with the configured timeout.
 ## 8. Not in this API (deferred, logged)
 
 Thumbnails, subtitle extraction, transcoding (`Mode "transcode"` is reserved),
-full Matroska metadata (backlog B1), AES-128, live/growing files.
+the Matroska Colour, Projection and ContentEncodings elements and MP4 metadata
+(backlog B1 left them out), AES-128, live/growing files.
 
 ## 9. Design history
 

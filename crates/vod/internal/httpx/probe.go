@@ -17,6 +17,7 @@ import (
 	"sort"
 
 	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/mkv"
 	"github.com/kownip/vod/internal/source"
 )
 
@@ -44,12 +45,25 @@ func metadataDocType(mr media.MetadataReader) string {
 // are mapped like a request's, but an ErrChanged never invalidates a cache
 // entry: Probe has no entry to retire.
 func (e *Engine) ProbeAsset(ctx context.Context, id string) (*Asset, string, error) {
+	asset, version, _, err := e.probeAsset(ctx, id, false)
+	return asset, version, err
+}
+
+// ProbeAssetExtra is ProbeAsset plus the Matroska extras (task B1), read from
+// the same open File. The extras are nil for a container without them (MP4,
+// WebVTT); for a Matroska or WebM file they are never nil. Nothing here is
+// cached or stored: the extras exist for Probe alone.
+func (e *Engine) ProbeAssetExtra(ctx context.Context, id string) (*Asset, string, *mkv.Extra, error) {
+	return e.probeAsset(ctx, id, true)
+}
+
+func (e *Engine) probeAsset(ctx context.Context, id string, withExtra bool) (*Asset, string, *mkv.Extra, error) {
 	f, cancel, err := e.openSource(ctx, id)
 	if err != nil {
 		if errors.Is(err, source.ErrChanged) {
-			return nil, "", Unavailable("source changed while reading %q", id)
+			return nil, "", nil, Unavailable("source changed while reading %q", id)
 		}
-		return nil, "", NotFound("failed to open %q", id)
+		return nil, "", nil, NotFound("failed to open %q", id)
 	}
 	defer func() {
 		cancel()
@@ -68,9 +82,9 @@ func (e *Engine) ProbeAsset(ctx context.Context, id string) (*Asset, string, err
 		n, rerr := f.ReadAt(head, 0)
 		if rerr != nil && n == 0 {
 			if errors.Is(rerr, source.ErrChanged) {
-				return nil, "", Unavailable("source changed while reading %q", id)
+				return nil, "", nil, Unavailable("source changed while reading %q", id)
 			}
-			return nil, "", NotFound("failed to open %q", id)
+			return nil, "", nil, NotFound("failed to open %q", id)
 		}
 		if n > 0 {
 			pf = &headCachedFile{File: f, ranges: []cachedRange{{off: 0, data: head[:n]}}}
@@ -82,15 +96,56 @@ func (e *Engine) ProbeAsset(ctx context.Context, id string) (*Asset, string, err
 		if errors.Is(err, source.ErrChanged) {
 			// No cache entry to retire; Probe just reports the retryable
 			// condition without touching the serving cache.
-			return nil, "", Unavailable("source changed while reading %q", id)
+			return nil, "", nil, Unavailable("source changed while reading %q", id)
 		}
-		return nil, "", mapDemuxerError(err)
+		return nil, "", nil, mapDemuxerError(err)
 	}
 	for i := range asset.Tracks {
 		fillBitrate(&asset.Tracks[i])
 	}
-	return asset, version, nil
+	var extra *mkv.Extra
+	if withExtra && asset.Format == media.FormatIDMKV {
+		// ReadExtra never fails: a corrupt section just contributes nothing.
+		extra = mkv.ReadExtra(pf, f.Size())
+	}
+	return asset, version, extra, nil
 }
+
+// ReadAttachment opens the payload of attachment index of id, the position in
+// Probe's Extra.Attachments, and reads it straight from the source File. The
+// payload is never cached. The caller must close the reader. An unknown id or
+// an index out of range is ErrNotFound.
+func (e *Engine) ReadAttachment(ctx context.Context, id string, index int) (io.ReadCloser, error) {
+	f, cancel, err := e.openSource(ctx, id)
+	if err != nil {
+		if errors.Is(err, source.ErrChanged) {
+			return nil, Unavailable("source changed while reading %q", id)
+		}
+		return nil, NotFound("failed to open %q", id)
+	}
+	extra := mkv.ReadExtra(f, f.Size())
+	if index < 0 || index >= len(extra.Attachments) {
+		cancel()
+		_ = f.Close()
+		return nil, NotFound("attachment %d of %q", index, id)
+	}
+	a := extra.Attachments[index]
+	return &attachmentReader{
+		SectionReader: io.NewSectionReader(f, a.Offset, a.SizeBytes),
+		close: func() error {
+			cancel()
+			return f.Close()
+		},
+	}, nil
+}
+
+// attachmentReader reads one attachment payload and releases the File on Close.
+type attachmentReader struct {
+	*io.SectionReader
+	close func() error
+}
+
+func (r *attachmentReader) Close() error { return r.close() }
 
 // maxCachedRead bounds the ranges Probe memoises: the 64 KiB identification
 // head and Matroska metadata sections (Info/Tracks/Cues). The frame window is
