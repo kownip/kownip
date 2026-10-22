@@ -84,8 +84,12 @@ func TestScanShowLifecycle(t *testing.T) {
 		t.Error("LastScanAt not recorded")
 	}
 
-	// Nothing changed: no probes and no new records.
+	// Nothing changed: no probes, no new records, no invalidations.
+	invalidatedBefore := f.invalidations()
 	expect(t, "unchanged", f.scan(), Result{Found: 4, Unchanged: 4})
+	if got := f.invalidatedSince(invalidatedBefore); len(got) != 0 {
+		t.Errorf("unchanged scan invalidated %v", got)
+	}
 	if got := f.probes(); got != 4 {
 		t.Errorf("probes after unchanged scan = %d, want 4", got)
 	}
@@ -94,7 +98,7 @@ func TestScanShowLifecycle(t *testing.T) {
 	}
 
 	// A file is replaced by different content: invalidate, re-probe, same ids.
-	invalidatedBefore := f.invalidations()
+	invalidatedBefore = f.invalidations()
 	oldVersion := f.file(wireE2).Version
 	before := f.file(wireE2)
 	f.write(wireE2, "a longer replacement")
@@ -103,8 +107,8 @@ func TestScanShowLifecycle(t *testing.T) {
 	if after.ID != before.ID || after.OwnerID != before.OwnerID || after.Version == oldVersion || after.ProbedAt.IsZero() {
 		t.Errorf("changed file = %+v (before %+v)", after, before)
 	}
-	if f.probes() != 5 || f.invalidations() != invalidatedBefore+1 {
-		t.Errorf("probes = %d, invalidations = %d", f.probes(), f.invalidations()-invalidatedBefore)
+	if got := f.invalidatedSince(invalidatedBefore); f.probes() != 5 || len(got) != 1 || got[0] != before.ID {
+		t.Errorf("probes = %d, invalidated %v, want only %s", f.probes(), got, before.ID)
 	}
 
 	// A file disappears: flagged, not deleted; the series and episodes stay.
@@ -119,8 +123,8 @@ func TestScanShowLifecycle(t *testing.T) {
 	if !f.file(wireS2).Removed() {
 		t.Error("missing file not flagged as removed")
 	}
-	if f.invalidations() != invalidatedBefore+1 {
-		t.Error("removed file not invalidated")
+	if got := f.invalidatedSince(invalidatedBefore); len(got) != 1 || got[0] != s2.ID {
+		t.Errorf("removed file: invalidated %v, want only %s", got, s2.ID)
 	}
 	if _, _, err := f.store.Locate(ctx, s2.ID); !errors.Is(err, vodengine.ErrNotFound) {
 		t.Errorf("Locate of removed file err = %v", err)

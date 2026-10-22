@@ -167,6 +167,13 @@ func (f *fixture) invalidations() int {
 	return len(f.engine.invalidated)
 }
 
+// invalidatedSince returns the ids passed to Invalidate after the first n.
+func (f *fixture) invalidatedSince(n int) []string {
+	f.engine.mu.Lock()
+	defer f.engine.mu.Unlock()
+	return append([]string(nil), f.engine.invalidated[n:]...)
+}
+
 func expect(t *testing.T, name string, got, want Result) {
 	t.Helper()
 	if len(got.Failed) != len(want.Failed) {
@@ -220,14 +227,18 @@ func TestScanLifecycle(t *testing.T) {
 		t.Error("LastScanAt not recorded")
 	}
 
-	// Nothing changed: no probes.
+	// Nothing changed: no probes, no invalidations.
+	invalidatedBefore := f.invalidations()
 	expect(t, "unchanged", f.scan(), Result{Found: 3, Unchanged: 3})
+	if got := f.invalidatedSince(invalidatedBefore); len(got) != 0 {
+		t.Errorf("unchanged scan invalidated %v", got)
+	}
 	if got := f.probes(); got != 3 {
 		t.Errorf("probes after unchanged scan = %d, want 3", got)
 	}
 
 	// A file is replaced by different content: invalidate, re-probe, same id.
-	invalidatedBefore := f.invalidations()
+	invalidatedBefore = f.invalidations()
 	f.write("Arrival (2016).mp4", "a longer replacement")
 	oldVersion := f.file("Arrival (2016).mp4").Version
 	arrival := f.file("Arrival (2016).mp4")
@@ -236,8 +247,8 @@ func TestScanLifecycle(t *testing.T) {
 	if after.ID != arrival.ID || after.Version == oldVersion || after.ProbedAt.IsZero() {
 		t.Errorf("changed file = %+v (before %+v)", after, arrival)
 	}
-	if f.probes() != 4 || f.invalidations() != invalidatedBefore+1 {
-		t.Errorf("probes = %d, invalidations = %d", f.probes(), f.invalidations()-invalidatedBefore)
+	if got := f.invalidatedSince(invalidatedBefore); f.probes() != 4 || len(got) != 1 || got[0] != arrival.ID {
+		t.Errorf("probes = %d, invalidated %v, want only %s", f.probes(), got, arrival.ID)
 	}
 
 	// A file disappears: flagged, not deleted; its movie stays.
@@ -251,8 +262,8 @@ func TestScanLifecycle(t *testing.T) {
 	if !f.file("Arrival (2016).mp4").Removed() {
 		t.Error("missing file not flagged as removed")
 	}
-	if f.invalidations() != invalidatedBefore+1 {
-		t.Error("removed file not invalidated")
+	if got := f.invalidatedSince(invalidatedBefore); len(got) != 1 || got[0] != arrival.ID {
+		t.Errorf("removed file: invalidated %v, want only %s", got, arrival.ID)
 	}
 	if _, _, err := f.store.Locate(ctx, arrival.ID); !errors.Is(err, vodengine.ErrNotFound) {
 		t.Errorf("Locate of removed file err = %v", err)
