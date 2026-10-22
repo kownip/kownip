@@ -174,11 +174,16 @@ func TestMasksMatchCodecFlags(t *testing.T) {
 		media.CodecFlag(media.CodecDTS) {
 		t.Fatalf("TS mask drifted: %x", hlsSupportedCodecsTS)
 	}
+	// Task A1 (backlog G2/G3): the DASH MP4 mask follows codecInfoFor, so
+	// MP3, DTS and FLAC join the codecs the C mask originally listed.
 	if dashSupportedCodecsMP4 != media.CodecFlag(media.CodecAVC)|
 		media.CodecFlag(media.CodecHEVC)|
 		media.CodecFlag(media.CodecAAC)|
 		media.CodecFlag(media.CodecAC3)|
-		media.CodecFlag(media.CodecEAC3) {
+		media.CodecFlag(media.CodecEAC3)|
+		media.CodecFlag(media.CodecMP3)|
+		media.CodecFlag(media.CodecDTS)|
+		media.CodecFlag(media.CodecFLAC) {
 		t.Fatalf("DASH MP4 mask drifted: %x", dashSupportedCodecsMP4)
 	}
 }

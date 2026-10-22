@@ -15,8 +15,11 @@ func TestCheck(t *testing.T) {
 		{"hls", "mpegts", []string{"hevc"}, true, false},
 		{"hls", "mpegts", []string{"h264", "flac"}, true, false},
 		{"dash", "fmp4", []string{"hevc", "eac3"}, true, true},
-		{"dash", "fmp4", []string{"mp3"}, true, false},
-		{"dash", "fmp4", []string{"flac"}, true, false},
+		// Task A1: the DASH MP4 mask now matches codecInfoFor (G2/G3).
+		{"dash", "fmp4", []string{"mp3"}, true, true},
+		{"dash", "fmp4", []string{"dts"}, true, true},
+		{"dash", "fmp4", []string{"flac"}, true, true},
+		{"dash", "fmp4", []string{"vp9"}, true, false},
 		{"dash", "webm", []string{"vp9", "opus", "av1"}, true, true},
 		{"dash", "webm", []string{"h264"}, true, false},
 		{"hls", "webm", []string{"vp9"}, false, false},

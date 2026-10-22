@@ -26,13 +26,34 @@ func SelectContainer(configured ContainerFormat, firstTrackMediaType media.Media
 	return ContainerMPEGTS
 }
 
-// SelectContainerForTracks is the caller-friendly form: it reads
-// filtered_tracks[0] off the track list. An empty list selects MPEG-TS
-// (the C never sees this — a set without tracks is rejected earlier — but
-// a total function keeps the router from branching).
+// SelectContainerForTracks is the caller-friendly form: the AUTO decision
+// starts from filtered_tracks[0] (the C reads only that one) and then scans
+// the rest of the set for a codec the MPEG-TS muxer cannot carry. The C only
+// inspects the first track, which is why a FLAC audio track behind an AVC
+// video track used to select TS and be silently dropped from the .ts
+// segments (backlog G1). An audio-first FLAC set has the same problem, so the
+// scan is over every track, not just the video ones.
+//
+// A configured container still wins: only AUTO is adjusted. An empty list
+// selects MPEG-TS (the C never sees this — a set without tracks is rejected
+// earlier — but a total function keeps the router from branching).
 func SelectContainerForTracks(configured ContainerFormat, tracks []*Track, enc EncryptionMethod) ContainerFormat {
 	if len(tracks) == 0 {
 		return ContainerMPEGTS
 	}
-	return SelectContainer(configured, tracks[0].MediaType, tracks[0].CodecID, enc)
+	container := SelectContainer(configured, tracks[0].MediaType, tracks[0].CodecID, enc)
+	if container != ContainerMPEGTS || configured != ContainerAuto {
+		return container
+	}
+	for _, t := range tracks {
+		// Subtitles are side files and never muxed into the segment
+		// container, so they do not constrain it.
+		if t.MediaType != media.MediaTypeVideo && t.MediaType != media.MediaTypeAudio {
+			continue
+		}
+		if !media.CodecInMask(t.CodecID, SupportedCodecsTS) {
+			return ContainerFMP4
+		}
+	}
+	return container
 }
