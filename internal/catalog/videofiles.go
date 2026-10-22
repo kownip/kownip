@@ -296,41 +296,49 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 		affected = append(affected, purged{seasonID: seasonID, seriesID: seriesID})
 	}
 	for _, a := range affected {
-		steps := []struct {
+		type step struct {
 			sql  string
 			args []any
-		}{
-			{`DELETE FROM episodes
-				WHERE id IN (SELECT e.id FROM episodes e
-					WHERE e.season_id = ? AND NOT EXISTS (
-						SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id))`,
-				[]any{a.seasonID, OwnerEpisode}},
-			{`DELETE FROM seasons WHERE id = ? AND NOT EXISTS (
-				SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)`,
-				[]any{a.seasonID}},
-			{`DELETE FROM series WHERE id = ? AND NOT EXISTS (
-				SELECT 1 FROM seasons se WHERE se.series_id = series.id)`,
-				[]any{a.seriesID}},
 		}
-		for _, table := range []string{"external_ids", "images"} {
-			for _, st := range []struct {
-				sql  string
-				args []any
-			}{
-				{fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id IN (SELECT e.id
-					FROM episodes e WHERE e.season_id = ? AND NOT EXISTS (
-						SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id))`, table),
-					[]any{OwnerEpisode, a.seasonID, OwnerEpisode}},
-				{fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id IN (SELECT se.id
-					FROM seasons se WHERE se.id = ?)`, table), []any{OwnerSeason, a.seasonID}},
-				{fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id = ?`, table),
-					[]any{OwnerSeries, a.seriesID}},
-			} {
-				if _, err := tx.ExecContext(ctx, s.q(st.sql), st.args...); err != nil {
-					return 0, fmt.Errorf("catalog: purge: %w", err)
-				}
+		var steps []step
+		// refs deletes the external ids and images of the rows the guard
+		// selects, so one level's refs only go when that level itself goes.
+		refs := func(ownerKind, guard string, guardArgs ...any) {
+			for _, table := range []string{"external_ids", "images"} {
+				steps = append(steps, step{
+					sql:  fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id IN (%s)`, table, guard),
+					args: append([]any{ownerKind}, guardArgs...),
+				})
 			}
 		}
+		episodeEmpty := `SELECT e.id FROM episodes e
+			WHERE e.season_id = ? AND NOT EXISTS (
+				SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id)`
+		seasonEmpty := `SELECT id FROM seasons WHERE id = ? AND NOT EXISTS (
+			SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)`
+		seriesEmpty := `SELECT id FROM series WHERE id = ? AND NOT EXISTS (
+			SELECT 1 FROM seasons se WHERE se.series_id = series.id)`
+
+		// Level order matters: episodes and their refs first, then the season
+		// and its refs, then the series and its refs, so each level is judged
+		// after the level below it is gone.
+		refs(OwnerEpisode, episodeEmpty, a.seasonID, OwnerEpisode)
+		steps = append(steps, step{
+			sql:  `DELETE FROM episodes WHERE id IN (` + episodeEmpty + `)`,
+			args: []any{a.seasonID, OwnerEpisode},
+		})
+		refs(OwnerSeason, seasonEmpty, a.seasonID)
+		steps = append(steps, step{
+			sql: `DELETE FROM seasons WHERE id = ? AND NOT EXISTS (
+				SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)`,
+			args: []any{a.seasonID},
+		})
+		refs(OwnerSeries, seriesEmpty, a.seriesID)
+		steps = append(steps, step{
+			sql: `DELETE FROM series WHERE id = ? AND NOT EXISTS (
+				SELECT 1 FROM seasons se WHERE se.series_id = series.id)`,
+			args: []any{a.seriesID},
+		})
 		for _, st := range steps {
 			if _, err := tx.ExecContext(ctx, s.q(st.sql), st.args...); err != nil {
 				return 0, fmt.Errorf("catalog: purge: %w", err)

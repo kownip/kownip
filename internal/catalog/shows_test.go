@@ -122,6 +122,77 @@ func TestPurgeRemovedShows(t *testing.T) {
 	}
 }
 
+func TestPurgeRemovedKeepsLiveSeriesRefs(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	lib := mustShowLibrary(t, s)
+	ser := mustSeries(t, s, lib, "Kept", 2020)
+	season := mustSeason(t, s, ser, 1)
+	purgedEp := mustEpisode(t, s, season, 1, "One")
+	liveEp := mustEpisode(t, s, season, 2, "Two")
+	purgedFile := mustEpisodeFile(t, s, lib, purgedEp, "kept-1.mkv")
+	mustEpisodeFile(t, s, lib, liveEp, "kept-2.mkv")
+
+	// The whole chain carries metadata; only the purged episode loses its own.
+	for _, o := range []struct{ kind, id string }{
+		{OwnerSeries, ser.ID},
+		{OwnerSeason, season.ID},
+		{OwnerEpisode, purgedEp.ID},
+	} {
+		if err := s.SetExternalID(ctx, o.kind, o.id, "tmdb", o.id); err != nil {
+			t.Fatal(err)
+		}
+		if err := s.ReplaceImages(ctx, o.kind, o.id, ImagePoster, []Image{{FilePath: o.id + ".jpg"}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := s.MarkFileRemoved(ctx, purgedFile.ID, time.UnixMilli(1000)); err != nil {
+		t.Fatal(err)
+	}
+
+	n, err := s.PurgeRemoved(ctx, lib.ID, time.UnixMilli(9000))
+	if err != nil || n != 1 {
+		t.Fatalf("PurgeRemoved = %d, %v; want 1", n, err)
+	}
+	if _, err := s.GetSeries(ctx, ser.ID); err != nil {
+		t.Errorf("the live series was swept: %v", err)
+	}
+	if _, err := s.GetSeason(ctx, season.ID); err != nil {
+		t.Errorf("the live season was swept: %v", err)
+	}
+	if _, err := s.GetEpisode(ctx, liveEp.ID); err != nil {
+		t.Errorf("the live episode was swept: %v", err)
+	}
+	for _, o := range []struct{ kind, id string }{
+		{OwnerSeries, ser.ID},
+		{OwnerSeason, season.ID},
+	} {
+		ids, err := s.ExternalIDs(ctx, o.kind, o.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if ids["tmdb"] != o.id {
+			t.Errorf("%s external ids = %v, want tmdb %q kept", o.kind, ids, o.id)
+		}
+		imgs, err := s.ListImages(ctx, o.kind, o.id)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if len(imgs) != 1 {
+			t.Errorf("%s images = %d, want the live poster", o.kind, len(imgs))
+		}
+	}
+	if _, err := s.GetEpisode(ctx, purgedEp.ID); !errors.Is(err, ErrNotFound) {
+		t.Errorf("the purged episode still exists: %v", err)
+	}
+	if ids, err := s.ExternalIDs(ctx, OwnerEpisode, purgedEp.ID); err != nil || len(ids) != 0 {
+		t.Errorf("purged episode external ids = %v, %v; want none", ids, err)
+	}
+	if imgs, err := s.ListImages(ctx, OwnerEpisode, purgedEp.ID); err != nil || len(imgs) != 0 {
+		t.Errorf("purged episode images = %d, %v; want none", len(imgs), err)
+	}
+}
+
 func TestSeriesRoundTrip(t *testing.T) {
 	ctx := context.Background()
 	s := newTestStore(t)
