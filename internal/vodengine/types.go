@@ -1,208 +1,68 @@
 package vodengine
 
-// Public DTOs, copied from github.com/kownip/vod/api_types.go (docs/api.md
-// §3-§5) so moss can depend on an interface instead of the vod module. Keep
-// names, JSON tags and error values in sync until vod stage 8 exports Engine.
+// vod's public types, re-exported as aliases so moss code keeps writing
+// vodengine.MediaInfo while *vod.Engine satisfies Engine directly. They used
+// to be copies; aliases cannot drift from github.com/kownip/vod.
 
-import (
-	"errors"
-	"time"
+import "github.com/kownip/vod"
+
+type (
+	MediaInfo       = vod.MediaInfo
+	Track           = vod.Track
+	TrackType       = vod.TrackType
+	VideoInfo       = vod.VideoInfo
+	AudioInfo       = vod.AudioInfo
+	Extra           = vod.Extra
+	Protocol        = vod.Protocol
+	Packager        = vod.Packager
+	Mode            = vod.Mode
+	Target          = vod.Target
+	Verdict         = vod.Verdict
+	TrackVerdict    = vod.TrackVerdict
+	Reason          = vod.Reason
+	Capabilities    = vod.Capabilities
+	CapabilityEntry = vod.CapabilityEntry
+	RequestEvent    = vod.RequestEvent
+	LoadEvent       = vod.LoadEvent
+
+	// Source opens media items by ID; File is one opened item. moss implements
+	// both (see internal/storage/local).
+	Source = vod.Source
+	File   = vod.File
+
+	// Authorizer runs on every request the handler serves; Hooks report what
+	// vod did.
+	Authorizer = vod.Authorizer
+	Hooks      = vod.Hooks
 )
-
-// MediaInfo is one probed media item: container facts plus the track list a
-// library page needs, keyed to the content version it was read from.
-type MediaInfo struct {
-	ID         string  `json:"id"`
-	Container  string  `json:"container"` // "mp4", "matroska", "webm", "webvtt"
-	Version    string  `json:"version"`   // File.Version() at probe time
-	SizeBytes  int64   `json:"size_bytes"`
-	DurationMS uint64  `json:"duration_ms"`
-	BitrateBPS uint64  `json:"bitrate_bps"` // 0 if unknown
-	Tracks     []Track `json:"tracks"`
-	Extra      *Extra  `json:"extra,omitempty"` // reserved for B1, see below
-}
-
-// Track is one elementary stream. Tracks are addressed by Number, not by a
-// container id: Number is the per-type 1-based ordinal the URL grammar and
-// Target use (v1, a2), while Index is the position in MediaInfo.Tracks and is
-// only meaningful for one Version.
-type Track struct {
-	Index          int        `json:"index"`              // position in Tracks, stable per Version
-	Number         int        `json:"number"`             // 1-based ordinal within Type; the v1/a2 number the URL grammar and Target use
-	Type           TrackType  `json:"type"`               // "video" | "audio" | "subtitle"
-	Codec          string     `json:"codec"`              // RFC 6381, e.g. "avc1.640028", "mp4a.40.2"; empty for subtitles (see SubtitleFormat)
-	CodecName      string     `json:"codec_name"`         // "h264", "aac", "hevc", ...
-	Language       string     `json:"language,omitempty"` // ISO 639-2
-	Title          string     `json:"title,omitempty"`
-	Default        bool       `json:"default"`
-	Forced         bool       `json:"forced,omitempty"`          // subtitles: forced narrative track
-	SubtitleFormat string     `json:"subtitle_format,omitempty"` // "webvtt", "srt", "ass", "pgs", ... (image-based formats are unservable until transcode)
-	DurationMS     uint64     `json:"duration_ms"`
-	BitrateBPS     uint64     `json:"bitrate_bps"`
-	Video          *VideoInfo `json:"video,omitempty"` // Width, Height, FrameRate, HDR
-	Audio          *AudioInfo `json:"audio,omitempty"` // Channels, SampleRate, Layout
-}
-
-// TrackType is the media type of a Track.
-type TrackType string
 
 const (
-	TrackVideo    TrackType = "video"
-	TrackAudio    TrackType = "audio"
-	TrackSubtitle TrackType = "subtitle"
+	TrackVideo    = vod.TrackVideo
+	TrackAudio    = vod.TrackAudio
+	TrackSubtitle = vod.TrackSubtitle
+
+	ProtocolHLS  = vod.ProtocolHLS
+	ProtocolDASH = vod.ProtocolDASH
+
+	PackagerMPEGTS = vod.PackagerMPEGTS
+	PackagerFMP4   = vod.PackagerFMP4
+	PackagerWebM   = vod.PackagerWebM
+
+	ModeRemux     = vod.ModeRemux
+	ModeTranscode = vod.ModeTranscode
+
+	ReasonCodecUnsupportedForTarget = vod.ReasonCodecUnsupportedForTarget
+	ReasonNoAVTracks                = vod.ReasonNoAVTracks
+	ReasonSubtitleOnly              = vod.ReasonSubtitleOnly
+	ReasonSubtitleImageBased        = vod.ReasonSubtitleImageBased
+	ReasonContainerUnsupported      = vod.ReasonContainerUnsupported
 )
 
-// VideoInfo is the video-specific half of a Track. The zero value means
-// "unknown"; FrameRate is 0 for a variable or unknown rate.
-type VideoInfo struct {
-	Width     int     `json:"width"`
-	Height    int     `json:"height"`
-	FrameRate float64 `json:"frame_rate"`
-	HDR       string  `json:"hdr"` // "" (SDR) | "hdr10" | "hlg" | "dolby_vision"
-}
-
-// AudioInfo is the audio-specific half of a Track.
-type AudioInfo struct {
-	Channels   int    `json:"channels"`
-	SampleRate int    `json:"sample_rate"`
-	Layout     string `json:"layout"` // "mono", "stereo", "5.1", ...
-}
-
-// Extra is where B1 (docs/backlog.md) lands: Tags, Chapters, Attachments.
-// Declared now as an empty struct so adding fields is not a breaking change.
-type Extra struct{}
-
-// Protocol is the streaming protocol a Target asks for.
-type Protocol string
-
-const (
-	ProtocolHLS  Protocol = "hls"
-	ProtocolDASH Protocol = "dash"
-)
-
-// Packager is the segment container a Target asks for.
-type Packager string
-
-const (
-	PackagerMPEGTS Packager = "mpegts"
-	PackagerFMP4   Packager = "fmp4"
-	PackagerWebM   Packager = "webm"
-)
-
-// Mode distinguishes a remux (the current engine) from a transcode (reserved,
-// never returned yet).
-type Mode string
-
-const (
-	ModeRemux     Mode = "remux"
-	ModeTranscode Mode = "transcode"
-)
-
-// Target is one way to serve an item: a protocol and packager, plus the track
-// selection the media server made from MediaInfo before requesting the stream.
-type Target struct {
-	Protocol Protocol `json:"protocol"`
-	Packager Packager `json:"packager"`
-
-	// Track selection, made by the media server from MediaInfo before the
-	// stream is requested (library page choice or saved preference). Numbers
-	// are Track.Number. With all three zero, the manifest lists every track and
-	// the container's own defaults apply.
-	Video    int `json:"video,omitempty"`    // 0 = default video track
-	Audio    int `json:"audio,omitempty"`    // 0 = default audio track
-	Subtitle int `json:"subtitle,omitempty"` // 0 = no subtitle selected (none is the default)
-
-	// OnlySelected true lists only the selected tracks; false makes the
-	// selected tracks the defaults and keeps the rest listed so a player menu
-	// can switch.
-	OnlySelected bool `json:"only_selected,omitempty"`
-}
-
-// Verdict answers whether (and how) a Target can serve an item, with one
-// TrackVerdict per MediaInfo track.
-type Verdict struct {
-	OK     bool           `json:"ok"`
-	Mode   Mode           `json:"mode"`   // meaningful only if OK
-	Tracks []TrackVerdict `json:"tracks"` // one per MediaInfo track
-}
-
-// TrackVerdict says whether one track would appear in the manifest for the
-// Target, and if not, why.
-type TrackVerdict struct {
-	Index  int    `json:"index"`
-	Served bool   `json:"served"`
-	Reason Reason `json:"reason,omitempty"` // set when !Served
-}
-
-// Reason is a stable, machine-readable code. Image-based subtitles are refused
-// with ReasonSubtitleImageBased for now; once transcode exists the same track
-// can get a verdict of OK with Mode ModeTranscode (burned into the video).
-type Reason string
-
-const (
-	ReasonCodecUnsupportedForTarget Reason = "codec_unsupported_for_target"
-	ReasonNoAVTracks                Reason = "no_av_tracks"
-	ReasonSubtitleOnly              Reason = "subtitle_only"
-	ReasonSubtitleImageBased        Reason = "subtitle_image_based"
-	ReasonContainerUnsupported      Reason = "container_unsupported"
-)
-
-// Capabilities advertises the (Target, codec) pairs this build can serve.
-type Capabilities struct {
-	Version int               `json:"version"` // bumped when the matrix changes
-	Entries []CapabilityEntry `json:"entries"`
-}
-
-// CapabilityEntry is one row of the capability matrix.
-type CapabilityEntry struct {
-	Target Target `json:"target"`
-	Codec  string `json:"codec"` // codec_name, e.g. "h264"
-	Mode   Mode   `json:"mode"`
-}
-
-// RequestEvent describes one served request.
-type RequestEvent struct {
-	ID      string // the item ID
-	Kind    string // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle"
-	Segment int    // segment number for Kind "segment", else 0
-	Status  int    // HTTP status written
-	Bytes   int64  // body bytes written
-	Range   bool   // request carried a Range header
-	// StartMS, EndMS is the media time covered by a "segment"/"fragment"
-	// response, else 0. Optional: lets the media server map a request to a
-	// position; a rough signal only, players fetch ahead, so real watch time
-	// comes from player heartbeats.
-	StartMS, EndMS uint64
-	Duration       time.Duration // total handler time
-	Err            error         // set when Status >= 400; a typed error where one applies
-}
-
-// LoadEvent describes one metadata load. It fires only on a memory miss, never
-// per request.
-type LoadEvent struct {
-	ID      string
-	Version string // File.Version() the metadata belongs to
-	// Source is "index" (database hit) or "parse" (read from the file: a full
-	// cold parse for MKV, a metadata read for MP4).
-	Source string
-	// IndexSaved is set for a Source "parse" of an MKV with IndexDB set:
-	// whether the save succeeded.
-	IndexSaved  bool
-	ReadAtCalls int   // File.ReadAt calls made by this load
-	BytesRead   int64 // bytes read from the File by this load
-	Duration    time.Duration
-	Err         error
-}
-
+// The error values are vod's own, so errors.Is matches across the boundary.
 var (
-	// ErrNotFound reports an unknown item ID.
-	ErrNotFound = errors.New("vod: not found")
-	// ErrUnauthorized makes the Authorizer answer 401.
-	ErrUnauthorized = errors.New("vod: unauthorized")
-	// ErrForbidden makes the Authorizer answer 403.
-	ErrForbidden = errors.New("vod: forbidden")
-	// ErrUnsupportedFormat reports a container the engine cannot read.
-	ErrUnsupportedFormat = errors.New("vod: unsupported container format")
-	// ErrUnsupportedCodec reports a codec the target cannot carry.
-	ErrUnsupportedCodec = errors.New("vod: unsupported codec for target")
+	ErrNotFound          = vod.ErrNotFound
+	ErrUnauthorized      = vod.ErrUnauthorized
+	ErrForbidden         = vod.ErrForbidden
+	ErrUnsupportedFormat = vod.ErrUnsupportedFormat
+	ErrUnsupportedCodec  = vod.ErrUnsupportedCodec
 )

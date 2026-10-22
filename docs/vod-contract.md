@@ -1,6 +1,10 @@
 # moss — vod contract (brief for a build agent)
 
-Status: spec only. moss = media operations server suite.
+Status: vod stage 8 has shipped and moss uses the real engine. `internal/vodengine` now holds the
+`Engine` interface plus aliases of vod's public types (no copies), `go.mod` has
+`replace github.com/kownip/vod => ../vod` until vod is tagged, and `internal/app` builds `vod.New(...)`
+over `storage/local`. The text below is the original brief and is kept for the rules in §3-§5.
+moss = media operations server suite.
 
 ## 1. What you are building
 A Plex/Jellyfin-style media server in Go. It owns: library (scan, catalog, metadata,

@@ -252,7 +252,6 @@ func TestNewRejectsBadInput(t *testing.T) {
 	}{
 		{"missing signing key", func() config.Config { c := valid; c.SigningKey = secrets.Secret{}; return c },
 			Deps{Engine: fakeEngine{}}, "MOSS_SIGNING_KEY"},
-		{"no engine", func() config.Config { return valid }, Deps{}, "Engine"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

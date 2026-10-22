@@ -18,12 +18,16 @@ import (
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/platform/jobs"
+	"github.com/kownip/moss/internal/storage/local"
 	"github.com/kownip/moss/internal/vodengine"
+	"github.com/kownip/vod"
 )
 
 // Deps are the things New cannot build from configuration alone.
 type Deps struct {
-	// Engine probes and packages media (vod, or its stub). Required.
+	// Engine probes and packages media. Nil means the real vod engine, built
+	// over the catalog's files; tests inject a fake or the stub. An injected
+	// engine belongs to the caller, which closes it.
 	Engine vodengine.Engine
 	// Logger receives logs from every service; nil means slog.Default().
 	Logger *slog.Logger
@@ -37,9 +41,12 @@ type App struct {
 	Config   config.Config
 	DB       *sql.DB
 	Store    *catalog.Store
+	Engine   vodengine.Engine
 	Jobs     *jobs.Runner
 	Scans    *scan.Manager
 	Metadata *metadata.Manager
+
+	ownsEngine bool
 }
 
 // New creates the data directory, opens the database and applies migrations,
@@ -48,9 +55,6 @@ type App struct {
 func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
-	}
-	if deps.Engine == nil {
-		return nil, errors.New("app: an Engine is required")
 	}
 	logger := deps.Logger
 	if logger == nil {
@@ -70,10 +74,20 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	}
 	store := catalog.NewStore(database)
 
+	engine, ownsEngine := deps.Engine, false
+	if engine == nil {
+		built, err := newVodEngine(cfg, database, store, logger)
+		if err != nil {
+			_ = database.Close()
+			return nil, err
+		}
+		engine, ownsEngine = built, true
+	}
+
 	runner := jobs.NewRunner()
 	runner.Logger = logger
 
-	scanner := scan.New(store, deps.Engine)
+	scanner := scan.New(store, engine)
 	scanner.Logger = logger
 
 	// The provider is always registered: without a key it answers
@@ -88,14 +102,44 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Config:   cfg,
 		DB:       database,
 		Store:    store,
+		Engine:   engine,
 		Jobs:     runner,
 		Scans:    scan.NewManager(scanner, runner),
 		Metadata: metadata.NewManager(svc, runner),
+
+		ownsEngine: ownsEngine,
 	}, nil
 }
 
-// Close stops running jobs, waits for them, then closes the database.
+// newVodEngine builds the real vod engine over the catalog: vod asks the local
+// Source for a file by its video_files id, and keeps its MKV index in the same
+// database. The Authorizer is nil, which vod treats as "allow every request";
+// real checks arrive with accounts.
+func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, logger *slog.Logger) (*vod.Engine, error) {
+	dialect := vod.IndexSQLite
+	if cfg.DBDriver == "postgres" {
+		dialect = vod.IndexPostgres
+	}
+	engine, err := vod.New(vod.Options{
+		Source:            local.New(store),
+		SegmentDurationMS: cfg.SegmentDurationMS,
+		IndexDB:           database,
+		IndexDialect:      dialect,
+		Logger:            logger,
+	})
+	if err != nil {
+		return nil, fmt.Errorf("app: vod engine: %w", err)
+	}
+	return engine, nil
+}
+
+// Close stops running jobs, waits for them, closes the engine if App built it,
+// then closes the database.
 func (a *App) Close() error {
 	a.Jobs.Close()
-	return a.DB.Close()
+	var engineErr error
+	if a.ownsEngine {
+		engineErr = a.Engine.Close()
+	}
+	return errors.Join(engineErr, a.DB.Close())
 }
