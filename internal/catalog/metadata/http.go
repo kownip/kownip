@@ -19,14 +19,14 @@ func (m *Manager) Routes(r api.Router) {
 // already running for the library is a 409 carrying that job.
 func (m *Manager) handleStart(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
-	job, err := m.Start(r.Context(), id)
+	job, err := m.StartLibrary(r.Context(), id)
 	switch {
 	case errors.Is(err, ErrAlreadyRunning):
 		return api.Conflict("already_running", "a metadata refresh is already running for this library").WithDetails(job)
 	case errors.Is(err, catalog.ErrNotFound):
 		return api.NotFound("library not found")
 	case errors.Is(err, ErrUnsupportedLibrary):
-		return api.BadRequest("unsupported_library", "metadata refresh supports movies libraries only")
+		return api.BadRequest("unsupported_library", "metadata refresh supports movies and shows libraries only")
 	case errors.Is(err, jobs.ErrClosed):
 		return api.Errorf(http.StatusServiceUnavailable, "shutting_down", "the server is shutting down")
 	case err != nil:

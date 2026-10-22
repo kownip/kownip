@@ -473,8 +473,18 @@ func TestMetadataRefreshThroughTheAPI(t *testing.T) {
 	if err := e.app.Store.CreateLibrary(context.Background(), &shows); err != nil {
 		t.Fatal(err)
 	}
-	if status, body, _ := e.call("POST", "/api/v1/libraries/"+shows.ID+"/metadata/refresh", nil); status != 400 || str(body, "error", "code") != "unsupported_library" {
-		t.Errorf("refresh of a shows library = %d %v", status, body)
+	series := catalog.Series{LibraryID: shows.ID, Title: "Show", SortTitle: "Show", Year: 2000}
+	if err := e.app.Store.CreateSeries(context.Background(), &series); err != nil {
+		t.Fatal(err)
+	}
+	status, seriesJob, _ := e.call("POST", "/api/v1/libraries/"+shows.ID+"/metadata/refresh", nil)
+	if status != 202 || str(seriesJob, "state") != "running" {
+		t.Fatalf("start shows refresh = %d %v", status, seriesJob)
+	}
+	// The app has no TMDB key, so the series is skipped and nothing is requested.
+	seriesDone := e.waitState("/api/v1/libraries/"+shows.ID+"/metadata/refresh", "succeeded")
+	if num(seriesDone, "result", "skipped") != 1 || num(seriesDone, "result", "matched") != 0 || num(seriesDone, "progress", "total") != 1 {
+		t.Errorf("finished shows refresh = %v", seriesDone)
 	}
 	if status, _, _ := e.call("POST", "/api/v1/libraries/nope/metadata/refresh", nil); status != 404 {
 		t.Errorf("refresh of an unknown library = %d, want 404", status)

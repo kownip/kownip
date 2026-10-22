@@ -13,12 +13,12 @@ import (
 // JobKind tags metadata refresh jobs in the shared job runner.
 const JobKind = "metadata"
 
-// ErrUnsupportedLibrary is returned by Start or StartSeries for a library of
-// the wrong kind.
+// ErrUnsupportedLibrary is returned by Start, StartSeries or StartLibrary for
+// a library of the wrong kind.
 var ErrUnsupportedLibrary = errors.New("metadata: unsupported library kind")
 
-// ErrAlreadyRunning is returned by Start or StartSeries when the library is
-// being refreshed; the Job returned alongside it is the running one.
+// ErrAlreadyRunning is returned by Start, StartSeries or StartLibrary when the
+// library is being refreshed; the Job returned alongside it is the running one.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one library refresh.
@@ -63,8 +63,7 @@ func (m *Manager) Start(ctx context.Context, libraryID string) (Job, error) {
 }
 
 // StartSeries begins refreshing every series of a shows library in the
-// background. It mirrors Start; the HTTP layer for it is left to the shows
-// browse task.
+// background. It mirrors Start.
 func (m *Manager) StartSeries(ctx context.Context, libraryID string) (Job, error) {
 	lib, err := m.svc.store.GetLibrary(ctx, libraryID)
 	if err != nil {
@@ -76,6 +75,30 @@ func (m *Manager) StartSeries(ctx context.Context, libraryID string) (Job, error
 	return m.start(libraryID, func(ctx context.Context, report func(Progress)) (Result, error) {
 		return m.svc.RefreshSeriesLibrary(ctx, libraryID, report)
 	})
+}
+
+// StartLibrary begins refreshing every item of the library in the background,
+// dispatching on its kind: movies get the movie refresh and shows the series
+// refresh. If that library is already being refreshed it returns the running
+// job and ErrAlreadyRunning. ctx only covers the up-front library lookup; the
+// refresh itself outlives the caller's request.
+func (m *Manager) StartLibrary(ctx context.Context, libraryID string) (Job, error) {
+	lib, err := m.svc.store.GetLibrary(ctx, libraryID)
+	if err != nil {
+		return Job{}, fmt.Errorf("metadata: %w", err)
+	}
+	switch lib.Kind {
+	case catalog.KindMovies:
+		return m.start(libraryID, func(ctx context.Context, report func(Progress)) (Result, error) {
+			return m.svc.RefreshLibrary(ctx, libraryID, report)
+		})
+	case catalog.KindShows:
+		return m.start(libraryID, func(ctx context.Context, report func(Progress)) (Result, error) {
+			return m.svc.RefreshSeriesLibrary(ctx, libraryID, report)
+		})
+	default:
+		return Job{}, fmt.Errorf("%w: library %q is %q, only movies and shows libraries are supported", ErrUnsupportedLibrary, lib.Name, lib.Kind)
+	}
 }
 
 // start runs one library refresh as a job, sharing the one-per-library rule

@@ -54,7 +54,7 @@ understands `1x02`, scene style, and multi-episode files).
 ```sh
 curl -s -X POST localhost:8080/api/v1/libraries \
   -d '{"name":"Series","kind":"shows","root_path":"/media/series"}'     # -> {"id": "<lib>", ...}
-curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # series/seasons/episodes from TMDB
+curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # series/seasons/episodes from TMDB; needs a TMDB key
 curl -s "localhost:8080/api/v1/libraries/<lib>/series?limit=50"         # browse; follow next_cursor
 curl -s localhost:8080/api/v1/series/<series>                           # detail with seasons
 curl -s localhost:8080/api/v1/seasons/<season>/episodes                 # episodes of one season
