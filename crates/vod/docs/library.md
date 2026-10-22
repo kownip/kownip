@@ -31,6 +31,7 @@ e, err := vod.New(vod.Options{
     SegmentDurationMS: 4000,                            // 0 => 4000
     RevalidateAfter:   2 * time.Second,                // 0 => 2s
     CacheSize:         64,                              // 0 => 64 parsed assets
+    CacheBytes:        0,                               // optional byte cap on top; 0 = none
     Logger:            slog.Default(),                  // nil => slog.Default()
     CloseTimeout:      30 * time.Second,                // 0 => 30s
 })
@@ -212,7 +213,7 @@ force-closes the remaining `File`s and returns an error wrapping
    `http.StripPrefix("/video", e.Handler())` works at any depth. `Location`
    returns the path under that mount.
 5. **Memory:** the cache holds frame tables (plus the moov for MP4), never media
-   bytes. `CacheSize` bounds entries (default 64); the byte cap is backlog B3.
+   bytes. `CacheSize` bounds entries (default 64); `CacheBytes` adds an optional estimated-byte cap (default 0 = none).
    MP4 manifests read metadata only and segments read one span; a cold Matroska
    parse still reads the whole file (backlog C1), then serves samples on demand.
    With `IndexDB`, a second process reads the index from the database instead.

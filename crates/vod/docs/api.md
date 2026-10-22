@@ -73,7 +73,7 @@ type Options struct {
     Root              string        // directory shorthand for DirSource; exactly one of Root/Source
     Source            Source        // required (or Root)
     SegmentDurationMS uint64        // 0 => 4000
-    CacheSize         int           // memory tier, parsed-asset entries; 0 => 64 (byte cap deferred, backlog B3)
+    CacheSize         int           // memory tier, parsed-asset entries; 0 => 64 ; CacheBytes adds an optional byte cap (0 = none)
     RevalidateAfter   time.Duration // staleness window; 0 => 2s, negative => every request
     IndexDB           *sql.DB       // optional persistent MKV index (stage 4b): memory -> DB -> cold parse;
                                     // vod owns its table, no driver import; SQLite or Postgres only
