@@ -26,7 +26,7 @@ func authorizerHandler(t *testing.T, authorize vod.Authorizer) (http.Handler, *[
 	root := snapshotCorpusDir(t)
 	var mu sync.Mutex
 	var calls []authCall
-	h, err := vod.New(vod.Options{
+	e, err := vod.New(vod.Options{
 		Root: root,
 		Authorizer: func(r *http.Request, id string) error {
 			mu.Lock()
@@ -38,7 +38,7 @@ func authorizerHandler(t *testing.T, authorize vod.Authorizer) (http.Handler, *[
 	if err != nil {
 		t.Fatalf("vod.New: %v", err)
 	}
-	return h, &calls, &mu
+	return e.Handler(), &calls, &mu
 }
 
 // TestAuthorizerRunsOnEveryRequestShape covers the master, index, segment,
@@ -143,7 +143,7 @@ func TestAuthorizerRunsBeforeOpen(t *testing.T) {
 	if err != nil {
 		t.Fatalf("vod.New: %v", err)
 	}
-	if rec := get(t, plain, "/hls/does-not-exist.mp4/master.m3u8"); rec.Code != http.StatusNotFound {
+	if rec := get(t, plain.Handler(), "/hls/does-not-exist.mp4/master.m3u8"); rec.Code != http.StatusNotFound {
 		t.Errorf("missing item without authorizer: status = %d, want 404", rec.Code)
 	}
 }

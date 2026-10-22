@@ -5,7 +5,7 @@ import (
 	"encoding/binary"
 	"encoding/hex"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -40,15 +40,15 @@ type replaceReply struct {
 // observed immediately rather than after the production window.
 func newTestHandler(t *testing.T, root string, revalidate time.Duration) http.Handler {
 	t.Helper()
-	h, err := vod.New(vod.Options{
+	e, err := vod.New(vod.Options{
 		Root:            root,
 		RevalidateAfter: revalidate,
-		Logger:          log.New(io.Discard, "", 0),
+		Logger:          slog.New(slog.NewTextHandler(io.Discard, nil)),
 	})
 	if err != nil {
 		t.Fatalf("vod.New(root=%q, RevalidateAfter=%v): %v", root, revalidate, err)
 	}
-	return h
+	return e.Handler()
 }
 
 // replaceCorpusDir locates the generated corpus. Unlike the older helpers in

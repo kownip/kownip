@@ -3,8 +3,28 @@ package main
 import (
 	"net/http"
 	"net/http/httptest"
+	"path/filepath"
 	"testing"
 )
+
+// TestOpenIndexDB pins the -index-db plumbing: a path becomes a usable SQLite
+// handle, and an unusable path is an error rather than a silent memory-only
+// start.
+func TestOpenIndexDB(t *testing.T) {
+	db, err := openIndexDB(filepath.Join(t.TempDir(), "index.db"))
+	if err != nil {
+		t.Fatalf("openIndexDB: %v", err)
+	}
+	defer db.Close()
+	var one int
+	if err := db.QueryRow("SELECT 1").Scan(&one); err != nil || one != 1 {
+		t.Fatalf("database is not usable: %v (one=%d)", err, one)
+	}
+
+	if _, err := openIndexDB(filepath.Join(t.TempDir(), "missing", "dir", "index.db")); err == nil {
+		t.Error("openIndexDB on a nonexistent directory succeeded")
+	}
+}
 
 func TestRewriteLegacyPath(t *testing.T) {
 	cases := []struct {

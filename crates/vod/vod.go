@@ -1,31 +1,37 @@
 // Package vod embeds the VOD server in another Go program.
 //
-// Everything else in this module lives under internal/, which Go's import
+// Everything except this package lives under internal/, which Go's import
 // rules make unreachable from a different module - so a media server cannot
 // import the engine or the HTTP layer directly, by design. This package is the
-// supported entry point: it returns an ordinary http.Handler that serves the
-// same URL grammar and the same bytes as the vod binary, which is byte-verified
+// supported entry point: New returns an Engine whose Handler serves the same
+// URL grammar and the same bytes as the vod binary, which is byte-verified
 // against the reference implementation (see docs/parity-report.md).
 //
-// The handler owns exactly one namespace: paths beginning with /local/. Mount
-// it there and let your own routes own everything else:
+// The handler owns one namespace: paths of the form
+// /<hls|hlsfmp4|dash>/<id>/<artifact> (docs/api.md §6). It serves them without
+// a prefix, so mount it where you like:
 //
-//	handler, err := vod.New(vod.Options{Root: "/srv/vod"})
+//	e, err := vod.New(vod.Options{Source: vod.DirSource{Root: "/srv/vod"}})
 //	if err != nil {
 //		log.Fatal(err)
 //	}
-//	mux.Handle("/local/", handler)
+//	defer e.Close()
+//	mux.Handle("/video/", http.StripPrefix("/video", e.Handler()))
 //
-// Manifests contain absolute URLs built from the request's Host and scheme, so
-// the mount path and the Host header must be the ones clients use. If TLS is
-// terminated in front of this handler, the playlists will advertise http://
-// unless the process itself terminates TLS - see docs/library.md.
+// Manifests contain only relative URLs (the bare artifact names, e.g.
+// "index-v1-a1.m3u8"), so the mount prefix and origin never leak into a
+// playlist. Location returns such a relative path for a Target; the media
+// server prepends its own mount and signs it. Playlists are safe behind TLS
+// termination because they carry no scheme at all.
 package vod
 
 import (
+	"context"
+	"database/sql"
 	"errors"
 	"fmt"
 	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -33,6 +39,7 @@ import (
 
 	"github.com/kownip/vod/internal/httpx"
 	"github.com/kownip/vod/internal/httpx/server"
+	"github.com/kownip/vod/internal/indexstore"
 	"github.com/kownip/vod/internal/source"
 )
 
@@ -50,13 +57,13 @@ type DirSource = source.DirSource
 // an unknown or unreadable ID.
 var ErrNotFound = source.ErrNotFound
 
-// Options configures the handler returned by New.
+// Options configures the Engine returned by New.
 type Options struct {
 	// Root is the directory holding the source files.
 	//
 	// Only files directly inside it are addressable: the URL grammar treats
-	// the file name as a single path component (/local/hls/content/<file>/...),
-	// so a nested library tree needs a flat publication directory of links.
+	// the file name as a single path component (/<proto>/<id>/<artifact>), so
+	// a nested library tree needs a flat publication directory of links.
 	// Anything readable under Root is streamable to anyone who can reach the
 	// handler; this directory is the exposure boundary.
 	//
@@ -73,6 +80,11 @@ type Options struct {
 	// means 4000, the value every test baseline was recorded with.
 	SegmentDurationMS uint64
 
+	// CacheSize is the metadata cache capacity in parsed-asset entries. Zero
+	// means 64. The cache holds frame tables (plus the moov for MP4), never
+	// media bytes; the byte cap is backlog B3.
+	CacheSize int
+
 	// RevalidateAfter is the staleness window of the metadata cache: a cached
 	// file is re-checked against Source.File.Version once it is older than
 	// this. Zero means the default 2 s; a negative value re-checks on every
@@ -84,6 +96,17 @@ type Options struct {
 	// metadata was parsed from, so responses are never a mix of old tables and
 	// new bytes.
 	RevalidateAfter time.Duration
+
+	// IndexDB is an optional SQL handle for the persistent MKV index (stage
+	// 4b): memory cache -> IndexDB -> cold parse. vod owns the table but
+	// imports no driver, so the caller opens the database. Nil means the
+	// memory tier only.
+	IndexDB *sql.DB
+
+	// IndexDialect is the SQL flavour of IndexDB. It is required (and must be
+	// IndexSQLite or IndexPostgres) whenever IndexDB is set; without
+	// IndexDB it is ignored.
+	IndexDialect IndexDialect
 
 	// Authorizer runs on every request the handler serves, including
 	// segments, Range, HEAD and conditional (304) requests. It runs after the
@@ -98,10 +121,25 @@ type Options struct {
 	// request. Events carry no URLs, tokens or storage identifiers.
 	Hooks Hooks
 
-	// Logger receives startup-level diagnostics from the handler and panic
-	// reports from Hooks. Nil means log.Default().
-	Logger *log.Logger
+	// Logger receives startup-level diagnostics and panic reports from Hooks.
+	// Nil means slog.Default().
+	Logger *slog.Logger
+
+	// CloseTimeout bounds how long Close waits for in-flight leases and index
+	// writes. Zero means 30 s. A normal Close returns as soon as they finish;
+	// when the timeout expires, remaining Files are force-closed and Close
+	// returns an error wrapping ErrCloseTimeout.
+	CloseTimeout time.Duration
 }
+
+// IndexDialect selects the SQL flavour of Options.IndexDB. The zero value is
+// invalid, so a forgotten dialect is a construction error rather than a guess.
+type IndexDialect string
+
+const (
+	IndexSQLite   IndexDialect = "sqlite"
+	IndexPostgres IndexDialect = "postgres"
+)
 
 // hookSink converts the internal event payloads to the public DTOs and
 // delivers them through Hooks.request / Hooks.load. Those helpers recover
@@ -156,13 +194,80 @@ func (s *hookSink) loadInternal(ev httpx.LoadEvent) {
 	h.load(pub)
 }
 
-// New builds an http.Handler over the configured Source (or a DirSource over
-// the content root).
+// Engine is a running vod instance. It owns the parsed-metadata cache, the
+// source Files it holds, and the HTTP handler; create one with New and release
+// it with Close.
+type Engine struct {
+	handler      http.Handler
+	engine       *httpx.Engine
+	logger       *log.Logger
+	closeTimeout time.Duration
+}
+
+// Handler returns the HTTP handler serving the library URL grammar
+// (docs/api.md §6). It serves paths without a prefix, so mount it with
+// http.StripPrefix when you need one. One handler serves many requests
+// concurrently.
+func (e *Engine) Handler() http.Handler { return e.handler }
+
+// Probe reads id and returns its track list, without going through the serving
+// cache: it neither populates nor evicts a cached asset, and it fires no Hooks
+// event. When Options.IndexDB is set, a cold MKV parse also saves its index, so
+// a library scan at ingest warms the persistent tier.
+//
+// Errors match errors.Is: ErrNotFound for an unknown or unreadable ID,
+// ErrUnsupportedFormat for a container the engine cannot read, and
+// ErrUnsupportedCodec where a codec is the cause.
+func (e *Engine) Probe(ctx context.Context, id string) (*MediaInfo, error) {
+	asset, version, err := e.engine.ProbeAsset(ctx, id)
+	if err != nil {
+		return nil, err
+	}
+	return mediaInfoFromAsset(asset, version), nil
+}
+
+// Capabilities returns the capability matrix this build advertises, the same
+// value as the package-level CapabilityMatrix.
+func (e *Engine) Capabilities() Capabilities { return CapabilityMatrix() }
+
+// CanServe reports whether t can serve info, the same answer as the
+// package-level CanServe.
+func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error) {
+	return CanServe(info, t)
+}
+
+// Location returns the relative path of the manifest for id and t, the same
+// answer as the package-level Location.
+func (e *Engine) Location(id string, t Target) (string, error) {
+	return Location(id, t)
+}
+
+// Invalidate drops the cached metadata and held File for id. A request that
+// already holds a lease keeps reading its own File; that File closes when the
+// last lease is released. The next request reparses.
+func (e *Engine) Invalidate(id string) { e.engine.Invalidate(id) }
+
+// Close stops serving: it refuses new loads, waits for in-flight leases and
+// background index writes, and closes their Files. The wait is bounded by
+// Options.CloseTimeout; when it expires, remaining Files are force-closed and
+// the returned error wraps ErrCloseTimeout.
+//
+// A normal Close returns as soon as the leases are released. Do not call
+// Handler after Close; it answers 503.
+func (e *Engine) Close() error {
+	if err := e.engine.CloseWithTimeout(e.closeTimeout); err != nil {
+		return fmt.Errorf("%w: %v", ErrCloseTimeout, err)
+	}
+	return nil
+}
+
+// New builds an Engine over the configured Source (or a DirSource over the
+// content root).
 //
 // The handler reads whole files and caches up to 64 parsed assets, so its
 // resident memory grows with the size of recently served files - the v1
 // design documented in docs/library.md and docs/backlog.md (performance work).
-func New(opts Options) (http.Handler, error) {
+func New(opts Options) (*Engine, error) {
 	if opts.Root != "" && opts.Source != nil {
 		return nil, errors.New("vod: exactly one of Options.Root or Options.Source must be set")
 	}
@@ -192,12 +297,27 @@ func New(opts Options) (http.Handler, error) {
 		return nil, fmt.Errorf("vod: invalid segment configuration: %w", err)
 	}
 	engine.SetRevalidateAfter(opts.RevalidateAfter)
+	engine.SetCacheSize(opts.CacheSize)
+	if opts.IndexDB != nil {
+		dialect, err := indexStoreDialect(opts.IndexDialect)
+		if err != nil {
+			return nil, err
+		}
+		store, err := indexstore.New(opts.IndexDB, dialect)
+		if err != nil {
+			return nil, fmt.Errorf("vod: open index store: %w", err)
+		}
+		engine.SetIndexStore(store)
+	}
 
 	logger := opts.Logger
 	if logger == nil {
-		logger = log.Default()
+		logger = slog.Default()
 	}
-	sink := &hookSink{hooks: opts.Hooks, logger: logger}
+	// The handler and hook sink were written around *log.Logger (stage 6);
+	// adapt the slog handler so log lines keep their exact text.
+	logLogger := slog.NewLogLogger(logger.Handler(), slog.LevelInfo)
+	sink := &hookSink{hooks: opts.Hooks, logger: logLogger}
 
 	var cfg server.Config
 	if opts.Authorizer != nil {
@@ -211,5 +331,31 @@ func New(opts Options) (http.Handler, error) {
 	if opts.Hooks.OnLoad != nil {
 		engine.SetLoadHook(sink.loadInternal)
 	}
-	return server.NewWithConfig(engine, logger, cfg).Mux(), nil
+	closeTimeout := opts.CloseTimeout
+	if closeTimeout <= 0 {
+		closeTimeout = defaultCloseTimeout
+	}
+	return &Engine{
+		handler:      server.NewWithConfig(engine, logLogger, cfg).Mux(),
+		engine:       engine,
+		logger:       logLogger,
+		closeTimeout: closeTimeout,
+	}, nil
+}
+
+// defaultCloseTimeout is Options.CloseTimeout's zero value: long enough for a
+// slow remote File to finish, short enough that a stuck lease cannot hang a
+// process shutdown forever.
+const defaultCloseTimeout = 30 * time.Second
+
+// indexStoreDialect maps the public dialect to the store's. An unset or
+// unknown dialect is an error when IndexDB is set, never a silent guess.
+func indexStoreDialect(d IndexDialect) (indexstore.Dialect, error) {
+	switch d {
+	case IndexSQLite:
+		return indexstore.SQLite, nil
+	case IndexPostgres:
+		return indexstore.Postgres, nil
+	}
+	return 0, fmt.Errorf("vod: Options.IndexDialect is required when IndexDB is set (got %q)", d)
 }

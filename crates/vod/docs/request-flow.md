@@ -102,31 +102,33 @@ When the player reaches the end of the list, it stops. That is the whole protoco
 ## 3. A file becomes a URL
 
 The server has no database and no "add video" call. A file is available simply
-because it sits in the folder you passed with `-root`, and you can name it in a
-URL.
+because the `Source` can open its ID: with the CLI that means it sits in the
+folder you passed with `-root`, and with an embedded engine it means your
+`Source` returned a `File`.
 
-Every servable URL has **exactly five path parts**:
+Every servable URL has this shape under whatever prefix you mount the handler:
 
 ```
-/local/<hls | hlsfmp4 | dash>/content/<file-name>/<what-you-want>
-  │            │                  │            │              │
-  │            │                  │            │              └─ master.m3u8, index-v1-a1.m3u8,
-  │            │                  │            │                 init-v1-a1.mp4, seg-1-v1-a1.m4s …
-  │            │                  │            └─ the file's name, exactly as it is on disk
-  │            │                  └─ literal word "content"
-  │            └─ which packaging family you want (hls and hlsfmp4 both
-  │               produce fMP4 today; dash produces MPD + fragments)
-  └─ literal word "local"
+/<hls | hlsfmp4 | dash>/<id>/<what-you-want>
+  │                       │     │
+  │                       │     └─ master.m3u8, index-v1-a1.m3u8,
+  │                       │        init-v1-a1.mp4, seg-1-v1-a1.m4s …
+  │                       └─ the item ID: one path segment, opaque to vod
+  └─ which packaging family (hls = AUTO, hlsfmp4 = forced fMP4,
+     dash = MPD + fragments)
 ```
 
-**Good:** `/local/hls/content/concert.mp4/master.m3u8`
-**Bad:** `/local/hls/content/movies/concert.mp4/master.m3u8` → 404
+**Good:** `/hls/concert.mp4/master.m3u8`
+**Bad:** `/hls/movies/concert.mp4/master.m3u8` → 404
 
-The file name must be **flat** — one name directly under the content root, no
-subdirectories. This is a hard rule of the URL parser, not a config option. If
-your library is nested, use symlinks or hardlinks with flat names.
+`Handler()` serves these paths **without** a prefix. The examples here assume
+the media server mounts it at `/video/` with `http.StripPrefix`; the manifests
+themselves never mention that prefix (see §5). A UUID, a database key or a flat
+file name all work as an ID — the ID is compared exactly and never interpreted
+as a path. `DirSource` is the one strict implementation: it accepts a plain file
+name directly under the root.
 
-The part after the file name is decoded by **prefix + extension**:
+The part after the ID is decoded by **prefix + extension**:
 
 | You ask for | You get |
 |---|---|
@@ -139,14 +141,16 @@ The part after the file name is decoded by **prefix + extension**:
 | `fragment-1-v1-x3.m4s` | a DASH fragment |
 
 The `-v1` and `-a1` mean "video track 1" and "audio track 1". A file with two
-audio tracks would let you ask for `index-v1-a2.m3u8`.
+audio tracks would let you ask for `index-v1-a2.m3u8`, or mark audio 2 as the
+default with `master-da2.m3u8`. `Location(id, target)` builds exactly these
+names.
 
 ---
 
 ## 4. The first request builds a map of the file
 
 The first time *any* URL for `concert.mp4` is requested, the server does the only
-expensive thing it ever does: it reads the file and builds a **map**.
+expensive thing it ever does: it reads the file's metadata and builds a **map**.
 
 A container file is not a raw stream of pictures. It is more like a book: the
 pictures are stored somewhere in the middle, and the beginning holds a table of
@@ -155,9 +159,10 @@ at position 6,144…".
 
 So the server:
 
-1. reads the whole file into memory;
-2. asks "is this MP4? MKV?" (it sniffs the first bytes);
-3. reads the container's metadata — codec, resolution, timescale, language;
+1. opens the `Source` and reads a 64 KiB identification head;
+2. asks "is this MP4? MKV?" (it sniffs the bytes);
+3. reads the container's metadata with `ReadAt` ranges — codec, resolution,
+   timescale, language;
 4. walks the container's index and writes down, for every frame: **offset**,
    **size**, **duration**, and whether it is a **keyframe**.
 
@@ -165,7 +170,8 @@ What it keeps is essentially this:
 
 ```
 Asset
- ├─ Data   = the entire file, byte for byte
+ ├─ Format / DocType = mp4 | matroska | webm
+ ├─ FileSize, DurationMillis, ModTime
  └─ Tracks
      ├─ video: codec=avc1.42c01e, 640x360, 30 fps, timescale=90000
      │         frames: [ {offset, size, duration, key}, ... ]
@@ -173,26 +179,37 @@ Asset
                frames: [ {offset, size, duration, key}, ... ]
 ```
 
+**No media bytes are retained.** MP4 frames resolve to real file offsets from
+the moov tables; MKV frame offsets are rebased to absolute file positions at
+parse time. A segment request copies one span out of the held `File` — so a 4 GB
+source costs its frame tables in RAM, not 4 GB.
+
 **Why a map and not just the file?** Because a player asks for *time ranges*
 ("seconds 4 to 8"), and the map is what turns a time range into "these exact
 byte ranges of the original file". Without the map, the server would have to
 scan the file on every request.
 
-The map is cached — up to 64 files — so the second request for the same file is
-free. The trade-off is memory: a 4 GB file costs 4 GB of RAM while it is cached,
-because the whole file is held, not just the map.
+The lookup order for one item is:
 
 ```
-first request for concert.mp4
-        │
-        ├─ read file  ──►  sniff format  ──►  read metadata  ──►  build frame map
-        │                                                            │
-        └────────────────────────────── cache (path → Asset) ◄───────┘
-
-later requests
-        │
-        └──► cache hit, no disk work
+memory cache (ID + Version)  ──hit──►  serve from the parsed asset
+        │ miss
+        ▼
+index database (optional, MKV) ──hit──►  decode the saved asset
+        │ miss / bad blob
+        ▼
+open File ──► parse metadata ──► build frame map ──► publish cache entry
+                                                └──► save index (off the path)
 ```
+
+The cache is addressed by **ID + File.Version**, up to `CacheSize` entries
+(default 64), and an entry is re-checked against `File.Version` once it is older
+than `RevalidateAfter` (default 2 s). A request takes a **lease** on the entry;
+the entry's `File` stays open until the last lease is released, even if the
+entry is evicted or the file is replaced. That is why a response can never mix
+old tables with new bytes (`Invalidate(id)` forces the next request to reparse).
+`Close` refuses new loads and waits for those leases, bounded by
+`CloseTimeout`.
 
 ---
 
@@ -213,20 +230,21 @@ variant it is a menu of one, but the player still starts here so it knows where
 the segment list lives.
 
 **What this server produces** for a normal single-video file (a line from the
-project's test fixtures, with the host and file name swapped):
+project's test fixtures):
 
 ```
 #EXTM3U
 #EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH=2129327,RESOLUTION=640x360,FRAME-RATE=30.000,CODECS="avc1.42c01e,mp4a.40.2"
-http://host/local/hls/content/concert.mp4/index-v1-a1.m3u8
+index-v1-a1.m3u8
 ```
 
 Read it as: "one variant, about 2.1 Mbit/s, 640×360, 30 fps, H.264 + AAC; its
-segment list is at this URL."
+segment list is at the file next to this one."
 
 **How it is built:** the server takes the cached track metadata and writes the
-text. No media bytes are involved. Because it emits **absolute URLs**, the player
-needs nothing but this one address to continue.
+text. No media bytes are involved. Every URL is a bare artifact name relative to
+the manifest's own directory, so the player resolves it against whatever mount
+and origin it fetched the master from.
 
 ### 5.2 `index-v1-a1.m3u8` — the chapter list
 
@@ -244,13 +262,13 @@ A real fMP4 index looks like this:
 #EXT-X-PLAYLIST-TYPE:VOD
 #EXT-X-VERSION:6
 #EXT-X-MEDIA-SEQUENCE:1
-#EXT-X-MAP:URI="http://host/local/hls/content/concert.mp4/init-v1-a1.mp4"
+#EXT-X-MAP:URI="init-v1-a1.mp4"
 #EXTINF:4.000,
-http://host/local/hls/content/concert.mp4/seg-1-v1-a1.m4s
+seg-1-v1-a1.m4s
 #EXTINF:4.000,
-http://host/local/hls/content/concert.mp4/seg-2-v1-a1.m4s
+seg-2-v1-a1.m4s
 #EXTINF:2.500,
-http://host/local/hls/content/concert.mp4/seg-3-v1-a1.m4s
+seg-3-v1-a1.m4s
 #EXT-X-ENDLIST
 ```
 
@@ -259,6 +277,10 @@ Two lines matter most:
 - `#EXT-X-MAP` says "before the first segment, fetch this init file" — that is
   how the player learns where `init-v1-a1.mp4` is.
 - Each `#EXTINF` is the segment's duration in seconds.
+
+Every URI is relative: all artifacts of one item live in the same directory as
+the manifest that references them, so the ID never appears in a URL and the
+manifest works under any mount.
 
 **How it is built:** the server computes the segment count and durations from the
 file's total duration and the segment length (4 s by default), then writes the
@@ -305,8 +327,9 @@ Players fetch these in order, buffer a few, and play.
 ```
 
 **How it is built:** look up the segment's time window, find the frames whose
-start time lands in that window, copy their bytes out of the in-memory file, and
-write a fresh `moof` header describing them. That is the entire "serving" step.
+start time lands in that window, copy their bytes out of the source `File` with
+one `ReadAt` span, and write a fresh `moof` header describing them. That is the
+entire "serving" step.
 
 One structural detail (it shows up in bug reports): when the request selects
 **one track**, the server writes the DASH-style layout
@@ -355,14 +378,14 @@ video track still has content.
 ## 7. Putting it together: the first ten seconds of playback
 
 ```
-1. GET /local/hls/content/concert.mp4/master.m3u8
+1. GET /video/hls/concert.mp4/master.m3u8
    → 200, one variant
    → the server reads and maps the file here (first request only)
 
-2. GET /local/hls/content/concert.mp4/index-v1-a1.m3u8
+2. GET /video/hls/concert.mp4/index-v1-a1.m3u8
    → 200, three segments (4 s, 4 s, 2.5 s) + a pointer to the init file
 
-3. GET /local/hls/content/concert.mp4/init-v1-a1.mp4
+3. GET /video/hls/concert.mp4/init-v1-a1.mp4
    → 200, codec settings, no media
 
 4. GET .../seg-1-v1-a1.m4s   → 200, frames for 0–4 s
@@ -371,6 +394,9 @@ video track still has content.
 
 7. the list ends (#EXT-X-ENDLIST) → playback finishes
 ```
+
+(`/video/` is the mount prefix in this example; the handler itself serves
+`/hls/...`, and the manifests' relative URLs resolve inside the same prefix.)
 
 Requests 4–6 may overlap: players usually fetch the next segment while playing
 the current one. The server treats each request independently; it keeps no
@@ -416,11 +442,10 @@ instead.
 | **No transcoding** | It cannot change H.264 into HEVC, or VP9 into H.264. A source whose codecs are not in the HLS mask cannot be served at all. | Convert the file first with ffmpeg, then serve the result. |
 | **No iframe playlist** | `iframes-*.m3u8` returns `404`; it needs the segmenter simulation pass (backlog A2). | Ignore it; normal playback does not need it. |
 | **No ABR ladder** | The master lists one variant per video track in one file; it cannot combine several files. | Produce renditions yourself and write a master playlist pointing at each file's index. |
-| **No iframe playlist** | `iframes-*.m3u8` returns `404` (it needs MPEG-TS sizes). | Ignore it; normal playback does not need it. |
-| **Whole file in memory** | A 4 GB source costs 4 GB of RAM while cached. The cache holds 64 files with no total-size cap. | Budget RAM for the working set (or serve smaller renditions). |
-| **Flat file names** | `Movies/2024/foo.mp4` in a URL is a 404. | Symlink or hardlink into the content root with a flat name. |
+| **Frame tables in memory** | A 4 GB source costs its frame tables (MBs) plus the held `File`, not the media bytes. `CacheSize` bounds entries (default 64) with no total-byte cap (backlog B3). A cold Matroska parse still reads the whole file. | Budget RAM for the working set; enable `IndexDB` so restarts warm from the database. |
+| **One path segment per ID** | `Movies/2024/foo.mp4` in a URL is a 404 (escape it as one segment for a custom Source; `DirSource` wants a flat name). | Map nested paths in your `Source`, or hardlink into the content root. |
 | **VOD, one file, one clip** | No live streaming, no playlists of multiple clips, no discontinuities. | One file = one presentation. |
-| **Cache keyed by host + path** | Replacing a file in place leaves stale metadata. | Restart, or run with `-cache-validate`. |
+| **Cache keyed by ID + Version** | Replacing a file is visible within `RevalidateAfter` (default 2 s) or after `Invalidate(id)`; inside the window the old file is served. | Call `Invalidate` when your own catalog knows the content changed. |
 | **Subtitles: WebVTT only** | `.vtt` works; `.ttml` returns `404`. | Convert TTML to WebVTT. |
 
 The biggest one is the first: **this is a remuxer**. If a source is not already
@@ -436,14 +461,17 @@ Read in this order; it matches the flow above.
 
 | File | Job |
 |---|---|
-| `cmd/vod/main.go` | Flags (`-root`, `-listen`, `-segment-duration`, `-cache-validate`) and process startup. |
-| `internal/httpx/server/server.go` | HTTP entry point: method check, `/local/` prefix, dispatch per request type, response headers. |
-| `internal/httpx/router.go` | URL grammar: five parts, flat names, prefix+extension → request type, `-v`/`-a`/`-x` tokens. |
-| `internal/httpx/engine.go` | The map: read file, detect format, build frame tables, cache, pick tracks, compute segment ranges. |
-| `internal/httpx/bodies.go` | Init and fragment bytes: slice frames out of the file, write `moof`/`mdat`. |
+| `cmd/vod/main.go` | Flags (`-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db`, `-close-timeout`, `-pprof`), the `/local/` compatibility shim, and process startup. |
+| `vod.go` | The public `Engine`/`Options`, `Handler`, `Probe`, `Close`, and the `Source` aliases. |
+| `internal/httpx/server/server.go` | HTTP entry point: method check, route dispatch, Authorizer, hooks, response headers. |
+| `internal/httpx/router.go` | URL grammar: `/<proto>/<id>/<artifact>`, `-v`/`-a`/`-da`/`-x` tokens. |
+| `internal/httpx/engine.go` | The map: open the Source, parse, build frame tables, cache/lease, pick tracks, compute segment ranges. |
+| `internal/httpx/indexwire.go`, `indexblob.go` | The persistent MKV index (lookup, save, encode/decode). |
+| `internal/indexstore` | The SQL table behind `Options.IndexDB` (no driver import). |
+| `internal/httpx/bodies.go` | Init and fragment bytes: slice frames out of the `File`, write `moof`/`mdat`. |
 | `internal/media` | The shared data model: `Track`, `Frame`, codec flags, timescales, errors. |
 | `internal/mp4`, `internal/mkv` | Demuxers (read the source's index) and muxers (write fresh boxes). |
-| `internal/hls` | Playlist text: master and index builders, URL naming, config defaults. |
+| `internal/hls` | Playlist text: master and index builders, relative URL naming, config defaults. |
 | `internal/dash` | MPD builder and DASH URL naming. |
 | `internal/segment` | The time grid: segment durations, tick conversion, last-short rule. |
 | `internal/webm` | DASH WebM output. |
@@ -461,11 +489,15 @@ go run ./cmd/vod -root tests/corpus/files -listen 127.0.0.1:8000
 Then, from another terminal, make the same requests a player would:
 
 ```bash
-curl -s http://127.0.0.1:8000/local/hls/content/avc_aac.mp4/master.m3u8
-curl -s http://127.0.0.1:8000/local/hls/content/avc_aac.mp4/index-v1-a1.m3u8
-curl -o init.mp4     http://127.0.0.1:8000/local/hls/content/avc_aac.mp4/init-v1-a1.mp4
-curl -o segment1.m4s http://127.0.0.1:8000/local/hls/content/avc_aac.mp4/seg-1-v1-a1.m4s
+curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/master.m3u8
+curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/index-v1-a1.m3u8
+curl -o init.mp4     http://127.0.0.1:8000/hls/avc_aac.mp4/init-v1-a1.mp4
+curl -o segment1.m4s http://127.0.0.1:8000/hls/avc_aac.mp4/seg-1-v1-a1.m4s
 ```
+
+The binary also accepts the pre-library form
+`/local/hls/content/avc_aac.mp4/master.m3u8` as a compatibility shim (see
+`rewriteLegacyPath`); the library handler does not.
 
 `bash tests/player/run.sh` goes one step further: it feeds the generated
 manifests to ffmpeg and checks that the bytes actually decode.
@@ -477,16 +509,18 @@ manifests to ffmpeg and checks that the bytes actually decode.
 ```
 scanner finds /media/movies/foo.mp4
         │
-        ├─ make it addressable as one flat name under -root
+        ├─ make it addressable: flat name under -root, or your own Source
         │     /srv/media/foo.mp4   (symlink, hardlink, or copy)
         │
-        ├─ hand the player:
-        │     http://host/local/hls/content/foo.mp4/master.m3u8
+        ├─ probe it, choose a Target, ask Location for the relative path
+        │     info  := engine.Probe(ctx, "foo.mp4")
+        │     path  := engine.Location("foo.mp4", target)   // hls/foo.mp4/master.m3u8
+        │     url   := yourMount + "/" + path               // sign if you like
         │
         └─ done — the server maps the file on the first request
 ```
 
-There is no registration API by design. Presence in the content root *is* the
+There is no registration API by design. A successful `Source.Open` *is* the
 registration, and the URL grammar is the entire interface.
 
 ---
@@ -499,15 +533,19 @@ For when you want names and call order. Same story as above, no analogies.
 
 ```
 cmd/vod flags
-  → vod.New(vod.Options{Root, SegmentDurationMS, CacheValidation, Logger})
-      (the public package; the binary and embedders share this path)
-  → httpx.NewEngine(root, segmentDuration)
+  → vod.New(vod.Options{Source|Root, SegmentDurationMS, CacheSize,
+                        RevalidateAfter, IndexDB+IndexDialect, Authorizer,
+                        Hooks, Logger, CloseTimeout})
+      exactly one of Root/Source; Logger is a *slog.Logger (nil => slog.Default)
+  → httpx.NewEngine(src, segmentDuration)
       segment.DefaultConf(): 10 s, no keyframe alignment, last-short,
                              estimate durations  (DurationMax for manifests)
       SegmentDuration = flag (default 4000 ms)
       segment.InitConfig → MaxSegmentDuration
-      newMetaCache(64)
-  → server.New(engine, logger).Mux()   (rejects non-/local/ paths)
+      SetRevalidateAfter, SetCacheSize (0 => 64 entries)
+      SetIndexStore(indexstore.New(db, dialect)) when IndexDB is set
+  → server.NewWithConfig(engine, logger, cfg).Mux()
+      cfg carries the Authorizer and the OnRequest hook converter
   → http.Server{ReadHeaderTimeout: 10s, IdleTimeout: 60s}
 ```
 
@@ -515,23 +553,22 @@ cmd/vod flags
 
 ```
 method must be GET/HEAD                    → 405
-path must start with /local/               → 404
-ParseRoute → splitPath (exactly 5 parts)   → 404 "no location"
-selectDescriptor(prefix + extension)       → 400 "unidentified request"
-tokenize (seg index, -c, -v/-a, -x)        → 400
-engine.MappedPath(file)                    → 404 on traversal/bad name
-engine.LoadAsset(host, path)
-    cache hit → Asset
-    miss      → os.ReadFile + parseAsset   → 404 "failed to identify format"
+ParseRoute → /<proto>/<id>/<artifact>      → 404 (no item id to report)
+Authorizer(r, id)                          → 401 / 403 / 404 / 500, before any open
+engine.LoadAsset(ctx, id)                  → one lease, released with ctx
+    memory hit (ID + Version, not stale) → Asset
+    stale  → one Source.Open + Version compare → refresh or reparse
+    miss   → index store lookup → cold parse → publish entry (+ save index)
 engine.ServeTracks(route, asset)           → 404 (segment) / 400 (manifest)
 dispatch on Route.Kind → body + content type
 writeResponse (ETag, CORS, Range, 304)
+OnRequest hook (after the response is written)
 ```
 
-### A.3 Parse (`Engine.parseAsset`)
+### A.3 Parse (`Engine.parseFile`)
 
 ```
-head = first 64 KiB
+head = first 64 KiB (ReadAt)
 try demuxers in order: mp4, mkv
   ErrNotThisFormat → next
   no match         → WebVTT sniff → subtitle asset, else 404
@@ -539,20 +576,19 @@ ReadMetadata loop (≤ 8 iterations; offsets are file positions)
 ParseMetadata(fullParseType)     fullParseType =
     FramesAll | DurationLimits | InitialPTSDelay | ExtraData | SaveRawAtoms
 ReadFrames
-  MP4: stts/ctts/stsc/stsz/stco/stss → real file offsets
-  MKV: Cues-selected clusters → may return ErrAgain + ReadRequest,
-       re-called with windowFor(data, req)
-Asset{Data, FrameWindow, Tracks, DurationMillis}
+  MP4: stts/ctts/stsc/stsz/stco/stss → real file offsets (no media read)
+  MKV: Cues-selected clusters → ErrAgain + ReadRequest, then one window ReadAt
+Asset{Format, DocType, Tracks, ID, FileSize, ModTime, DurationMillis}
   · DurationMillis = max non-subtitle track, subtitle-only falls back
   · fillBitrate() where the container gave none
-metaCache.put(md5(host + absPath), asset)
+metaCache.insert(entry{key: ID, file, version, checkedAt})
 ```
 
 ### A.4 Frame model
 
 ```go
 type Frame struct {
-    Offset   uint64 // byte position in Data (MP4) or FrameWindow (MKV)
+    Offset   uint64 // absolute file position (both MP4 and MKV)
     Size     uint32
     KeyFrame uint32
     Duration uint32 // in the track's timescale
@@ -568,7 +604,7 @@ mid-pipeline: re-encoding changes the table itself.
 
 ```
 keep tracks in the descriptor's codec mask
-keep tracks selected by -v/-a
+keep tracks selected by -v/-a; -da<N> must name a served audio track
 validate: empty → 404 segment / 400 manifest; SINGLE_TRACK constraints
 copy frames + Video/Audio info (cache stays immutable)
 attach RFC 6381 codec name (avc1.64001f, mp4a.40.2, …)
@@ -587,6 +623,7 @@ FragmentBody:
     SegmentRange(total, index) → [startMs, endMs)
     sliceFrames: first frame with start >= startMs, stop at start >= endMs
                  (empty selection is legal: empty traf with tfdt 0)
+    one ReadAt span over the held File covers the selected samples
     one track     → styp + sidx + moof + mdat
     several tracks→ moof + mdat, interleaved truns
 ```

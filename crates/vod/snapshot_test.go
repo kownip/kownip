@@ -211,11 +211,11 @@ func snapshotCorpusDir(t *testing.T) string {
 
 func snapshotHandler(t *testing.T, root string) http.Handler {
 	t.Helper()
-	h, err := vod.New(vod.Options{Root: root})
+	e, err := vod.New(vod.Options{Root: root})
 	if err != nil {
 		t.Fatalf("vod.New(%q): %v", root, err)
 	}
-	return h
+	return e.Handler()
 }
 
 // snapshotFetch performs one request against h. The absolute target is fixed so
