@@ -331,12 +331,15 @@ func singleTrackHeader(p FragmentParams) ([]byte, uint64, error) {
 	if sidx64 {
 		sidxSize = sidxV1Size
 	}
+	// tfdt is the first sample's decode time and the SIDX value is its
+	// presentation time, so the two use the 64-bit forms independently.
+	tfdt64 := t.EarliestPresentationTime > 0xffffffff
 	tfhdSize := uint64(8 + 8)
 	if p.SampleDescriptionIndex > 0 {
 		tfhdSize += 4
 	}
 	var tfdtSize uint64 = 8 + 8
-	if sidx64 {
+	if tfdt64 {
 		tfdtSize = 8 + 12
 	}
 	trunSize := uint64(8+12) + uint64(count)*trunEntrySize(video)
@@ -356,13 +359,12 @@ func singleTrackHeader(p FragmentParams) ([]byte, uint64, error) {
 	w.bytes([]byte{'t', 'r', 'a', 'f'})
 	// port of dash_packager.c:1869: tfhd track_ID hardcoded 1.
 	writeTfhd(w, 1, p.SampleDescriptionIndex)
-	// Single track: the params value IS this track's EPT (the wiring sets it
-	// from the first track that has frames), matching dash_packager.c:1871.
-	if sidx64 {
-		writeTfdt(w, p.EarliestPresentationTime, true)
-	} else {
-		writeTfdt(w, p.EarliestPresentationTime, false)
-	}
+	// Single track: tfdt is THIS track's decode time (FragmentTrack.
+	// EarliestPresentationTime); p.EarliestPresentationTime is only the SIDX
+	// presentation time (dash_packager.c:1871 writes the same value in the
+	// reference, but the two are different clocks whenever the fragment's
+	// first sample is not at the stream's initial composition offset - G10).
+	writeTfdt(w, t.EarliestPresentationTime, tfdt64)
 	var trunVersion uint32
 	if video && p.Version >= 2 {
 		trunVersion = 1

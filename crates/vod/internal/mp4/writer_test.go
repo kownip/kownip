@@ -17,6 +17,7 @@ package mp4
 
 import (
 	"bytes"
+	"encoding/binary"
 	"os"
 	"path/filepath"
 	"testing"
@@ -250,8 +251,9 @@ func (r fileReader) ReadFrame(f *media.Frame) ([]byte, error) {
 }
 
 // singleFrag builds the single-track FragmentParams the serving path would:
-// window slice, EPT from the window start + first pts - initial, rescaled
-// file-global initial (reader value; gated by the golden schema).
+// window slice, tfdt = the window's first DTS (decode time), sidx EPT from
+// the window start + first pts - initial, rescaled file-global initial
+// (reader value; gated by the golden schema).
 func singleFrag(tr media.Track, segIdx uint32, version uint32, segStart, segEnd uint64, rawFirstOffset uint32) FragmentParams {
 	w := windowedTrack(tr, segStart, segEnd)
 	// the reader supplies the initial delay in raw timescale; windowedTrack
@@ -261,8 +263,9 @@ func singleFrag(tr media.Track, segIdx uint32, version uint32, segStart, segEnd 
 		initial = uint32(media.RescaleTime(uint64(rawFirstOffset), tr.MediaInfo.Timescale, media.DASHTimescale))
 		w.MediaInfo.Video.InitialPTSDelay = initial
 	}
-	var ept uint64
+	var tfdt, ept uint64
 	if len(w.Frames) > 0 {
+		tfdt = w.FirstFrameTimeOffset
 		ept = w.FirstFrameTimeOffset + uint64(w.Frames[0].PTSDelay) - uint64(initial)
 	}
 	var size, dur uint64
@@ -280,6 +283,8 @@ func singleFrag(tr media.Track, segIdx uint32, version uint32, segStart, segEnd 
 			TotalFrameCount:     uint32(len(w.Frames)),
 			TotalFrameSize:      size,
 			TotalFramesDuration: dur,
+
+			EarliestPresentationTime: tfdt,
 		}},
 		EarliestPresentationTime: ept,
 		InitialPTSDelay:          initial,
@@ -294,15 +299,22 @@ func TestSingleTrackFragmentHeadersByteIdentical(t *testing.T) {
 		segStart, segEnd uint64
 		rawFirstOffset   uint32
 		ref              string
+		// refTfdt/wantTfdt differ only for the G10 fix: the reference's
+		// tfdt carries the first sample's composition offset minus the
+		// initial delay (hevc seg1: 357000), which repeats segment 0's last
+		// DTS. We write the decode time (360000). wantTfdt patches the
+		// reference capture before the byte comparison so every other byte
+		// of the header (styp, sidx, moof, tfhd, trun) stays pinned.
+		refTfdt, wantTfdt uint32
 	}{
-		{"avc_aac.mp4", media.MediaTypeVideo, 0, 0, 360000, 0, "hdr-avc_aac-v1-s0.bin"},
-		{"avc_aac.mp4", media.MediaTypeVideo, 1, 360000, 720000, 0, "hdr-avc_aac-v1-s1.bin"},
-		{"avc_aac.mp4", media.MediaTypeAudio, 0, 0, 360000, 0, "hdr-avc_aac-a1-s0.bin"},
-		{"avc_aac.mp4", media.MediaTypeAudio, 1, 360000, 720000, 0, "hdr-avc_aac-a1-s1.bin"},
-		{"hevc_aac.mp4", media.MediaTypeVideo, 0, 0, 360000, 1024, "hdr-hevc_aac-v1-s0.bin"},
-		{"hevc_aac.mp4", media.MediaTypeVideo, 1, 360000, 720000, 1024, "hdr-hevc_aac-v1-s1.bin"},
-		{"hevc_aac.mp4", media.MediaTypeAudio, 0, 0, 360000, 0, "hdr-hevc_aac-a1-s0.bin"},
-		{"hevc_aac.mp4", media.MediaTypeAudio, 1, 360000, 720000, 0, "hdr-hevc_aac-a1-s1.bin"},
+		{"avc_aac.mp4", media.MediaTypeVideo, 0, 0, 360000, 0, "hdr-avc_aac-v1-s0.bin", 0, 0},
+		{"avc_aac.mp4", media.MediaTypeVideo, 1, 360000, 720000, 0, "hdr-avc_aac-v1-s1.bin", 360000, 360000},
+		{"avc_aac.mp4", media.MediaTypeAudio, 0, 0, 360000, 0, "hdr-avc_aac-a1-s0.bin", 0, 0},
+		{"avc_aac.mp4", media.MediaTypeAudio, 1, 360000, 720000, 0, "hdr-avc_aac-a1-s1.bin", 360000, 360000},
+		{"hevc_aac.mp4", media.MediaTypeVideo, 0, 0, 360000, 1024, "hdr-hevc_aac-v1-s0.bin", 0, 0},
+		{"hevc_aac.mp4", media.MediaTypeVideo, 1, 360000, 720000, 1024, "hdr-hevc_aac-v1-s1.bin", 357000, 360000},
+		{"hevc_aac.mp4", media.MediaTypeAudio, 0, 0, 360000, 0, "hdr-hevc_aac-a1-s0.bin", 0, 0},
+		{"hevc_aac.mp4", media.MediaTypeAudio, 1, 360000, 720000, 0, "hdr-hevc_aac-a1-s1.bin", 360000, 360000},
 	}
 	for _, c := range cases {
 		data, tracks := parseTracks(t, c.fixture)
@@ -313,6 +325,9 @@ func TestSingleTrackFragmentHeadersByteIdentical(t *testing.T) {
 			t.Fatalf("%s: BuildFragmentHeader: %v", c.ref, err)
 		}
 		want := refBytes(t, c.ref)
+		if c.refTfdt != c.wantTfdt {
+			want = patchTfdt(t, want, c.refTfdt, c.wantTfdt)
+		}
 		if !bytes.Equal(header, want) {
 			t.Fatalf("%s: header %d bytes, first diff at %d (want %d)", c.ref, len(header), firstDiff(header, want), len(want))
 		}
@@ -338,12 +353,29 @@ func TestSingleTrackFragmentHeadersByteIdentical(t *testing.T) {
 	}
 }
 
-// TestSingleTrackTfdtContinuity pins the segment-chain invariant: the
-// DTS start of segment N+1 (tfdt with the composition rebase undone)
-// equals segment N's end. The naive form "tfdt(N+1) - tfdt(N) == dur(N)"
-// holds only for zero-reorder content; with B-frames the reference itself
-// offsets tfdt by first_pts - initial (hevc seg1 tfdt is 357000, not
-// 360000), so the test undoes the rebase first.
+// patchTfdt rewrites the single-track header's tfdt value in a reference
+// capture, asserting the capture carries the value the case documents. It
+// exists only for the documented G10 divergence; every other byte is still
+// compared against the untouched reference bytes.
+func patchTfdt(t *testing.T, header []byte, refTfdt, wantTfdt uint32) []byte {
+	t.Helper()
+	i := bytes.Index(header, []byte("tfdt"))
+	if i < 4 || i+12 > len(header) {
+		t.Fatalf("no tfdt box in the reference header")
+	}
+	if got := binary.BigEndian.Uint32(header[i+8 : i+12]); got != refTfdt {
+		t.Fatalf("reference tfdt = %d, want %d (golden changed?)", got, refTfdt)
+	}
+	out := append([]byte(nil), header...)
+	binary.BigEndian.PutUint32(out[i+8:i+12], wantTfdt)
+	return out
+}
+
+// TestSingleTrackTfdtContinuity pins the segment-chain invariant: tfdt is
+// baseMediaDecodeTime, so tfdt(N+1) - tfdt(N) == the decode duration of
+// segment N, for every content including B-frame reordering. The sidx
+// earliest_presentation_time is a different clock and keeps its own rule
+// (first DTS + first composition offset - initial delay).
 func TestSingleTrackTfdtContinuity(t *testing.T) {
 	for _, fx := range []string{"avc_aac.mp4", "hevc_aac.mp4"} {
 		_, tracks := parseTracks(t, fx)
@@ -359,10 +391,21 @@ func TestSingleTrackTfdtContinuity(t *testing.T) {
 			for i := range p0.Tracks[0].Frames {
 				dur0 += uint64(p0.Tracks[0].Frames[i].Duration)
 			}
-			dtsStart1 := p1.EarliestPresentationTime + uint64(p1.InitialPTSDelay) - uint64(p1.Tracks[0].Frames[0].PTSDelay)
-			if dtsStart1 != dur0 {
-				t.Fatalf("%s mt=%d: seg1 DTS start %d != seg0 end %d (ept %d)",
-					fx, mt, dtsStart1, dur0, p1.EarliestPresentationTime)
+			if got := p0.Tracks[0].EarliestPresentationTime; got != 0 {
+				t.Fatalf("%s mt=%d: seg0 tfdt %d, want 0", fx, mt, got)
+			}
+			if got := p1.Tracks[0].EarliestPresentationTime; got != dur0 {
+				t.Fatalf("%s mt=%d: seg1 tfdt %d != seg0 duration %d", fx, mt, got, dur0)
+			}
+			if fx == "hevc_aac.mp4" && mt == media.MediaTypeVideo {
+				// The reference (and our sidx) says 357000 because the first
+				// sample's composition offset is not the initial one; tfdt
+				// must not follow it (G10).
+				sidxEPT := dur0 + uint64(p1.Tracks[0].Frames[0].PTSDelay) - uint64(p1.InitialPTSDelay)
+				if p1.EarliestPresentationTime != sidxEPT || sidxEPT == dur0 {
+					t.Fatalf("%s mt=%d: sidx EPT %d, want the presentation clock %d (tfdt %d)",
+						fx, mt, p1.EarliestPresentationTime, sidxEPT, dur0)
+				}
 			}
 		}
 	}

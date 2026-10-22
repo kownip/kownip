@@ -138,23 +138,46 @@ func (r fileSampleReader) ReadFrame(f *media.Frame) ([]byte, error) {
 	return r.src[lo:end], nil
 }
 
-// trackEPT ports the sidx/tfdt earliest-presentation-time rule for one
-// sliced track (dash_packager_get_earliest_pres_time, dash_packager.c:1645,
-// for a single clip without discontinuity; mp4_muxer_get_earliest_pres_time,
-// mp4_muxer.c:684, for the muxer path): first frame DTS + its (rescaled)
-// composition offset, minus the video initial PTS delay. An empty selection
-// carries 0 (the reference emits an empty traf with tfdt 0 — measured on the
-// last segment of avc_aac.mp4).
-func trackEPT(t *media.Track, frames []media.Frame, firstDTS uint64) (ept uint64, initial uint32) {
+// fragmentTrackTiming returns one sliced track's tfdt (baseMediaDecodeTime)
+// and its video initial PTS delay.
+//
+// tfdt is the DECODE time of the fragment's first sample in decode order, so
+// it is the window's first DTS and nothing else. It must NOT be adjusted by
+// the first sample's composition offset: the trun writer already rebases
+// every composition offset by InitialPTSDelay (mp4_fragment.c:138), and
+// adding that offset here applies the rebase a second time (G10). The
+// adjustment is invisible for zero-reorder streams, whose first sample's
+// offset equals the initial one at every boundary; on hevc_aac.mp4 (B-frames,
+// initial delay 6000) the I-frame starting each 4 s segment carries offset
+// 3000, so the old formula put tfdt 3000 ticks (one frame) early — 357000
+// instead of 360000 — repeating the previous segment's last DTS and leaving a
+// one-frame hole at the next boundary.
+//
+// An empty selection carries 0 (the reference emits an empty traf with
+// tfdt 0 — measured on the last segment of avc_aac.mp4).
+func fragmentTrackTiming(t *media.Track, frames []media.Frame, firstDTS uint64) (tfdt uint64, initial uint32) {
 	if len(frames) == 0 {
 		return 0, 0
 	}
 	if t.MediaInfo.MediaType == media.MediaTypeVideo && t.MediaInfo.Video != nil {
 		initial = t.MediaInfo.Video.InitialPTSDelay
 	}
-	// port of mp4_fragment.c:138 (PARSE_FLAG_INITIAL_PTS_DELAY): the trun
-	// composition offsets are rebased by this same initial delay.
-	return firstDTS + uint64(frames[0].PTSDelay) - uint64(initial), initial
+	return firstDTS, initial
+}
+
+// fragmentPresentationEPT is the SIDX earliest_presentation_time of one
+// sliced track (dash_packager_get_earliest_pres_time,
+// dash_packager.c:1645, for a single clip without discontinuity): the first
+// sample's decode time plus its composition offset, minus the video initial
+// PTS delay, matching the trun's rebased composition offsets. This is a
+// presentation time and differs from tfdt whenever the fragment starts on a
+// frame whose composition offset is not the stream's initial one (G10:
+// hevc_aac.mp4 segment 1 is 357000 here, 360000 as tfdt).
+func fragmentPresentationEPT(frames []media.Frame, tfdt uint64, initial uint32) uint64 {
+	if len(frames) == 0 {
+		return 0
+	}
+	return tfdt + uint64(frames[0].PTSDelay) - uint64(initial)
 }
 
 // FragmentBody slices each track's frames for the segment window and streams
@@ -187,20 +210,15 @@ func (e *Engine) FragmentBody(route *Route, asset *Asset) ([]byte, string, error
 	startTick := startMs * uint64(route.Desc.Timescale) / 1000
 	endTick := endMs * uint64(route.Desc.Timescale) / 1000
 	ft := make([]mp4.FragmentTrack, len(tracks))
-	// epts holds the per-track earliest presentation times. The frozen
-	// writer API carries a single EarliestPresentationTime, so the
-	// multi-track muxer path shares one traf tfdt across tracks while the
-	// reference computes per-track values that differ by the tracks' A/V
-	// start skew (e.g. seg 2 video 360000 vs audio 360960 — CONTEXT.md
-	// §5.1). Segments whose clocks coincide (segment 0) are unaffected;
-	// later multi-track segments stay timing-correct but are not
-	// byte-identical. Single-track DASH fragments are exact.
+	// epts holds the per-track SIDX presentation times, kept distinct from
+	// tfdt: the writer's single-track path takes its tfdt from the track
+	// (decode time) and its sidx value from the params (presentation time).
 	epts := make([]uint64, len(tracks))
 	initials := make([]uint32, len(tracks))
 	for i := range tracks {
 		frames, first, firstIndex, _ := sliceFrames(&tracks[i], startTick, endTick)
-		ept, initial := trackEPT(&tracks[i], frames, first)
-		epts[i], initials[i] = ept, initial
+		tfdt, initial := fragmentTrackTiming(&tracks[i], frames, first)
+		epts[i], initials[i] = fragmentPresentationEPT(frames, tfdt, initial), initial
 		var size, dur uint64
 		for _, f := range frames {
 			size += uint64(f.Size)
@@ -216,7 +234,7 @@ func (e *Engine) FragmentBody(route *Route, asset *Asset) ([]byte, string, error
 			// per-traf tfdt (the C writes one per traf; tracks differ by A/V
 			// start skew). Zero for a track with no samples here, as the
 			// reference emits.
-			EarliestPresentationTime: ept,
+			EarliestPresentationTime: tfdt,
 		}
 	}
 	params := mp4.FragmentParams{
