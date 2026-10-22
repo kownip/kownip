@@ -380,6 +380,36 @@ embedded text subtitles should be servable.
   the matching `Reason`; fuzz target on the new parsers.
 - **Not started.** After `Probe` (stage 4), which supplies the track list.
 
+#### B4a. Raw ASS and font attachments for a client-side renderer (decided 2026-10-22, option A)
+
+The WebVTT path drops ASS styling (`\pos`, `\fn`, `\c`, `[V4+ Styles]`, fonts). Decision:
+keep the WebVTT renditions as they are and additionally serve the raw script and the
+font attachments, so a player can run a libass-based renderer (JASSUB) itself. Styling
+is not mapped onto WebVTT (option B rejected) and the engine does not render.
+
+- **Scope**: MKV only. Two routes, under all three prefixes (`/hls/`, `/hlsfmp4/`, `/dash/`):
+  `sub-t<N>.ass` (a complete `.ass` file for the embedded `S_TEXT/ASS` or `S_TEXT/SSA`
+  track `N`: `CodecPrivate` header, then `Dialogue:` lines rebuilt from the Matroska
+  blocks with start/end times and sorted by ReadOrder) and `attachment-<N>` (the payload
+  of `Extra.Attachments[N]`, with `Range`, the Matroska MIME type, `Authorizer` applied).
+  Neither is listed in any manifest. `Probe` already reports the attachment list.
+- **Not in scope**: PGS/image subtitles; burn-in (later, with transcode); a BCP47 to
+  ISO 639 mapping (`LanguageIETF`, see below).
+- **Gate**: for each corpus MKV with an ASS track, the served `.ass` has the same
+  events (start, end, layer, style, text) as `ffmpeg -i f -map 0:s:N -c:s ass`, and its
+  header section equals the track's `CodecPrivate`; each served attachment is
+  byte-identical to `mkvextract attachments` output; an SRT track, an MP4, a missing
+  track and an out-of-range attachment index give 404; `Range` on an attachment gives
+  206; the `Authorizer` runs on both routes; `RequestEvent.Kind` is `"subtitle_ass"` /
+  `"attachment"`; fuzz target on the Dialogue rebuild; `make ci` green.
+- **Open**: caching of `ReadExtra` per request (a player fetching 5 fonts re-parses the
+  extras 5 times); whether the `.ass` is built at extraction time (like `SubDocs`) or on
+  demand.
+- **Known gaps, separate items**: `LanguageIETF` is ignored, so a non-English track with
+  only `LanguageIETF` is labelled English (default `eng` now applies to audio and video
+  too, untested); subtitle burn-in via transcode (for PGS and for clients without JASSUB).
+- **Not started.**
+
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 
 No thumbnail support exists: the reference's JPEG-GOP thumbnails are disabled in this
