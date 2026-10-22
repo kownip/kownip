@@ -336,19 +336,33 @@ func assLines(data []byte) []string {
 // Lines that are comments or carry fewer than the nine leading fields are
 // skipped.
 func parseASSEvent(line string) (ev assEvent, ok bool) {
-	if strings.HasPrefix(line, "Comment:") {
+	fields, ok := splitASSEvent(line)
+	if !ok {
 		return ev, false
+	}
+	ev.readOrder = parseReadOrder(fields[0])
+	ev.text = fields[8]
+	return ev, true
+}
+
+// splitASSEvent returns the nine leading fields of one event line (the last one
+// holds the rest of the line, commas included). Comments and short lines report
+// ok=false.
+func splitASSEvent(line string) (fields []string, ok bool) {
+	if strings.HasPrefix(line, "Comment:") {
+		return nil, false
 	}
 	if strings.HasPrefix(line, "Dialogue:") {
 		line = strings.TrimLeft(line[len("Dialogue:"):], " \t")
 	}
-	fields := strings.SplitN(line, ",", 9)
-	if len(fields) < 9 {
-		return ev, false
-	}
-	ev.readOrder, _ = strconv.ParseInt(strings.TrimSpace(fields[0]), 10, 64)
-	ev.text = fields[8]
-	return ev, true
+	fields = strings.SplitN(line, ",", 9)
+	return fields, len(fields) == 9
+}
+
+// parseReadOrder reads the ReadOrder field; anything unparsable reads as 0.
+func parseReadOrder(field string) int64 {
+	n, _ := strconv.ParseInt(strings.TrimSpace(field), 10, 64)
+	return n
 }
 
 // assCueText converts ASS override markup and control sequences to WebVTT.
