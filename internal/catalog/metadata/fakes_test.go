@@ -52,31 +52,42 @@ type providerData struct {
 
 // fakeStore is an in-memory Store following the documented semantics.
 type fakeStore struct {
-	mu       sync.Mutex
-	movies   map[string]catalog.Movie
-	order    []string
-	ids      map[string]map[string]string // movie id -> provider -> id
-	data     map[string]map[string]providerData
-	images   map[string][]catalog.Image
-	applied  []catalog.MovieUpdate
-	writes   int
-	failGet  map[string]error
-	replaced int
+	mu        sync.Mutex
+	libraries map[string]catalog.Library
+	movies    map[string]catalog.Movie
+	order     []string
+	ids       map[string]map[string]string // movie id -> provider -> id
+	data      map[string]map[string]providerData
+	images    map[string][]catalog.Image
+	applied   []catalog.MovieUpdate
+	writes    int
+	failGet   map[string]error
+	replaced  int
 }
 
 func newFakeStore(movies ...catalog.Movie) *fakeStore {
 	s := &fakeStore{
-		movies:  map[string]catalog.Movie{},
-		ids:     map[string]map[string]string{},
-		data:    map[string]map[string]providerData{},
-		images:  map[string][]catalog.Image{},
-		failGet: map[string]error{},
+		libraries: map[string]catalog.Library{},
+		movies:    map[string]catalog.Movie{},
+		ids:       map[string]map[string]string{},
+		data:      map[string]map[string]providerData{},
+		images:    map[string][]catalog.Image{},
+		failGet:   map[string]error{},
 	}
 	for _, m := range movies {
 		s.movies[m.ID] = m
 		s.order = append(s.order, m.ID)
 	}
 	return s
+}
+
+func (s *fakeStore) GetLibrary(_ context.Context, id string) (catalog.Library, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if l, ok := s.libraries[id]; ok {
+		return l, nil
+	}
+	return catalog.Library{}, catalog.ErrNotFound
 }
 
 func (s *fakeStore) GetMovie(_ context.Context, id string) (catalog.Movie, error) {

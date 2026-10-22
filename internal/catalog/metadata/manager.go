@@ -1,0 +1,99 @@
+package metadata
+
+import (
+	"context"
+	"fmt"
+	"time"
+
+	"github.com/kownip/moss/internal/catalog"
+	"github.com/kownip/moss/internal/platform/jobs"
+)
+
+// JobKind tags metadata refresh jobs in the shared job runner.
+const JobKind = "metadata"
+
+// ErrAlreadyRunning is returned by Start when the library is being refreshed;
+// the Job returned alongside it is the running one.
+var ErrAlreadyRunning = jobs.ErrAlreadyRunning
+
+// Job is a snapshot of one library refresh.
+type Job struct {
+	ID         string
+	LibraryID  string
+	State      jobs.State
+	StartedAt  time.Time
+	FinishedAt time.Time // zero while running
+	Progress   Progress  // latest, updated while running
+	Result     Result    // set when the refresh ends, even if it failed part-way
+	Error      string    // set when State is failed
+}
+
+// Manager runs library metadata refreshes as background jobs, one at a time
+// per library. The runner is shared with other features and owned by the
+// caller, which closes it on shutdown.
+type Manager struct {
+	svc    *Service
+	runner *jobs.Runner
+}
+
+func NewManager(svc *Service, runner *jobs.Runner) *Manager {
+	return &Manager{svc: svc, runner: runner}
+}
+
+// Start begins refreshing every movie of the library in the background and
+// returns at once. If that library is already being refreshed it returns the
+// running job and ErrAlreadyRunning. ctx only covers the up-front library
+// lookup; the refresh itself outlives the caller's request.
+func (m *Manager) Start(ctx context.Context, libraryID string) (Job, error) {
+	lib, err := m.svc.store.GetLibrary(ctx, libraryID)
+	if err != nil {
+		return Job{}, fmt.Errorf("metadata: %w", err)
+	}
+	if lib.Kind != catalog.KindMovies {
+		return Job{}, fmt.Errorf("metadata: library %q is %q, only movies libraries are supported", lib.Name, lib.Kind)
+	}
+	job, err := m.runner.Start(JobKind, libraryID, func(ctx context.Context, report func(any)) (any, error) {
+		return m.svc.RefreshLibrary(ctx, libraryID, func(p Progress) { report(p) })
+	})
+	if job.ID == "" {
+		return Job{}, err
+	}
+	return fromJob(job), err
+}
+
+// Get returns the refresh job with the given id.
+func (m *Manager) Get(id string) (Job, bool) {
+	job, ok := m.runner.Get(id)
+	if !ok || job.Kind != JobKind {
+		return Job{}, false
+	}
+	return fromJob(job), true
+}
+
+// Latest returns the most recent refresh job for the library, running or not.
+func (m *Manager) Latest(libraryID string) (Job, bool) {
+	job, ok := m.runner.Latest(JobKind, libraryID)
+	if !ok {
+		return Job{}, false
+	}
+	return fromJob(job), true
+}
+
+// Cancel asks a running refresh to stop. It reports whether the job was a
+// running metadata refresh.
+func (m *Manager) Cancel(id string) bool {
+	if _, ok := m.Get(id); !ok {
+		return false
+	}
+	return m.runner.Cancel(id)
+}
+
+func fromJob(j jobs.Job) Job {
+	progress, _ := j.Progress.(Progress)
+	result, _ := j.Result.(Result)
+	return Job{
+		ID: j.ID, LibraryID: j.Key, State: j.State,
+		StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
+		Progress: progress, Result: result, Error: j.Error,
+	}
+}

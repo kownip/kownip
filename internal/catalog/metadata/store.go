@@ -23,6 +23,8 @@ import (
 //   - ReplaceImages replaces all images of one kind for one owner, in one
 //     transaction.
 type Store interface {
+	// GetLibrary returns catalog.ErrNotFound for an unknown library.
+	GetLibrary(ctx context.Context, id string) (catalog.Library, error)
 	GetMovie(ctx context.Context, id string) (catalog.Movie, error)
 	// ListMovies returns every movie in the library, ordered by sort title.
 	ListMovies(ctx context.Context, libraryID string) ([]catalog.Movie, error)
