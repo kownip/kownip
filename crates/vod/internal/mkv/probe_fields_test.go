@@ -2,7 +2,7 @@ package mkv
 
 // Tests for the stage-4 "tiny" reader fields: TrackFlagDefault (0x88),
 // TrackFlagForced (0x55AA), TrackName presence (Title) and Colour /
-// TransferCharacteristics (0x55B0/0x55B9). These must not disturb the HLS
+// TransferCharacteristics (0x55B0/0x55BA). These must not disturb the HLS
 // label fallback, so the last case pins it explicitly.
 
 import (

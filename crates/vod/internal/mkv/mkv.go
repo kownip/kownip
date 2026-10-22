@@ -48,7 +48,7 @@ const (
 	IDVideoColour      = 0x55B0
 	// IDVideoTransferCharacteristics is the Matroska Colour child Probe maps to
 	// the DTO's HDR (16 => hdr10, 18 => hlg).
-	IDVideoTransferCharacteristics = 0x55B9
+	IDVideoTransferCharacteristics = 0x55BA
 
 	IDAudioSamplingFreq = 0xB5
 	IDAudioBitDepth     = 0x6264

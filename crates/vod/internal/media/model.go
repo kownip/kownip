@@ -170,7 +170,7 @@ type VideoInfo struct {
 	DoviLevel           uint8
 
 	// ColourTransfer is the container's own transfer_characteristics when it
-	// is carried outside the bitstream (Matroska Colour, 0x55B9) and is used
+	// is carried outside the bitstream (Matroska Colour, 0x55B0 > TransferCharacteristics 0x55BA) and is used
 	// only by Probe. It is deliberately separate from TransferChr: the HLS
 	// VIDEO-RANGE builder reads TransferChr, and populating it from Matroska
 	// Colour would change existing master playlists.
