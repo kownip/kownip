@@ -145,8 +145,8 @@ func TestServesTheGrammar(t *testing.T) {
 }
 
 // TestNewGrammarAtTheHandler checks the grammar at the HTTP boundary: encoded
-// ids reach the Source, the manifests advertise the escaped id, and the old
-// grammar is a 404 from the library handler.
+// ids reach the Source, manifests stay relative (the id never appears in a
+// URL), and the old grammar is a 404 from the library handler.
 func TestNewGrammarAtTheHandler(t *testing.T) {
 	corpus := filepath.Join("tests", "corpus", "files")
 	src, err := filepath.Abs(filepath.Join(corpus, "avc_aac.mp4"))
@@ -167,18 +167,22 @@ func TestNewGrammarAtTheHandler(t *testing.T) {
 		t.Fatalf("New: %v", err)
 	}
 
-	for _, c := range []struct{ target, want string }{
-		{"/hls/a%20b.mp4/master.m3u8", "http://example.com/hls/a%20b.mp4/index"},
-		{"/hls/caf%C3%A9.mp4/master.m3u8", "http://example.com/hls/caf%C3%A9.mp4/index"},
-		{"/hls/100%25.mp4/master.m3u8", "http://example.com/hls/100%25.mp4/index"},
+	for _, c := range []struct{ target, want, id string }{
+		{"/hls/a%20b.mp4/master.m3u8", "index-v1-a1.m3u8", "a%20b.mp4"},
+		{"/hls/caf%C3%A9.mp4/master.m3u8", "index-v1-a1.m3u8", "caf%C3%A9.mp4"},
+		{"/hls/100%25.mp4/master.m3u8", "index-v1-a1.m3u8", "100%25.mp4"},
 	} {
 		rec := get(t, h, c.target)
 		if rec.Code != http.StatusOK {
 			t.Errorf("%s: status = %d, want 200", c.target, rec.Code)
 			continue
 		}
-		if !strings.Contains(rec.Body.String(), c.want) {
-			t.Errorf("%s: manifest does not contain %q:\n%s", c.target, c.want, rec.Body.String())
+		body := rec.Body.String()
+		if !strings.Contains(body, c.want) {
+			t.Errorf("%s: manifest does not contain %q:\n%s", c.target, c.want, body)
+		}
+		if strings.Contains(body, c.id) {
+			t.Errorf("%s: manifest contains the item id %q:\n%s", c.target, c.id, body)
 		}
 	}
 

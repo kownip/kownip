@@ -77,7 +77,7 @@ func (e *Engine) ProbeAsset(ctx context.Context, id string) (*Asset, string, err
 		}
 	}
 
-	asset, err := e.parseOrLoadIndex(ctx, pf, id)
+	asset, _, err := e.parseOrLoadIndex(ctx, pf, id)
 	if err != nil {
 		if errors.Is(err, source.ErrChanged) {
 			// No cache entry to retire; Probe just reports the retryable

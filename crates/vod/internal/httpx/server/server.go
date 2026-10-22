@@ -20,31 +20,72 @@
 package server
 
 import (
+	"errors"
 	"fmt"
 	"log"
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kownip/vod/internal/dash"
 	"github.com/kownip/vod/internal/hls"
 	"github.com/kownip/vod/internal/httpx"
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/segment"
+	"github.com/kownip/vod/internal/source"
+	"github.com/kownip/vod/internal/verr"
 )
+
+// Config is the optional server policy. The zero value keeps server.New's
+// behaviour (no authorization; the root package wires its own Options here).
+type Config struct {
+	// Authorize runs on every request the handler serves, after the route has
+	// been parsed (so the item ID is known) and before the engine opens the
+	// source, so a denial never leaks whether an item exists. The error
+	// mapping is in authorizeStatus. Nil allows every request.
+	Authorize func(r *http.Request, id string) error
+
+	// OnRequest is called after the response has been fully written, once per
+	// request whose route parsed (including authorizer denials). It carries no
+	// URL or token. Nil disables it.
+	OnRequest func(httpx.RequestEvent)
+}
 
 // Server is the HTTP front end over an httpx Engine.
 type Server struct {
 	engine *httpx.Engine
 	logger *log.Logger
+	config Config
 }
 
-// New wires an Engine to HTTP handling.
+// New wires an Engine to HTTP handling with the zero Config.
 func New(engine *httpx.Engine, logger *log.Logger) *Server {
+	return NewWithConfig(engine, logger, Config{})
+}
+
+// NewWithConfig wires an Engine to HTTP handling with a policy Config.
+func NewWithConfig(engine *httpx.Engine, logger *log.Logger, cfg Config) *Server {
 	if logger == nil {
 		logger = log.Default()
 	}
-	return &Server{engine: engine, logger: logger}
+	return &Server{engine: engine, logger: logger, config: cfg}
+}
+
+// authorizeStatus maps an Authorizer error to its HTTP status. The media
+// server owns the authentication challenge (WWW-Authenticate), so a denial
+// here is a plain short-text answer.
+func authorizeStatus(err error) int {
+	switch {
+	case errors.Is(err, verr.ErrUnauthorized):
+		return http.StatusUnauthorized
+	case errors.Is(err, verr.ErrForbidden):
+		return http.StatusForbidden
+	case errors.Is(err, source.ErrNotFound):
+		return http.StatusNotFound
+	default:
+		return http.StatusInternalServerError
+	}
 }
 
 const contentTypeMPD = "application/dash+xml"
@@ -56,6 +97,9 @@ const contentTypeMPD = "application/dash+xml"
 type response struct {
 	body        []byte
 	contentType string
+	// startMS/endMS is the media time covered by a segment/fragment body,
+	// reported to the request hook. Zero for every other kind.
+	startMS, endMS uint64
 }
 
 // Mux assembles the route table. It deliberately does NOT use http.ServeMux:
@@ -73,32 +117,113 @@ func (s *Server) Mux() http.Handler {
 // body). Only GET and HEAD are served (405 otherwise, mirroring nginx's
 // default for a GET-only location).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
+	started := time.Now()
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
 	}
 	route, err := httpx.ParseRoute(r.URL.EscapedPath())
 	if err != nil {
+		// No item ID was parsed, so there is nothing to report: a hook event
+		// with an empty ID would be noise, not an observation of an item.
 		s.writeError(w, r, err)
 		return
+	}
+	kind := requestKind(route.Kind)
+	segment := 0
+	if kind == "segment" {
+		segment = int(route.SegmentIndex) + 1
+	}
+	hasRange := r.Header.Get("Range") != ""
+	emit := func(status int, written int64, resp *response, err error) {
+		ev := httpx.RequestEvent{
+			ID:       route.ID,
+			Kind:     kind,
+			Segment:  segment,
+			Status:   status,
+			Bytes:    written,
+			Range:    hasRange,
+			Duration: time.Since(started),
+			Err:      err,
+		}
+		if resp != nil {
+			ev.StartMS, ev.EndMS = resp.startMS, resp.endMS
+		}
+		s.emitRequest(ev)
+	}
+
+	if s.config.Authorize != nil {
+		if aerr := s.config.Authorize(r, route.ID); aerr != nil {
+			code := s.deny(w, r, aerr)
+			emit(code, int64(len(http.StatusText(code))+1), nil, aerr)
+			return
+		}
 	}
 	asset, err := s.engine.LoadAsset(r.Context(), route.ID)
 	if err != nil {
-		s.writeError(w, r, err)
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
-	resp, err := s.handle(route, r, asset)
+	resp, err := s.handle(route, asset)
 	if err != nil {
-		s.writeError(w, r, err)
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
-	s.writeResponse(w, r, resp)
+	status, written, werr := s.writeResponse(w, r, resp)
+	emit(status, written, resp, werr)
 }
 
-func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) {
+// writeError answers an engine or handler failure and returns its status.
+func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) int {
 	code := httpx.StatusCode(err)
 	s.logger.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, code, err.Error())
 	http.Error(w, err.Error(), code)
+	return code
+}
+
+// deny answers an Authorizer refusal with a short status text and no
+// WWW-Authenticate (the media server owns the challenge). The Authorizer's
+// message is deliberately not echoed: it may describe storage or credentials.
+func (s *Server) deny(w http.ResponseWriter, r *http.Request, err error) int {
+	code := authorizeStatus(err)
+	s.logger.Printf("%s %s -> %d (authorizer: %s)", r.Method, r.URL.Path, code, err.Error())
+	http.Error(w, http.StatusText(code), code)
+	return code
+}
+
+// emitRequest delivers one request event. It runs after the response was
+// written and outside every engine lock.
+func (s *Server) emitRequest(ev httpx.RequestEvent) {
+	if s.config.OnRequest != nil {
+		s.config.OnRequest(ev)
+	}
+}
+
+// requestKind names the artifact a route serves, for the request hook. The
+// names are the public vocabulary (docs/api.md §5); an encryption-key request
+// has no artifact kind and reports "".
+func requestKind(k httpx.Kind) string {
+	switch k {
+	case httpx.KindHLSMaster:
+		return "master"
+	case httpx.KindHLSIndex:
+		return "index"
+	case httpx.KindHLSIframes:
+		return "iframes"
+	case httpx.KindHLSTS, httpx.KindHLSFMP4:
+		return "segment"
+	case httpx.KindHLSInit, httpx.KindDASHInit, httpx.KindDASHWebMInit:
+		return "init"
+	case httpx.KindDASHManifest:
+		return "manifest"
+	case httpx.KindDASHFragment, httpx.KindDASHWebMFragment:
+		return "fragment"
+	case httpx.KindHLSVTT, httpx.KindDASHVTT, httpx.KindDASHTTML:
+		return "subtitle"
+	}
+	return ""
 }
 
 // vodETag ports the ETag the reference emits via ngx_http_set_etag
@@ -212,7 +337,9 @@ func rangeNotSatisfiableBody() []byte {
 //     live slice of the object (the suite re-verifies this per case).
 //   - Range + stale If-Range: 200 full (Range ignored).
 //   - Unsatisfiable Range: 416 with Content-Range "bytes */<len>".
-func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *response) {
+// It reports the status written, the body bytes actually written (0 for a 304
+// and for HEAD) and a typed error for a 416, for the request hook.
+func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *response) (status int, written int64, err error) {
 	body := resp.body
 	etag := vodETag(len(body))
 	h := w.Header()
@@ -225,7 +352,7 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 		s.logger.Printf("%s %s -> 304 (%d bytes, %s)", r.Method, r.URL.Path, len(body), resp.contentType)
 		h.Del("Content-Type")
 		w.WriteHeader(http.StatusNotModified)
-		return
+		return http.StatusNotModified, 0, nil
 	}
 
 	if r.Method == http.MethodGet {
@@ -247,7 +374,7 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 					h.Set("Content-Length", strconv.Itoa(len(ebody)))
 					w.WriteHeader(http.StatusRequestedRangeNotSatisfiable)
 					_, _ = w.Write(ebody)
-					return
+					return http.StatusRequestedRangeNotSatisfiable, int64(len(ebody)), httpx.RangeNotSatisfiable()
 				case ok:
 					s.logger.Printf("%s %s -> 206 (bytes %d-%d/%d)", r.Method, r.URL.Path, start, end, len(body))
 					h.Del("Accept-Ranges")
@@ -255,7 +382,7 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 					h.Set("Content-Length", strconv.Itoa(end-start+1))
 					w.WriteHeader(http.StatusPartialContent)
 					_, _ = w.Write(body[start : end+1])
-					return
+					return http.StatusPartialContent, int64(end - start + 1), nil
 				}
 			}
 		}
@@ -267,33 +394,19 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 	h.Set("Content-Length", strconv.Itoa(len(body)))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
-		_, _ = w.Write(body)
+		n, _ := w.Write(body)
+		return http.StatusOK, int64(n), nil
 	}
+	return http.StatusOK, 0, nil
 }
 
-// baseURL ports ngx_http_vod_get_base_url for absolute_index_urls = 1 (the
-// reference default): scheme://host + request directory + "/".
-func baseURL(r *http.Request, dir string) string {
-	scheme := "http"
-	if r.TLS != nil {
-		scheme = "https"
-	}
-	if !strings.HasSuffix(dir, "/") {
-		dir += "/"
-	}
-	return scheme + "://" + r.Host + dir
-}
+// relativeBase is the only base URL the server passes to the manifest
+// builders: every artifact of an item lives in the same directory as the
+// manifest that references it, so manifests carry bare file names
+// (stage 6 part A). The mount path, origin, id and leading slash never appear.
+const relativeBase = ""
 
-// requestDir is the escaped URI directory holding the manifest
-// (.../<id>/), so an ID with spaces/unicode/% yields valid absolute URLs.
-func requestDir(uriPath string) string {
-	if i := strings.LastIndex(uriPath, "/"); i >= 0 {
-		return uriPath[:i+1]
-	}
-	return "/"
-}
-
-func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
+func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, error) {
 	switch route.Kind {
 	case httpx.KindHLSTS:
 		// Segment selection is by filename extension, not by location:
@@ -305,7 +418,7 @@ func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset)
 		if err != nil {
 			return nil, err
 		}
-		return &response{body: body, contentType: contentType}, nil
+		return s.withWindow(route, asset, &response{body: body, contentType: contentType}), nil
 	case httpx.KindHLSEncKey:
 		// No encryption is configured, so the key route never matches —
 		// the reference reports "unidentified request" (400) here.
@@ -313,15 +426,15 @@ func (s *Server) handle(route *httpx.Route, r *http.Request, asset *httpx.Asset)
 	case httpx.KindHLSIframes:
 		return s.handleIframe(route, asset)
 	case httpx.KindHLSMaster:
-		return s.handleHLSMaster(route, r, asset)
+		return s.handleHLSMaster(route, asset)
 	case httpx.KindHLSIndex:
-		return s.handleHLSIndex(route, r, asset)
+		return s.handleHLSIndex(route, asset)
 	case httpx.KindHLSInit:
 		return s.handleHLSInit(route, asset)
 	case httpx.KindHLSFMP4:
 		return s.handleHLSSegment(route, asset)
 	case httpx.KindDASHManifest:
-		return s.handleDASHManifest(route, r, asset)
+		return s.handleDASHManifest(route, asset)
 	case httpx.KindDASHInit:
 		return s.handleDASHInit(route, asset)
 	case httpx.KindDASHFragment:
@@ -382,7 +495,7 @@ func hlsContainer(route *httpx.Route, asset *httpx.Asset, tracks []media.Track) 
 	return hls.SelectContainerForTracks(hls.ContainerAuto, hlsTracks(asset, tracks), hls.EncNone)
 }
 
-func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
+func (s *Server) handleHLSMaster(route *httpx.Route, asset *httpx.Asset) (*response, error) {
 	tracks, err := s.engine.ServeTracks(route, asset)
 	if err != nil {
 		return nil, err
@@ -403,7 +516,7 @@ func (s *Server) handleHLSMaster(route *httpx.Route, r *http.Request, asset *htt
 		return nil, httpx.BadRequest("no matching streams were found")
 	}
 	conf := hls.DefaultConfig()
-	base := baseURL(r, requestDir(r.URL.EscapedPath()))
+	base := relativeBase
 	ht := hlsTracks(asset, tracks)
 	container := hlsContainer(route, asset, tracks)
 	if container != hls.ContainerFMP4 {
@@ -480,7 +593,7 @@ func (s *Server) handleIframe(route *httpx.Route, asset *httpx.Asset) (*response
 	return &response{body: body, contentType: hls.ContentTypeM3U8}, nil
 }
 
-func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
+func (s *Server) handleHLSIndex(route *httpx.Route, asset *httpx.Asset) (*response, error) {
 	tracks, err := s.engine.ServeTracks(route, asset)
 	if err != nil {
 		return nil, err
@@ -504,7 +617,7 @@ func (s *Server) handleHLSIndex(route *httpx.Route, r *http.Request, asset *http
 		return nil, err
 	}
 	conf := hls.DefaultConfig()
-	base := baseURL(r, requestDir(r.URL.EscapedPath()))
+	base := relativeBase
 	body, err := hls.BuildIndexPlaylist(&hls.IndexParams{
 		Conf:            conf,
 		BaseURL:         base,
@@ -538,7 +651,15 @@ func (s *Server) handleHLSSegment(route *httpx.Route, asset *httpx.Asset) (*resp
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType}, nil
+	return s.withWindow(route, asset, &response{body: body, contentType: contentType}), nil
+}
+
+// withWindow attaches the media time the segment/fragment covers, for the
+// request hook. It never fails a response: a window the engine cannot compute
+// (e.g. a subtitle route) reports zero.
+func (s *Server) withWindow(route *httpx.Route, asset *httpx.Asset, resp *response) *response {
+	resp.startMS, resp.endMS, _ = s.engine.SegmentWindow(route, asset)
+	return resp
 }
 
 func (s *Server) handleDASHInit(route *httpx.Route, asset *httpx.Asset) (*response, error) {
@@ -562,7 +683,7 @@ func (s *Server) handleDASHWebMFragment(route *httpx.Route, asset *httpx.Asset) 
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType}, nil
+	return s.withWindow(route, asset, &response{body: body, contentType: contentType}), nil
 }
 
 func (s *Server) handleDASHFragment(route *httpx.Route, asset *httpx.Asset) (*response, error) {
@@ -570,10 +691,10 @@ func (s *Server) handleDASHFragment(route *httpx.Route, asset *httpx.Asset) (*re
 	if err != nil {
 		return nil, err
 	}
-	return &response{body: body, contentType: contentType}, nil
+	return s.withWindow(route, asset, &response{body: body, contentType: contentType}), nil
 }
 
-func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *httpx.Asset) (*response, error) {
+func (s *Server) handleDASHManifest(route *httpx.Route, asset *httpx.Asset) (*response, error) {
 	tracks, err := s.engine.ServeTracks(route, asset)
 	if err != nil {
 		return nil, err
@@ -601,7 +722,7 @@ func (s *Server) handleDASHManifest(route *httpx.Route, r *http.Request, asset *
 		}
 	}
 	cfg := dash.DefaultConfig()
-	base := baseURL(r, requestDir(r.URL.EscapedPath()))
+	base := relativeBase
 	// DASH has no DEFAULT attribute, so the -da<N> selection is expressed by
 	// moving that audio track's AdaptationSet to the first audio position.
 	defaultAudio := -1

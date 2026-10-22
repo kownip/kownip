@@ -294,10 +294,12 @@ func dashURIs(t *testing.T, manifestURL string, body []byte) (listed, probes []s
 				if set.Template.Media == "" {
 					continue
 				}
+				// Stage 6 part A: SegmentTemplate URIs are relative to the
+				// manifest, so resolve them before fetching.
 				if set.Template.Initialization != "" {
-					probes = append(probes, expand(set.Template.Initialization, rep.ID, 1))
+					probes = append(probes, resolveURI(manifestURL, expand(set.Template.Initialization, rep.ID, 1)))
 				}
-				probes = append(probes, expand(set.Template.Media, rep.ID, 1))
+				probes = append(probes, resolveURI(manifestURL, expand(set.Template.Media, rep.ID, 1)))
 			}
 		}
 	}

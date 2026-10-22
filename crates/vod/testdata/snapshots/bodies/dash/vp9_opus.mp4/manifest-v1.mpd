@@ -16,8 +16,8 @@
         maxFrameRate="30">
         <SegmentTemplate
             timescale="1000"
-            media="http://vod.test/dash/vp9_opus.mp4/fragment-$Number$-$RepresentationID$.webm"
-            initialization="http://vod.test/dash/vp9_opus.mp4/init-$RepresentationID$.webm"
+            media="fragment-$Number$-$RepresentationID$.webm"
+            initialization="init-$RepresentationID$.webm"
             startNumber="1">
             <SegmentTimeline>
                 <S d="4000" r="2"/>

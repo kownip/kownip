@@ -5,5 +5,5 @@
 #EXT-X-VERSION:3
 #EXT-X-MEDIA-SEQUENCE:1
 #EXTINF:3.021,
-http://vod.test/hls/tiny_3s.mp4/seg-1-v1-a1.ts
+seg-1-v1-a1.ts
 #EXT-X-ENDLIST

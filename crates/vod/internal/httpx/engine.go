@@ -91,6 +91,9 @@ type Engine struct {
 	indexWrites sync.WaitGroup
 	indexHits   atomic.Uint64
 	indexMisses atomic.Uint64
+	// loadHook reports a metadata load that missed the memory cache (stage 6
+	// Part D). Set before serving; invoked without any engine lock held.
+	loadHook func(LoadEvent)
 }
 
 // defaultRevalidateAfter is the staleness window when no option is given: a
@@ -355,19 +358,24 @@ func (e *Engine) loadEntry(ctx context.Context, id string, f source.File, cancel
 			return nil, e.openError(id, err)
 		}
 	}
-	asset, err := e.parseOrLoadIndex(ctx, f, id)
+	started := time.Now()
+	version := f.Version()
+	counted := &countingFile{File: f}
+	asset, load, err := e.parseOrLoadIndex(ctx, counted, id)
 	if err != nil {
+		mapped := e.sourceError(id, err)
 		if cancel != nil {
 			cancel()
 		}
 		_ = f.Close()
-		return nil, e.sourceError(id, err)
+		e.emitLoad(counted, id, version, load, started, mapped)
+		return nil, mapped
 	}
 	ent := &cacheEntry{
 		key:       id,
 		asset:     asset,
 		file:      f,
-		version:   f.Version(),
+		version:   version,
 		checkedAt: time.Now(),
 		cancel:    cancel,
 	}
@@ -375,7 +383,37 @@ func (e *Engine) loadEntry(ctx context.Context, id string, f source.File, cancel
 	if !e.cache.insert(ent) {
 		return nil, Unavailable("engine is closed")
 	}
+	e.emitLoad(counted, id, ent.version, load, started, nil)
 	return ent, nil
+}
+
+// emitLoad reports one memory-cache miss to the load hook. A cold parse that
+// queued an index write fires only after that write finished (the write runs
+// off the response path, so this never delays a response); every other load
+// fires immediately. The hook runs synchronously here, with no engine lock
+// held (loadEntry is called by the single-flight leader outside mu).
+func (e *Engine) emitLoad(f *countingFile, id, version string, load indexLoad, started time.Time, err error) {
+	if e.loadHook == nil {
+		return
+	}
+	calls, bytes := f.stats()
+	ev := LoadEvent{
+		ID:          id,
+		Version:     version,
+		Source:      load.source,
+		ReadAtCalls: calls,
+		BytesRead:   bytes,
+		Duration:    time.Since(started),
+		Err:         err,
+	}
+	if load.saved == nil {
+		e.fireLoad(ev)
+		return
+	}
+	go func() {
+		ev.IndexSaved = <-load.saved
+		e.fireLoad(ev)
+	}()
 }
 
 // openError maps a Source.Open failure. ErrChanged means the remote object
@@ -570,7 +608,7 @@ func (e *Engine) parseMP4Asset(f io.ReaderAt, id string, size int64, modTime tim
 			want = mp4ProbeSize
 		}
 		if offset >= uint64(size) {
-			return nil, NotFound("failed to identify the file format")
+			return nil, unsupportedFormat("failed to identify the file format")
 		}
 		if end := offset + want; end > uint64(size) {
 			want = uint64(size) - offset
@@ -676,7 +714,7 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 			want = prevWant * 2
 		}
 		if offset >= uint64(size) {
-			return nil, NotFound("failed to identify the file format")
+			return nil, unsupportedFormat("failed to identify the file format")
 		}
 		if end := offset + want; end > uint64(size) {
 			want = uint64(size) - offset
@@ -803,7 +841,7 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 		if subtitles.IsWebVTT(data) {
 			return e.parseSubtitleAsset(data)
 		}
-		return nil, NotFound("failed to identify the file format")
+		return nil, unsupportedFormat("failed to identify the file format")
 	}
 	// Drive the metadata reader to completion from the whole-file buffer.
 	// Offsets are file positions, so every follow-up read is a slice.
@@ -821,7 +859,7 @@ func (e *Engine) parseAsset(data []byte) (*Asset, error) {
 		}
 		offset = req.Offset
 		if offset >= uint64(len(data)) {
-			return nil, NotFound("failed to identify the file format")
+			return nil, unsupportedFormat("failed to identify the file format")
 		}
 		// The whole file is already in memory, so serve the reader every
 		// remaining byte instead of a fixed 64 KiB window. Large sections do
@@ -953,6 +991,13 @@ func mapDemuxerError(err error) error {
 	if isBadRequestError(err) {
 		return BadRequest("%s", err.Error())
 	}
+	// Containers the engine recognises but cannot read: a pipe-written MKV
+	// with an unknown Segment size and a fragmented MP4. Both keep the
+	// reference's 404 class and message; the typed cause is what stage 6
+	// Part C adds.
+	if isUnsupportedContainerError(err) {
+		return unsupportedFormat("%s", err.Error())
+	}
 	return NotFound("%s", err.Error())
 }
 
@@ -1009,6 +1054,11 @@ func rescaleTrack(t *media.Track, newTimescale uint32, ptsDelay uint32) error {
 // is in demuxer order with per-type Index values intact.
 func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 	var out []media.Track
+	// codecMatched distinguishes "the target cannot carry this codec" from
+	// "the request named a track index that does not exist": both end as
+	// VOD_NO_STREAMS, but only the first is an unsupported-codec error
+	// (stage 6 Part C).
+	codecMatched := false
 	for _, t := range asset.Tracks {
 		if t.MediaInfo.MediaType >= media.MediaTypeCount {
 			continue
@@ -1016,6 +1066,7 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 		if !media.CodecInMask(t.MediaInfo.CodecID, route.Desc.CodecsMask) {
 			continue
 		}
+		codecMatched = true
 		// Subtitle tracks ignore the v/a track masks: extract_track_tokens
 		// zeroes every media type's mask
 		// (ngx_http_vod_request_parse.c:148), yet subtitle_parse never
@@ -1032,9 +1083,17 @@ func requestTracks(route *Route, asset *Asset) ([]media.Track, error) {
 		out = append(out, t)
 	}
 	if len(out) == 0 {
-		// port of ngx_http_vod_validate_streams (:2608-2628)
+		// port of ngx_http_vod_validate_streams (:2608-2628). The message
+		// and status are the reference's; the typed cause only adds
+		// errors.Is support (stage 6 Part C).
 		if route.Desc.Class == ClassSegment {
+			if !codecMatched {
+				return nil, unsupportedCodec(http.StatusNotFound, "no matching streams were found, probably invalid segment index")
+			}
 			return nil, NotFound("no matching streams were found, probably invalid segment index")
+		}
+		if !codecMatched {
+			return nil, unsupportedCodec(http.StatusBadRequest, "no matching streams were found")
 		}
 		return nil, BadRequest("no matching streams were found")
 	}
@@ -1199,6 +1258,24 @@ func (e *Engine) SegmentRangeAligned(asset *Asset, totalMillis uint64, segIndex 
 	return e.segmentRange(totalMillis, segIndex, alignedSeq(asset))
 }
 
+// SegmentWindow reports the media time a segment/fragment response covers,
+// for request hooks. It mirrors the body builders exactly (FragmentBody in
+// bodies.go, TSBody in ts.go): the request tracks' frame extent and the
+// container's grid, aligned for HLS fMP4 and nominal otherwise. It performs no
+// rescaling, so it is cheap relative to building the body and never mutates
+// the cached asset.
+func (e *Engine) SegmentWindow(route *Route, asset *Asset) (startMS, endMS uint64, ok bool) {
+	tracks, err := requestTracks(route, asset)
+	if err != nil {
+		return 0, 0, false
+	}
+	total := initDurationMillis(tracks)
+	if route.Proto == ProtoHLSFMP4 {
+		return e.SegmentRangeAligned(asset, total, route.SegmentIndex)
+	}
+	return e.SegmentRange(total, route.SegmentIndex)
+}
+
 func (e *Engine) segmentRange(totalMillis uint64, segIndex uint32, seq segment.SequenceInfo) (startMs, endMs uint64, ok bool) {
 	timing := media.ClipTiming{
 		Durations:       []uint32{uint32(totalMillis)},
@@ -1315,6 +1392,13 @@ func sliceFrames(t *media.Track, startTick, endTick uint64) (frames []media.Fram
 // overflow, read-size limits).
 func isBadRequestError(err error) bool {
 	return errors.Is(err, mkv.ErrBadRequest) || errors.Is(err, mp4.ErrBadRequest)
+}
+
+// isUnsupportedContainerError reports the recognised-but-unreadable container
+// classes (stage 6 Part C): an MKV whose Segment size is unknown (pipe-written)
+// and a fragmented MP4.
+func isUnsupportedContainerError(err error) bool {
+	return errors.Is(err, mkv.ErrUnknownSegmentSize) || errors.Is(err, mp4.ErrFragmented)
 }
 
 // SegmentConf exposes the segmenter config (durations mode, max segment

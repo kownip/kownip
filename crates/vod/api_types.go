@@ -8,9 +8,10 @@ package vod
 // this file has behaviour beyond the zero-value-safe Hooks helpers.
 
 import (
-	"errors"
 	"net/http"
 	"time"
+
+	"github.com/kownip/vod/internal/verr"
 )
 
 // MediaInfo is one probed media item: container facts plus the track list a
@@ -234,13 +235,16 @@ type LoadEvent struct {
 	Err         error
 }
 
+// The sentinels live in internal/verr so the request pipeline can match them
+// with errors.Is without importing this package; these aliases are the public
+// names (stage 6 Part C).
 var (
 	// ErrUnauthorized makes the Authorizer answer 401.
-	ErrUnauthorized = errors.New("vod: unauthorized")
+	ErrUnauthorized = verr.ErrUnauthorized
 	// ErrForbidden makes the Authorizer answer 403.
-	ErrForbidden = errors.New("vod: forbidden")
+	ErrForbidden = verr.ErrForbidden
 	// ErrUnsupportedFormat reports a container the engine cannot read.
-	ErrUnsupportedFormat = errors.New("vod: unsupported container format")
+	ErrUnsupportedFormat = verr.ErrUnsupportedFormat
 	// ErrUnsupportedCodec reports a codec the target cannot carry.
-	ErrUnsupportedCodec = errors.New("vod: unsupported codec for target")
+	ErrUnsupportedCodec = verr.ErrUnsupportedCodec
 )

@@ -5,9 +5,9 @@
 #EXT-X-VERSION:3
 #EXT-X-MEDIA-SEQUENCE:1
 #EXTINF:4.000,
-http://vod.test/hls/subs_en.vtt/seg-1.vtt
+seg-1.vtt
 #EXTINF:4.000,
-http://vod.test/hls/subs_en.vtt/seg-2.vtt
+seg-2.vtt
 #EXTINF:3.000,
-http://vod.test/hls/subs_en.vtt/seg-3.vtt
+seg-3.vtt
 #EXT-X-ENDLIST

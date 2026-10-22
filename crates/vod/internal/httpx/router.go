@@ -28,12 +28,15 @@
 package httpx
 
 import (
+	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
 	"strings"
 
 	"github.com/kownip/vod/internal/media"
+	"github.com/kownip/vod/internal/source"
+	"github.com/kownip/vod/internal/verr"
 )
 
 // Proto selects the location family, mirroring the three nginx locations in
@@ -92,6 +95,10 @@ const (
 type StatusError struct {
 	code int
 	msg  string
+	// err is an optional cause matched by errors.Is (stage 6 Part C): the
+	// source sentinel for a missing item, or a verr sentinel for an
+	// unsupported container/codec. Nil for grammar and status-only errors.
+	err error
 }
 
 func (e *StatusError) Error() string { return e.msg }
@@ -99,18 +106,50 @@ func (e *StatusError) Error() string { return e.msg }
 // StatusCode reports the HTTP status for ServeHTTP.
 func (e *StatusError) StatusCode() int { return e.code }
 
+// Unwrap exposes the typed cause, if any.
+func (e *StatusError) Unwrap() error { return e.err }
+
+// Is makes the request pipeline's errors match the public sentinels:
+// every NotFound-class error is a source.ErrNotFound (and therefore
+// vod.ErrNotFound), and the explicit causes match their verr sentinel.
+func (e *StatusError) Is(target error) bool {
+	if e.err != nil && errors.Is(e.err, target) {
+		return true
+	}
+	return e.code == http.StatusNotFound && errors.Is(source.ErrNotFound, target)
+}
+
 func BadRequest(format string, args ...any) *StatusError {
-	return &StatusError{http.StatusBadRequest, fmt.Sprintf(format, args...)}
+	return &StatusError{code: http.StatusBadRequest, msg: fmt.Sprintf(format, args...)}
 }
 
 func NotFound(format string, args ...any) *StatusError {
-	return &StatusError{http.StatusNotFound, fmt.Sprintf(format, args...)}
+	return &StatusError{code: http.StatusNotFound, msg: fmt.Sprintf(format, args...), err: source.ErrNotFound}
+}
+
+// unsupportedFormat reports a container the demuxers cannot identify. The
+// status class stays 404 (VOD_BAD_DATA), exactly as before.
+func unsupportedFormat(format string, args ...any) *StatusError {
+	return &StatusError{code: http.StatusNotFound, msg: fmt.Sprintf(format, args...), err: verr.ErrUnsupportedFormat}
+}
+
+// unsupportedCodec reports tracks the request's codec mask filters out. The
+// status follows the caller's class (400 for manifests, 404 for segments), and
+// messages are unchanged from before the typed error existed.
+func unsupportedCodec(code int, format string, args ...any) *StatusError {
+	return &StatusError{code: code, msg: fmt.Sprintf(format, args...), err: verr.ErrUnsupportedCodec}
 }
 
 // NotImplemented reports a recognised-but-unservable output (TS/W11,
 // WebM/W7): the grammar is valid, the muxer does not exist yet.
 func NotImplemented(format string, args ...any) *StatusError {
-	return &StatusError{http.StatusNotImplemented, fmt.Sprintf(format, args...)}
+	return &StatusError{code: http.StatusNotImplemented, msg: fmt.Sprintf(format, args...)}
+}
+
+// RangeNotSatisfiable is the typed error a 416 response reports to the request
+// hook; the body is the nginx page built by the server, not this message.
+func RangeNotSatisfiable() *StatusError {
+	return &StatusError{code: http.StatusRequestedRangeNotSatisfiable, msg: "requested range not satisfiable"}
 }
 
 // Unavailable reports a transient condition where retrying is the right move:
@@ -118,7 +157,7 @@ func NotImplemented(format string, args ...any) *StatusError {
 // request reparses it, or the engine is closed. It maps to VOD_BAD_MAPPING's
 // class (503) rather than a corrupt-file 404.
 func Unavailable(format string, args ...any) *StatusError {
-	return &StatusError{http.StatusServiceUnavailable, fmt.Sprintf(format, args...)}
+	return &StatusError{code: http.StatusServiceUnavailable, msg: fmt.Sprintf(format, args...)}
 }
 
 // Route is a fully parsed request: which item, which descriptor, which tokens.

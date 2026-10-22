@@ -85,9 +85,75 @@ type Options struct {
 	// new bytes.
 	RevalidateAfter time.Duration
 
-	// Logger receives startup-level diagnostics from the handler. Nil means
-	// log.Default().
+	// Authorizer runs on every request the handler serves, including
+	// segments, Range, HEAD and conditional (304) requests. It runs after the
+	// route has been parsed (the item ID is known) and before the source is
+	// opened, so a denial cannot leak whether the item exists. Nil allows
+	// every request. Return ErrUnauthorized for 401, ErrForbidden for 403,
+	// ErrNotFound for 404; anything else is a 500.
+	Authorizer Authorizer
+
+	// Hooks report what the handler did. The zero value is a set of no-ops.
+	// Hook panics are recovered, logged through Logger and never fail a
+	// request. Events carry no URLs, tokens or storage identifiers.
+	Hooks Hooks
+
+	// Logger receives startup-level diagnostics from the handler and panic
+	// reports from Hooks. Nil means log.Default().
 	Logger *log.Logger
+}
+
+// hookSink converts the internal event payloads to the public DTOs and
+// delivers them through Hooks.request / Hooks.load. Those helpers recover
+// panics; the user callable is wrapped here so the panic can also be logged
+// before the helper swallows it.
+type hookSink struct {
+	hooks  Hooks
+	logger *log.Logger
+}
+
+func (s *hookSink) requestInternal(ev httpx.RequestEvent) {
+	if s.hooks.OnRequest == nil {
+		return
+	}
+	pub := RequestEvent{
+		ID: ev.ID, Kind: ev.Kind, Segment: ev.Segment, Status: ev.Status,
+		Bytes: ev.Bytes, Range: ev.Range, StartMS: ev.StartMS, EndMS: ev.EndMS,
+		Duration: ev.Duration, Err: ev.Err,
+	}
+	user := s.hooks.OnRequest
+	h := s.hooks
+	h.OnRequest = func(e RequestEvent) {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Printf("vod: OnRequest hook panic: %v", r)
+			}
+		}()
+		user(e)
+	}
+	h.request(pub)
+}
+
+func (s *hookSink) loadInternal(ev httpx.LoadEvent) {
+	if s.hooks.OnLoad == nil {
+		return
+	}
+	pub := LoadEvent{
+		ID: ev.ID, Version: ev.Version, Source: ev.Source,
+		IndexSaved: ev.IndexSaved, ReadAtCalls: ev.ReadAtCalls,
+		BytesRead: ev.BytesRead, Duration: ev.Duration, Err: ev.Err,
+	}
+	user := s.hooks.OnLoad
+	h := s.hooks
+	h.OnLoad = func(e LoadEvent) {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Printf("vod: OnLoad hook panic: %v", r)
+			}
+		}()
+		user(e)
+	}
+	h.load(pub)
 }
 
 // New builds an http.Handler over the configured Source (or a DirSource over
@@ -127,5 +193,23 @@ func New(opts Options) (http.Handler, error) {
 	}
 	engine.SetRevalidateAfter(opts.RevalidateAfter)
 
-	return server.New(engine, opts.Logger).Mux(), nil
+	logger := opts.Logger
+	if logger == nil {
+		logger = log.Default()
+	}
+	sink := &hookSink{hooks: opts.Hooks, logger: logger}
+
+	var cfg server.Config
+	if opts.Authorizer != nil {
+		cfg.Authorize = func(r *http.Request, id string) error {
+			return opts.Authorizer(r, id)
+		}
+	}
+	if opts.Hooks.OnRequest != nil {
+		cfg.OnRequest = sink.requestInternal
+	}
+	if opts.Hooks.OnLoad != nil {
+		engine.SetLoadHook(sink.loadInternal)
+	}
+	return server.NewWithConfig(engine, logger, cfg).Mux(), nil
 }
