@@ -356,6 +356,11 @@ var conformanceUnsupported = []Target{
 // fit the file's codecs still gets a 200 manifest in the other container
 // (fMP4 for AVC/AAC, WebM for VP9/Opus). The verdict is right and the URL
 // cannot express the refusal today.
+//
+// The G8 cells (subtitle-only DASH) are a deliberate divergence, not an open
+// bug: CanServe refuses the target with ReasonSubtitleOnly ("the stream target
+// has nothing to play"), while the handler serves a valid subtitle-only MPD.
+// Backlog G8 records the decision.
 var conformanceGaps = map[string]string{
 	// Task A1 closed G1 (FLAC was silently dropped from the .ts segments) and
 	// G2 (FLAC was dropped from DASH): the handler now delivers both. What
@@ -365,8 +370,8 @@ var conformanceGaps = map[string]string{
 	// refuses FLAC for the mpegts packager.
 	"avc_flac.mkv|hls|mpegts": "G4",
 	"hevc_aac.mp4|hls|mpegts": "G4", // /hls/ AUTO silently emits fMP4 for HEVC
-	"subs_en.vtt|dash|fmp4":   "G8", // subtitle-only MPD is 200 with no A/V to play
-	"subs_en.vtt|dash|webm":   "G8",
+	"subs_en.vtt|dash|fmp4":   "G8", // deliberate divergence: CanServe says subtitle_only, the handler serves a valid subtitle-only MPD
+	"subs_en.vtt|dash|webm":   "G8", // same deliberate divergence as the fmp4 cell above
 
 	"vp9_opus.mkv|dash|fmp4": "G11",
 	"vp9_opus.mp4|dash|fmp4": "G11",

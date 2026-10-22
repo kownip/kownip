@@ -372,10 +372,26 @@ needs a decision (fix, refuse in `CanServe`, or accept) when stage 5 builds the 
 | G5 | Container `IsDefault` is never populated by either demuxer, so HLS `DEFAULT=YES` is always "first audio group" and `MediaInfo.Default` would be wrong | `hls/m3u8.go:67-91`; no assignment to `Tags.IsDefault` | stage 4 (`Default`) and stage 5b (default selection) need it | **FIXED in stage 5b**
 | G6 | MKV with an unknown Segment size (pipe-written) is 404 on every protocol | `avc_aac_nocues.mkv`: `mkv_get_file_layout: segment size is unknown` | `Probe` cannot describe such files; the fixture is unservable by design today | **FIXED (a5922dc)**: unknown segment size = to EOF, Duration derived, Cues optional
 | G7 | MKV embedded subtitle tracks are invisible (`buildTracks` skips non-A/V) | embedded SRT in MKV: no subtitle in any manifest | B4; `Probe` reports no subtitle track |
-| G8 | DASH subtitle MPD says `PT0.000S` and `init-*.mp4` is 500 (`cannot synthesise stsd for media type 2`) | `subs_en.vtt` | **FIXED**: the frameless side-file's duration comes from the last cue end (`PT11.000S`), and DASH init refuses text tracks (400) instead of reaching the MP4 writer |
+| G8 | DASH subtitle MPD says `PT0.000S` and `init-*.mp4` is 500 (`cannot synthesise stsd for media type 2`) | `subs_en.vtt` | **FIXED**: the frameless side-file's duration comes from the last cue end (`PT11.000S`), and DASH init refuses text tracks (400) instead of reaching the MP4 writer. The two remaining conformance cells (`subs_en.vtt\|dash\|fmp4` and `\|webm`) are a **deliberate divergence**, not a bug: `CanServe` refuses them with `ReasonSubtitleOnly` ("the stream target has nothing to play"), while the handler serves a valid subtitle-only MPD. |
 | G9 | `master-a2` on a 2-audio file lists a2 only with no `EXT-X-MEDIA`; token order never changes DEFAULT | `avc_aac_2audio.mp4` | per-request default needs the selection plumbed into the master builder (stage 5b) | **FIXED in stage 5b**
 | G10 | HEVC fMP4 segments: `baseMediaDecodeTime` steps by 357000 per 4 s of a 90 kHz timebase instead of 360000 (measured tfdt 0, 357000, 717000), so each segment boundary overlaps or leaves a one-frame hole; HLS/DASH repeat a PTS/DTS, hlsfmp4 has a 0.0667 s presentation gap where the source has 0.0333 s | `hevc_aac.mp4` (vod-test `test_c4_segment_timeline`, xfail) | a real timeline defect on HEVC; needs diagnosis (rescale or last-frame duration) before HEVC is advertised in `Capabilities` | **FIXED (c2e16a5)**: tfdt was a presentation time; now the first sample DTS. Verified by vod-test C4 (strict xfail flipped).
 | G11 | `/dash/` is packager-blind: it emits the container the file's codecs fit (fMP4 or WebM), so `Target{dash, <other packager>}` still gets a 200 manifest that works; `CanServe` refuses it (correct per the mapping) | any AVC file with `dash`+`webm`; `vp9_opus.*` with `dash`+`fmp4` | decide: make the handler honour the packager (400) or let `Location` choose the packager from the codecs; conformance test lists the 14 cells | **CLOSED BY DESIGN**: no packager in the URL; CanServe refuses a mismatch.
+
+**B4 "handler reads the capability table" (finish-plan) — CLOSED BY DESIGN.** The 20
+conformance cells where `CanServe` and the handler disagree are all explained and
+accepted, so the handler will not start refusing from the table:
+
+- 17 cells are G11: `/dash/` URLs carry no packager, so the handler cannot tell
+  `dash+webm` from `dash+fmp4` for a given file.
+- 2 cells are G4: `/hls/` manifest URLs cannot name `mpegts` vs `fmp4`; only the
+  `seg-*.ts` vs `seg-*.m4s` names do, so the handler is equally blind.
+- 2 cells (`subs_en.vtt|dash|fmp4` and `|webm`) are G8: `CanServe` refuses them
+  deliberately with `ReasonSubtitleOnly` ("the stream target has nothing to play"),
+  while the handler correctly serves a valid subtitle-only MPD. That is a
+  deliberate divergence, not an open bug.
+
+Honouring the table for all of these would require a packager token in the URL (a
+URL-grammar change); the owner declined that alternative.
 
 ---
 
