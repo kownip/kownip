@@ -39,6 +39,7 @@ type Deps struct {
 // App holds the running services. Close releases them.
 type App struct {
 	Config   config.Config
+	Logger   *slog.Logger
 	DB       *sql.DB
 	Store    *catalog.Store
 	Engine   vodengine.Engine
@@ -100,6 +101,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 	return &App{
 		Config:   cfg,
+		Logger:   logger,
 		DB:       database,
 		Store:    store,
 		Engine:   engine,

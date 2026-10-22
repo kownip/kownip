@@ -37,15 +37,15 @@ const DefaultMaxHistory = 50
 
 // Job is a snapshot of one run.
 type Job struct {
-	ID         string
-	Kind       string
-	Key        string
-	State      State
-	StartedAt  time.Time
-	FinishedAt time.Time // zero while running
-	Progress   any       // latest value passed to report
-	Result     any       // returned by the job function, kept even when it failed
-	Error      string    // set when State is failed
+	ID         string    `json:"id"`
+	Kind       string    `json:"kind"`
+	Key        string    `json:"key"`
+	State      State     `json:"state"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while running
+	Progress   any       `json:"progress,omitempty"`   // latest value passed to report
+	Result     any       `json:"result,omitempty"`     // returned by the job function, kept even when it failed
+	Error      string    `json:"error,omitempty"`      // set when State is failed
 }
 
 // Func is the work of a job. It should stop soon after ctx is canceled and may

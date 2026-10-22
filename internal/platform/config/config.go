@@ -15,7 +15,7 @@ import (
 
 // Config is the process configuration.
 type Config struct {
-	HTTPAddr          string         // MOSS_HTTP_ADDR, ":8080"
+	HTTPAddr          string         // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
 	DataDir           string         // MOSS_DATA_DIR, "data"
 	DBDriver          string         // MOSS_DB_DRIVER, "sqlite" | "postgres"
 	DBDSN             string         // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
@@ -28,7 +28,7 @@ type Config struct {
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr: env("MOSS_HTTP_ADDR", ":8080"),
+		HTTPAddr: env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
 		DataDir:  env("MOSS_DATA_DIR", "data"),
 		DBDriver: env("MOSS_DB_DRIVER", "sqlite"),
 		DBDSN:    env("MOSS_DB_DSN", ""),

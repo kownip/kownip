@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"log/slog"
@@ -63,12 +64,28 @@ const (
 )
 
 // Progress reports how many movies of a library refresh are done.
-type Progress struct{ Done, Total int }
+// MarshalJSON writes an empty error list as [] rather than null, so clients
+// can always iterate it.
+func (r Result) MarshalJSON() ([]byte, error) {
+	type plain Result
+	if r.Errors == nil {
+		r.Errors = []string{}
+	}
+	return json.Marshal(plain(r))
+}
+
+type Progress struct {
+	Done  int `json:"done"`
+	Total int `json:"total"`
+}
 
 // Result summarises RefreshLibrary.
 type Result struct {
-	Matched, Unmatched, Skipped, Failed int
-	Errors                              []string
+	Matched   int      `json:"matched"`
+	Unmatched int      `json:"unmatched"`
+	Skipped   int      `json:"skipped"`
+	Failed    int      `json:"failed"`
+	Errors    []string `json:"errors"`
 }
 
 // RefreshMovie looks the movie up at every configured provider and, if any

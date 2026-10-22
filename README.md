@@ -8,3 +8,39 @@ the API/UI. Probing, remuxing and HLS/DASH packaging belong to
 [`vod`](../vod) (`github.com/kownip/vod`).
 
 The contract between the two is in [docs/vod-contract.md](docs/vod-contract.md).
+
+## Running it
+
+```sh
+export MOSS_SIGNING_KEY=$(openssl rand -hex 32)   # required
+export MOSS_TMDB_API_KEY=...                      # optional; without it, no metadata lookups
+go run ./cmd/moss
+```
+
+moss has **no authentication yet**, so it listens on `127.0.0.1:8080` only. It logs a
+warning if you point `MOSS_HTTP_ADDR` at a non-loopback address. Anyone who can reach the
+port can add libraries (any directory the process can read) and stream their files.
+
+Settings come from `MOSS_*` environment variables (`internal/platform/config`). Secrets
+(`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`) can also be read from a file with the `_FILE`
+suffix, for example `MOSS_TMDB_API_KEY_FILE=/run/secrets/tmdb`. Data (the SQLite database,
+downloaded images) lives in `MOSS_DATA_DIR` (default `./data`).
+
+A first session, with a media directory of movies named like `Dune (2021).mkv`:
+
+```sh
+curl -s -X POST localhost:8080/api/v1/libraries \
+  -d '{"name":"Films","kind":"movies","root_path":"/media/films"}'     # -> {"id": "<lib>", ...}
+curl -s -X POST localhost:8080/api/v1/libraries/<lib>/scan              # -> a running job
+curl -s localhost:8080/api/v1/libraries/<lib>/scan                      # poll until "succeeded"
+curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # manual, needs a TMDB key
+curl -s localhost:8080/api/v1/jobs                                      # every job, newest first
+```
+
+## API conventions
+
+`/api/v1/` is JSON only. Errors always look like
+`{"error": {"code": "...", "message": "...", "details": {...}}}`; clients should branch on
+`code`. Long operations return `202` with a job and are followed at the job's status
+endpoint. `/video/` is the vod media handler, `/healthz` the health check; nothing else is
+served yet.

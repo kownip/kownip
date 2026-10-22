@@ -2,10 +2,12 @@ package scan
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
 	"reflect"
+	"strings"
 	"sync"
 	"testing"
 	"time"
@@ -421,5 +423,19 @@ func TestScanRejectsUnsupportedLibraries(t *testing.T) {
 	}
 	if _, err := f.scanner.Scan(ctx, "nope"); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("unknown library err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestResultJSONListsAreNeverNull(t *testing.T) {
+	b, err := json.Marshal(Result{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"failed":[]`) {
+		t.Errorf("empty Result = %s, want failed as []", b)
+	}
+	b, _ = json.Marshal(Result{Found: 1, Failed: []FileError{{RelPath: "a.mkv", Message: "bad"}}})
+	if !strings.Contains(string(b), `"failed":[{"path":"a.mkv","message":"bad"}]`) {
+		t.Errorf("Result with a failure = %s", b)
 	}
 }

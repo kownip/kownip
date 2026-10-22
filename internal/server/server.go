@@ -1,0 +1,122 @@
+// Package server is the HTTP surface of moss. It mounts every feature's routes
+// in one place so the full route list can be pinned by a test.
+//
+// Reserved prefixes: /api/ answers JSON only, /video/ is vod's media handler,
+// /healthz is the health check. Anything else is left for the web UI.
+package server
+
+import (
+	"context"
+	"log/slog"
+	"net/http"
+	"runtime/debug"
+	"strings"
+	"time"
+
+	"github.com/kownip/moss/internal/app"
+	"github.com/kownip/moss/internal/catalog/libraries"
+	"github.com/kownip/moss/internal/platform/api"
+)
+
+// Server is the http.Handler for a running App.
+type Server struct {
+	mux     *api.Mux
+	handler http.Handler
+}
+
+func New(a *app.App) *Server {
+	log := a.Logger
+	mux := api.NewMux()
+
+	mux.Handle("GET /healthz", api.Handle(health(a), log))
+	libraries.New(a.Store, log).Routes(mux)
+	a.Scans.Routes(mux)
+	a.Metadata.Routes(mux)
+	a.Jobs.Routes(mux)
+
+	// vod serves paths without a prefix; every request goes through its
+	// Authorizer (allow-all until accounts exist).
+	mux.Handle("/video/", http.StripPrefix("/video", a.Engine.Handler()))
+	// Anything else under /api/ is a JSON 404, never an HTML page.
+	mux.Handle("/api/", api.Handle(func(http.ResponseWriter, *http.Request) error {
+		return api.NotFound("no such endpoint")
+	}, log))
+
+	return &Server{mux: mux, handler: recoverer(log, accessLog(log, mux))}
+}
+
+func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+
+// Routes returns every registered route pattern, sorted.
+func (s *Server) Routes() []string { return s.mux.Routes() }
+
+func health(a *app.App) api.HandlerFunc {
+	return func(w http.ResponseWriter, r *http.Request) error {
+		ctx, cancel := context.WithTimeout(r.Context(), 2*time.Second)
+		defer cancel()
+		if err := a.DB.PingContext(ctx); err != nil {
+			a.Logger.Error("health check: database", "error", err)
+			return api.Errorf(http.StatusServiceUnavailable, "unhealthy", "database unavailable")
+		}
+		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return nil
+	}
+}
+
+// recoverer turns a handler panic into a JSON 500 and a log entry instead of a
+// dropped connection. http.ErrAbortHandler is net/http's own way to abort a
+// response and is passed through.
+func recoverer(log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		defer func() {
+			p := recover()
+			if p == nil {
+				return
+			}
+			if p == http.ErrAbortHandler {
+				panic(p)
+			}
+			log.Error("handler panic", "method", r.Method, "path", r.URL.Path, "panic", p, "stack", string(debug.Stack()))
+			api.WriteError(w, log, api.Errorf(http.StatusInternalServerError, "internal", "internal error"))
+		}()
+		next.ServeHTTP(w, r)
+	})
+}
+
+// statusWriter records the status code for the access log. Unwrap keeps
+// http.ResponseController features (flush, deadlines) working.
+type statusWriter struct {
+	http.ResponseWriter
+	status int
+}
+
+func (w *statusWriter) WriteHeader(code int) {
+	if w.status == 0 {
+		w.status = code
+	}
+	w.ResponseWriter.WriteHeader(code)
+}
+
+func (w *statusWriter) Write(b []byte) (int, error) {
+	if w.status == 0 {
+		w.status = http.StatusOK
+	}
+	return w.ResponseWriter.Write(b)
+}
+
+func (w *statusWriter) Unwrap() http.ResponseWriter { return w.ResponseWriter }
+
+// accessLog logs API requests only. Media requests are left unwrapped: there
+// are many per playback, and vod's hooks are the place to observe them.
+func accessLog(log *slog.Logger, next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if !strings.HasPrefix(r.URL.Path, "/api/") {
+			next.ServeHTTP(w, r)
+			return
+		}
+		start := time.Now()
+		sw := &statusWriter{ResponseWriter: w}
+		next.ServeHTTP(sw, r)
+		log.Info("api request", "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration", time.Since(start))
+	})
+}

@@ -2,7 +2,9 @@ package metadata
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
+	"strings"
 	"testing"
 	"time"
 
@@ -193,5 +195,15 @@ func TestManagerAfterRunnerClosed(t *testing.T) {
 	f.runner.Close()
 	if _, err := f.m.Start(context.Background(), "lib1"); !errors.Is(err, jobs.ErrClosed) {
 		t.Errorf("Start on a closed runner err = %v, want jobs.ErrClosed", err)
+	}
+}
+
+func TestResultJSONListsAreNeverNull(t *testing.T) {
+	b, err := json.Marshal(Result{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"errors":[]`) {
+		t.Errorf("empty Result = %s, want errors as []", b)
 	}
 }

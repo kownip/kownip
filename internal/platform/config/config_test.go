@@ -45,7 +45,7 @@ func TestLoad(t *testing.T) {
 			name: "defaults",
 			env:  map[string]string{"MOSS_SIGNING_KEY": "secret"},
 			want: Config{
-				HTTPAddr:   ":8080",
+				HTTPAddr:   "127.0.0.1:8080",
 				DataDir:    "data",
 				DBDriver:   "sqlite",
 				DBDSN:      filepath.Join("data", "moss.db"),

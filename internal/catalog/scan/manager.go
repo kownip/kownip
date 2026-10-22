@@ -26,14 +26,14 @@ var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one scan run.
 type Job struct {
-	ID         string
-	LibraryID  string
-	State      State
-	StartedAt  time.Time
-	FinishedAt time.Time // zero while running
-	Progress   Progress  // latest, updated while running
-	Result     Result    // set when the scan ends, even if it failed part-way
-	Error      string    // set when State is failed
+	ID         string    `json:"id"`
+	LibraryID  string    `json:"library_id"`
+	State      State     `json:"state"`
+	StartedAt  time.Time `json:"started_at"`
+	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while running
+	Progress   Progress  `json:"progress"`             // latest, updated while running
+	Result     Result    `json:"result"`               // set when the scan ends, even if it failed part-way
+	Error      string    `json:"error,omitempty"`      // set when State is failed
 }
 
 // Manager starts library scans as background jobs, one at a time per library.

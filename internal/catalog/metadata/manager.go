@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"errors"
 	"fmt"
 	"time"
 
@@ -12,20 +13,24 @@ import (
 // JobKind tags metadata refresh jobs in the shared job runner.
 const JobKind = "metadata"
 
+// ErrUnsupportedLibrary is returned by Start for a library that is not a movies
+// library.
+var ErrUnsupportedLibrary = errors.New("metadata: unsupported library kind")
+
 // ErrAlreadyRunning is returned by Start when the library is being refreshed;
 // the Job returned alongside it is the running one.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one library refresh.
 type Job struct {
-	ID         string
-	LibraryID  string
-	State      jobs.State
-	StartedAt  time.Time
-	FinishedAt time.Time // zero while running
-	Progress   Progress  // latest, updated while running
-	Result     Result    // set when the refresh ends, even if it failed part-way
-	Error      string    // set when State is failed
+	ID         string     `json:"id"`
+	LibraryID  string     `json:"library_id"`
+	State      jobs.State `json:"state"`
+	StartedAt  time.Time  `json:"started_at"`
+	FinishedAt time.Time  `json:"finished_at,omitzero"` // zero while running
+	Progress   Progress   `json:"progress"`             // latest, updated while running
+	Result     Result     `json:"result"`               // set when the refresh ends, even if it failed part-way
+	Error      string     `json:"error,omitempty"`      // set when State is failed
 }
 
 // Manager runs library metadata refreshes as background jobs, one at a time
@@ -50,7 +55,7 @@ func (m *Manager) Start(ctx context.Context, libraryID string) (Job, error) {
 		return Job{}, fmt.Errorf("metadata: %w", err)
 	}
 	if lib.Kind != catalog.KindMovies {
-		return Job{}, fmt.Errorf("metadata: library %q is %q, only movies libraries are supported", lib.Name, lib.Kind)
+		return Job{}, fmt.Errorf("%w: library %q is %q, only movies libraries are supported", ErrUnsupportedLibrary, lib.Name, lib.Kind)
 	}
 	job, err := m.runner.Start(JobKind, libraryID, func(ctx context.Context, report func(any)) (any, error) {
 		return m.svc.RefreshLibrary(ctx, libraryID, func(p Progress) { report(p) })

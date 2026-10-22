@@ -48,19 +48,29 @@ func New(store *catalog.Store, engine vodengine.Engine) *Scanner {
 
 // Result counts what one scan did.
 type Result struct {
-	Found     int // video files seen on disk
-	Added     int // new files
-	Updated   int // changed files, plus files whose earlier probe failed
-	Unchanged int
-	Restored  int // removed files that came back unchanged
-	Removed   int // files that disappeared
-	Purged    int // removed files deleted after the grace period
-	Failed    []FileError
+	Found     int         `json:"found"`   // video files seen on disk
+	Added     int         `json:"added"`   // new files
+	Updated   int         `json:"updated"` // changed files, plus files whose earlier probe failed
+	Unchanged int         `json:"unchanged"`
+	Restored  int         `json:"restored"` // removed files that came back unchanged
+	Removed   int         `json:"removed"`  // files that disappeared
+	Purged    int         `json:"purged"`   // removed files deleted after the grace period
+	Failed    []FileError `json:"failed"`
+}
+
+// MarshalJSON writes an empty failure list as [] rather than null, so clients
+// can always iterate it.
+func (r Result) MarshalJSON() ([]byte, error) {
+	type plain Result
+	if r.Failed == nil {
+		r.Failed = []FileError{}
+	}
+	return json.Marshal(plain(r))
 }
 
 type FileError struct {
-	RelPath string
-	Message string
+	RelPath string `json:"path"`
+	Message string `json:"message"`
 }
 
 type diskFile struct {
@@ -70,10 +80,10 @@ type diskFile struct {
 
 // Progress is a snapshot of a running scan.
 type Progress struct {
-	Phase   string // walking, indexing, probing or cleaning
-	Found   int    // video files seen on disk
-	ToProbe int    // files that need probing
-	Probed  int    // files probed so far, successfully or not
+	Phase   string `json:"phase"`    // walking, indexing, probing or cleaning
+	Found   int    `json:"found"`    // video files seen on disk
+	ToProbe int    `json:"to_probe"` // files that need probing
+	Probed  int    `json:"probed"`   // files probed so far, successfully or not
 }
 
 // Scan walks the library, probes new and changed files, flags missing ones and
