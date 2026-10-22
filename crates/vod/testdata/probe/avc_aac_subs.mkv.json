@@ -1,0 +1,81 @@
+{
+  "id": "avc_aac_subs.mkv",
+  "container": "matroska",
+  "version": "normalised",
+  "size_bytes": 3203415,
+  "duration_ms": 12021,
+  "bitrate_bps": 2131879,
+  "tracks": [
+    {
+      "index": 0,
+      "number": 1,
+      "type": "video",
+      "codec": "avc1.42c01e",
+      "codec_name": "h264",
+      "language": "und",
+      "default": false,
+      "duration_ms": 12021,
+      "bitrate_bps": 1997742,
+      "video": {
+        "width": 640,
+        "height": 360,
+        "frame_rate": 30.303030303030305,
+        "hdr": ""
+      }
+    },
+    {
+      "index": 1,
+      "number": 1,
+      "type": "audio",
+      "codec": "mp4a.40.2",
+      "codec_name": "aac",
+      "language": "und",
+      "default": false,
+      "duration_ms": 12021,
+      "bitrate_bps": 128166,
+      "audio": {
+        "channels": 2,
+        "sample_rate": 48000,
+        "layout": "stereo"
+      }
+    },
+    {
+      "index": 2,
+      "number": 1,
+      "type": "subtitle",
+      "codec": "",
+      "codec_name": "subrip",
+      "language": "eng",
+      "default": true,
+      "subtitle_format": "srt",
+      "duration_ms": 12021,
+      "bitrate_bps": 0
+    },
+    {
+      "index": 3,
+      "number": 2,
+      "type": "subtitle",
+      "codec": "",
+      "codec_name": "subrip",
+      "language": "jpn",
+      "default": false,
+      "forced": true,
+      "subtitle_format": "srt",
+      "duration_ms": 12021,
+      "bitrate_bps": 0
+    },
+    {
+      "index": 4,
+      "number": 3,
+      "type": "subtitle",
+      "codec": "",
+      "codec_name": "ass",
+      "language": "eng",
+      "title": "SDH",
+      "default": false,
+      "subtitle_format": "ass",
+      "duration_ms": 12021,
+      "bitrate_bps": 0
+    }
+  ]
+}

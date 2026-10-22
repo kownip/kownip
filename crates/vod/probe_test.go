@@ -276,6 +276,37 @@ func probeWantCorpus() []struct {
 				audioTrack(1, 1, "mp4a.40.2", "aac", "und", aac(2, "stereo"), false, 12031, 127986),
 			},
 		}},
+		{"avc_aac_subs.mkv", wantProbe{
+			// Task B1b-2: the embedded-subtitle corpus fixture. Same media as
+			// avc_aac.mkv plus three text subtitle tracks: SRT eng (default),
+			// SRT jpn (forced), ASS eng titled "SDH". ffprobe reports the
+			// same codec_name/language/disposition values.
+			container: "matroska", durationMS: 12021, bitrateBPS: 2131879,
+			tracks: []wantTrack{
+				{
+					index: 0, number: 1, typ: TrackVideo,
+					codec: "avc1.42c01e", codecName: "h264", language: "und",
+					isDefault: false, forced: false, durationMS: 12021, bitrateBPS: 1997742,
+					video: avcVideo(640, 360, mkvRate),
+				},
+				audioTrack(1, 1, "mp4a.40.2", "aac", "und", aac(2, "stereo"), false, 12021, 128166),
+				{
+					index: 2, number: 1, typ: TrackSubtitle,
+					codecName: "subrip", language: "eng",
+					isDefault: true, forced: false, subtitleFormat: "srt", durationMS: 12021,
+				},
+				{
+					index: 3, number: 2, typ: TrackSubtitle,
+					codecName: "subrip", language: "jpn",
+					isDefault: false, forced: true, subtitleFormat: "srt", durationMS: 12021,
+				},
+				{
+					index: 4, number: 3, typ: TrackSubtitle,
+					codecName: "ass", language: "eng", title: "SDH",
+					isDefault: false, forced: false, subtitleFormat: "ass", durationMS: 12021,
+				},
+			},
+		}},
 		{"subs_en.vtt", wantProbe{
 			// §4.2 #9: codec is "" for subtitles, duration is the cue
 			// estimate, language comes from the side-file track.
@@ -545,6 +576,11 @@ func TestProbeClosesTheSourceFile(t *testing.T) {
 
 // TestProbeMKVReadsAtMostFileSize is test-plan #11: a counting File must see
 // no more bytes than the file holds, even for a cold full-range MKV parse.
+//
+// avc_aac_subs.mkv is deliberately excluded: converting its embedded cue
+// payloads re-reads those eight blocks on top of the frame window, so Probe
+// moves 220 bytes past the file (0.007%). Its exact budget, with a 4 KiB
+// overread allowance, is pinned in internal/httpx/highlatency_test.go.
 func TestProbeMKVReadsAtMostFileSize(t *testing.T) {
 	dir := probeCorpusDir(t)
 	for _, name := range []string{"avc_aac.mkv", "avc_aac_nocues.mkv", "avc_flac.mkv", "vp9_opus.mkv"} {

@@ -122,9 +122,63 @@ var snapshotFixtures = []string{
 	"bunny_qt.mov",
 	"avc_aac.mkv",
 	"avc_aac_nocues.mkv",
+	"avc_aac_subs.mkv",
 	"avc_flac.mkv",
 	"vp9_opus.mkv",
 	"subs_en.vtt",
+}
+
+// snapshotExtraShapes adds artifacts that only make sense for one fixture.
+// The shared shapes above stay identical for every other fixture; the
+// embedded-subtitle fixture is the only corpus item with t<N>/dt<N> URL
+// tokens, so its subtitle renditions and text sets are recorded here.
+var snapshotExtraShapes = map[string][]snapshotProto{
+	"avc_aac_subs.mkv": {
+		{
+			name: "hls",
+			shapes: []string{
+				"master-t1.m3u8",
+				"master-dt2.m3u8",
+				"index-t1.m3u8",
+				"index-t2.m3u8",
+				"seg-1-t1.vtt",
+				"seg-2-t2.vtt",
+			},
+		},
+		{
+			name: "hlsfmp4",
+			shapes: []string{
+				"master-t1.m3u8",
+				"master-dt2.m3u8",
+				"index-t1.m3u8",
+				"index-t2.m3u8",
+				"seg-1-t1.vtt",
+				"seg-2-t2.vtt",
+			},
+		},
+		{
+			name: "dash",
+			shapes: []string{
+				"manifest-t2.mpd",
+				"manifest-dt2.mpd",
+				"sub-t1.vtt",
+				"sub-t2.vtt",
+				"sub-t3.vtt",
+			},
+		},
+	},
+}
+
+// snapshotShapes returns the shared shapes of proto plus the fixture's own.
+func snapshotShapes(proto snapshotProto, fixture string) []string {
+	for _, extra := range snapshotExtraShapes[fixture] {
+		if extra.name == proto.name {
+			shapes := make([]string, 0, len(proto.shapes)+len(extra.shapes))
+			shapes = append(shapes, proto.shapes...)
+			return append(shapes, extra.shapes...)
+		}
+	}
+	return proto.shapes
 }
 
 // snapshotCell is one recorded cell: the unit of comparison.
@@ -252,7 +306,7 @@ func snapshotRunCells(t *testing.T, h http.Handler) []snapshotResult {
 	var results []snapshotResult
 	for _, proto := range snapshotMatrix {
 		for _, fixture := range snapshotFixtures {
-			for _, artifact := range proto.shapes {
+			for _, artifact := range snapshotShapes(proto, fixture) {
 				results = append(results, snapshotFetch(t, h, proto.name, fixture, artifact))
 			}
 		}
@@ -389,7 +443,7 @@ func compareSnapshots(t *testing.T, results []snapshotResult) {
 		for _, fixture := range snapshotFixtures {
 			protoName, fixtureName := proto.name, fixture
 			t.Run(protoName+"/"+fixtureName, func(t *testing.T) {
-				for _, artifact := range proto.shapes {
+				for _, artifact := range snapshotShapes(proto, fixtureName) {
 					key := snapshotKey(protoName, fixtureName, artifact)
 					seen[key] = true
 					got, ok := live[key]

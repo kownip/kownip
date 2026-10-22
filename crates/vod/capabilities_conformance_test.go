@@ -85,6 +85,7 @@ var conformanceGaps = map[string]string{
 	"avc_aac_faststart.mp4|dash|webm": "G11",
 	"avc_aac_negcts.mp4|dash|webm":    "G11",
 	"avc_aac_nocues.mkv|dash|webm":    "G11",
+	"avc_aac_subs.mkv|dash|webm":      "G11",
 	"avc_aac_vfr.mp4|dash|webm":       "G11",
 	"avc_ac3.mp4|dash|webm":           "G11",
 	"avc_flac.mkv|dash|webm":          "G11",
@@ -93,8 +94,8 @@ var conformanceGaps = map[string]string{
 	"tiny_3s.mp4|dash|webm":           "G11",
 }
 
-// conformanceFiles is the corpus list (audit B used the same 16 files). A
-// missing file skips its subtest.
+// conformanceFiles is the corpus list (audit B used the same 16 files, plus
+// avc_aac_subs.mkv from task B1b-2). A missing file skips its subtest.
 var conformanceFiles = []string{
 	"avc_aac.mkv",
 	"avc_aac.mp4",
@@ -103,6 +104,7 @@ var conformanceFiles = []string{
 	"avc_aac_faststart.mp4",
 	"avc_aac_negcts.mp4",
 	"avc_aac_nocues.mkv",
+	"avc_aac_subs.mkv",
 	"avc_aac_vfr.mp4",
 	"avc_ac3.mp4",
 	"avc_flac.mkv",

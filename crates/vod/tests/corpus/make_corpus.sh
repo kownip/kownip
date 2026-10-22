@@ -12,6 +12,7 @@
 set -euo pipefail
 
 OUT="${1:-$(cd "$(dirname "$0")" && pwd)/files}"
+SRC="$(cd "$(dirname "$0")" && pwd)/src"
 mkdir -p "$OUT"
 
 # Source material: a moving test pattern + a tone. Real motion matters because
@@ -159,6 +160,34 @@ else
   rm -f "$OUT/avc_aac_nocues.mkv"
   say avc_aac_nocues.mkv "SKIPPED (pipe write failed on this ffmpeg)"
 fi
+
+# ---------------------------------------------------------------------------
+# 11d. Embedded text subtitles in Matroska (task B1b-2). Same media shape as
+#      the other fixtures, plus three subtitle tracks the handler serves as HLS
+#      renditions / DASH text sets:
+#        s1 SRT  eng         4 cues across the 12 s, the first with <i> and &
+#        s2 SRT  jpn forced  2 cues (one jpn cue crosses the 8 s boundary)
+#        s3 ASS  eng "SDH"   2 cues, one with {\an8}, \N and {\i1}
+#      The first subtitle stream keeps ffmpeg's default disposition, so the
+#      Probe golden pins default=true for t1 and the master gets DEFAULT=YES.
+#      Sources live in tests/corpus/src/ (tracked); bitexact flags and no
+#      metadata dates keep the bytes byte-identical across runs.
+# ---------------------------------------------------------------------------
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "$VSRC" -f lavfi -i "$ASRC" \
+  -i "$SRC/avc_aac_subs_en.srt" \
+  -i "$SRC/avc_aac_subs_jp.srt" \
+  -i "$SRC/avc_aac_subs_sdh.ass" \
+  -map 0:v -map 1:a -map 2:s -map 3:s -map 4:s \
+  -c:v libx264 -preset ultrafast -pix_fmt yuv420p -g 30 -keyint_min 30 -flags:v +bitexact \
+  -c:a aac -b:a 128k -ar 48000 -ac 2 -flags:a +bitexact \
+  -c:s:0 srt -c:s:1 srt -c:s:2 ass -flags:s +bitexact \
+  -disposition:s:0 default -metadata:s:s:0 language=eng \
+  -disposition:s:1 forced -metadata:s:s:1 language=jpn \
+  -metadata:s:s:2 language=eng -metadata:s:s:2 title=SDH \
+  -fflags +bitexact \
+  "$OUT/avc_aac_subs.mkv"
+say avc_aac_subs.mkv "H.264 + AAC in MKV with SRT/forced-SRT/ASS subtitles"
 
 # ---------------------------------------------------------------------------
 # 12. WebVTT side file. Subtitles are ALWAYS side files in this architecture -

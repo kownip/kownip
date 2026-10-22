@@ -78,10 +78,10 @@ func windowMetadata(t *testing.T, data []byte) (*baseMetadata, readRequest, uint
 	return md, req, want
 }
 
-// corpusMKVs is every Matroska fixture in tests/corpus/files (16 files total;
-// the other entries are MP4/MOV/WebVTT).
+// corpusMKVs is every Matroska fixture in tests/corpus/files (avc_aac_subs.mkv
+// joined in task B1b-2; the other entries are MP4/MOV/WebVTT).
 func corpusMKVs() []string {
-	return []string{"avc_aac.mkv", "avc_flac.mkv", "avc_aac_nocues.mkv", "vp9_opus.mkv"}
+	return []string{"avc_aac.mkv", "avc_aac_subs.mkv", "avc_flac.mkv", "avc_aac_nocues.mkv", "vp9_opus.mkv"}
 }
 
 // streamParse parses the planned window through r at the given window size and
