@@ -107,8 +107,11 @@ func TestDTSProbeAndServe(t *testing.T) {
 	if track.Audio.Channels != 2 {
 		t.Errorf("channels = %d, want 2", track.Audio.Channels)
 	}
-	if track.BitrateBPS == 0 {
-		t.Error("track bitrate is zero")
+	// 768000 is the core header's declared rate; the frame-size estimate that
+	// fillBitrate would otherwise produce differs, so this proves the engine
+	// derived it from the first frame (streaming path, no window retained).
+	if track.BitrateBPS != 768000 {
+		t.Errorf("track bitrate = %d, want 768000 from the first core frame", track.BitrateBPS)
 	}
 
 	h := e.Handler()

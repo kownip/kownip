@@ -832,12 +832,36 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 	if err != nil {
 		return nil, mapDemuxerError(err)
 	}
+	e.deriveDTSTracks(f, tracks.Tracks)
 	asset := &Asset{Format: demux.ID(), DocType: docType, Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 	for i := range asset.Tracks {
 		fillBitrate(&asset.Tracks[i])
 	}
 	asset.DurationMillis = assetTotalDuration(asset.Tracks)
 	return asset, nil
+}
+
+// deriveDTSTracks reads the first frame of every DTS track (a few dozen bytes
+// of its core header) so a DTS track in a file whose muxer wrote no decoder
+// config still gets its sample rate, channels and bit rate (backlog I2). The
+// frame window is streamed and never retained, hence the small direct read.
+func (e *Engine) deriveDTSTracks(f io.ReaderAt, tracks []media.Track) {
+	for i := range tracks {
+		t := &tracks[i]
+		if t.MediaInfo.CodecID != media.CodecDTS || len(t.Frames) == 0 {
+			continue
+		}
+		first := t.Frames[0]
+		n := uint64(first.Size)
+		if n > 64 {
+			n = 64
+		}
+		buf, err := e.readAt(f, first.Offset, n, false, 0)
+		if err != nil {
+			continue
+		}
+		mkv.DeriveDTS(t, buf)
+	}
 }
 
 // setReaderFileSize tells a metadata reader the source's total size when it

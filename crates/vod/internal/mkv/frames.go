@@ -6,7 +6,6 @@ import (
 	"fmt"
 	"sort"
 
-	"github.com/kownip/vod/internal/codec"
 	"github.com/kownip/vod/internal/ebml"
 	"github.com/kownip/vod/internal/media"
 )
@@ -936,6 +935,9 @@ func parseFrameWindow(window []byte, md *baseMetadata, windowBase uint64) error 
 		return err
 	}
 	p.applyTo(md)
+	for i := range md.tracks {
+		deriveDTS(&md.tracks[i], window, windowBase)
+	}
 	return nil
 }
 
@@ -967,7 +969,6 @@ func (p *frameParser) applyTo(md *baseMetadata) {
 		md.tracks[i].TotalFramesSize = tc.totalSize
 		md.tracks[i].TotalFramesDuration = tc.totalDuration
 		md.tracks[i].FirstFrameTimeOffset = tc.firstTimecode
-		deriveDTS(&md.tracks[i], window, windowBase)
 	}
 	if md.durationUnknown {
 		md.deriveDuration(p.tracks)
