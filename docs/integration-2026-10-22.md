@@ -1,10 +1,8 @@
 # Integration report — 2026-10-22 (session: orchestrate subagents for the moss plan)
 
-Status: DRAFT — I am still integrating task 4.5; this file is finalized when work
-stops before 5.1. Written by the integrator agent (session user: littlerandom).
-It is a claim inventory for a reviewing agent: every "Verified" bullet can be
-re-checked without me. Docs/PLAN.md is the source of truth for task list and
-ground rules.
+Status: FINAL — work stopped before task 5.1 (per user). Phase 4 (shows) is complete
+and merged; every claim in this file can be re-checked without the author. docs/PLAN.md
+is the source of truth for task list and ground rules.
 
 ## Context
 
@@ -96,22 +94,35 @@ ground rules.
 - No server mount change needed: `browse.New(...).Routes(mux)` already mounts everything.
 - Merged `4fa811b`, tick `22157a5`.
 
-### 4.6 Episode playback and progress — agent `14c0b6b4…`, branch `task-4-6-episode-playback` (RUNNING at final time)
-- Owns: `internal/playback/**` only. Told to stop-and-report any seam needing
-  `internal/catalog`/`internal/app`/`internal/server` edits; integrator wires app/server.
-- Next-episode rule required by the brief: within a season by episode number; season
-  rollover to the next season's first episode; none after the last — documented in code + tests.
+### 4.6 Episode playback and progress — agent `14c0b6b4…`, branch `task-4-6-episode-playback`, commit `de10e98`
+- Files: all inside `internal/playback/**` — `episodes.go` (shared `NextEpisode` shape +
+  `playback.FindNextEpisode`, one implementation of the rule), `start/` (`Items` interface
+  widened to `ItemFiles` with `OwnerKind` + `NextEpisode`; `CatalogItems` resolves movie
+  first then episode; playback response gains `next_episode`/`null`), `progress/` (
+  kind-aware progress rows via `owner_kind`, kind-keyed resume, continue-watching with
+  episode summaries and `next_episode`), plus handler tests mirroring movie tests.
+- Review verdict: approved. The next-episode rule is implemented exactly as briefed:
+  within season by episode number → first episode of the next season (empty seasons
+  skipped) → none after the last; specials are season 0 and sort before season 1.
+  Missing ids degrade to "no next episode" rather than an error (concurrent-delete safe).
+- No `internal/app`/`internal/server` wiring changes were needed: the adapters originally
+  wired as `start.CatalogItems(a.Store)` / `progress.CatalogItems(a.Store)` implement the
+  extended consumer interfaces internally — the integrator's prepared wiring step turned
+  out unnecessary.
 
 ## Final integration state
 
 - Phase 4 merges on `main` in order: 4.1 `8245fa5` → 4.3 `3c280ce` (+ integrator fixes
-  `9276fb9`, `f07e4bd`) → 4.4 `75ce36e` → 4.5 `4fa811b` → plan ticks in
-  `4aec81d` (4.1), `f0f008e` (4.2), `1732062` (4.3+4.4), `22157a5` (4.5).
-- Last confirmed full-suite green on `main` after 4.5 merge.
-- 4.6 integrated after this draft was written; see its section outcome in the final
-  mode of this report and `git log`. Phase 4 close-out: README walkthrough update (plan 0.2)
-  done in the final pass; worktrees `task-4-1…4-5` merged (deletable).
-- STOP before task 5.1 (per user): Phase 5 (web UI) not started; user decision required.
+  `9276fb9`, `f07e4bd`) → 4.4 `75ce36e` → 4.5 `4fa811b` → 4.6 `c7cc9d1` → plan ticks in
+  `4aec81d` (4.1), `f0f008e` (4.2), `1732062` (4.3+4.4), `22157a5` (4.5),
+  `21098ef` (4.6 + README shows walkthrough).
+- Full-suite green (`go build ./...`, `go vet ./...`, `go test ./...`) confirmed on
+  `main` after the 4.6 merge. README updated for shows (curl walkthrough, `21098ef`) —
+  plan task 0.2 for this phase.
+- All five subagent worktrees under `~/.paseo/worktrees/3cm58je5/` are merged into
+  `main` and safe to remove (in-repo or via paseo workspace archive).
+- Session ends BEFORE task 5.1 (per user): Phase 5 (web UI) not started; blocked on the
+  user's decision (SPA vs server-rendered) per the plan.
 
 ## Bugs found and fixed during integration (checkable via commits)
 
@@ -144,23 +155,23 @@ proved my purge edit was the trigger (pre-edit run passed). Root causes are bugs
 - In any checkout: `go build ./... && go vet ./... && go test ./...`
   (`go.work` needed only in worktrees; the corpus-dependent tests skip without
   `../vod/tests/corpus/files`, generate with `make -C ../vod/tests corpus`).
-- Full-suite green confirmed on `main` after: 4.1 merge, 4.3 merge, 4.4 merge (heads
-  recorded in git log; at draft time the last confirmed green was after 4.4 merge +
-  fix commits `9276fb9`, `f07e4bd`, tick `1732062`).
+- Full-suite green confirmed on `main` after: 4.1 merge, 4.3 merge, 4.4 merge, and the
+  final 4.6 merge (`go test ./...` unfiltered; earlier failures found and fixed are listed
+  under "Bugs found").
 
-## Open threads at draft time
+## Remaining threads (for the next session)
 
-- 4.5 agent running (worktree `task-4-5-show-browse`): integrate when it reports; watch the
-  route snapshot test and the reserved-prefix collision rule (`/video`, `/images`, …).
-- 4.6 Episode playback and progress: NOT started; depends on 2.1 + 4.3 + 4.5; give the agent
-  the playback start package (`internal/playback/start`) and progress package; `items/{id}`
-  must resolve movie OR episode via a consumer-defined interface (`owner_kind`); "next episode"
-  in the playback response; continue-watching includes episodes.
-- After 4.6: update README walkthrough (plan task 0.2, integrator job), and the session stops
-  before task 5.1 (web UI) — 5.1 is blocked on the user's decision (SPA vs server-rendered) anyway.
-- Verification debt (plan): TMDB fixtures unverified (V.1); Postgres portability tests (6.3) not run.
+- Task 5.1 (web UI) is the next plan item and the session stop point; the plan requires
+  asking the user SPA vs server-rendered first.
+- Phase 6 hardening (6.1 hooks consumer, 6.2 Invalidate-on-change, 6.3 Postgres contract
+  tests, 6.4 metrics) unstarted, except nothing needed for Phase 4.
+- Verification debt (plan): TMDB fixtures unverified against the live API (V.1, needs
+  `MOSS_TEST_TMDB_KEY`); the shows metadata-refresh HTTP route intentionally still returns
+  `400 unsupported_library` (4.4 kept HTTP behavior unchanged; wire `Manager.StartSeries`
+  over HTTP in a later task and update that server test then).
 - gbrain pages written this session: `projects/moss/decisions/subagent-model-opencode-free`,
-  `projects/moss/decisions/show-parser-and-multi-episode`. NOTE: they persist to the gbrain
+  `projects/moss/decisions/show-parser-and-multi-episode`,
+  `projects/moss/decisions/shows-wave-2-integration`. NOTE: they persist to the gbrain
   DATABASE only (write-through skipped: no repo/local_path configured on this token). Step through
   git log instead if the brain is unreachable: decisions are also stated in the commit messages
   and this file.
@@ -173,7 +184,8 @@ proved my purge edit was the trigger (pre-edit run passed). Root causes are bugs
 | `task-4-2-show-parser` | `~/.paseo/worktrees/3cm58je5/task-4-2-show-parser` | merged; deletable |
 | `task-4-3-show-scanner` | `~/.paseo/worktrees/3cm58je5/task-4-3-show-scanner` | merged; deletable |
 | `task-4-4-tmdb-tv` | `~/.paseo/worktrees/3cm58je5/task-4-4-tmdb-tv` | merged; deletable |
-| `task-4-5-show-browse` | `~/.paseo/worktrees/3cm58je5/task-4-5-show-browse` | in flight |
+| `task-4-5-show-browse` | `~/.paseo/worktrees/3cm58je5/task-4-5-show-browse` | merged; deletable |
+| `task-4-6-episode-playback` | `~/.paseo/worktrees/3cm58je5/task-4-6-episode-playback` | merged; deletable |
 
 Merged-in-order-base relationship: after each merge, later worktrees branched from the
 updated `main` (4.3/4.4/4.5 all include parser + shows store).
