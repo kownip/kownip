@@ -4,7 +4,7 @@
     xmlns="urn:mpeg:dash:schema:mpd:2011"
     xsi:schemaLocation="urn:mpeg:dash:schema:mpd:2011 http://standards.iso.org/ittf/PubliclyAvailableStandards/MPEG-DASH_schema_files/DASH-MPD.xsd"
     type="static"
-    mediaPresentationDuration="PT0.000S"
+    mediaPresentationDuration="PT11.000S"
     minBufferTime="PT4S"
     profiles="urn:mpeg:dash:profile:isoff-main:2011">
   <Period>

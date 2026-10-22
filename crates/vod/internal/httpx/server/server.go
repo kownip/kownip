@@ -874,6 +874,14 @@ func (s *Server) handleDASHManifest(route *httpx.Route, asset *httpx.Asset) (*re
 	// must not stretch the timeline (task B1b). A subtitle-only request keeps
 	// the asset duration.
 	mediaDuration := httpx.TrackSetDurationMillis(tracks)
+	// A side-file WebVTT asset has no frame table (its cue bodies come from
+	// the parsed document), so ServeTracks' rescale leaves
+	// TotalFramesDuration zero and the track set reports no duration. The
+	// document's last cue end is the item's extent, which parseSubtitleAsset
+	// stored as the asset duration; subs_en.vtt ends at 11.000 s.
+	if mediaDuration == 0 && subtitleOnly(tracks) {
+		mediaDuration = asset.DurationMillis
+	}
 	if asset.Format == media.FormatIDMKV ||
 		(asset.Format == media.FormatIDMP4 && len(asset.SubDocs) > 0) {
 		// An embedded subtitle rendition is not A/V: the MPD duration stays

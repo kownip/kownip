@@ -2190,37 +2190,37 @@
     "proto": "dash",
     "fixture": "subs_en.vtt",
     "artifact": "init-a1.mp4",
-    "status": 500,
+    "status": 400,
     "content_type": "text/plain; charset=utf-8",
-    "content_length": 45,
-    "sha256": "49f6ccd54d9302f86ea71aa703b05b1fec869aeaa462820f690b044f84c57d41"
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
   },
   {
     "proto": "dash",
     "fixture": "subs_en.vtt",
     "artifact": "init-s2-v1-x3.mp4",
-    "status": 500,
+    "status": 400,
     "content_type": "text/plain; charset=utf-8",
-    "content_length": 45,
-    "sha256": "49f6ccd54d9302f86ea71aa703b05b1fec869aeaa462820f690b044f84c57d41"
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
   },
   {
     "proto": "dash",
     "fixture": "subs_en.vtt",
     "artifact": "init-v1-x3.mp4",
-    "status": 500,
+    "status": 400,
     "content_type": "text/plain; charset=utf-8",
-    "content_length": 45,
-    "sha256": "49f6ccd54d9302f86ea71aa703b05b1fec869aeaa462820f690b044f84c57d41"
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
   },
   {
     "proto": "dash",
     "fixture": "subs_en.vtt",
     "artifact": "init-v1.mp4",
-    "status": 500,
+    "status": 400,
     "content_type": "text/plain; charset=utf-8",
-    "content_length": 45,
-    "sha256": "49f6ccd54d9302f86ea71aa703b05b1fec869aeaa462820f690b044f84c57d41"
+    "content_length": 31,
+    "sha256": "3e88cad175e23e14b7a345a1b34ab3f232fcd9a3b71716ebbc14023e06d0a906"
   },
   {
     "proto": "dash",
@@ -2228,8 +2228,8 @@
     "artifact": "manifest-a1.mpd",
     "status": 200,
     "content_type": "application/dash+xml",
-    "content_length": 720,
-    "sha256": "0afadec7ce8ede3d0e6ba7c88e6decc19be98fc2d565f96316604e9d927485b7"
+    "content_length": 721,
+    "sha256": "62b1da3f99d9260197fc517a7587807b70abd7b7a1cfe3080586f0805edcf506"
   },
   {
     "proto": "dash",
@@ -2237,8 +2237,8 @@
     "artifact": "manifest-v1.mpd",
     "status": 200,
     "content_type": "application/dash+xml",
-    "content_length": 720,
-    "sha256": "0afadec7ce8ede3d0e6ba7c88e6decc19be98fc2d565f96316604e9d927485b7"
+    "content_length": 721,
+    "sha256": "62b1da3f99d9260197fc517a7587807b70abd7b7a1cfe3080586f0805edcf506"
   },
   {
     "proto": "dash",
@@ -2246,8 +2246,8 @@
     "artifact": "manifest.mpd",
     "status": 200,
     "content_type": "application/dash+xml",
-    "content_length": 720,
-    "sha256": "0afadec7ce8ede3d0e6ba7c88e6decc19be98fc2d565f96316604e9d927485b7"
+    "content_length": 721,
+    "sha256": "62b1da3f99d9260197fc517a7587807b70abd7b7a1cfe3080586f0805edcf506"
   },
   {
     "proto": "dash",

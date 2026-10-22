@@ -212,11 +212,17 @@ var dashManifestDesc = dashDescriptor{
 }
 
 // port of dash_mp4_init_request (ngx_http_vod_dash.c:469)
+//
+// The mask carries no subtitle codec, exactly like HLS's FMP4InitRequest
+// (hls_mp4_init_request) and like the reference's dash_mp4_init_request: a
+// text track has no ISO sample entry, so there is no init segment to build.
+// Keeping the old WebVTT flag let a side-file .vtt track through this
+// descriptor and fail later in the MP4 writer with a 500 (backlog G8).
 var dashInitDesc = dashDescriptor{
 	flags:      ReqFlagSingleTrack,
 	parseType:  media.ParseBasicMetadataOnly | media.ParseFlagSaveRawAtoms,
 	class:      ClassOther,
-	codecsMask: dashSupportedCodecsMP4 | media.CodecFlag(media.CodecWebVTT),
+	codecsMask: dashSupportedCodecsMP4,
 	timescale:  media.DASHTimescale,
 }
 
