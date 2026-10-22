@@ -17,7 +17,7 @@ import (
 // RequestEvent describes one served request (public: vod.RequestEvent).
 type RequestEvent struct {
 	ID      string
-	Kind    string // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle"
+	Kind    string // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle", "attachment"
 	Segment int    // 1-based segment number for Kind "segment", else 0
 	Status  int
 	Bytes   int64

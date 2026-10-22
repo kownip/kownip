@@ -19,6 +19,7 @@
 //	/dash/<id>/manifest.mpd         DASH MPD
 //	/dash/<id>/fragment-1-v1-x3.m4s DASH fragment
 //	/dash/<id>/init-v1-x3.mp4       DASH init segment
+//	/hls/<id>/attachment-<N>        MKV attachment N (0-based), under all three prefixes
 //
 // Deviation (PLAN.md non-goal, M4/W11): the reference serves MPEG-TS on the
 // /local/hls/ location for AVC sources. This server has no TS muxer yet, so
@@ -32,6 +33,7 @@ import (
 	"fmt"
 	"net/http"
 	"net/url"
+	"strconv"
 	"strings"
 
 	"github.com/kownip/vod/internal/media"
@@ -70,6 +72,7 @@ const (
 	KindDASHWebMFragment
 	KindDASHVTT
 	KindDASHTTML
+	KindAttachment
 )
 
 // Request-target filename prefixes, mirroring the merged nginx defaults
@@ -186,6 +189,9 @@ type Route struct {
 	// embedded subtitle track that becomes the manifest default while every
 	// track stays listed (task B1b). Zero means "no dt token".
 	DefaultSubtitle int
+	// AttachmentIndex is the 0-based N of attachment-<N>: the position in
+	// Extra.Attachments (mkv.Attachment.Index). Set for KindAttachment only.
+	AttachmentIndex int
 }
 
 const invalidClipIndex = ^uint32(0)
@@ -808,6 +814,13 @@ func ParseRoute(escapedPath string) (*Route, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rest, ok := cutPrefix(fileName, prefixAttachment); ok {
+		index, err := parseAttachmentIndex(rest)
+		if err != nil {
+			return nil, err
+		}
+		return &Route{Proto: proto, ID: id, Kind: KindAttachment, AttachmentIndex: index}, nil
+	}
 	kind, rest, flags, desc, err := selectDescriptor(proto, fileName)
 	if err != nil {
 		return nil, err
@@ -817,4 +830,27 @@ func ParseRoute(escapedPath string) (*Route, error) {
 		return nil, err
 	}
 	return route, nil
+}
+
+// prefixAttachment names the attachment route, attachment-<N>. It is not
+// tokenized: there is no track grammar and no extension, only the index.
+const prefixAttachment = "attachment-"
+
+// parseAttachmentIndex reads the N of attachment-<N>. Only decimal digits are
+// accepted, so a sign, a blank, an extension or an index too large for an int
+// is a 404, the same as any name the router does not know.
+func parseAttachmentIndex(s string) (int, error) {
+	if s == "" {
+		return 0, NotFound("no attachment index")
+	}
+	for i := 0; i < len(s); i++ {
+		if s[i] < '0' || s[i] > '9' {
+			return 0, NotFound("attachment index %q is not a number", s)
+		}
+	}
+	n, err := strconv.Atoi(s)
+	if err != nil {
+		return 0, NotFound("attachment index %q out of range", s)
+	}
+	return n, nil
 }
