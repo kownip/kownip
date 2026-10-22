@@ -527,7 +527,7 @@ performance workstream starts from the register rather than from memory.
 |---|---|---|---|
 | I1 | **MKV HDR reads the wrong EBML id**: `IDVideoTransferCharacteristics = 0x55B9` (that is *Range*); TransferCharacteristics is `0x55BA`. `Probe` reports `hdr:""` for every HDR MKV; the unit test encodes the same wrong constant. (Stage 4 error, from a wrong id in audit A.) | annoying (library metadata) | S |
 | I2 | **DTS-in-MKV from ffmpeg is unservable**: `A_DTS` requires CodecPrivate, ffmpeg's muxer writes none, so the whole parse fails (404 on every protocol). The capability table advertises DTS. | annoying (DTS is common in movie MKVs) | M |
-| I3 | **CORS preflight**: `OPTIONS` answers 405 with no `Access-Control-Allow-*`; cross-origin clients sending `Authorization` (bearer-header signing) fail the preflight. | annoying for header-token clients | S |
+| I3 | **CORS preflight**: `OPTIONS` answers 405 with no `Access-Control-Allow-*`; cross-origin clients sending `Authorization` (bearer-header signing) fail the preflight. | annoying for header-token clients | S | **FIXED**: CORS preflight (OPTIONS + Origin + Access-Control-Request-Method) answers 204 before the Authorizer; bare OPTIONS stays 405.
 | I4 | **Cold MKV parse peaks at ~2x file size in allocations** (577 MiB RSS for a 277 MiB file; ~3.5 MB live after GC): garbage, not retention, but a 20 GB remux would try to allocate 40 GB. Ties to backlog C1 / B3. | blocker for big files | M-L |
 | I5 | FLAC over `/hls/` is *silently dropped* from the muxed TS (the listed URIs are 200; only the unlisted `seg-*-a1.ts` are 404). Corrects G1's wording. Measured drift is 20 of 64 cells (not 19 of 60), all in G1/G2/G4/G8/G11. | | |
 

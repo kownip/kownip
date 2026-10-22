@@ -118,6 +118,10 @@ func (s *Server) Mux() http.Handler {
 // default for a GET-only location).
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	started := time.Now()
+	if isCORSPreflight(r) {
+		s.answerPreflight(w, r)
+		return
+	}
 	if r.Method != http.MethodGet && r.Method != http.MethodHead {
 		http.Error(w, "method not allowed", http.StatusMethodNotAllowed)
 		return
@@ -764,4 +768,32 @@ func (s *Server) handleDASHManifest(route *httpx.Route, asset *httpx.Asset) (*re
 		return nil, err
 	}
 	return &response{body: []byte(out), contentType: contentTypeMPD}, nil
+}
+
+// isCORSPreflight reports a browser CORS preflight: OPTIONS carrying an Origin
+// and an Access-Control-Request-Method. A bare OPTIONS (no preflight headers)
+// stays a 405 like every non-GET/HEAD method.
+func isCORSPreflight(r *http.Request) bool {
+	return r.Method == http.MethodOptions &&
+		r.Header.Get("Origin") != "" &&
+		r.Header.Get("Access-Control-Request-Method") != ""
+}
+
+// answerPreflight answers a preflight with 204 and permissive CORS headers.
+// It deliberately runs before the Authorizer and before any item lookup: a
+// preflight never carries credentials and must not reveal whether an item
+// exists. The actual GET/HEAD that follows is authorised normally, so this
+// grants nothing the response headers (ACAO: *) did not already.
+func (s *Server) answerPreflight(w http.ResponseWriter, r *http.Request) {
+	h := w.Header()
+	h.Set("Access-Control-Allow-Origin", "*")
+	h.Set("Access-Control-Allow-Methods", "GET, HEAD, OPTIONS")
+	if req := r.Header.Get("Access-Control-Request-Headers"); req != "" {
+		h.Set("Access-Control-Allow-Headers", req)
+	} else {
+		h.Set("Access-Control-Allow-Headers", "Range, If-None-Match, If-Range, Authorization")
+	}
+	h.Set("Access-Control-Max-Age", "86400")
+	h.Add("Vary", "Access-Control-Request-Headers")
+	w.WriteHeader(http.StatusNoContent)
 }
