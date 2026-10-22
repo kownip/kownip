@@ -38,8 +38,7 @@ patch, delete), scan, jobs, movie and show browse, artwork, signed playback link
 (movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
 links (no authentication).
 
-Not built: web UI (deferred), activity hooks, accounts, transcode (vod-dependent, backlog B5). Metadata
-refresh over HTTP works for movies only (see "Verification debt").
+Not built: web UI (deferred), activity hooks, accounts, transcode (vod-dependent, backlog B5).
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -284,8 +283,6 @@ are never answered by the fallback, and `/assets` misses stay 404.
 - vod has no tags; `go.mod` uses `replace ... => ../vod`.
 - Purging a removed movie leaves its `watch_progress` rows behind (episodes are cleaned up). Harmless until
   continue-watching is checked against missing movie ids; decide whether movie purge should match episodes.
-- Shows metadata refresh over HTTP: `Manager.StartSeries` exists (4.4) but the refresh route still returns
-  `400 unsupported_library` for shows libraries. Wire it and update that server test.
 
 ## Backlog (decided, do not build)
 
