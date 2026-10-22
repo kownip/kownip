@@ -80,6 +80,10 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
 		`DELETE FROM images WHERE owner_kind = ?
 			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
+		// Watch progress is owned by the playback package but lives in the same
+		// database and also has no foreign key to movies.
+		`DELETE FROM watch_progress WHERE owner_kind = ?
+			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
 	} {
 		if _, err := tx.ExecContext(ctx, s.q(stmt), OwnerMovie, id); err != nil {
 			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)

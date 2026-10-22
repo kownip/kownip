@@ -43,6 +43,11 @@ func TestDeleteLibrary(t *testing.T) {
 				[]Image{{FilePath: title + "/poster-" + m.ID + ".jpg"}}); err != nil {
 				t.Fatal(err)
 			}
+			if _, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO watch_progress
+				(user_id, owner_kind, owner_id, position_ms, duration_ms, watched, updated_at)
+				VALUES ('local', 'movie', ?, 1000, 5000, FALSE, 1)`), m.ID); err != nil {
+				t.Fatal(err)
+			}
 			file := mustFile(t, s, lib, m, title+"-"+m.ID+".mkv",
 				[]Track{{Type: "audio", Number: 1, Codec: "aac"}})
 			f.movies = append(f.movies, m)
@@ -87,6 +92,9 @@ func TestDeleteLibrary(t *testing.T) {
 		if got := count("SELECT COUNT(*) FROM movie_provider_data WHERE movie_id = ?", m.ID); got != 0 {
 			t.Errorf("provider data of deleted movie = %d, want 0", got)
 		}
+		if got := count("SELECT COUNT(*) FROM watch_progress WHERE owner_id = ?", m.ID); got != 0 {
+			t.Errorf("watch progress of deleted movie = %d, want 0", got)
+		}
 	}
 	if got := count("SELECT COUNT(*) FROM tracks"); got != 2 {
 		t.Errorf("tracks left = %d, want the second library's 2", got)
@@ -111,6 +119,9 @@ func TestDeleteLibrary(t *testing.T) {
 		}
 		if got := count("SELECT COUNT(*) FROM movie_provider_data WHERE movie_id = ?", m.ID); got != 1 {
 			t.Errorf("provider data of kept movie = %d, want 1", got)
+		}
+		if got := count("SELECT COUNT(*) FROM watch_progress WHERE owner_id = ?", m.ID); got != 1 {
+			t.Errorf("watch progress of kept movie = %d, want 1", got)
 		}
 	}
 
