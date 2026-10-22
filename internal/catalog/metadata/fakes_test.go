@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"fmt"
 	"slices"
 	"sort"
 	"sync"
@@ -10,7 +11,8 @@ import (
 	"github.com/kownip/moss/internal/catalog"
 )
 
-// fakeProvider returns scripted answers and records calls.
+// fakeProvider returns scripted answers and records calls. It implements
+// SeriesProvider too; series fields stay empty for movie-only tests.
 type fakeProvider struct {
 	name      string
 	search    []Candidate
@@ -19,8 +21,18 @@ type fakeProvider struct {
 	movieErr  error                 // returned for every Movie call when set
 	notFound  map[string]bool       // ids that answer ErrNotFound
 
-	searches []Query
-	fetches  []string
+	seriesSearch    []Candidate
+	seriesSearchErr error
+	series          map[string]*SeriesInfo         // by external id
+	seriesErr       error                          // returned for every Series call when set
+	seriesNotFound  map[string]bool                // ids that answer ErrNotFound
+	seasons         map[string]map[int]*SeasonInfo // external series id -> number
+	seasonErr       error                          // returned for every Season call when set
+
+	searches      []Query
+	fetches       []string
+	seriesFetches []string
+	seasonFetches []string
 }
 
 func (p *fakeProvider) Name() string { return p.name }
@@ -45,6 +57,38 @@ func (p *fakeProvider) Movie(_ context.Context, id string) (*MovieInfo, error) {
 	return nil, ErrNotFound
 }
 
+func (p *fakeProvider) SearchSeries(_ context.Context, q Query) ([]Candidate, error) {
+	p.searches = append(p.searches, q)
+	return p.seriesSearch, p.seriesSearchErr
+}
+
+func (p *fakeProvider) Series(_ context.Context, id string) (*SeriesInfo, error) {
+	p.seriesFetches = append(p.seriesFetches, id)
+	if p.seriesErr != nil {
+		return nil, p.seriesErr
+	}
+	if p.seriesNotFound[id] {
+		return nil, ErrNotFound
+	}
+	if in, ok := p.series[id]; ok {
+		c := *in
+		return &c, nil
+	}
+	return nil, ErrNotFound
+}
+
+func (p *fakeProvider) Season(_ context.Context, id string, number int) (*SeasonInfo, error) {
+	p.seasonFetches = append(p.seasonFetches, fmt.Sprintf("%s/%d", id, number))
+	if p.seasonErr != nil {
+		return nil, p.seasonErr
+	}
+	if in, ok := p.seasons[id][number]; ok {
+		c := *in
+		return &c, nil
+	}
+	return nil, ErrNotFound
+}
+
 type providerData struct {
 	FetchedAt time.Time
 	Payload   []byte
@@ -56,23 +100,35 @@ type fakeStore struct {
 	libraries map[string]catalog.Library
 	movies    map[string]catalog.Movie
 	order     []string
-	ids       map[string]map[string]string // movie id -> provider -> id
+	ids       map[string]map[string]string // owner id -> provider -> id
 	data      map[string]map[string]providerData
 	images    map[string][]catalog.Image
 	applied   []catalog.MovieUpdate
 	writes    int
 	failGet   map[string]error
 	replaced  int
+
+	series         map[string]catalog.Series
+	seriesOrder    []string
+	seasons        map[string][]catalog.Season  // series id -> seasons
+	episodes       map[string][]catalog.Episode // season id -> episodes
+	seriesData     map[string]map[string]providerData
+	seriesApplied  []catalog.SeriesUpdate
+	episodeApplied []catalog.EpisodeUpdate
 }
 
 func newFakeStore(movies ...catalog.Movie) *fakeStore {
 	s := &fakeStore{
-		libraries: map[string]catalog.Library{},
-		movies:    map[string]catalog.Movie{},
-		ids:       map[string]map[string]string{},
-		data:      map[string]map[string]providerData{},
-		images:    map[string][]catalog.Image{},
-		failGet:   map[string]error{},
+		libraries:  map[string]catalog.Library{},
+		movies:     map[string]catalog.Movie{},
+		ids:        map[string]map[string]string{},
+		data:       map[string]map[string]providerData{},
+		images:     map[string][]catalog.Image{},
+		failGet:    map[string]error{},
+		series:     map[string]catalog.Series{},
+		seasons:    map[string][]catalog.Season{},
+		episodes:   map[string][]catalog.Episode{},
+		seriesData: map[string]map[string]providerData{},
 	}
 	for _, m := range movies {
 		s.movies[m.ID] = m
@@ -193,4 +249,114 @@ func (s *fakeStore) ListImages(_ context.Context, _, ownerID string) ([]catalog.
 	out := slices.Clone(s.images[ownerID])
 	sort.Slice(out, func(i, j int) bool { return out[i].Kind < out[j].Kind })
 	return out, nil
+}
+
+func (s *fakeStore) GetSeries(_ context.Context, id string) (catalog.Series, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if err := s.failGet[id]; err != nil {
+		return catalog.Series{}, err
+	}
+	ser, ok := s.series[id]
+	if !ok {
+		return catalog.Series{}, catalog.ErrNotFound
+	}
+	return ser, nil
+}
+
+func (s *fakeStore) ListSeries(_ context.Context, libraryID string) ([]catalog.Series, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var out []catalog.Series
+	for _, id := range s.seriesOrder {
+		if ser := s.series[id]; ser.LibraryID == libraryID {
+			out = append(out, ser)
+		}
+	}
+	return out, nil
+}
+
+func (s *fakeStore) ApplySeriesMetadata(_ context.Context, id string, u catalog.SeriesUpdate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	ser, ok := s.series[id]
+	if !ok {
+		return catalog.ErrNotFound
+	}
+	s.writes++
+	s.seriesApplied = append(s.seriesApplied, u)
+	locked := func(c string) bool { return slices.Contains(ser.LockedFields, c) }
+	if !locked("title") {
+		ser.Title = u.Title
+	}
+	if !locked("overview") {
+		ser.Overview = u.Overview
+	}
+	if !locked("year") {
+		ser.Year = u.Year
+	}
+	if !locked("tagline") {
+		ser.Tagline = u.Tagline
+	}
+	ser.SortTitle = u.SortTitle
+	ser.MatchStatus = u.MatchStatus
+	s.series[id] = ser
+	return nil
+}
+
+func (s *fakeStore) SaveSeriesProviderData(_ context.Context, id, provider string, at time.Time, payload []byte) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.writes++
+	if s.seriesData[id] == nil {
+		s.seriesData[id] = map[string]providerData{}
+	}
+	s.seriesData[id][provider] = providerData{at, slices.Clone(payload)}
+	return nil
+}
+
+func (s *fakeStore) ListSeasons(_ context.Context, seriesID string) ([]catalog.Season, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.seasons[seriesID]), nil
+}
+
+func (s *fakeStore) ListEpisodes(_ context.Context, seasonID string) ([]catalog.Episode, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return slices.Clone(s.episodes[seasonID]), nil
+}
+
+func (s *fakeStore) ApplyEpisodeMetadata(_ context.Context, id string, u catalog.EpisodeUpdate) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	for seasonID, eps := range s.episodes {
+		for i := range eps {
+			if eps[i].ID != id {
+				continue
+			}
+			s.writes++
+			s.episodeApplied = append(s.episodeApplied, u)
+			locked := func(c string) bool { return slices.Contains(eps[i].LockedFields, c) }
+			if !locked("title") {
+				eps[i].Title = u.Title
+			}
+			if !locked("overview") {
+				eps[i].Overview = u.Overview
+			}
+			if !locked("air_date") {
+				eps[i].AirDate = u.AirDate
+			}
+			if !locked("runtime_s") {
+				eps[i].RuntimeS = u.RuntimeS
+			}
+			if !locked("absolute_number") {
+				eps[i].AbsoluteNumber = u.AbsoluteNumber
+			}
+			eps[i].MatchStatus = u.MatchStatus
+			s.episodes[seasonID] = eps
+			return nil
+		}
+	}
+	return catalog.ErrNotFound
 }
