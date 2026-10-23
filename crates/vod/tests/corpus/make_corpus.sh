@@ -260,6 +260,31 @@ third subtitle line
 VTT
 say subs_en.vtt "WebVTT side file (subtitle source)"
 
+# ---------------------------------------------------------------------------
+# 14. PGS (HDMV) subtitles in Matroska (task B6 T7). ffmpeg decodes PGS but
+#     cannot encode it, so pgsgen writes the .sup: a 400x80 white box with a
+#     black border at (760, 900), shown at 2.5-5.0 s, 9.0-11.0 s and
+#     13.0-14.5 s. The source is a 16 s 1080p clip. -copyts keeps the .sup
+#     times: without it ffmpeg shifts the subtitle input so its first caption
+#     starts at 0. The MKV ends up 21 ms later than the .sup times, the AAC
+#     priming delay, and video and subtitles move together.
+# ---------------------------------------------------------------------------
+PGS_TMP="$(mktemp -d)"
+trap 'rm -rf "$PGS_TMP"' EXIT
+ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
+(cd "$ROOT" && go run ./tests/corpus/pgsgen "$PGS_TMP/subs.sup")
+ffmpeg -hide_banner -loglevel error -y \
+  -f lavfi -i "testsrc2=size=1920x1080:rate=25:duration=16" \
+  -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=16" \
+  -c:v libx264 -preset ultrafast -crf 30 -pix_fmt yuv420p -g 25 -keyint_min 25 -flags:v +bitexact \
+  -c:a aac -b:a 128k -ar 48000 -ac 2 -flags:a +bitexact \
+  -fflags +bitexact "$PGS_TMP/src.mp4"
+ffmpeg -hide_banner -loglevel error -y \
+  -i "$PGS_TMP/src.mp4" -copyts -i "$PGS_TMP/subs.sup" \
+  -map 0 -map 1 -c copy -fflags +bitexact \
+  "$OUT/avc_aac_pgs.mkv"
+say avc_aac_pgs.mkv "H.264 + AAC in MKV with a PGS (hdmv_pgs_subtitle) track"
+
 echo
 echo "corpus built. summary:"
 ls -la "$OUT" | tail -n +2 | awk '{printf "  %-28s %8.1f KB\n", $9, $5/1024}'
