@@ -410,16 +410,19 @@ is not mapped onto WebVTT (option B rejected) and the engine does not render.
 - **Covered since**: warm start (index blob) for `sub-t<N>.ass` and `attachment-<N>`,
   and the `mkvextract` byte check for a font attachment (`warmstart_test.go`,
   `attachment_mkvextract_test.go`; the latter skips without `mkvextract`).
-- **Open: zero-length events.** A block with no `BlockDuration` (zero, missing or
-  negative) becomes a Dialogue line with end == start, which a libass renderer never
-  shows. ffmpeg-made fixtures always carry durations, so no test hits it. Fix idea: end
-  at the next block's start, or a default duration; the WebVTT path needs the same
-  rule. Gate: a corpus MKV with duration-less ASS blocks renders events with end > start.
+- **Decided: blocks without a duration.** The Matroska reader cannot tell a missing
+  `BlockDuration` from an explicit 0 (and a SimpleBlock never has one), so a block with
+  `DurationMs <= 0` ends at the start of the next block in playback order (first start
+  strictly later than its own; a block sharing its start is skipped). The last such
+  block lasts 5000 ms. Blocks with a duration are unchanged and never clamped. The
+  tradeoff: a duration-less sign overlapped by a later speech line is cut at the speech
+  line's start. The WebVTT path is not changed (it already ends such blocks at the next
+  start, but drops a cue whose next start equals its own, and lasts 2 s at the end).
 - **Known gaps, separate items**: `LanguageIETF` is ignored, so a non-English track with
   only `LanguageIETF` is labelled English (default `eng` now applies to audio and video
   too, untested); subtitle burn-in via transcode (for PGS and for clients without JASSUB).
-- **Done except the zero-length events item above** (routes, builder, tests; `make ci`
-  green 2026-10-22). Not tested in a real player (JASSUB) yet.
+- **Done** (routes, builder, tests; `make ci` green 2026-10-22, before the duration
+  rule above). Not tested in a real player (JASSUB) yet.
 
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 
