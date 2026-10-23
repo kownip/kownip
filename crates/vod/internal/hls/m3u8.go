@@ -63,7 +63,20 @@ type Track struct {
 	// (Matroska text subtitles, task B1b). Its rendition URL carries the
 	// -t<N> token; a side-file .vtt asset keeps its un-tokened URL.
 	EmbeddedSubtitle bool
-	SequenceIndex    uint32 // file_info.source->sequence->index
+	// TranscodeToken is the canonical -q token (without the dash) of a
+	// transcoded rendition (B6). AppendTracksSpec appends it once, after every
+	// track token, so the variant, index, segment and rendition URLs name the
+	// transcode after their selection.
+	TranscodeToken string
+	// BandwidthOverride, when non-zero, replaces the BANDWIDTH a master
+	// variant would compute from the track bitrates: a transcoded variant
+	// advertises the encoder's cap, not the source's bitrate.
+	BandwidthOverride uint64
+	// CodecsOverride, when non-empty, replaces the CODECS value of a master
+	// variant: a transcoded variant carries the output codecs, not the
+	// source's.
+	CodecsOverride string
+	SequenceIndex  uint32 // file_info.source->sequence->index
 	SequenceID       string // sequence->id, for -s<id>
 	FileURI          string // file_info.uri, for absolute master URLs
 }

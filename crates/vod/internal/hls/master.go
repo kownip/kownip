@@ -420,6 +420,13 @@ func appendStreamInf(out []byte, p *MasterParams, sets *AdaptationSets, tracks [
 				avg += audio.AvgBitrate
 			}
 		}
+		if video.BandwidthOverride != 0 {
+			// A transcoded variant advertises the encoder's cap (audio
+			// included and TS overhead applied by the caller), not the sum of
+			// the source tracks; there is no meaningful average either.
+			bitrate = uint32(video.BandwidthOverride)
+			avg = 0
+		}
 		out = append(out, "#EXT-X-STREAM-INF:PROGRAM-ID=1,BANDWIDTH="...)
 		out = strconv.AppendUint(out, uint64(bitrate), 10)
 		out = append(out, ",RESOLUTION="...)
@@ -429,10 +436,14 @@ func appendStreamInf(out []byte, p *MasterParams, sets *AdaptationSets, tracks [
 		out = append(out, ",FRAME-RATE="...)
 		out = append(out, frameRate(video)...)
 		out = append(out, ",CODECS=\""...)
-		out = append(out, video.CodecName...)
-		if audio != nil {
-			out = append(out, ',')
-			out = append(out, audio.CodecName...)
+		if video.CodecsOverride != "" {
+			out = append(out, video.CodecsOverride...)
+		} else {
+			out = append(out, video.CodecName...)
+			if audio != nil {
+				out = append(out, ',')
+				out = append(out, audio.CodecName...)
+			}
 		}
 		out = append(out, '"')
 		if avg != 0 {
