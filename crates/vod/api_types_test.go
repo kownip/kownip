@@ -305,3 +305,149 @@ func TestAPIErrors(t *testing.T) {
 		}
 	}
 }
+
+// TestAPITranscodeSpecJSON pins the transcode wire form: the zero optional
+// fields are omitted, so a remux-equivalent spec has one spelling.
+func TestAPITranscodeSpecJSON(t *testing.T) {
+	full := TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000, BurnSubtitle: 1}
+	apiWantKeys(t, full, "video_codec", "max_height", "max_bitrate_bps", "burn_subtitle")
+	apiWantKeys(t, TranscodeSpec{VideoCodec: "h264"}, "video_codec")
+
+	for _, in := range []TranscodeSpec{
+		full,
+		{VideoCodec: "h264"},
+		{VideoCodec: "h264", BurnSubtitle: 2},
+	} {
+		b, err := json.Marshal(in)
+		if err != nil {
+			t.Fatal(err)
+		}
+		var out TranscodeSpec
+		if err := json.Unmarshal(b, &out); err != nil {
+			t.Fatalf("unmarshal %s: %v", b, err)
+		}
+		if !reflect.DeepEqual(out, in) {
+			t.Errorf("round trip changed the value:\n got %+v\nwant %+v", out, in)
+		}
+	}
+}
+
+// TestAPITargetTranscodeJSON: a Target with Transcode round-trips, and a remux
+// Target has no transcode key at all, so the existing wire form is unchanged.
+func TestAPITargetTranscodeJSON(t *testing.T) {
+	remux := Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Video: 1, Audio: 2, OnlySelected: true}
+	if _, ok := apiObject(t, remux)["transcode"]; ok {
+		t.Errorf("remux Target has a transcode key: %v", apiObject(t, remux))
+	}
+
+	in := Target{
+		Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Video: 1, Subtitle: 3,
+		OnlySelected: true,
+		Transcode:    &TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000},
+	}
+	apiWantKeys(t, in, "protocol", "packager", "video", "subtitle", "only_selected", "transcode")
+	b, err := json.Marshal(in)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var out Target
+	if err := json.Unmarshal(b, &out); err != nil {
+		t.Fatalf("unmarshal %s: %v", b, err)
+	}
+	if !reflect.DeepEqual(out, in) {
+		t.Errorf("round trip changed the value:\n got %+v\nwant %+v", out, in)
+	}
+}
+
+// TestAPITrackVerdictModeKeys: mode is set on served tracks and burn_in only
+// when the track is burned in, so a remux verdict gains a mode key and nothing
+// else.
+func TestAPITrackVerdictModeKeys(t *testing.T) {
+	apiWantKeys(t, TrackVerdict{Index: 0, Served: true}, "index", "served")
+	apiWantKeys(t, TrackVerdict{Index: 0, Served: true, Mode: ModeRemux}, "index", "served", "mode")
+	apiWantKeys(t, TrackVerdict{Index: 2, Served: true, Mode: ModeTranscode, BurnIn: true},
+		"index", "served", "mode", "burn_in")
+	apiWantKeys(t, TrackVerdict{Index: 2, Reason: ReasonTranscodeUnavailable}, "index", "served", "reason")
+}
+
+func TestDefaultTranscodeBitrateByHeight(t *testing.T) {
+	for _, tc := range []struct {
+		height int
+		want   uint64
+	}{
+		{240, 1_500_000}, {480, 1_500_000},
+		{481, 4_000_000}, {720, 4_000_000},
+		{721, 8_000_000}, {1080, 8_000_000},
+		{1081, 20_000_000}, {2160, 20_000_000},
+	} {
+		if got := DefaultTranscodeBitrate(tc.height); got != tc.want {
+			t.Errorf("DefaultTranscodeBitrate(%d) = %d, want %d", tc.height, got, tc.want)
+		}
+	}
+}
+
+// TestAPITranscodeHookRecovers: OnTranscode is a no-op when unset, receives its
+// event, and a panic in it is recovered (the same contract as OnRequest).
+func TestAPITranscodeHookRecovers(t *testing.T) {
+	var zero Hooks
+	zero.transcode(TranscodeEvent{Kind: "start"})
+
+	var got TranscodeEvent
+	ev := TranscodeEvent{Kind: "end", ID: "9f3a", RunID: 7, Segments: 3, Reason: "idle",
+		Spec: TranscodeSpec{VideoCodec: "h264", MaxHeight: 720}, Running: 1, Duration: time.Second}
+	h := Hooks{OnTranscode: func(e TranscodeEvent) { got = e }}
+	h.transcode(ev)
+	if !reflect.DeepEqual(got, ev) {
+		t.Errorf("OnTranscode got %+v, want %+v", got, ev)
+	}
+
+	panicking := Hooks{OnTranscode: func(TranscodeEvent) { panic("transcode hook") }}
+	panicking.transcode(ev)
+}
+
+// TestValidateTranscodeOptions: zero values are the documented defaults and
+// pass; a value that could never mean anything is an error.
+func TestValidateTranscodeOptions(t *testing.T) {
+	good := []TranscodeOptions{
+		{},
+		{Storage: StorageDisk, Preset: "veryfast"},
+		{Storage: StorageMemory, Preset: "placebo", MaxConcurrent: 2, CacheBytes: 1 << 20, MaxAhead: 15, Threads: 4},
+		{IdleTimeout: time.Minute, SegmentTimeout: 30 * time.Second},
+	}
+	for _, o := range good {
+		if err := validateTranscode(o); err != nil {
+			t.Errorf("validateTranscode(%+v) = %v, want nil", o, err)
+		}
+	}
+
+	bad := []TranscodeOptions{
+		{Storage: "ram"},
+		{Preset: "superslow"},
+		{Preset: "Medium"},
+		{IdleTimeout: -time.Second},
+		{SegmentTimeout: -1},
+		{MaxConcurrent: -1},
+		{CacheBytes: -1},
+		{MaxAhead: -1},
+		{Threads: -1},
+	}
+	for _, o := range bad {
+		if err := validateTranscode(o); err == nil {
+			t.Errorf("validateTranscode(%+v) = nil, want an error", o)
+		}
+	}
+}
+
+// TestNewRejectsTranscodeOptions: New reports a bad transcode option before it
+// builds anything, and a zero Transcode is accepted as before.
+func TestNewRejectsTranscodeOptions(t *testing.T) {
+	dir := t.TempDir()
+	if _, err := New(Options{Root: dir, Transcode: TranscodeOptions{Storage: "ram"}}); err == nil {
+		t.Error("New with an unknown Storage: error = nil")
+	}
+	e, err := New(Options{Root: dir})
+	if err != nil {
+		t.Fatalf("New with the zero Transcode: %v", err)
+	}
+	e.Close()
+}

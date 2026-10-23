@@ -346,3 +346,100 @@ func TestLocationConformance(t *testing.T) {
 		}
 	}
 }
+
+// TestLocationTranscode pins the master URLs of the plan §5 table. The -q token
+// follows the selection tokens, and audio is always -a<N>, never -da<N>.
+func TestLocationTranscode(t *testing.T) {
+	hlsTS := func(video, audio int, only bool, spec TranscodeSpec) Target {
+		return Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS,
+			Video: video, Audio: audio, OnlySelected: only, Transcode: &spec}
+	}
+	cases := []struct {
+		name   string
+		target Target
+		want   string
+	}{
+		{
+			"master v1 a2 720p 3 Mbps", hlsTS(1, 2, true, TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}),
+			"hls/9f3a/master-v1-a2-qh720r3000.m3u8",
+		},
+		{
+			"master v1 a2 720p 3 Mbps, not only selected: still -a2", hlsTS(1, 2, false, TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}),
+			"hls/9f3a/master-v1-a2-qh720r3000.m3u8",
+		},
+		{
+			"master v1 burn PGS 1 no audio", hlsTS(1, 0, true, TranscodeSpec{VideoCodec: "h264", MaxHeight: 1080, BurnSubtitle: 1}),
+			"hls/9f3a/master-v1-qh1080r0b1.m3u8",
+		},
+		{
+			"master v1 a2 t3 rendition selection (WebVTT subtitle)", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS,
+				Video: 1, Audio: 2, Subtitle: 3, OnlySelected: true,
+				Transcode: &TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}},
+			"hls/9f3a/master-v1-a2-t3-qh720r3000.m3u8",
+		},
+		{
+			"default bitrate and no height cap is r0", hlsTS(1, 1, true, TranscodeSpec{VideoCodec: "h264"}),
+			"hls/9f3a/master-v1-a1-qh0r0.m3u8",
+		},
+	}
+	for _, tc := range cases {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Location("9f3a", tc.target)
+			if err != nil {
+				t.Fatalf("Location: %v", err)
+			}
+			if got != tc.want {
+				t.Errorf("Location = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
+// TestLocationTranscodeTokens pins the other rows of the plan §5 table. Those
+// names belong to the handler's artifacts (index, segment, rendition), so this
+// checks only that the token in each row is the one Spec.Token gives for its
+// spec: one spec, one spelling.
+func TestLocationTranscodeTokens(t *testing.T) {
+	rows := []struct {
+		name  string
+		spec  TranscodeSpec
+		token string
+	}{
+		{"index, seg, rendition at 720p 3 Mbps", TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}, "qh720r3000"},
+		{"master burn PGS 1 at 1080p, default bitrate", TranscodeSpec{VideoCodec: "h264", MaxHeight: 1080, BurnSubtitle: 1}, "qh1080r0b1"},
+	}
+	for _, row := range rows {
+		if got := "-" + row.spec.toSpec().Token(); got != "-"+row.token {
+			t.Errorf("%s: token = %q, want %q", row.name, got, "-"+row.token)
+		}
+	}
+}
+
+func TestLocationTranscodeErrors(t *testing.T) {
+	ok := TranscodeSpec{VideoCodec: "h264", MaxHeight: 720}
+	for _, tc := range []struct {
+		name   string
+		target Target
+		is     error
+	}{
+		{"hls+fmp4 has no -q", Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Video: 1, Transcode: &ok}, ErrUnsupportedFormat},
+		{"dash has no -q", Target{Protocol: ProtocolDASH, Packager: PackagerFMP4, Video: 1, Transcode: &ok}, ErrUnsupportedFormat},
+		{"video 0 is an error", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Transcode: &ok}, nil},
+		{"odd max height", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Video: 1,
+			Transcode: &TranscodeSpec{VideoCodec: "h264", MaxHeight: 721}}, nil},
+		{"bitrate not a multiple of 1000", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Video: 1,
+			Transcode: &TranscodeSpec{VideoCodec: "h264", MaxBitrateBPS: 3_000_500}}, nil},
+		{"unknown video codec", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Video: 1,
+			Transcode: &TranscodeSpec{VideoCodec: "hevc"}}, nil},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got, err := Location("9f3a", tc.target)
+			if err == nil {
+				t.Fatalf("Location = %q, want an error", got)
+			}
+			if tc.is != nil && !errors.Is(err, tc.is) {
+				t.Errorf("error = %v, want %v", err, tc.is)
+			}
+		})
+	}
+}
