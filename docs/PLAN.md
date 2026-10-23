@@ -25,7 +25,7 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [ ] 5.1 Web UI (deferred, not scheduled; see Phase 5)
 - [x] 6.1 Hooks consumer
 - [x] 6.2 `Invalidate` on change
-- [ ] 6.3 Postgres contract tests
+- [x] 6.3 Postgres contract tests
 - [x] 6.4 Metrics (only if wanted)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
