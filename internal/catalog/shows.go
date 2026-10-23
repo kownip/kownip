@@ -125,7 +125,7 @@ func (s *Store) FindSeries(ctx context.Context, libraryID, title string, year in
 // ListSeries returns every series of the library ordered by sort title, then id.
 func (s *Store) ListSeries(ctx context.Context, libraryID string) ([]Series, error) {
 	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+seriesCols+
-		" FROM series WHERE library_id = ? ORDER BY sort_title, id"), libraryID)
+		" FROM series WHERE library_id = ? ORDER BY "+s.sortCol()+", id"), libraryID)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list series: %w", err)
 	}
@@ -187,10 +187,11 @@ func (s *Store) ListSeriesPage(ctx context.Context, q SeriesQuery) ([]SeriesList
 		args = append(args, "%"+escapeLike(strings.ToLower(q.Search))+"%")
 	}
 	if q.After != nil {
-		query += " AND (sort_title > ? OR (sort_title = ? AND id > ?))"
+		col := s.sortCol()
+		query += " AND (" + col + " > ? OR (" + col + " = ? AND id > ?))"
 		args = append(args, q.After.SortTitle, q.After.SortTitle, q.After.ID)
 	}
-	query += " ORDER BY sort_title, id LIMIT ?"
+	query += " ORDER BY " + s.sortCol() + ", id LIMIT ?"
 	args = append(args, q.Limit)
 
 	rows, err := s.conn.QueryContext(ctx, s.q(query), args...)
