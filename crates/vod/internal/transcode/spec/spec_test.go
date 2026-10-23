@@ -45,6 +45,11 @@ func TestParseTokenRejects(t *testing.T) {
 		"qh99999999999999999999r1",     // height overflows int
 		"qh720r99999999999999999999",   // bitrate overflows the 32-bit field
 		"qh720r2305843009213693952",    // 2^64/8: K*1000 wraps uint64 to 0, a valid spec, if K is parsed as 64-bit
+		"qh0720r3000",                  // leading zero, otherwise a valid spec
+		"qh720r03000",                  // same, bitrate
+		"qh720r3000b01",                // same, burn-in track
+		"qh00r0",                       // 00 for height
+		"qh720r00",                     // 00 for bitrate
 		"qh720r01",                     // leading zero in bitrate
 		"qh720r1b01",                   // leading zero in burn-in track
 		"qh720r1b99999999999999999999", // burn-in track overflows int
