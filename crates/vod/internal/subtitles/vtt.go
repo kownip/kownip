@@ -30,6 +30,23 @@ const Timescale = 1000
 // so short bodies are padded with newlines.
 const MinSegmentSize = 10
 
+// BaseOffsetTicks is the output timestamp offset of a transcoded stream in
+// 90 kHz ticks: 10 s (plan D4, spec.BaseOffsetMS * 90). A WebVTT rendition of a
+// transcoded stream maps its cues onto the encoder's timeline with it, because
+// ffmpeg writes every segment's PTS with that constant offset.
+const BaseOffsetTicks = 900000
+
+// SegmentOptions are the per-request builder options. The zero value is the
+// remux path: the source header is copied verbatim and the served bytes are
+// exactly what the reference emits.
+type SegmentOptions struct {
+	// MPEGTSOffset, when non-zero, is the MPEGTS value of the segment's
+	// X-TIMESTAMP-MAP header in 90 kHz ticks: 0 keeps the source header
+	// (remux), BaseOffsetTicks aligns the cues with a transcoded stream
+	// (plan D4).
+	MPEGTSOffset uint64
+}
+
 // timestampMapHeader is the header the builder emits only when base_time > 0
 // (vod/subtitle/webvtt_builder.c:83-88). Local single-file assets always have
 // base_time 0, so served segments carry the source file's own header bytes
@@ -353,6 +370,47 @@ func SegmentBody(doc *Doc, windowStartMs, windowEndMs uint64) []byte {
 		out += "\n"
 	}
 	return []byte(out)
+}
+
+// SegmentBodyOptions is SegmentBody with the per-request SegmentOptions
+// applied. Only a non-zero MPEGTSOffset changes the bytes.
+func SegmentBodyOptions(doc *Doc, windowStartMs, windowEndMs uint64, opts SegmentOptions) []byte {
+	return WithMPEGTSOffset(SegmentBody(doc, windowStartMs, windowEndMs), opts.MPEGTSOffset)
+}
+
+// WithMPEGTSOffset rewrites the X-TIMESTAMP-MAP header of an already built
+// segment body to ticks (90 kHz) and returns the result. A zero offset returns
+// body unchanged, which is what the remux path always passes.
+//
+// It exists as a separate step because the engine owns the parsed document
+// while the HTTP layer owns the route: the server knows that a -q route is a
+// transcode, so it applies the offset to the body the engine built (plan D4).
+// The timestamp line is replaced in place when the source has one (side-file
+// WebVTT) and inserted after the signature line when it does not (a converted
+// embedded subtitle, whose header is just "WEBVTT"), so the rest of the header
+// and every cue stay byte-identical.
+func WithMPEGTSOffset(body []byte, ticks uint64) []byte {
+	if ticks == 0 {
+		return body
+	}
+	line := fmt.Sprintf("X-TIMESTAMP-MAP=MPEGTS:%d,LOCAL:00:00:00.000", ticks)
+	s := string(body)
+	nl := strings.IndexByte(s, '\n')
+	if nl < 0 {
+		return []byte(line + "\n" + s)
+	}
+	head, rest := s[:nl+1], s[nl+1:]
+	if i := strings.Index(rest, "X-TIMESTAMP-MAP="); i >= 0 {
+		start := strings.LastIndexByte(rest[:i], '\n') + 1
+		end := strings.IndexByte(rest[i:], '\n')
+		if end < 0 {
+			end = len(rest)
+		} else {
+			end += i + 1 // the whole old line, its newline included
+		}
+		return []byte(head + rest[:start] + line + "\n" + rest[end:])
+	}
+	return []byte(head + line + "\n" + rest)
 }
 
 // NewTrack ports the track half of subtitle_parse
