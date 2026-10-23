@@ -6,9 +6,51 @@ import (
 	"github.com/kownip/vod"
 	"net/http"
 	"net/http/httptest"
+	"os/exec"
 	"path/filepath"
 	"testing"
 )
+
+// TestTranscodeOptions pins the transcode flags: no -ffmpeg disables
+// transcoding, a bare name is resolved through PATH, a bad path is an error,
+// and -ffmpeg alone leaves every other option at its documented default.
+func TestTranscodeOptions(t *testing.T) {
+	off, err := transcodeOptions("", "memory", "/tmp/vod-work", 1<<20, 3)
+	if err != nil {
+		t.Fatalf("transcodeOptions(disabled): %v", err)
+	}
+	want := vod.TranscodeOptions{
+		Storage:       vod.StorageMemory,
+		WorkDir:       "/tmp/vod-work",
+		CacheBytes:    1 << 20,
+		MaxConcurrent: 3,
+	}
+	if off != want {
+		t.Errorf("options = %+v, want %+v", off, want)
+	}
+	if off.FFmpegPath != "" {
+		t.Errorf("FFmpegPath = %q, want empty (disabled)", off.FFmpegPath)
+	}
+
+	if _, err := transcodeOptions("/nonexistent/ffmpeg", "", "", 0, 0); err == nil {
+		t.Error("a missing ffmpeg path did not fail")
+	}
+
+	path, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Skip("ffmpeg not installed")
+	}
+	on, err := transcodeOptions("ffmpeg", "", "", 0, 0)
+	if err != nil {
+		t.Fatalf("transcodeOptions(ffmpeg): %v", err)
+	}
+	if on.FFmpegPath != path {
+		t.Errorf("FFmpegPath = %q, want %q", on.FFmpegPath, path)
+	}
+	if on.Storage != "" || on.WorkDir != "" || on.CacheBytes != 0 || on.MaxConcurrent != 0 {
+		t.Errorf("-ffmpeg alone set other fields: %+v", on)
+	}
+}
 
 // TestOpenIndexDB pins the -index-db plumbing: a path becomes a usable SQLite
 // handle, and an unusable path is an error rather than a silent memory-only
