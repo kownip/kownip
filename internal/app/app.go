@@ -19,6 +19,7 @@ import (
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/platform/jobs"
+	"github.com/kownip/moss/internal/platform/metrics"
 	"github.com/kownip/moss/internal/playback/activity"
 	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/signedlink"
@@ -58,6 +59,9 @@ type App struct {
 	// Activity records what the vod engine serves and loads. It is always set,
 	// even when the engine is injected and produces no events.
 	Activity *activity.Recorder
+	// Metrics holds the process counters served at GET /metrics. The job
+	// metrics are fed by Jobs as jobs finish.
+	Metrics *metrics.Registry
 
 	ownsEngine    bool
 	stopScheduler func()
@@ -100,8 +104,10 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		engine, ownsEngine = built, true
 	}
 
+	registry := metrics.New()
 	runner := jobs.NewRunner()
 	runner.Logger = logger
+	runner.OnFinish = recordJobs(registry)
 
 	scanner := scan.New(store, engine)
 	scanner.Logger = logger
@@ -147,6 +153,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		PlaybackTTL: ttl,
 		Progress:    progress.NewStore(database, nil),
 		Activity:    recorder,
+		Metrics:     registry,
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,

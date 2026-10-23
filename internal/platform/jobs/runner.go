@@ -62,6 +62,11 @@ type run struct {
 type Runner struct {
 	MaxHistory int          // jobs remembered, running ones never forgotten; set before first use
 	Logger     *slog.Logger // failures are logged here
+	// OnFinish, when set, is called once for each job that succeeds, fails or
+	// is canceled, with its final state. It runs after the state is stored and
+	// outside the runner's lock, so it may call back into the runner. Set it
+	// before the first Start.
+	OnFinish func(Job)
 
 	now  func() time.Time
 	ctx  context.Context
@@ -132,7 +137,6 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	}()
 
 	r.mu.Lock()
-	defer r.mu.Unlock()
 	job.Result = result
 	job.FinishedAt = r.now()
 	switch {
@@ -147,6 +151,13 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	}
 	delete(r.running, key{job.Kind, job.Key})
 	r.prune()
+	final := *job
+	r.mu.Unlock()
+
+	// Still inside the WaitGroup, so Close waits for the hook too.
+	if r.OnFinish != nil {
+		r.OnFinish(final)
+	}
 }
 
 // prune forgets the oldest finished jobs beyond MaxHistory. Callers hold mu.

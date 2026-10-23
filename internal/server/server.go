@@ -2,8 +2,8 @@
 // in one place so the full route list can be pinned by a test.
 //
 // Reserved prefixes: /api/ answers JSON only, /video/ is vod's media handler,
-// /images/ serves movie artwork, /healthz is the health check. Anything else
-// is left for the web UI.
+// /images/ serves movie artwork, /healthz is the health check, /metrics is the
+// Prometheus scrape endpoint. Anything else is left for the web UI.
 package server
 
 import (
@@ -33,6 +33,7 @@ func New(a *app.App) *Server {
 	mux := api.NewMux()
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
+	mux.Handle("GET /metrics", a.Metrics.Handler())
 	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).Routes(mux)
 	browse.New(a.Store, a.Config.DataDir, log).Routes(mux)
 	a.Scans.Routes(mux)
@@ -52,7 +53,9 @@ func New(a *app.App) *Server {
 		return api.NotFound("no such endpoint")
 	}, log))
 
-	return &Server{mux: mux, handler: recoverer(log, accessLog(log, mux))}
+	// Metrics wraps everything, recoverer included, so a panic answered with a
+	// 500 is counted as a 500.
+	return &Server{mux: mux, handler: a.Metrics.Middleware(recoverer(log, accessLog(log, mux)))}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }

@@ -182,7 +182,7 @@ func TestRoutes(t *testing.T) {
 	e := newEnv(t, &fakeEngine{})
 	want := []string{
 		"/api/", "/video/",
-		"GET /healthz",
+		"GET /healthz", "GET /metrics",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/libraries/{id}/movies", "GET /api/v1/movies/{id}",
@@ -216,8 +216,8 @@ func TestRoutesStayInsideReservedPrefixes(t *testing.T) {
 			path = after
 		}
 		if !strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/video/") &&
-			!strings.HasPrefix(path, "/images/") && path != "/healthz" {
-			t.Errorf("route %q is outside /api/, /video/, /images/ and /healthz", route)
+			!strings.HasPrefix(path, "/images/") && path != "/healthz" && path != "/metrics" {
+			t.Errorf("route %q is outside /api/, /video/, /images/, /healthz and /metrics", route)
 		}
 	}
 }
@@ -693,4 +693,86 @@ func TestLibraryPatchDeleteAndProgress(t *testing.T) {
 	if err := e.app.DB.QueryRow("SELECT COUNT(*) FROM watch_progress").Scan(&left); err != nil || left != 0 {
 		t.Errorf("watch_progress rows after delete = %d, %v", left, err)
 	}
+}
+
+// metricsText scrapes GET /metrics, checking its status and content type.
+func (e *env) metricsText() string {
+	e.t.Helper()
+	resp, err := http.Get(e.ts.URL + "/metrics")
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	defer resp.Body.Close()
+	raw, _ := io.ReadAll(resp.Body)
+	if resp.StatusCode != http.StatusOK || resp.Header.Get("Content-Type") != "text/plain; version=0.0.4; charset=utf-8" {
+		e.t.Fatalf("GET /metrics = %d %q", resp.StatusCode, resp.Header.Get("Content-Type"))
+	}
+	return string(raw)
+}
+
+// waitForMetrics polls /metrics until every line is present, since some
+// counters are recorded just after the response that reveals their effect.
+func (e *env) waitForMetrics(lines ...string) string {
+	e.t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for {
+		out := e.metricsText()
+		missing := ""
+		for _, line := range lines {
+			if !strings.Contains(out, line+"\n") {
+				missing = line
+				break
+			}
+		}
+		if missing == "" {
+			return out
+		}
+		if time.Now().After(deadline) {
+			e.t.Fatalf("metrics never showed %q:\n%s", missing, out)
+		}
+		time.Sleep(3 * time.Millisecond)
+	}
+}
+
+func TestMetricsEndpoint(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	e.call("GET", "/healthz", nil)
+	e.call("GET", "/healthz", nil)
+	e.call("GET", "/api/v1/libraries", nil)
+	e.call("GET", "/api/v1/libraries/nope", nil)
+
+	out := e.metricsText()
+	for _, want := range []string{
+		`moss_http_requests_total{method="GET",route="GET /healthz",code="200"} 2`,
+		`moss_http_requests_total{method="GET",route="GET /api/v1/libraries",code="200"} 1`,
+		`moss_http_requests_total{method="GET",route="GET /api/v1/libraries/{id}",code="404"} 1`,
+		`moss_http_request_duration_seconds_count{route="GET /healthz"} 2`,
+		`# TYPE moss_http_request_duration_seconds histogram`,
+		// The scrape itself is in flight, so the gauge reads 1 here.
+		`moss_http_requests_in_flight 1`,
+	} {
+		if !strings.Contains(out, want+"\n") {
+			t.Errorf("missing %q in:\n%s", want, out)
+		}
+	}
+	// Ids are never label values: the pattern is recorded, not the path.
+	if strings.Contains(out, "libraries/nope") {
+		t.Errorf("a raw path leaked into the exposition:\n%s", out)
+	}
+}
+
+func TestFinishedScanIsCountedInMetrics(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	id, _ := e.newLibrary("Dune (2021).mkv", "Arrival (2016)/Arrival (2016).mkv")
+	if status, _, _ := e.call("POST", "/api/v1/libraries/"+id+"/scan", nil); status != 202 {
+		t.Fatalf("start scan = %d", status)
+	}
+	e.waitState("/api/v1/libraries/"+id+"/scan", "succeeded")
+
+	e.waitForMetrics(
+		`moss_jobs_total{kind="scan",state="succeeded"} 1`,
+		`moss_scan_files_total{outcome="added"} 2`,
+		`moss_scan_files_total{outcome="failed"} 0`,
+		`moss_job_duration_seconds_count{kind="scan"} 1`,
+	)
 }
