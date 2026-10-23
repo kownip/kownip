@@ -27,6 +27,7 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 6.2 `Invalidate` on change
 - [x] 6.3 Postgres contract tests
 - [x] 6.4 Metrics (only if wanted)
+- [ ] 7.1 PGS subtitles for client-side rendering (blocked on a vod route; see Phase 7)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
@@ -276,6 +277,26 @@ are never answered by the fallback, and `/assets` misses stay 404.
   `MOSS_TEST_POSTGRES_DSN`); fix portability bugs found.
 - **6.4 Metrics:** `/metrics` (Prometheus) for job durations, scan counts, request counts. Only if wanted.
 
+## Phase 7: image-based subtitles (PGS), blocked on vod
+
+Decided 2026-10-23: deliver PGS as the raw stream for a client-side renderer (native players such as mpv,
+VLC and ExoPlayer; a browser needs a JS renderer). Burn-in is the later path (see Backlog).
+
+### 7.1 PGS in the playback response
+
+Blocked until vod serves the raw PGS stream (a route like `sub-t<N>.sup`, the image-based counterpart of
+the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it. Once it exists:
+
+- `internal/playback/selection`: stop skipping PGS in `chooseSubtitle`; keep other image formats (VobSub)
+  in `unavailable` until vod serves them.
+- `internal/playback/start`: the `subtitle` object gains `format` (`ass`, `pgs`); the URL is built the same
+  way as the ASS one (same token, `sub-t<N>.<ext>` beside the main location). Clients that cannot render
+  a format must be able to ignore it, so `subtitle` stays `null` when the chosen track's format is not one
+  moss serves.
+- Tests: selection prefers a text track over PGS in the same language unless the preferences say otherwise;
+  PGS chosen and URL shape; unavailable list unchanged for VobSub.
+- Needs from vod: the route, its caps and 404 rules, and the `SubtitleFormat` value for PGS (`pgs`).
+
 ## Verification debt
 
 - TMDB fixtures in `internal/catalog/metadata/tmdb/testdata` were written from memory. Run the skipped live
@@ -299,6 +320,9 @@ are never answered by the fallback, and `/assets` misses stay 404.
   transcode exists; hover/viewport prefetch of the next page through the data layer; passive bandwidth inference
   from playback telemetry (persisted estimates, no active probes) for quality/transcode defaults once B5 exists.
   Transcode pre-negotiation waits on B5.
+- Burn-in of image-based subtitles (PGS) via transcode, for clients that cannot render PGS (browsers, most
+  TVs); blocked on vod B5. Playback request gains `burn_subtitle: <track number>`; the response points at a
+  transcoded stream with the subtitle in the picture (no toggling, costs server CPU). Revisit when B5 lands.
 - vod-dependent: transcode, thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
 ## Open questions for the user
