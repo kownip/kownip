@@ -6,6 +6,7 @@ package subtitles
 // malformed blocks skipped.
 
 import (
+	"fmt"
 	"math"
 	"strings"
 	"testing"
@@ -152,6 +153,60 @@ func TestBuildASSFile(t *testing.T) {
 			t.Errorf("output = %q, want text %q intact", out, text)
 		}
 	})
+}
+
+// TestBuildASSFileZeroDuration covers blocks with no duration: an explicit zero,
+// a field left out (the Go zero value, so the same input), and a negative value.
+// Each must produce one Dialogue line with end >= start and must not panic. The
+// end is taken as the start: a zero-length event.
+func TestBuildASSFileZeroDuration(t *testing.T) {
+	cases := []struct {
+		name  string
+		block Block
+	}{
+		{"explicit zero duration", Block{StartMs: 1500, DurationMs: 0, Data: []byte("0,0,Default,,0,0,0,,x")}},
+		{"duration missing", Block{StartMs: 1500, Data: []byte("0,0,Default,,0,0,0,,x")}},
+		{"negative duration", Block{StartMs: 1500, DurationMs: -40, Data: []byte("0,0,Default,,0,0,0,,x")}},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out := string(BuildASSFile([]byte(testCodecPrivate), []Block{c.block}))
+			var dialogue []string
+			for _, line := range strings.Split(out, "\n") {
+				if strings.HasPrefix(line, "Dialogue:") {
+					dialogue = append(dialogue, line)
+				}
+			}
+			if len(dialogue) != 1 {
+				t.Fatalf("got %d Dialogue lines, want 1:\n%s", len(dialogue), out)
+			}
+			f := strings.SplitN(dialogue[0], ",", 4)
+			if len(f) != 4 {
+				t.Fatalf("Dialogue line has %d leading fields: %q", len(f), dialogue[0])
+			}
+			start, end := assTestCentiseconds(t, f[1]), assTestCentiseconds(t, f[2])
+			if end < start {
+				t.Errorf("end %s before start %s: %q", f[2], f[1], dialogue[0])
+			}
+			if end != start {
+				t.Errorf("end %s, start %s: want a zero-length event", f[2], f[1])
+			}
+			if want := "0:00:01.50"; f[1] != want {
+				t.Errorf("start = %q, want %s", f[1], want)
+			}
+		})
+	}
+}
+
+// assTestCentiseconds parses an ASS H:MM:SS.cc timestamp, leading blanks
+// allowed, into centiseconds.
+func assTestCentiseconds(t *testing.T, s string) int64 {
+	t.Helper()
+	var h, m, sec, cs int64
+	if _, err := fmt.Sscanf(strings.TrimSpace(s), "%d:%d:%d.%d", &h, &m, &sec, &cs); err != nil {
+		t.Fatalf("timestamp %q: %v", s, err)
+	}
+	return ((h*60+m)*60+sec)*100 + cs
 }
 
 // TestBuildASSFileRoundTrip checks the output against the converter's own

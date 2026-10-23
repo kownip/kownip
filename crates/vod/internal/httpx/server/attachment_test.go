@@ -88,6 +88,11 @@ func newAttachmentRig(t *testing.T, dir string) *attachmentRig {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = engine.Close() })
+	return newRigOver(engine)
+}
+
+// newRigOver serves an engine the caller built and owns (and closes).
+func newRigOver(engine *httpx.Engine) *attachmentRig {
 	rig := &attachmentRig{}
 	cfg := Config{
 		Authorize: func(r *http.Request, id string) error {
