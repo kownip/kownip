@@ -39,14 +39,18 @@ import (
 
 // IndexFormatVersion is the blob layout version. Bump it when a field changes
 // meaning, is added, or is removed.
-const IndexFormatVersion uint16 = 1
+//
+// 2 (B6 T8): media.Track.ContainerIndex.
+const IndexFormatVersion uint16 = 2
 
 // IndexParserVersion identifies the output of the MKV reader (internal/mkv):
 // bump it whenever a change there changes what a cold parse produces (a new
 // parsed field, a different duration rule, ...), so already-stored blobs for
 // the same file version are treated as misses instead of serving stale
 // metadata. It is independent of IndexFormatVersion.
-const IndexParserVersion uint16 = 1
+//
+// 2 (B6 T8): tracks carry ContainerIndex (docs/plans/b6-transcoding.md D7).
+const IndexParserVersion uint16 = 2
 
 var indexMagic = [8]byte{'V', 'O', 'D', 'I', 'D', 'X', '\r', '\n'}
 
@@ -262,6 +266,7 @@ func (w *indexWriter) track(t *media.Track) {
 	w.mediaInfo(&t.MediaInfo)
 	w.str(t.URI)
 	w.u32(t.Index)
+	w.u32(uint32(t.ContainerIndex))
 	w.bool(t.Forced)
 
 	w.bool(t.Frames != nil)
@@ -665,6 +670,11 @@ func (r *indexReader) track(t *media.Track) error {
 	if t.Index, err = r.u32(); err != nil {
 		return err
 	}
+	containerIndex, err := r.u32()
+	if err != nil {
+		return err
+	}
+	t.ContainerIndex = int(containerIndex)
 	if t.Forced, err = r.bool(); err != nil {
 		return err
 	}

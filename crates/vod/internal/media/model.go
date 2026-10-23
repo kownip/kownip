@@ -277,6 +277,14 @@ type Track struct {
 	URI       string
 	Index     uint32 // index within its media type
 
+	// ContainerIndex is the track's 0-based position among ALL tracks in the
+	// file, counting the tracks vod drops (unsupported codecs, masks, clip
+	// bounds). ffmpeg maps streams by this absolute position, never by Index
+	// (docs/plans/b6-transcoding.md D7), so a transcode passes it as
+	// -map 0:<ContainerIndex>. The MP4 reader sets it in trak order, the MKV
+	// reader in TrackEntry order.
+	ContainerIndex int
+
 	// Forced is the container's forced-narrative flag (Matroska
 	// TrackFlagForced, 0x55AA). ISO BMFF has no model flag: ffmpeg writes a
 	// urn:mpeg:dash:role "forced-subtitle" kind box, which this build does not

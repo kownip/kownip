@@ -68,10 +68,11 @@ var genericHandlerNames = map[string]bool{
 // one trak's interpreted metadata plus the raw sample-table atoms the frame
 // walk consumes.
 type trackMeta struct {
-	info       media.MediaInfo
-	trak       trakAtoms
-	sinf       atomInfo
-	trackIndex uint32
+	info           media.MediaInfo
+	trak           trakAtoms
+	sinf           atomInfo
+	trackIndex     uint32
+	containerIndex int
 }
 
 // baseMetadata ports mp4_base_metadata_t (vod/mp4/mp4_parser.c:58-61).
@@ -88,7 +89,7 @@ type baseMetadata struct {
 func (b *baseMetadata) Tracks() []media.Track {
 	out := make([]media.Track, len(b.tracks))
 	for i, t := range b.tracks {
-		out[i] = media.Track{MediaInfo: t.info, Index: t.trackIndex}
+		out[i] = media.Track{MediaInfo: t.info, Index: t.trackIndex, ContainerIndex: t.containerIndex}
 	}
 	return out
 }
@@ -117,9 +118,10 @@ func (Demuxer) ParseMetadata(p media.ParseParams, parts [][]byte) (media.BaseMet
 }
 
 type moovContext struct {
-	params       media.ParseParams
-	trackIndexes [media.MediaTypeCount]uint32
-	result       *baseMetadata
+	params         media.ParseParams
+	trackIndexes   [media.MediaTypeCount]uint32
+	containerIndex int
+	result         *baseMetadata
 }
 
 // processMoovAtom ports mp4_parser_process_moov_atom_callback
@@ -157,6 +159,11 @@ func parseMvhd(b *baseMetadata, a atomInfo) error {
 
 // port of the trak half of mp4_parser_process_moov_atom_callback (vod/mp4/mp4_parser.c:2707)
 func processTrak(ctx *moovContext, trakBox atomInfo) error {
+	// B6 D7: ffmpeg counts every trak, including the ones the filters below
+	// drop, so the position advances before any early return.
+	containerIndex := ctx.containerIndex
+	ctx.containerIndex++
+
 	trak, err := collectTrakAtoms(trakBox.payload)
 	if err != nil {
 		return err
@@ -334,7 +341,8 @@ func processTrak(ctx *moovContext, trakBox atomInfo) error {
 		return fmt.Errorf("%w: track count exceeded the limit of %d", ErrBadRequest, media.MaxTrackCount)
 	}
 	ctx.result.tracks = append(ctx.result.tracks, trackMeta{
-		info: mp.info, trak: trak, sinf: mp.sinf, trackIndex: trackIndex,
+		info: mp.info, trak: trak, sinf: mp.sinf,
+		trackIndex: trackIndex, containerIndex: containerIndex,
 	})
 
 	// Longest track wins the base duration/timescale (mp4_parser.c:2979-2985).

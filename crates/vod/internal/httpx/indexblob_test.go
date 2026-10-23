@@ -323,3 +323,35 @@ func TestIndexBlobParserVersionMismatch(t *testing.T) {
 		t.Fatalf("parser version mismatch: err = %v, want ErrIndexMiss", err)
 	}
 }
+
+// TestIndexBlobRoundTripContainerIndex pins the B6 T8 field (D7) in the blob:
+// the absolute container position survives, including a gap left by a track
+// vod dropped (position 2 is missing) and the zero position.
+func TestIndexBlobRoundTripContainerIndex(t *testing.T) {
+	in := &Asset{
+		ID:     "containerindex.mkv",
+		Format: media.FormatIDMKV,
+		Tracks: []media.Track{
+			{MediaInfo: media.MediaInfo{MediaType: media.MediaTypeVideo}, ContainerIndex: 0},
+			{MediaInfo: media.MediaInfo{MediaType: media.MediaTypeAudio}, ContainerIndex: 1},
+			{MediaInfo: media.MediaInfo{MediaType: media.MediaTypeSubtitle}, ContainerIndex: 3},
+		},
+	}
+	blob, err := EncodeIndex(in)
+	if err != nil {
+		t.Fatalf("EncodeIndex: %v", err)
+	}
+	got, err := DecodeIndex(blob)
+	if err != nil {
+		t.Fatalf("DecodeIndex: %v", err)
+	}
+	if got, want := normalizeAsset(got), normalizeAsset(in); !reflect.DeepEqual(got, want) {
+		t.Fatalf("decoded asset differs from the encoded one\n got: %+v\nwant: %+v", got, want)
+	}
+	for i := range got.Tracks {
+		if got.Tracks[i].ContainerIndex != in.Tracks[i].ContainerIndex {
+			t.Fatalf("track %d: ContainerIndex = %d, want %d",
+				i, got.Tracks[i].ContainerIndex, in.Tracks[i].ContainerIndex)
+		}
+	}
+}
