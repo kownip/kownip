@@ -433,6 +433,17 @@ func TestTranscodeDisabled(t *testing.T) {
 	if !errors.Is(event.Err, verr.ErrUnsupportedFormat) {
 		t.Errorf("event error = %v, want ErrUnsupportedFormat", event.Err)
 	}
+
+	// The authorizer runs first even with transcoding disabled: its denial is
+	// a 403, not the 404 the missing manager would answer.
+	denied := NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
+		Authorize: func(*http.Request, string) error { return verr.ErrForbidden },
+	}).Mux()
+	rec = httptest.NewRecorder()
+	denied.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/hls/avc_aac.mp4/seg-1-v1-a1-qh0r0.ts", nil))
+	if rec.Code != http.StatusForbidden {
+		t.Errorf("denied -q route with transcoding disabled = %d, want 403", rec.Code)
+	}
 }
 
 // TestTranscodeMissingTracks pins the §8 "missing track" rows: a video, audio,
