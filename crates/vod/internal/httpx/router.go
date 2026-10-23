@@ -39,6 +39,7 @@ import (
 
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/source"
+	"github.com/kownip/vod/internal/transcode/spec"
 	"github.com/kownip/vod/internal/verr"
 )
 
@@ -104,6 +105,9 @@ type StatusError struct {
 	// source sentinel for a missing item, or a verr sentinel for an
 	// unsupported container/codec. Nil for grammar and status-only errors.
 	err error
+	// retryAfter is the Retry-After value in seconds for a transient failure
+	// (the transcode busy and timeout answers, plan §8). Zero means no header.
+	retryAfter int
 }
 
 func (e *StatusError) Error() string { return e.msg }
@@ -144,6 +148,34 @@ func unsupportedFormat(format string, args ...any) *StatusError {
 func unsupportedCodec(code int, format string, args ...any) *StatusError {
 	return &StatusError{code: code, msg: fmt.Sprintf(format, args...), err: verr.ErrUnsupportedCodec}
 }
+
+// UnsupportedTranscode reports a -q request the server cannot run: the engine
+// has no transcode manager, or the request names an artifact v1 cannot encode.
+func UnsupportedTranscode(format string, args ...any) *StatusError {
+	return unsupportedFormat(format, args...)
+}
+
+// UnsupportedCodecError is unsupportedCodec for the HTTP front end: a source
+// track the transcode path cannot carry (HDR video, a non-image burn
+// subtitle). The status class follows the caller (404 for these routes).
+func UnsupportedCodecError(code int, format string, args ...any) *StatusError {
+	return unsupportedCodec(code, format, args...)
+}
+
+// Retryable reports a transient transcode failure with the Retry-After value
+// plan §8 prescribes (503 for a full concurrency cap or a slow segment).
+func Retryable(code, retryAfterSeconds int, format string, args ...any) *StatusError {
+	return &StatusError{code: code, msg: fmt.Sprintf(format, args...), retryAfter: retryAfterSeconds}
+}
+
+// BadGateway reports a failed encoder run (plan §8: 502).
+func BadGateway(format string, args ...any) *StatusError {
+	return &StatusError{code: http.StatusBadGateway, msg: fmt.Sprintf(format, args...)}
+}
+
+// RetryAfter is the Retry-After value in seconds, or 0 when the response
+// carries none.
+func (e *StatusError) RetryAfter() int { return e.retryAfter }
 
 // NotImplemented reports a recognised-but-unservable output (TS/W11,
 // WebM/W7): the grammar is valid, the muxer does not exist yet.
@@ -197,6 +229,15 @@ type Route struct {
 	// SubtitleIndex is the 1-based N of sub-t<N>.ass: the per-type subtitle
 	// number, as in the t<N> token. Set for KindSubtitleASS only.
 	SubtitleIndex int
+	// Transcode is the -q token's spec (B6, plan §5): a re-encoded stream
+	// instead of a remux. Only ProtoHLS master, index, .ts and .vtt routes can
+	// carry one; elsewhere the token is a 404 wrapping ErrUnsupportedFormat.
+	Transcode *spec.Spec
+	// tracksExplicit reports that the request named at least one v/a/t track
+	// token, which clears the descriptor's default masks. A -q request makes
+	// the A/V selection explicit (plan D13), so an un-tokened request selects
+	// nothing instead of falling back to "track 0 of every type".
+	tracksExplicit bool
 }
 
 const invalidClipIndex = ^uint32(0)
@@ -532,6 +573,36 @@ func tokenize(rest string, flags uint32, route *Route) error {
 		}
 	}
 
+	// Transcode spec: -q<c><H>r<K>[b<B>] (B6, plan §5). It follows the track
+	// tokens and precedes the -x<N> version token. A bad or non-canonical
+	// token is a 400 like every other tokenize failure; a valid token on a
+	// protocol or artifact that cannot transcode is a 404.
+	if strings.HasPrefix(s, "q") {
+		tok, next := s, ""
+		if i := strings.IndexByte(tok, '-'); i >= 0 {
+			tok, next = tok[:i], tok[i:]
+		}
+		sp, err := spec.ParseToken(tok)
+		if err != nil {
+			return BadRequest("failed to parse transcode spec in %q: %v", rest, err)
+		}
+		if route.Proto != ProtoHLS || !transcodeKind(route.Kind) {
+			return unsupportedFormat("transcoding is not supported for this request")
+		}
+		// A transcode selects its tracks explicitly (plan D13): an un-tokened
+		// request means "no audio" and, without a video token, no video at
+		// all, rather than the descriptor's "track 0 of every type" defaults.
+		if !route.tracksExplicit {
+			for mt := 0; mt < int(media.MediaTypeCount); mt++ {
+				for i := range route.TracksMask[mt] {
+					route.TracksMask[mt][i] = 0
+				}
+			}
+		}
+		route.Transcode = &sp
+		s = skipDash(next)
+	}
+
 	// pts delay / languages: parsed by the reference; meaningless for a
 	// single-file VOD server, rejected rather than silently ignored.
 	if strings.HasPrefix(s, "p") || strings.HasPrefix(s, "l") {
@@ -678,6 +749,18 @@ func isTrackToken(s string) bool {
 		strings.HasPrefix(s, "dt")
 }
 
+// transcodeKind reports the artifacts a -q token may name in v1: the HLS
+// master, the media playlist, an MPEG-TS segment and a WebVTT segment. fMP4
+// and DASH output are Phase 3 (plan §1), so the router refuses -q there even
+// though those protocols have their own artifact kinds.
+func transcodeKind(k Kind) bool {
+	switch k {
+	case KindHLSMaster, KindHLSIndex, KindHLSTS, KindHLSVTT:
+		return true
+	}
+	return false
+}
+
 // parseTrackTokens ports ngx_http_vod_extract_track_tokens (:139-207) and
 // adds the stage-5b -da<N> token: v/a + optional index (absent or 0 = all
 // streams of the type), '-' separated. An index above MAX_TRACK_COUNT sets
@@ -697,6 +780,7 @@ func parseTrackTokens(s string, route *Route) (string, error) {
 			return
 		}
 		cleared = true
+		route.tracksExplicit = true
 		for mt := 0; mt < int(media.MediaTypeCount); mt++ {
 			for i := range route.TracksMask[mt] {
 				route.TracksMask[mt][i] = 0

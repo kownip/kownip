@@ -41,9 +41,13 @@ const vodInt32Len = 10
 // per sequence run.
 func AppendTracksSpec(b []byte, tracks []*Track, multiSeq bool) []byte {
 	var lastSeq = -1 // INVALID_SEQUENCE_INDEX sentinel; sequence indexes are >= 0
+	token := ""
 	for _, t := range tracks {
 		if t == nil {
 			continue
+		}
+		if token == "" {
+			token = t.TranscodeToken
 		}
 		if multiSeq && int(t.SequenceIndex) != lastSeq {
 			lastSeq = int(t.SequenceIndex)
@@ -73,6 +77,12 @@ func AppendTracksSpec(b []byte, tracks []*Track, multiSeq bool) []byte {
 			continue // must match MEDIA_TYPE_xxx order
 		}
 		b = strconv.AppendUint(b, uint64(t.Index+1), 10)
+	}
+	// One token per URL even though every A/V track of a transcoded set
+	// carries it: the -q token names the stream, not a track.
+	if token != "" {
+		b = append(b, '-')
+		b = append(b, token...)
 	}
 	return b
 }

@@ -124,9 +124,22 @@ func (e *Engine) MediaRenditionTracks(asset *Asset, timescale uint32) ([]media.T
 
 // embeddedSubtitleWindow returns the media-time window an embedded subtitle
 // segment covers. It uses exactly the grid the media playlist for this asset
-// uses: the video key-frame grid when HLS resolves to fMP4, the nominal grid
-// otherwise, over the media rendition's duration (never a cue end).
+// uses: the fixed encoder grid under -q, the video key-frame grid when HLS
+// resolves to fMP4, the nominal grid otherwise, over the media rendition's
+// duration (never a cue end).
 func (e *Engine) embeddedSubtitleWindow(route *Route, asset *Asset, segIndex uint32) (startMs, endMs uint64, ok bool) {
+	if route.Transcode != nil {
+		// A transcoded stream is cut on the fixed encoder grid (plan D3) over
+		// the output video timeline, not on the remux grid (nominal, or
+		// key-frame-aligned for a source that would remux as fMP4). The -q
+		// rendition playlist names exactly those windows, so the cue window
+		// must match them or cues and segment boundaries disagree.
+		total := transcodeGridMillis(asset)
+		if total == 0 {
+			return 0, 0, false
+		}
+		return TranscodeWindow(total, e.segConf.SegmentDuration, segIndex)
+	}
 	av, err := e.MediaRenditionTracks(asset, media.HLSTimescale)
 	var total uint64
 	if err == nil {
@@ -139,6 +152,18 @@ func (e *Engine) embeddedSubtitleWindow(route *Route, asset *Asset, segIndex uin
 		return e.SegmentRangeAligned(asset, total, segIndex)
 	}
 	return e.SegmentRange(total, segIndex)
+}
+
+// transcodeGridMillis returns the timeline a -q playlist is built over: the
+// first video track's duration, the same total the server's transcode
+// playlist uses (transcodeVideoDuration). 0 means no video, so no -q grid.
+func transcodeGridMillis(asset *Asset) uint64 {
+	for i := range asset.Tracks {
+		if asset.Tracks[i].MediaInfo.MediaType == media.MediaTypeVideo {
+			return TrackSetDurationMillis(asset.Tracks[i : i+1])
+		}
+	}
+	return 0
 }
 
 // SubtitleSegmentBody serves one HLS .vtt segment: the cues intersecting the
