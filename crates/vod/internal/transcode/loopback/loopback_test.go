@@ -221,7 +221,11 @@ func TestSlowReaderSurvivesStall(t *testing.T) {
 // arrives afterwards must get 404.
 func TestUnregisterWaitsForRead(t *testing.T) {
 	s := newServer(t)
-	data := bytes.Repeat([]byte("r"), 1<<20)
+	// The body must be far larger than the kernel send and receive socket
+	// buffers, so the server is still writing when unregister is called. A
+	// small body is fully buffered, the request completes server-side and
+	// unregister rightly returns at once.
+	data := bytes.Repeat([]byte("r"), 64<<20)
 	run, unregister := s.Register(bytesFile(data), time.Time{}, nil)
 
 	resp, err := http.Get(run.InputURL)
