@@ -497,6 +497,36 @@ constant. Producing an image needs a video decoder, which a remuxer does not hav
   thumbnail through `File` (the keyframe plus its dependencies, not the file).
 - **Not started.**
 
+### B6. Transcoding (decided 2026-10-23, requested by moss; vod owns the encoder)
+
+`Verdict.Mode` already allows `"transcode"` but it is never returned. Decision: vod runs
+the encoder itself (ffmpeg or equivalent); the media server decides policy (quality
+preset, when to fall back from remux) and never runs an encoder. Software H.264 first;
+hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after.
+
+- **API**: an optional transcode spec on `Target` (output video codec, max height, max
+  bitrate, subtitle track to burn in). `CanServe` returns `Mode "transcode"` with
+  per-track reasons, for example a PGS track that is `subtitle_image_based` today and
+  OK with burn-in. Capability entries say which transcodes exist, so the media server
+  hard-codes none. `Location` encodes the spec in the URL tokens, so cache keys and
+  signed links stay consistent; the link token still binds only the file id.
+- **Streaming**: segments are produced on demand. The playlist lists every segment up
+  front (duration is known), and a seek starts the encoder at that segment.
+- **Resources**: idle-session teardown when a client stops fetching; hooks for session
+  start and end (the media server enforces a concurrent-transcode cap from them);
+  a cache size cap with eviction for transcoded segments.
+- **Failure**: an encoder that dies mid-stream returns a 5xx on the next segment and a
+  hook event; the client retries. No stream repair.
+- **Depends on / unlocks**: B5 thumbnails (a decoder arrives with this), burn-in of
+  image-based subtitles (B4b is the non-transcode alternative for PGS).
+- **Open**: ffmpeg as a subprocess or a library; how the process is supervised and
+  limited (CPU, memory); the exact quality presets (the media server maps `1080p`,
+  `720p`, `480p` to a height and bitrate and passes those).
+- **Gate (once designed)**: a transcoded stream plays in the corpus browser tests;
+  burned-in PGS matches an `ffmpeg` overlay within a stated tolerance; a seek produces
+  the right first frame; a client that disconnects ends its session.
+- **Not started.**
+
 ---
 
 ## G. Findings from the 2026-10-21 audits (port behaviour, not yet triaged against the reference)
