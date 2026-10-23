@@ -329,6 +329,31 @@ storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
   executed locally, so only the CI service-container job can prove it.
 - **Not started.**
 
+#### B2a. Stale index blobs after a parser change (found by moss 2026-10-23; must be addressed)
+
+The blob header carries `IndexParserVersion` so that a change to the MKV reader's output
+turns stored blobs into misses (`internal/httpx/indexblob.go`). Commit `1af244b` (default
+track `Language` to `eng`) changed that output but left `IndexParserVersion` at 2, so every
+MKV cached before it keeps serving an empty language from the store. The symptom in moss:
+the subtitle track has no language after a rescan, so language selection skips it, and the
+HLS master drops the subtitle group (the builder omits a track with an empty label).
+Clearing the media server's `probed_at` does not help, because `Probe` reads the same
+store. Confirmed on a copy of a real data dir: deleting the file's `vod_index` row
+restored `eng` and the `#EXT-X-MEDIA:TYPE=SUBTITLES` line.
+
+- **Fix now — DONE 2026-10-23**: both `IndexFormatVersion` and `IndexParserVersion` were
+  reset to 1 (kownip is experimental, no production data; the numbered history comments
+  were dropped). Any database that still holds `vod_index` rows from an older build must
+  have them deleted, or those blobs match again and serve stale data. Bump
+  `IndexParserVersion` whenever the reader's output changes from here on.
+- **Prevent**: a test that fails when the reader's output for the corpus changes without
+  a version bump, for example a golden digest of `parseTracks`/`Asset` encoding per
+  corpus MKV stored next to the constant, with a message that says to bump the version.
+  Today the bump is a manual convention nothing enforces.
+- **Operators**: document that a stale blob can be dropped with
+  `DELETE FROM vod_index WHERE id = ...` (or the whole table; it is only a cache).
+- **Reset done; the guard test (low priority while experimental) and the operator note are not started.**
+
 ### B3. Memory-tier cap by bytes (added 2026-10-21; byte cap implemented 2026-10-22)
 
 The in-memory metadata cache is an LRU of 64 entries (`newMetaCache(64)`,
@@ -423,6 +448,38 @@ is not mapped onto WebVTT (option B rejected) and the engine does not render.
   too, untested); subtitle burn-in via transcode (for PGS and for clients without JASSUB).
 - **Done** (routes, builder, tests; `make ci` green 2026-10-22, before the duration
   rule above). Not tested in a real player (JASSUB) yet.
+
+#### B4b. Raw PGS stream for a client-side renderer (requested by moss 2026-10-23; must be addressed eventually)
+
+The media server wants to hand PGS (`S_HDMV/PGS`) tracks to native players (mpv, VLC,
+ExoPlayer) and to browser JS renderers. Today `Probe` reports the track with
+`subtitle_format: "pgs"` and every request path refuses it with `subtitle_image_based`
+(B4a excludes it). Burn-in via transcode is the other delivery path and stays a
+separate, later item; this one does not depend on it.
+
+- **Scope**: MKV only. A per-track route under all three prefixes (`/hls/`, `/hlsfmp4/`,
+  `/dash/`), by analogy with `sub-t<N>.ass`: for example `sub-t<N>.sup`, returning the
+  track as a standard `.sup` PGS file (segments rebuilt from the Matroska blocks with
+  PTS/DTS from the block timestamps). The exact name and container format are vod's
+  call; moss builds the URL as `path.Join(path.Dir(location), "sub-t<N>.<ext>")` beside
+  the manifest, so tell moss what you pick.
+- **Rules to match the ASS route**: 404 for a non-PGS track, a missing track, a
+  non-MKV container, or a track over the size caps; `Authorizer` applied;
+  `RequestEvent.Kind` of its own (for example `"subtitle_pgs"`); not listed in any
+  manifest; built on demand, nothing new cached.
+- **Probe change**: a PGS track in an MKV stops being `subtitle_image_based` for the
+  purposes of this route (it stays refused for the WebVTT/manifest paths). Document
+  how `MediaInfo`/`Reason` tells a caller that the raw route works, since moss selects
+  tracks from `MediaInfo`.
+- **Gate**: the served `.sup` has the same segments (type, PTS) as
+  `mkvextract tracks f N:out.sup`, or an equivalent independent oracle, for each corpus
+  MKV with a PGS track (add a fixture if none exists); a non-PGS track, an MP4 and a
+  missing track give 404; the `Authorizer` runs; fuzz target on the segment rebuild;
+  `make ci` green.
+- **Open**: whether HDMV segments need the `PG` header with PTS/DTS (the `.sup`
+  format) or a bare stream, depending on what the JS renderers (for example libpgs-js)
+  and native players accept; check before fixing the format.
+- **Not started.**
 
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 

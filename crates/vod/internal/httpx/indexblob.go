@@ -39,19 +39,14 @@ import (
 
 // IndexFormatVersion is the blob layout version. Bump it when a field changes
 // meaning, is added, or is removed.
-//
-// 2 (task B1a): subtitle block tables on Track and the per-track converted
-// Documents (Asset.SubDocs).
-const IndexFormatVersion uint16 = 2
+const IndexFormatVersion uint16 = 1
 
 // IndexParserVersion identifies the output of the MKV reader (internal/mkv):
 // bump it whenever a change there changes what a cold parse produces (a new
 // parsed field, a different duration rule, ...), so already-stored blobs for
 // the same file version are treated as misses instead of serving stale
 // metadata. It is independent of IndexFormatVersion.
-//
-// 2 (task B1a): subtitle tracks enter the parsed track list.
-const IndexParserVersion uint16 = 2
+const IndexParserVersion uint16 = 1
 
 var indexMagic = [8]byte{'V', 'O', 'D', 'I', 'D', 'X', '\r', '\n'}
 
