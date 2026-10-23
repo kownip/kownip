@@ -175,6 +175,7 @@ func (s *Server) handleTranscodeSegment(w http.ResponseWriter, r *http.Request, 
 	cw := &countingWriter{ResponseWriter: w}
 	h := cw.Header()
 	h.Set("Content-Type", transcodeContentType)
+	h.Set("Access-Control-Allow-Origin", "*")
 	// No ETag and no Last-Modified: x264 output is not byte-identical across
 	// runs. The remux segment path sends no Cache-Control either.
 	http.ServeContent(cw, r, "", time.Time{}, seg)
