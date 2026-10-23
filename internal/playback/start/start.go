@@ -13,6 +13,7 @@ import (
 	"fmt"
 	"log/slog"
 	"net/http"
+	"path"
 	"strings"
 	"time"
 
@@ -157,6 +158,17 @@ type trackSelection struct {
 	Subtitle int `json:"subtitle"`
 }
 
+// subtitleRef names the chosen subtitle track as a complete .ass document that
+// a client can render with libass. Only ASS and SSA tracks in Matroska or WebM
+// get one: vod serves the .ass route for those alone, and every other format
+// (WebVTT, SRT, ...) stays null, because its styling is not preserved.
+type subtitleRef struct {
+	Number   int    `json:"number"`
+	Codec    string `json:"codec"`
+	Language string `json:"language,omitempty"`
+	URL      string `json:"url"`
+}
+
 type startResponse struct {
 	URL              string                       `json:"url"`
 	ExpiresAt        string                       `json:"expires_at"`
@@ -164,6 +176,7 @@ type startResponse struct {
 	Protocol         vodengine.Protocol           `json:"protocol"`
 	Packager         vodengine.Packager           `json:"packager"`
 	Tracks           trackSelection               `json:"tracks"`
+	Subtitle         *subtitleRef                 `json:"subtitle"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
 	ResumePositionMS *int64                       `json:"resume_position_ms"`
 	// NextEpisode is null for movies, for the last episode and when no next
@@ -238,13 +251,18 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	if unavailable == nil {
 		unavailable = []selection.UnavailableTrack{}
 	}
+	// One token serves both URLs, so the signed-link middleware accepts either
+	// and they share the single expires_at.
+	token := h.signer.Issue(file.ID, h.ttl, now)
+	rel := strings.TrimPrefix(location, "/")
 	resp := startResponse{
-		URL:         "/video/" + h.signer.Issue(file.ID, h.ttl, now) + "/" + strings.TrimPrefix(location, "/"),
+		URL:         "/video/" + token + "/" + rel,
 		ExpiresAt:   expires.UTC().Format(time.RFC3339),
 		FileID:      file.ID,
 		Protocol:    sel.Target.Protocol,
 		Packager:    sel.Target.Packager,
 		Tracks:      trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
+		Subtitle:    assSubtitle(&info, sel.Subtitle, rel, token),
 		Unavailable: unavailable,
 	}
 	if h.progress != nil {
@@ -322,6 +340,34 @@ func probed(f catalog.VideoFile) bool {
 	}
 	raw := bytes.TrimSpace(f.MediaInfo)
 	return len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
+}
+
+// assSubtitle returns the .ass reference for the chosen subtitle track, or nil
+// when there is none to serve. vod writes sub-t<N>.ass next to the manifest,
+// so the URL is the manifest's directory joined with that name; rel is the
+// engine location without its leading slash. number 0 means no track was
+// chosen.
+func assSubtitle(info *vodengine.MediaInfo, number int, rel, token string) *subtitleRef {
+	if number == 0 || (info.Container != "matroska" && info.Container != "webm") {
+		return nil
+	}
+	for i := range info.Tracks {
+		t := &info.Tracks[i]
+		if t.Type != vodengine.TrackSubtitle || t.Number != number {
+			continue
+		}
+		if t.SubtitleFormat != "ass" && t.SubtitleFormat != "ssa" {
+			return nil
+		}
+		name := fmt.Sprintf("sub-t%d.ass", t.Number)
+		return &subtitleRef{
+			Number:   t.Number,
+			Codec:    t.SubtitleFormat,
+			Language: t.Language,
+			URL:      "/video/" + token + "/" + path.Join(path.Dir(rel), name),
+		}
+	}
+	return nil
 }
 
 // cannotPlay turns a selection or location refusal into a final 422. There is

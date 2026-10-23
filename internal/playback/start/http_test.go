@@ -4,6 +4,7 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
@@ -14,8 +15,10 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/secrets"
 	"github.com/kownip/moss/internal/playback"
 	"github.com/kownip/moss/internal/playback/selection"
+	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/vodengine"
 )
 
@@ -196,6 +199,7 @@ type response struct {
 	Protocol         vodengine.Protocol           `json:"protocol"`
 	Packager         vodengine.Packager           `json:"packager"`
 	Tracks           trackSelection               `json:"tracks"`
+	Subtitle         *subtitleRef                 `json:"subtitle"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
 	ResumePositionMS *int64                       `json:"resume_position_ms"`
 	NextEpisode      *playback.NextEpisode        `json:"next_episode"`
@@ -235,6 +239,12 @@ func TestHappyPath(t *testing.T) {
 	}
 	if got.Tracks != (trackSelection{Video: 1, Audio: 1, Subtitle: 0}) {
 		t.Errorf("tracks = %+v", got.Tracks)
+	}
+	if got.Subtitle != nil {
+		t.Errorf("subtitle = %+v, want null with no subtitle chosen", got.Subtitle)
+	}
+	if !bytes.Contains(raw, []byte(`"subtitle":null`)) {
+		t.Errorf("subtitle must encode as null with no subtitle chosen, body = %s", raw)
 	}
 	if got.Unavailable == nil || len(got.Unavailable) != 0 {
 		t.Errorf("unavailable = %#v, want empty non-nil slice", got.Unavailable)
@@ -657,4 +667,302 @@ func TestTokenNeverLogged(t *testing.T) {
 	if strings.Contains(logs.String(), testToken) {
 		t.Errorf("log contains the signing token: %s", logs.String())
 	}
+}
+
+// subtitleMediaInfo is a probe with one video track, one audio track and the
+// given subtitle track as the only subtitle.
+func subtitleMediaInfo(t *testing.T, container string, sub vodengine.Track) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(vodengine.MediaInfo{
+		ID:        "f1",
+		Container: container,
+		Tracks: []vodengine.Track{
+			{Index: 0, Number: 1, Type: vodengine.TrackVideo, Codec: "avc1.640028", CodecName: "h264",
+				Video: &vodengine.VideoInfo{Width: 1920, Height: 1080}},
+			{Index: 1, Number: 1, Type: vodengine.TrackAudio, Codec: "mp4a.40.2", CodecName: "aac",
+				Default: true, Audio: &vodengine.AudioInfo{Channels: 2}},
+			sub,
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+// subtitleTrack is the first subtitle track (Number 1) of the given format.
+func subtitleTrack(format, language string) vodengine.Track {
+	return vodengine.Track{
+		Index: 2, Number: 1, Type: vodengine.TrackSubtitle, CodecName: format,
+		SubtitleFormat: format, Language: language,
+	}
+}
+
+// subtitleBody asks for the first subtitle track by language, the way a client
+// with subtitle_mode "on" does.
+const subtitleBody = `{
+	"profile": {
+		"protocols": ["hls"],
+		"packagers": ["fmp4"],
+		"video_codecs": ["h264"],
+		"audio_codecs": ["aac"]
+	},
+	"preferences": {"subtitle_mode": "on", "subtitle_languages": ["eng"]}
+}`
+
+func TestSubtitleASS(t *testing.T) {
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("ass", "eng"))
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+		fakeEngine{locate: func(id string, _ vodengine.Target) (string, error) {
+			return "hlsfmp4/" + id + "/master-v1-a1-t1.m3u8", nil
+		}}, nil, WithClock(func() time.Time { return fixed }))
+
+	status, raw := post(t, ts, "m1", subtitleBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if want := "/video/" + testToken + "/hlsfmp4/f1/master-v1-a1-t1.m3u8"; got.URL != want {
+		t.Errorf("url = %q, want %q", got.URL, want)
+	}
+	if got.Tracks.Subtitle != 1 {
+		t.Fatalf("tracks.subtitle = %d, want 1", got.Tracks.Subtitle)
+	}
+	if got.Subtitle == nil {
+		t.Fatalf("subtitle = null, want the ASS track, body = %s", raw)
+	}
+	want := subtitleRef{
+		Number:   1,
+		Codec:    "ass",
+		Language: "eng",
+		URL:      "/video/" + testToken + "/hlsfmp4/f1/sub-t1.ass",
+	}
+	if *got.Subtitle != want {
+		t.Errorf("subtitle = %+v, want %+v", *got.Subtitle, want)
+	}
+	if want := fixed.Add(10 * time.Minute).Format(time.RFC3339); got.ExpiresAt != want {
+		t.Errorf("expires_at = %q, want %q", got.ExpiresAt, want)
+	}
+}
+
+// TestSubtitleURLFollowsProtocol checks that the .ass URL lands in the same
+// directory as the manifest for every protocol and packager selection can pick.
+func TestSubtitleURLFollowsProtocol(t *testing.T) {
+	tests := []struct {
+		name     string
+		protocol string
+		packager string
+		caps     vodengine.Capabilities
+		location string // what the engine returns for the chosen target
+		assDir   string // directory the .ass document must sit in
+	}{
+		{
+			name: "hls fmp4", protocol: "hls", packager: "fmp4",
+			location: "hlsfmp4/f1/master-v1-a1-t1.m3u8", assDir: "hlsfmp4/f1",
+		},
+		{
+			name: "hls mpegts", protocol: "hls", packager: "mpegts",
+			caps: vodengine.Capabilities{Entries: []vodengine.CapabilityEntry{{
+				Target: vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS},
+				Codec:  "h264", Mode: vodengine.ModeRemux,
+			}}},
+			location: "hls/f1/master-v1-a1-t1.m3u8", assDir: "hls/f1",
+		},
+		{
+			name: "dash fmp4", protocol: "dash", packager: "fmp4",
+			caps: vodengine.Capabilities{Entries: []vodengine.CapabilityEntry{{
+				Target: vodengine.Target{Protocol: vodengine.ProtocolDASH, Packager: vodengine.PackagerFMP4},
+				Codec:  "h264", Mode: vodengine.ModeRemux,
+			}}},
+			location: "dash/f1/manifest-v1-a1-t1.mpd", assDir: "dash/f1",
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := probedFile("f1", "", "a.mkv")
+			f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("ass", "eng"))
+			ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+				fakeEngine{caps: tc.caps, locate: func(string, vodengine.Target) (string, error) {
+					return tc.location, nil
+				}}, nil)
+			body := fmt.Sprintf(`{
+				"profile": {"protocols": [%q], "packagers": [%q], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+				"preferences": {"subtitle_mode": "on", "subtitle_languages": ["eng"]}
+			}`, tc.protocol, tc.packager)
+
+			status, raw := post(t, ts, "m1", body)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", status, raw)
+			}
+			got := decodeResponse(t, raw)
+			if got.Subtitle == nil {
+				t.Fatalf("subtitle = null, body = %s", raw)
+			}
+			if want := "/video/" + testToken + "/" + tc.location; got.URL != want {
+				t.Errorf("url = %q, want %q", got.URL, want)
+			}
+			if want := "/video/" + testToken + "/" + tc.assDir + "/sub-t1.ass"; got.Subtitle.URL != want {
+				t.Errorf("subtitle.url = %q, want %q", got.Subtitle.URL, want)
+			}
+		})
+	}
+}
+
+// TestSubtitleURLPassesSignedLink uses the real signer so the .ass URL is
+// checked by the same middleware that serves /video/, not by a token compare.
+func TestSubtitleURLPassesSignedLink(t *testing.T) {
+	signer, err := signedlink.New(secrets.New("subtitle-test-signing-key-0123456789"))
+	if err != nil {
+		t.Fatal(err)
+	}
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("ass", "eng"))
+	engine := fakeEngine{locate: func(id string, _ vodengine.Target) (string, error) {
+		return "hlsfmp4/" + id + "/master-v1-a1-t1.m3u8", nil
+	}}
+	mux := api.NewMux()
+	New(fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}}, engine, signer, 10*time.Minute,
+		slog.New(slog.NewTextHandler(io.Discard, nil))).Routes(mux)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	status, raw := post(t, ts, "m1", subtitleBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Subtitle == nil {
+		t.Fatalf("subtitle = null, body = %s", raw)
+	}
+	token := strings.Split(got.URL, "/")[2]
+	if !strings.HasPrefix(got.Subtitle.URL, "/video/"+token+"/") {
+		t.Errorf("subtitle.url %q does not share the main url's token", got.Subtitle.URL)
+	}
+
+	// Mount the middleware the way the server does, so the path reaches it
+	// without the /video prefix.
+	served := http.StripPrefix("/video", signer.Middleware(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		w.WriteHeader(http.StatusOK)
+	})))
+	for _, u := range []string{got.URL, got.Subtitle.URL} {
+		rec := httptest.NewRecorder()
+		served.ServeHTTP(rec, httptest.NewRequest(http.MethodGet, u, nil))
+		if rec.Code != http.StatusOK {
+			t.Errorf("GET %s through signedlink = %d, want 200", u, rec.Code)
+		}
+	}
+}
+
+// TestSubtitleFormats covers which chosen tracks get an .ass reference. Only
+// ASS and SSA in Matroska or WebM do; everything else must be null.
+func TestSubtitleFormats(t *testing.T) {
+	tests := []struct {
+		name      string
+		container string
+		track     *vodengine.Track // nil: no subtitle track in the file
+		body      string
+		wantCodec string // "" means null
+	}{
+		{"ass", "matroska", ptr(subtitleTrack("ass", "eng")), subtitleBody, "ass"},
+		{"ssa", "matroska", ptr(subtitleTrack("ssa", "eng")), subtitleBody, "ssa"},
+		{"ass in webm", "webm", ptr(subtitleTrack("ass", "eng")), subtitleBody, "ass"},
+		{"webvtt", "matroska", ptr(subtitleTrack("webvtt", "eng")), subtitleBody, ""},
+		{"srt", "matroska", ptr(subtitleTrack("srt", "eng")), subtitleBody, ""},
+		{"ass without matroska", "mp4", ptr(subtitleTrack("ass", "eng")), subtitleBody, ""},
+		{"no track chosen", "matroska", ptr(subtitleTrack("ass", "eng")), validBody, ""},
+		{"no subtitle track", "matroska", nil, subtitleBody, ""},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			f := probedFile("f1", "", "a.mkv")
+			if tc.track != nil {
+				f.MediaInfo = subtitleMediaInfo(t, tc.container, *tc.track)
+			} else {
+				f.MediaInfo = mediaInfoWithoutSubtitles(t, tc.container)
+			}
+			ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+				fakeEngine{locate: func(id string, _ vodengine.Target) (string, error) {
+					return "hlsfmp4/" + id + "/master-v1-a1-t1.m3u8", nil
+				}}, nil)
+
+			status, raw := post(t, ts, "m1", tc.body)
+			if status != http.StatusOK {
+				t.Fatalf("status = %d, body = %s", status, raw)
+			}
+			got := decodeResponse(t, raw)
+			if tc.wantCodec == "" {
+				if got.Subtitle != nil {
+					t.Errorf("subtitle = %+v, want null", *got.Subtitle)
+				}
+				if !bytes.Contains(raw, []byte(`"subtitle":null`)) {
+					t.Errorf("subtitle must encode as null, body = %s", raw)
+				}
+				return
+			}
+			if got.Subtitle == nil {
+				t.Fatalf("subtitle = null, want codec %q, body = %s", tc.wantCodec, raw)
+			}
+			if got.Subtitle.Codec != tc.wantCodec {
+				t.Errorf("subtitle.codec = %q, want %q", got.Subtitle.Codec, tc.wantCodec)
+			}
+		})
+	}
+}
+
+// TestSubtitleLanguageOmitted: a track with no language drops the key rather
+// than sending an empty string.
+func TestSubtitleLanguageOmitted(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("ass", ""))
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+		fakeEngine{locate: func(id string, _ vodengine.Target) (string, error) {
+			return "hlsfmp4/" + id + "/master-v1-a1-t1.m3u8", nil
+		}}, nil)
+
+	// An "on" mode with no language list takes any subtitle track.
+	status, raw := post(t, ts, "m1", `{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		"preferences": {"subtitle_mode": "on"}
+	}`)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	var body struct {
+		Subtitle map[string]json.RawMessage `json:"subtitle"`
+	}
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body.Subtitle == nil {
+		t.Fatalf("subtitle = null, body = %s", raw)
+	}
+	if _, ok := body.Subtitle["language"]; ok {
+		t.Errorf("subtitle has a language key, want it omitted: %s", raw)
+	}
+	if _, ok := body.Subtitle["url"]; !ok {
+		t.Errorf("subtitle has no url: %s", raw)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
+
+// mediaInfoWithoutSubtitles is the probe of a file with no subtitle tracks.
+func mediaInfoWithoutSubtitles(t *testing.T, container string) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(vodengine.MediaInfo{
+		ID:        "f1",
+		Container: container,
+		Tracks: []vodengine.Track{
+			{Index: 0, Number: 1, Type: vodengine.TrackVideo, Codec: "avc1.640028", CodecName: "h264",
+				Video: &vodengine.VideoInfo{Width: 1920, Height: 1080}},
+			{Index: 1, Number: 1, Type: vodengine.TrackAudio, Codec: "mp4a.40.2", CodecName: "aac",
+				Default: true, Audio: &vodengine.AudioInfo{Channels: 2}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
 }
