@@ -105,7 +105,7 @@ func TestPGSFixtureProbe(t *testing.T) {
 	}
 }
 
-// TestPGSFixtureBurnIn checks that ffmpeg draws the first caption: at 3 s the
+// TestPGSFixtureBurnIn checks that ffmpeg draws the first caption: at 3.5 s the
 // box at (760, 900) 400x80 is white, so its mean luma is far above the video
 // behind it. The threshold (> 200) is well above a missing box.
 func TestPGSFixtureBurnIn(t *testing.T) {
@@ -116,7 +116,7 @@ func TestPGSFixtureBurnIn(t *testing.T) {
 
 	// One frame as raw luma (the Y plane of yuv420p, unscaled).
 	luma := pgsRun(t, "ffmpeg", "-hide_banner", "-loglevel", "error",
-		"-ss", "3", "-i", path,
+		"-ss", "3.5", "-i", path,
 		"-filter_complex", "[0:v][0:s:0]overlay",
 		"-frames:v", "1", "-f", "rawvideo", "-pix_fmt", "gray", "-")
 
