@@ -23,7 +23,7 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 4.5 Show browse (after 4.1)
 - [x] 4.6 Episode playback and progress (after 2.1, 4.3, 4.5)
 - [ ] 5.1 Web UI (deferred, not scheduled; see Phase 5)
-- [ ] 6.1 Hooks consumer
+- [x] 6.1 Hooks consumer
 - [x] 6.2 `Invalidate` on change
 - [ ] 6.3 Postgres contract tests
 - [ ] 6.4 Metrics (only if wanted)
@@ -38,7 +38,7 @@ patch, delete), scan, jobs, movie and show browse, artwork, signed playback link
 (movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
 links (no authentication).
 
-Not built: web UI (deferred), activity hooks, accounts, transcode (vod-dependent, backlog B5).
+Not built: web UI (deferred), accounts, transcode (vod-dependent, backlog B5).
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
