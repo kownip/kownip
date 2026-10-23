@@ -335,6 +335,38 @@ func TestTranscodeSegmentRangeAndHead(t *testing.T) {
 	}
 }
 
+// TestTranscodeSegmentCORS: a served segment carries the same CORS header as
+// the remux path on 200, 206 and HEAD, so a cross-origin player can fetch it.
+func TestTranscodeSegmentCORS(t *testing.T) {
+	for _, tc := range []struct {
+		name   string
+		method string
+		rng    string
+		status int
+	}{
+		{"get", http.MethodGet, "", http.StatusOK},
+		{"range", http.MethodGet, "bytes=0-99", http.StatusPartialContent},
+		{"head", http.MethodHead, "", http.StatusOK},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			rig := newTranscodeRig(t, transcodeCorpus(t), session.Config{SegmentTimeout: 5 * time.Second})
+			done := make(chan *httptest.ResponseRecorder, 1)
+			go func() { done <- rig.serve(tc.method, "/hls/avc_aac.mp4/seg-1-v1-a1-qh0r0.ts", tc.rng) }()
+			rig.waitStarts(1)
+			if code := rig.reg.get(0).upload("seg-0.ts", strings.NewReader("segment-bytes")); code != http.StatusCreated {
+				t.Fatalf("upload answered %d", code)
+			}
+			rec := <-done
+			if rec.Code != tc.status {
+				t.Fatalf("status %d, want %d: %s", rec.Code, tc.status, rec.Body.String())
+			}
+			if got := rec.Header().Get("Access-Control-Allow-Origin"); got != "*" {
+				t.Errorf("Access-Control-Allow-Origin = %q, want *", got)
+			}
+		})
+	}
+}
+
 // TestTranscodePastEnd: the Manager refuses the index before any run starts.
 func TestTranscodePastEnd(t *testing.T) {
 	rig := newTranscodeRig(t, transcodeCorpus(t), session.Config{SegmentTimeout: time.Second})
