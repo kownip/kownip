@@ -540,7 +540,12 @@ func buildTracks(raw []rawTrack, timescale uint32, duration uint64, p media.Pars
 		case media.CodecOpus:
 			info.ExtraData = []byte{0x00, 0x02, 0x01, 0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00}
 		}
-		tracks = append(tracks, media.Track{MediaInfo: info, Index: trackIndex, Forced: t.forcedFlag})
+		tracks = append(tracks, media.Track{
+			MediaInfo:      info,
+			Index:          trackIndex,
+			ContainerIndex: i,
+			Forced:         t.forcedFlag,
+		})
 	}
 	return tracks, nil
 }

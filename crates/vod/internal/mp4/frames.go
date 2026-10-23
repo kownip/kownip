@@ -1197,6 +1197,7 @@ func (Demuxer) ReadFrames(p media.ParseParams, base media.BaseMetadata, seg medi
 		out := media.Track{
 			MediaInfo:            tm.info,
 			Index:                tm.trackIndex,
+			ContainerIndex:       tm.containerIndex,
 			Frames:               fc.frames,
 			FrameCount:           uint32(len(fc.frames)),
 			KeyFrameCount:        fc.keyFrameCount,
