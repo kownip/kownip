@@ -6,8 +6,7 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/db"
+	"github.com/kownip/moss/internal/platform/db/dbtest"
 	"github.com/kownip/moss/internal/storage/local"
 	"github.com/kownip/moss/internal/vodengine"
 )
@@ -16,14 +15,7 @@ var _ local.Locator = (*Store)(nil)
 
 func newTestStore(t *testing.T) *Store {
 	t.Helper()
-	database, err := db.Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatal(err)
-	}
+	database := dbtest.Open(t)
 	return NewStore(database)
 }
 

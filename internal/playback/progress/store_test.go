@@ -6,20 +6,12 @@ import (
 	"testing"
 	"time"
 
-	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/db"
+	"github.com/kownip/moss/internal/platform/db/dbtest"
 )
 
 func newTestStore(t *testing.T) (*Store, *time.Time) {
 	t.Helper()
-	database, err := db.Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatal(err)
-	}
+	database := dbtest.Open(t)
 	now := time.UnixMilli(1_000)
 	return NewStore(database, func() time.Time { return now }), &now
 }

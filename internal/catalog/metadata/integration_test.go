@@ -16,8 +16,7 @@ import (
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/catalog/metadata"
 	"github.com/kownip/moss/internal/catalog/metadata/tmdb"
-	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/db"
+	"github.com/kownip/moss/internal/platform/db/dbtest"
 	"github.com/kownip/moss/internal/platform/secrets"
 )
 
@@ -89,14 +88,7 @@ func newWorld(t *testing.T, key string) *world {
 	}))
 	t.Cleanup(api.Close)
 
-	database, err := db.Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatal(err)
-	}
+	database := dbtest.Open(t)
 	w.store = catalog.NewStore(database)
 	w.lib = catalog.Library{Name: "Films", Kind: catalog.KindMovies, RootPath: t.TempDir()}
 	if err := w.store.CreateLibrary(context.Background(), &w.lib); err != nil {
