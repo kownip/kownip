@@ -519,12 +519,65 @@ hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after
   hook event; the client retries. No stream repair.
 - **Depends on / unlocks**: B5 thumbnails (a decoder arrives with this), burn-in of
   image-based subtitles (B4b is the non-transcode alternative for PGS).
-- **Open**: ffmpeg as a subprocess or a library; how the process is supervised and
-  limited (CPU, memory); the exact quality presets (the media server maps `1080p`,
-  `720p`, `480p` to a height and bitrate and passes those).
-- **Gate (once designed)**: a transcoded stream plays in the corpus browser tests;
-  burned-in PGS matches an `ffmpeg` overlay within a stated tolerance; a seek produces
-  the right first frame; a client that disconnects ends its session.
+- **Designed 2026-10-23**: `docs/plans/b6-transcoding.md`. ffmpeg runs as a subprocess
+  (no cgo). It reads the source through a loopback Range server backed by `File` and
+  uploads each finished segment back to vod over the same loopback server (HTTP PUT);
+  vod caches segments on disk or in memory (one server-wide setting), never keeps them. Segments
+  sit on a fixed grid with forced keyframes, and output timestamps are media time + 10 s,
+  so runs restarted at a seek splice exactly. v1 is H.264/AAC over HLS+MPEG-TS, with PGS
+  and VobSub burn-in. HDR sources are refused (this ffmpeg build cannot tone-map). fMP4,
+  DASH and hardware encoders come in Phase 3.
+- **Gate** (measured details in the plan, §9):
+  - TG1: hls.js plays a `-q` stream for avc_aac.mp4, hevc_aac.mp4, avc_ac3.mp4,
+    vp9_opus.mkv and the real-world fixture (vod-test group HT).
+  - TG2: burned-in PGS against an `ffmpeg` overlay: PSNR ≥ 30 dB on the whole frame
+    and ≥ 25 dB on the subtitle box.
+  - TG3: a cold seek to segment K: first video PTS = 10 s + K·D ± 1 ms, one keyframe
+    and it comes first, first frame PSNR ≥ 35 dB against an `ffmpeg -ss` extract;
+    splicing a restarted run matches within 1 ms (video) and 50 ms (audio).
+  - TG4: a client that stops fetching gets an `end` event with reason `idle` within
+    IdleTimeout + reap interval + 1 s, and its ffmpeg process is gone.
+  - TG5: two clients at the same position share one ffmpeg run; two clients far apart
+    each keep their own run; a client that seeks 20 times while cancelling ends with
+    at most one run, no 502, and one `end` for every `start`.
+  - TG6: a run paused for 120 s resumes on the same ffmpeg process (its input
+    connection survives) and serves the next segments.
+  - `make check-transcode` fails, rather than skips, without ffmpeg.
+- **Not started.**
+
+#### B6a. Urgency-based encoder priority (deferred 2026-10-23, decided with the owner)
+
+Give the encoder whose viewer is about to stall more CPU than one that is far ahead:
+normal priority while a request waits on it, `nice 10` while it is 20 to 60 s ahead,
+paused beyond that (the pause already exists in B6). A time-slicing round-robin
+scheduler was considered and rejected: video is real time, so sharing too little CPU
+makes every viewer buffer, and the OS already shares CPU between processes.
+Admission control (`MaxConcurrent`, 503 when full) is the v1 answer.
+
+- **Why deferred**: priorities only matter when the admitted encoders need more CPU
+  than the machine has, which a conservatively set `MaxConcurrent` prevents, and the
+  thresholds cannot be tuned without measured encode speeds.
+- **Gate to start**: the benchmark harness (C4) shows viewers stalling (a segment
+  request waiting longer than its segment duration) while the engine is under
+  `MaxConcurrent`.
+- **Gate to finish**: in that same benchmark, no stalls at the same load, and no
+  regression in the B6 gate.
+- **Related, also deferred**: counting only running (not paused) encoders against
+  the cap. This lets more viewers in, but paused runs resuming together can
+  oversubscribe the CPU; it needs the same measurements.
+- **Not started.**
+
+#### B6b. Two-tier transcode segment cache (deferred 2026-10-23)
+
+Keep the newest transcoded segments in RAM and move older ones to disk, instead of
+one storage location for all of them. Segments are a cache in both tiers, never kept.
+
+- **Why deferred**: the OS file cache already serves recently written segments from
+  RAM, so the gain is only fewer disk writes. That matters on SD cards and slow or
+  network disks, and v1's single setting (disk, or RAM for the whole cache) already
+  covers those cases.
+- **Gate to start**: a measured case where neither single setting works: disk writes
+  are a problem, and memory is too small for the whole cache.
 - **Not started.**
 
 ---
