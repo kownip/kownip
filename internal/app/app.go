@@ -19,6 +19,7 @@ import (
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/platform/jobs"
+	"github.com/kownip/moss/internal/playback/activity"
 	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
@@ -54,6 +55,9 @@ type App struct {
 	Signer      *signedlink.Signer
 	PlaybackTTL time.Duration
 	Progress    *progress.Store
+	// Activity records what the vod engine serves and loads. It is always set,
+	// even when the engine is injected and produces no events.
+	Activity *activity.Recorder
 
 	ownsEngine    bool
 	stopScheduler func()
@@ -83,11 +87,13 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, err
 	}
 	store := catalog.NewStore(database)
+	recorder := activity.New(logger, activity.Options{})
 
 	engine, ownsEngine := deps.Engine, false
 	if engine == nil {
-		built, err := newVodEngine(cfg, database, store, logger)
+		built, err := newVodEngine(cfg, database, store, logger, recorder.Hooks())
 		if err != nil {
+			_ = recorder.Close()
 			_ = database.Close()
 			return nil, err
 		}
@@ -113,6 +119,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		if ownsEngine {
 			_ = engine.Close()
 		}
+		_ = recorder.Close()
 		_ = database.Close()
 		return nil, fmt.Errorf("app: %w", err)
 	}
@@ -139,6 +146,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Signer:      signer,
 		PlaybackTTL: ttl,
 		Progress:    progress.NewStore(database, nil),
+		Activity:    recorder,
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,
@@ -149,7 +157,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 // Source for a file by its video_files id, and keeps its MKV index in the same
 // database. The Authorizer is nil, which vod treats as "allow every request";
 // real checks arrive with accounts.
-func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, logger *slog.Logger) (*vod.Engine, error) {
+func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, logger *slog.Logger, hooks vodengine.Hooks) (*vod.Engine, error) {
 	dialect := vod.IndexSQLite
 	if cfg.DBDriver == "postgres" {
 		dialect = vod.IndexPostgres
@@ -160,6 +168,7 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 		IndexDB:           database,
 		IndexDialect:      dialect,
 		Logger:            logger,
+		Hooks:             hooks,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: vod engine: %w", err)
@@ -168,7 +177,8 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 }
 
 // Close stops running jobs, waits for them, closes the engine if App built it,
-// then closes the database.
+// then the activity recorder and the database. The recorder goes first after
+// the engine so hooks fired during engine shutdown still land.
 func (a *App) Close() error {
 	a.stopScheduler()
 	a.Jobs.Close()
@@ -176,7 +186,7 @@ func (a *App) Close() error {
 	if a.ownsEngine {
 		engineErr = a.Engine.Close()
 	}
-	return errors.Join(engineErr, a.DB.Close())
+	return errors.Join(engineErr, a.Activity.Close(), a.DB.Close())
 }
 
 // Busy reports whether a scan or metadata refresh is running for the library,

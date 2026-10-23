@@ -191,6 +191,7 @@ func TestRoutes(t *testing.T) {
 		"POST /api/v1/items/{id}/playback",
 		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
 		"GET /api/v1/continue-watching",
+		"GET /api/v1/activity",
 		"DELETE /api/v1/libraries/{id}", "PATCH /api/v1/libraries/{id}",
 		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /images/series/{id}/poster", "GET /images/series/{id}/backdrop",
@@ -229,6 +230,24 @@ func TestHealth(t *testing.T) {
 	e.app.DB.Close()
 	if status, body, _ := e.call("GET", "/healthz", nil); status != 503 || str(body, "error", "code") != "unhealthy" {
 		t.Errorf("healthz with a closed database = %d %v", status, body)
+	}
+}
+
+func TestActivityEndpoint(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	status, body, hdr := e.call("GET", "/api/v1/activity", nil)
+	items, ok := body["items"].([]any)
+	if status != http.StatusOK || !ok {
+		t.Fatalf("activity = %d %v", status, body)
+	}
+	if hdr.Get("Content-Type") != "application/json" {
+		t.Errorf("Content-Type = %q", hdr.Get("Content-Type"))
+	}
+	if len(items) != 0 || num(body, "dropped") != 0 {
+		t.Errorf("fresh activity = %v", body)
+	}
+	if status, body, _ := e.call("GET", "/api/v1/activity?limit=0", nil); status != http.StatusBadRequest || str(body, "error", "code") != "invalid_limit" {
+		t.Errorf("activity with limit=0 = %d %v", status, body)
 	}
 }
 
