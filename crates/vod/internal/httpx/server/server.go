@@ -34,6 +34,7 @@ import (
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/segment"
 	"github.com/kownip/vod/internal/source"
+	"github.com/kownip/vod/internal/transcode/session"
 	"github.com/kownip/vod/internal/verr"
 )
 
@@ -50,6 +51,12 @@ type Config struct {
 	// request whose route parsed (including authorizer denials). It carries no
 	// URL or token. Nil disables it.
 	OnRequest func(httpx.RequestEvent)
+
+	// Transcode runs -q requests (B6). Nil disables transcoding: a route that
+	// carries a transcode spec is then a 404 wrapping ErrUnsupportedFormat
+	// (plan §7.7). The authorizer still runs first, so a denial never starts a
+	// run.
+	Transcode *session.Manager
 }
 
 // Server is the HTTP front end over an httpx Engine.
@@ -183,14 +190,36 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			return
 		}
 	}
+	// Transcoding disabled: a -q route is not servable at all. The check runs
+	// after the authorizer (which must answer a denial before any engine work)
+	// and before the source is opened.
+	if route.Transcode != nil && s.config.Transcode == nil {
+		err := httpx.UnsupportedTranscode("transcoding is not enabled")
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
+		return
+	}
 	asset, err := s.engine.LoadAsset(r.Context(), route.ID)
 	if err != nil {
 		code := s.writeError(w, r, err)
 		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
+	// A transcoded segment is produced by ffmpeg and streamed as it becomes
+	// available, so it does not go through the in-memory response contract.
+	if route.Transcode != nil && route.Kind == httpx.KindHLSTS {
+		s.handleTranscodeSegment(w, r, route, asset, emit)
+		return
+	}
 	resp, err := s.handle(route, asset)
 	if err != nil {
+		// The player cancelling a segment request (a seek, a closed tab) is
+		// not a server error: nothing is written and the event carries the
+		// context error (plan §8).
+		if cerr := r.Context().Err(); cerr != nil && errors.Is(err, cerr) {
+			emit(0, 0, nil, err)
+			return
+		}
 		code := s.writeError(w, r, err)
 		emit(code, int64(len(err.Error())+1), nil, err)
 		return
@@ -202,6 +231,9 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 // writeError answers an engine or handler failure and returns its status.
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) int {
 	code := httpx.StatusCode(err)
+	if ra, ok := err.(interface{ RetryAfter() int }); ok && ra.RetryAfter() > 0 {
+		w.Header().Set("Retry-After", strconv.Itoa(ra.RetryAfter()))
+	}
 	s.logger.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, code, err.Error())
 	http.Error(w, err.Error(), code)
 	return code
@@ -461,6 +493,17 @@ func (s *Server) failBody(w http.ResponseWriter, r *http.Request, err error) (in
 const relativeBase = ""
 
 func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, error) {
+	// A -q route is built by the transcode handlers below. A .ts segment never
+	// reaches here (ServeHTTP streams it directly); a .vtt segment keeps the
+	// subtitle builder.
+	if route.Transcode != nil {
+		switch route.Kind {
+		case httpx.KindHLSMaster:
+			return s.handleTranscodeMaster(route, asset)
+		case httpx.KindHLSIndex:
+			return s.handleTranscodeIndex(route, asset)
+		}
+	}
 	switch route.Kind {
 	case httpx.KindHLSTS:
 		// Segment selection is by filename extension, not by location:
@@ -500,6 +543,10 @@ func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, erro
 	case httpx.KindDASHWebMFragment:
 		return s.handleDASHWebMFragment(route, asset)
 	case httpx.KindHLSVTT:
+		// TODO(B): under route.Transcode != nil the served WebVTT body must
+		// carry X-TIMESTAMP-MAP=MPEGTS:900000 (spec.BaseOffsetMS, plan D4):
+		// subtitles.SegmentBody gains the MPEGTSOffset parameter in piece B.
+		// Remux bodies stay byte-identical until then.
 		body, contentType, err := s.engine.SubtitleSegmentBody(route, asset)
 		if err != nil {
 			return nil, err
@@ -723,7 +770,15 @@ func (s *Server) handleHLSSubtitleIndex(route *httpx.Route, asset *httpx.Asset, 
 	av, avErr := s.engine.MediaRenditionTracks(asset, media.HLSTimescale)
 	var durs *segment.SegmentDurations
 	var err error
-	if avErr != nil || len(av) == 0 {
+	if route.Transcode != nil {
+		// A transcoded stream's segments sit on the fixed encoder grid, not on
+		// the remux grid: the rendition playlist must name the same windows.
+		total := transcodeVideoDuration(asset)
+		if total == 0 {
+			return nil, httpx.NotFound("no video stream was found for the transcode grid")
+		}
+		durs = transcodeDurations(total, uint64(s.engine.SegmentConf().SegmentDuration))
+	} else if avErr != nil || len(av) == 0 {
 		// No A/V rendition (a subtitle-only asset): fall back to the item's
 		// own timeline, as the side-file path does.
 		durs, err = s.engine.ManifestDurations(asset)
@@ -737,13 +792,17 @@ func (s *Server) handleHLSSubtitleIndex(route *httpx.Route, asset *httpx.Asset, 
 	}
 	conf := hls.DefaultConfig()
 	base := relativeBase
+	ht := hlsTracks(asset, tracks)
+	if route.Transcode != nil {
+		setTranscodeToken(ht, route.Transcode.Token())
+	}
 	body, err := hls.BuildIndexPlaylist(&hls.IndexParams{
 		Conf:            conf,
 		BaseURL:         base,
 		SegmentsBaseURL: base,
 		Container:       hls.ContainerMPEGTS,
 		Set: hls.PlaylistSet{
-			Tracks:          hlsTracks(asset, tracks),
+			Tracks:          ht,
 			MediaTypeVOD:    true,
 			PresentationEnd: true,
 		},
