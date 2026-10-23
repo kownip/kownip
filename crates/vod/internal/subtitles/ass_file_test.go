@@ -54,12 +54,12 @@ func TestBuildASSFile(t *testing.T) {
 			startMs, durMs     int64
 			wantStart, wantEnd string
 		}{
-			{"zero", 0, 0, "0:00:00.00", "0:00:00.00"},
+			{"zero", 0, 0, "0:00:00.00", "0:00:05.00"},
 			{"centiseconds", 1234, 1000, "0:00:01.23", "0:00:02.23"},
 			{"rounds down sub-centisecond", 9, 19, "0:00:00.00", "0:00:00.02"},
 			{"just under an hour", 3599999, 1, "0:59:59.99", "1:00:00.00"},
 			{"exactly one hour", 3600000, 60000, "1:00:00.00", "1:01:00.00"},
-			{"ten hours", 36000000, 0, "10:00:00.00", "10:00:00.00"},
+			{"ten hours", 36000000, 0, "10:00:00.00", "10:00:05.00"},
 			{"hundred hours", 360000000, 10, "100:00:00.00", "100:00:00.01"},
 			{"negative start clamps", -500, 1000, "0:00:00.00", "0:00:00.50"},
 			{"overflowing end clamps", math.MaxInt64 - 5, math.MaxInt64, "2562047788015:12:55.80", "2562047788015:12:55.80"},
@@ -157,8 +157,8 @@ func TestBuildASSFile(t *testing.T) {
 
 // TestBuildASSFileZeroDuration covers blocks with no duration: an explicit zero,
 // a field left out (the Go zero value, so the same input), and a negative value.
-// Each must produce one Dialogue line with end >= start and must not panic. The
-// end is taken as the start: a zero-length event.
+// Each must produce one Dialogue line with end > start and must not panic. As
+// the only block it has no later start, so it lasts assTailMs.
 func TestBuildASSFileZeroDuration(t *testing.T) {
 	cases := []struct {
 		name  string
@@ -185,14 +185,111 @@ func TestBuildASSFileZeroDuration(t *testing.T) {
 				t.Fatalf("Dialogue line has %d leading fields: %q", len(f), dialogue[0])
 			}
 			start, end := assTestCentiseconds(t, f[1]), assTestCentiseconds(t, f[2])
-			if end < start {
-				t.Errorf("end %s before start %s: %q", f[2], f[1], dialogue[0])
-			}
-			if end != start {
-				t.Errorf("end %s, start %s: want a zero-length event", f[2], f[1])
-			}
 			if want := "0:00:01.50"; f[1] != want {
 				t.Errorf("start = %q, want %s", f[1], want)
+			}
+			if want := "0:00:06.50"; f[2] != want {
+				t.Errorf("end = %q, want %s (start + assTailMs)", f[2], want)
+			}
+			if end <= start {
+				t.Errorf("end %s not after start %s: %q", f[2], f[1], dialogue[0])
+			}
+		})
+	}
+}
+
+// assDialogueSpans maps each Dialogue line's text (the last field, which these
+// tests keep free of commas) to "start-end".
+func assDialogueSpans(t *testing.T, out []byte) map[string]string {
+	t.Helper()
+	spans := map[string]string{}
+	for _, line := range strings.Split(string(out), "\n") {
+		body, ok := strings.CutPrefix(line, "Dialogue: ")
+		if !ok {
+			continue
+		}
+		f := strings.SplitN(body, ",", 10)
+		if len(f) != 10 {
+			t.Fatalf("Dialogue line has %d fields: %q", len(f), line)
+		}
+		spans[f[9]] = f[1] + "-" + f[2]
+	}
+	return spans
+}
+
+// TestBuildASSFileNoDurationEndsAtNextStart checks the end of a block without a
+// duration: the start of the next block in playback order, the start of the
+// last one plus assTailMs, and a block with a duration is never shortened.
+func TestBuildASSFileNoDurationEndsAtNextStart(t *testing.T) {
+	cases := []struct {
+		name   string
+		blocks []Block
+		want   map[string]string
+	}{
+		{
+			name: "ends at the next block's start",
+			blocks: []Block{
+				{StartMs: 1000, Data: []byte("1,0,Default,,0,0,0,,sign")},
+				{StartMs: 4000, DurationMs: 1000, Data: []byte("2,0,Default,,0,0,0,,speech")},
+			},
+			want: map[string]string{"sign": "0:00:01.00-0:00:04.00", "speech": "0:00:04.00-0:00:05.00"},
+		},
+		{
+			name: "next start is found by time, not by block order",
+			blocks: []Block{
+				{StartMs: 4000, DurationMs: 1000, Data: []byte("2,0,Default,,0,0,0,,speech")},
+				{StartMs: 1000, Data: []byte("1,0,Default,,0,0,0,,sign")},
+			},
+			want: map[string]string{"sign": "0:00:01.00-0:00:04.00", "speech": "0:00:04.00-0:00:05.00"},
+		},
+		{
+			name: "two duration-less blocks with the same start skip each other",
+			blocks: []Block{
+				{StartMs: 1000, Data: []byte("1,0,Default,,0,0,0,,a")},
+				{StartMs: 1000, Data: []byte("2,0,Default,,0,0,0,,b")},
+				{StartMs: 3000, DurationMs: 500, Data: []byte("3,0,Default,,0,0,0,,c")},
+			},
+			want: map[string]string{"a": "0:00:01.00-0:00:03.00", "b": "0:00:01.00-0:00:03.00", "c": "0:00:03.00-0:00:03.50"},
+		},
+		{
+			name: "last duration-less block gets assTailMs",
+			blocks: []Block{
+				{StartMs: 1000, DurationMs: 500, Data: []byte("1,0,Default,,0,0,0,,a")},
+				{StartMs: 2000, DurationMs: 500, Data: []byte("2,0,Default,,0,0,0,,b")},
+				{StartMs: 8000, Data: []byte("3,0,Default,,0,0,0,,c")},
+			},
+			want: map[string]string{"a": "0:00:01.00-0:00:01.50", "b": "0:00:02.00-0:00:02.50", "c": "0:00:08.00-0:00:13.00"},
+		},
+		{
+			name: "block with a duration keeps its end past a later start",
+			blocks: []Block{
+				{StartMs: 10000, DurationMs: 10000, Data: []byte("1,1,Sign,,0,0,0,,sign")},
+				{StartMs: 12000, DurationMs: 2000, Data: []byte("2,0,Default,,0,0,0,,speech")},
+			},
+			want: map[string]string{"sign": "0:00:10.00-0:00:20.00", "speech": "0:00:12.00-0:00:14.00"},
+		},
+		{
+			// Accepted tradeoff: a sign without a duration is cut at the start of the
+			// speech line that overlaps it. Blocks with durations are never cut.
+			name: "duration-less sign overlapped by speech ends at the speech start (accepted tradeoff)",
+			blocks: []Block{
+				{StartMs: 10000, Data: []byte("1,1,Sign,,0,0,0,,sign")},
+				{StartMs: 12000, DurationMs: 2000, Data: []byte("2,0,Default,,0,0,0,,speech")},
+			},
+			want: map[string]string{"sign": "0:00:10.00-0:00:12.00", "speech": "0:00:12.00-0:00:14.00"},
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			out := BuildASSFile([]byte(testCodecPrivate), c.blocks)
+			got := assDialogueSpans(t, out)
+			if len(got) != len(c.want) {
+				t.Fatalf("got %d events, want %d:\n%s", len(got), len(c.want), out)
+			}
+			for text, want := range c.want {
+				if got[text] != want {
+					t.Errorf("%s: span = %q, want %q", text, got[text], want)
+				}
 			}
 		})
 	}
