@@ -124,8 +124,9 @@ func (e *Engine) MediaRenditionTracks(asset *Asset, timescale uint32) ([]media.T
 
 // embeddedSubtitleWindow returns the media-time window an embedded subtitle
 // segment covers. It uses exactly the grid the media playlist for this asset
-// uses: the video key-frame grid when HLS resolves to fMP4, the nominal grid
-// otherwise, over the media rendition's duration (never a cue end).
+// uses: the fixed encoder grid under -q, the video key-frame grid when HLS
+// resolves to fMP4, the nominal grid otherwise, over the media rendition's
+// duration (never a cue end).
 func (e *Engine) embeddedSubtitleWindow(route *Route, asset *Asset, segIndex uint32) (startMs, endMs uint64, ok bool) {
 	if route.Transcode != nil {
 		// A transcoded stream is cut on the fixed encoder grid (plan D3) over
