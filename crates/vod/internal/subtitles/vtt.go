@@ -36,17 +36,6 @@ const MinSegmentSize = 10
 // ffmpeg writes every segment's PTS with that constant offset.
 const BaseOffsetTicks = 900000
 
-// SegmentOptions are the per-request builder options. The zero value is the
-// remux path: the source header is copied verbatim and the served bytes are
-// exactly what the reference emits.
-type SegmentOptions struct {
-	// MPEGTSOffset, when non-zero, is the MPEGTS value of the segment's
-	// X-TIMESTAMP-MAP header in 90 kHz ticks: 0 keeps the source header
-	// (remux), BaseOffsetTicks aligns the cues with a transcoded stream
-	// (plan D4).
-	MPEGTSOffset uint64
-}
-
 // timestampMapHeader is the header the builder emits only when base_time > 0
 // (vod/subtitle/webvtt_builder.c:83-88). Local single-file assets always have
 // base_time 0, so served segments carry the source file's own header bytes
@@ -372,12 +361,6 @@ func SegmentBody(doc *Doc, windowStartMs, windowEndMs uint64) []byte {
 	return []byte(out)
 }
 
-// SegmentBodyOptions is SegmentBody with the per-request SegmentOptions
-// applied. Only a non-zero MPEGTSOffset changes the bytes.
-func SegmentBodyOptions(doc *Doc, windowStartMs, windowEndMs uint64, opts SegmentOptions) []byte {
-	return WithMPEGTSOffset(SegmentBody(doc, windowStartMs, windowEndMs), opts.MPEGTSOffset)
-}
-
 // WithMPEGTSOffset rewrites the X-TIMESTAMP-MAP header of an already built
 // segment body to ticks (90 kHz) and returns the result. A zero offset returns
 // body unchanged, which is what the remux path always passes.
@@ -388,7 +371,8 @@ func SegmentBodyOptions(doc *Doc, windowStartMs, windowEndMs uint64, opts Segmen
 // The timestamp line is replaced in place when the source has one (side-file
 // WebVTT) and inserted after the signature line when it does not (a converted
 // embedded subtitle, whose header is just "WEBVTT"), so the rest of the header
-// and every cue stay byte-identical.
+// and every cue stay byte-identical. Only the header block is searched, so a
+// cue whose text happens to contain the marker is left alone.
 func WithMPEGTSOffset(body []byte, ticks uint64) []byte {
 	if ticks == 0 {
 		return body
@@ -400,17 +384,31 @@ func WithMPEGTSOffset(body []byte, ticks uint64) []byte {
 		return []byte(line + "\n" + s)
 	}
 	head, rest := s[:nl+1], s[nl+1:]
-	if i := strings.Index(rest, "X-TIMESTAMP-MAP="); i >= 0 {
-		start := strings.LastIndexByte(rest[:i], '\n') + 1
-		end := strings.IndexByte(rest[i:], '\n')
-		if end < 0 {
-			end = len(rest)
-		} else {
-			end += i + 1 // the whole old line, its newline included
+	// The header block runs until the first empty line; everything after it is
+	// cue text and must never be searched or rewritten.
+	headerEnd := len(rest)
+	for i := 0; i < len(rest); {
+		j := strings.IndexByte(rest[i:], '\n')
+		if j <= 0 {
+			if j == 0 {
+				headerEnd = i
+			}
+			break
 		}
-		return []byte(head + rest[:start] + line + "\n" + rest[end:])
+		i += j + 1
 	}
-	return []byte(head + line + "\n" + rest)
+	header, cues := rest[:headerEnd], rest[headerEnd:]
+	if i := strings.Index(header, "X-TIMESTAMP-MAP="); i >= 0 {
+		start := strings.LastIndexByte(header[:i], '\n') + 1
+		stop := strings.IndexByte(header[i:], '\n')
+		if stop < 0 {
+			stop = len(header)
+		} else {
+			stop += i // the old line's newline is kept by header[stop:]
+		}
+		return []byte(head + header[:start] + line + header[stop:] + cues)
+	}
+	return []byte(head + line + "\n" + header + cues)
 }
 
 // NewTrack ports the track half of subtitle_parse
