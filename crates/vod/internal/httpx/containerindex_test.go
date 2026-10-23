@@ -5,8 +5,9 @@
 // serving parse path, so both readers are covered, and checks position and
 // codec type against ffprobe. A fixture where vod drops tracks is covered too:
 // bunny_qt.mov carries a timecode ("data") track between its video and audio,
-// and avc_aac_meta.mkv carries two attachments, so the reported tracks must
-// map by their original position, not by a compacted ordinal.
+// so the audio track must keep position 2 even though vod reports only two
+// tracks. avc_aac_meta.mkv adds attachments after the tracks, which ffprobe
+// counts as streams but which must not shift the track positions.
 
 package httpx
 
