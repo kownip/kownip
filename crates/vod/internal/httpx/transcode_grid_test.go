@@ -45,7 +45,7 @@ func transcodeGridFixture(t *testing.T) string {
 		"-c:v", "libx264", "-preset", "ultrafast", "-g", "250", "-sc_threshold", "0",
 		"-c:a", "flac", "-c:s", "srt", out)
 	if b, err := cmd.CombinedOutput(); err != nil {
-		t.Skipf("ffmpeg could not build the fixture: %v: %s", err, b)
+		t.Fatalf("ffmpeg could not build the fixture: %v: %s", err, b)
 	}
 	return out
 }
