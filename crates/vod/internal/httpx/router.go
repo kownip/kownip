@@ -20,6 +20,7 @@
 //	/dash/<id>/fragment-1-v1-x3.m4s DASH fragment
 //	/dash/<id>/init-v1-x3.mp4       DASH init segment
 //	/hls/<id>/attachment-<N>        MKV attachment N (0-based), under all three prefixes
+//	/hls/<id>/sub-t<N>.ass          MKV ASS/SSA track N (1-based per type), all three prefixes
 //
 // Deviation (PLAN.md non-goal, M4/W11): the reference serves MPEG-TS on the
 // /local/hls/ location for AVC sources. This server has no TS muxer yet, so
@@ -73,6 +74,7 @@ const (
 	KindDASHVTT
 	KindDASHTTML
 	KindAttachment
+	KindSubtitleASS
 )
 
 // Request-target filename prefixes, mirroring the merged nginx defaults
@@ -192,6 +194,9 @@ type Route struct {
 	// AttachmentIndex is the 0-based N of attachment-<N>: the position in
 	// Extra.Attachments (mkv.Attachment.Index). Set for KindAttachment only.
 	AttachmentIndex int
+	// SubtitleIndex is the 1-based N of sub-t<N>.ass: the per-type subtitle
+	// number, as in the t<N> token. Set for KindSubtitleASS only.
+	SubtitleIndex int
 }
 
 const invalidClipIndex = ^uint32(0)
@@ -814,8 +819,15 @@ func ParseRoute(escapedPath string) (*Route, error) {
 	if err != nil {
 		return nil, err
 	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixSub, ".ass"); ok {
+		n, err := parseSubtitleASSIndex(rest)
+		if err != nil {
+			return nil, err
+		}
+		return &Route{Proto: proto, ID: id, Kind: KindSubtitleASS, SubtitleIndex: n}, nil
+	}
 	if rest, ok := cutPrefix(fileName, prefixAttachment); ok {
-		index, err := parseAttachmentIndex(rest)
+		index, err := parseDecimal(rest)
 		if err != nil {
 			return nil, err
 		}
@@ -836,21 +848,39 @@ func ParseRoute(escapedPath string) (*Route, error) {
 // tokenized: there is no track grammar and no extension, only the index.
 const prefixAttachment = "attachment-"
 
-// parseAttachmentIndex reads the N of attachment-<N>. Only decimal digits are
-// accepted, so a sign, a blank, an extension or an index too large for an int
-// is a 404, the same as any name the router does not know.
-func parseAttachmentIndex(s string) (int, error) {
+// parseDecimal reads the number of an attachment-<N> or sub-t<N>.ass name. Only
+// decimal digits are accepted, so a sign, a blank, an extension or a number too
+// large for an int is a 404, the same as any name the router does not know.
+func parseDecimal(s string) (int, error) {
 	if s == "" {
-		return 0, NotFound("no attachment index")
+		return 0, NotFound("no number in the route")
 	}
 	for i := 0; i < len(s); i++ {
 		if s[i] < '0' || s[i] > '9' {
-			return 0, NotFound("attachment index %q is not a number", s)
+			return 0, NotFound("%q is not a number", s)
 		}
 	}
 	n, err := strconv.Atoi(s)
 	if err != nil {
-		return 0, NotFound("attachment index %q out of range", s)
+		return 0, NotFound("%q is out of range", s)
+	}
+	return n, nil
+}
+
+// parseSubtitleASSIndex reads the N of sub-t<N>.ass. N is the 1-based per-type
+// subtitle number, the same as the t<N> token of the .vtt routes, so
+// sub-t1.ass is the first subtitle track. Zero is a 404.
+func parseSubtitleASSIndex(rest string) (int, error) {
+	digits, ok := cutPrefix(rest, "-t")
+	if !ok {
+		return 0, NotFound("%q is not a subtitle track", rest)
+	}
+	n, err := parseDecimal(digits)
+	if err != nil {
+		return 0, err
+	}
+	if n < 1 {
+		return 0, NotFound("subtitle track 0 does not exist")
 	}
 	return n, nil
 }

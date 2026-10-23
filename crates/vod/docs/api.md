@@ -383,7 +383,7 @@ type Hooks struct {
 
 type RequestEvent struct {
     ID       string        // the item ID
-    Kind     string        // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle"
+    Kind     string        // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle", "subtitle_ass", "attachment"
     Segment  int           // segment number for Kind "segment", else 0
     Status   int           // HTTP status written
     Bytes    int64         // body bytes written

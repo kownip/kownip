@@ -248,6 +248,8 @@ func requestKind(k httpx.Kind) string {
 		return "subtitle"
 	case httpx.KindAttachment:
 		return "attachment"
+	case httpx.KindSubtitleASS:
+		return "subtitle_ass"
 	}
 	return ""
 }
@@ -511,6 +513,12 @@ func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, erro
 		return &response{body: body, contentType: contentType}, nil
 	case httpx.KindAttachment:
 		return s.handleAttachment(route, asset)
+	case httpx.KindSubtitleASS:
+		body, contentType, err := s.engine.SubtitleASSBody(route, asset)
+		if err != nil {
+			return nil, err
+		}
+		return &response{body: body, contentType: contentType}, nil
 	case httpx.KindDASHTTML:
 		// No subtitle tracks exist in the served assets; track validation
 		// rejects these first (404 for segments, 400 for manifests).

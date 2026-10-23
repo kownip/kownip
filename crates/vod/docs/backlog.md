@@ -402,9 +402,13 @@ is not mapped onto WebVTT (option B rejected) and the engine does not render.
   track and an out-of-range attachment index give 404; `Range` on an attachment gives
   206; the `Authorizer` runs on both routes; `RequestEvent.Kind` is `"subtitle_ass"` /
   `"attachment"`; fuzz target on the Dialogue rebuild; `make ci` green.
-- **Open**: caching of `ReadExtra` per request (a player fetching 5 fonts re-parses the
-  extras 5 times); whether the `.ass` is built at extraction time (like `SubDocs`) or on
-  demand.
+- **Decided (2026-10-22)**: the `.ass` is built on demand from the asset's block table
+  and held file, not at extraction time, so nothing new is cached and the byte
+  accounting is unchanged. `ReadExtra` still runs per request for attachments (a player
+  fetching 5 fonts re-parses the extras 5 times); a memo is deferred until that cost
+  shows up.
+- **Not yet covered**: warm start (the index blob) for `sub-t<N>.ass`; the `mkvextract`
+  byte check for attachments.
 - **Known gaps, separate items**: `LanguageIETF` is ignored, so a non-English track with
   only `LanguageIETF` is labelled English (default `eng` now applies to audio and video
   too, untested); subtitle burn-in via transcode (for PGS and for clients without JASSUB).
