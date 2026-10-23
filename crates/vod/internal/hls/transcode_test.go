@@ -51,8 +51,8 @@ func TestBuildIndexPlaylistTranscode(t *testing.T) {
 	v, a := transcodedTracks()
 	got, err := BuildIndexPlaylist(&IndexParams{
 		Conf: DefaultConfig(), Container: ContainerMPEGTS,
-		Set:       PlaylistSet{Tracks: []*Track{v, a}, MediaTypeVOD: true, PresentationEnd: true},
-		Durations: transcodeDurations(12000, 4000),
+		Set:                PlaylistSet{Tracks: []*Track{v, a}, MediaTypeVOD: true, PresentationEnd: true},
+		Durations:          transcodeDurations(12000, 4000),
 		MaxSegmentDuration: 4000,
 	})
 	if err != nil {
@@ -77,8 +77,8 @@ func TestBuildIndexPlaylistTranscode(t *testing.T) {
 	sub.TranscodeToken = "qh720r3000"
 	got, err = BuildIndexPlaylist(&IndexParams{
 		Conf: DefaultConfig(), Container: ContainerMPEGTS,
-		Set:       PlaylistSet{Tracks: []*Track{sub}, MediaTypeVOD: true, PresentationEnd: true},
-		Durations: transcodeDurations(8000, 4000),
+		Set:                PlaylistSet{Tracks: []*Track{sub}, MediaTypeVOD: true, PresentationEnd: true},
+		Durations:          transcodeDurations(8000, 4000),
 		MaxSegmentDuration: 4000,
 	})
 	if err != nil {

@@ -77,8 +77,8 @@ type Track struct {
 	// source's.
 	CodecsOverride string
 	SequenceIndex  uint32 // file_info.source->sequence->index
-	SequenceID       string // sequence->id, for -s<id>
-	FileURI          string // file_info.uri, for absolute master URLs
+	SequenceID     string // sequence->id, for -s<id>
+	FileURI        string // file_info.uri, for absolute master URLs
 }
 
 // TrackFromMediaInfo adapts a demuxed track. codecName is the RFC 6381 name
