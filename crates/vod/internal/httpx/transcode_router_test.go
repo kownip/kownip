@@ -123,13 +123,13 @@ func TestParseTranscodeBadTokens(t *testing.T) {
 	// Every bad token is a 400, the same path as the other tokenize failures
 	// (plan §7.2's list plus the token-placement errors).
 	for _, uri := range []string{
-		"/hls/9f3a/master-v1-a2-qh0720r3000.m3u8", // leading zero
-		"/hls/9f3a/master-v1-a2-qh720r03000.m3u8", // leading zero
-		"/hls/9f3a/master-v1-a2-qh720r3000b0.m3u8", // b0
-		"/hls/9f3a/master-v1-a2-qx720r3000.m3u8",  // unknown codec letter
-		"/hls/9f3a/master-v1-a2-qh720.m3u8",       // missing r
-		"/hls/9f3a/master-v1-a2-qh720r.m3u8",      // missing bitrate
-		"/hls/9f3a/master-v1-a2-qhr3000.m3u8",     // missing height
+		"/hls/9f3a/master-v1-a2-qh0720r3000.m3u8",      // leading zero
+		"/hls/9f3a/master-v1-a2-qh720r03000.m3u8",      // leading zero
+		"/hls/9f3a/master-v1-a2-qh720r3000b0.m3u8",     // b0
+		"/hls/9f3a/master-v1-a2-qx720r3000.m3u8",       // unknown codec letter
+		"/hls/9f3a/master-v1-a2-qh720.m3u8",            // missing r
+		"/hls/9f3a/master-v1-a2-qh720r.m3u8",           // missing bitrate
+		"/hls/9f3a/master-v1-a2-qhr3000.m3u8",          // missing height
 		"/hls/9f3a/master-v1-a2-qh720r4294967296.m3u8", // K overflows 32 bits
 		"/hls/9f3a/master-v1-a2-qh4294967296r1.m3u8",   // H overflows int
 		"/hls/9f3a/master-v1-a2-qh720r1b.m3u8",         // empty burn number
