@@ -417,7 +417,10 @@ func TestTranscodeDisabled(t *testing.T) {
 		t.Fatal(err)
 	}
 	t.Cleanup(func() { _ = engine.Close() })
-	h := New(engine, log.New(io.Discard, "", 0)).Mux()
+	var event httpx.RequestEvent
+	h := NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
+		OnRequest: func(ev httpx.RequestEvent) { event = ev },
+	}).Mux()
 	req := httptest.NewRequest(http.MethodGet, "/hls/avc_aac.mp4/seg-1-v1-a1-qh0r0.ts", nil)
 	rec := httptest.NewRecorder()
 	h.ServeHTTP(rec, req)
@@ -426,6 +429,9 @@ func TestTranscodeDisabled(t *testing.T) {
 	}
 	if !strings.Contains(rec.Body.String(), "transcoding is not enabled") {
 		t.Errorf("body = %q", rec.Body.String())
+	}
+	if !errors.Is(event.Err, verr.ErrUnsupportedFormat) {
+		t.Errorf("event error = %v, want ErrUnsupportedFormat", event.Err)
 	}
 }
 
