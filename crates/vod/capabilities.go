@@ -20,6 +20,7 @@ import (
 	"sort"
 
 	"github.com/kownip/vod/internal/capability"
+	"github.com/kownip/vod/internal/transcode/ffargs"
 	"github.com/kownip/vod/internal/transcode/spec"
 )
 
@@ -57,8 +58,16 @@ func CapabilityMatrix() Capabilities {
 			Mode:  ModeRemux,
 		})
 	}
-	sort.SliceStable(out.Entries, func(i, j int) bool {
-		a, b := out.Entries[i], out.Entries[j]
+	sortCapabilityEntries(out.Entries)
+	return out
+}
+
+// sortCapabilityEntries orders matrix rows by protocol, packager and codec
+// name. The sort is stable, so the remux row of a codec stays ahead of the
+// transcode row an engine appends for it.
+func sortCapabilityEntries(entries []CapabilityEntry) {
+	sort.SliceStable(entries, func(i, j int) bool {
+		a, b := entries[i], entries[j]
 		if a.Target.Protocol != b.Target.Protocol {
 			return a.Target.Protocol < b.Target.Protocol
 		}
@@ -67,7 +76,48 @@ func CapabilityMatrix() Capabilities {
 		}
 		return a.Codec < b.Codec
 	})
-	return out
+}
+
+// transcodeEntries are the capability rows a transcoding engine adds to the
+// remux matrix: the output codecs (plan D6 and §6) on the only protocol and
+// packager v1 transcodes to.
+func transcodeEntries() []CapabilityEntry {
+	target := Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS}
+	return []CapabilityEntry{
+		{Target: target, Codec: "aac", Mode: ModeTranscode},
+		{Target: target, Codec: "h264", Mode: ModeTranscode},
+	}
+}
+
+// transcodeCapabilitiesFor is the Transcode section an engine advertises once
+// ffmpeg passed Detect and Require. The values are this build's fixed output
+// (plan §4.1): H.264 + AAC into HLS/MPEG-TS, software only, no HDR.
+func transcodeCapabilitiesFor(info ffargs.Info) *TranscodeCapabilities {
+	return &TranscodeCapabilities{
+		Targets:     []Target{{Protocol: ProtocolHLS, Packager: PackagerMPEGTS}},
+		VideoCodecs: []string{"h264"},
+		AudioCodecs: []string{"aac"},
+		BurnIn:      []string{"pgs", "vobsub"},
+		MaxHeight:   2160,
+		HDR:         false,
+		HWAccel:     "",
+		FFmpeg:      info.Version,
+	}
+}
+
+// missingTranscodeDecoders names the codecs of transcodeVideoInputs that the
+// detected ffmpeg has no decoder for. The static set is what CanServe answers
+// "decodable", so an engine must not enable transcoding when the binary would
+// contradict it.
+func missingTranscodeDecoders(info ffargs.Info) []string {
+	var missing []string
+	for name := range transcodeVideoInputs {
+		if !info.Decoders[name] {
+			missing = append(missing, name)
+		}
+	}
+	sort.Strings(missing)
+	return missing
 }
 
 // CanServe reports whether t can serve info, with one TrackVerdict per

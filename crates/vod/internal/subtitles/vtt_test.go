@@ -1,8 +1,10 @@
 package subtitles
 
 import (
+	"bytes"
 	"os"
 	"path/filepath"
+	"strings"
 	"testing"
 
 	"github.com/kownip/vod/internal/media"
@@ -132,6 +134,61 @@ func TestSegmentBodiesByteExact(t *testing.T) {
 		if got := string(SegmentBody(doc, c.start, c.end)); got != c.want {
 			t.Errorf("segment %d body mismatch:\n got %q\nwant %q", i+1, got, c.want)
 		}
+	}
+}
+
+// TestSegmentBodyMPEGTSOffset pins plans D4: WithMPEGTSOffset(0) keeps the
+// remux bytes (the golden above), and BaseOffsetTicks moves only the
+// X-TIMESTAMP-MAP value, leaving every cue byte-identical.
+func TestSegmentBodyMPEGTSOffset(t *testing.T) {
+	data := corpus(t)
+	doc, err := Parse(data)
+	if err != nil {
+		t.Fatalf("Parse: %v", err)
+	}
+	plain := SegmentBody(doc, 0, 4000)
+	offset := WithMPEGTSOffset(plain, BaseOffsetTicks)
+
+	if got := string(WithMPEGTSOffset(plain, 0)); got != string(plain) {
+		t.Errorf("zero offset changed the remux body:\n got %q\nwant %q", got, plain)
+	}
+	if !strings.Contains(string(plain), "X-TIMESTAMP-MAP=MPEGTS:0,LOCAL:00:00:00.000") {
+		t.Errorf("remux body lacks the reference map: %q", plain)
+	}
+	const line = "X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000"
+	if n := strings.Count(string(offset), line); n != 1 {
+		t.Errorf("offset body has %d copies of %q, want exactly 1: %q", n, line, offset)
+	}
+	if strings.Contains(string(offset), "MPEGTS:0,") {
+		t.Errorf("offset body still carries MPEGTS:0: %q", offset)
+	}
+	// Everything from the blank line that ends the header on is the cue body,
+	// and it must not move.
+	pi, oi := bytes.Index(plain, []byte("\n\n")), bytes.Index(offset, []byte("\n\n"))
+	if pi < 0 || oi < 0 {
+		t.Fatalf("no header terminator: plain=%q offset=%q", plain, offset)
+	}
+	if !bytes.Equal(plain[pi:], offset[oi:]) {
+		t.Errorf("cues changed with the offset:\n plain %q\noffset %q", plain[pi:], offset[oi:])
+	}
+
+	// A converted embedded subtitle has only the signature header; the map is
+	// inserted after it rather than replacing anything.
+	embedded := []byte("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nline\n")
+	want := "WEBVTT\n" + line + "\n\n00:00:01.000 --> 00:00:02.000\nline\n"
+	if got := string(WithMPEGTSOffset(embedded, BaseOffsetTicks)); got != want {
+		t.Errorf("inserted map:\n got %q\nwant %q", got, want)
+	}
+	if got := WithMPEGTSOffset(embedded, 0); !bytes.Equal(got, embedded) {
+		t.Errorf("zero offset rewrote the body: %q", got)
+	}
+
+	// A cue that merely mentions the marker is not a header line: only the
+	// header block may be rewritten.
+	cue := []byte("WEBVTT\n\n00:00:01.000 --> 00:00:02.000\nX-TIMESTAMP-MAP=old\n")
+	wantCue := "WEBVTT\n" + line + "\n\n00:00:01.000 --> 00:00:02.000\nX-TIMESTAMP-MAP=old\n"
+	if got := string(WithMPEGTSOffset(cue, BaseOffsetTicks)); got != wantCue {
+		t.Errorf("cue text was rewritten:\n got %q\nwant %q", got, wantCue)
 	}
 }
 

@@ -30,6 +30,12 @@ const Timescale = 1000
 // so short bodies are padded with newlines.
 const MinSegmentSize = 10
 
+// BaseOffsetTicks is the output timestamp offset of a transcoded stream in
+// 90 kHz ticks: 10 s (plan D4, spec.BaseOffsetMS * 90). A WebVTT rendition of a
+// transcoded stream maps its cues onto the encoder's timeline with it, because
+// ffmpeg writes every segment's PTS with that constant offset.
+const BaseOffsetTicks = 900000
+
 // timestampMapHeader is the header the builder emits only when base_time > 0
 // (vod/subtitle/webvtt_builder.c:83-88). Local single-file assets always have
 // base_time 0, so served segments carry the source file's own header bytes
@@ -353,6 +359,56 @@ func SegmentBody(doc *Doc, windowStartMs, windowEndMs uint64) []byte {
 		out += "\n"
 	}
 	return []byte(out)
+}
+
+// WithMPEGTSOffset rewrites the X-TIMESTAMP-MAP header of an already built
+// segment body to ticks (90 kHz) and returns the result. A zero offset returns
+// body unchanged, which is what the remux path always passes.
+//
+// It exists as a separate step because the engine owns the parsed document
+// while the HTTP layer owns the route: the server knows that a -q route is a
+// transcode, so it applies the offset to the body the engine built (plan D4).
+// The timestamp line is replaced in place when the source has one (side-file
+// WebVTT) and inserted after the signature line when it does not (a converted
+// embedded subtitle, whose header is just "WEBVTT"), so the rest of the header
+// and every cue stay byte-identical. Only the header block is searched, so a
+// cue whose text happens to contain the marker is left alone.
+func WithMPEGTSOffset(body []byte, ticks uint64) []byte {
+	if ticks == 0 {
+		return body
+	}
+	line := fmt.Sprintf("X-TIMESTAMP-MAP=MPEGTS:%d,LOCAL:00:00:00.000", ticks)
+	s := string(body)
+	nl := strings.IndexByte(s, '\n')
+	if nl < 0 {
+		return []byte(line + "\n" + s)
+	}
+	head, rest := s[:nl+1], s[nl+1:]
+	// The header block runs until the first empty line; everything after it is
+	// cue text and must never be searched or rewritten.
+	headerEnd := len(rest)
+	for i := 0; i < len(rest); {
+		j := strings.IndexByte(rest[i:], '\n')
+		if j <= 0 {
+			if j == 0 {
+				headerEnd = i
+			}
+			break
+		}
+		i += j + 1
+	}
+	header, cues := rest[:headerEnd], rest[headerEnd:]
+	if i := strings.Index(header, "X-TIMESTAMP-MAP="); i >= 0 {
+		start := strings.LastIndexByte(header[:i], '\n') + 1
+		stop := strings.IndexByte(header[i:], '\n')
+		if stop < 0 {
+			stop = len(header)
+		} else {
+			stop += i // the old line's newline is kept by header[stop:]
+		}
+		return []byte(head + header[:start] + line + header[stop:] + cues)
+	}
+	return []byte(head + line + "\n" + header + cues)
 }
 
 // NewTrack ports the track half of subtitle_parse

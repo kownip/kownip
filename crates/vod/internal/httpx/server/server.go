@@ -34,6 +34,7 @@ import (
 	"github.com/kownip/vod/internal/media"
 	"github.com/kownip/vod/internal/segment"
 	"github.com/kownip/vod/internal/source"
+	"github.com/kownip/vod/internal/subtitles"
 	"github.com/kownip/vod/internal/transcode/session"
 	"github.com/kownip/vod/internal/verr"
 )
@@ -543,13 +544,15 @@ func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, erro
 	case httpx.KindDASHWebMFragment:
 		return s.handleDASHWebMFragment(route, asset)
 	case httpx.KindHLSVTT:
-		// TODO(B): under route.Transcode != nil the served WebVTT body must
-		// carry X-TIMESTAMP-MAP=MPEGTS:900000 (spec.BaseOffsetMS, plan D4):
-		// subtitles.SegmentBody gains the MPEGTSOffset parameter in piece B.
-		// Remux bodies stay byte-identical until then.
 		body, contentType, err := s.engine.SubtitleSegmentBody(route, asset)
 		if err != nil {
 			return nil, err
+		}
+		// A transcoded stream's cues sit 10 s later on the ffmpeg timeline, so
+		// its WebVTT rendition maps them with MPEGTS:900000 (plan D4). Remux
+		// bodies are untouched.
+		if route.Transcode != nil {
+			body = subtitles.WithMPEGTSOffset(body, subtitles.BaseOffsetTicks)
 		}
 		return &response{body: body, contentType: contentType}, nil
 	case httpx.KindDASHVTT:

@@ -8,11 +8,13 @@ import (
 	"crypto/subtle"
 	"database/sql"
 	"flag"
+	"fmt"
 	"log"
 	"log/slog"
 	"net/http"
 	"net/url"
 	"os"
+	"os/exec"
 	"os/signal"
 	"strings"
 	"syscall"
@@ -82,6 +84,16 @@ func main() {
 		"how long shutdown waits for in-flight requests before force-closing their files")
 	authToken := flag.String("auth-token", "",
 		"test/dev only: when set, every request must carry `Authorization: Bearer <token>` (401 without, 403 for a wrong token)")
+	ffmpeg := flag.String("ffmpeg", "",
+		"ffmpeg binary for transcoding (empty disables it; a bare name is resolved through PATH)")
+	transcodeStorage := flag.String("transcode-storage", "",
+		"where transcoded segments live: disk or memory (empty = disk)")
+	transcodeDir := flag.String("transcode-dir", "",
+		"work directory for disk segment storage (empty = os.TempDir()/vod-transcode)")
+	transcodeCache := flag.Int64("transcode-cache", 0,
+		"segment cache cap in bytes (0 = 4 GiB from disk, 512 MiB in memory)")
+	transcodeMax := flag.Int("transcode-max", 0,
+		"maximum concurrent ffmpeg processes (0 = unlimited)")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
@@ -101,6 +113,11 @@ func main() {
 		defer db.Close()
 	}
 
+	transcode, err := transcodeOptions(*ffmpeg, *transcodeStorage, *transcodeDir, *transcodeCache, *transcodeMax)
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+
 	engine, err := vod.New(vod.Options{
 		Root:              *root,
 		SegmentDurationMS: *segmentDuration,
@@ -110,6 +127,7 @@ func main() {
 		Logger:            slogger,
 		CloseTimeout:      *closeTimeout,
 		Authorizer:        bearerAuthorizer(*authToken),
+		Transcode:         transcode,
 	})
 	if err != nil {
 		logger.Fatalf("%v", err)
@@ -178,6 +196,29 @@ func openIndexDB(path string) (*sql.DB, error) {
 		return nil, err
 	}
 	return db, nil
+}
+
+// transcodeOptions turns the transcode flags into Options.Transcode. An empty
+// -ffmpeg disables transcoding; any non-empty value enables it, so -ffmpeg
+// alone is a complete configuration with the documented defaults. A bare name
+// is resolved through PATH and a path is checked here, so a typo fails at
+// startup rather than on the first play.
+func transcodeOptions(ffmpeg, storage, dir string, cacheBytes int64, maxConcurrent int) (vod.TranscodeOptions, error) {
+	o := vod.TranscodeOptions{
+		Storage:       vod.Storage(storage),
+		WorkDir:       dir,
+		CacheBytes:    cacheBytes,
+		MaxConcurrent: maxConcurrent,
+	}
+	if ffmpeg == "" {
+		return o, nil
+	}
+	path, err := exec.LookPath(ffmpeg)
+	if err != nil {
+		return vod.TranscodeOptions{}, fmt.Errorf("-ffmpeg %q: %w", ffmpeg, err)
+	}
+	o.FFmpegPath = path
+	return o, nil
 }
 
 // bearerAuthorizer is a fixed-token Authorizer for tests and local runs (the
