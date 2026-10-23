@@ -41,6 +41,7 @@ func New(a *app.App) *Server {
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackTTL, log,
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log))).Routes(mux)
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
+	a.Activity.Routes(mux)
 
 	// vod serves paths without a prefix. Every /video request must carry a
 	// valid signed token as its first segment; the middleware checks it and

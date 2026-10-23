@@ -301,3 +301,21 @@ func TestCloseStopsJobsAndTheDatabase(t *testing.T) {
 		t.Error("Metadata.Start succeeded after Close")
 	}
 }
+
+// The activity recorder is built even when the caller injects the engine, and
+// App.Close shuts it down. Events fired by an injected engine's owner after
+// that are dropped safely.
+func TestActivityIsWiredAndClosed(t *testing.T) {
+	e := newEnv(t, secrets.Secret{})
+	if e.app.Activity == nil {
+		t.Fatal("App.Activity is nil")
+	}
+	e.app.Activity.Hooks().OnRequest(vodengine.RequestEvent{ID: "file-1", Kind: "segment", Status: 200})
+	if err := e.app.Close(); err != nil {
+		t.Fatal(err)
+	}
+	e.app.Activity.Hooks().OnLoad(vodengine.LoadEvent{ID: "file-1", Source: "parse"})
+	if err := e.app.Activity.Close(); err != nil {
+		t.Errorf("second recorder Close: %v", err)
+	}
+}
