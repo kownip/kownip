@@ -266,8 +266,13 @@ say subs_en.vtt "WebVTT side file (subtitle source)"
 #     black border at (760, 900), shown at 2.5-5.0 s, 9.0-11.0 s and
 #     13.0-14.5 s. The source is a 16 s 1080p clip. -copyts keeps the .sup
 #     times: without it ffmpeg shifts the subtitle input so its first caption
-#     starts at 0. The MKV ends up 21 ms later than the .sup times, the AAC
-#     priming delay, and video and subtitles move together.
+#     starts at 0. The source mp4 has a 21 ms AAC priming packet at pts < 0;
+#     left alone, the muxer shifts video and subtitles 21 ms later (video
+#     starts at 0.021). -ss 0.021 on the source drops the priming packet so
+#     video and audio start at exactly 0 and captions stay on the .sup times.
+#     Keyframes are 2 s apart (-g 50) so an ffmpeg seek into the first caption
+#     (-ss 3.5) lands on the 2.0 s keyframe, before the 2.5 s caption packet;
+#     with a keyframe at 3.0 s ffmpeg seeks past the packet and shows no box.
 # ---------------------------------------------------------------------------
 PGS_TMP="$(mktemp -d)"
 trap 'rm -rf "$PGS_TMP"' EXIT
@@ -276,11 +281,11 @@ ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
 ffmpeg -hide_banner -loglevel error -y \
   -f lavfi -i "testsrc2=size=1920x1080:rate=25:duration=16" \
   -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=16" \
-  -c:v libx264 -preset ultrafast -crf 30 -pix_fmt yuv420p -g 25 -keyint_min 25 -flags:v +bitexact \
+  -c:v libx264 -preset ultrafast -crf 30 -pix_fmt yuv420p -g 50 -keyint_min 50 -flags:v +bitexact \
   -c:a aac -b:a 128k -ar 48000 -ac 2 -flags:a +bitexact \
   -fflags +bitexact "$PGS_TMP/src.mp4"
 ffmpeg -hide_banner -loglevel error -y \
-  -i "$PGS_TMP/src.mp4" -copyts -i "$PGS_TMP/subs.sup" \
+  -ss 0.021 -i "$PGS_TMP/src.mp4" -copyts -i "$PGS_TMP/subs.sup" \
   -map 0 -map 1 -c copy -fflags +bitexact \
   "$OUT/avc_aac_pgs.mkv"
 say avc_aac_pgs.mkv "H.264 + AAC in MKV with a PGS (hdmv_pgs_subtitle) track"
