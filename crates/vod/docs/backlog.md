@@ -407,12 +407,19 @@ is not mapped onto WebVTT (option B rejected) and the engine does not render.
   accounting is unchanged. `ReadExtra` still runs per request for attachments (a player
   fetching 5 fonts re-parses the extras 5 times); a memo is deferred until that cost
   shows up.
-- **Not yet covered**: warm start (the index blob) for `sub-t<N>.ass`; the `mkvextract`
-  byte check for attachments.
+- **Covered since**: warm start (index blob) for `sub-t<N>.ass` and `attachment-<N>`,
+  and the `mkvextract` byte check for a font attachment (`warmstart_test.go`,
+  `attachment_mkvextract_test.go`; the latter skips without `mkvextract`).
+- **Open: zero-length events.** A block with no `BlockDuration` (zero, missing or
+  negative) becomes a Dialogue line with end == start, which a libass renderer never
+  shows. ffmpeg-made fixtures always carry durations, so no test hits it. Fix idea: end
+  at the next block's start, or a default duration; the WebVTT path needs the same
+  rule. Gate: a corpus MKV with duration-less ASS blocks renders events with end > start.
 - **Known gaps, separate items**: `LanguageIETF` is ignored, so a non-English track with
   only `LanguageIETF` is labelled English (default `eng` now applies to audio and video
   too, untested); subtitle burn-in via transcode (for PGS and for clients without JASSUB).
-- **Not started.**
+- **Done except the zero-length events item above** (routes, builder, tests; `make ci`
+  green 2026-10-22). Not tested in a real player (JASSUB) yet.
 
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 
