@@ -35,7 +35,9 @@ import (
 	"log/slog"
 	"net/http"
 	"os"
+	"os/exec"
 	"path/filepath"
+	"strings"
 	"time"
 
 	"github.com/kownip/vod/internal/httpx"
@@ -43,6 +45,10 @@ import (
 	"github.com/kownip/vod/internal/indexstore"
 	"github.com/kownip/vod/internal/mkv"
 	"github.com/kownip/vod/internal/source"
+	"github.com/kownip/vod/internal/transcode/ffargs"
+	"github.com/kownip/vod/internal/transcode/loopback"
+	"github.com/kownip/vod/internal/transcode/session"
+	"github.com/kownip/vod/internal/transcode/store"
 )
 
 // Source opens media items by ID. It is an alias of the internal interface,
@@ -300,10 +306,18 @@ type Engine struct {
 	engine       *httpx.Engine
 	logger       *log.Logger
 	closeTimeout time.Duration
-	// transcodeOn is whether this engine can run transcodes. It stays false
-	// until the transcode wiring sets it (B6 T8), so every transcode Target is
-	// refused with transcode_unavailable.
+	// transcodeOn is whether this engine can run transcodes: Options.Transcode
+	// named an ffmpeg that passed Detect and Require. When it is false every
+	// transcode Target is refused with transcode_unavailable and a -q URL is a
+	// 404.
 	transcodeOn bool
+	// transcode is nil unless transcoding is on. Close releases these in the
+	// order the plan fixes (§7.7): manager first, then the loopback listener,
+	// then the segment cache.
+	transcode     *session.Manager
+	loopServer    *loopback.Server
+	segments      *store.Cache
+	transcodeCaps *TranscodeCapabilities
 }
 
 // Handler returns the HTTP handler serving the library URL grammar
@@ -419,9 +433,21 @@ func attachmentsFromMKV(in []mkv.Attachment) []Attachment {
 	return out
 }
 
-// Capabilities returns the capability matrix this build advertises, the same
-// value as the package-level CapabilityMatrix.
-func (e *Engine) Capabilities() Capabilities { return CapabilityMatrix() }
+// Capabilities returns the capability matrix this build advertises: the
+// package-level CapabilityMatrix plus, on an engine with transcoding enabled,
+// the transcode rows and the Transcode section. The rows are only added when
+// ffmpeg was detected and Options.Transcode was set, so an embedder that does
+// not want transcoding advertises exactly the remux matrix.
+func (e *Engine) Capabilities() Capabilities {
+	caps := CapabilityMatrix()
+	if e.transcodeCaps == nil {
+		return caps
+	}
+	caps.Entries = append(caps.Entries, transcodeEntries()...)
+	sortCapabilityEntries(caps.Entries)
+	caps.Transcode = e.transcodeCaps
+	return caps
+}
 
 // CanServe reports whether t can serve info, the same answer as the
 // package-level CanServe.
@@ -447,9 +473,30 @@ func (e *Engine) Invalidate(id string) { e.engine.Invalidate(id) }
 //
 // A normal Close returns as soon as the leases are released. Do not call
 // Handler after Close; it answers 503.
+//
+// The transcode resources go in a fixed order (plan §7.7): the session Manager
+// first, so every ffmpeg run stops and its source lease is released, then the
+// loopback listener, then the segment cache, and only then the metadata cache.
+// Closing the metadata cache earlier would wait on leases that only the runs
+// can drop.
 func (e *Engine) Close() error {
+	var transcodeErr error
+	if e.transcode != nil {
+		ctx, cancel := context.WithTimeout(context.Background(), e.closeTimeout)
+		transcodeErr = e.transcode.Close(ctx)
+		cancel()
+	}
+	if e.loopServer != nil {
+		_ = e.loopServer.Close()
+	}
+	if e.segments != nil {
+		_ = e.segments.Close()
+	}
 	if err := e.engine.CloseWithTimeout(e.closeTimeout); err != nil {
 		return fmt.Errorf("%w: %v", ErrCloseTimeout, err)
+	}
+	if transcodeErr != nil {
+		return fmt.Errorf("vod: close transcode: %w", transcodeErr)
 	}
 	return nil
 }
@@ -516,6 +563,20 @@ func New(opts Options) (*Engine, error) {
 	logLogger := slog.NewLogLogger(logger.Handler(), slog.LevelInfo)
 	sink := &hookSink{hooks: opts.Hooks, logger: logLogger}
 
+	var (
+		transcode     *session.Manager
+		loopServer    *loopback.Server
+		segments      *store.Cache
+		transcodeCaps *TranscodeCapabilities
+	)
+	if opts.Transcode.FFmpegPath != "" {
+		var err error
+		transcode, loopServer, segments, transcodeCaps, err = newTranscode(opts.Transcode, logger, sink.transcodeInternal)
+		if err != nil {
+			return nil, err
+		}
+	}
+
 	var cfg server.Config
 	if opts.Authorizer != nil {
 		cfg.Authorize = func(r *http.Request, id string) error {
@@ -528,16 +589,125 @@ func New(opts Options) (*Engine, error) {
 	if opts.Hooks.OnLoad != nil {
 		engine.SetLoadHook(sink.loadInternal)
 	}
+	cfg.Transcode = transcode
 	closeTimeout := opts.CloseTimeout
 	if closeTimeout <= 0 {
 		closeTimeout = defaultCloseTimeout
 	}
 	return &Engine{
-		handler:      server.NewWithConfig(engine, logLogger, cfg).Mux(),
-		engine:       engine,
-		logger:       logLogger,
-		closeTimeout: closeTimeout,
+		handler:       server.NewWithConfig(engine, logLogger, cfg).Mux(),
+		engine:        engine,
+		logger:        logLogger,
+		closeTimeout:  closeTimeout,
+		transcodeOn:   transcode != nil,
+		transcode:     transcode,
+		loopServer:    loopServer,
+		segments:      segments,
+		transcodeCaps: transcodeCaps,
 	}, nil
+}
+
+// defaultTranscodeDir is the WorkDir below os.TempDir() when neither
+// TranscodeOptions.WorkDir nor an explicit directory is given (§7.4b).
+const defaultTranscodeDir = "vod-transcode"
+
+// newTranscode builds the transcode stack an engine owns: the detected ffmpeg,
+// the loopback listener ffmpeg reads and uploads through, the segment cache,
+// and the session Manager. It fails rather than start half a stack: a missing
+// binary, encoder, filter or decoder is a configuration error at startup
+// (plan D10), not a surprise on the first play.
+func newTranscode(o TranscodeOptions, logger *slog.Logger, onEvent func(TranscodeEvent)) (
+	mgr *session.Manager, loop *loopback.Server, segments *store.Cache, caps *TranscodeCapabilities, err error,
+) {
+	path, err := exec.LookPath(o.FFmpegPath)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: ffmpeg %q: %w", o.FFmpegPath, err)
+	}
+	info, err := ffargs.Detect(context.Background(), path)
+	if err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+	}
+	if err := info.Require(); err != nil {
+		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+	}
+	// The static decodable set is what CanServe advertises; a binary without one
+	// of those decoders must not silently take transcode Targets it cannot run.
+	if missing := missingTranscodeDecoders(info); len(missing) > 0 {
+		return nil, nil, nil, nil, fmt.Errorf(
+			"vod: transcode: ffmpeg cannot decode %s, which the capability matrix advertises",
+			strings.Join(missing, ", "))
+	}
+
+	loop, err = loopback.New(logger)
+	if err != nil {
+		return nil, nil, nil, nil, err
+	}
+	storage := string(o.Storage)
+	if storage == "" {
+		storage = string(StorageDisk)
+	}
+	workDir := o.WorkDir
+	if storage == string(StorageDisk) && workDir == "" {
+		workDir = filepath.Join(os.TempDir(), defaultTranscodeDir)
+	}
+	segments, err = store.New(store.Config{
+		Storage:    storage,
+		WorkDir:    workDir,
+		CacheBytes: o.CacheBytes,
+		Logger:     logger,
+	})
+	if err != nil {
+		_ = loop.Close()
+		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+	}
+	mgr, err = session.New(session.Config{
+		FFmpeg:         path,
+		Cache:          segments,
+		MaxConcurrent:  o.MaxConcurrent,
+		IdleTimeout:    o.IdleTimeout,
+		SegmentTimeout: o.SegmentTimeout,
+		MaxAhead:       o.MaxAhead,
+		Threads:        o.Threads,
+		Preset:         o.Preset,
+		Loopback:       loop,
+		Logger:         logger,
+		OnEvent: func(ev session.Event) {
+			onEvent(transcodeEventFromSession(ev))
+		},
+	})
+	if err != nil {
+		_ = segments.Close()
+		_ = loop.Close()
+		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+	}
+	logger.Info("transcode enabled",
+		"ffmpeg", info.Version, "storage", storage, "dir", workDir,
+		"max_concurrent", o.MaxConcurrent)
+	return mgr, loop, segments, transcodeCapabilitiesFor(info), nil
+}
+
+// transcodeEventFromSession converts the session package's event to the public
+// DTO. The internal spec.Spec becomes TranscodeSpec field by field, so the
+// public type stays free of internal types.
+func transcodeEventFromSession(ev session.Event) TranscodeEvent {
+	return TranscodeEvent{
+		Kind:   ev.Kind,
+		ID:     ev.ID,
+		Stream: ev.Stream,
+		RunID:  ev.RunID,
+		Spec: TranscodeSpec{
+			VideoCodec:    ev.Spec.VideoCodec,
+			MaxHeight:     ev.Spec.MaxHeight,
+			MaxBitrateBPS: ev.Spec.MaxBitrateBPS,
+			BurnSubtitle:  ev.Spec.BurnSubtitle,
+		},
+		StartSegment: ev.StartSegment,
+		Segments:     ev.Segments,
+		Reason:       ev.Reason,
+		Duration:     ev.Duration,
+		Err:          ev.Err,
+		Running:      ev.Running,
+	}
 }
 
 // defaultCloseTimeout is Options.CloseTimeout's zero value: long enough for a
