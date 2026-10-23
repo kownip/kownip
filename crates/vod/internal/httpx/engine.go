@@ -45,6 +45,8 @@ import (
 	"github.com/kownip/vod/internal/segment"
 	"github.com/kownip/vod/internal/source"
 	"github.com/kownip/vod/internal/subtitles"
+	"github.com/kownip/vod/internal/transcode/loopback"
+	"github.com/kownip/vod/internal/transcode/session"
 )
 
 // Engine serves parsed routes. All request logic lives here so cmd/vod stays
@@ -315,6 +317,59 @@ func (e *Engine) loadAssetLease(ctx context.Context, id string) (*Asset, func(),
 func (e *Engine) releaseFunc(ent *cacheEntry) func() {
 	var once sync.Once
 	return func() { once.Do(func() { e.cache.release(ent) }) }
+}
+
+// TranscodeOpener returns the session.Opener a transcode run uses for id: each
+// call leases the cached asset's File for the run's lifetime (plan §7.7). It
+// uses the same lease LoadAsset takes, but the release function is called by
+// the session after ffmpeg has exited and the run's loopback token is
+// unregistered, not by a request context. A file replaced mid-run therefore
+// keeps serving the bytes of the version the run started on, and
+// CloseWithTimeout still sees the lease.
+//
+// The session calls the Opener under its lock (plan §7.6), so it must stay
+// quick: a warm entry is one cache acquire, a cold one parses the file.
+func (e *Engine) TranscodeOpener(id string) session.Opener {
+	return func(ctx context.Context) (loopback.File, time.Time, func(), error) {
+		// The lease outlives the request that started the run: a client that
+		// disconnects while the run is starting must not cancel the open.
+		asset, release, err := e.loadAssetLease(context.WithoutCancel(ctx), id)
+		if err != nil {
+			return nil, time.Time{}, nil, err
+		}
+		if asset.file == nil {
+			release()
+			return nil, time.Time{}, nil, errors.New("httpx: asset has no source file")
+		}
+		return asset.file, asset.ModTime, release, nil
+	}
+}
+
+// AssetVersion returns the source version of a loaded asset: the version of
+// the File the asset was parsed from. It is what a transcode stream key
+// carries as StreamKey.Version (plan §7.6), so a replaced file starts a new
+// stream instead of serving the old one's segments. Empty when the asset has
+// no source handle (a legacy whole-file test asset).
+func AssetVersion(asset *Asset) string {
+	if asset == nil || asset.file == nil {
+		return ""
+	}
+	return asset.file.Version()
+}
+
+// TranscodeWindow returns the media time segment k covers on the fixed
+// transcode grid (plan D3, §7.7): [k*D, (k+1)*D) clamped to totalMS.
+// ok=false means k is not a segment of the stream.
+func TranscodeWindow(totalMS, segmentMS uint64, k uint32) (startMS, endMS uint64, ok bool) {
+	if segmentMS == 0 || uint64(k) >= (totalMS+segmentMS-1)/segmentMS {
+		return 0, 0, false
+	}
+	startMS = uint64(k) * segmentMS
+	endMS = startMS + segmentMS
+	if endMS > totalMS {
+		endMS = totalMS
+	}
+	return startMS, endMS, true
 }
 
 func (e *Engine) revalidateAfter() time.Duration {
