@@ -6,6 +6,7 @@ import (
 	"io"
 	"log/slog"
 	"strings"
+	"sync"
 	"testing"
 	"time"
 )
@@ -231,5 +232,50 @@ func TestRunnerClose(t *testing.T) {
 	}
 	if _, err := r.Start("scan", "lib1", blocked(nil)); !errors.Is(err, ErrClosed) {
 		t.Errorf("Start after Close err = %v, want ErrClosed", err)
+	}
+}
+
+func TestRunnerOnFinishFiresOncePerFinishedJob(t *testing.T) {
+	r := NewRunner()
+	r.Logger = discardLogger()
+	var (
+		mu       sync.Mutex
+		finished []Job
+	)
+	r.OnFinish = func(j Job) {
+		mu.Lock()
+		defer mu.Unlock()
+		finished = append(finished, j)
+	}
+
+	succeeded, _ := r.Start("scan", "a", func(context.Context, func(any)) (any, error) { return "done", nil })
+	failed, _ := r.Start("scan", "b", func(context.Context, func(any)) (any, error) {
+		return "partial", errors.New("disk on fire")
+	})
+	canceled, _ := r.Start("scan", "c", blocked(make(chan struct{})))
+	waitDone(t, r, succeeded.ID)
+	waitDone(t, r, failed.ID)
+	r.Cancel(canceled.ID)
+	waitDone(t, r, canceled.ID)
+	r.Close() // waits for the hooks too
+
+	mu.Lock()
+	defer mu.Unlock()
+	if len(finished) != 3 {
+		t.Fatalf("OnFinish called %d times, want 3: %+v", len(finished), finished)
+	}
+	want := map[string]State{succeeded.ID: StateSucceeded, failed.ID: StateFailed, canceled.ID: StateCanceled}
+	seen := map[string]bool{}
+	for _, j := range finished {
+		if seen[j.ID] {
+			t.Errorf("OnFinish called twice for job %s", j.ID)
+		}
+		seen[j.ID] = true
+		if j.State != want[j.ID] || j.FinishedAt.IsZero() {
+			t.Errorf("OnFinish got %+v, want state %q with a finish time", j, want[j.ID])
+		}
+		if j.ID == failed.ID && (j.Error != "disk on fire" || j.Result != "partial") {
+			t.Errorf("failed job = %+v, want its error and partial result", j)
+		}
 	}
 }

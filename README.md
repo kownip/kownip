@@ -44,9 +44,12 @@ curl -s -X PUT localhost:8080/api/v1/items/<movie>/progress \
   -d '{"position_ms":60000,"duration_ms":600000}'                       # heartbeat; >= 90% marks watched
 curl -s localhost:8080/api/v1/continue-watching                         # unwatched, newest first
 curl -s localhost:8080/api/v1/activity                                  # recent vod requests and loads, newest first
+curl -s localhost:8080/metrics                                          # Prometheus text: requests, jobs, scan outcomes
 curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
+
+Like the rest of the API, `/metrics` is unauthenticated.
 
 The same walkthrough works for shows. Create the library with `"kind":"shows"` and a
 root laid out as `Show Name (Year)/Season 01/Show - S01E02 - Title.ext` (the scanner also

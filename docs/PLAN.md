@@ -26,7 +26,7 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 6.1 Hooks consumer
 - [x] 6.2 `Invalidate` on change
 - [ ] 6.3 Postgres contract tests
-- [ ] 6.4 Metrics (only if wanted)
+- [x] 6.4 Metrics (only if wanted)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
@@ -307,4 +307,4 @@ are never answered by the fallback, and `/assets` misses stay 404.
 2. Settled: the `user_id = 'local'` seam in `watch_progress` shipped; accounts add the real column later.
 3. Settled: a multi-episode file is one `video_files` row owned by its first episode.
 4. Settled: React SPA, but deferred (see Phase 5).
-5. Is `/metrics` wanted?
+5. Settled: `/metrics` shipped (6.4).
