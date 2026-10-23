@@ -24,6 +24,7 @@
 #   make check-player         decode oracle/reference/Go streams with ffmpeg (H5)
 #   make check-real           the real-world 1-min fixture (1080p, 2x FLAC, MKV)
 #   make scoreboard           how good is the port right now, on the L0-L5 ladder (H6)
+#   make check-transcode      B6 transcode gate: TG2-TG6 with a real ffmpeg (slow)
 #   make record-parity / check-parity   every request shape vs the reference (128 probes)
 #   make clean
 
@@ -46,11 +47,11 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
         reference reference-mkv check-reference check-reference-mkv \
-        ci ci-guard ci-go go-test \
+        ci ci-guard ci-go go-test check-transcode \
         scoreboard scoreboard-json scoreboard-baseline
 
 help:
-	@sed -n '3,26p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
+	@sed -n '3,27p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
 
 corpus:
 	@bash $(HERE)/corpus/make_corpus.sh $(CORPUS)
@@ -202,6 +203,15 @@ ci-go: ci
 
 go-test:
 	@cd $(HERE)/.. && go build ./... && go vet ./... && go test -count=1 ./...
+
+# B6 end-to-end transcode gate (docs/plans/b6-transcoding.md §9, TG2-TG6). The
+# tests skip themselves when ffmpeg is missing; this target must FAIL instead,
+# so the gate cannot pass by skipping. VOD_TRANSCODE_LONG turns on TG6 (about
+# 2.5 minutes); without it `go test ./...` in `ci` skips only that test.
+check-transcode:
+	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
+		echo "check-transcode: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
+	@cd $(HERE)/.. && VOD_TRANSCODE_LONG=1 go test -count=1 -v -run Transcode -timeout 20m ./tests/api/...
 
 # Subtitles (harness gap H2). The reference serves subtitles as SIDE-FILE assets:
 # a .vtt is segmentable like media (index.m3u8 with .vtt segments, and a DASH
