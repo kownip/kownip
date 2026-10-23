@@ -28,6 +28,9 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 6.3 Postgres contract tests
 - [x] 6.4 Metrics (only if wanted)
 - [ ] 7.1 PGS subtitles for client-side rendering (blocked on a vod route; see Phase 7)
+- [ ] 8.1 Transcode in the playback request (blocked on vod transcode; see Phase 8)
+- [ ] 8.2 Transcode admission limit and metrics (after 8.1)
+- [ ] 8.3 Subtitle burn-in (after 8.1; PGS)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
@@ -39,7 +42,7 @@ patch, delete), scan, jobs, movie and show browse, artwork, signed playback link
 (movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
 links (no authentication).
 
-Not built: web UI (deferred), accounts, transcode (vod-dependent, backlog B5).
+Not built: web UI (deferred), accounts, transcode (vod-dependent, vod backlog B6).
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -297,6 +300,45 @@ the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it
   PGS chosen and URL shape; unavailable list unchanged for VobSub.
 - Needs from vod: the route, its caps and 404 rules, and the `SubtitleFormat` value for PGS (`pgs`).
 
+## Phase 8: transcode (blocked on vod)
+
+Decided 2026-10-23: vod owns the encoder (it runs ffmpeg or equivalent itself); moss decides policy and
+never touches an encoder. Software H.264 first; hardware acceleration is a priority but comes later. The user
+chooses the quality. Automatic quality is backlog. vod tracks transcode as its backlog B6 (vod B5 is
+thumbnails); `Mode "transcode"` is reserved in `../vod/docs/api.md` and never returned.
+
+What vod must provide (moss builds against a fake engine until it does): an optional transcode spec on
+`Target` (output video codec, max height, max bitrate, subtitle track to burn in), `CanServe` returning
+`Mode: "transcode"` with per-track reasons, capability entries saying which transcodes exist, `Location`
+encoding the spec in the URL tokens (so cache keys and signed links stay consistent), on-demand segments
+with the playlist listing every segment up front (a seek starts the encoder at that segment), idle-session
+teardown, session start/end hooks, and a cache size cap with eviction.
+
+### 8.1 Transcode in the playback request
+
+- Request gains `quality`: `original` (default; remux) or a preset (`1080p`, `720p`, `480p`; mapped to a
+  height and bitrate cap in one table in `selection`). `auto` is rejected as `invalid_quality` until it
+  exists (see Backlog).
+- `selection.Select`: try remux first. Use transcode when `quality` is not `original`, or when remux gives no
+  playable verdict (for example a video codec the client lacks). Take the mode and per-track reasons from
+  vod's `CanServe`; moss knows no codecs.
+- Response gains `mode` (`remux` | `transcode`) and, for transcode, `transcode_reason` (`codec_unsupported`,
+  `quality`, `burn_subtitle`) so a client can show it. `cannot_play` stays final.
+- Tests with a fake engine: original stays remux; preset forces transcode; remux impossible falls back;
+  unknown quality 400; per-track reasons passed through.
+
+### 8.2 Admission limit and metrics
+
+- Config: maximum concurrent transcodes. Over the cap the endpoint returns a typed error (`transcode_busy`,
+  with a retry hint) instead of degrading running streams. The count comes from vod's session start/end hooks.
+- `activity` shows transcode sessions; `/metrics` gains active transcodes, rejections and failures.
+
+### 8.3 Subtitle burn-in
+
+Request gains `burn_subtitle: <track number>` (PGS and other image-based tracks; companion to 7.1 for
+clients that cannot render PGS). The response points at a transcoded stream with the subtitle in the picture.
+A burned-in track cannot be toggled; a client that wants another track sends a new playback request.
+
 ## Verification debt
 
 - TMDB fixtures in `internal/catalog/metadata/tmdb/testdata` were written from memory. Run the skipped live
@@ -318,12 +360,17 @@ the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it
 - Web UI polish (recorded 2026-10-22; keep out of the first UI pass): player preload on detail open, gated on
   intent and `navigator.connection` (Save-Data/effectiveType) — direct-play `preload` now, HLS head-buffer once
   transcode exists; hover/viewport prefetch of the next page through the data layer; passive bandwidth inference
-  from playback telemetry (persisted estimates, no active probes) for quality/transcode defaults once B5 exists.
-  Transcode pre-negotiation waits on B5.
+  from playback telemetry (persisted estimates, no active probes) for quality/transcode defaults once vod transcode (B6) exists.
+  Transcode pre-negotiation waits on B6.
+- Automatic transcode quality (`quality: auto`): choose the preset from measured bandwidth (passive inference
+  from playback telemetry, see the web UI polish item) and the client's display size. Needs the manual
+  presets in 8.1 first.
+- Hardware-accelerated transcode (VideoToolbox, VAAPI, NVENC): a vod capability; moss only sees it through
+  the capability matrix. A priority once software transcode works.
 - Burn-in of image-based subtitles (PGS) via transcode, for clients that cannot render PGS (browsers, most
-  TVs); blocked on vod transcode support (no vod backlog item yet; vod B5 is thumbnails). Playback request gains `burn_subtitle: <track number>`; the response points at a
+  TVs); blocked on vod transcode (vod B6). Playback request gains `burn_subtitle: <track number>`; the response points at a
   transcoded stream with the subtitle in the picture (no toggling, costs server CPU). Revisit when vod has transcode.
-- vod-dependent: transcode, thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
+- vod-dependent: transcode (B6), thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
 ## Open questions for the user
 
