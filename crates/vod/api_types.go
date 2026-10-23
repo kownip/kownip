@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"time"
 
+	"github.com/kownip/vod/internal/transcode/spec"
 	"github.com/kownip/vod/internal/verr"
 )
 
@@ -157,8 +158,8 @@ const (
 	PackagerWebM   Packager = "webm"
 )
 
-// Mode distinguishes a remux (the current engine) from a transcode (reserved,
-// never returned yet).
+// Mode distinguishes a remux (the track is copied into the container) from a
+// transcode (the track is re-encoded, or drawn into the picture).
 type Mode string
 
 const (
@@ -184,6 +185,37 @@ type Target struct {
 	// selected tracks the defaults and keeps the rest listed so a player menu
 	// can switch.
 	OnlySelected bool `json:"only_selected,omitempty"`
+
+	// Transcode, when non-nil, asks for a re-encoded stream (Mode
+	// "transcode"). It requires Video > 0, and Audio == 0 then means "no
+	// audio" rather than "default audio" (docs/plans/b6-transcoding.md D13).
+	Transcode *TranscodeSpec `json:"transcode,omitempty"`
+}
+
+// TranscodeSpec asks for a re-encoded stream instead of a remux. The media
+// server maps its quality names ("1080p", "720p", ...) to these numbers; vod
+// hard-codes no presets beyond the bitrate default below.
+type TranscodeSpec struct {
+	// VideoCodec is the output video codec. "h264" is the only value this
+	// build accepts (CapabilityEntry rows list what exists).
+	VideoCodec string `json:"video_codec"`
+	// MaxHeight caps the output height in pixels; 0 keeps the source height.
+	// vod never upscales. When set it must be even and in [144, 4320].
+	MaxHeight int `json:"max_height,omitempty"`
+	// MaxBitrateBPS caps the video bitrate. 0 picks the default for the
+	// output height (DefaultTranscodeBitrate). When set it must be a multiple
+	// of 1000 in [100_000, 100_000_000], so that the URL token is canonical.
+	MaxBitrateBPS uint64 `json:"max_bitrate_bps,omitempty"`
+	// BurnSubtitle is the Track.Number of an image-based subtitle (PGS,
+	// VobSub) drawn into the picture; 0 burns nothing.
+	BurnSubtitle int `json:"burn_subtitle,omitempty"`
+}
+
+// DefaultTranscodeBitrate is the video bitrate used when MaxBitrateBPS is 0,
+// by output height: <=480: 1_500_000; <=720: 4_000_000; <=1080: 8_000_000;
+// above: 20_000_000.
+func DefaultTranscodeBitrate(height int) uint64 {
+	return spec.DefaultBitrate(height)
 }
 
 // Verdict answers whether (and how) a Target can serve an item, with one
@@ -200,6 +232,10 @@ type TrackVerdict struct {
 	Index  int    `json:"index"`
 	Served bool   `json:"served"`
 	Reason Reason `json:"reason,omitempty"` // set when !Served
+	Mode   Mode   `json:"mode,omitempty"`   // set when Served: "remux" or "transcode"
+	// BurnIn is set when the track is drawn into the video (a burned-in
+	// image subtitle).
+	BurnIn bool `json:"burn_in,omitempty"`
 }
 
 // Reason is a stable, machine-readable code. Image-based subtitles are refused
@@ -213,12 +249,36 @@ const (
 	ReasonSubtitleOnly              Reason = "subtitle_only"
 	ReasonSubtitleImageBased        Reason = "subtitle_image_based"
 	ReasonContainerUnsupported      Reason = "container_unsupported"
+	// ReasonTranscodeUnavailable: the engine has no ffmpeg, or the target has
+	// no transcode.
+	ReasonTranscodeUnavailable Reason = "transcode_unavailable"
+	// ReasonHDRUnsupported: the source is HDR and this build has no tone
+	// mapping.
+	ReasonHDRUnsupported Reason = "hdr_tonemap_unsupported"
+	// ReasonBurnInUnsupported: BurnSubtitle names a text or unknown format.
+	ReasonBurnInUnsupported Reason = "burn_in_unsupported"
+	// ReasonNotSelected: a transcode serves only the selected video and audio.
+	ReasonNotSelected Reason = "not_selected"
 )
 
 // Capabilities advertises the (Target, codec) pairs this build can serve.
 type Capabilities struct {
-	Version int               `json:"version"` // bumped when the matrix changes
-	Entries []CapabilityEntry `json:"entries"`
+	Version   int                    `json:"version"` // bumped when the matrix changes
+	Entries   []CapabilityEntry      `json:"entries"`
+	Transcode *TranscodeCapabilities `json:"transcode,omitempty"`
+}
+
+// TranscodeCapabilities says which transcodes this engine can run. Nil when
+// transcoding is disabled (no Options.Transcode.FFmpegPath).
+type TranscodeCapabilities struct {
+	Targets     []Target `json:"targets"`      // protocol+packager pairs, e.g. hls+mpegts
+	VideoCodecs []string `json:"video_codecs"` // output, e.g. ["h264"]
+	AudioCodecs []string `json:"audio_codecs"` // output, e.g. ["aac"]
+	BurnIn      []string `json:"burn_in"`      // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
+	MaxHeight   int      `json:"max_height"`   // 2160
+	HDR         bool     `json:"hdr"`          // false: HDR sources are refused
+	HWAccel     string   `json:"hwaccel"`      // "" = software
+	FFmpeg      string   `json:"ffmpeg"`       // version line, for diagnostics
 }
 
 // CapabilityEntry is one row of the capability matrix.
@@ -241,8 +301,9 @@ type Authorizer func(r *http.Request, id string) error
 // for OnRequest). Must return quickly and must not block; a panic in a hook is
 // recovered and never fails the request.
 type Hooks struct {
-	OnRequest func(RequestEvent)
-	OnLoad    func(LoadEvent)
+	OnRequest   func(RequestEvent)
+	OnLoad      func(LoadEvent)
+	OnTranscode func(TranscodeEvent)
 }
 
 // request delivers e to OnRequest. The engine fires hooks only through this
@@ -262,6 +323,33 @@ func (h Hooks) load(e LoadEvent) {
 	}
 	defer func() { _ = recover() }()
 	h.OnLoad(e)
+}
+
+// transcode delivers e to OnTranscode, with the same recovery contract as
+// request.
+func (h Hooks) transcode(e TranscodeEvent) {
+	if h.OnTranscode == nil {
+		return
+	}
+	defer func() { _ = recover() }()
+	h.OnTranscode(e)
+}
+
+// TranscodeEvent reports the life of one ffmpeg run. Every "start" is followed
+// by exactly one "end" for the same RunID, including at Close. "reject" has no
+// start or end. Events never carry URLs, paths or ffmpeg's stderr.
+type TranscodeEvent struct {
+	Kind         string // "start" | "end" | "reject"
+	ID           string // item ID
+	Stream       string // opaque stream key (hex); the same for every run of one stream
+	RunID        uint64 // unique per run within the process; 0 for "reject"
+	Spec         TranscodeSpec
+	StartSegment int           // 1-based segment the run started at (wire numbering)
+	Segments     int           // "end": segments the run finished
+	Reason       string        // "end": "idle" | "seek" | "merged" | "ahead" | "evicted" | "finished" | "error" | "closed"; "reject": "busy"
+	Duration     time.Duration // "end": process lifetime
+	Err          error         // "end" with Reason "error": exit status and a short cause
+	Running      int           // runs alive after this event (lets moss show a gauge without counting)
 }
 
 // RequestEvent describes one served request.

@@ -18,6 +18,10 @@ package vod
 // the manifest still lists all tracks and -da<N>/ -dt<N> mark audio N /
 // subtitle N as the rendition default; the container's own flags apply when no
 // default token is present.
+//
+// A transcode Target (Transcode set) adds the -q token after the selection
+// tokens, and always spells audio -a<N>: a transcode makes the selection
+// explicit (plan D13), so the default-audio spelling never applies.
 
 import (
 	"fmt"
@@ -44,6 +48,11 @@ func Location(id string, t Target) (string, error) {
 			return "", fmt.Errorf("vod: negative %s track number %d", sel.name, sel.n)
 		}
 	}
+	if t.Transcode != nil {
+		if err := checkTranscodeTarget(t); err != nil {
+			return "", err
+		}
+	}
 	var dir, name, ext string
 	switch t.Protocol {
 	case ProtocolHLS:
@@ -59,7 +68,7 @@ func Location(id string, t Target) (string, error) {
 		name += fmt.Sprintf("-v%d", t.Video)
 	}
 	if t.Audio > 0 {
-		if t.OnlySelected {
+		if t.OnlySelected || t.Transcode != nil {
 			name += fmt.Sprintf("-a%d", t.Audio)
 		} else {
 			name += fmt.Sprintf("-da%d", t.Audio)
@@ -73,6 +82,9 @@ func Location(id string, t Target) (string, error) {
 		} else {
 			name += fmt.Sprintf("-dt%d", t.Subtitle)
 		}
+	}
+	if t.Transcode != nil {
+		name += "-" + t.Transcode.toSpec().Token()
 	}
 	return dir + "/" + url.PathEscape(id) + "/" + name + ext, nil
 }

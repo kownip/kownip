@@ -20,6 +20,7 @@ import (
 	"sort"
 
 	"github.com/kownip/vod/internal/capability"
+	"github.com/kownip/vod/internal/transcode/spec"
 )
 
 // CapabilitiesVersion is bumped whenever the matrix changes. It is not the
@@ -30,7 +31,8 @@ import (
 // srt/ass/ssa, which are served as WebVTT renditions.
 // 4 (task B1c): every target gained mov_text (ISO BMFF tx3g), also served as
 // a WebVTT rendition.
-const CapabilitiesVersion = 4
+// 5 (B6): transcode rows (Mode "transcode") and the Transcode section.
+const CapabilitiesVersion = 5
 
 // CapabilityMatrix returns the capability matrix this build advertises.
 // Entries are sorted by protocol, packager and codec name, so the JSON is
@@ -69,7 +71,8 @@ func CapabilityMatrix() Capabilities {
 }
 
 // CanServe reports whether t can serve info, with one TrackVerdict per
-// MediaInfo track. Mode is always ModeRemux (transcoding does not exist).
+// MediaInfo track. It answers for an engine with transcoding available; an
+// Engine answers for its own build through Engine.CanServe.
 //
 // Two failures are errors rather than verdicts:
 //
@@ -84,7 +87,16 @@ func CapabilityMatrix() Capabilities {
 // A Target is OK when at least one A/V track is served and no in-scope track
 // is refused. Subtitles of a file without A/V tracks are reported as
 // subtitle_only: the stream target has nothing to play.
+//
+// A Target with Transcode set is decided by canServeTranscode (plan §4.4).
 func CanServe(info *MediaInfo, t Target) (Verdict, error) {
+	return canServe(info, t, true)
+}
+
+// canServe is CanServe with the engine's transcode availability made explicit.
+// On an engine without ffmpeg every transcode Target is refused with
+// transcode_unavailable; remux answers do not depend on it.
+func canServe(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
 	if info == nil {
 		return Verdict{}, errors.New("vod: nil MediaInfo")
 	}
@@ -102,6 +114,9 @@ func CanServe(info *MediaInfo, t Target) (Verdict, error) {
 		if err := validateTrackNumber(info, sel.typ, sel.n); err != nil {
 			return Verdict{}, err
 		}
+	}
+	if t.Transcode != nil {
+		return canServeTranscode(info, t, transcodeOn)
 	}
 
 	hasAV := false
@@ -121,11 +136,11 @@ func CanServe(info *MediaInfo, t Target) (Verdict, error) {
 		tr := &info.Tracks[i]
 		ok, reason := trackVerdict(tr, t.Protocol, t.Packager, hasAV)
 		served[i] = ok
-		verdict.Tracks = append(verdict.Tracks, TrackVerdict{
-			Index:  tr.Index,
-			Served: ok,
-			Reason: reason,
-		})
+		tv := TrackVerdict{Index: tr.Index, Served: ok, Reason: reason}
+		if ok {
+			tv.Mode = ModeRemux
+		}
+		verdict.Tracks = append(verdict.Tracks, tv)
 	}
 
 	inScope := selectedIndexes(info, t)
@@ -143,6 +158,147 @@ func CanServe(info *MediaInfo, t Target) (Verdict, error) {
 	return verdict, nil
 }
 
+// transcodeVideoInputs are the codec names the transcode path decodes. This is
+// the static answer for CanServe; the engine's own Detect (B6 T8) is what proves
+// the installed ffmpeg has these decoders.
+var transcodeVideoInputs = map[string]bool{
+	"h264": true, "hevc": true, "av1": true, "vp8": true, "vp9": true,
+}
+
+// burnInFormats are the image subtitle formats the filter graph can draw into
+// the picture (plan §6). Every other image format is burn_in_unsupported.
+var burnInFormats = map[string]bool{"pgs": true, "vobsub": true}
+
+// canServeTranscode decides a Target with Transcode set (plan §4.4). The input
+// errors come first and do not depend on the engine: a transcode that could
+// never be named or run is an error whether or not ffmpeg is installed.
+//
+// Only the selected video, the selected audio and the burn-in subtitle are
+// transcoded. Other video and audio tracks are not_selected and out of scope,
+// and other image subtitles are subtitle_image_based and out of scope, so they
+// do not make the verdict fail. Text subtitles keep the remux rules.
+func canServeTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
+	if err := checkTranscodeTarget(t); err != nil {
+		return Verdict{}, err
+	}
+	burn := t.Transcode.BurnSubtitle
+	burnIdx := -1
+	if burn > 0 {
+		burnIdx = pickTrack(info, TrackSubtitle, burn)
+		if burnIdx < 0 {
+			return Verdict{}, fmt.Errorf("vod: transcode burn subtitle %d is not a subtitle track", burn)
+		}
+		if t.Subtitle == burn {
+			return Verdict{}, fmt.Errorf("vod: transcode burns subtitle %d and also selects it", burn)
+		}
+	}
+
+	verdict := Verdict{
+		Mode:   ModeTranscode,
+		Tracks: make([]TrackVerdict, 0, len(info.Tracks)),
+	}
+	if !transcodeOn {
+		for i := range info.Tracks {
+			verdict.Tracks = append(verdict.Tracks, TrackVerdict{
+				Index:  info.Tracks[i].Index,
+				Reason: ReasonTranscodeUnavailable,
+			})
+		}
+		return verdict, nil
+	}
+
+	videoIdx := pickTrack(info, TrackVideo, t.Video)
+	audioIdx := -1
+	if t.Audio > 0 {
+		audioIdx = pickTrack(info, TrackAudio, t.Audio)
+	}
+	inSelection := selectedIndexes(info, t)
+
+	ok := true
+	for i := range info.Tracks {
+		tr := &info.Tracks[i]
+		var (
+			served, burnIn, inScope bool
+			reason                  Reason
+			mode                    Mode
+		)
+		switch {
+		case i == videoIdx:
+			served, reason = transcodeVideoVerdict(tr)
+			mode, inScope = ModeTranscode, true
+		case i == audioIdx:
+			served, mode, inScope = true, ModeTranscode, true
+		case tr.Type == TrackVideo || tr.Type == TrackAudio:
+			reason = ReasonNotSelected
+		case i == burnIdx:
+			served, burnIn, reason = burnVerdict(tr)
+			mode, inScope = ModeTranscode, true
+		case tr.Type == TrackSubtitle && capability.ImageBasedSubtitle(subtitleFormatOf(tr)):
+			reason = ReasonSubtitleImageBased
+		default:
+			served, reason = trackVerdict(tr, t.Protocol, t.Packager, true)
+			mode, inScope = ModeRemux, inSelection[i]
+		}
+		tv := TrackVerdict{Index: tr.Index, Served: served, Reason: reason, BurnIn: burnIn}
+		if served {
+			tv.Mode = mode
+		}
+		if inScope && !served {
+			ok = false
+		}
+		verdict.Tracks = append(verdict.Tracks, tv)
+	}
+	verdict.OK = ok
+	return verdict, nil
+}
+
+// checkTranscodeTarget holds the input rules that need no MediaInfo, so Location
+// and CanServe refuse the same Targets (plan §4.4 rules 2 and 3).
+func checkTranscodeTarget(t Target) error {
+	if t.Protocol != ProtocolHLS || t.Packager != PackagerMPEGTS {
+		return fmt.Errorf("%w: transcode needs hls+mpegts, not %s+%s", ErrUnsupportedFormat, t.Protocol, t.Packager)
+	}
+	if t.Video == 0 {
+		return errors.New("vod: transcode target needs a video track; audio 0 means no audio")
+	}
+	if err := t.Transcode.toSpec().Validate(); err != nil {
+		return fmt.Errorf("vod: transcode target: %w", err)
+	}
+	return nil
+}
+
+// toSpec converts the public spec to the internal one that owns the rules and the
+// URL token.
+func (s *TranscodeSpec) toSpec() spec.Spec {
+	return spec.Spec{
+		VideoCodec:    s.VideoCodec,
+		MaxHeight:     s.MaxHeight,
+		MaxBitrateBPS: s.MaxBitrateBPS,
+		BurnSubtitle:  s.BurnSubtitle,
+	}
+}
+
+// transcodeVideoVerdict decides the selected video of a transcode. HDR is
+// refused because this build has no tone mapping.
+func transcodeVideoVerdict(tr *Track) (bool, Reason) {
+	if !transcodeVideoInputs[tr.CodecName] {
+		return false, ReasonCodecUnsupportedForTarget
+	}
+	if tr.Video != nil && tr.Video.HDR != "" {
+		return false, ReasonHDRUnsupported
+	}
+	return true, ""
+}
+
+// burnVerdict decides the burn-in subtitle: served and drawn into the picture
+// when the format can be drawn, otherwise refused.
+func burnVerdict(tr *Track) (served, burnIn bool, reason Reason) {
+	if burnInFormats[subtitleFormatOf(tr)] {
+		return true, true, ""
+	}
+	return false, false, ReasonBurnInUnsupported
+}
+
 // trackVerdict decides one track. hasAV is false for a subtitle-only asset,
 // where the HLS master does not exist and the DASH MPD lists only text.
 func trackVerdict(tr *Track, protocol Protocol, packager Packager, hasAV bool) (bool, Reason) {
@@ -153,15 +309,7 @@ func trackVerdict(tr *Track, protocol Protocol, packager Packager, hasAV bool) (
 		}
 		return false, ReasonCodecUnsupportedForTarget
 	case TrackSubtitle:
-		format := tr.SubtitleFormat
-		if format == "" {
-			format = tr.CodecName
-		}
-		// The container's own spelling for SRT is "subrip"; the capability
-		// table uses the Probe/SubtitleFormat names.
-		if format == "subrip" {
-			format = "srt"
-		}
+		format := subtitleFormatOf(tr)
 		if capability.ImageBasedSubtitle(format) {
 			return false, ReasonSubtitleImageBased
 		}
@@ -181,6 +329,21 @@ func trackVerdict(tr *Track, protocol Protocol, packager Packager, hasAV bool) (
 		return true, ""
 	}
 	return false, ReasonContainerUnsupported
+}
+
+// subtitleFormatOf is the format name the capability table and the burn-in
+// check use for a subtitle track.
+func subtitleFormatOf(tr *Track) string {
+	format := tr.SubtitleFormat
+	if format == "" {
+		format = tr.CodecName
+	}
+	// The container's own spelling for SRT is "subrip"; the capability
+	// table uses the Probe/SubtitleFormat names.
+	if format == "subrip" {
+		format = "srt"
+	}
+	return format
 }
 
 // validateTrackNumber accepts 0 (default) or an existing per-type Number.

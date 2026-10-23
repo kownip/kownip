@@ -16,6 +16,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"strings"
 	"testing"
 
@@ -739,4 +740,337 @@ func manifestArtifact(target Target) string {
 
 func cellName(id string, target Target) string {
 	return id + "|" + string(target.Protocol) + "|" + string(target.Packager)
+}
+
+// Transcode verdicts (plan §4.4). The corpus rows use the real Probe output;
+// the synthetic rows build the cases the corpus does not have (PGS, HDR, a
+// codec the transcode path cannot decode).
+
+// wantTrackVerdict is one expected TrackVerdict, in MediaInfo track order.
+type wantTrackVerdict struct {
+	served bool
+	reason Reason
+	mode   Mode
+	burnIn bool
+}
+
+type transcodeCase struct {
+	name   string
+	info   *MediaInfo
+	target Target
+	err    error // non-nil: CanServe fails with an error wrapping this (or any error when it is errAny)
+	ok     bool
+	tracks []wantTrackVerdict
+}
+
+var errAny = errors.New("any error")
+
+// transcodeTarget is hls+mpegts with a transcode spec; the Video/Audio/Subtitle
+// and OnlySelected fields are set per case.
+func transcodeTarget(spec TranscodeSpec) Target {
+	return Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Transcode: &spec}
+}
+
+func withSelection(t Target, video, audio, subtitle int, only bool) Target {
+	t.Video, t.Audio, t.Subtitle, t.OnlySelected = video, audio, subtitle, only
+	return t
+}
+
+// transcodeSyntheticPGS: h264 SDR video, aac, a PGS track (1), a WebVTT track (2)
+// and a second PGS track (3).
+func transcodeSyntheticPGS() *MediaInfo {
+	return &MediaInfo{Container: "matroska", Tracks: []Track{
+		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "h264", Default: true, Video: &VideoInfo{Width: 1920, Height: 1080}},
+		{Index: 1, Number: 1, Type: TrackAudio, CodecName: "aac", Default: true},
+		{Index: 2, Number: 1, Type: TrackSubtitle, CodecName: "hdmv_pgs_subtitle", SubtitleFormat: "pgs"},
+		{Index: 3, Number: 2, Type: TrackSubtitle, CodecName: "webvtt", SubtitleFormat: "webvtt"},
+		{Index: 4, Number: 3, Type: TrackSubtitle, CodecName: "hdmv_pgs_subtitle", SubtitleFormat: "pgs"},
+	}}
+}
+
+// transcodeSyntheticHDR: an HDR10 HEVC video with AAC.
+func transcodeSyntheticHDR() *MediaInfo {
+	return &MediaInfo{Container: "matroska", Tracks: []Track{
+		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "hevc", Default: true, Video: &VideoInfo{Width: 3840, Height: 2160, HDR: "hdr10"}},
+		{Index: 1, Number: 1, Type: TrackAudio, CodecName: "aac", Default: true},
+	}}
+}
+
+// transcodeSyntheticMPEG4: a video codec outside the transcode input list.
+func transcodeSyntheticMPEG4() *MediaInfo {
+	return &MediaInfo{Container: "matroska", Tracks: []Track{
+		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "mpeg4", Default: true, Video: &VideoInfo{Width: 640, Height: 480}},
+		{Index: 1, Number: 1, Type: TrackAudio, CodecName: "aac", Default: true},
+	}}
+}
+
+func transcodeCorpus(t *testing.T, name string) *MediaInfo {
+	t.Helper()
+	dir := probeCorpusDir(t)
+	e := probeNewEngine(t, source.DirSource{Root: dir})
+	asset, version, err := e.ProbeAsset(context.Background(), name)
+	if err != nil {
+		t.Fatalf("ProbeAsset(%s): %v", name, err)
+	}
+	return mediaInfoFromAsset(asset, version)
+}
+
+func transcodeCases(t *testing.T) []transcodeCase {
+	h264 := TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}
+	avcAAC := transcodeCorpus(t, "avc_aac.mp4")
+	hevcAAC := transcodeCorpus(t, "hevc_aac.mp4")
+	avcAC3 := transcodeCorpus(t, "avc_ac3.mp4")
+	vp9Opus := transcodeCorpus(t, "vp9_opus.mp4")
+	subs := transcodeCorpus(t, "avc_aac_subs.mkv")
+	pgs := transcodeSyntheticPGS()
+	hdr := transcodeSyntheticHDR()
+	mpeg4 := transcodeSyntheticMPEG4()
+
+	av := func(served bool, reason Reason) wantTrackVerdict {
+		if served {
+			return wantTrackVerdict{served: true, mode: ModeTranscode}
+		}
+		return wantTrackVerdict{reason: reason}
+	}
+	remux := wantTrackVerdict{served: true, mode: ModeRemux}
+	imageOut := wantTrackVerdict{reason: ReasonSubtitleImageBased}
+	notSelected := wantTrackVerdict{reason: ReasonNotSelected}
+	burn := wantTrackVerdict{served: true, mode: ModeTranscode, burnIn: true}
+	burnRefused := wantTrackVerdict{reason: ReasonBurnInUnsupported}
+	ok := wantTrackVerdict{served: true, mode: ModeTranscode}
+
+	return []transcodeCase{
+		// Corpus fixtures: the selected video and audio transcode, and the
+		// other A/V tracks of the file are not_selected.
+		{
+			name: "avc_aac video and audio", info: avcAAC,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok},
+		},
+		{
+			name: "avc_aac no audio is an explicit choice", info: avcAAC,
+			target: withSelection(transcodeTarget(h264), 1, 0, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, notSelected},
+		},
+		{
+			name: "avc_aac OnlySelected false keeps the selection and the rest is not in scope", info: avcAAC,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, false),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok},
+		},
+		{
+			name: "hevc_aac: hevc input is decodable", info: hevcAAC,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok},
+		},
+		{
+			name: "avc_ac3: ac3 audio is transcoded to aac", info: avcAC3,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok},
+		},
+		{
+			name: "vp9_opus: vp9 input is decodable", info: vp9Opus,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok},
+		},
+		{
+			name: "avc_aac_subs text subtitle keeps the remux rule", info: subs,
+			target: withSelection(transcodeTarget(h264), 1, 1, 3, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok, remux, remux, remux},
+		},
+		{
+			name: "avc_aac_subs OnlySelected false keeps every text subtitle in scope", info: subs,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, false),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok, remux, remux, remux},
+		},
+		{
+			name: "avc_aac_subs burning a text subtitle is refused", info: subs,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", BurnSubtitle: 2}), 1, 1, 0, true),
+			ok:     false, tracks: []wantTrackVerdict{ok, ok, remux, burnRefused, remux},
+		},
+
+		// Synthetic PGS track. A burn-in is in scope; other image subtitles are
+		// not, so they do not make the verdict fail.
+		{
+			name: "pgs burn-in with OnlySelected: other image subtitle is not in scope", info: pgs,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, BurnSubtitle: 1}), 1, 1, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok, burn, remux, imageOut},
+		},
+		{
+			name: "pgs burn-in with OnlySelected false: the webvtt track is in scope and served", info: pgs,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", BurnSubtitle: 3}), 1, 1, 0, false),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok, imageOut, remux, burn},
+		},
+		{
+			name: "burn-in of a webvtt track is burn_in_unsupported", info: pgs,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", BurnSubtitle: 2}), 1, 1, 0, true),
+			ok:     false, tracks: []wantTrackVerdict{ok, ok, imageOut, burnRefused, imageOut},
+		},
+		{
+			name: "burn-in and a selected subtitle must be different tracks", info: pgs,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", BurnSubtitle: 1}), 1, 1, 1, true),
+			err:    errAny,
+		},
+		{
+			name: "burn-in naming no subtitle track is an error", info: pgs,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", BurnSubtitle: 9}), 1, 1, 0, true),
+			err:    errAny,
+		},
+
+		// HDR and codecs the transcode path cannot decode are refused for the
+		// selected video.
+		{
+			name: "hdr source is refused: no tone mapping", info: hdr,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, true),
+			ok:     false, tracks: []wantTrackVerdict{{reason: ReasonHDRUnsupported}, ok},
+		},
+		{
+			name: "undecodable video codec is refused for the target", info: mpeg4,
+			target: withSelection(transcodeTarget(h264), 1, 1, 0, true),
+			ok:     false, tracks: []wantTrackVerdict{av(false, ReasonCodecUnsupportedForTarget), ok},
+		},
+
+		// Input errors, which are errors and not verdicts.
+		{
+			name: "video codec other than h264 is an error", info: avcAAC,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "hevc"}), 1, 1, 0, true),
+			err:    errAny,
+		},
+		{
+			name: "video 0 is an error: transcode names its video", info: avcAAC,
+			target: withSelection(transcodeTarget(h264), 0, 1, 0, true),
+			err:    errAny,
+		},
+		{
+			name: "max height above 2160 is an error", info: avcAAC,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", MaxHeight: 4322}), 1, 1, 0, true),
+			err:    errAny,
+		},
+		{
+			name: "max height that is odd is an error", info: avcAAC,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", MaxHeight: 721}), 1, 1, 0, true),
+			err:    errAny,
+		},
+		{
+			name: "bitrate that is not a multiple of 1000 is an error", info: avcAAC,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", MaxBitrateBPS: 3_000_500}), 1, 1, 0, true),
+			err:    errAny,
+		},
+		{
+			name: "bitrate below 100 kbps is an error", info: avcAAC,
+			target: withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", MaxBitrateBPS: 99_000}), 1, 1, 0, true),
+			err:    errAny,
+		},
+		{
+			name: "transcode on hls+fmp4 is unsupported", info: avcAAC,
+			target: withSelection(Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Transcode: &TranscodeSpec{VideoCodec: "h264"}}, 1, 1, 0, true),
+			err:    ErrUnsupportedFormat,
+		},
+		{
+			name: "transcode on dash+webm is unsupported", info: avcAAC,
+			target: withSelection(Target{Protocol: ProtocolDASH, Packager: PackagerWebM, Transcode: &TranscodeSpec{VideoCodec: "h264"}}, 1, 1, 0, true),
+			err:    ErrUnsupportedFormat,
+		},
+	}
+}
+
+func TestCanServeTranscodeRules(t *testing.T) {
+	for _, tc := range transcodeCases(t) {
+		t.Run(tc.name, func(t *testing.T) {
+			v, err := CanServe(tc.info, tc.target)
+			if tc.err != nil {
+				if err == nil {
+					t.Fatalf("CanServe error = nil, want %v; verdict %+v", tc.err, v)
+				}
+				if tc.err != errAny && !errors.Is(err, tc.err) {
+					t.Fatalf("CanServe error = %v, want %v", err, tc.err)
+				}
+				return
+			}
+			if err != nil {
+				t.Fatalf("CanServe: %v", err)
+			}
+			if v.Mode != ModeTranscode {
+				t.Errorf("verdict Mode = %q, want %q", v.Mode, ModeTranscode)
+			}
+			if v.OK != tc.ok {
+				t.Errorf("OK = %v, want %v: %+v", v.OK, tc.ok, v.Tracks)
+			}
+			if len(v.Tracks) != len(tc.tracks) {
+				t.Fatalf("tracks = %d, want %d", len(v.Tracks), len(tc.tracks))
+			}
+			for i, want := range tc.tracks {
+				got := v.Tracks[i]
+				if got.Served != want.served || got.Reason != want.reason || got.Mode != want.mode || got.BurnIn != want.burnIn {
+					t.Errorf("track %d = %+v, want served=%v reason=%q mode=%q burnIn=%v",
+						i, got, want.served, want.reason, want.mode, want.burnIn)
+				}
+			}
+		})
+	}
+}
+
+// TestCanServeTranscodeUnavailable: without ffmpeg (the engine's availability
+// is off, which is the only state until the transcode wiring lands) every
+// transcode Target is refused as transcode_unavailable, not an error. Input
+// errors still come first, because they do not depend on the engine.
+func TestCanServeTranscodeUnavailable(t *testing.T) {
+	avcAAC := transcodeCorpus(t, "avc_aac.mp4")
+	target := withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264", MaxHeight: 720}), 1, 1, 0, true)
+
+	off := &Engine{}
+	v, err := off.CanServe(avcAAC, target)
+	if err != nil {
+		t.Fatalf("Engine.CanServe: %v", err)
+	}
+	if v.OK || v.Mode != ModeTranscode {
+		t.Errorf("OK = %v, Mode = %q; want OK false, Mode transcode", v.OK, v.Mode)
+	}
+	for i, tv := range v.Tracks {
+		if tv.Served || tv.Reason != ReasonTranscodeUnavailable || tv.Mode != "" {
+			t.Errorf("track %d = %+v, want refused as %q", i, tv, ReasonTranscodeUnavailable)
+		}
+	}
+
+	if _, err := off.CanServe(avcAAC, withSelection(transcodeTarget(TranscodeSpec{VideoCodec: "h264"}), 0, 1, 0, true)); err == nil {
+		t.Error("video 0 with a transcode on a disabled engine: error = nil, want the input error")
+	}
+
+	// The same target on an engine with the availability on gives the
+	// package-level answer: the static table, as if ffmpeg were present.
+	on := &Engine{transcodeOn: true}
+	got, err := on.CanServe(avcAAC, target)
+	if err != nil {
+		t.Fatalf("Engine.CanServe (enabled): %v", err)
+	}
+	want, err := CanServe(avcAAC, target)
+	if err != nil {
+		t.Fatalf("CanServe: %v", err)
+	}
+	if !reflect.DeepEqual(got, want) || !got.OK {
+		t.Errorf("enabled engine = %+v, want the package answer %+v", got, want)
+	}
+}
+
+// TestCanServeRemuxModeIsRemux: a remux verdict sets Mode remux on every served
+// track and leaves it empty on a refused one, and the matrix is version 5.
+func TestCanServeRemuxModeIsRemux(t *testing.T) {
+	if CapabilitiesVersion != 5 || CapabilityMatrix().Version != 5 {
+		t.Errorf("CapabilitiesVersion = %d, matrix version %d; want 5", CapabilitiesVersion, CapabilityMatrix().Version)
+	}
+	subs := transcodeCorpus(t, "avc_aac_subs.mkv")
+	v, err := CanServe(subs, Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for i, tv := range v.Tracks {
+		switch {
+		case tv.Served && tv.Mode != ModeRemux:
+			t.Errorf("track %d served with Mode %q, want remux", i, tv.Mode)
+		case !tv.Served && tv.Mode != "":
+			t.Errorf("track %d refused with Mode %q, want empty", i, tv.Mode)
+		}
+	}
+	if v.Mode != ModeRemux {
+		t.Errorf("verdict Mode = %q, want remux", v.Mode)
+	}
 }

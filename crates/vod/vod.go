@@ -140,6 +140,74 @@ type Options struct {
 	// when the timeout expires, remaining Files are force-closed and Close
 	// returns an error wrapping ErrCloseTimeout.
 	CloseTimeout time.Duration
+
+	// Transcode configures on-demand transcoding (B6). The zero value
+	// disables it: CanServe refuses transcode Targets with
+	// transcode_unavailable and the handler answers 404 for -q URLs.
+	Transcode TranscodeOptions
+}
+
+// TranscodeOptions configures on-demand transcoding. Every zero value is the
+// documented default; a negative duration or count is an error in New.
+type TranscodeOptions struct {
+	FFmpegPath     string        // "" disables transcoding; checked by New
+	Storage        Storage       // where finished segments live; "" = StorageDisk (D14)
+	WorkDir        string        // StorageDisk only: "" = os.TempDir()/vod-transcode; vod owns it (§7.4b)
+	MaxConcurrent  int           // running ffmpeg processes; 0 = unlimited
+	IdleTimeout    time.Duration // a run no request has used for this long is stopped; 0 = 60 s
+	SegmentTimeout time.Duration // longest a request waits for its segment; 0 = 30 s
+	CacheBytes     int64         // cap for finished segments; 0 = disk: min(4 GiB, 1/4 of WorkDir's filesystem), memory: 512 MiB (§7.4b)
+	MaxAhead       int           // segments a run may get ahead of the last request before it pauses; 0 = 15
+	Threads        int           // ffmpeg -threads; 0 = ffmpeg's default
+	Preset         string        // x264 preset; "" = "veryfast"
+}
+
+// Storage is where finished transcoded segments are kept (server-wide). Both
+// are caches: nothing is kept past Close.
+type Storage string
+
+const (
+	StorageDisk   Storage = "disk"   // files under TranscodeOptions.WorkDir
+	StorageMemory Storage = "memory" // vod's own memory; WorkDir is unused
+)
+
+// x264Presets are the names x264 accepts for --preset.
+var x264Presets = map[string]bool{
+	"ultrafast": true, "superfast": true, "veryfast": true, "faster": true,
+	"fast": true, "medium": true, "slow": true, "slower": true,
+	"veryslow": true, "placebo": true,
+}
+
+// validateTranscode rejects options that could never mean anything. It does not
+// look at ffmpeg: the binary is checked when transcoding is set up (plan D10).
+func validateTranscode(o TranscodeOptions) error {
+	switch o.Storage {
+	case "", StorageDisk, StorageMemory:
+	default:
+		return fmt.Errorf("vod: Options.Transcode.Storage %q: want %q or %q", o.Storage, StorageDisk, StorageMemory)
+	}
+	if o.IdleTimeout < 0 {
+		return fmt.Errorf("vod: Options.Transcode.IdleTimeout %v is negative", o.IdleTimeout)
+	}
+	if o.SegmentTimeout < 0 {
+		return fmt.Errorf("vod: Options.Transcode.SegmentTimeout %v is negative", o.SegmentTimeout)
+	}
+	if o.MaxConcurrent < 0 {
+		return fmt.Errorf("vod: Options.Transcode.MaxConcurrent %d is negative", o.MaxConcurrent)
+	}
+	if o.CacheBytes < 0 {
+		return fmt.Errorf("vod: Options.Transcode.CacheBytes %d is negative", o.CacheBytes)
+	}
+	if o.MaxAhead < 0 {
+		return fmt.Errorf("vod: Options.Transcode.MaxAhead %d is negative", o.MaxAhead)
+	}
+	if o.Threads < 0 {
+		return fmt.Errorf("vod: Options.Transcode.Threads %d is negative", o.Threads)
+	}
+	if o.Preset != "" && !x264Presets[o.Preset] {
+		return fmt.Errorf("vod: Options.Transcode.Preset %q is not an x264 preset", o.Preset)
+	}
+	return nil
 }
 
 // IndexDialect selects the SQL flavour of Options.IndexDB. The zero value is
@@ -182,6 +250,26 @@ func (s *hookSink) requestInternal(ev httpx.RequestEvent) {
 	h.request(pub)
 }
 
+// transcodeInternal delivers a transcode event with the same panic logging as
+// the other sinks. The engine's own event is converted where it is produced
+// (B6 T8), so this takes the public type.
+func (s *hookSink) transcodeInternal(ev TranscodeEvent) {
+	if s.hooks.OnTranscode == nil {
+		return
+	}
+	user := s.hooks.OnTranscode
+	h := s.hooks
+	h.OnTranscode = func(e TranscodeEvent) {
+		defer func() {
+			if r := recover(); r != nil {
+				s.logger.Printf("vod: OnTranscode hook panic: %v", r)
+			}
+		}()
+		user(e)
+	}
+	h.transcode(ev)
+}
+
 func (s *hookSink) loadInternal(ev httpx.LoadEvent) {
 	if s.hooks.OnLoad == nil {
 		return
@@ -212,6 +300,10 @@ type Engine struct {
 	engine       *httpx.Engine
 	logger       *log.Logger
 	closeTimeout time.Duration
+	// transcodeOn is whether this engine can run transcodes. It stays false
+	// until the transcode wiring sets it (B6 T8), so every transcode Target is
+	// refused with transcode_unavailable.
+	transcodeOn bool
 }
 
 // Handler returns the HTTP handler serving the library URL grammar
@@ -334,7 +426,7 @@ func (e *Engine) Capabilities() Capabilities { return CapabilityMatrix() }
 // CanServe reports whether t can serve info, the same answer as the
 // package-level CanServe.
 func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error) {
-	return CanServe(info, t)
+	return canServe(info, t, e.transcodeOn)
 }
 
 // Location returns the relative path of the manifest for id and t, the same
@@ -374,6 +466,9 @@ func New(opts Options) (*Engine, error) {
 	}
 	if opts.Root == "" && opts.Source == nil {
 		return nil, errors.New("vod: exactly one of Options.Root or Options.Source must be set")
+	}
+	if err := validateTranscode(opts.Transcode); err != nil {
+		return nil, err
 	}
 	var src source.Source
 	if opts.Root != "" {
