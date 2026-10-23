@@ -321,8 +321,8 @@ the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it
   from playback telemetry (persisted estimates, no active probes) for quality/transcode defaults once B5 exists.
   Transcode pre-negotiation waits on B5.
 - Burn-in of image-based subtitles (PGS) via transcode, for clients that cannot render PGS (browsers, most
-  TVs); blocked on vod B5. Playback request gains `burn_subtitle: <track number>`; the response points at a
-  transcoded stream with the subtitle in the picture (no toggling, costs server CPU). Revisit when B5 lands.
+  TVs); blocked on vod transcode support (no vod backlog item yet; vod B5 is thumbnails). Playback request gains `burn_subtitle: <track number>`; the response points at a
+  transcoded stream with the subtitle in the picture (no toggling, costs server CPU). Revisit when vod has transcode.
 - vod-dependent: transcode, thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
 ## Open questions for the user
