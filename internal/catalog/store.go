@@ -24,6 +24,17 @@ func NewStore(database *sql.DB) *Store {
 
 func (s *Store) q(query string) string { return db.Rebind(s.conn, query) }
 
+// sortCol is sort_title as ORDER BY and cursor comparisons need it. Postgres
+// sorts text by the database's locale collation, which puts "Æon" among the
+// As; SQLite sorts by bytes, which puts it after Z. COLLATE "C" gives Postgres
+// byte order too, so the browse order and cursors agree on both.
+func (s *Store) sortCol() string {
+	if db.IsPostgres(s.conn) {
+		return `sort_title COLLATE "C"`
+	}
+	return "sort_title"
+}
+
 // newID returns a random UUID (version 4).
 func newID() string {
 	var b [16]byte

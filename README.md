@@ -75,3 +75,21 @@ movies; `GET /api/v1/continue-watching` items carry `next_episode` for episodes.
 endpoint. `/video/` is the vod media handler and only answers to the signed links the playback endpoint
 returns (valid for `MOSS_PLAYBACK_LINK_TTL`, default 6h; a signed link is not authentication), `/healthz` the health check; nothing else is
 served yet.
+
+## Development and testing
+
+`go test ./...` runs the suite against in-memory SQLite and needs nothing else. The store
+tests can also run against Postgres, which is how a Postgres-only portability bug gets caught.
+Start a throwaway server and point the suite at it:
+
+```sh
+docker run -d --rm --name moss-test-pg -e POSTGRES_PASSWORD=moss -e POSTGRES_DB=moss \
+  -p 127.0.0.1:55432:5432 postgres:17
+export MOSS_TEST_POSTGRES_DSN='postgres://postgres:moss@127.0.0.1:55432/moss?sslmode=disable'
+go test -count=1 -p 1 ./...
+docker rm -f moss-test-pg
+```
+
+Each test gets its own schema (`moss_t_*`), migrated on open and dropped when the test ends,
+so `-p 1` is only there to keep packages from contending for the server. The helper is
+`internal/platform/db/dbtest`.

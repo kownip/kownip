@@ -6,8 +6,7 @@ import (
 	"testing"
 
 	"github.com/kownip/moss/internal/catalog"
-	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/db"
+	"github.com/kownip/moss/internal/platform/db/dbtest"
 )
 
 // newShowStore opens an in-memory catalog with one show: season 0 has two
@@ -15,14 +14,7 @@ import (
 // episode.
 func newShowStore(t *testing.T) (*catalog.Store, map[string]catalog.Episode) {
 	t.Helper()
-	database, err := db.Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatal(err)
-	}
+	database := dbtest.Open(t)
 	store := catalog.NewStore(database)
 	ctx := context.Background()
 

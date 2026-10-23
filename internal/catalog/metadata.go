@@ -13,7 +13,7 @@ import (
 // ListMovies returns every movie of the library ordered by sort title, then id.
 func (s *Store) ListMovies(ctx context.Context, libraryID string) ([]Movie, error) {
 	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+movieCols+
-		" FROM movies WHERE library_id = ? ORDER BY sort_title, id"), libraryID)
+		" FROM movies WHERE library_id = ? ORDER BY "+s.sortCol()+", id"), libraryID)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list movies: %w", err)
 	}

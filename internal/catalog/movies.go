@@ -58,10 +58,11 @@ func (s *Store) ListMoviesPage(ctx context.Context, q MovieQuery) ([]MovieListin
 		args = append(args, "%"+escapeLike(strings.ToLower(q.Search))+"%")
 	}
 	if q.After != nil {
-		query += " AND (sort_title > ? OR (sort_title = ? AND id > ?))"
+		col := s.sortCol()
+		query += " AND (" + col + " > ? OR (" + col + " = ? AND id > ?))"
 		args = append(args, q.After.SortTitle, q.After.SortTitle, q.After.ID)
 	}
-	query += " ORDER BY sort_title, id LIMIT ?"
+	query += " ORDER BY " + s.sortCol() + ", id LIMIT ?"
 	args = append(args, q.Limit)
 
 	rows, err := s.conn.QueryContext(ctx, s.q(query), args...)

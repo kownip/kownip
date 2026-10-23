@@ -11,7 +11,7 @@ import (
 // Rebind rewrites ? placeholders to $1, $2, ... when database is Postgres, so
 // queries can be written once. The query must not contain a literal ?.
 func Rebind(database *sql.DB, query string) string {
-	if _, ok := database.Driver().(*stdlib.Driver); !ok {
+	if !IsPostgres(database) {
 		return query
 	}
 	var b strings.Builder
@@ -26,4 +26,11 @@ func Rebind(database *sql.DB, query string) string {
 		b.WriteString(strconv.Itoa(n))
 	}
 	return b.String()
+}
+
+// IsPostgres reports whether database talks to Postgres rather than SQLite.
+// Queries are written for both; use this only where the dialects really differ.
+func IsPostgres(database *sql.DB) bool {
+	_, ok := database.Driver().(*stdlib.Driver)
+	return ok
 }

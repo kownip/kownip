@@ -14,20 +14,12 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
-	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/db"
+	"github.com/kownip/moss/internal/platform/db/dbtest"
 )
 
 func newTestServer(t *testing.T) (*catalog.Store, *httptest.Server) {
 	t.Helper()
-	database, err := db.Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
-	if err != nil {
-		t.Fatal(err)
-	}
-	t.Cleanup(func() { database.Close() })
-	if err := db.Migrate(context.Background(), database); err != nil {
-		t.Fatal(err)
-	}
+	database := dbtest.Open(t)
 	store := catalog.NewStore(database)
 	mux := api.NewMux()
 	New(store, slog.New(slog.NewTextHandler(io.Discard, nil))).Routes(mux)

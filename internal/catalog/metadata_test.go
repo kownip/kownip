@@ -7,6 +7,8 @@ import (
 	"reflect"
 	"testing"
 	"time"
+
+	"github.com/kownip/moss/internal/platform/db"
 )
 
 func fullUpdate() MovieUpdate {
@@ -323,9 +325,18 @@ func TestReplaceImagesAtomic(t *testing.T) {
 		t.Fatal(err)
 	}
 	// Make the second insert fail after the delete and the first insert ran.
-	if _, err := s.conn.ExecContext(ctx, `CREATE TRIGGER images_boom BEFORE INSERT ON images
-		WHEN NEW.source_url = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END`); err != nil {
-		t.Fatal(err)
+	boom := []string{`CREATE TRIGGER images_boom BEFORE INSERT ON images
+		WHEN NEW.source_url = 'boom' BEGIN SELECT RAISE(ABORT, 'boom'); END`}
+	if db.IsPostgres(s.conn) {
+		boom = []string{`CREATE FUNCTION images_boom_fn() RETURNS trigger LANGUAGE plpgsql AS $$
+			BEGIN RAISE EXCEPTION 'boom'; END $$`,
+			`CREATE TRIGGER images_boom BEFORE INSERT ON images
+			FOR EACH ROW WHEN (NEW.source_url = 'boom') EXECUTE FUNCTION images_boom_fn()`}
+	}
+	for _, stmt := range boom {
+		if _, err := s.conn.ExecContext(ctx, stmt); err != nil {
+			t.Fatal(err)
+		}
 	}
 	err := s.ReplaceImages(ctx, OwnerMovie, "m1", ImagePoster, []Image{
 		{FilePath: "new1.jpg"}, {FilePath: "new2.jpg", SourceURL: "boom"},
