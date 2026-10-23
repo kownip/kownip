@@ -301,15 +301,20 @@ func TestReferencedNeverEvicted(t *testing.T) {
 		if !ok {
 			t.Fatal("Open failed")
 		}
-		// 120 bytes with 0 held: the segment that just arrived is the only
-		// unreferenced one, so it is the one evicted.
-		c.Put("s", 1, bytes.NewReader(seg))
+		// 120 bytes with segment 0 held: the segment that just arrived must
+		// survive its own Put (stored=true means Open succeeds), so the cache
+		// stays over the cap until the reader lets go.
+		if stored, _, err := c.Put("s", 1, bytes.NewReader(seg)); !stored || err != nil {
+			t.Fatalf("Put = %v, %v", stored, err)
+		}
 		if !c.Has("s", 0) {
 			t.Fatal("a referenced segment was evicted")
 		}
-		if c.Has("s", 1) {
-			t.Fatal("expected the unreferenced new segment to be evicted over the cap")
+		fresh, ok := c.Open("s", 1)
+		if !ok {
+			t.Fatal("Open right after a stored Put failed")
 		}
+		_ = fresh.Close()
 		if got := readAll(t, held); len(got) != 60 {
 			t.Fatalf("held segment has %d bytes, want 60", len(got))
 		}
@@ -339,16 +344,18 @@ func TestOverCapWhenAllReferenced(t *testing.T) {
 
 		c.Put("s", 2, bytes.NewReader([]byte("0123456789")))
 		c.Put("s", 3, bytes.NewReader([]byte("0123456789")))
-		if c.Bytes() != 100 {
-			t.Fatalf("Bytes = %d, want 100: referenced segments must stay", c.Bytes())
+		// Segments 0 and 1 are held and segment 3 is protected during its own
+		// Put; segment 2 was the unreferenced one and went.
+		if c.Bytes() != 110 {
+			t.Fatalf("Bytes = %d, want 110: referenced segments must stay", c.Bytes())
 		}
 		if n := strings.Count(logs.String(), "over cap"); n != 1 {
 			t.Fatalf("over-cap logged %d times, want once per crossing", n)
 		}
 
 		_ = a.Close()
-		if c.Bytes() != 50 {
-			t.Fatalf("after release Bytes = %d, want 50", c.Bytes())
+		if c.Bytes() != 60 {
+			t.Fatalf("after release Bytes = %d, want 60", c.Bytes())
 		}
 		if c.Has("s", 0) || !c.Has("s", 1) {
 			t.Fatal("release did not evict the unreferenced segment")
@@ -581,4 +588,31 @@ func TestStartupLogLine(t *testing.T) {
 			}
 		})
 	}
+}
+
+// A stored Put must be openable: the cache may not evict the segment that its
+// own Put just added, even when that segment alone is over the cap.
+func TestStoredSegmentIsOpenable(t *testing.T) {
+	eachBackend(t, Config{CacheBytes: 100}, func(t *testing.T, c *Cache) {
+		big := bytes.Repeat([]byte("y"), 150)
+		stored, _, err := c.Put("s", 0, bytes.NewReader(big))
+		if err != nil || !stored {
+			t.Fatalf("Put = %v, %v", stored, err)
+		}
+		seg, ok := c.Open("s", 0)
+		if !ok {
+			t.Fatal("Open after a stored Put failed")
+		}
+		if got := readAll(t, seg); !bytes.Equal(got, big) {
+			t.Fatal("bytes differ")
+		}
+		_ = seg.Close()
+		// The next Put trims the over-cap leftover.
+		if _, _, err := c.Put("s", 1, bytes.NewReader([]byte("z"))); err != nil {
+			t.Fatal(err)
+		}
+		if c.Has("s", 0) || !c.Has("s", 1) {
+			t.Fatalf("after next Put: Has0=%v Has1=%v", c.Has("s", 0), c.Has("s", 1))
+		}
+	})
 }

@@ -201,7 +201,12 @@ func (c *Cache) Put(stream string, k int, r io.Reader) (stored bool, n int64, er
 		return false, 0, err
 	}
 	c.insertLocked(e)
+	// The new segment is held while evicting, so stored=true means Open succeeds
+	// right away: the manager's waiters Open it as soon as Put returns. If the
+	// cache is still over its cap it is trimmed by the next Put or release.
+	e.refs++
 	c.evictLocked()
+	e.refs--
 	return true, e.size, nil
 }
 
