@@ -8,6 +8,8 @@ import (
 	"context"
 	"encoding/json"
 	"fmt"
+	"io"
+	"log"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -54,7 +56,7 @@ func newRealTranscodeRig(t *testing.T, dir, ffmpeg string) *transcodeRig {
 		t.Fatal(err)
 	}
 	rig := &transcodeRig{t: t, engine: engine, mgr: mgr}
-	rig.handler = NewWithConfig(engine, nil, Config{
+	rig.handler = NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
 		OnRequest: func(ev httpx.RequestEvent) {
 			rig.mu.Lock()
 			rig.events = append(rig.events, ev)
