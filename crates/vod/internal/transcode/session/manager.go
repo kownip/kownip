@@ -307,6 +307,11 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 	now := m.now()
 	f, modTime, release, err := open(ctx)
 	if err != nil {
+		if ctx.Err() != nil {
+			// The viewer went away while the source was opening: not an encoder
+			// failure, and not a 502.
+			return nil, nil, nil, ctx.Err()
+		}
 		return nil, nil, nil, fmt.Errorf("%w: open source: %w", ErrEncoder, err)
 	}
 	m.nextRun++
