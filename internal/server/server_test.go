@@ -191,7 +191,7 @@ func TestRoutes(t *testing.T) {
 		"POST /api/v1/items/{id}/playback",
 		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
 		"GET /api/v1/continue-watching",
-		"GET /api/v1/activity",
+		"GET /api/v1/activity", "GET /api/v1/admin/dashboard",
 		"DELETE /api/v1/libraries/{id}", "PATCH /api/v1/libraries/{id}",
 		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /images/series/{id}/poster", "GET /images/series/{id}/backdrop",

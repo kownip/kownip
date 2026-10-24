@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
@@ -43,6 +44,19 @@ func New(a *app.App) *Server {
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log))).Routes(mux)
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 	a.Activity.Routes(mux)
+	dashboard.New(dashboard.Sources{
+		Ping:      a.DB.PingContext,
+		Libraries: a.Store.ListLibraries,
+		Jobs:      a.Jobs.List,
+		Activity: func(limit int) ([]any, int64) {
+			events, dropped := a.Activity.Recent(limit)
+			out := make([]any, len(events))
+			for i, e := range events {
+				out[i] = e
+			}
+			return out, dropped
+		},
+	}, log).Routes(mux)
 
 	// vod serves paths without a prefix. Every /video request must carry a
 	// valid signed token as its first segment; the middleware checks it and

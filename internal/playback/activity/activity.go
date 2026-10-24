@@ -251,6 +251,10 @@ func (r *Recorder) snapshot(limit int) ([]Event, int64) {
 	return items, r.dropped.Load()
 }
 
+// Recent returns up to limit events, newest first, and the total number of
+// dropped events. Other packages use it to summarise activity.
+func (r *Recorder) Recent(limit int) ([]Event, int64) { return r.snapshot(limit) }
+
 // Close stops the consumer, after recording the events already queued, and
 // waits for it. It is idempotent; hooks after Close are dropped silently.
 func (r *Recorder) Close() error {
