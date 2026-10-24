@@ -1,0 +1,82 @@
+# moss API contract
+
+The contract is `api/openapi.yaml` (OpenAPI 3.1, written by hand). It covers
+every registered route, plus any operation marked `x-status: proposed` that is
+specified but not built yet (none at the moment). KOW and the `nip-*` clients read this file; it is
+the source of truth for request and response shapes.
+
+## Surfaces
+
+Every operation is tagged `admin` (KOW), `user` (`nip-*` clients), or both for
+reads that both need, such as browse. Each also lists the security scheme it
+would accept: `adminToken` or `userToken`. Auth does not exist yet (every
+request is the user `local`), so the schemes are placeholders. The rule they
+record: a user token must never be accepted by an admin-only operation. A test
+checks that the tags and the schemes agree.
+
+## Validate
+
+```sh
+go test ./internal/server -run Spec
+npx @redocly/cli lint api/openapi.yaml
+```
+
+The test fails when a registered route is missing from the spec, when the spec
+lists a route that is not registered (unless it is `x-status: proposed`), when
+an operation lacks a tag or an explicit `security`, or when a `$ref` does not
+resolve. The linter checks the file against the OpenAPI schema. Both tools are
+dev-only: `npx` fetches the linter on demand, and nothing is added to the
+moss binary. The test uses `gopkg.in/yaml.v3`.
+
+## Run a mock
+
+```sh
+npx @stoplight/prism-cli mock api/openapi.yaml
+```
+
+Prism serves example data from the schemas on port 4010. Point KOW at it
+before the endpoint exists in moss. Prism enforces the placeholder security
+schemes, so send any bearer token (`-H "Authorization: Bearer x"`) or it
+answers 401. Moss itself checks nothing yet.
+
+The linter reports six warnings: no `license`, a localhost server URL, and
+four operations without a documented 4xx response. They are known and left as
+they are.
+
+## Change an endpoint
+
+Spec first:
+
+1. Edit `api/openapi.yaml`. A new endpoint goes in as `x-status: proposed`.
+2. Validate, then mock it and build the client against the mock.
+3. Implement the handler and register it in the package's `Routes`, and add the
+   route to the snapshot in `internal/server/server_test.go`.
+4. Remove `x-status: proposed`. The route test now requires the route to exist.
+5. Bump `info.version`.
+
+Handler and spec change in the same commit when you change an existing shape.
+
+## Versioning
+
+`info.version` is the spec version KOW pins. Bump the minor version for an
+additive change (new endpoint, new optional field), the patch version for a
+fix to wording or examples. Inside `/api/v1` only additive changes are made. A
+breaking change (removed or renamed field, new required request field, changed
+meaning) means a new `/api/v2`, and a major bump. To check a change against
+the last release:
+
+```sh
+git show <tag>:api/openapi.yaml > /tmp/old.yaml
+oasdiff breaking /tmp/old.yaml api/openapi.yaml
+```
+
+`oasdiff` is an optional dev tool (`go install github.com/oasdiff/oasdiff@latest`).
+Nothing runs it automatically yet: the repo has no CI.
+
+## Not covered
+
+- `/api/` is the JSON 404 for unknown paths under it; it has no operation.
+- Under `/video/`, only the token segment is part of the contract. The paths
+  below it belong to vod (`docs/vod-contract.md`).
+- `GET /api/v1/admin/dashboard` leaves out library item counts,
+  because the store cannot count items today.
