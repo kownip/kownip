@@ -9,3 +9,6 @@
   .app { display: flex; flex-direction: column; }
   .canvas { flex: 1; padding: 16px 16px 104px; }
 }
+
+.page { animation: page-in 180ms ease-out; }
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }

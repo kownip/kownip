@@ -1,4 +1,4 @@
-import { Outlet } from 'react-router'
+import { Outlet, useLocation } from 'react-router'
 import { GlobalSearchProvider } from '../hooks/useGlobalSearch'
 import { useSidebar } from '../hooks/useSidebar'
 import { ToastProvider } from '../hooks/useToast'
@@ -9,6 +9,7 @@ import './AppShell.css'
 
 export function AppShell() {
   const sidebar = useSidebar()
+  const { pathname } = useLocation()
   return (
     <GlobalSearchProvider>
       <ToastProvider>
@@ -17,7 +18,10 @@ export function AppShell() {
           <Header navOpen={sidebar.open} onToggleNav={sidebar.toggle} />
           <Sidebar />
           <main className="canvas">
-            <Outlet />
+            {/* keyed by route so each page fades in instead of switching abruptly */}
+            <div className="page" key={pathname}>
+              <Outlet />
+            </div>
           </main>
         </div>
       </ToastProvider>
