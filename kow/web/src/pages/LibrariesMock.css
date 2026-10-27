@@ -1,0 +1,139 @@
+/* The libraries redesign mock, scoped under .libs like Libraries.css. It reuses that file's table,
+   tabs, pill and banner rules and adds what only the mock has: sections, mock tags, the layout
+   switch and the drawer content. */
+
+/* layout switch: a small segmented control in the toolbar */
+.libs .mock-toolbar { justify-content: space-between; }
+.libs .mock-seg { display: inline-flex; padding: 3px; border-radius: var(--radius-control); border: 1px solid var(--glass-line); background: var(--well); }
+.libs .mock-seg button { height: 30px; padding: 0 14px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.libs .mock-seg button:hover { color: #fff; }
+.libs .mock-seg button[aria-pressed="true"] { background: #fff; color: #000; }
+
+/* stacked layout: two sections, each with its own heading and count */
+.libs .mock-section + .mock-section { margin-top: 30px; }
+.libs .mock-section-head { display: flex; align-items: baseline; gap: 10px; margin-bottom: 4px; }
+.libs .mock-section-head h2 { margin: 0; font-size: 21px; line-height: 28px; font-weight: 600; }
+.libs .mock-section-head .n { color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+
+/* mock-only bits carry a visible tag; the table puts it under the column label so narrow
+   numeric columns still fit */
+.libs .mock-tag, .libs .mock-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--control); border-radius: 6px; color: var(--faint); font-size: 12.5px; font-weight: 500; line-height: 17px; white-space: nowrap; }
+.libs .mock-table th .mock-tag { display: block; width: fit-content; margin-top: 2px; padding: 0 5px; font-size: 11.5px; line-height: 15px; color: var(--muted); }
+.libs .mock-table th.n .mock-tag { margin-left: auto; }
+.libs .mock-table th:first-child .mock-tag { margin-left: 0; }
+.libs .mock-section-head .mock-tag, .libs .drawer-section h3 .mock-tag { margin-left: 6px; vertical-align: 2px; }
+.libs .mock-badge { padding: 0 5px; font-size: 11.5px; line-height: 16px; color: var(--muted); }
+
+/* the table: same shape as the live one, columns differ by kind. The mock has more columns, so
+   figures and headers sit a step smaller than the live table's. */
+.libs .mock-table th, .libs .mock-table td { padding-left: 6px; padding-right: 6px; }
+.libs .mock-table th { color: var(--faint); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.libs .mock-table td { height: 72px; font-size: var(--fs-md); }
+.libs .mock-table td.name .nm { font-size: var(--fs-base); }
+.libs .mock-table th:first-child, .libs .mock-table td:first-child { padding-left: 16px; }
+.libs .mock-table th:last-child, .libs .mock-table td:last-child { padding-right: 16px; }
+.libs .mock-table tbody tr { cursor: pointer; }
+.libs .mock-table tbody tr:hover td { background: rgba(255, 255, 255, 0.03); }
+.libs .mock-table td.mock-last { color: var(--muted); }
+.libs .mock-table td.mock-act { overflow: visible; text-align: right; }
+.libs .mock-meta2 { display: none; }
+.libs .row-menu { width: 32px; height: 32px; margin-left: auto; }
+.libs .row-menu svg { width: 18px; height: 18px; }
+
+/* the mock column widths, one set per kind */
+.libs col.mv-name { width: 20%; }
+.libs col.mv-items { width: 6%; }
+.libs col.mv-size { width: 8%; }
+.libs col.mv-unmatched { width: 9%; }
+.libs col.mv-notprobed { width: 9%; }
+.libs col.mv-last { width: 13%; }
+.libs col.mv-progress { width: 14%; }
+.libs col.mv-state { width: 15%; }
+.libs col.mv-act { width: 6%; }
+.libs col.sh-name { width: 18%; }
+.libs col.sh-series { width: 6%; }
+.libs col.sh-seasons { width: 7%; }
+.libs col.sh-episodes { width: 8%; }
+.libs col.sh-size { width: 7%; }
+.libs col.sh-unmatched { width: 8%; }
+.libs col.sh-last { width: 13%; }
+.libs col.sh-progress { width: 13%; }
+.libs col.sh-state { width: 14%; }
+.libs col.sh-act { width: 6%; }
+
+/* progress: a line of text while walking (no total), a real x of y bar while probing or matching */
+.libs .mock-wait { color: var(--muted); font-size: var(--fs-md); }
+.libs .mock-walk { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: 18px; white-space: normal; }
+.libs .mock-bar .bar-l { margin-top: 0; font-size: var(--fs-sm); }
+.libs .mock-bar .bar { height: 6px; margin-top: 6px; border-radius: 3px; }
+.libs .mock-bar .bar i { border-radius: 3px; }
+
+/* library drawer: the same order as the brief, each section on a rule */
+.libs .drawer-section { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--rule); }
+.libs .drawer-section:first-child { border-top: 0; padding-top: 4px; }
+.libs .drawer-section h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; line-height: 22px; }
+.libs .facts { display: grid; gap: 8px; margin: 0; }
+.libs .facts div { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 10px; align-items: center; }
+.libs .facts dt { color: var(--faint); font-size: var(--fs-md); }
+.libs .facts dd { margin: 0; overflow-wrap: anywhere; }
+.libs .facts dd .pill { vertical-align: middle; }
+/* the counts as one strip split by hairlines, not four cards */
+.libs .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-radius: var(--radius-nested); background: var(--glass-line); overflow: hidden; }
+.libs .stats > div { display: grid; gap: 2px; padding: 10px 12px; background: var(--well); }
+.libs .stats .s-label { color: var(--faint); font-size: var(--fs-sm); }
+.libs .stats .s-value { font-weight: 500; font-variant-numeric: tabular-nums; }
+.libs .failed-list, .libs .job-list { list-style: none; display: grid; gap: 8px; }
+.libs .failed-list li { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--radius-nested); background: var(--well); overflow-wrap: anywhere; }
+.libs .failed-list .m { color: var(--muted); font-size: var(--fs-md); }
+.libs .job-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-nested); background: var(--well); }
+.libs .job-list .s { display: block; color: var(--muted); font-size: var(--fs-md); }
+.libs .job-list .e { display: block; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.libs .drawer-empty, .libs .drawer-note { color: var(--muted); font-size: var(--fs-md); }
+.libs .drawer-section > .btn { justify-self: start; }
+
+/* the edit form and the settings controls */
+.libs .edit-form { display: grid; gap: 12px; }
+.libs .edit-form label { display: grid; gap: 6px; color: var(--faint); font-size: var(--fs-md); }
+.libs .edit-form input, .libs .edit-form select,
+.libs .setting select, .libs .setting input { height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
+.libs .edit-form input:focus-visible, .libs .edit-form select:focus-visible,
+.libs .setting select:focus-visible, .libs .setting input:focus-visible { border-color: var(--glass-edge); }
+.libs .edit-actions { display: flex; align-items: center; gap: 12px; }
+.libs .saved { color: var(--positive); font-size: var(--fs-md); }
+
+.libs .settings-list { list-style: none; }
+.libs .setting { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 8px 16px; align-items: center; padding: 14px 0; border-top: 1px solid var(--rule); }
+.libs .setting:first-child { border-top: 0; padding-top: 4px; }
+.libs .setting-label { display: block; font-weight: 500; }
+.libs .setting .mock-badge { margin-top: 6px; }
+.libs .setting-desc { margin: 6px 0 0; color: var(--faint); font-size: var(--fs-sm); }
+.libs .setting-control { justify-self: end; display: flex; justify-content: flex-end; width: 156px; }
+.libs .setting-control input, .libs .setting-control select { width: 100%; }
+
+/* a real switch: the knob moves, and aria-checked carries the state. On is inversion, like the
+   primary action; the one data hue stays off controls. */
+.libs .switch { width: 44px; height: 26px; padding: 3px; border-radius: var(--radius-control); border: 1px solid var(--control); background: var(--surface); cursor: pointer; transition: background-color 150ms ease, border-color 150ms ease; }
+.libs .switch span { display: block; width: 18px; height: 18px; border-radius: 50%; background: var(--faint); transition: transform 150ms ease, background-color 150ms ease; }
+.libs .switch[aria-checked="true"] { background: #fff; border-color: transparent; }
+.libs .switch[aria-checked="true"] span { background: #000; transform: translateX(18px); }
+
+@media (max-width: 860px) {
+  .libs.mock-page .title-row h1 { font-size: 24px; line-height: 30px; }
+  .libs .mock-toolbar { flex-wrap: wrap; }
+  .libs .mock-section-head h2 { font-size: var(--fs-lg); }
+  .libs .mock-table td { height: auto; }
+  /* A phone row is the live page's row: name and state on top, a compact stat line, then
+     progress. The desktop columns are folded into that line rather than stacked as a form. */
+  .libs .mock-table td[data-label]:not(.state):not(.mock-progress) { display: none; }
+  .libs .mock-table td.mock-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; grid-column: 1 / -1; grid-row: 3; }
+  .libs .mock-table td.mock-progress::before { content: attr(data-label); margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+  .libs .mock-table td.mock-progress .mock-bar { flex: 1; }
+  .libs .mock-table td.name { grid-column: 1; grid-row: 1; }
+  .libs .mock-table td.state { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; }
+  .libs .mock-table td.mock-act { grid-column: 2; grid-row: 2; justify-self: end; }
+  .libs .mock-meta2 { display: block; margin-top: 4px; color: var(--muted); font-size: var(--fs-sm); }
+  .libs .mock-meta2-scan { display: block; color: var(--faint); }
+  .libs .facts div { grid-template-columns: 104px minmax(0, 1fr); }
+  .libs .mock-banner { align-items: flex-start; }
+  .libs .mock-banner svg { margin-top: 4px; }
+}

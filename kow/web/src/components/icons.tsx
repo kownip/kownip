@@ -59,6 +59,32 @@ export function SearchIcon() {
   )
 }
 
+export function GearIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M3 6h6M13 6h4M3 14h4M11 14h6" />
+      <circle cx="11" cy="6" r="2" />
+      <circle cx="9" cy="14" r="2" />
+    </svg>
+  )
+}
+
+export function DotsIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4 10h.01M10 10h.01M16 10h.01" strokeWidth="3" strokeLinecap="round" />
+    </svg>
+  )
+}
+
+export function CloseIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="m5 5 10 10M15 5 5 15" />
+    </svg>
+  )
+}
+
 export function ChevronIcon() {
   return (
     <svg className="chevron" viewBox="0 0 12 12" aria-hidden="true">

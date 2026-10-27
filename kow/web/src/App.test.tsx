@@ -110,3 +110,14 @@ test('a placeholder route renders its title and an honest line', () => {
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'API docs' })).toHaveAttribute('aria-current', 'page')
 })
+
+test('the libraries route serves the live page by default', () => {
+  renderAt('/libraries')
+  expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
+})
+
+test('?mock serves the libraries redesign mock instead', () => {
+  renderAt('/libraries?mock')
+  expect(screen.getByText(/Counts, sizes, queued state and settings are mock data/)).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Library settings' })).toBeInTheDocument()
+})
