@@ -4,7 +4,7 @@
 .icon-btn { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .icon-btn:hover, .icon-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.1); color: var(--text); }
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-.nav-toggle { width: 40px; height: 40px; margin: 0 4px; } /* smaller highlight, same footprint */
+.nav-toggle { width: 42px; height: 42px; margin: 0 3px; } /* smaller highlight, same footprint */
 .brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px; border-radius: 10px; color: var(--text); flex: none; }
 .wm { font-weight: 600; font-size: 17.5px; letter-spacing: 0.06em; }
 .hsearch { flex: 1 1 auto; display: flex; justify-content: flex-start; min-width: 0; padding: 0 16px; }
