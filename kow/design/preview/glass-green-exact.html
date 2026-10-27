@@ -1,0 +1,302 @@
+<!doctype html>
+<html lang="en">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOW · Dashboard (Nocturne Glassmorphism, green, exact)</title>
+<!-- Throwaway design preview. Static, no framework, no stack choice.
+     Built only from the verbatim StyleKit "Nocturne Glassmorphism" Hard Prompt
+     (https://www.stylekit.top/en/styles/glassmorphism), green background accent.
+     Tailwind classes in the prompt are written out as plain CSS with the same values.
+     Nothing is mixed in from the Linear kit or TOKENS.md. Content is sample data
+     shaped like the moss OpenAPI spec 0.1.0.
+     Where the prompt and an admin screen disagree, the prompt wins here; the
+     disagreements are listed in the reply, not fixed in the file. -->
+<style>
+:root {
+  /* Night scene, green accent (prompt: Background accent, third option) */
+  --night-green:#081210;
+  --moonlight:#7c9cc4;
+  --champagne:#e4b863; --champagne-bright:#f3dca8;
+  --spring:cubic-bezier(.16,1,.3,1);
+
+  --shadow-card:0 16px 40px rgba(3,7,18,.5), inset 0 1px 0 rgba(255,255,255,.22), inset 0 -1px 0 rgba(2,6,16,.35);
+  --shadow-card-hover:0 24px 64px rgba(3,7,18,.6), inset 0 1px 0 rgba(255,255,255,.32), inset 0 -1px 0 rgba(2,6,16,.35);
+  --shadow-button:0 4px 16px rgba(3,7,18,.45), inset 0 1px 0 rgba(255,255,255,.25), inset 0 -1px 0 rgba(2,6,16,.3);
+  --shadow-button-hover:0 10px 32px rgba(3,7,18,.55), inset 0 1px 0 rgba(255,255,255,.35);
+  --shadow-input-focus:0 0 0 3px rgba(228,184,99,.15), inset 0 1px 0 rgba(255,255,255,.25);
+  --blur-card:60px; --blur:40px;
+  color-scheme:dark;
+}
+@media (max-width: 767px) {
+  :root {
+    --blur-card:30px; --blur:30px;
+    --shadow-card:0 8px 24px rgba(3,7,18,.45), inset 0 1px 0 rgba(255,255,255,.18);
+  }
+}
+* { box-sizing:border-box; margin:0; }
+html { background:var(--night-green); }
+body {
+  min-height:100vh; color:#fff;
+  background:
+    radial-gradient(640px circle at 85% 12%, rgba(127,182,158,.2), transparent 60%),
+    radial-gradient(560px circle at 10% 88%, rgba(31,77,58,.35), transparent 60%),
+    var(--night-green);
+  background-attachment:fixed;
+  font-family:ui-sans-serif, system-ui, -apple-system, "Segoe UI", sans-serif;
+  font-size:14px; line-height:1.5; color:rgba(255,255,255,.8);
+  -webkit-font-smoothing:antialiased;
+}
+@media (min-width: 768px) { body { font-size:16px; } }
+
+/* Film grain: full viewport, 2.5% feTurbulence noise */
+body::after {
+  content:""; position:fixed; inset:0; pointer-events:none; z-index:50; opacity:.025;
+  background-image:url("data:image/svg+xml;utf8,<svg xmlns='http://www.w3.org/2000/svg' width='200' height='200'><filter id='n'><feTurbulence type='fractalNoise' baseFrequency='0.8' numOctaves='2' stitchTiles='stitch'/></filter><rect width='100%' height='100%' filter='url(%23n)'/></svg>");
+}
+
+h1, h2, h3 { color:#fff; font-weight:600; }
+.mono { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; color:rgba(255,255,255,.85); font-variant-numeric:tabular-nums; }
+.small { font-size:12px; line-height:16px; }
+.muted { color:rgba(255,255,255,.5); }
+a { color:inherit; text-decoration:none; }
+
+/* Interaction base */
+.spring { transition:all .5s var(--spring); }
+:focus-visible { outline:none; box-shadow:0 0 0 3px rgba(228,184,99,.18), 0 8px 24px rgba(3,7,18,.45); }
+@media (prefers-reduced-motion: reduce) {
+  * { transition:none !important; }
+  .sweep { display:none !important; }
+}
+
+/* Top navigation (prompt example 1: fixed, bg-white/6, blur 60, border-b white/10) */
+nav.top {
+  position:fixed; top:0; left:0; right:0; z-index:20;
+  background:rgba(255,255,255,.06);
+  -webkit-backdrop-filter:blur(60px) saturate(180%); backdrop-filter:blur(60px) saturate(180%);
+  border-bottom:1px solid rgba(255,255,255,.10);
+  padding:0 24px;
+}
+@media (min-width: 768px) { nav.top { padding:0 32px; } }
+nav.top .in { max-width:72rem; margin:0 auto; display:flex; align-items:center; justify-content:space-between; gap:24px; min-height:64px; }
+.logo { font-weight:600; color:#fff; font-size:20px; line-height:28px; }
+@media (min-width: 768px) { .logo { font-size:24px; line-height:32px; } }
+.logo b { color:var(--champagne); font-weight:600; }
+.links { display:flex; gap:8px; align-items:center; flex-wrap:wrap; color:rgba(255,255,255,.8); font-size:12px; line-height:16px; }
+.links a { padding:8px 12px; border-radius:16px; transition:all .5s var(--spring); }
+.links a:hover { background:rgba(255,255,255,.08); }
+.links a[aria-current="page"] { background:rgba(255,255,255,.08); color:#fff; }
+
+/* Page container */
+main { max-width:72rem; margin:0 auto; padding:calc(64px + 64px) 24px 64px; display:grid; gap:32px; }
+@media (min-width: 768px) { main { padding:calc(64px + 96px) 32px 96px; } }
+
+.head { display:flex; align-items:flex-end; justify-content:space-between; gap:24px; flex-wrap:wrap; }
+.head h1 { font-size:30px; line-height:36px; }
+@media (min-width: 768px) { .head h1 { font-size:48px; line-height:1; } }
+.head .meta { display:flex; align-items:center; gap:16px; flex-wrap:wrap; font-size:12px; line-height:16px; }
+
+/* Glass card (REQUIRED set) */
+.card {
+  position:relative; overflow:hidden;
+  padding:24px;
+  background-color:rgba(255,255,255,.08);
+  background-image:linear-gradient(to bottom, rgba(255,255,255,.12), transparent 50%);
+  -webkit-backdrop-filter:blur(var(--blur-card)) saturate(180%); backdrop-filter:blur(var(--blur-card)) saturate(180%);
+  border:1px solid rgba(255,255,255,.15);
+  border-radius:24px;
+  box-shadow:var(--shadow-card);
+  transition:all .5s var(--spring);
+}
+@media (min-width: 768px) { .card { padding:32px; } }
+.card:hover { border-color:rgba(255,255,255,.30); box-shadow:var(--shadow-card-hover); transform:translateY(-4px); }
+.card > .c { position:relative; z-index:1; }
+.card .sweep {
+  position:absolute; inset:0; pointer-events:none;
+  transform:translateX(-150%) skewX(-20deg);
+  background:linear-gradient(to right, transparent, rgba(255,255,255,.25), transparent);
+  transition:transform .7s ease-out;
+}
+.card:hover .sweep { transform:translateX(150%) skewX(-20deg); }
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  .card { background-color:rgba(255,255,255,.12); }
+  nav.top { background:rgba(255,255,255,.12); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .card, nav.top, .btn { -webkit-backdrop-filter:none; backdrop-filter:none; }
+  .card { background-color:#16233a; }
+  nav.top { background:#16233a; }
+}
+
+/* Button (REQUIRED set) */
+.btn {
+  position:relative; overflow:hidden; cursor:pointer; font:inherit; font-weight:500;
+  padding:12px 20px; color:#fff;
+  background:rgba(255,255,255,.10);
+  -webkit-backdrop-filter:blur(40px) saturate(180%); backdrop-filter:blur(40px) saturate(180%);
+  border:1px solid rgba(255,255,255,.20);
+  border-radius:16px;
+  box-shadow:var(--shadow-button);
+  transition:all .5s var(--spring);
+}
+@media (min-width: 768px) { .btn { padding:14px 24px; } }
+.btn:hover { background:rgba(255,255,255,.15); border-color:rgba(255,255,255,.35); box-shadow:var(--shadow-button-hover); transform:translateY(-2px); }
+.btn:active { transform:scale(.97); transition:all .15s ease-out; }
+.btn .sweep {
+  position:absolute; inset:0; pointer-events:none;
+  transform:translateX(-150%) skewX(-20deg);
+  background:linear-gradient(to right, transparent, rgba(255,255,255,.25), transparent);
+  transition:transform .7s ease-out;
+}
+.btn:hover .sweep { transform:translateX(150%) skewX(-20deg); }
+/* Champagne button recipe (the one accent, primary action only) */
+.btn.cta {
+  background:rgba(228,184,99,.15); border-color:rgba(228,184,99,.40); color:var(--champagne-bright);
+  box-shadow:0 4px 20px rgba(228,184,99,.15), inset 0 1px 0 rgba(243,220,168,.35);
+}
+.btn.cta:hover { background:rgba(228,184,99,.22); border-color:rgba(228,184,99,.55); }
+
+/* Note card and stat cards */
+.note { display:flex; gap:12px; align-items:center; font-size:12px; line-height:16px; padding:16px 24px; }
+.stats { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); gap:24px; }
+.stats .card .label { font-size:12px; line-height:16px; color:rgba(255,255,255,.5); }
+.stats .card .num { display:block; margin-top:8px; font-weight:600; font-size:30px; line-height:36px; color:var(--champagne); }
+.stats .card .num.plain { color:#fff; }
+.stats .card .sub { display:block; margin-top:4px; font-size:12px; line-height:16px; color:rgba(255,255,255,.8); }
+@media (max-width: 1023px) { .stats { grid-template-columns:repeat(2, minmax(0,1fr)); } }
+@media (max-width: 599px) { .stats { grid-template-columns:minmax(0,1fr); } }
+
+section.block { display:grid; gap:24px; }
+section.block > h2 { font-size:24px; line-height:32px; display:flex; justify-content:space-between; align-items:baseline; gap:16px; flex-wrap:wrap; }
+@media (min-width: 768px) { section.block > h2 { font-size:30px; line-height:36px; } }
+section.block > h2 small { font-size:12px; line-height:16px; font-weight:400; color:rgba(255,255,255,.5); }
+
+.scroll { overflow-x:auto; margin:0 -4px; padding:0 4px; }
+table { width:100%; border-collapse:collapse; font-size:14px; }
+th { text-align:left; font-size:12px; line-height:16px; font-weight:500; color:rgba(255,255,255,.5); padding:0 16px 12px 0; border-bottom:1px solid rgba(255,255,255,.15); white-space:nowrap; }
+td { padding:12px 16px 12px 0; border-bottom:1px solid rgba(255,255,255,.15); vertical-align:middle; white-space:nowrap; color:rgba(255,255,255,.8); }
+td:first-child { white-space:normal; color:#fff; }
+th:last-child, td:last-child { padding-right:0; }
+tr:last-child td { border-bottom:0; padding-bottom:0; }
+td.num, th.num { text-align:right; }
+td.wrap { white-space:normal; min-width:180px; max-width:280px; overflow-wrap:anywhere; }
+td.path { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; }
+tbody tr { transition:background .5s var(--spring); }
+tbody tr:hover { background:rgba(255,255,255,.08); }
+
+/* Status: colourless glass chip, state carried by shape and text.
+   (One accent only; no green/amber/red.) */
+.badge { display:inline-flex; align-items:center; gap:8px; padding:4px 12px; border-radius:16px; border:1px solid rgba(255,255,255,.15); background:rgba(255,255,255,.06); color:#fff; font-size:12px; line-height:16px; font-weight:500; white-space:nowrap; }
+.badge svg { width:10px; height:10px; flex:none; }
+.bar { width:120px; height:6px; border-radius:16px; background:rgba(255,255,255,.08); overflow:hidden; display:inline-block; vertical-align:middle; margin-right:12px; box-shadow:inset 0 1px 0 rgba(2,6,16,.3); }
+.bar i { display:block; height:100%; border-radius:16px; background:var(--moonlight); }
+.errtxt { color:#fff; }
+.errtxt b { font-weight:600; }
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-ok" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></symbol>
+  <symbol id="i-run" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" fill="currentColor"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 10 10"><path d="M5 1l4.3 8H.7z" fill="currentColor"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1" fill="currentColor"/></symbol>
+</svg>
+
+<nav class="top" aria-label="Main">
+  <div class="in">
+    <a href="#" class="logo">KOW<b>.</b></a>
+    <div class="links">
+      <a href="#" aria-current="page">Dashboard</a>
+      <a href="#">Libraries</a>
+      <a href="#">Jobs</a>
+      <a href="#">Activity</a>
+      <a href="#">Metrics</a>
+    </div>
+  </div>
+</nav>
+
+<main>
+  <div class="head">
+    <h1>Dashboard</h1>
+    <div class="meta">
+      <span class="mono">moss at /api</span>
+      <span>Updated 4 s ago</span>
+      <button type="button" class="btn cta"><span class="sweep"></span><span style="position:relative">Refresh</span></button>
+    </div>
+  </div>
+
+  <div class="card note" role="note">
+    <span class="sweep"></span>
+    <svg width="10" height="10" style="position:relative"><use href="#i-warn"/></svg>
+    <span class="c">Sample data in the shape of the moss spec 0.1.0. Nothing here comes from a running server.</span>
+  </div>
+
+  <div class="stats">
+    <div class="card"><span class="sweep"></span><div class="c">
+      <span class="label">Server</span>
+      <span class="num plain" style="display:flex;align-items:center;gap:12px"><svg width="12" height="12" style="color:var(--champagne)"><use href="#i-ok"/></svg>Healthy</span>
+      <span class="sub">checked just now</span>
+    </div></div>
+    <div class="card"><span class="sweep"></span><div class="c">
+      <span class="label">Libraries</span>
+      <span class="num">2</span>
+      <span class="sub">1 movies, 1 shows</span>
+    </div></div>
+    <div class="card"><span class="sweep"></span><div class="c">
+      <span class="label">Jobs running</span>
+      <span class="num">1</span>
+      <span class="sub">of 4 kept in memory</span>
+    </div></div>
+    <div class="card"><span class="sweep"></span><div class="c">
+      <span class="label">Last vod request</span>
+      <span class="num plain mono" style="font-size:24px;line-height:32px;color:#fff">200</span>
+      <span class="sub">12 s ago</span>
+    </div></div>
+  </div>
+
+  <section class="block" aria-labelledby="h-lib">
+    <h2 id="h-lib">Libraries <small>GET /api/v1/libraries</small></h2>
+    <div class="card"><span class="sweep"></span><div class="c scroll">
+      <table>
+        <thead><tr><th>Name</th><th>Kind</th><th>Path</th><th class="num">Scan every</th><th>Last scan</th><th></th></tr></thead>
+        <tbody>
+          <tr><td>Movies</td><td>movies</td><td class="path mono">/media/library/movies</td><td class="num mono">6 h</td><td>2 h ago</td><td><span class="badge"><svg><use href="#i-ok"/></svg>Scanned</span></td></tr>
+          <tr><td>Shows, long names and all the rest of the title that never fits</td><td>shows</td><td class="path mono" title="/mnt/nas-02/archive/television/long/nested/directory/that/goes/on">/mnt/nas-02/archive/television/long/nested/directory/that/goes/on</td><td class="num mono">manual</td><td>Never</td><td><span class="badge"><svg><use href="#i-warn"/></svg>Not scanned</span></td></tr>
+        </tbody>
+      </table>
+    </div></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-jobs">
+    <h2 id="h-jobs">Jobs <small>GET /api/v1/jobs · kept in memory, empty after a moss restart</small></h2>
+    <div class="card"><span class="sweep"></span><div class="c scroll">
+      <table>
+        <thead><tr><th>State</th><th>Kind</th><th>Library</th><th>Progress</th><th>Started</th><th>Result</th></tr></thead>
+        <tbody>
+          <tr><td><span class="badge"><svg><use href="#i-run"/></svg>Running</span></td><td>scan</td><td>Movies</td><td><span class="bar"><i style="width:37%"></i></span><span class="mono">probing 142 / 380</span></td><td>1 min ago</td><td class="wrap">–</td></tr>
+          <tr><td><span class="badge"><svg><use href="#i-ok"/></svg>Succeeded</span></td><td>metadata</td><td>Movies</td><td class="mono">45 / 45</td><td>2 h ago</td><td class="wrap mono">matched 41 · unmatched 4 · failed 0</td></tr>
+          <tr><td><span class="badge"><svg><use href="#i-bad"/></svg>Failed</span></td><td>scan</td><td>Shows</td><td class="mono">walking 0 / 0</td><td>3 h ago</td><td class="wrap errtxt"><b class="mono">error</b> <span class="mono">open /mnt/nas-02/archive: permission denied</span></td></tr>
+          <tr><td><span class="badge"><svg><use href="#i-warn"/></svg>Canceled</span></td><td>metadata</td><td>Shows</td><td class="mono">12 / 80</td><td>5 h ago</td><td class="wrap">–</td></tr>
+        </tbody>
+      </table>
+    </div></div>
+  </section>
+
+  <section class="block" aria-labelledby="h-act">
+    <h2 id="h-act">Activity <small>GET /api/v1/activity?limit=5 · 0 dropped</small></h2>
+    <div class="card"><span class="sweep"></span><div class="c scroll">
+      <table class="mono">
+        <thead><tr><th>Time</th><th>Type</th><th>File</th><th>Detail</th><th class="num">Status</th><th class="num">Bytes</th><th class="num">Took</th></tr></thead>
+        <tbody>
+          <tr><td>20:41:07</td><td>request</td><td>3f9a…c21e</td><td>segment 214</td><td class="num">200</td><td class="num">1 842 311</td><td class="num">38 ms</td></tr>
+          <tr><td>20:41:05</td><td>request</td><td>3f9a…c21e</td><td>segment 213, range</td><td class="num">206</td><td class="num">1 790 004</td><td class="num">41 ms</td></tr>
+          <tr><td>20:41:02</td><td>load</td><td>3f9a…c21e</td><td>source local</td><td class="num">–</td><td class="num">4 194 304</td><td class="num">120 ms</td></tr>
+          <tr><td>20:40:51</td><td>request</td><td>b07d…19aa</td><td>manifest</td><td class="num"><b>404</b></td><td class="num">0</td><td class="num">3 ms</td></tr>
+          <tr><td>20:40:12</td><td>load</td><td>b07d…19aa</td><td><b>source local, read failed</b></td><td class="num">–</td><td class="num">0</td><td class="num">2004 ms</td></tr>
+        </tbody>
+      </table>
+    </div></div>
+  </section>
+</main>
+</body>
+</html>

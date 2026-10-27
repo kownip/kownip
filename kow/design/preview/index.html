@@ -1,0 +1,210 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>KOW · Dashboard (design preview)</title>
+<!-- Throwaway design preview. Static, no framework, no stack choice. Values come
+     from TOKENS.md. Data is sample data shaped like the moss OpenAPI spec 0.1.0. -->
+<style>
+:root, [data-theme="dark"] {
+  --bg:#0a0a0b; --surface:#111112; --surface-hover:#19191a;
+  --border:rgba(255,255,255,.10);
+  --text:#fff; --text-2:#a1a1aa; --text-3:#8a8a93;
+  --accent:#5e6ad2; --accent-text:#7c87e8; --on-accent:#fff;
+  --success:#3fb67a; --warning:#e5a53a; --danger:#f26d6d; --info:#5aa9e6;
+  --focus:#7c87e8;
+  --glass:rgba(24,24,28,.55); --glass-strong:rgba(20,20,24,.72);
+  --glass-border:rgba(255,255,255,.12); --glass-edge:rgba(255,255,255,.22);
+  --glow-1:rgba(94,106,210,.60); --glow-2:rgba(90,169,230,.34); --glow-3:rgba(150,100,220,.30); color-scheme:dark;
+}
+[data-theme="light"] {
+  --bg:#fafafa; --surface:#fff; --surface-hover:#f1f1f3;
+  --border:rgba(0,0,0,.10);
+  --text:#09090b; --text-2:#52525b; --text-3:#6b6b74;
+  --accent:#4f5bc4; --accent-text:#4450b8; --on-accent:#fff;
+  --success:#15803d; --warning:#8a5a00; --danger:#c62828; --info:#1d5fa8;
+  --focus:#4450b8;
+  --glass:rgba(255,255,255,.62); --glass-strong:rgba(255,255,255,.80);
+  --glass-border:rgba(0,0,0,.08); --glass-edge:rgba(255,255,255,.95);
+  --glow-1:rgba(79,91,196,.32); --glow-2:rgba(90,169,230,.34); --glow-3:rgba(190,150,240,.30); color-scheme:light;
+}
+* { box-sizing:border-box; margin:0; }
+body { background:
+  radial-gradient(60% 45% at 15% -5%, var(--glow-1), transparent 70%),
+  radial-gradient(45% 40% at 95% 20%, var(--glow-2), transparent 70%),
+  radial-gradient(50% 40% at 60% 105%, var(--glow-3), transparent 70%),
+  var(--bg); background-attachment:fixed; color:var(--text); font:14px/20px Inter, ui-sans-serif, system-ui, sans-serif; -webkit-font-smoothing:antialiased; }
+.mono { font-family:ui-monospace, "SF Mono", Menlo, Consolas, monospace; font-size:13px; font-variant-numeric:tabular-nums; }
+a, button { color:inherit; font:inherit; }
+:focus-visible { outline:2px solid var(--focus); outline-offset:2px; }
+@media (prefers-reduced-motion: reduce) { * { transition:none !important; } }
+
+nav, header, .panel, .banner, .strip, button {
+  -webkit-backdrop-filter:blur(24px) saturate(170%); backdrop-filter:blur(24px) saturate(170%);
+}
+.panel, .banner, .strip { background:var(--glass); border-color:var(--glass-border); box-shadow:inset 0 1px 0 var(--glass-edge), 0 8px 24px rgba(0,0,0,.18); }
+@supports not ((backdrop-filter:blur(1px)) or (-webkit-backdrop-filter:blur(1px))) {
+  nav, header, .panel, .banner, .strip { background:var(--glass-strong); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  nav, header, .panel, .banner, .strip, button { backdrop-filter:none; -webkit-backdrop-filter:none; background:var(--surface); }
+  body { background:var(--bg); }
+}
+.app { display:grid; grid-template-columns:200px 1fr; min-height:100vh; }
+nav { background:var(--glass); border-right:1px solid var(--glass-border); box-shadow:inset -1px 0 0 var(--glass-edge); padding:16px 8px; position:sticky; top:0; height:100vh; }
+.brand { padding:0 8px 16px; font-weight:600; letter-spacing:-.01em; font-size:16px; }
+.brand span { color:var(--accent-text); }
+nav a { display:flex; align-items:center; gap:8px; padding:6px 8px; border-radius:6px; color:var(--text-2); text-decoration:none; transition:background .15s; }
+nav a:hover { background:var(--surface-hover); color:var(--text); }
+nav a[aria-current="page"] { background:var(--surface-hover); color:var(--text); }
+nav .group { margin:16px 8px 4px; font-size:12px; line-height:16px; font-weight:500; color:var(--text-3); }
+
+header { position:sticky; top:0; z-index:2; background:var(--glass); box-shadow:inset 0 -1px 0 var(--glass-edge); display:flex; align-items:center; gap:16px; padding:12px 24px; border-bottom:1px solid var(--glass-border); flex-wrap:wrap; }
+header h1 { font-size:20px; line-height:28px; font-weight:600; letter-spacing:-.01em; margin-right:auto; }
+.meta { color:var(--text-2); display:flex; gap:16px; align-items:center; flex-wrap:wrap; }
+button { background:var(--glass); border:1px solid var(--glass-border); box-shadow:inset 0 1px 0 var(--glass-edge); border-radius:8px; height:32px; padding:0 12px; cursor:pointer; font-weight:500; transition:background .15s; }
+button:hover { background:var(--surface-hover); }
+button.primary { background:var(--accent); color:var(--on-accent); border-color:transparent; box-shadow:inset 0 1px 0 rgba(255,255,255,.35); }
+button.primary:hover { opacity:.9; background:var(--accent); }
+
+.app > div { min-width:0; }
+main { padding:24px; display:grid; gap:24px; max-width:1200px; grid-template-columns:minmax(0,1fr); }
+td { white-space:nowrap; }
+td.wrap { white-space:normal; min-width:180px; max-width:260px; overflow-wrap:anywhere; }
+td:first-child { white-space:normal; }
+.banner { border:1px solid var(--glass-border); border-radius:14px; padding:8px 16px; color:var(--text-2); display:flex; gap:8px; align-items:center; }
+
+.strip { display:grid; grid-template-columns:repeat(4, minmax(0,1fr)); border:1px solid var(--glass-border); border-radius:14px; }
+.strip > div { padding:12px 16px; border-right:1px solid var(--glass-border); }
+.strip > div:last-child { border-right:0; }
+.strip dt { font-size:12px; line-height:16px; font-weight:500; color:var(--text-3); }
+.strip dd { margin:4px 0 0; font-size:16px; line-height:24px; font-weight:600; display:flex; gap:8px; align-items:center; }
+.strip dd small { font-size:13px; font-weight:400; color:var(--text-2); }
+
+section { display:grid; gap:8px; }
+section > h2 { font-size:16px; line-height:24px; font-weight:600; display:flex; justify-content:space-between; align-items:baseline; }
+section > h2 small { font-size:12px; font-weight:400; color:var(--text-3); }
+.panel { border:1px solid var(--glass-border); border-radius:14px; overflow-x:auto; }
+table { width:100%; border-collapse:collapse; font-size:13px; }
+th { text-align:left; font-size:12px; line-height:16px; font-weight:500; color:var(--text-3); padding:8px 16px; border-bottom:1px solid var(--glass-border); white-space:nowrap; }
+td { height:32px; padding:6px 16px; border-bottom:1px solid var(--glass-border); vertical-align:middle; }
+tr:last-child td { border-bottom:0; }
+tbody tr { transition:background .15s; }
+tbody tr:hover { background:rgba(127,127,140,.14); }
+td.num, th.num { text-align:right; font-variant-numeric:tabular-nums; }
+td.path { max-width:260px; overflow:hidden; text-overflow:ellipsis; white-space:nowrap; color:var(--text-2); }
+td.muted { color:var(--text-2); }
+
+.badge { display:inline-flex; align-items:center; gap:6px; height:20px; padding:0 8px; border-radius:10px; border:1px solid var(--glass-border); background:rgba(127,127,140,.10); font-size:12px; font-weight:500; white-space:nowrap; }
+.badge svg { width:10px; height:10px; flex:none; }
+.ok { color:var(--success); } .warn { color:var(--warning); } .bad { color:var(--danger); } .run { color:var(--info); }
+.badge span { color:var(--text); }
+
+.bar { width:120px; height:4px; border-radius:2px; background:var(--surface-hover); overflow:hidden; display:inline-block; vertical-align:middle; margin-right:8px; }
+.bar i { display:block; height:100%; background:var(--info); }
+.err { color:var(--text-2); }
+.err b { font-weight:500; color:var(--danger); }
+
+@media (max-width: 800px) {
+  .app { grid-template-columns:1fr; }
+  nav { position:static; height:auto; border-right:0; border-bottom:1px solid var(--border); display:flex; flex-wrap:wrap; gap:4px; padding:8px; }
+  nav .group, .brand { display:none; }
+  .strip { grid-template-columns:repeat(2, minmax(0,1fr)); }
+  .strip > div:nth-child(2) { border-right:0; }
+  .strip > div:nth-child(-n+2) { border-bottom:1px solid var(--border); }
+  main, header { padding:16px; }
+}
+</style>
+</head>
+<body>
+<svg width="0" height="0" style="position:absolute" aria-hidden="true">
+  <symbol id="i-ok" viewBox="0 0 10 10"><circle cx="5" cy="5" r="4" fill="currentColor"/></symbol>
+  <symbol id="i-run" viewBox="0 0 10 10"><path d="M2 1l7 4-7 4z" fill="currentColor"/></symbol>
+  <symbol id="i-warn" viewBox="0 0 10 10"><path d="M5 1l4.3 8H.7z" fill="currentColor"/></symbol>
+  <symbol id="i-bad" viewBox="0 0 10 10"><rect x="1" y="1" width="8" height="8" rx="1" fill="currentColor"/></symbol>
+</svg>
+
+<div class="app">
+  <nav aria-label="Main">
+    <div class="brand">KOW<span>.</span></div>
+    <a href="#" aria-current="page">Dashboard</a>
+    <a href="#">Libraries</a>
+    <a href="#">Jobs</a>
+    <a href="#">Activity</a>
+    <div class="group">System</div>
+    <a href="#">Metrics</a>
+  </nav>
+
+  <div>
+    <header>
+      <h1>Dashboard</h1>
+      <div class="meta">
+        <span class="mono">moss at /api</span>
+        <span>Updated 4 s ago</span>
+        <button type="button" id="theme" aria-label="Switch theme">Light theme</button>
+        <button type="button" class="primary">Refresh</button>
+      </div>
+    </header>
+
+    <main>
+      <div class="banner" role="note">
+        <svg width="10" height="10" class="warn"><use href="#i-warn"/></svg>
+        Sample data in the shape of the moss spec 0.1.0. Nothing here comes from a running server.
+      </div>
+
+      <dl class="strip" style="margin:0">
+        <div><dt>Server</dt><dd class="ok"><svg width="10" height="10"><use href="#i-ok"/></svg><span style="color:var(--text)">Healthy</span></dd></div>
+        <div><dt>Libraries</dt><dd>2 <small>1 movies, 1 shows</small></dd></div>
+        <div><dt>Jobs running</dt><dd>1 <small>of 4 kept in memory</small></dd></div>
+        <div><dt>Last vod request</dt><dd><small>12 s ago, 200</small></dd></div>
+      </dl>
+
+      <section aria-labelledby="h-lib">
+        <h2 id="h-lib">Libraries <small>GET /api/v1/libraries</small></h2>
+        <div class="panel"><table>
+          <thead><tr><th>Name</th><th>Kind</th><th>Path</th><th class="num">Scan every</th><th>Last scan</th><th></th></tr></thead>
+          <tbody>
+            <tr><td>Movies</td><td class="muted">movies</td><td class="path mono">/media/library/movies</td><td class="num mono">6 h</td><td>2 h ago</td><td><span class="badge ok"><svg><use href="#i-ok"/></svg><span>Scanned</span></span></td></tr>
+            <tr><td>Shows, long names and all the rest of the title that never fits</td><td class="muted">shows</td><td class="path mono" title="/mnt/nas-02/archive/television/long/nested/directory/that/goes/on">/mnt/nas-02/archive/television/long/nested/directory/that/goes/on</td><td class="num mono">manual</td><td class="muted">Never</td><td><span class="badge warn"><svg><use href="#i-warn"/></svg><span>Not scanned</span></span></td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section aria-labelledby="h-jobs">
+        <h2 id="h-jobs">Jobs <small>GET /api/v1/jobs · kept in memory, empty after a moss restart</small></h2>
+        <div class="panel"><table>
+          <thead><tr><th>State</th><th>Kind</th><th>Library</th><th>Progress</th><th>Started</th><th>Result</th></tr></thead>
+          <tbody>
+            <tr><td><span class="badge run"><svg><use href="#i-run"/></svg><span>Running</span></span></td><td>scan</td><td class="muted">Movies</td><td><span class="bar"><i style="width:37%"></i></span><span class="mono">probing 142 / 380</span></td><td class="muted">1 min ago</td><td class="muted wrap">–</td></tr>
+            <tr><td><span class="badge ok"><svg><use href="#i-ok"/></svg><span>Succeeded</span></span></td><td>metadata</td><td class="muted">Movies</td><td class="mono">45 / 45</td><td class="muted">2 h ago</td><td class="wrap mono">matched 41 · unmatched 4 · failed 0</td></tr>
+            <tr><td><span class="badge bad"><svg><use href="#i-bad"/></svg><span>Failed</span></span></td><td>scan</td><td class="muted">Shows</td><td class="mono">walking 0 / 0</td><td class="muted">3 h ago</td><td class="wrap err"><b class="mono">error</b> <span class="mono">open /mnt/nas-02/archive: permission denied</span></td></tr>
+            <tr><td><span class="badge warn"><svg><use href="#i-warn"/></svg><span>Canceled</span></span></td><td>metadata</td><td class="muted">Shows</td><td class="mono">12 / 80</td><td class="muted">5 h ago</td><td class="muted">–</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+
+      <section aria-labelledby="h-act">
+        <h2 id="h-act">Activity <small>GET /api/v1/activity?limit=5 · 0 dropped</small></h2>
+        <div class="panel"><table class="mono">
+          <thead><tr><th>Time</th><th>Type</th><th>File</th><th>Detail</th><th class="num">Status</th><th class="num">Bytes</th><th class="num">Took</th></tr></thead>
+          <tbody>
+            <tr><td>20:41:07</td><td>request</td><td>3f9a…c21e</td><td class="muted">segment 214</td><td class="num">200</td><td class="num">1 842 311</td><td class="num">38 ms</td></tr>
+            <tr><td>20:41:05</td><td>request</td><td>3f9a…c21e</td><td class="muted">segment 213, range</td><td class="num">206</td><td class="num">1 790 004</td><td class="num">41 ms</td></tr>
+            <tr><td>20:41:02</td><td>load</td><td>3f9a…c21e</td><td class="muted">source local</td><td class="num">–</td><td class="num">4 194 304</td><td class="num">120 ms</td></tr>
+            <tr><td>20:40:51</td><td>request</td><td>b07d…19aa</td><td class="muted">manifest</td><td class="num"><span class="bad">404</span></td><td class="num">0</td><td class="num">3 ms</td></tr>
+            <tr><td>20:40:12</td><td>load</td><td>b07d…19aa</td><td class="muted"><span class="bad">source local, read failed</span></td><td class="num">–</td><td class="num">0</td><td class="num">2004 ms</td></tr>
+          </tbody>
+        </table></div>
+      </section>
+    </main>
+  </div>
+</div>
+
+<script>
+  const root = document.documentElement, btn = document.getElementById('theme');
+  const set = t => { root.dataset.theme = t; btn.textContent = t === 'dark' ? 'Light theme' : 'Dark theme'; };
+  btn.addEventListener('click', () => set(root.dataset.theme === 'dark' ? 'light' : 'dark'));
+</script>
+</body>
+</html>

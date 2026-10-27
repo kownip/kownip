@@ -1,0 +1,376 @@
+/* KOW library screen, glass. Layout from design/library (rail, canvas, 12-column lower row);
+   colours and components from design/library-flat: #000 ground, white text, moss #9fd35c as the one data hue,
+   white pill primary, neutral pills, colour only on the failing state, the scans-today strip in each row.
+   Glass (a deliberate exception to the skill's no-glass rule): the sticky header, the rail, its dropdown menus,
+   the toast, the banner, the Failed files and Jobs panels. The table stays on the ground.
+   Shell: a header across the top (toggle, KOW mark, search, More actions, account) over a rail that is 56px
+   icon-only or 220px with labels (--rail on .app, saved in localStorage); on the phone the header stays on
+   top and the rail is the bottom bar. The header's glass sits on a pseudo-element so its menus can blur too.
+   Backdrop: three flat ellipses at fixed pixel sizes (no vw/vh), each blurred by about 40% of its short side,
+   on their own composited layers inside a clipped fixed box, so a window resize only moves them and never
+   re-rasters or tiles them. Text is measured against the brightest backdrop under any glass (see the report):
+   4.5:1 or better for white, muted #cdcdcd and faint #bcbcbc. Fallbacks: opaque #111 without backdrop-filter or with
+   reduced transparency, no motion with reduced motion. No gradients; colour only on data. */
+
+@font-face { font-family: "Inter"; src: url("fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+
+:root, :root[data-theme="dark"] {
+  --ground: #000; --surface: #111; --raised: #2a2a2a; --active: rgba(255, 255, 255, 0.06);
+  --border: #1a1a1a; --rule: #161616; --control: #444;
+  --text: #fff; --muted: #cdcdcd; --faint: #bcbcbc;
+  --accent: #9fd35c; --positive: #9fd35c; --negative: #e5484d; --warning: #e5a93b;
+  --pill-positive-bg: #1b260e; --pill-positive-ink: #9fd35c;
+  --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
+  --pill-warning-bg: #2b2414; --pill-warning-ink: #e5a93b;
+  --pill-neutral-bg: #222; --pill-neutral-ink: #fff;
+  --scan: #9fd35c; --meta: #e6e6e6; --fail: #e5566f;
+  /* glass: white at 9% over the backdrop, a 1px top edge at 36%, a 1px outline at 16% */
+  --glass: rgba(255, 255, 255, 0.09); --glass-edge: rgba(255, 255, 255, 0.36); --glass-line: rgba(255, 255, 255, 0.16);
+  --glass-blur: blur(36px) saturate(1.5);
+  --glass-bar: rgba(0, 0, 0, 0.55);        /* the header: darker, content scrolls under it */
+  --glass-menu: rgba(20, 20, 20, 0.97);
+  --well: rgba(0, 0, 0, 0.4);              /* a nested row inside a glass panel: darker, so text keeps its ratio */
+  --hh: 68px;
+  --font: "Inter", system-ui, -apple-system, "Segoe UI", sans-serif;
+  --mono: ui-monospace, "SF Mono", "Cascadia Mono", Menlo, Consolas, monospace;
+  --radius-card: 20px; --radius-control: 999px; --control-height: 36px;
+  --gap: 14px; --pad: 24px; --rail: 80px;
+}
+body { font-size: 16.5px; line-height: 24px; font-feature-settings: "tnum" 1; }
+.mono { font-family: var(--mono); font-size: 14.5px; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* the fixed backdrop: three soft light fields of dark moss and deep teal over #000. Each is a flat ellipse at a fixed
+   pixel size, blurred by about 40% of its short side, on its own layer (translateZ, will-change) inside a clipped,
+   contained box. Sizes do not follow the window, so a resize moves layers and never re-rasters them: no cut-off
+   copies, and the blur is wide enough that no edge of any ellipse can show. */
+.backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: strict; background: #000; }
+.backdrop i { position: absolute; border-radius: 50%; width: 900px; height: 640px; filter: blur(250px); transform: translateZ(0); will-change: transform; backface-visibility: hidden; }
+.backdrop i:nth-child(1) { left: -8%; top: -16%; background: rgba(110, 170, 70, 0.40); }
+.backdrop i:nth-child(2) { right: -10%; top: 20%; width: 800px; height: 600px; background: rgba(30, 125, 130, 0.36); }
+.backdrop i:nth-child(3) { left: 22%; bottom: -26%; width: 880px; height: 620px; background: rgba(70, 120, 45, 0.30); }
+@media (max-width: 1200px) {
+  .backdrop i { filter: blur(190px); }
+  .backdrop i:nth-child(1) { width: 660px; height: 480px; left: -12%; top: -12%; }
+  .backdrop i:nth-child(2) { width: 600px; height: 460px; right: -16%; top: 30%; }
+  .backdrop i:nth-child(3) { width: 660px; height: 480px; left: 10%; bottom: -18%; }
+}
+@media (max-width: 600px) {
+  .backdrop i { opacity: 0.7; }
+}
+.app { position: relative; z-index: 1; display: grid; grid-template-columns: var(--rail) minmax(0, 1fr); grid-template-rows: auto 1fr; min-height: 100svh; }
+.app.anim { transition: grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.app[data-rail="open"] { --rail: 244px; }
+
+/* glass: a translucent fill, blurred backdrop, a bright top edge, a soft glow behind */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-line);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 20px 48px -24px rgba(159, 211, 92, 0.08);
+}
+
+/* header: sticky, one row. The glass is on ::before so the menus inside it get their own backdrop blur. */
+.topbar { grid-column: 1 / -1; position: sticky; top: 8px; z-index: 10; margin: 8px 8px 0; border-radius: 12px; height: var(--hh); display: flex; align-items: center; gap: 8px; padding: 0 16px 0 8px; }
+.topbar::before { content: ""; position: absolute; inset: 0; z-index: -1; border-radius: inherit; background: var(--glass-bar); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), 0 16px 40px -20px rgba(0, 0, 0, 0.6); }
+.icon-btn { display: grid; place-items: center; width: 48px; height: 48px; flex: none; border: 0; border-radius: 12px; background: none; color: var(--muted); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.icon-btn:hover, .icon-btn[aria-expanded="true"] { background: rgba(255, 255, 255, 0.1); color: var(--text); }
+.icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px; border-radius: 10px; color: var(--text); flex: none; }
+.brand svg { width: 22px; height: 22px; }
+.wm { font-weight: 600; font-size: 17.5px; letter-spacing: 0.06em; }
+.hsearch { flex: 1 1 auto; display: flex; justify-content: flex-start; min-width: 0; padding: 0 16px; }
+.hs-field { position: relative; display: block; width: 100%; max-width: 480px; }
+.hs-field svg { position: absolute; left: 14px; top: 13px; width: 16px; height: 16px; fill: none; stroke: var(--muted); stroke-width: 1.5; stroke-linecap: round; pointer-events: none; }
+.hs-field input { width: 100%; height: 42px; padding: 0 40px 0 38px; border-radius: 999px; border: 1px solid var(--glass-line); background: rgba(255, 255, 255, 0.1); color: #fff; outline: 0; box-shadow: inset 0 1px 0 var(--glass-edge); -webkit-appearance: none; appearance: none; }
+.hs-field input::placeholder { color: var(--muted); opacity: 1; }
+.hs-field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
+.hs-field input:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.hs-field kbd { position: absolute; right: 12px; top: 11px; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--glass-edge); border-radius: 6px; font: 500 12px/1 var(--font); color: var(--muted); pointer-events: none; }
+.hs-field input:focus ~ kbd { display: none; }
+.h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+.search-toggle { display: none; }
+.avatar { width: 40px; height: 40px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 15.5px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease; }
+.avatar:hover, .avatar[aria-expanded="true"] { background: rgba(255, 255, 255, 0.22); }
+.menu-wrap { position: relative; }
+.menu { position: absolute; right: 0; top: calc(100% + 10px); z-index: 40; width: 248px; padding: 6px; border-radius: 16px; background: var(--glass-menu); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), 0 16px 40px rgba(0, 0, 0, 0.5); animation: pop 140ms cubic-bezier(0.22, 1, 0.36, 1); transform-origin: top right; }
+.menu[hidden] { display: none; }
+@keyframes pop { from { opacity: 0; transform: translateY(-4px) scale(0.98); } }
+.menu [role="menuitem"] { display: flex; align-items: center; width: 100%; height: 36px; padding: 0 12px; border: 0; border-radius: 10px; background: none; color: #fff; font-size: 16.5px; text-align: left; cursor: pointer; transition: background-color 120ms ease; }
+.menu [role="menuitem"]:hover, .menu [role="menuitem"]:focus-visible { background: rgba(255, 255, 255, 0.12); outline: 0; }
+.menu [role="menuitem"]:focus-visible { box-shadow: inset 0 0 0 2px #fff; }
+.menu .sep { height: 1px; margin: 6px 6px; background: var(--glass-line); }
+.menu .who { display: grid; gap: 2px; padding: 8px 12px 6px; font-weight: 500; }
+.menu .who .mono { color: var(--muted); font-weight: 400; }
+.toast { position: fixed; right: 16px; bottom: 16px; z-index: 50; max-width: min(420px, calc(100vw - 32px)); padding: 12px 16px; border-radius: 14px; background: var(--glass-menu); color: #fff; font-size: 15.5px; line-height: 18px; box-shadow: inset 0 1px 0 var(--glass-edge), 0 16px 40px rgba(0, 0, 0, 0.5); }
+.toast[hidden] { display: none; }
+
+/* glass: a translucent fill, blurred backdrop, a bright top edge, a soft glow behind */
+.glass {
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  border: 1px solid var(--glass-line);
+  box-shadow: inset 0 1px 0 var(--glass-edge), 0 20px 48px -24px rgba(159, 211, 92, 0.08);
+}
+
+/* rail: 56px icon-only with tooltips, or 220px with labels; the active item carries a 1px white line (a pill when open) */
+.rail { grid-row: 2; grid-column: 1; position: sticky; top: calc(var(--hh) + 16px); height: calc(100svh - var(--hh) - 24px); margin: 8px 0 8px 8px; display: flex; flex-direction: column; align-items: stretch; padding: 12px 0; border-radius: 12px; z-index: 2; min-width: 0; }
+.rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; width: 100%; }
+.rail-list li.gap { height: 1px; width: 20px; margin: 10px auto; background: var(--glass-line); }
+.rail-list a { position: relative; display: grid; place-items: center; height: 44px; color: var(--muted); transition: color 150ms ease, background-color 150ms ease; }
+.rail-list a:hover, .rail-list a[aria-current="page"] { color: var(--text); }
+.rail-list a[aria-current="page"]::after { content: ""; position: absolute; right: -1px; top: 11px; height: 18px; width: 1px; background: #fff; }
+.rail-list svg { width: 20px; height: 20px; flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rail-list .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; border-radius: 8px; background: rgba(17, 17, 17, 0.94); border: 1px solid var(--glass-line); color: var(--text); font-size: 14.5px; white-space: nowrap; opacity: 0; pointer-events: none; transition: opacity 150ms ease; z-index: 30; }
+.rail-list a:hover .tip, .rail-list a:focus-visible .tip { opacity: 1; }
+.rail-list .lbl { display: none; }
+.app[data-rail="open"] .rail { overflow: hidden; }
+.app[data-rail="open"] .rail-list a { display: flex; justify-content: flex-start; gap: 12px; margin: 0 10px; padding: 0 12px; border-radius: 12px; }
+.app[data-rail="open"] .rail-list a:hover { background: rgba(255, 255, 255, 0.07); }
+.app[data-rail="open"] .rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.13); }
+.app[data-rail="open"] .rail-list a[aria-current="page"]::after { display: none; }
+.app[data-rail="open"] .rail-list .lbl { display: block; font-size: 16.5px; font-weight: 500; white-space: nowrap; }
+.app[data-rail="open"] .rail-list .tip { display: none; }
+.app[data-rail="open"] .rail-list li.gap { width: calc(100% - 40px); }
+
+/* canvas and title */
+.canvas { grid-row: 2; grid-column: 2; min-width: 0; padding: 20px var(--pad) 40px; }
+.title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 18px; }
+.title-row h1 { font-size: 26.5px; line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.sub { margin-top: 2px; color: var(--muted); max-width: 70ch; }
+.sub strong { color: #fff; font-weight: 500; }
+.sub .card-link { margin-left: 8px; font-weight: 500; color: #fff; text-decoration: underline; text-underline-offset: 3px; background: none; border: 0; cursor: pointer; padding: 0; }
+.stamp-group { display: flex; align-items: center; gap: 12px; }
+.stamp { color: var(--faint); font-size: 15.5px; }
+.stamp.stale { color: var(--warning); }
+
+/* buttons: the primary is a white pill with black text; the rest are outlined pills */
+.btn { display: inline-flex; align-items: center; justify-content: center; height: 36px; padding: 0 16px; border-radius: 999px; border: 1px solid var(--control); background: transparent; color: var(--text); font-weight: 500; cursor: pointer; transition: background-color 150ms ease, transform 120ms ease; }
+.btn:hover { background: var(--raised); }
+.btn:active { transform: translateY(1px); }
+.btn.primary { background: #fff; color: #000; border-color: transparent; }
+.btn.primary:hover { background: #e6e6e6; }
+.btn.text { border: 0; background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; height: auto; }
+.btn.text:hover { background: none; }
+
+/* tabs: a 2px white line as wide as the label, on a 1px rule */
+.tabs { display: flex; gap: 24px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+.tabs button { position: relative; padding: 10px 0; border: 0; background: none; color: var(--muted); font-weight: 500; cursor: pointer; transition: color 150ms ease; }
+.tabs button:hover, .tabs button[aria-selected="true"] { color: #fff; }
+.tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #fff; }
+.tabs .n { margin-left: 6px; color: var(--faint); font-size: 15.5px; }
+
+/* toolbar: legend and count (the search lives in the header) */
+.toolbar { display: flex; align-items: center; gap: 24px; margin-bottom: 4px; min-height: 36px; }
+.legend { margin-left: auto; display: flex; gap: 16px; color: var(--muted); font-size: 15.5px; }
+.legend i { display: inline-block; width: 12px; height: 8px; border-radius: 4px; margin-right: 6px; vertical-align: 0; }
+.count { color: var(--faint); font-size: 15.5px; min-width: 76px; text-align: right; }
+
+/* table: on the ground, no card; 56px pitch; identity column widest */
+table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+th { height: 48px; padding: 0 12px; color: var(--faint); font-weight: 400; font-size: 15.5px; text-align: left; border: 0; }
+th.n { text-align: right; }
+td { padding: 0 12px; height: 64px; border-bottom: 1px solid var(--rule); vertical-align: middle; font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+tbody tr:last-child td { border-bottom: 0; }
+th:first-child, td:first-child { padding-left: 16px; }
+th:last-child, td:last-child { padding-right: 16px; }
+td.n { font-variant-numeric: tabular-nums; text-align: right; }
+td.dim { color: var(--muted); }
+td.key { color: #fff; font-weight: 500; }
+td .dash { color: var(--faint); }
+td.name .nm { display: block; font-weight: 500; color: #fff; }
+td.name button { all: unset; cursor: pointer; border-radius: 4px; }
+td.name button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+td.name .p { display: block; color: var(--faint); overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+td .sub2 { display: block; font-size: 15.5px; color: var(--faint); }
+tbody tr[data-selected] td { background: var(--active); }
+tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
+tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
+td.act { text-align: right; }
+td.act { overflow: visible; }
+td.act button { all: unset; color: #fff; font-weight: 500; text-decoration: underline; text-underline-offset: 3px; cursor: pointer; border-radius: 4px; }
+td.act button:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+.meta2 { display: none; }
+td.name .p { font-size: 14.5px; }
+col.c-name { width: 16%; } col.c-every { width: 7%; } col.c-last { width: 12%; } col.c-add { width: 6%; } col.c-rem { width: 8%; }
+col.c-fail { width: 6%; } col.c-strip { width: 16%; } col.c-state { width: 15%; } col.c-act { width: 14%; }
+td.state { overflow: visible; }
+
+/* the scans-today strip: 12 hours from 00:00, one bar per job, a white line at now */
+.axis { position: relative; display: block; height: 16px; font-size: 14.5px; font-variant-numeric: tabular-nums; white-space: nowrap; color: var(--faint); font-weight: 400; }
+.axis span { position: absolute; top: 0; }
+.axis span:nth-child(1) { left: 0; } .axis span:nth-child(2) { left: 50%; transform: translateX(-50%); } .axis span:nth-child(3) { right: 0; }
+.strip { position: relative; display: block; height: 20px; }
+.strip::before { content: ""; position: absolute; left: 0; right: 0; top: 8px; height: 4px; border-radius: 2px; background: var(--raised); }
+.strip b { position: absolute; top: 2px; height: 16px; min-width: 5px; border-radius: 3px; background: var(--scan); }
+.strip b.meta { background: var(--meta); }
+.strip b.fail { background: var(--fail); }
+.strip u { position: absolute; top: 0; width: 1px; height: 20px; background: #fff; text-decoration: none; }
+
+/* status: a neutral pill with a shape per state; colour only on the failing state */
+.pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
+.pill svg { width: 10px; height: 10px; flex: none; }
+.pill.neg { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+
+/* the lower row: Failed files (7 of 12) and Jobs (5 of 12), glass, both stretched to the taller one */
+.lower { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); margin-top: 20px; align-items: stretch; }
+.panel { border-radius: var(--radius-card); padding: 18px; min-width: 0; color: #fff; }
+.lower.ragged { align-items: start; }
+.panel.failed { grid-column: 1 / span 7; } .panel.jobs { grid-column: 8 / span 5; }
+.panel header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.panel h2 { font-size: 18.5px; font-weight: 600; line-height: 24px; }
+.panel .meta { color: var(--faint); font-size: 15.5px; }
+/* nested rows: a darker well inside the glass, so the text keeps its ratio */
+.nest { background: var(--well); border-radius: 14px; padding: 14px 16px; }
+.nest + .nest { margin-top: 10px; }
+.frow { display: grid; gap: 3px; }
+.frow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.frow .m { color: var(--muted); font-size: 15.5px; }
+.jrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; }
+.jrow .t { font-weight: 500; }
+.jrow .s { color: var(--muted); font-size: 15.5px; }
+.jrow .r { text-align: right; font-variant-numeric: tabular-nums; }
+.jrow .r2 { text-align: right; color: var(--muted); font-size: 15.5px; font-variant-numeric: tabular-nums; }
+.bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 15.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #444; overflow: hidden; }
+.bar i { display: block; height: 100%; background: var(--scan); }
+.muted { color: var(--muted); }
+.note { margin-top: 12px; color: var(--faint); font-size: 15.5px; }
+.panel .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; }
+
+/* states */
+.err { display: flex; align-items: center; gap: 12px; padding: 14px 16px; color: var(--muted); }
+.err svg, .banner svg { width: 14px; height: 14px; flex: none; }
+.err svg { color: var(--negative); }
+.empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; }
+.banner { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 16px; border-radius: 14px; background: rgba(229, 169, 59, 0.10); color: #fff; font-size: 15.5px; }
+.banner svg { color: var(--warning); }
+.banner .btn { margin-left: auto; height: 28px; }
+.sk { display: inline-block; height: 12px; border-radius: 6px; background: var(--raised); vertical-align: middle; }
+.sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* tablet */
+@media (max-width: 1100px) {
+  .lower .panel.failed, .lower .panel.jobs { grid-column: 1 / -1; }
+  col.c-every, col.c-rem, th.c-every, th.c-rem, td.every, td.rem { display: none; }
+  col.c-name { width: 19%; } col.c-last { width: 14%; } col.c-add { width: 8%; } col.c-fail { width: 7%; }
+  col.c-strip { width: 21%; } col.c-state { width: 14%; } col.c-act { width: 17%; }
+}
+
+/* phone: the rail becomes a glass bottom bar of five labelled destinations; rows become two lines */
+@media (max-width: 860px) {
+  .app { display: block; }
+  .nav-toggle { display: none; }
+  .rail { position: fixed; left: 8px; right: 8px; bottom: 8px; top: auto; height: 56px; margin: 0; flex-direction: row; padding: 0; z-index: 20; border-radius: 12px; }
+  .rail-list { flex-direction: row; justify-content: space-around; align-items: stretch; margin: 0 16px; width: auto; flex: 1; }
+  .rail-list li { flex: 1; }
+  .rail-list li.gap, .rail-list li.users, .rail-list li.logs, .rail-list li.apidocs { display: none; }
+  .rail-list a { height: 56px; width: 100%; grid-auto-flow: row; gap: 2px; align-content: center; font-size: 13px; }
+  .rail-list svg { margin: 0 auto; }
+  .rail-list .lbl { display: block; line-height: 12px; text-align: center; }
+  .rail-list .tip { display: none; }
+  .app[data-rail="open"] .rail-list a { display: grid; margin: 0; padding: 0; border-radius: 0; background: none; }
+  .app[data-rail="open"] .rail-list .lbl { font-size: 13px; font-weight: 400; }
+  .app[data-rail="open"] .rail { overflow: visible; }
+  .rail-list a[aria-current="page"]::after { right: 25%; left: 25%; width: auto; top: -1px; height: 1px; }
+  .canvas { padding: 16px 16px 84px; }
+  .title-row { flex-direction: column; gap: 10px; margin-bottom: 12px; }
+  .tabs { overflow-x: auto; gap: 20px; scrollbar-width: none; }
+  .tabs button { white-space: nowrap; }
+  .toolbar { flex-wrap: wrap; gap: 8px 16px; min-height: 0; }
+  .legend { margin-left: 0; flex-wrap: wrap; gap: 4px 14px; } .count { margin-left: auto; }
+  table, tbody, tr, td { display: block; }
+  thead { display: none; }
+  tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 14px; }
+  tbody tr[data-selected] { background: var(--active); }
+  tbody tr[data-selected] td { background: none; border-radius: 0; }
+  td { height: auto; border: 0; padding: 0 !important; white-space: normal; overflow: visible; }
+  td.every, td.last, td.add, td.rem, td.c-fail-n { display: none; }
+  td.name { grid-column: 1; grid-row: 1 / span 2; }
+  td.name .p { display: none; }
+  td.state { grid-column: 2; grid-row: 1; justify-self: end; }
+  td.act { grid-column: 2; grid-row: 2; justify-self: end; }
+  td.strip-c { grid-column: 1 / -1; grid-row: 3; }
+  .meta2 { display: block; font-size: 15.5px; color: var(--muted); }
+  .meta2 .mono { display: block; margin-top: 2px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .lower { margin-top: 16px; }
+  .panel { padding: 14px; border-radius: 16px; }
+  .panel.failed, .panel.jobs { grid-column: 1 / -1; }
+  .sub .card-link { display: flex; margin: 6px 0 0; }
+  /* header on the phone: mark, search button, actions, account; the search opens over the whole row */
+  .topbar { padding: 0 12px; gap: 4px; }
+  .brand { padding: 0 4px; }
+  .hsearch { display: none; }
+  .search-toggle { display: grid; }
+  .topbar.searching .hsearch { display: flex; flex: 1; padding: 0; }
+  .topbar.searching .brand, .topbar.searching .h-actions { display: none; }
+  .hs-field input { height: 40px; font-size: 18.5px; }
+  .hs-field svg { top: 12px; } .hs-field kbd { display: none; }
+  .menu { width: min(260px, calc(100vw - 24px)); }
+  .toast { left: 12px; right: 12px; bottom: 68px; max-width: none; }
+}
+
+/* the header floats; the rail has no box. Its items sit straight on the backdrop. The current page and the item
+   under the pointer get a small glass box of their own. */
+.app { height: 100svh; grid-template-rows: auto minmax(0, 1fr); }
+.rail { position: relative; top: auto; height: auto; margin: 8px 0 0; padding: 12px 0 0; background: none; border: 0; border-right: 1px solid var(--glass-line); border-radius: 0; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+/* the page scrolls inside the canvas; the top 28px fades out so no text reaches the header */
+.canvas { overflow-y: auto; min-height: 0; -webkit-mask-image: linear-gradient(#0000, #000 28px); mask-image: linear-gradient(#0000, #000 28px); }
+.rail-list { gap: 6px; }
+.rail-list a { margin: 0 16px; border-radius: 12px; border: 1px solid transparent; }
+.rail-list a:hover, .rail-list a[aria-current="page"] { background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-color: var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge); }
+.rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.14); }
+.rail-list a[aria-current="page"]::after { display: none; }
+.app[data-rail="open"] .rail-list a { margin: 0 16px; padding: 0 13px; }
+.app[data-rail="open"] .rail-list a:hover { background: var(--glass); }
+.app[data-rail="open"] .rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.14); }
+.app[data-rail="open"] .rail { overflow: visible; }
+.rail-list .tip { z-index: 30; }
+@media (max-width: 860px) {
+  .rail-list { gap: 0; }
+  .app { display: flex; flex-direction: column; }
+  .canvas { flex: 1; }
+  .rail { position: fixed; top: auto; height: 56px; margin: 0; padding: 0; border: 1px solid var(--glass-line); border-radius: 12px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: inset 0 1px 0 var(--glass-edge); }
+  .rail-list a, .app[data-rail="open"] .rail-list a { margin: 0; border: 0; border-radius: 0; background: none !important; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  .rail-list a[aria-current="page"]::after { display: block; }
+}
+
+/* phone: an Apple-style floating tab bar. A capsule of glass, bigger icons over small labels, and the current page
+   in a glass capsule of its own. */
+@media (max-width: 860px) {
+  .rail { left: 12px; right: 12px; bottom: 12px; height: 68px; padding: 6px; border-radius: 34px; }
+  .rail-list { margin: 0; gap: 2px; }
+  .rail-list a, .app[data-rail="open"] .rail-list a { height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; gap: 3px; align-content: center; }
+  .rail-list svg { width: 24px; height: 24px; }
+  .rail-list .lbl, .app[data-rail="open"] .rail-list .lbl { font-size: 13px; line-height: 12px; font-weight: 500; }
+  .rail-list a[aria-current="page"], .app[data-rail="open"] .rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.16) !important; border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-edge); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+  .rail-list a[aria-current="page"]::after { display: none; }
+  .canvas { padding-bottom: 104px; }
+  .toast { bottom: 92px; }
+}
+
+/* fallbacks. Without backdrop-filter, and with reduced transparency requested, glass is an opaque #111
+   panel and the backdrop fields are dropped. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .glass, .menu, .toast, .hs-field input { background: #111 !important; }
+  .topbar::before { background: #0a0a0a !important; }
+  .backdrop { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .glass, .menu, .toast, .hs-field input { background: #111 !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .topbar::before { background: #0a0a0a !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .backdrop { display: none; }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, *::before, *::after { transition: none !important; animation: none !important; scroll-behavior: auto !important; }
+}
+
+/* vignette: the backdrop darkens toward the left edge, so the boxless rail sits on a quieter ground */
+.backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.35) 160px, rgba(0, 0, 0, 0) 420px); }
+
+#actions-btn svg { width: 12px; height: 12px; margin-left: 8px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+@media (max-width: 860px) {
+  #actions-menu { left: 0; right: auto; transform-origin: top left; }
+}

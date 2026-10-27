@@ -1,0 +1,85 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Libraries · KOW</title>
+<link rel="preload" href="fonts/inter-latin-wght-normal.woff2" as="font" type="font/woff2" crossorigin>
+<link rel="stylesheet" href="app.css">
+<link rel="stylesheet" href="glass.css">
+</head>
+<body>
+<div class="backdrop" aria-hidden="true"><i></i><i></i><i></i></div>
+<div class="app" id="app">
+  <header class="topbar" id="topbar">
+    <button class="icon-btn nav-toggle" id="nav-toggle" type="button" aria-controls="main-nav" aria-expanded="false" aria-label="Expand navigation">
+      <svg viewBox="0 0 20 20" aria-hidden="true"><path d="M3.5 5.5h13M3.5 10h13M3.5 14.5h13"/></svg>
+    </button>
+    <a class="brand" href="#" aria-label="KOW home">
+      <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="square" aria-hidden="true"><path d="M6 4v16M18 4 8.5 12.5M11.5 10.5 18 20"/></svg>
+      <span class="wm">KOW</span>
+    </a>
+    <div class="hsearch" role="search" id="hsearch">
+      <label class="hs-field">
+        <span class="sr">Search KOW</span>
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+        <input id="search" type="search" placeholder="Search libraries and paths" autocomplete="off" aria-keyshortcuts="/">
+        <kbd aria-hidden="true">/</kbd>
+      </label>
+    </div>
+    <div class="h-actions">
+      <button class="icon-btn search-toggle" id="search-toggle" type="button" aria-label="Search KOW">
+        <svg viewBox="0 0 20 20" aria-hidden="true"><circle cx="9" cy="9" r="5.5"/><path d="m13.2 13.2 3.3 3.3"/></svg>
+      </button>
+      <div class="menu-wrap">
+        <button class="avatar" id="user-btn" type="button" aria-label="Account menu" aria-haspopup="menu" aria-expanded="false" aria-controls="user-menu">QV</button>
+        <div class="menu" id="user-menu" role="menu" aria-label="Account" hidden>
+          <div class="who"><span>Quoc Vu</span><span class="mono" id="who-addr"></span></div>
+          <div class="sep" role="separator"></div>
+          <button type="button" role="menuitem" data-act="Profile">Profile</button>
+          <button type="button" role="menuitem" data-act="Change password">Change password</button>
+          <div class="sep" role="separator"></div>
+          <button type="button" role="menuitem" data-act="Sign out">Sign out</button>
+        </div>
+      </div>
+    </div>
+  </header>
+  <nav class="rail glass" id="main-nav" aria-label="Main">
+    <ul class="rail-list" id="rail"></ul>
+  </nav>
+<main class="canvas">
+    <div id="banner"></div>
+    <div class="title-row">
+      <div>
+        <h1>Libraries</h1>
+      </div>
+      <div class="stamp-group">
+        <div class="menu-wrap">
+          <button class="btn primary" id="actions-btn" type="button" aria-haspopup="menu" aria-expanded="false" aria-controls="actions-menu">Actions<svg viewBox="0 0 12 12" aria-hidden="true"><path d="m3 4.5 3 3 3-3"/></svg></button>
+          <div class="menu" id="actions-menu" role="menu" aria-label="Actions" hidden>
+            <button type="button" role="menuitem" data-act="Scan all libraries">Scan all libraries</button>
+            <button type="button" role="menuitem" data-act="Refresh metadata">Refresh metadata</button>
+            <button type="button" role="menuitem" data-act="Clear cache">Clear cache</button>
+            <div class="sep" role="separator"></div>
+            <button type="button" role="menuitem" data-act="Keyboard shortcuts" data-real="Press / to search. Press Escape to close a menu or leave the search field.">Keyboard shortcuts</button>
+          </div>
+        </div>
+      </div>
+    </div>
+    <div class="tabs" role="tablist" aria-label="Libraries by state" id="tabs"></div>
+    <div class="toolbar">
+      <span class="legend" id="legend"></span>
+      <span class="count" id="count"></span>
+    </div>
+    <section id="table-block" aria-label="Libraries"></section>
+    <div class="lower" id="lower">
+      <section class="panel glass failed" id="failed" aria-labelledby="failed-h"></section>
+      <section class="panel glass jobs" id="jobs" aria-labelledby="jobs-h"></section>
+    </div>
+  </main>
+</div>
+<div class="toast glass" id="toast" role="status" aria-live="polite" hidden></div>
+<script src="data.js"></script>
+<script src="app.js"></script>
+</body>
+</html>
