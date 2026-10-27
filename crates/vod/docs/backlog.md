@@ -669,7 +669,10 @@ ffmpeg process (two `-f hls` outputs, reusing the B6c init cache and movflags),
 
 - **Open decision**: `/dash/` URLs carry no packager (G11). Decide how the transcode spec
   rides in the URL and how `CanServe`/`Location` name the target.
-- **Proposal for the open decision** (drafted 2026-10-27, for the owner to pick):
+- **Decided 2026-10-27 (owner): Option A**, the `-q` token on `/dash/` artifacts. When the
+  item starts, first read the `/dash/` route parser to confirm its token parsing is not
+  entangled with remux; if it is, bring it back to the owner before falling back to B.
+- **Proposal for the open decision** (drafted 2026-10-27; the owner picked A):
   the transcode output is always H.264/AAC in fMP4, so the one thing G11 cannot tell
   apart (`dash+webm` vs `dash+fmp4`) does not exist for a transcode: a `-q` stream has no
   packager choice to make. The question is only where the spec goes.
