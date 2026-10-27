@@ -272,6 +272,7 @@ func TestHandler(t *testing.T) {
 	}{
 		{name: "hls master", path: "/hls/avc_aac.mp4/master.m3u8", wantStatus: http.StatusOK, wantBody: "#EXTM3U"},
 		{name: "hlsfmp4 master", path: "/hlsfmp4/avc_aac.mp4/master.m3u8", wantStatus: http.StatusOK, wantBody: "#EXTM3U"},
+		{name: "transcode master", path: "/hls/avc_aac.mp4/master-qh720r0.m3u8", wantStatus: http.StatusOK, wantBody: "#EXTM3U"},
 		{name: "dash manifest", path: "/dash/avc_aac.mp4/manifest.mpd", wantStatus: http.StatusOK, wantBody: "<?xml"},
 		{name: "unknown id", path: "/hls/missing/master.m3u8", wantStatus: http.StatusNotFound},
 		{name: "unknown artifact", path: "/hls/avc_aac.mp4/seg-1.ts", wantStatus: http.StatusNotFound},
@@ -308,6 +309,96 @@ func TestCapabilities(t *testing.T) {
 	caps := New(nil).Capabilities()
 	if caps.Version == 0 || len(caps.Entries) == 0 {
 		t.Fatalf("Capabilities = %+v", caps)
+	}
+	if caps.Transcode == nil || len(caps.Transcode.Targets) == 0 {
+		t.Fatalf("Capabilities.Transcode = %+v, want targets", caps.Transcode)
+	}
+	transcodeRows := 0
+	for _, entry := range caps.Entries {
+		if entry.Mode == vodengine.ModeTranscode {
+			transcodeRows++
+		}
+	}
+	if transcodeRows == 0 {
+		t.Error("Capabilities.Entries has no transcode rows")
+	}
+}
+
+func TestTranscode(t *testing.T) {
+	info := baseInfo("x")
+	hlsTS := vodengine.Target{
+		Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS,
+		Video: 1, Audio: 1,
+		Transcode: &vodengine.TranscodeSpec{VideoCodec: "h264", MaxHeight: 720},
+	}
+	hlsFMP4 := hlsTS
+	hlsFMP4.Packager = vodengine.PackagerFMP4
+
+	for _, target := range []vodengine.Target{hlsTS, hlsFMP4} {
+		verdict, err := New(nil).CanServe(info, target)
+		if err != nil {
+			t.Fatalf("%s/%s: %v", target.Protocol, target.Packager, err)
+		}
+		if !verdict.OK || verdict.Mode != vodengine.ModeTranscode {
+			t.Fatalf("verdict = %+v, want OK in transcode mode", verdict)
+		}
+		for _, tv := range verdict.Tracks {
+			if !tv.Served || tv.Mode != vodengine.ModeTranscode {
+				t.Errorf("track %d = %+v, want served transcode", tv.Index, tv)
+			}
+		}
+		loc, err := New(nil).Location("abc", target)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if want := "master-qh720r0.m3u8"; !strings.HasSuffix(loc, want) {
+			t.Errorf("Location = %q, want suffix %q", loc, want)
+		}
+	}
+}
+
+func TestTranscodeRefusals(t *testing.T) {
+	info := baseInfo("x")
+	tests := []struct {
+		name    string
+		target  vodengine.Target
+		wantErr bool
+	}{
+		{
+			name: "no video track selected",
+			target: vodengine.Target{
+				Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS,
+				Transcode: &vodengine.TranscodeSpec{VideoCodec: "h264"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "unsupported codec",
+			target: vodengine.Target{
+				Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS, Video: 1,
+				Transcode: &vodengine.TranscodeSpec{VideoCodec: "hevc"},
+			},
+			wantErr: true,
+		},
+		{
+			name: "dash has no transcode",
+			target: vodengine.Target{
+				Protocol: vodengine.ProtocolDASH, Packager: vodengine.PackagerFMP4, Video: 1,
+				Transcode: &vodengine.TranscodeSpec{VideoCodec: "h264"},
+			},
+			wantErr: true,
+		},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := New(nil).CanServe(info, tc.target)
+			if (err != nil) != tc.wantErr {
+				t.Fatalf("CanServe error = %v, wantErr %v", err, tc.wantErr)
+			}
+			if _, err := New(nil).Location("abc", tc.target); (err != nil) != tc.wantErr {
+				t.Fatalf("Location error = %v, wantErr %v", err, tc.wantErr)
+			}
+		})
 	}
 }
 

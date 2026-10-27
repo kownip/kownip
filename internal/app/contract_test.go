@@ -8,6 +8,7 @@ import (
 	"net/http/httptest"
 	"net/url"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"regexp"
 	"strings"
@@ -19,6 +20,7 @@ import (
 	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/secrets"
 	"github.com/kownip/moss/internal/vodengine"
+	"github.com/kownip/moss/internal/vodengine/stub"
 )
 
 // corpusDir is vod's set of small real media files. It is generated, not
@@ -37,22 +39,28 @@ var targets = []vodengine.Target{
 // movies library whose root holds the corpus file, copied in under a name the
 // scanner can parse. It returns the path of the copy.
 func realApp(t *testing.T, corpusFile string) (*App, catalog.Library, string) {
+	return realAppWith(t, corpusFile, nil)
+}
+
+// realAppWith is realApp with a hook to change the configuration before the
+// app, and so the real vod engine, is built.
+func realAppWith(t *testing.T, corpusFile string, mutate func(*config.Config)) (*App, catalog.Library, string) {
 	t.Helper()
 	src, err := os.ReadFile(filepath.Join(corpusDir, corpusFile))
 	if err != nil {
 		t.Skipf("corpus file missing (%v); generate it with: make -C ../vod/tests corpus", err)
 	}
-	root, dataDir := t.TempDir(), t.TempDir()
+	root := t.TempDir()
 	path := filepath.Join(root, "Tiny Film (2020)"+filepath.Ext(corpusFile))
 	if err := os.WriteFile(path, src, 0o644); err != nil {
 		t.Fatal(err)
 	}
 
-	a, err := New(context.Background(), config.Config{
-		HTTPAddr: ":8080", DataDir: dataDir, DBDriver: "sqlite",
-		DBDSN:    filepath.Join(dataDir, "moss.db"),
-		LogLevel: "info", SigningKey: secrets.New("k"),
-	}, Deps{}) // no Engine: the real vod engine
+	cfg := testConfig(t)
+	if mutate != nil {
+		mutate(&cfg)
+	}
+	a, err := New(context.Background(), cfg, Deps{}) // no Engine: the real vod engine
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -224,6 +232,191 @@ func TestRealEngineServesScannedFiles(t *testing.T) {
 			}
 		})
 	}
+}
+
+// testConfig is a valid configuration over a fresh data directory.
+func testConfig(t *testing.T) config.Config {
+	t.Helper()
+	dataDir := t.TempDir()
+	return config.Config{
+		HTTPAddr: ":8080", DataDir: dataDir, DBDriver: "sqlite",
+		DBDSN:    filepath.Join(dataDir, "moss.db"),
+		LogLevel: "info", SigningKey: secrets.New("k"),
+	}
+}
+
+// probeInfo reads one of the canned MediaInfo fixtures the stub tests use.
+func probeInfo(t *testing.T, id string) *vodengine.MediaInfo {
+	t.Helper()
+	probes, err := stub.LoadProbeDir("../../testdata/probe")
+	if err != nil {
+		t.Fatal(err)
+	}
+	info, ok := probes[id]
+	if !ok {
+		t.Fatalf("no probe fixture %q", id)
+	}
+	return info
+}
+
+func TestTranscodingOffByDefault(t *testing.T) {
+	a, err := New(context.Background(), testConfig(t), Deps{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(func() { a.Close() })
+
+	if a.Config.FFmpegPath != "" {
+		t.Errorf("FFmpegPath = %q, want empty", a.Config.FFmpegPath)
+	}
+	if caps := a.Engine.Capabilities(); caps.Transcode != nil {
+		t.Errorf("Capabilities().Transcode = %+v without ffmpeg, want nil", caps.Transcode)
+	}
+
+	info := probeInfo(t, "avc_aac.mp4")
+	transcode := vodengine.Target{
+		Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS,
+		Video: 1, Audio: 1,
+		Transcode: &vodengine.TranscodeSpec{VideoCodec: "h264", MaxHeight: 720},
+	}
+	verdict, err := a.Engine.CanServe(info, transcode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if verdict.OK {
+		t.Errorf("transcode verdict = %+v without ffmpeg, want refused", verdict)
+	}
+	for _, tv := range verdict.Tracks {
+		if tv.Reason != vodengine.ReasonTranscodeUnavailable {
+			t.Errorf("track %d reason = %q, want %q", tv.Index, tv.Reason, vodengine.ReasonTranscodeUnavailable)
+		}
+	}
+
+	remux, err := a.Engine.CanServe(info, vodengine.Target{
+		Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS,
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !remux.OK || remux.Mode != vodengine.ModeRemux {
+		t.Errorf("remux verdict = %+v, want OK in remux mode", remux)
+	}
+}
+
+func TestNewFailsOnMissingFFmpeg(t *testing.T) {
+	cfg := testConfig(t)
+	cfg.FFmpegPath = filepath.Join(t.TempDir(), "no-such-ffmpeg")
+	_, err := New(context.Background(), cfg, Deps{})
+	if err == nil {
+		t.Fatal("New accepted a missing ffmpeg binary")
+	}
+	if !strings.Contains(err.Error(), "ffmpeg") {
+		t.Errorf("error = %v, want it to name ffmpeg", err)
+	}
+}
+
+// TestTranscodeContract runs the same transcode checks against the stub and
+// the real vod engine. The real half skips when ffmpeg is not installed; it
+// needs no corpus because Capabilities, CanServe and Location are pure.
+func TestTranscodeContract(t *testing.T) {
+	info := probeInfo(t, "avc_aac.mp4")
+
+	t.Run("stub", func(t *testing.T) {
+		checkTranscodeContract(t, stub.New(nil), info)
+	})
+
+	t.Run("real engine", func(t *testing.T) {
+		ffmpeg, err := exec.LookPath("ffmpeg")
+		if err != nil {
+			t.Skip("ffmpeg is not installed; transcode capabilities need it")
+		}
+		cfg := testConfig(t)
+		cfg.FFmpegPath = ffmpeg
+		cfg.TranscodeWorkDir = filepath.Join(t.TempDir(), "transcode")
+		cfg.TranscodeMaxConcurrent = 2
+		a, err := New(context.Background(), cfg, Deps{})
+		if err != nil {
+			t.Skipf("ffmpeg %s cannot run vod transcoding: %v", ffmpeg, err)
+		}
+		t.Cleanup(func() { a.Close() })
+		checkTranscodeContract(t, a.Engine, info)
+	})
+}
+
+func checkTranscodeContract(t *testing.T, engine vodengine.Engine, info *vodengine.MediaInfo) {
+	t.Helper()
+	caps := engine.Capabilities()
+	if caps.Transcode == nil {
+		t.Fatal("Capabilities().Transcode is nil")
+	}
+	if len(caps.Transcode.Targets) == 0 {
+		t.Fatal("Capabilities().Transcode advertises no targets")
+	}
+	if !contains(caps.Transcode.VideoCodecs, "h264") {
+		t.Errorf("VideoCodecs = %v, want h264", caps.Transcode.VideoCodecs)
+	}
+	rows := 0
+	for _, entry := range caps.Entries {
+		if entry.Mode == vodengine.ModeTranscode {
+			rows++
+		}
+	}
+	if rows == 0 {
+		t.Error("Capabilities().Entries has no transcode rows")
+	}
+
+	video, audio := firstTrackNumber(info, vodengine.TrackVideo), firstTrackNumber(info, vodengine.TrackAudio)
+	for _, advertised := range caps.Transcode.Targets {
+		target := advertised
+		target.Video, target.Audio = video, audio
+		target.Transcode = &vodengine.TranscodeSpec{VideoCodec: "h264", MaxHeight: 720}
+
+		verdict, err := engine.CanServe(info, target)
+		if err != nil {
+			t.Errorf("%s/%s: CanServe: %v", target.Protocol, target.Packager, err)
+			continue
+		}
+		if !verdict.OK || verdict.Mode != vodengine.ModeTranscode {
+			t.Errorf("%s/%s: verdict = %+v, want OK in transcode mode", target.Protocol, target.Packager, verdict)
+			continue
+		}
+		transcoded := 0
+		for _, tv := range verdict.Tracks {
+			if tv.Served && tv.Mode == vodengine.ModeTranscode {
+				transcoded++
+			}
+		}
+		if transcoded == 0 {
+			t.Errorf("%s/%s: no track verdict is a transcode", target.Protocol, target.Packager)
+		}
+
+		loc, err := engine.Location(info.ID, target)
+		if err != nil {
+			t.Errorf("%s/%s: Location: %v", target.Protocol, target.Packager, err)
+			continue
+		}
+		if !strings.Contains(loc, "-q") || !strings.HasSuffix(loc, ".m3u8") {
+			t.Errorf("%s/%s: Location = %q, want an HLS path with a -q token", target.Protocol, target.Packager, loc)
+		}
+	}
+}
+
+func firstTrackNumber(info *vodengine.MediaInfo, typ vodengine.TrackType) int {
+	for _, track := range info.Tracks {
+		if track.Type == typ {
+			return track.Number
+		}
+	}
+	return 0
+}
+
+func contains(values []string, want string) bool {
+	for _, value := range values {
+		if value == want {
+			return true
+		}
+	}
+	return false
 }
 
 func TestNewBuildsAndClosesTheRealEngine(t *testing.T) {

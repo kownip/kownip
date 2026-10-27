@@ -5,6 +5,7 @@ package stub
 import (
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"net/http"
@@ -96,35 +97,67 @@ func (e *Engine) Probe(ctx context.Context, id string) (*vodengine.MediaInfo, er
 	return cloneInfo(info), nil
 }
 
-// Capabilities returns a fixed remux-only matrix.
+// Capabilities returns a fixed matrix: remux everywhere, plus the HLS
+// transcodes a real ffmpeg-backed engine advertises.
 func (e *Engine) Capabilities() vodengine.Capabilities {
 	target := func(p vodengine.Protocol, k vodengine.Packager) vodengine.Target {
 		return vodengine.Target{Protocol: p, Packager: k}
 	}
+	entries := []vodengine.CapabilityEntry{
+		{Target: target(vodengine.ProtocolHLS, vodengine.PackagerMPEGTS), Codec: "h264", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolHLS, vodengine.PackagerMPEGTS), Codec: "aac", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "h264", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "aac", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "hevc", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolDASH, vodengine.PackagerFMP4), Codec: "h264", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolDASH, vodengine.PackagerFMP4), Codec: "aac", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolDASH, vodengine.PackagerWebM), Codec: "vp9", Mode: vodengine.ModeRemux},
+		{Target: target(vodengine.ProtocolDASH, vodengine.PackagerWebM), Codec: "opus", Mode: vodengine.ModeRemux},
+	}
+	for _, t := range transcodeTargets() {
+		entries = append(entries,
+			vodengine.CapabilityEntry{Target: t, Codec: "h264", Mode: vodengine.ModeTranscode},
+			vodengine.CapabilityEntry{Target: t, Codec: "aac", Mode: vodengine.ModeTranscode},
+		)
+	}
 	return vodengine.Capabilities{
-		Version: 1,
-		Entries: []vodengine.CapabilityEntry{
-			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerMPEGTS), Codec: "h264", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerMPEGTS), Codec: "aac", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "h264", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "aac", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolHLS, vodengine.PackagerFMP4), Codec: "hevc", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerFMP4), Codec: "h264", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerFMP4), Codec: "aac", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerWebM), Codec: "vp9", Mode: vodengine.ModeRemux},
-			{Target: target(vodengine.ProtocolDASH, vodengine.PackagerWebM), Codec: "opus", Mode: vodengine.ModeRemux},
+		Version: 2,
+		Entries: entries,
+		Transcode: &vodengine.TranscodeCapabilities{
+			Targets:     transcodeTargets(),
+			VideoCodecs: []string{"h264"},
+			AudioCodecs: []string{"aac"},
+			BurnIn:      []string{"pgs", "vobsub"},
+			MaxHeight:   2160,
+			HDR:         false,
+			HWAccel:     "",
+			FFmpeg:      "stub",
 		},
 	}
 }
 
+// transcodeTargets are the HLS locations a transcode Target can name.
+func transcodeTargets() []vodengine.Target {
+	return []vodengine.Target{
+		{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS},
+		{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerFMP4},
+	}
+}
+
 // CanServe reports which tracks would appear for t, refusing image-based
-// subtitles and HEVC over HLS/MPEG-TS.
+// subtitles and HEVC over HLS/MPEG-TS. A Target with a TranscodeSpec answers
+// in ModeTranscode, like a real ffmpeg-backed engine.
 func (e *Engine) CanServe(info *vodengine.MediaInfo, t vodengine.Target) (vodengine.Verdict, error) {
 	if info == nil {
 		return vodengine.Verdict{}, fmt.Errorf("vodengine/stub: nil MediaInfo")
 	}
 	if _, _, err := locationParts(t); err != nil {
 		return vodengine.Verdict{}, err
+	}
+	if t.Transcode != nil {
+		if err := checkTranscodeTarget(t); err != nil {
+			return vodengine.Verdict{}, err
+		}
 	}
 	for _, sel := range []struct {
 		typ    vodengine.TrackType
@@ -137,6 +170,17 @@ func (e *Engine) CanServe(info *vodengine.MediaInfo, t vodengine.Target) (vodeng
 		if sel.number > 0 && !hasTrack(info, sel.typ, sel.number) {
 			return vodengine.Verdict{}, fmt.Errorf("vodengine/stub: no %s track %d", sel.typ, sel.number)
 		}
+	}
+	if burn := t.Transcode; burn != nil && burn.BurnSubtitle > 0 {
+		if !hasTrack(info, vodengine.TrackSubtitle, burn.BurnSubtitle) {
+			return vodengine.Verdict{}, fmt.Errorf("vodengine/stub: no subtitle track %d to burn in", burn.BurnSubtitle)
+		}
+		if burn.BurnSubtitle == t.Subtitle {
+			return vodengine.Verdict{}, fmt.Errorf("vodengine/stub: burn subtitle %d is also selected", burn.BurnSubtitle)
+		}
+	}
+	if t.Transcode != nil {
+		return transcodeVerdict(info, t), nil
 	}
 
 	verdict := vodengine.Verdict{OK: true, Mode: vodengine.ModeRemux}
@@ -172,6 +216,77 @@ func (e *Engine) CanServe(info *vodengine.MediaInfo, t vodengine.Target) (vodeng
 	return verdict, nil
 }
 
+// checkTranscodeTarget holds the transcode input rules that need no MediaInfo,
+// so CanServe and Location refuse the same Targets.
+func checkTranscodeTarget(t vodengine.Target) error {
+	if t.Protocol != vodengine.ProtocolHLS ||
+		(t.Packager != vodengine.PackagerMPEGTS && t.Packager != vodengine.PackagerFMP4) {
+		return fmt.Errorf("vodengine/stub: transcode needs hls+mpegts or hls+fmp4, not %s+%s: %w",
+			t.Protocol, t.Packager, vodengine.ErrUnsupportedFormat)
+	}
+	if t.Video == 0 {
+		return errors.New("vodengine/stub: transcode needs a video track")
+	}
+	if codec := t.Transcode.VideoCodec; codec != "h264" {
+		return fmt.Errorf("vodengine/stub: transcode video codec %q: only h264 is supported", codec)
+	}
+	return nil
+}
+
+// transcodeVerdict is the transcode half of CanServe: only the selected video,
+// the selected audio and the burn-in subtitle are re-encoded; other A/V tracks
+// are not_selected and text subtitles keep the remux rules.
+func transcodeVerdict(info *vodengine.MediaInfo, t vodengine.Target) vodengine.Verdict {
+	videoIdx := trackIndex(info, vodengine.TrackVideo, t.Video)
+	audioIdx := -1
+	if t.Audio > 0 {
+		audioIdx = trackIndex(info, vodengine.TrackAudio, t.Audio)
+	}
+	burnIdx := -1
+	if t.Transcode.BurnSubtitle > 0 {
+		burnIdx = trackIndex(info, vodengine.TrackSubtitle, t.Transcode.BurnSubtitle)
+	}
+
+	verdict := vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}
+	for i := range info.Tracks {
+		track := &info.Tracks[i]
+		tv := vodengine.TrackVerdict{Index: track.Index}
+		switch {
+		case i == videoIdx:
+			tv.Served = transcodeInput(track.CodecName) && (track.Video == nil || track.Video.HDR == "")
+			switch {
+			case tv.Served:
+				tv.Mode = vodengine.ModeTranscode
+			case track.Video != nil && track.Video.HDR != "":
+				tv.Reason = vodengine.ReasonHDRUnsupported
+			default:
+				tv.Reason = vodengine.ReasonCodecUnsupportedForTarget
+			}
+			if !tv.Served {
+				verdict.OK = false
+			}
+		case i == audioIdx:
+			tv.Served, tv.Mode = true, vodengine.ModeTranscode
+		case track.Type == vodengine.TrackVideo || track.Type == vodengine.TrackAudio:
+			tv.Reason = vodengine.ReasonNotSelected
+		case i == burnIdx:
+			switch subtitleFormat(track) {
+			case "pgs", "vobsub":
+				tv.Served, tv.BurnIn, tv.Mode = true, true, vodengine.ModeTranscode
+			default:
+				tv.Reason = vodengine.ReasonBurnInUnsupported
+				verdict.OK = false
+			}
+		case track.Type == vodengine.TrackSubtitle && isImageSubtitle(subtitleFormat(track)):
+			tv.Reason = vodengine.ReasonSubtitleImageBased
+		default:
+			tv.Served, tv.Mode = true, vodengine.ModeRemux
+		}
+		verdict.Tracks = append(verdict.Tracks, tv)
+	}
+	return verdict
+}
+
 // Location returns the relative manifest path for t.
 func (e *Engine) Location(id string, t vodengine.Target) (string, error) {
 	if id == "" {
@@ -181,7 +296,48 @@ func (e *Engine) Location(id string, t vodengine.Target) (string, error) {
 	if err != nil {
 		return "", err
 	}
+	if t.Transcode != nil {
+		if err := checkTranscodeTarget(t); err != nil {
+			return "", err
+		}
+		artifact = "master-" + transcodeToken(t.Transcode) + ".m3u8"
+	}
 	return prefix + "/" + url.PathEscape(id) + "/" + artifact, nil
+}
+
+// transcodeToken mirrors the -q part of vod's URL grammar.
+func transcodeToken(s *vodengine.TranscodeSpec) string {
+	token := fmt.Sprintf("qh%dr%d", s.MaxHeight, s.MaxBitrateBPS/1000)
+	if s.BurnSubtitle != 0 {
+		token += fmt.Sprintf("b%d", s.BurnSubtitle)
+	}
+	return token
+}
+
+func transcodeInput(codec string) bool {
+	switch codec {
+	case "h264", "hevc", "av1", "vp8", "vp9":
+		return true
+	default:
+		return false
+	}
+}
+
+func trackIndex(info *vodengine.MediaInfo, typ vodengine.TrackType, number int) int {
+	for i := range info.Tracks {
+		if info.Tracks[i].Type == typ && info.Tracks[i].Number == number {
+			return i
+		}
+	}
+	return -1
+}
+
+func subtitleFormat(track *vodengine.Track) string {
+	format := track.SubtitleFormat
+	if format == "" {
+		format = track.CodecName
+	}
+	return strings.ToLower(format)
 }
 
 // Invalidate records id for assertions by tests.
@@ -214,7 +370,7 @@ func (e *Engine) Handler() http.Handler {
 		var body, contentType string
 		switch parts[0] {
 		case "hls", "hlsfmp4":
-			if artifact != "master.m3u8" {
+			if !strings.HasPrefix(artifact, "master") || !strings.HasSuffix(artifact, ".m3u8") {
 				http.NotFound(w, r)
 				return
 			}

@@ -25,6 +25,12 @@ type (
 	RequestEvent    = vod.RequestEvent
 	LoadEvent       = vod.LoadEvent
 
+	// Transcoding: a Target may carry a TranscodeSpec, the engine advertises
+	// TranscodeCapabilities and TranscodeOptions turns ffmpeg on.
+	TranscodeSpec         = vod.TranscodeSpec
+	TranscodeCapabilities = vod.TranscodeCapabilities
+	TranscodeOptions      = vod.TranscodeOptions
+
 	// Source opens media items by ID; File is one opened item. moss implements
 	// both (see internal/storage/local).
 	Source = vod.Source
@@ -56,6 +62,10 @@ const (
 	ReasonSubtitleOnly              = vod.ReasonSubtitleOnly
 	ReasonSubtitleImageBased        = vod.ReasonSubtitleImageBased
 	ReasonContainerUnsupported      = vod.ReasonContainerUnsupported
+	ReasonTranscodeUnavailable      = vod.ReasonTranscodeUnavailable
+	ReasonHDRUnsupported            = vod.ReasonHDRUnsupported
+	ReasonBurnInUnsupported         = vod.ReasonBurnInUnsupported
+	ReasonNotSelected               = vod.ReasonNotSelected
 )
 
 // The error values are vod's own, so errors.Is matches across the boundary.

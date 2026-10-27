@@ -78,6 +78,15 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	// Transcoding stays off unless MOSS_FFMPEG_PATH names a binary, so these
+	// are the settings every playback answer is decided by.
+	logger.Info("transcode settings",
+		"enabled", cfg.FFmpegPath != "",
+		"ffmpeg_path", cfg.FFmpegPath,
+		"work_dir", cfg.TranscodeWorkDir,
+		"cache_bytes", cfg.TranscodeCacheBytes,
+		"max_concurrent", cfg.TranscodeMaxConcurrent,
+	)
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("app: data dir: %w", err)
 	}
@@ -172,10 +181,18 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 	engine, err := vod.New(vod.Options{
 		Source:            local.New(store),
 		SegmentDurationMS: cfg.SegmentDurationMS,
-		IndexDB:           database,
-		IndexDialect:      dialect,
-		Logger:            logger,
-		Hooks:             hooks,
+		// FFmpegPath "" keeps transcoding off; vod checks the binary at New
+		// and fails startup when it is missing or unusable.
+		Transcode: vodengine.TranscodeOptions{
+			FFmpegPath:    cfg.FFmpegPath,
+			WorkDir:       cfg.TranscodeWorkDir,
+			CacheBytes:    cfg.TranscodeCacheBytes,
+			MaxConcurrent: cfg.TranscodeMaxConcurrent,
+		},
+		IndexDB:      database,
+		IndexDialect: dialect,
+		Logger:       logger,
+		Hooks:        hooks,
 	})
 	if err != nil {
 		return nil, fmt.Errorf("app: vod engine: %w", err)
