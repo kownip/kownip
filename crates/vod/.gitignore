@@ -50,6 +50,8 @@ secrets*.json
 # of the project. Local copies are kept; they are simply untracked.
 CONTEXT.md
 PLAN.md
+AGENTS.md
+CLAUDE.md
 .commandcode/
 docs/plans/
 

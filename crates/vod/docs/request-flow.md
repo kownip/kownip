@@ -14,10 +14,10 @@ video track, one AAC audio track.
 
 ## 0. The one idea: repackage, never re-encode
 
-The server does not convert video. It never decodes a frame, never re-compresses
-anything. Every byte of video and audio it sends **already existed in
-`concert.mp4`** — the server only wraps those bytes in a different container and
-hands them out in small pieces.
+The server does not convert video by default. In remux mode it never decodes a
+frame, never re-compresses anything. Every byte of video and audio it sends
+**already existed in `concert.mp4`** — the server only wraps those bytes in a
+different container and hands them out in small pieces.
 
 Think of converting a `.zip` into a `.tar`: the files inside are untouched, only
 the packaging changes. That is what "remux" means, and it is why the server can
@@ -50,8 +50,21 @@ answer instantly instead of spending minutes encoding.
 | **Init segment** | The decoder settings, downloaded once before any segment. | `init-v1-a1.mp4` |
 | **Fragment** | The fMP4 chunk for one moment in time: a header plus media bytes. | What `seg-N` and `fragment-N` return. |
 | **Remux** | Change the packaging, keep the compressed bytes. | What this server does. |
-| **Transcode** | Decode and re-encode, changing the bytes. | What this server does **not** do. |
+| **Transcode** | Decode and re-encode, changing the bytes. | An optional mode (`-ffmpeg`); see Appendix B. |
 | **Timescale** | The unit a file counts time in. HLS/DASH use 90,000 ticks per second, so 4 s = 360,000. | Timing math inside segments. |
+
+### 1.1 The names of the moving parts
+
+Four types get called "server" or sound server-ish. When this document says
+"the server" without qualification it means the whole process; these are the
+pieces inside it:
+
+| Name | Where | One line |
+|---|---|---|
+| the **Server** | `internal/httpx/server` | The HTTP front end — the only piece that touches the player's connection. Parses routes, authorizes, writes responses; for a `-q` segment it calls the Manager. |
+| the **Engine** | `internal/httpx` | The knowledge layer: opens the source, parses it, caches the frame map, picks tracks, builds remux bodies. |
+| the **Manager** | `internal/transcode/session` | The transcode factory: owns every ffmpeg run, the segment cache, and their lifecycle. One per process, created at startup, never sees a client. |
+| the loopback **Server** | `internal/transcode/loopback` | A private 127.0.0.1 listener whose only client is ffmpeg — it serves the source and receives finished segments. Despite the type name, think "listener". |
 
 ---
 
@@ -439,7 +452,7 @@ instead.
 
 | Limit | In plain terms | What to do instead |
 |---|---|---|
-| **No transcoding** | It cannot change H.264 into HEVC, or VP9 into H.264. A source whose codecs are not in the HLS mask cannot be served at all. | Convert the file first with ffmpeg, then serve the result. |
+| **No transcoding by default** | It cannot change H.264 into HEVC, or VP9 into H.264, unless transcoding is enabled. | Start with `-ffmpeg` and request a `-q` URL (Appendix B), or convert the file first with ffmpeg. |
 | **No iframe playlist** | `iframes-*.m3u8` returns `404`; it needs the segmenter simulation pass (backlog A2). | Ignore it; normal playback does not need it. |
 | **No ABR ladder** | The master lists one variant per video track in one file; it cannot combine several files. | Produce renditions yourself and write a master playlist pointing at each file's index. |
 | **Frame tables in memory** | A 4 GB source costs its frame tables (MBs) plus the held `File`, not the media bytes. `CacheSize` bounds entries (default 64) with an optional estimated-byte cap, `CacheBytes` (default none). A cold Matroska parse still reads the whole file. | Budget RAM for the working set; enable `IndexDB` so restarts warm from the database. |
@@ -475,6 +488,13 @@ Read in this order; it matches the flow above.
 | `internal/dash` | MPD builder and DASH URL naming. |
 | `internal/segment` | The time grid: segment durations, tick conversion, last-short rule. |
 | `internal/webm` | DASH WebM output. |
+| `internal/transcode/spec` | The `-q` token language: parse, validate, output size and bitrate defaults. |
+| `internal/httpx/server/transcode.go` | The transcode handlers: `-q` master and index playlists, and the segment handler that calls the Manager and streams the answer. |
+| `internal/transcode/session` | The Manager: the plan loop (cache hit → join a run → start a run) and the run lifecycle (merge, pause, reap). |
+| `internal/transcode/ffargs` | The exact ffmpeg argv for one run; golden tests pin it element by element. |
+| `internal/transcode/loopback` | The 127.0.0.1 listener ffmpeg reads the source from and PUTs finished segments to. |
+| `internal/transcode/store` | The finished-segment cache: disk files under the work dir, or memory. |
+| `internal/transcode/proc` | Starting ffmpeg, and stopping or pausing (SIGSTOP) it. |
 
 ---
 
@@ -653,4 +673,44 @@ FragmentBody:
 | `trun` | per-frame table inside a `moof` |
 | `tfdt` | decode time of the fragment's first frame |
 | `sidx` | segment index (byte ranges of the fragment's parts) |
+
+## Appendix B — a transcoded segment request
+
+The tour above is the remux path. A request carrying a `-q` token goes through
+the same front end and then to the encoder:
+
+```
+GET /hls/concert.mp4/seg-1-v1-a1-qh720r3000.ts
+
+ParseRoute → router.tokenize
+    -v1 -a1, then -q<c><H>r<K>[b<B>]
+    bad or non-canonical token         → 400
+    -q on dash, an iframe playlist or a mismatched artifact (.ts under hlsfmp4,
+    .m4s/init under hls) → 404 (ErrUnsupportedFormat)
+Authorizer(r, id)                      → 401/403/404/500, before any open
+transcoding disabled (Config.Transcode == nil) → 404 (ErrUnsupportedFormat)
+engine.LoadAsset(ctx, id)              → one lease, parsed asset (A.2)
+KindHLSTS + Route.Transcode != nil     → handleTranscodeSegment
+    transcodePlan: selected tracks, the ContainerIndex of video/audio/burn,
+                   HDR and burn-format checks (404), StreamKey
+    Manager.Segment(ctx, key, opener, N-1)
+        cache hit             → store.Open, one reference
+        a run reaches k       → wait for it
+        otherwise             → open the source (lease), loopback.Register,
+                                ffargs.Build, proc.Start, emit "start"
+            ffmpeg GETs /in/<token> with Range from the loopback server
+            ffmpeg PUTs /out/<token>/seg-<K>.ts when a segment finishes
+                → store.Put(stream, K); a duplicate keeps the first copy
+            past MaxAhead: SIGSTOP, SIGCONT on use (Windows: stop, restart)
+        errors: 404 past end · 502 encoder · 503 busy/timeout/closed
+    http.ServeContent on the store.Segment (an io.ReadSeeker, so Range works)
+    defer seg.Close() releases the reference
+OnRequest hook: Kind "segment", StartMS/EndMS from the fixed grid
+```
+
+Two things differ from remux. The bytes do not exist until ffmpeg produces
+them, so the handler can wait up to `SegmentTimeout` (30 s). And the response
+carries no `ETag` and no `Last-Modified`, because x264 output is not guaranteed
+byte-identical across runs; segments live in a cache, so an evicted one is
+produced again on the next request.
 

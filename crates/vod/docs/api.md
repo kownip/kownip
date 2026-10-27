@@ -82,7 +82,32 @@ type Options struct {
     Hooks             Hooks         // zero value => no-ops
     Logger            *slog.Logger  // nil => slog.Default()
     CloseTimeout      time.Duration // 0 => 30s
+    Transcode         TranscodeOptions // zero value disables transcoding (declarations below)
 }
+
+// TranscodeOptions configures on-demand transcoding. Every zero value is the
+// documented default; a negative duration or count is an error in New.
+type TranscodeOptions struct {
+    FFmpegPath     string        // "" disables transcoding; checked by New
+    Storage        Storage       // where finished segments live; "" = StorageDisk
+    WorkDir        string        // StorageDisk only: "" = os.TempDir()/vod-transcode; vod owns it
+    MaxConcurrent  int           // running ffmpeg processes; 0 = unlimited
+    IdleTimeout    time.Duration // a run no request has used for this long is stopped; 0 = 60 s
+    SegmentTimeout time.Duration // longest a request waits for its segment; 0 = 30 s
+    CacheBytes     int64         // cap for finished segments; 0 = disk: min(4 GiB, 1/4 of WorkDir's filesystem), memory: 512 MiB
+    MaxAhead       int           // segments a run may get ahead of the last request before it pauses; 0 = 15
+    Threads        int           // ffmpeg -threads; 0 = ffmpeg's default
+    Preset         string        // x264 preset; "" = "veryfast"
+}
+
+// Storage is where finished transcoded segments are kept (server-wide). Both
+// are caches: nothing is kept past Close.
+type Storage string
+
+const (
+    StorageDisk   Storage = "disk"   // files under TranscodeOptions.WorkDir
+    StorageMemory Storage = "memory" // vod's own memory; WorkDir is unused
+)
 
 type IndexDialect string
 const (
@@ -116,13 +141,21 @@ The package-level forms of the decisions are kept too:
 func CapabilityMatrix() Capabilities      // method form: Engine.Capabilities()
 func CanServe(info *MediaInfo, t Target) (Verdict, error)
 func Location(id string, t Target) (string, error)
-const CapabilitiesVersion = 6
+const CapabilitiesVersion = 6 // transcode rows (Mode "transcode") and the Transcode section; hls+fmp4 is a transcode target
 ```
 
 `Close` refuses new loads immediately, then waits for in-flight leases and
 background index writes up to `CloseTimeout`. If the deadline passes it
 force-closes the remaining `File`s and returns an error that satisfies
 `errors.Is(err, ErrCloseTimeout)`; a normal close returns as soon as they finish.
+
+`Transcode` is off unless `TranscodeOptions.FFmpegPath` is set. When it is set,
+`New` resolves the binary, runs `-version`, `-encoders`, `-decoders` and
+`-filters` (with a 5 s timeout), and fails unless `libx264` and `aac` encoders,
+the `scale`, `overlay` and `format` filters, and a decoder for every codec the
+matrix advertises (h264, hevc, av1, vp8, vp9) are present. Misconfiguration is a
+startup error, not a first-play surprise. An unknown `Storage`, a negative
+duration or count, and a `Preset` that is not an x264 name are also errors.
 
 ## 3. MediaInfo
 
@@ -280,9 +313,36 @@ type Target struct {
     Subtitle     int  `json:"subtitle,omitempty"`  // 0 = no subtitle selected (none is the default)
     OnlySelected bool `json:"only_selected,omitempty"` // true: manifest lists only the selected tracks;
                                                        // false: selected tracks are the defaults, the rest stay listed so a player menu can switch
+    // Transcode, when non-nil, asks for a re-encoded stream (Mode "transcode").
+    // It requires Video > 0, and Audio == 0 then means "no audio" rather than
+    // "default audio".
+    Transcode *TranscodeSpec `json:"transcode,omitempty"`
     // On the wire (Location, §6): OnlySelected uses master-v<V>-a<A>-t<T>; with
     // OnlySelected false, Audio/Subtitle become the da<N>/dt<N> default tokens.
+    // A transcode appends the -q token and always spells audio -a<N>.
 }
+
+// TranscodeSpec asks for a re-encoded stream instead of a remux. The media
+// server maps its quality names ("1080p", "720p", ...) to these numbers; vod
+// hard-codes no presets beyond the bitrate default.
+type TranscodeSpec struct {
+    VideoCodec string `json:"video_codec"` // "h264" is the only value this build accepts
+    // MaxHeight caps the output height in pixels; 0 keeps the source height.
+    // vod never upscales. When set it must be even and in [144, 4320].
+    MaxHeight int `json:"max_height,omitempty"`
+    // MaxBitrateBPS caps the video bitrate. 0 picks DefaultTranscodeBitrate
+    // for the output height. When set it must be a multiple of 1000 in
+    // [100_000, 100_000_000], so that the URL token is canonical.
+    MaxBitrateBPS uint64 `json:"max_bitrate_bps,omitempty"`
+    // BurnSubtitle is the Track.Number of an image-based subtitle (PGS,
+    // VobSub) drawn into the picture; 0 burns nothing.
+    BurnSubtitle int `json:"burn_subtitle,omitempty"`
+}
+
+// DefaultTranscodeBitrate is the video bitrate used when MaxBitrateBPS is 0,
+// by output height: <=480: 1_500_000; <=720: 4_000_000; <=1080: 8_000_000;
+// above: 20_000_000.
+func DefaultTranscodeBitrate(height int) uint64
 
 type Verdict struct {
     OK      bool           `json:"ok"`
@@ -294,11 +354,13 @@ type TrackVerdict struct {
     Index   int    `json:"index"`
     Served  bool   `json:"served"`
     Reason  Reason `json:"reason,omitempty"` // set when !Served
+    Mode    Mode   `json:"mode,omitempty"`   // set when Served: "remux" or "transcode"
+    BurnIn  bool   `json:"burn_in,omitempty"` // the track is drawn into the video
 }
 
 // Reason is a stable, machine-readable code. Image-based subtitles are refused
-// with "subtitle_image_based" unless a transcode burns them in (Mode
-// "transcode", BurnIn true).
+// with "subtitle_image_based" unless a transcode burns them in; that track then
+// gets a verdict of OK with Mode "transcode" and BurnIn true.
 // The list is not exhaustive; compiled in api_types.go as Reason* constants.
 type Reason string // "codec_unsupported_for_target" | "no_av_tracks" |
                    // "subtitle_only" | "subtitle_image_based" |
@@ -312,13 +374,14 @@ type Capabilities struct {
     Transcode *TranscodeCapabilities `json:"transcode,omitempty"` // nil: no ffmpeg
 }
 
-// TranscodeCapabilities is what a transcoding engine advertises. The targets
-// are both HLS packagers: the same H.264/AAC output in MPEG-TS or fMP4.
+// TranscodeCapabilities says which transcodes this engine can run. Nil when
+// transcoding is disabled (no Options.Transcode.FFmpegPath). Both HLS packagers
+// are targets: the same H.264/AAC output in MPEG-TS or fMP4.
 type TranscodeCapabilities struct {
-    Targets     []Target `json:"targets"`      // hls+mpegts, hls+fmp4
-    VideoCodecs []string `json:"video_codecs"` // ["h264"]
-    AudioCodecs []string `json:"audio_codecs"` // ["aac"]
-    BurnIn      []string `json:"burn_in"`      // ["pgs", "vobsub"]
+    Targets     []Target `json:"targets"`      // protocol+packager pairs: hls+mpegts, hls+fmp4
+    VideoCodecs []string `json:"video_codecs"` // output, e.g. ["h264"]
+    AudioCodecs []string `json:"audio_codecs"` // output, e.g. ["aac"]
+    BurnIn      []string `json:"burn_in"`      // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
     MaxHeight   int      `json:"max_height"`   // 2160
     HDR         bool     `json:"hdr"`          // false: HDR sources are refused
     HWAccel     string   `json:"hwaccel"`      // "" = software
@@ -355,9 +418,11 @@ Embedded text subtitles (Matroska SRT, ASS, SSA and WebVTT, task B1b) are
 carried by every target as WebVTT renditions: HLS gets an `EXT-X-MEDIA`
 subtitle group and per-segment `.vtt` files, DASH a text `AdaptationSet` with a
 whole-file `<BaseURL>sub-t<N>.vtt</BaseURL>`. The matrix therefore lists
-`webvtt`, `srt`, `ass` and `ssa` for all four targets; image-based formats
-(PGS, VobSub, DVB) are never listed and `CanServe` refuses them with
-`subtitle_image_based` (`mov_text`, backlog B1c, is `codec_unsupported_for_target`).
+`webvtt`, `srt`, `ass` and `ssa` for all four targets; for a remux Target,
+image-based formats (PGS, VobSub, DVB) are never listed and `CanServe` refuses
+them with `subtitle_image_based` (`mov_text`, backlog B1c, is
+`codec_unsupported_for_target`). A transcode Target can serve one of them by
+naming it in `Transcode.BurnSubtitle` (§4, "Transcode targets").
 
 There is no `auto` packager: an explicit packager keeps `CanServe` and the URL honest. Not
 advertised until fixed: FLAC over HLS/TS (manifest succeeds, `seg-*.ts` is 404), FLAC over DASH
@@ -371,6 +436,40 @@ client. This revises the handoff sketch, which listed it as a vod DTO.
 `CanServe` evaluates the whole `Target`: `TrackVerdict.Served` means "this track
 would appear in the manifest for this Target". A `Target` naming a `Number` that
 does not exist is an error, not a verdict.
+
+### Transcode targets
+
+A `Target` with `Transcode` set asks for a re-encoded stream, not a remux. v1
+produces H.264 + AAC-LC stereo into HLS, as MPEG-TS (`hls+mpegts`) or fMP4
+(`hls+fmp4`): any other protocol or packager is `ErrUnsupportedFormat`, at `Location` and at `CanServe` alike. The
+selection is explicit — `Video > 0` is required, and `Audio == 0` means **no
+audio**, not "default audio".
+
+`CanServe` serves the selected video and the selected audio as `Mode
+"transcode"`, the burn-in subtitle (pgs/vobsub only) as `Mode "transcode"` with
+`BurnIn: true`, and other text subtitles under the remux rules (`Mode "remux"`,
+a WebVTT rendition). Other video and audio tracks are `not_selected`, and other
+image subtitles are `subtitle_image_based`; neither is in scope, so they do not
+fail the verdict. An HDR source is refused with `hdr_tonemap_unsupported` (this
+build has no tone mapping), a video codec the encoder cannot decode with
+`codec_unsupported_for_target`, and a burn track that is not pgs/vobsub with
+`burn_in_unsupported`. On an engine without ffmpeg every track is
+`transcode_unavailable`; the package-level `CanServe` answers as if ffmpeg were
+present, and an `Engine` answers for its own build. `Verdict.OK` requires the
+selected video to be served and every in-scope track to be served.
+
+Validation is an error, not a verdict: `VideoCodec` must be `"h264"`,
+`MaxHeight` 0 or even in [144, 4320], `MaxBitrateBPS` 0 or a multiple of 1000 in
+[100 000, 100 000 000], `BurnSubtitle` must name a subtitle track, and a
+`BurnSubtitle` that `Subtitle` also selects is refused. `DefaultTranscodeBitrate`
+is the video bitrate when `MaxBitrateBPS` is 0: 1.5 Mbit/s up to 480 lines,
+4 Mbit/s up to 720, 8 Mbit/s up to 1080, 20 Mbit/s above. Audio is always
+AAC-LC stereo at 160 kbit/s.
+
+An engine with transcoding enabled appends two `CapabilityEntry` rows to the
+matrix (`hls`+`mpegts`, codecs `h264` and `aac`, `Mode "transcode"`) and sets
+`Capabilities.Transcode`. An embedder that does not want transcoding advertises
+exactly the remux matrix.
 
 The matrix is generated from **one table** that the handler also reads, so
 `CanServe` cannot drift from the HTTP status (stage 5).
@@ -397,11 +496,12 @@ type Authorizer func(r *http.Request, id string) error
 // OnRequest). Must return quickly and must not block; hooks run outside every
 // engine lock. A panic in a hook is recovered, logged through Options.Logger
 // and never fails the request.
-// RequestEvent and LoadEvent are in-process payloads: they have no JSON tags and
-// no wire form.
+// RequestEvent, LoadEvent and TranscodeEvent are in-process payloads: they have
+// no JSON tags and no wire form.
 type Hooks struct {
-    OnRequest func(RequestEvent)
-    OnLoad    func(LoadEvent)
+    OnRequest   func(RequestEvent)
+    OnLoad      func(LoadEvent)
+    OnTranscode func(TranscodeEvent)
 }
 
 type RequestEvent struct {
@@ -431,6 +531,24 @@ type LoadEvent struct {
     Err       error
 }
 
+// TranscodeEvent reports the life of one ffmpeg run. Every "start" is followed
+// by exactly one "end" for the same RunID, including at Close. "reject" has no
+// start or end. Events never carry URLs, paths or ffmpeg's stderr.
+type TranscodeEvent struct {
+    Kind         string        // "start" | "end" | "reject"
+    ID           string        // item ID
+    Stream       string        // opaque stream key (hex); the same for every run of one stream
+    RunID        uint64        // unique per run within the process; 0 for "reject"
+    Spec         TranscodeSpec
+    StartSegment int           // 1-based segment the run started at (wire numbering)
+    Segments     int           // "end": segments the run finished
+    Reason       string        // "end": "idle" | "seek" | "merged" | "ahead" | "evicted" |
+                               //        "finished" | "error" | "closed"; "reject": "busy"
+    Duration     time.Duration // "end": process lifetime
+    Err          error         // "end" with Reason "error": exit status and a short cause
+    Running      int           // runs alive after this event
+}
+
 var (
     ErrNotFound          = errors.New("vod: not found")
     ErrUnsupportedFormat = errors.New("vod: unsupported container format")
@@ -440,6 +558,12 @@ var (
     ErrCloseTimeout      = errors.New("vod: close timeout")     // Engine.Close gave up waiting
 )
 ```
+
+A run is an **encoder, not a viewer**: two viewers at the same position share one
+run, and its finished segments, so `TranscodeEvent.Running` counts ffmpeg
+processes (the CPU cost), not sessions. A media server that wants to cap viewers
+counts its own playback sessions; one that wants to cap CPU uses
+`MaxConcurrent` or this gauge.
 
 ## 6. URL grammar and mounting
 
@@ -487,6 +611,17 @@ The handler serves paths **without** a prefix:
     needs at least one A/V variant.
   - A container default (Matroska `TrackFlagDefault`) applies when no `da` token
     is present; ISO BMFF has no flag and keeps "first track of each type".
+- A `Target` with `Transcode` set appends the `-q` token after the track tokens:
+  `-q<c><H>r<K>[b<B>]`, where `c` is the output codec letter (`h` = H.264), `H`
+  the `MaxHeight` (0 = source height), `K` the `MaxBitrateBPS / 1000` (0 =
+  default for the output height) and `B` the `BurnSubtitle` track number
+  (omitted when 0). The token is canonical: decimal with no leading zeros, and
+  no `b0`. A non-canonical token is a 400, so one spec has one URL and one cache
+  key. In transcode mode the audio token is always `-a<N>` (never `-da<N>`),
+  because the selection is explicit: `hls/9f3a/master-v1-a2-qh720r3000.m3u8`.
+  `-q` is accepted only on `hls` and only for the master, index, `.ts` and `.vtt`
+  artifacts; on `hlsfmp4`, `dash` or any other artifact it is a 404 wrapping
+  `ErrUnsupportedFormat`, and with transcoding disabled every `-q` URL is a 404.
 - The mount path is the media server's; `Location` returns
   `hls/<id>/master.m3u8`, `hlsfmp4/<id>/master.m3u8` or `dash/<id>/manifest.mpd`
   with the ID percent-escaped as one path segment.
@@ -550,14 +685,21 @@ commands in `docs/request-flow.md` keep working. Library-only for now.
 
 Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db
 <path>` (a SQLite file; the command, unlike the library, imports the driver),
-`-close-timeout`, `-pprof`. On SIGINT/SIGTERM it shuts the HTTP server down and
-then calls `Engine.Close()` with the configured timeout.
+`-close-timeout`, `-pprof`, and the transcode flags: `-ffmpeg <path>` (empty
+disables transcoding; a bare name is resolved through `PATH`),
+`-transcode-storage disk|memory`, `-transcode-dir <path>`,
+`-transcode-cache <bytes>` and `-transcode-max <n>`. On SIGINT/SIGTERM it shuts
+the HTTP server down and then calls `Engine.Close()` with the configured
+timeout.
 
 ## 8. Not in this API (deferred, logged)
 
-Thumbnails, subtitle extraction, DASH transcode output and hardware encoders
-(Phase 3), the Matroska Colour, Projection and ContentEncodings elements and MP4
-metadata (backlog B1 left them out), AES-128, live/growing files.
+Thumbnails, subtitle extraction, DASH transcode output, hardware
+encoders (VideoToolbox, VAAPI, NVENC, QSV), HDR tone mapping, audio-only
+transcode, burning in text subtitles, adaptive bitrate ladders, kept transcoded
+output (segments are a cache), the Matroska Colour, Projection and
+ContentEncodings elements and MP4 metadata (backlog B1 left them out), AES-128,
+live/growing files.
 
 ## 9. Design history
 

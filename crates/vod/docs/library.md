@@ -64,9 +64,10 @@ loudly. `Root` and `Source` are mutually exclusive.
 | `vod.OpenURL(ctx, url, client)` | ranged-HTTP `File` (WebDAV, presigned links) |
 | `vod.CanServe`, `vod.Location`, `vod.CapabilityMatrix` | the same decisions without an Engine |
 
-The DTOs (`MediaInfo`, `Track`, `Target`, `Verdict`, `Capabilities`,
-`RequestEvent`, `LoadEvent`) are flat structs with JSON tags, deliberately not
-re-exports of `internal/media`. See `docs/api.md` for the exact declarations.
+The DTOs (`MediaInfo`, `Track`, `Target`, `TranscodeSpec`, `Verdict`,
+`Capabilities`, `RequestEvent`, `LoadEvent`, `TranscodeEvent`) are flat structs
+with JSON tags where they have a wire form, deliberately not re-exports of
+`internal/media`. See `docs/api.md` for the exact declarations.
 
 ## Source and File
 
@@ -175,34 +176,51 @@ and owns its tables but imports no SQL driver.
 
 ## Transcoding
 
-A `Target` with `Transcode` asks for a re-encoded stream instead of a remux:
-H.264 video and AAC audio, software only, written into either HLS container.
+Transcoding is **off by default**. Set `TranscodeOptions.FFmpegPath` (CLI:
+`-ffmpeg`) to turn it on; every other zero value is the documented default.
+
+```go
+e, err := vod.New(vod.Options{
+    Source: src,
+    Transcode: vod.TranscodeOptions{
+        FFmpegPath:    "/usr/bin/ffmpeg", // "" disables transcoding
+        Storage:       vod.StorageDisk,   // or vod.StorageMemory
+        WorkDir:       "/var/cache/vod",  // disk only; "" = os.TempDir()/vod-transcode
+        MaxConcurrent: 2,                 // 0 = unlimited
+        CacheBytes:    2 << 30,           // 0 = the default below
+        MaxAhead:      15,                // 0 = 15 segments
+        Threads:       0,                 // 0 = ffmpeg's default
+        Preset:        "veryfast",
+    },
+})
+```
+
+A transcode `Target` adds a `TranscodeSpec`, and `Location` appends the `-q`
+token after the track tokens:
 
 ```go
 target := vod.Target{
-    Protocol:     vod.ProtocolHLS,
-    Packager:     vod.PackagerFMP4, // or vod.PackagerMPEGTS
-    Video:        1,                // required: a transcode names its video
-    Audio:        2,                // 0 means "no audio", not "default audio"
-    Subtitle:     3,                // optional WebVTT rendition
-    OnlySelected: true,
+    Protocol: vod.ProtocolHLS,
+    Packager: vod.PackagerMPEGTS,
+    Video: 1, Audio: 2,
     Transcode: &vod.TranscodeSpec{
-        VideoCodec:    "h264", // the only output codec
-        MaxHeight:     720,    // 0 = keep the source height (never upscales)
-        MaxBitrateBPS: 3_000_000,
-        BurnSubtitle:  0, // Track.Number of a PGS or VobSub track to draw in
+        VideoCodec:    "h264",
+        MaxHeight:     720,
+        MaxBitrateBPS: 3_000_000, // token r3000; 0 = the height's default
     },
 }
+path, _ := e.Location("9f3a", target)
+// hls/9f3a/master-v1-a2-qh720r3000.m3u8
 ```
 
-`CanServe` answers with `Mode "transcode"` and per-track verdicts; HDR video and
-burn-in of a text subtitle are refused (`hdr_tonemap_unsupported`,
-`burn_in_unsupported`), and other A/V tracks are `not_selected`. With no ffmpeg
-configured every transcode Target is refused with `transcode_unavailable` and
-`Capabilities().Transcode` is nil.
+The token is `-q<c><H>r<K>[b<B>]`: `c` is the codec letter (`h` = H.264), `H`
+the maximum height, `K` the bitrate in kbit/s (0 = the default for the output
+height) and `B` the burn-in track number. It is canonical — no leading zeros,
+no `b0` — so one spec has one URL and one cache key. A burn-in PGS track with no
+audio is `master-v1-qh1080r0b1.m3u8`. Only the `hls` and `hlsfmp4` master,
+index, init, segment and `.vtt` URLs accept `-q`; on `dash` it is a 404. Set
+`Packager: vod.PackagerFMP4` for fMP4 output.
 
-The URL grammar follows from `Location`: the `-q<c><H>r<K>[b<B>]` token rides
-after the selection tokens, e.g. `hlsfmp4/9f3a/master-v1-a2-qh720r3000.m3u8`.
 The packager picks the artifact names:
 
 | Artifact | `/hls/` | `/hlsfmp4/` |
@@ -211,33 +229,125 @@ The packager picks the artifact names:
 | init segment | none (MPEG-TS) | `init-v1-a2-qh720r3000.mp4`, `video/mp4` |
 | segment N | `seg-N-v1-a2-qh720r3000.ts`, `video/mp2t` | `seg-N-v1-a2-qh720r3000.m4s`, `video/mp4` |
 
-Configuring the engine (plan §7.4b):
+### Options and resources
 
-```go
-Transcode: vod.TranscodeOptions{
-    FFmpegPath:     "/usr/bin/ffmpeg", // "" disables transcoding
-    Storage:        vod.StorageDisk,   // or vod.StorageMemory
-    WorkDir:        "/var/cache/vod",  // disk only; "" = os.TempDir()/vod-transcode
-    MaxConcurrent:  2,                 // ffmpeg processes; over the cap is 503
-    IdleTimeout:    60 * time.Second,  // stop a run no request has used
-    SegmentTimeout: 30 * time.Second,  // a request waiting longer gets 503
-    CacheBytes:     0,                 // 0 = disk: min(4 GiB, ¼ of the filesystem)
-    MaxAhead:       15,                // segments a run may get ahead before pausing
-    Threads:        0,                 // ffmpeg's default
-    Preset:         "veryfast",        // x264 preset
-}
+| Option | Default | What it bounds |
+|---|---|---|
+| `MaxConcurrent` | 0 = unlimited | running ffmpeg processes; over it a new request gets 503 + `Retry-After: 5` |
+| `Threads` | 0 = ffmpeg default | `-threads` on the encoder |
+| `MaxAhead` | 15 | segments a run may get ahead of the last request before it pauses |
+| `CacheBytes` | disk `min(4 GiB, fs/4)`, memory 512 MiB | finished segments kept (see below) |
+| `IdleTimeout` | 60 s | a run no request has used for this long is stopped |
+| `SegmentTimeout` | 30 s | longest a request waits for its segment |
+
+`MaxConcurrent` never takes an encoder away from a viewer who is watching: at
+the cap vod reclaims only abandoned runs (a scrub) or runs idle for half of
+`IdleTimeout`, and otherwise refuses new work. Viewers of one stream share runs
+and segments, so the cap counts ffmpeg processes, not viewers.
+
+### WorkDir ownership
+
+With `StorageDisk`, vod owns `WorkDir` completely:
+
+- if it does not exist, vod creates it and writes the marker `.vod-transcode`;
+- if it exists **with** the marker, vod wipes it at startup, leaving only the
+  marker (leftovers from a crash);
+- if it exists **without** the marker and is not empty, `New` fails: vod never
+  deletes a directory it did not create.
+
+`Close` deletes everything in `WorkDir` except the marker. `StorageMemory`
+never touches the filesystem, and `WorkDir` is unused.
+
+### What the media server owns
+
+vod owns the encoder. The media server owns policy: which quality to request,
+when to fall back from remux, which subtitle to burn in, and whether to cap
+viewers or CPU. It never runs an encoder itself.
+
+A run is an **encoder, not a viewer**: two viewers at the same position share
+one run and its finished segments, so `TranscodeEvent.Running` counts ffmpeg
+processes (the CPU cost). A server that caps viewers counts its own playback
+sessions; one that caps CPU uses `MaxConcurrent` or that gauge.
+
+### Where segments live
+
+Finished segments are a **cache**, never durable output. They are evicted past
+`CacheBytes`, deleted at `Close`, and (disk mode) wiped at the next start. There
+is no way to keep transcoded output.
+
+`Storage` is one server-wide setting, not per stream; one cache serves every
+stream:
+
+- `StorageDisk` (default) writes each segment to a file under `WorkDir`. The
+  default cap is `min(4 GiB, 1/4 of the filesystem holding WorkDir)`, measured
+  with `statfs`; it is 4 GiB when the filesystem cannot be measured (as on
+  Windows). An explicit `CacheBytes` is used as given.
+- `StorageMemory` keeps segments in vod's own memory, capped at 512 MiB by
+  default. `WorkDir` is unused.
+
+In memory mode an upload is not counted until it completes. ffmpeg uploads one
+segment at a time per run, and the per-upload limit is 64 MiB, so the worst case
+above the cap is `CacheBytes + MaxConcurrent × 64 MiB`.
+
+On a normal disk, RAM storage buys little: the OS file cache already serves
+recently written segments from RAM. It is worth it on an SD card (wear), on a
+slow or network filesystem, and when the machine has memory to spare.
+
+vod logs one startup line with the effective settings:
+
+```
+msg="transcode segments" storage=disk dir=/var/cache/vod ram_backed=false cap_bytes=4294967296
 ```
 
-Segments are a cache, never a library: nothing survives `Close`, and the disk
-tier evicts by the byte budget. The startup log line
-`transcode enabled` names the ffmpeg version, the storage and the work
-directory; `transcode init cache` names the init tiers.
+`ram_backed` is true for memory storage, and for disk storage on Linux when
+`statfs` reports tmpfs or ramfs. It is information, not a warning: a RAM-backed
+`WorkDir` can be deliberate.
 
-`New` fails rather than start half a stack: a missing binary, libx264, the AAC
-encoder, the filter `subtitles` or one of the decoders `CanServe` advertises is a
-configuration error at startup. The library runs ffmpeg as a subprocess with one
-argument vector per run; the source is fed over a loopback HTTP listener, so a
-remote `Source` works without a local copy.
+### Upload token visible in argv
+
+ffmpeg reads the source and uploads segments through a loopback HTTP server in
+vod, identified by a 128-bit token in its argv. A local user can read that argv
+with `ps` while a run lives, and could then read the source or upload a fake
+segment for that run. v1 accepts this: anyone with a shell on the box can
+usually read the media anyway. Uploads are still checked — only `seg-<N>.ts` or
+`seg-<N>.m4s` names (and `init.mp4` for fMP4) within the stream's segment range,
+at most 64 MiB each — and ffmpeg's stderr is scrubbed of the token before it is
+logged.
+
+### HTTP statuses
+
+| Situation | Status |
+|---|---|
+| transcoding disabled, or `-q` on `dash` | 404 (`ErrUnsupportedFormat`) |
+| non-canonical or bad `-q` token | 400 |
+| selected video, audio or burn subtitle does not exist | 404 |
+| burn track is not pgs/vobsub, or the video is HDR | 404 (`ErrUnsupportedCodec`) |
+| segment index past the end | 404 |
+| over `MaxConcurrent` | 503, `Retry-After: 5` |
+| segment not ready within `SegmentTimeout` | 503, `Retry-After: 2` |
+| encoder failed | 502 |
+| manager closed | 503 |
+| client disconnects while waiting | nothing written |
+
+### Known limits
+
+- H.264 + AAC-LC stereo into HLS (MPEG-TS or fMP4) only. DASH, hardware
+  encoders, HDR tone mapping, audio-only transcode and an ABR ladder are not
+  supported yet (see `docs/backlog.md`).
+- HDR sources are refused with `hdr_tonemap_unsupported` (404), never silently
+  washed out.
+- A PGS/VobSub cue already on screen when a run starts (for example after a
+  seek) is not drawn until the next cue.
+- A new run waits for a stopping run to exit: SIGTERM, then SIGKILL after 2 s.
+- Windows process handling is only vet-checked. There is no pause there, so a
+  run that gets too far ahead is stopped and restarted at the first missing
+  segment.
+- Anamorphic sources (SAR ≠ 1) are not handled by the output geometry
+  (`scale=w=-2` assumes square pixels); they are not in the test corpus.
+- ffmpeg is needed only when transcoding is enabled. When it is, `New` fails
+  unless the binary has the `libx264` and `aac` encoders, the `scale`, `overlay`
+  and `format` filters, and a decoder for every codec the matrix advertises
+  (h264, hevc, av1, vp8, vp9).
 
 ## Transcode init cache
 

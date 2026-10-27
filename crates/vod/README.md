@@ -2,9 +2,9 @@
 
 A video-on-demand engine in Go: it serves HLS and DASH from MP4, MKV and WebM
 files by **remuxing** — the compressed frames are copied out of the source, never
-re-encoded — and, when enabled, by **transcoding** to H.264/AAC with an ffmpeg
-subprocess (MPEG-TS and fMP4 HLS output). One process, no database, no FFmpeg
-unless you ask for transcoding.
+re-encoded. An optional transcode mode re-encodes to H.264/AAC HLS (MPEG-TS or
+fMP4) on demand, segment by segment, when a client cannot play the source. One
+process, no database, and no ffmpeg unless transcoding is enabled.
 
 It is both a CLI and an embeddable library (`github.com/kownip/vod`), sharing one
 code path. The output is byte-verified against the reference implementation
@@ -31,7 +31,22 @@ binary also accepts the pre-library grammar `/local/<proto>/content/<id>/<x>` as
 a compatibility shim; the library handler does not.
 
 Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db`
-(SQLite file for the persistent MKV index), `-close-timeout`, `-pprof`.
+(SQLite file for the persistent MKV index), `-close-timeout`, `-pprof`, and the
+transcode flags `-ffmpeg`, `-transcode-storage` (`disk` or `memory`),
+`-transcode-dir`, `-transcode-cache` (bytes) and `-transcode-max` (concurrent
+encoders).
+
+Transcoding is off unless `-ffmpeg` names a binary (a bare name is resolved
+through `PATH`). With it on, an HLS URL carrying the `-q` token is encoded on
+demand:
+
+```bash
+go run ./cmd/vod -root tests/corpus/files -ffmpeg ffmpeg
+curl -s http://127.0.0.1:8080/hls/avc_aac.mp4/master-v1-a1-qh480r1000.m3u8
+```
+
+Finished segments are a cache, never kept; see `docs/library.md` for the
+storage and resource options.
 
 ## Embed it
 
@@ -128,5 +143,6 @@ only.
 ## Requirements
 
 Go 1.26+. MP4, Matroska/WebM and WebVTT side files are read; HLS (MPEG-TS and
-fMP4) and DASH (fMP4 and WebM) are written. Transcoding (H.264/AAC, HLS MPEG-TS
-or fMP4) needs an ffmpeg on `PATH` and is off unless configured; no live, no DRM.
+fMP4) and DASH (fMP4 and WebM) are written. ffmpeg is needed only when
+transcoding is enabled (`-ffmpeg`); transcoded output is H.264/AAC in HLS, as
+MPEG-TS or fMP4. No live, no DRM.
