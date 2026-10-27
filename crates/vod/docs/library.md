@@ -215,16 +215,16 @@ Configuring the engine (plan §7.4b):
 
 ```go
 Transcode: vod.TranscodeOptions{
-    FFmpegPath:    "/usr/bin/ffmpeg", // "" disables transcoding
-    Storage:       vod.StorageDisk,   // or vod.StorageMemory
-    WorkDir:       "/var/cache/vod",  // disk only; "" = os.TempDir()/vod-transcode
-    MaxConcurrent: 2,                 // ffmpeg processes; over the cap is 503
-    IdleTimeout:   60 * time.Second,  // stop a run no request has used
-    SegmentTimeout: 30 * time.Second, // a request waiting longer gets 503
-    CacheBytes:    0,                 // 0 = disk: min(4 GiB, ¼ of the filesystem)
-    MaxAhead:      15,                // segments a run may get ahead before pausing
-    Threads:       0,                 // ffmpeg's default
-    Preset:        "veryfast",        // x264 preset
+    FFmpegPath:     "/usr/bin/ffmpeg", // "" disables transcoding
+    Storage:        vod.StorageDisk,   // or vod.StorageMemory
+    WorkDir:        "/var/cache/vod",  // disk only; "" = os.TempDir()/vod-transcode
+    MaxConcurrent:  2,                 // ffmpeg processes; over the cap is 503
+    IdleTimeout:    60 * time.Second,  // stop a run no request has used
+    SegmentTimeout: 30 * time.Second,  // a request waiting longer gets 503
+    CacheBytes:     0,                 // 0 = disk: min(4 GiB, ¼ of the filesystem)
+    MaxAhead:       15,                // segments a run may get ahead before pausing
+    Threads:        0,                 // ffmpeg's default
+    Preset:         "veryfast",        // x264 preset
 }
 ```
 
