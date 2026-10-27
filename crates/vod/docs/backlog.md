@@ -545,6 +545,74 @@ hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after
   - `make check-transcode` fails, rather than skips, without ffmpeg.
 - **Not started.**
 
+#### B6c. HLS+fMP4 transcode output (plan T10; gate written 2026-10-27)
+
+Scope: `-q` on `/hlsfmp4/` (master, media playlist, `init-….mp4`, `seg-N-….m4s`, WebVTT).
+H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
+
+- **Measured first** (ffmpeg 8.1, `avc_aac.mp4` 360p, `real_world_1min.mkv` 720p, same flags
+  as the MPEG-TS path plus `-hls_segment_type fmp4`):
+  - Plain ffmpeg output is **not** splice-safe. Its `init.mp4` differs per run start K
+    (the track `elst` holds an empty edit of K·D + 10 s), and the mov muxer rebases every
+    run to `tfdt = 0`, so the +10 s offset lives only in the init.
+  - `-hls_segment_options movflags=+frag_discont+negative_cts_offsets` fixes both:
+    `init.mp4` is **byte-identical** for K = 0, 1, 2 (360p) and K = 0, 3, 14 (720p), has no
+    edit list, `tfdt` is absolute (K·D + 10 s), and the first video PTS equals `tfdt`
+    (cts of the first sample is 0; later B-frames carry negative cts, `trun` version 1).
+  - Timestamps match the MPEG-TS path: 30 fps source, first video PTS 10 + K·4 s exactly,
+    one sync sample and it is first; splice against the K = 0 run: video 0.000 ms, audio
+    42.7 ms. 23.976 fps source: first PTS 14.004 / 66.014 (the 4 s grid is not a frame
+    boundary), splice video 29.7 ms, audio 42.5 ms, **the same numbers as MPEG-TS**.
+  - Upload mode (`-method PUT`): `init.mp4` is PUT to `<base>/init.mp4` before the first
+    segment, segments to `<base>/seg-N.m4s`.
+- **Decisions** (owner, 2026-10-27): the init is cached in tiers, apart from the
+  segment cache: memory → database (`Options.IndexDB`/`IndexDialect`, vod owns its table) →
+  generate (a run at segment 0 that stops once the init is pinned). The first init of a
+  stream is **pinned**: never evicted by the segment cache policy, and a later run whose
+  init differs byte for byte ends with an error (502 on the next segment plus an `end`
+  event with `Err`), like a dead encoder. Key: stream hash (item id, version, spec, tracks,
+  grid) + ffmpeg version + hash of the ffmpeg arguments that do not depend on K. Rows are
+  bounded by a TTL and a row cap. With `IndexDB == nil` it is memory only; the library
+  never requires a database.
+- **Gate**:
+  - TG7 Timestamps and splice (real ffmpeg, `StorageDisk` and `StorageMemory`). On
+    `avc_aac.mp4` (30 fps) for K in {0, 1, N-1}, request the init and segment K cold: first
+    video PTS (`tfdt` + first cts) = 10 + K·D ± 1 ms; exactly one sync sample, and it is
+    first; video `tfdt` equals that PTS; first decoded frame PSNR ≥ 35 dB against
+    `ffmpeg -ss K·D -i src -frames:v 1` (same scale). Splice: segment K+1 of the run
+    started at K against the run started at 0: first video PTS ± 1 ms, first audio PTS
+    ± 50 ms. On `real_world_1min.mkv` at 720p the video bounds are one frame period
+    (41.71 ms) for both the grid position and the splice, audio ± 50 ms.
+  - TG8 Plays. vod-test group HT also runs on `/hlsfmp4/`: hls.js plays
+    `master-v1-a1-qh480r1000.m3u8` for `avc_aac.mp4`, `hevc_aac.mp4`, `avc_ac3.mp4`,
+    `vp9_opus.mkv`, with the driver's "played" definition (clock advanced ≥ target,
+    readyState ≥ 3, no fatal error), plus `real_world_1min.mkv` at 720p and one cold
+    start at segment N/2. Fallback if hls.js rejects negative cts offsets: drop
+    `negative_cts_offsets` and re-measure; record the new numbers here.
+  - TG9 Init stability. The init ffmpeg uploads is byte-identical for runs started at
+    K = 0, 1 and N-1; the init the server serves is identical on every request; init from
+    one run plus segments from runs started at 0 and at K decode through ffmpeg with no
+    error and the expected frame count.
+  - TG10 Init cache (session tests with a fake process, and `tests/api` with a real
+    engine; each runs against SQLite and, with `VOD_TEST_POSTGRES_DSN`, Postgres):
+    (a) restart: a second Manager over the same database serves the same init bytes with no
+    process started, and a segment fetched through the first Manager still decodes with
+    that init; (b) `IndexDB == nil` falls back to memory only and nothing fails; (c) a run
+    that uploads a different init ends with Reason `error`, the next segment request is a
+    502, an `end` event carries `Err`, and the pinned init is unchanged; (d) the key
+    changes with the ffmpeg version and with the K-independent arguments, so an ffmpeg
+    upgrade or a preset change misses the old row; (e) pinned init survives a segment
+    cache of one byte; (f) a cold init request starts exactly one run at segment 0 and ends
+    it with Reason `init` once the init is pinned, unless a segment request is waiting on
+    it; (g) rows older than the TTL and rows past the row cap are removed.
+  - TG11 Routes and capabilities. `CanServe` accepts transcode on hls+fmp4 and still
+    refuses dash; `Location` spells `hlsfmp4/<id>/master-…-q….m3u8`; the capability matrix
+    and `Transcode.Targets` list hls+fmp4; `-q` on `/dash/` stays a 404 with
+    `ErrUnsupportedFormat`; master, index, init and segment answer 200 with CORS and the
+    right content types; the HLS+MPEG-TS gate (TG1 to TG6) stays green unchanged.
+  - `make ci` and `make check-transcode` are green.
+- **In progress** (branch `b6-t10-fmp4-transcode`).
+
 #### B6a. Urgency-based encoder priority (deferred 2026-10-23, decided with the owner)
 
 Give the encoder whose viewer is about to stall more CPU than one that is far ahead:
