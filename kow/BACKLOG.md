@@ -1,0 +1,38 @@
+# KOW backlog
+
+Ideas parked for later. Nothing here is scheduled or agreed. Order is not
+priority.
+
+## Adding multiple themes
+
+Let KOW switch between looks, starting with the glass base and the flat-black
+theme, and possibly the original (data terminal) look. A theme would be a set of
+values behind `data-theme`, covering colour roles, surface treatment (blur, radius,
+edge, backdrop) and control shape. The glass theme could fall back to the flat
+surface when `backdrop-filter` or transparency is unavailable.
+
+Concepts, prototype folders, tokens and open questions: `design/THEMES.md`.
+
+Blocked on: the stack decision (F3 in `DISCUSSION.md`) and a tokens document that
+holds values per theme.
+
+## Backdrop colour per theme
+
+Let a theme choose the colour mixture of the glass backdrop, not only the moss
+green and teal of the current base. For example a blue and violet mixture, or a
+warm one. The three blurred fields in `design/library-glass/glass.css`
+(`.backdrop i`) would take their colours from theme tokens. Each mixture needs
+its own worst-case contrast check, since the text sits on the brightest field.
+
+Relates to "Adding multiple themes". Same blockers.
+
+## Search in moss
+
+Ask moss to provide search, so the header search in KOW can do more than filter
+the libraries table. First thought: moss indexes things worth finding, such as
+settings, library items and other useful things, and KOW shows the results.
+What it indexes, how it ranks and what a result opens are not decided and need a
+discussion first.
+
+Until then the header search in `design/library-glass/` only filters libraries by
+name and path. Blocked on: an API contract for search (`API.md` has none).

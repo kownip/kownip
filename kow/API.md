@@ -1,0 +1,124 @@
+# KOW and the moss API
+
+Status: draft. Nothing here is agreed. It maps the first slice (a read-only
+dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
+
+## Contract
+
+> Update 2026-10-26: the spec is now committed in moss and pinned in this repo as
+> `api/moss-openapi.yaml` (see `api/PIN.md`): `info.version` 0.2.0, which is newer
+> than the 0.1.0 described below. The dashboard endpoint marked "proposed" in the
+> table has since been added to moss (`GET /api/v1/admin/dashboard`). The rest of
+> this file is not yet re-checked against 0.2.0.
+
+- Source: `api/openapi.yaml` in the moss repo, OpenAPI 3.1, hand-written.
+- Version read for this document: `info.version` 0.1.0. Uncommitted in moss at
+  the time of writing, and moss has no tags yet, so also record the moss commit
+  once it is committed.
+- How KOW pins it: see C2 in `DISCUSSION.md` (leaning: a copied file plus a
+  recorded version and commit). Not implemented.
+- Moss checks the spec against its registered routes in a test, so the spec
+  and the handlers cannot drift silently. KOW still reads the spec, never the
+  moss code.
+
+## Rules for the first slice
+
+- Read-only. KOW makes only `GET` calls.
+- No auth. Moss has none (every request is the user `local`). Run it on
+  localhost or a trusted network only. The `adminToken` and `userToken` schemes
+  in the spec are placeholders and nothing enforces them.
+- Admin tag. KOW uses operations tagged `admin` (including `admin` plus `user`).
+  It does not call operations tagged only `user`.
+- Errors: branch on `error.code`, never on `message`. Lists are
+  `{"items": [...]}`, never null.
+- Jobs and activity are held in memory in moss, so they are empty after a moss
+  restart. The screen must not read that as "nothing ever ran".
+
+## Dashboard items
+
+Mark: **spec** (an operation exists today), **proposed** (only in the
+`getDashboard` shape, not built), **missing** (neither).
+
+| Item | Source | Mark |
+|---|---|---|
+| Server health (database reachable) | `GET /healthz` (`status: ok`, or 503 `unhealthy`) | spec |
+| Libraries: name, kind, path, scan interval | `GET /api/v1/libraries` | spec |
+| Last scan time per library | `Library.last_scan_at` (omitted until a scan finished) | spec |
+| Last scan result (added, removed, failed) | `GET /api/v1/libraries/{id}/scan`, one call per library | spec |
+| Jobs: running and recent | `GET /api/v1/jobs` | spec |
+| Job progress | `Job.progress` (scan phase and counts, metadata done of total) | spec |
+| Current activity (vod requests and loads) | `GET /api/v1/activity?limit=` | spec |
+| Everything above in one call | `GET /api/v1/admin/dashboard` | proposed |
+| Library item counts (movies, series, files) | none | missing |
+| Resource figures (CPU, memory, disk free) | none; `/metrics` has only HTTP and job counters | missing |
+| Server version, uptime | none | missing |
+| Metadata provider state (key set, last error) | none | missing |
+| Items not yet matched or probed | none | missing |
+| Playing now (active streams) | none; only recent request events | missing |
+
+`/metrics` is Prometheus text. The names found in moss are
+`moss_http_requests_total`, `moss_http_requests_in_flight`,
+`moss_http_request_duration_seconds`, `moss_jobs_total`,
+`moss_job_duration_seconds` and `moss_scan_files_total`. Parsing text in the
+browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
+
+## Requests to moss
+
+1. **Item counts.** Add `libraries[].counts` to the dashboard (and to
+   `Library`): movies or series, episodes, files, files not yet probed, items
+   with no metadata match. Why: the first thing an admin looks at is "is my
+   library there". The moss agent said the store has no count queries; they
+   need adding.
+2. **Version and uptime.** `GET /api/v1/system` (or a `server` section of the
+   dashboard) with the moss version, the spec version it serves and uptime.
+   Why: KOW can show which moss it talks to and warn when the pinned spec is
+   older.
+3. **Resource figures.** A small `resources` section: process memory, data
+   directory disk free and total, and whether moss can see its library roots.
+   Say if moss cannot provide CPU. Why: disk full is the failure an admin most
+   needs to see. Do not invent these in KOW.
+4. **Metadata provider state.** Per provider: configured, last success, last
+   error. Why: "metadata refresh failed" has no explanation in the spec today.
+5. **Active streams.** A count and list of playback sessions currently open, or
+   a statement that moss cannot know. Why: "current activity" from a 256-event
+   ring is history, not "now".
+6. **Spec fixes.**
+   - `ActivityEvent.time` is `type: string` with no format; declare
+     `date-time` if it is RFC 3339, so clients parse it safely.
+   - `/healthz` is tagged `admin` and `ops`; say whether `ops` is a surface
+     or just a label, and whether KOW may rely on it staying unauthenticated.
+   - Add a `license` and a non-localhost `servers` entry, or document why not
+     (the linter warns on both).
+   - Persisting jobs across restarts, or a field telling the client the
+     history was cleared (`started_at` of moss), so the screen can say so.
+
+## Proposed dashboard endpoint: checks
+
+`GET /api/v1/admin/dashboard`, read from the spec and the moss handlers for
+health, libraries, jobs and activity.
+
+- **Partial failure: handled.** A section that cannot be built is named in
+  `unavailable` and left out. One wrinkle: `health.status` can be `unhealthy`
+  and `health` can also appear in `unavailable`. Ask moss which case means
+  which. KOW's reading: `unhealthy` means the database ping failed;
+  `unavailable: [health]` means the check itself could not run.
+- **No auth: acceptable only locally.** The response includes `root_path` of
+  every library and `error` strings of failed scans, which may hold file paths.
+  Open to anyone who can reach the port. State that in the first slice.
+- **Size: bounded, except one field.** `jobs` and `activity` are capped at 50
+  each by query parameter. `libraries` is unbounded but small. `Job.result.failed`
+  in a scan result is a list of path and message with no cap, so a bad scan of a
+  big library could make the response large. Ask moss to cap it and add a
+  `failed_total`.
+- **Cost on the server.** It does a database ping, a library query and two
+  in-memory reads. Cheap enough to poll every few seconds. Moss should say the
+  minimum poll interval it expects.
+
+## Open
+
+- Whether KOW builds the first slice from the four existing endpoints now, or
+  waits for the dashboard endpoint. Recommendation: build from the existing
+  endpoints behind one small function, and switch to the dashboard endpoint when
+  moss ships it. The screens do not change.
+- Whether the first slice may start a scan or a metadata refresh (write calls).
+  The plan says read-only.

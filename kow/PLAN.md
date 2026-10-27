@@ -1,0 +1,98 @@
+# KOW implementation plan (phase 1: contract and documents)
+
+Status: phase 1 is historical. The stack was decided (F3: React, TypeScript, Vite,
+plain CSS) and the web client in `web/` is scaffolded, so the "no application
+code" limits below no longer apply. The spec is pinned in `api/` (see `api/PIN.md`).
+Original status: proposal, approved to start by the user. Nothing here picks a stack or
+adds application code. `DISCUSSION.md` stays the record of topics; this file
+lists the work.
+
+## Goal
+
+Get from "moss has no API contract" to a pinned contract and KOW documents that
+describe a read-only admin dashboard as the first slice, ready for a stack
+recommendation. First slice per E4 (revised): the dashboard. Moss has no users
+or auth yet, so the dashboard is read-only and open, for localhost or a trusted
+network only.
+
+## Out of scope for this phase
+
+- Application code and any framework or stack choice (F3, stays open).
+- Multi-server work (group G, parked), on-demand reading (A7, parked), forage
+  internals.
+- Auth, setup wizard, user management (wait for moss).
+- Commits and pushes, unless the user asks.
+
+## Steps
+
+### 1. Close out the moss OpenAPI work
+
+Owner: the moss agent `b7124656-ad1c-4dca-9aa9-16cb1b204236` (workspace
+`wks_8c37ab79d7ef55a2`, repo `/Users/littlerandom/development/kownip/moss`).
+Its turn ended while a validation subagent was still running.
+
+- Ask it to finish, and to report: its written plan (format, location, hand
+  written or generated, how spec and code are kept in step, how a mock is run,
+  how admin and user are tagged), the validation result, and the exact commands.
+- Files it has so far: `api/openapi.yaml` (34 operations, includes a proposed
+  `/api/v1/admin/dashboard`), `docs/api.md`, `internal/server/openapi_test.go`,
+  `go.mod` (adds `gopkg.in/yaml.v3`). Nothing committed.
+- Verify (subagent): build, full test suite, spec lint, mock starts. Return a
+  verdict and failing test names only.
+- Verify (you, by reading): the dashboard operation, and two or three other
+  schemas, against their handlers in moss. A subagent's report is a claim.
+- Done when: tests pass, the spec lints, the route-parity test fails when a
+  route or spec entry is removed (try once, then undo), and the report exists.
+
+### 2. Decide how KOW pins the contract (C2)
+
+- Options: a copied spec file with a recorded version; a git submodule; a fetch
+  script that downloads a tagged version. Read how moss versions the file first
+  (`info.version`, tags, a breaking-change check).
+- Produce a short recommendation with the reason. Do not implement it. Record it
+  in `DISCUSSION.md` under C2 as `leaning`.
+
+### 3. Map the dashboard to the contract
+
+- List what a first dashboard shows, from what the spec offers: server health,
+  library counts and last scan, jobs, current activity, resource figures. Mark
+  each item as: in the spec now, in the proposed dashboard endpoint, or missing.
+- For each missing item, write a request to moss (what field, why). Do not
+  invent data moss cannot provide.
+- Check the proposed dashboard endpoint for: partial failure (one source down),
+  no auth, and size of the response.
+
+### 4. Write the KOW documents
+
+- `API.md` (new): the dashboard screens mapped to endpoints with the pinned spec
+  version, the gaps from step 3, and the rules (read-only, no auth, admin tag).
+- `DISCUSSION.md`: record the findings under C2, A6, E4 and B4. New ideas go
+  into the Ideas parking lot; new conflicts into the Conflicts log. Do not
+  rewrite existing topics. Do not mark anything `agreed`.
+- `SPEC.md`: add the first-version scope (dashboard, read-only, no auth) only
+  after the user confirms it. Keep it out until then.
+- `README.md` and `AGENTS.md`: leave the `TODO` entries as they are.
+
+### 5. Stack recommendation (stop here and report)
+
+- From the dashboard needs, write a short recommendation for F3: what the UI
+  needs (polling or streaming updates, charts, tables), how it is served in the
+  two packagings (D1), and how it reads the API URL at runtime (D2).
+- Give one recommendation with reasons and one alternative. Do not start
+  building. The user decides.
+
+## Order and dependencies
+
+1 then 2 and 3 (can overlap) then 4 then 5. Step 4's `SPEC.md` change waits for
+the user. After step 5, the next phase (mock, then the dashboard slice) starts
+only on the user's go.
+
+## Verification summary
+
+| Step | Verified by | Evidence kept |
+|---|---|---|
+| 1 | subagent runs tests and lint; you read the schemas | verdict, failing names |
+| 2 | you | recommendation in `DISCUSSION.md` |
+| 3 | you, against the spec file | table in `API.md` |
+| 4 | you | docs read through once |
+| 5 | the user | recommendation message |
