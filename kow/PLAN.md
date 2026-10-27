@@ -96,3 +96,44 @@ only on the user's go.
 | 3 | you, against the spec file | table in `API.md` |
 | 4 | you | docs read through once |
 | 5 | the user | recommendation message |
+
+# Phase 2: dashboard slice
+
+Status: started. Read-only and no auth, as in phase 1. Full wording of the moss
+requests and the reasons are in `API.md`, section "Requests to moss".
+
+## Steps
+
+### 6. Dashboard from the existing endpoints (built, not yet checked live)
+
+- Done: `/dashboard` reads health, libraries, jobs and activity through
+  `getDashboard()` (`web/src/api/dashboard.ts`). One failing source does not hide
+  the others. Tests use stubbed `fetch`.
+- Left: check it against a running moss (dev proxy: `KOW_API_TARGET`), and check
+  the layout in a browser.
+
+### 7. Requests to moss for the missing items
+
+Owner: the moss repo. KOW does not invent this data; until each lands, the
+dashboard leaves that item out.
+
+- Item counts per library (movies or series, episodes, files, files not yet
+  probed, items with no metadata match).
+- Version and uptime: the moss version, the spec version it serves, uptime.
+- Resource figures: process memory, data directory disk free and total, whether
+  library roots are visible (say if CPU is not available).
+- Metadata provider state: configured, last success, last error.
+- Active streams: a count and list of open playback sessions, or a statement that
+  moss cannot know.
+- Spec fixes: declare `ActivityEvent.time` as `date-time`; say whether `ops` is a
+  surface and whether `/healthz` stays unauthenticated; add `license` and a
+  non-localhost `servers` entry; persist jobs across restarts or expose moss's
+  start time so the screen can say history was cleared.
+
+Done when: each request is sent to moss, and the pinned spec is refreshed
+(`api/PIN.md`) as items land.
+
+### 8. Decisions that wait for the user
+
+- Whether the first slice may start a scan or a metadata refresh (write calls).
+- The first-version scope in `SPEC.md`.
