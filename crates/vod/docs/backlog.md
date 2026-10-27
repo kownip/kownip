@@ -634,6 +634,21 @@ H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
 - **Open**: TG10's Postgres variants have never been run; the vod-test branch
   `b6-t10-tg8-hlsfmp4-playback` is not merged.
 
+#### B6d. DASH transcode output (deferred 2026-10-27)
+
+Serve `-q` transcodes over `/dash/`: separate video and audio fMP4 representations from one
+ffmpeg process (two `-f hls` outputs, reusing the B6c init cache and movflags),
+`presentationTimeOffset` = 10 s × timescale.
+
+- **Open decision**: `/dash/` URLs carry no packager (G11). Decide how the transcode spec
+  rides in the URL and how `CanServe`/`Location` name the target.
+- **Gate to start**: TG-D1 dash.js plays a `-q` stream for `avc_aac.mp4`, `hevc_aac.mp4` and
+  the real-world fixture; TG-D2 seek splice per representation, same tolerances as B6c;
+  TG-D3 audio and video representations stay in sync after a seek (presentation offset
+  check); TG-D4 `CanServe`, capability rows and 404s for dash+mpegts unchanged.
+- **Depends on**: B6c merged.
+- **Not started.**
+
 #### B6a. Urgency-based encoder priority (deferred 2026-10-23, decided with the owner)
 
 Give the encoder whose viewer is about to stall more CPU than one that is far ahead:
