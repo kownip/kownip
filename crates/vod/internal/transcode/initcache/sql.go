@@ -12,9 +12,10 @@ import (
 )
 
 const (
-	// defaultTTL drops an init that no run has asked for in 30 days. A stream
-	// that leaves the content library gets no requests, so its rows expire
-	// without a second write.
+	// defaultTTL drops an init 30 days after it was pinned. A stream that
+	// leaves the content library gets no requests, so its rows expire without
+	// a second write; a stream still in use pins its init again, identical
+	// for the same ffmpeg and args.
 	defaultTTL = 30 * 24 * time.Hour
 
 	// defaultMaxRows caps the table at 10000 inits (about 10 to 20 MB), well
