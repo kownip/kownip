@@ -141,6 +141,3 @@
   .libs .glass { background: #111; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
-/* the page title: larger, with room above it so it does not sit against the header */
-.libs .title-row { padding-top: 8px; }
-.libs .title-row h1 { font-size: 32px; line-height: 38px; }

@@ -1,5 +1,5 @@
-.title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 18px; }
-.title-row h1 { font-size: var(--fs-title); line-height: 28px; font-weight: 600; letter-spacing: -0.01em; }
+.title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 18px; padding-top: 8px; }
+.title-row h1 { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
 .stamp-group { display: flex; align-items: center; gap: 12px; }
 .not-built { color: var(--muted); }
 
