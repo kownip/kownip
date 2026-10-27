@@ -17,6 +17,11 @@ import (
 // *CannotPlayError carries the per-track reasons.
 var ErrCannotPlay = errors.New("selection: cannot play")
 
+// ErrInvalidSubtitle reports that burn_subtitle does not name a subtitle track
+// of the file. It is a request error, not a refusal: the start endpoint turns
+// it into a 400.
+var ErrInvalidSubtitle = errors.New("selection: invalid subtitle")
+
 const (
 	// These bounds keep a hostile request body from turning validation into a
 	// quadratic scan over huge lists.
@@ -81,13 +86,13 @@ func qualityPreset(q Quality) (preset, bool, error) {
 }
 
 // TranscodeReason explains why Select asked for a transcode. It becomes the
-// response's transcode_reason; burn_subtitle arrives with subtitle burn-in
-// (task 8.3).
+// response's transcode_reason.
 type TranscodeReason string
 
 const (
 	TranscodeReasonCodecUnsupported TranscodeReason = "codec_unsupported"
 	TranscodeReasonQuality          TranscodeReason = "quality"
+	TranscodeReasonBurnSubtitle     TranscodeReason = "burn_subtitle"
 )
 
 // ClientProfile is what the client says it can decode. It is deliberately
@@ -255,7 +260,12 @@ const transcodeVideoCodec = "h264"
 // preset and keeps the remux as a fallback. When the engine advertises no
 // transcode section, quality is ignored and selection behaves as it did before
 // transcoding existed.
-func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, quality Quality, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) (Selection, error) {
+//
+// burn is the burn_subtitle request: the subtitle track number to draw into a
+// transcoded picture. Zero burns nothing. A burn always forces a transcode and,
+// unlike a quality preset, has no remux fallback: dropping the subtitle
+// silently is worse than a refusal. Unknown track numbers are ErrInvalidSubtitle.
+func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, quality Quality, burn int, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) (Selection, error) {
 	if info == nil {
 		return Selection{}, errors.New("selection: nil MediaInfo")
 	}
@@ -272,17 +282,33 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 	if err != nil {
 		return Selection{}, err
 	}
+	if err := validateBurnSubtitle(info.Tracks, burn); err != nil {
+		return Selection{}, err
+	}
 
 	video := chooseVideo(info.Tracks, profile)
 	audio := chooseAudio(info.Tracks, prefs.AudioLanguages)
 	subtitle := chooseSubtitle(info.Tracks, audio, prefs)
+	if burn > 0 {
+		// The burned track is the selected subtitle, but vod refuses a Target
+		// that both selects and burns the same track, so Target.Subtitle stays
+		// 0 and the track is carried by Transcode.BurnSubtitle alone.
+		subtitle = burn
+	}
 	unavailable := imageSubtitles(info.Tracks)
+	if burn > 0 {
+		// The burned track is served, so it is not unavailable as image-based.
+		unavailable = withoutTrack(unavailable, string(vodengine.TrackSubtitle), burn)
+	}
 
 	target := vodengine.Target{
 		Video:        video,
 		Audio:        audio,
 		Subtitle:     subtitle,
 		OnlySelected: true,
+	}
+	if burn > 0 {
+		target.Subtitle = 0
 	}
 
 	var lastErr error
@@ -301,7 +327,7 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 			}
 			target.Protocol = combo.protocol
 			target.Packager = combo.packager
-			target.Transcode = transcodeSpec(preset, profile)
+			target.Transcode = transcodeSpec(preset, profile, burn)
 
 			verdict, err := canServe(info, target)
 			if err != nil {
@@ -332,6 +358,24 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 		}
 		target.Transcode = nil
 		return Selection{}, false
+	}
+
+	// Burn-in is all or nothing: no remux target can draw a subtitle into the
+	// picture, so a refused transcode is the final answer rather than a silent
+	// fallback to a stream without subtitles.
+	if burn > 0 {
+		if sel, ok := tryTranscode(TranscodeReasonBurnSubtitle); ok {
+			return sel, nil
+		}
+		reasons := transcodeReasons
+		if len(reasons) == 0 && caps.Transcode == nil {
+			reasons = []UnavailableTrack{{
+				Type:   string(vodengine.TrackSubtitle),
+				Number: burn,
+				Reason: string(vodengine.ReasonTranscodeUnavailable),
+			}}
+		}
+		return Selection{}, &CannotPlayError{Reasons: reasons, Err: lastErr}
 	}
 
 	transcodeTried := false
@@ -393,11 +437,12 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 	return Selection{}, &CannotPlayError{Reasons: reasons, Err: lastErr}
 }
 
-// transcodeSpec builds the engine request from the preset (if any) and the
-// client's own height limit, taking the smaller cap. vod has no width in its
-// spec, so MaxWidth cannot tighten it; an original-quality fallback has no
-// preset height and lets vod keep the source height within the profile's cap.
-func transcodeSpec(p preset, profile ClientProfile) *vodengine.TranscodeSpec {
+// transcodeSpec builds the engine request from the preset (if any), the
+// client's own height limit (taking the smaller cap) and the burn-in track.
+// vod has no width in its spec, so MaxWidth cannot tighten it; an
+// original-quality fallback has no preset height and lets vod keep the source
+// height within the profile's cap.
+func transcodeSpec(p preset, profile ClientProfile, burn int) *vodengine.TranscodeSpec {
 	height := p.height
 	if height == 0 || (profile.MaxHeight > 0 && profile.MaxHeight < height) {
 		height = profile.MaxHeight
@@ -407,7 +452,23 @@ func transcodeSpec(p preset, profile ClientProfile) *vodengine.TranscodeSpec {
 		VideoCodec:    transcodeVideoCodec,
 		MaxHeight:     height,
 		MaxBitrateBPS: p.bitrate,
+		BurnSubtitle:  burn,
 	}
+}
+
+// validateBurnSubtitle checks that burn names a subtitle track. Zero means
+// "burn nothing"; any other value must match a Track.Number of a subtitle
+// track, because vod refuses a burn spec that names anything else.
+func validateBurnSubtitle(tracks []vodengine.Track, burn int) error {
+	if burn == 0 {
+		return nil
+	}
+	for i := range tracks {
+		if tracks[i].Type == vodengine.TrackSubtitle && tracks[i].Number == burn {
+			return nil
+		}
+	}
+	return fmt.Errorf("%w: %d is not a subtitle track", ErrInvalidSubtitle, burn)
 }
 
 // transcodeHeight folds a height cap into vod's valid range: even and in
@@ -426,6 +487,19 @@ func transcodeHeight(height int) int {
 		height--
 	}
 	return height
+}
+
+// withoutTrack returns list without the entry for one track. It is used for a
+// burned-in subtitle, which imageSubtitles would otherwise report unavailable.
+func withoutTrack(list []UnavailableTrack, typ string, number int) []UnavailableTrack {
+	out := make([]UnavailableTrack, 0, len(list))
+	for _, entry := range list {
+		if entry.Type == typ && entry.Number == number {
+			continue
+		}
+		out = append(out, entry)
+	}
+	return out
 }
 
 // mergeUnavailable appends extra to base, skipping tracks base already names.

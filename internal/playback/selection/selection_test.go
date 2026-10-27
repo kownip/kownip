@@ -54,7 +54,7 @@ func testInfo(tracks ...vodengine.Track) *vodengine.MediaInfo {
 
 func selectOK(t *testing.T, info *vodengine.MediaInfo, prefs Preferences) Selection {
 	t.Helper()
-	sel, err := Select(info, testCaps(), testProfile(), prefs, QualityOriginal, playable)
+	sel, err := Select(info, testCaps(), testProfile(), prefs, QualityOriginal, 0, playable)
 	if err != nil {
 		t.Fatalf("Select: %v", err)
 	}
@@ -196,7 +196,7 @@ func TestSelectVideoCodecAndSize(t *testing.T) {
 	profile := testProfile()
 	profile.MaxWidth = 1920
 	profile.MaxHeight = 1080
-	sel, err := Select(info, testCaps(), profile, Preferences{}, QualityOriginal, playable)
+	sel, err := Select(info, testCaps(), profile, Preferences{}, QualityOriginal, 0, playable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -205,7 +205,7 @@ func TestSelectVideoCodecAndSize(t *testing.T) {
 	}
 
 	profile.VideoCodecs = []string{"av1"}
-	sel, err = Select(info, testCaps(), profile, Preferences{}, QualityOriginal, playable)
+	sel, err = Select(info, testCaps(), profile, Preferences{}, QualityOriginal, 0, playable)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -241,7 +241,7 @@ func TestSelectRejectsHEVCInMPEGTS(t *testing.T) {
 		return vodengine.Verdict{OK: true, Mode: vodengine.ModeRemux}, nil
 	}
 
-	sel, err := Select(info, caps, testProfile(), Preferences{}, QualityOriginal, canServe)
+	sel, err := Select(info, caps, testProfile(), Preferences{}, QualityOriginal, 0, canServe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -268,7 +268,7 @@ func TestSelectCannotPlay(t *testing.T) {
 		}, nil
 	}
 
-	_, err := Select(info, testCaps(), testProfile(), Preferences{}, QualityOriginal, canServe)
+	_, err := Select(info, testCaps(), testProfile(), Preferences{}, QualityOriginal, 0, canServe)
 	if !errors.Is(err, ErrCannotPlay) {
 		t.Fatalf("err = %v, want ErrCannotPlay", err)
 	}
@@ -297,7 +297,7 @@ func TestSelectNoSupportedCombination(t *testing.T) {
 		Mode:   vodengine.ModeRemux,
 	}}}
 
-	_, err := Select(info, caps, profile, Preferences{}, QualityOriginal, playable)
+	_, err := Select(info, caps, profile, Preferences{}, QualityOriginal, 0, playable)
 	if !errors.Is(err, ErrCannotPlay) {
 		t.Fatalf("err = %v, want ErrCannotPlay", err)
 	}
@@ -360,7 +360,7 @@ func TestSelectOriginalStaysRemux(t *testing.T) {
 		track(0, 1, vodengine.TrackVideo, "h264", "und"),
 		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
 	)
-	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, QualityOriginal, remuxOrTranscode)
+	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, QualityOriginal, 0, remuxOrTranscode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -386,7 +386,7 @@ func TestSelectPresetForcesTranscode(t *testing.T) {
 		}
 		return vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}, nil
 	}
-	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, Quality720p, canServe)
+	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, Quality720p, 0, canServe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -426,7 +426,7 @@ func TestSelectPresetHeightCap(t *testing.T) {
 		t.Run(tc.name, func(t *testing.T) {
 			profile := testProfile()
 			profile.MaxHeight = tc.profileHeight
-			sel, err := Select(info, transcodeCaps(), profile, Preferences{}, tc.quality, remuxOrTranscode)
+			sel, err := Select(info, transcodeCaps(), profile, Preferences{}, tc.quality, 0, remuxOrTranscode)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -460,7 +460,7 @@ func TestSelectRemuxImpossibleFallsBack(t *testing.T) {
 			}},
 		}, nil
 	}
-	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, QualityOriginal, canServe)
+	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, QualityOriginal, 0, canServe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -485,7 +485,7 @@ func TestSelectTranscodeNilKeepsBehaviour(t *testing.T) {
 		track(0, 1, vodengine.TrackVideo, "h264", "und"),
 		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
 	)
-	sel, err := Select(info, testCaps(), testProfile(), Preferences{}, Quality720p, remuxOrTranscode)
+	sel, err := Select(info, testCaps(), testProfile(), Preferences{}, Quality720p, 0, remuxOrTranscode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -504,7 +504,7 @@ func TestSelectPresetWithoutTranscodeTargetKeepsRemux(t *testing.T) {
 	)
 	caps := transcodeCaps()
 	caps.Transcode.Targets = nil
-	sel, err := Select(info, caps, testProfile(), Preferences{}, Quality720p, remuxOrTranscode)
+	sel, err := Select(info, caps, testProfile(), Preferences{}, Quality720p, 0, remuxOrTranscode)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -553,7 +553,7 @@ func TestSelectTranscodePackager(t *testing.T) {
 			if tc.targets != nil {
 				caps.Transcode.Targets = tc.targets
 			}
-			sel, err := Select(info, caps, profile, Preferences{}, Quality720p, remuxOrTranscode)
+			sel, err := Select(info, caps, profile, Preferences{}, Quality720p, 0, remuxOrTranscode)
 			if err != nil {
 				t.Fatal(err)
 			}
@@ -590,7 +590,7 @@ func TestSelectTranscodePerTrackReasons(t *testing.T) {
 			},
 		}, nil
 	}
-	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, Quality720p, canServe)
+	sel, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, Quality720p, 0, canServe)
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -600,6 +600,172 @@ func TestSelectTranscodePerTrackReasons(t *testing.T) {
 	}
 	if !reflect.DeepEqual(sel.Unavailable, want) {
 		t.Fatalf("unavailable = %#v, want %#v", sel.Unavailable, want)
+	}
+}
+
+// burnInfo is a probe with one video track, one audio track and one PGS
+// subtitle track, the shape burn-in exists for.
+func burnInfo() *vodengine.MediaInfo {
+	info := testInfo(
+		track(0, 1, vodengine.TrackVideo, "h264", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+		track(2, 1, vodengine.TrackSubtitle, "hdmv_pgs_subtitle", "eng"),
+	)
+	info.Tracks[2].SubtitleFormat = "pgs"
+	return info
+}
+
+func TestSelectBurnSubtitleForcesTranscode(t *testing.T) {
+	info := burnInfo()
+	// A text track the preferences would normally pick must not displace the
+	// explicitly burned one.
+	info.Tracks = append(info.Tracks, track(3, 2, vodengine.TrackSubtitle, "subrip", "eng"))
+	info.Tracks[3].SubtitleFormat = "srt"
+	prefs := Preferences{SubtitleMode: "on", SubtitleLanguages: []string{"eng"}}
+
+	var got *vodengine.TranscodeSpec
+	canServe := func(_ *vodengine.MediaInfo, target vodengine.Target) (vodengine.Verdict, error) {
+		if target.Transcode == nil {
+			t.Error("burn-in tried a remux target")
+			return vodengine.Verdict{}, nil
+		}
+		if target.Subtitle != 0 {
+			t.Errorf("target subtitle = %d, want 0 when the same track is burned", target.Subtitle)
+		}
+		got = target.Transcode
+		return vodengine.Verdict{
+			OK:   true,
+			Mode: vodengine.ModeTranscode,
+			Tracks: []vodengine.TrackVerdict{
+				{Index: 0, Served: true, Mode: vodengine.ModeTranscode},
+				{Index: 1, Served: true, Mode: vodengine.ModeTranscode},
+				{Index: 2, Served: true, Mode: vodengine.ModeTranscode, BurnIn: true},
+				{Index: 3, Served: true, Mode: vodengine.ModeRemux},
+			},
+		}, nil
+	}
+
+	sel, err := Select(info, transcodeCaps(), testProfile(), prefs, QualityOriginal, 1, canServe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.Mode != vodengine.ModeTranscode {
+		t.Fatalf("mode = %q, want transcode", sel.Mode)
+	}
+	if sel.TranscodeReason != TranscodeReasonBurnSubtitle {
+		t.Fatalf("reason = %q, want %q", sel.TranscodeReason, TranscodeReasonBurnSubtitle)
+	}
+	if sel.Subtitle != 1 || sel.Target.Subtitle != 0 {
+		t.Fatalf("subtitle/target subtitle = %d/%d, want 1/0", sel.Subtitle, sel.Target.Subtitle)
+	}
+	if got == nil {
+		t.Fatal("canServe got no transcode spec")
+	}
+	if got.BurnSubtitle != 1 {
+		t.Errorf("burn subtitle = %d, want 1", got.BurnSubtitle)
+	}
+	// Original quality has no preset: vod keeps the source height and bitrate.
+	if got.MaxHeight != 0 || got.MaxBitrateBPS != 0 {
+		t.Errorf("spec = %#v, want vod's defaults", *got)
+	}
+	if len(sel.Unavailable) != 0 {
+		t.Fatalf("unavailable = %#v, want none: the burned track is served", sel.Unavailable)
+	}
+}
+
+func TestSelectBurnSubtitleInvalidTrack(t *testing.T) {
+	noSubtitles := testInfo(
+		track(0, 1, vodengine.TrackVideo, "h264", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+	)
+	tests := []struct {
+		name string
+		info *vodengine.MediaInfo
+		burn int
+	}{
+		{name: "audio track number", info: noSubtitles, burn: 1},
+		{name: "no such subtitle", info: burnInfo(), burn: 2},
+		{name: "negative", info: burnInfo(), burn: -1},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			_, err := Select(tc.info, transcodeCaps(), testProfile(), Preferences{}, QualityOriginal, tc.burn, playable)
+			if !errors.Is(err, ErrInvalidSubtitle) {
+				t.Fatalf("err = %v, want ErrInvalidSubtitle", err)
+			}
+			if errors.Is(err, ErrCannotPlay) {
+				t.Fatalf("err = %v, want a request error, not ErrCannotPlay", err)
+			}
+		})
+	}
+}
+
+func TestSelectBurnSubtitleRefused(t *testing.T) {
+	info := burnInfo()
+	// A text track cannot be burned in; vod refuses it in the verdict.
+	info.Tracks[2].SubtitleFormat = "srt"
+	info.Tracks[2].CodecName = "subrip"
+
+	canServe := func(_ *vodengine.MediaInfo, target vodengine.Target) (vodengine.Verdict, error) {
+		if target.Transcode == nil {
+			t.Error("burn-in tried a remux target")
+		}
+		return vodengine.Verdict{
+			Mode: vodengine.ModeTranscode,
+			Tracks: []vodengine.TrackVerdict{
+				{Index: 0, Served: true, Mode: vodengine.ModeTranscode},
+				{Index: 1, Served: true, Mode: vodengine.ModeTranscode},
+				{Index: 2, Served: false, Reason: vodengine.ReasonBurnInUnsupported},
+			},
+		}, nil
+	}
+
+	_, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, QualityOriginal, 1, canServe)
+	if !errors.Is(err, ErrCannotPlay) {
+		t.Fatalf("err = %v, want ErrCannotPlay", err)
+	}
+	var cannot *CannotPlayError
+	if !errors.As(err, &cannot) {
+		t.Fatalf("err = %T, want *CannotPlayError", err)
+	}
+	want := []UnavailableTrack{{Type: "subtitle", Number: 1, Reason: string(vodengine.ReasonBurnInUnsupported)}}
+	if !reflect.DeepEqual(cannot.Reasons, want) {
+		t.Fatalf("reasons = %#v, want %#v", cannot.Reasons, want)
+	}
+}
+
+func TestSelectBurnSubtitleWithoutTranscode(t *testing.T) {
+	_, err := Select(burnInfo(), testCaps(), testProfile(), Preferences{}, QualityOriginal, 1, playable)
+	if !errors.Is(err, ErrCannotPlay) {
+		t.Fatalf("err = %v, want ErrCannotPlay", err)
+	}
+	var cannot *CannotPlayError
+	if !errors.As(err, &cannot) {
+		t.Fatalf("err = %T, want *CannotPlayError", err)
+	}
+	want := []UnavailableTrack{{Type: "subtitle", Number: 1, Reason: string(vodengine.ReasonTranscodeUnavailable)}}
+	if !reflect.DeepEqual(cannot.Reasons, want) {
+		t.Fatalf("reasons = %#v, want %#v", cannot.Reasons, want)
+	}
+}
+
+func TestSelectBurnSubtitleWithPreset(t *testing.T) {
+	sel, err := Select(burnInfo(), transcodeCaps(), testProfile(), Preferences{}, Quality720p, 1, remuxOrTranscode)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.TranscodeReason != TranscodeReasonBurnSubtitle {
+		t.Fatalf("reason = %q, want %q", sel.TranscodeReason, TranscodeReasonBurnSubtitle)
+	}
+	spec := sel.Target.Transcode
+	if spec == nil {
+		t.Fatal("no transcode spec")
+	}
+	want := vodengine.TranscodeSpec{
+		VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 4_000_000, BurnSubtitle: 1,
+	}
+	if *spec != want {
+		t.Fatalf("spec = %#v, want %#v", *spec, want)
 	}
 }
 
@@ -617,7 +783,7 @@ func TestSelectCannotPlayWithTranscode(t *testing.T) {
 			Tracks: []vodengine.TrackVerdict{{Index: 0, Served: false, Reason: reason}},
 		}, nil
 	}
-	_, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, Quality720p, canServe)
+	_, err := Select(info, transcodeCaps(), testProfile(), Preferences{}, Quality720p, 0, canServe)
 	if !errors.Is(err, ErrCannotPlay) {
 		t.Fatalf("err = %v, want ErrCannotPlay", err)
 	}
@@ -654,7 +820,7 @@ func TestSelectDoesNotMutateInputs(t *testing.T) {
 	prefsCopy.AudioLanguages = append([]string(nil), beforePrefs.AudioLanguages...)
 	prefsCopy.SubtitleLanguages = append([]string(nil), beforePrefs.SubtitleLanguages...)
 
-	if _, err := Select(info, testCaps(), beforeProfile, beforePrefs, QualityOriginal, playable); err != nil {
+	if _, err := Select(info, testCaps(), beforeProfile, beforePrefs, QualityOriginal, 0, playable); err != nil {
 		t.Fatal(err)
 	}
 	if !reflect.DeepEqual(*info, beforeInfo) || !reflect.DeepEqual(info.Tracks, beforeTracks) {
@@ -725,7 +891,7 @@ func TestSelectProbeCorpus(t *testing.T) {
 			}
 			// The point is that no canned shape makes Select panic; either a
 			// selection or a typed refusal is fine.
-			sel, err := Select(&info, testCaps(), testProfile(), Preferences{SubtitleMode: "on"}, QualityOriginal, playable)
+			sel, err := Select(&info, testCaps(), testProfile(), Preferences{SubtitleMode: "on"}, QualityOriginal, 0, playable)
 			if err != nil && !errors.Is(err, ErrCannotPlay) {
 				t.Fatalf("Select: %v", err)
 			}
