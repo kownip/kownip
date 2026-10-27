@@ -1,8 +1,6 @@
 // HLS+fMP4 transcode routes (B6c): the same master and media playlist on the
 // /hlsfmp4/ location, an init segment before the media segments, and the
-// artifact/container pairing the router enforces. The tests that need a real
-// Manager.Init or a real fMP4 upload are marked "needs session.Init (W2)";
-// they compile but fail until that branch is merged.
+// artifact/container pairing the router enforces.
 package server
 
 import (
@@ -169,15 +167,17 @@ func TestTranscodeFMP4SubtitleRendition(t *testing.T) {
 	}
 }
 
-// TestTranscodeFMP4Segment needs session.Init (W2) for the fMP4 upload path:
-// today segmentIndex accepts only "seg-N.ts", so the uploaded segment is
-// refused and the request times out. Once W2 lands, the same handler must
-// answer video/mp4 from the fMP4 key.
+// TestTranscodeFMP4Segment: an fMP4 run uploads its init before the first
+// segment, as ffmpeg does (a segment first is a protocol error), and the same
+// handler then answers the segment as video/mp4 from the fMP4 key.
 func TestTranscodeFMP4Segment(t *testing.T) {
 	rig := newTranscodeRig(t, transcodeCorpus(t), session.Config{SegmentTimeout: 5 * time.Second})
 	done := make(chan *httptest.ResponseRecorder, 1)
 	go func() { done <- rig.serve(http.MethodGet, "/hlsfmp4/avc_aac.mp4/seg-1-v1-a1-qh0r0.m4s", "") }()
 	rig.waitStarts(1)
+	if code := rig.reg.get(0).upload("init.mp4", strings.NewReader("fmp4-init")); code != http.StatusCreated {
+		t.Fatalf("init upload answered %d, want 201", code)
+	}
 	if code := rig.reg.get(0).upload("seg-0.m4s", strings.NewReader("fmp4-segment")); code != http.StatusCreated {
 		t.Fatalf("upload answered %d, want 201", code)
 	}
@@ -200,7 +200,7 @@ func TestTranscodeFMP4Segment(t *testing.T) {
 	}
 }
 
-// TestTranscodeInitServes needs session.Init (W2): a cold init request starts
+// TestTranscodeInitServes: a cold init request starts
 // one run at segment 0, waits for the upload and then answers the init bytes
 // with CORS, an exact Content-Length and no validator headers. HEAD and Range
 // are http.ServeContent's.
@@ -261,7 +261,7 @@ func TestTranscodeInitServes(t *testing.T) {
 	}
 }
 
-// TestTranscodeInitTimeout needs session.Init (W2): a run that never uploads
+// TestTranscodeInitTimeout: a run that never uploads
 // the init is the segment timeout row of plan §8, 503 with Retry-After 2.
 func TestTranscodeInitTimeout(t *testing.T) {
 	rig := newTranscodeRig(t, transcodeCorpus(t), session.Config{SegmentTimeout: 50 * time.Millisecond})
@@ -274,7 +274,7 @@ func TestTranscodeInitTimeout(t *testing.T) {
 	}
 }
 
-// TestTranscodeInitBusy needs session.Init (W2): the concurrency cap is the
+// TestTranscodeInitBusy: the concurrency cap is the
 // busy row, 503 with Retry-After 5.
 func TestTranscodeInitBusy(t *testing.T) {
 	rig := newTranscodeRig(t, transcodeCorpus(t), session.Config{
@@ -295,7 +295,7 @@ func TestTranscodeInitBusy(t *testing.T) {
 	<-done
 }
 
-// TestTranscodeInitEncoderFailure needs session.Init (W2): an ffmpeg that dies
+// TestTranscodeInitEncoderFailure: an ffmpeg that dies
 // before the init is pinned is the encoder row, 502.
 func TestTranscodeInitEncoderFailure(t *testing.T) {
 	rig := newTranscodeRig(t, transcodeCorpus(t), session.Config{SegmentTimeout: 5 * time.Second})
