@@ -1130,6 +1130,211 @@ func TestQualityMPEGTSOnlyProfile(t *testing.T) {
 	}
 }
 
+// burnBody starts playback with the given burn_subtitle, optionally at a
+// quality preset.
+func burnBody(burn int, quality string) string {
+	qualityField := ""
+	if quality != "" {
+		qualityField = fmt.Sprintf(`"quality": %q,`, quality)
+	}
+	return fmt.Sprintf(`{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		%s
+		"burn_subtitle": %d
+	}`, qualityField, burn)
+}
+
+func TestBurnSubtitleTranscodes(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("pgs", "eng"))
+	var spec *vodengine.TranscodeSpec
+	engine := engineWithTranscode(func(_ *vodengine.MediaInfo, target vodengine.Target) (vodengine.Verdict, error) {
+		if target.Transcode == nil {
+			t.Error("burn-in tried a remux target")
+		}
+		spec = target.Transcode
+		return vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}, nil
+	})
+	engine.locate = func(id string, _ vodengine.Target) (string, error) {
+		return "hlsfmp4/" + id + "/master-v1-a1-qh720r4000b1.m3u8", nil
+	}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}}, engine, nil)
+
+	status, raw := post(t, ts, "m1", burnBody(1, "720p"))
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Mode != vodengine.ModeTranscode {
+		t.Errorf("mode = %q, want transcode", got.Mode)
+	}
+	if got.TranscodeReason != selection.TranscodeReasonBurnSubtitle {
+		t.Errorf("transcode_reason = %q, want burn_subtitle", got.TranscodeReason)
+	}
+	if got.Tracks.Subtitle != 1 {
+		t.Errorf("tracks.subtitle = %d, want the burned track 1", got.Tracks.Subtitle)
+	}
+	if got.Subtitle != nil {
+		t.Errorf("subtitle = %+v, want null for a burned-in track", got.Subtitle)
+	}
+	if !bytes.Contains(raw, []byte(`"subtitle":null`)) {
+		t.Errorf("subtitle must encode as null when burned in, body = %s", raw)
+	}
+	if got.Unavailable == nil || len(got.Unavailable) != 0 {
+		t.Errorf("unavailable = %#v, want empty: the burned track is served", got.Unavailable)
+	}
+	if spec == nil {
+		t.Fatal("Location got no transcode spec")
+	}
+	if spec.BurnSubtitle != 1 || spec.MaxHeight != 720 || spec.MaxBitrateBPS != 4_000_000 {
+		t.Errorf("spec = %#v, want burn 1 at 720p", *spec)
+	}
+	if want := "/video/" + testToken + "/hlsfmp4/f1/master-v1-a1-qh720r4000b1.m3u8"; got.URL != want {
+		t.Errorf("url = %q, want %q", got.URL, want)
+	}
+}
+
+func TestBurnSubtitleInvalidTrack(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("pgs", "eng"))
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+		engineWithTranscode(modeAware), nil)
+
+	for _, burn := range []int{0, 2} {
+		t.Run(fmt.Sprint(burn), func(t *testing.T) {
+			status, raw := post(t, ts, "m1", burnBody(burn, ""))
+			if status != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", status, raw)
+			}
+			if code := decodeError(t, raw).Error.Code; code != "invalid_subtitle" {
+				t.Errorf("code = %q, want invalid_subtitle", code)
+			}
+		})
+	}
+}
+
+func TestBurnSubtitleRefused(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("srt", "eng"))
+	engine := engineWithTranscode(func(_ *vodengine.MediaInfo, target vodengine.Target) (vodengine.Verdict, error) {
+		if target.Transcode == nil {
+			t.Error("burn-in tried a remux target")
+		}
+		return vodengine.Verdict{
+			Mode: vodengine.ModeTranscode,
+			Tracks: []vodengine.TrackVerdict{
+				{Index: 0, Served: true, Mode: vodengine.ModeTranscode},
+				{Index: 1, Served: true, Mode: vodengine.ModeTranscode},
+				{Index: 2, Served: false, Reason: vodengine.ReasonBurnInUnsupported},
+			},
+		}, nil
+	})
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}}, engine, nil)
+
+	status, raw := post(t, ts, "m1", burnBody(1, ""))
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	env := decodeError(t, raw)
+	if env.Error.Code != "cannot_play" {
+		t.Fatalf("code = %q, want cannot_play", env.Error.Code)
+	}
+	var details struct {
+		Reasons []selection.UnavailableTrack `json:"reasons"`
+	}
+	if err := json.Unmarshal(env.Error.Details, &details); err != nil {
+		t.Fatalf("decode details %q: %v", env.Error.Details, err)
+	}
+	want := []selection.UnavailableTrack{{
+		Type: "subtitle", Number: 1, Reason: string(vodengine.ReasonBurnInUnsupported),
+	}}
+	if len(details.Reasons) != 1 || details.Reasons[0] != want[0] {
+		t.Fatalf("reasons = %#v, want %#v", details.Reasons, want)
+	}
+}
+
+func TestBurnSubtitleTranscodingDisabled(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("pgs", "eng"))
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}}, fakeEngine{}, nil)
+
+	status, raw := post(t, ts, "m1", burnBody(1, ""))
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	env := decodeError(t, raw)
+	if env.Error.Code != "cannot_play" {
+		t.Fatalf("code = %q, want cannot_play", env.Error.Code)
+	}
+	var details struct {
+		Reasons []selection.UnavailableTrack `json:"reasons"`
+	}
+	if err := json.Unmarshal(env.Error.Details, &details); err != nil {
+		t.Fatalf("decode details %q: %v", env.Error.Details, err)
+	}
+	want := []selection.UnavailableTrack{{
+		Type: "subtitle", Number: 1, Reason: string(vodengine.ReasonTranscodeUnavailable),
+	}}
+	if len(details.Reasons) != 1 || details.Reasons[0] != want[0] {
+		t.Fatalf("reasons = %#v, want %#v", details.Reasons, want)
+	}
+}
+
+// TestBurnSubtitleNoASSDocument pins the response even for a burnable-looking
+// ASS track: the engine would accept it in this fake, but a burned-in track has
+// no .ass document regardless of its format.
+func TestBurnSubtitleNoASSDocument(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("ass", "eng"))
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+		engineWithTranscode(modeAware), nil)
+
+	status, raw := post(t, ts, "m1", burnBody(1, ""))
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Tracks.Subtitle != 1 {
+		t.Errorf("tracks.subtitle = %d, want 1", got.Tracks.Subtitle)
+	}
+	if got.Subtitle != nil {
+		t.Errorf("subtitle = %+v, want null for a burned-in track", got.Subtitle)
+	}
+}
+
+// TestSubtitleURLOnTranscode pins the open question from the brief: vod serves
+// sub-t<N>.ass from the item and prefix, not from the manifest name, so a
+// transcoded stream keeps the same .ass URL next to its master.
+func TestSubtitleURLOnTranscode(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", subtitleTrack("ass", "eng"))
+	engine := engineWithTranscode(modeAware)
+	engine.locate = func(id string, _ vodengine.Target) (string, error) {
+		return "hlsfmp4/" + id + "/master-v1-a1-t1-qh720r4000.m3u8", nil
+	}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}}, engine, nil)
+
+	body := `{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		"preferences": {"subtitle_mode": "on", "subtitle_languages": ["eng"]},
+		"quality": "720p"
+	}`
+	status, raw := post(t, ts, "m1", body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Mode != vodengine.ModeTranscode {
+		t.Fatalf("mode = %q, want transcode", got.Mode)
+	}
+	if got.Subtitle == nil {
+		t.Fatalf("subtitle = null, want the ASS track on a transcode, body = %s", raw)
+	}
+	if want := "/video/" + testToken + "/hlsfmp4/f1/sub-t1.ass"; got.Subtitle.URL != want {
+		t.Errorf("subtitle.url = %q, want %q", got.Subtitle.URL, want)
+	}
+}
+
 // mediaInfoWithoutSubtitles is the probe of a file with no subtitle tracks.
 func mediaInfoWithoutSubtitles(t *testing.T, container string) json.RawMessage {
 	t.Helper()

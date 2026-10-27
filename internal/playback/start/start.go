@@ -151,6 +151,9 @@ type startRequest struct {
 	Preferences selection.Preferences    `json:"preferences"`
 	FileID      string                   `json:"file_id"`
 	Quality     string                   `json:"quality"`
+	// BurnSubtitle is the subtitle track number drawn into the picture; nil
+	// leaves the stream unburned.
+	BurnSubtitle *int `json:"burn_subtitle"`
 }
 
 type trackSelection struct {
@@ -205,6 +208,13 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return api.BadRequest("invalid_quality", "%v", err)
 	}
+	burn := 0
+	if req.BurnSubtitle != nil {
+		burn = *req.BurnSubtitle
+		if burn < 1 {
+			return api.BadRequest("invalid_subtitle", "burn_subtitle must be a subtitle track number")
+		}
+	}
 
 	itemID := r.PathValue("id")
 	item, err := h.items.ItemFiles(r.Context(), itemID)
@@ -230,8 +240,11 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("start: decode media info for file %s: %w", file.ID, err)
 	}
 
-	sel, err := selection.Select(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, quality, h.engine.CanServe)
+	sel, err := selection.Select(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, quality, burn, h.engine.CanServe)
 	if err != nil {
+		if errors.Is(err, selection.ErrInvalidSubtitle) {
+			return api.BadRequest("invalid_subtitle", "%v", err)
+		}
 		if errors.Is(err, selection.ErrCannotPlay) {
 			return cannotPlay(err)
 		}
@@ -262,6 +275,13 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	// and they share the single expires_at.
 	token := h.signer.Issue(file.ID, h.ttl, now)
 	rel := strings.TrimPrefix(location, "/")
+	// A burned-in track is part of the picture, so there is no .ass document
+	// for it. The .ass route is keyed by the item and track, not by the
+	// manifest, so a transcoded stream with a selected text track still has one.
+	var subtitle *subtitleRef
+	if sel.Target.Transcode == nil || sel.Target.Transcode.BurnSubtitle == 0 {
+		subtitle = assSubtitle(&info, sel.Subtitle, rel, token)
+	}
 	resp := startResponse{
 		URL:             "/video/" + token + "/" + rel,
 		ExpiresAt:       expires.UTC().Format(time.RFC3339),
@@ -271,7 +291,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		Mode:            sel.Mode,
 		TranscodeReason: sel.TranscodeReason,
 		Tracks:          trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
-		Subtitle:        assSubtitle(&info, sel.Subtitle, rel, token),
+		Subtitle:        subtitle,
 		Unavailable:     unavailable,
 	}
 	if h.progress != nil {
