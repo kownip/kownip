@@ -125,6 +125,21 @@ func (m *Manager) segmentUpload(r *run, k int, body io.Reader) int {
 	r.upMu.Lock()
 	defer r.upMu.Unlock()
 
+	// ffmpeg treats SIGTERM as a request to finish: it closes the segment it is
+	// writing and uploads it, however few frames that segment holds. Such a
+	// segment is complete as a file and wrong as a segment of the grid, so a
+	// stopping run stores nothing (measured: a run stopped after its init had
+	// 4 frames in segment 3). The plan's "no partial upload" holds for kill -9
+	// only (plan §3.4).
+	m.mu.Lock()
+	stopping := r.stopping
+	m.mu.Unlock()
+	if stopping {
+		_, _ = io.Copy(io.Discard, body)
+		m.cfg.Logger.Debug("transcode: segment upload from a stopping run discarded", "stream", r.hash, "k", k)
+		return http.StatusServiceUnavailable
+	}
+
 	if r.fmp4 {
 		m.mu.Lock()
 		bad := r.badInit || !r.initOK

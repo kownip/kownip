@@ -410,6 +410,31 @@ func TestInitColdRun(t *testing.T) {
 			}
 		})
 
+		t.Run("a stopped run stores nothing more", func(t *testing.T) {
+			// ffmpeg closes and uploads the segment it was writing when it gets
+			// SIGTERM, with whatever frames it had. That segment is not on the grid.
+			h := newInitHarness(t, storage, newFakeInits(), "v1", nil)
+			defer h.finish()
+
+			ch := h.initRequest(bg)
+			fr := h.run(0)
+			fr.uploadInit("init-C")
+			h.wantInit(ch, "init-C")
+			if e := h.waitEnd(1); e.Reason != "init" {
+				t.Fatalf("run ended with %q, want init", e.Reason)
+			}
+			// The handler is called directly: the fake process exits at once on
+			// Stop and its entry is gone, whereas ffmpeg uploads while it
+			// finishes, before it exits.
+			body := strings.NewReader("run1:0")
+			if status := fr.onUpload("seg-0.m4s", body); status == 201 {
+				t.Fatalf("a stopping run's segment upload answered %d", status)
+			}
+			if h.cache.Has(h.key.Hash(), 0) {
+				t.Fatal("a segment uploaded after the stop was stored")
+			}
+		})
+
 		t.Run("two concurrent init requests share one run", func(t *testing.T) {
 			h := newInitHarness(t, storage, newFakeInits(), "v1", nil)
 			defer h.finish()
