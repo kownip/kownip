@@ -24,6 +24,72 @@ const (
 	maxLanguage = 35 // BCP 47 tags are shorter than this; ISO 639-2 is 3.
 )
 
+// Quality is the output quality the client asked for. original plays the file
+// as it is and is the default; a preset forces a transcode.
+type Quality string
+
+const (
+	QualityOriginal Quality = "original"
+	Quality1080p    Quality = "1080p"
+	Quality720p     Quality = "720p"
+	Quality480p     Quality = "480p"
+)
+
+// qualityPresets is the one table that maps a preset to its transcode caps.
+// The bitrates are vod's defaults for the height (DefaultTranscodeBitrate),
+// written out so the contract does not drift when vod changes them.
+var qualityPresets = map[Quality]preset{
+	Quality1080p: {height: 1080, bitrate: 8_000_000},
+	Quality720p:  {height: 720, bitrate: 4_000_000},
+	Quality480p:  {height: 480, bitrate: 1_500_000},
+}
+
+type preset struct {
+	height  int
+	bitrate uint64
+}
+
+// ParseQuality turns the request's quality name into a Quality. The empty
+// string is the default, original. auto is not a value yet, so it is rejected
+// like every other name the table does not hold.
+func ParseQuality(raw string) (Quality, error) {
+	if raw == "" {
+		return QualityOriginal, nil
+	}
+	q := Quality(raw)
+	if q == QualityOriginal {
+		return q, nil
+	}
+	if _, ok := qualityPresets[q]; ok {
+		return q, nil
+	}
+	return "", fmt.Errorf("selection: unknown quality %q: want original, 1080p, 720p or 480p", raw)
+}
+
+// qualityPreset returns the table entry for q, if any. The empty string and
+// original both mean "no preset".
+func qualityPreset(q Quality) (preset, bool, error) {
+	switch q {
+	case "", QualityOriginal:
+		return preset{}, false, nil
+	}
+	p, ok := qualityPresets[q]
+	if !ok {
+		return preset{}, false, fmt.Errorf("selection: unknown quality %q", q)
+	}
+	return p, true, nil
+}
+
+// TranscodeReason explains why Select asked for a transcode. It becomes the
+// response's transcode_reason; burn_subtitle arrives with subtitle burn-in
+// (task 8.3).
+type TranscodeReason string
+
+const (
+	TranscodeReasonCodecUnsupported TranscodeReason = "codec_unsupported"
+	TranscodeReasonQuality          TranscodeReason = "quality"
+)
+
 // ClientProfile is what the client says it can decode. It is deliberately
 // small: the server intersects it with vod's Capabilities, so it never has to
 // mirror the capability matrix.
@@ -120,15 +186,18 @@ type UnavailableTrack struct {
 }
 
 // Selection is the result of Select: the Target to hand to CanServe/Location,
-// the chosen per-type track numbers, the engine's verdict and tracks that were
-// refused before or during evaluation.
+// the chosen per-type track numbers, the engine's verdict, how the stream is
+// produced and tracks that were refused before or during evaluation.
 type Selection struct {
-	Target      vodengine.Target   `json:"target"`
-	Video       int                `json:"video"`
-	Audio       int                `json:"audio"`
-	Subtitle    int                `json:"subtitle"`
-	Verdict     vodengine.Verdict  `json:"verdict"`
-	Unavailable []UnavailableTrack `json:"unavailable,omitempty"`
+	Target   vodengine.Target  `json:"target"`
+	Video    int               `json:"video"`
+	Audio    int               `json:"audio"`
+	Subtitle int               `json:"subtitle"`
+	Verdict  vodengine.Verdict `json:"verdict"`
+	Mode     vodengine.Mode    `json:"mode"`
+	// TranscodeReason is empty for a remux and set for a transcode.
+	TranscodeReason TranscodeReason    `json:"transcode_reason,omitempty"`
+	Unavailable     []UnavailableTrack `json:"unavailable,omitempty"`
 }
 
 // CannotPlayError reports that every viable target was refused. Reasons is one
@@ -150,9 +219,9 @@ func (e *CannotPlayError) Error() string {
 // from the engine rather than from an unplayable verdict.
 func (e *CannotPlayError) Unwrap() error { return ErrCannotPlay }
 
-// targetOrder is the only order in which combinations are tried. It is fixed
-// so that selection is deterministic across requests and restarts; the engine's
-// preferred target (hls+fmp4) comes first.
+// targetOrder is the only order in which remux combinations are tried. It is
+// fixed so that selection is deterministic across requests and restarts; the
+// engine's preferred target (hls+fmp4) comes first.
 var targetOrder = []struct {
 	protocol vodengine.Protocol
 	packager vodengine.Packager
@@ -163,10 +232,30 @@ var targetOrder = []struct {
 	{vodengine.ProtocolDASH, vodengine.PackagerWebM},
 }
 
+// transcodeOrder is the only order in which transcodes are tried. fMP4 is
+// vod's preferred HLS container; MPEG-TS serves clients whose profile lists
+// nothing else.
+var transcodeOrder = []struct {
+	protocol vodengine.Protocol
+	packager vodengine.Packager
+}{
+	{vodengine.ProtocolHLS, vodengine.PackagerFMP4},
+	{vodengine.ProtocolHLS, vodengine.PackagerMPEGTS},
+}
+
+// transcodeVideoCodec is the only output codec vod's build accepts.
+const transcodeVideoCodec = "h264"
+
 // Select picks tracks and a packaging for info. canServe is usually the method
 // value of a vodengine.Engine, so the aliased types keep this package free of a
 // direct vod import.
-func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) (Selection, error) {
+//
+// quality is the client's request: original tries a remux first and only
+// transcodes when no remux target is playable; a preset transcodes at that
+// preset and keeps the remux as a fallback. When the engine advertises no
+// transcode section, quality is ignored and selection behaves as it did before
+// transcoding existed.
+func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, quality Quality, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) (Selection, error) {
 	if info == nil {
 		return Selection{}, errors.New("selection: nil MediaInfo")
 	}
@@ -177,6 +266,10 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 		return Selection{}, err
 	}
 	if err := prefs.Validate(); err != nil {
+		return Selection{}, err
+	}
+	preset, forced, err := qualityPreset(quality)
+	if err != nil {
 		return Selection{}, err
 	}
 
@@ -193,7 +286,62 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 	}
 
 	var lastErr error
-	var reasons []UnavailableTrack
+	var remuxReasons, transcodeReasons []UnavailableTrack
+
+	tryTranscode := func(reason TranscodeReason) (Selection, bool) {
+		// Transcoding re-encodes the selected video; without one, or with the
+		// capability section nil, there is nothing to ask the engine for.
+		if caps.Transcode == nil || video == 0 {
+			return Selection{}, false
+		}
+		for _, combo := range transcodeOrder {
+			if !profileAllows(profile, combo.protocol, combo.packager) ||
+				!transcodeSupports(caps, combo.protocol, combo.packager) {
+				continue
+			}
+			target.Protocol = combo.protocol
+			target.Packager = combo.packager
+			target.Transcode = transcodeSpec(preset, profile)
+
+			verdict, err := canServe(info, target)
+			if err != nil {
+				lastErr = err
+				continue
+			}
+			if verdict.OK {
+				mode := verdict.Mode
+				if mode == "" {
+					mode = vodengine.ModeTranscode
+				}
+				return Selection{
+					Target:          target,
+					Video:           video,
+					Audio:           audio,
+					Subtitle:        subtitle,
+					Verdict:         verdict,
+					Mode:            mode,
+					TranscodeReason: reason,
+					// A transcode serves only the selected tracks, so the
+					// engine's per-track reasons for the rest are informative.
+					Unavailable: mergeUnavailable(unavailable, verdictReasons(info.Tracks, verdict)),
+				}, true
+			}
+			if len(verdict.Tracks) > 0 {
+				transcodeReasons = verdictReasons(info.Tracks, verdict)
+			}
+		}
+		target.Transcode = nil
+		return Selection{}, false
+	}
+
+	transcodeTried := false
+	if forced {
+		transcodeTried = true
+		if sel, ok := tryTranscode(TranscodeReasonQuality); ok {
+			return sel, nil
+		}
+	}
+
 	for _, combo := range targetOrder {
 		if !profileAllows(profile, combo.protocol, combo.packager) {
 			continue
@@ -210,24 +358,106 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 			continue
 		}
 		if verdict.OK {
+			mode := verdict.Mode
+			if mode == "" {
+				mode = vodengine.ModeRemux
+			}
 			return Selection{
 				Target:      target,
 				Video:       video,
 				Audio:       audio,
 				Subtitle:    subtitle,
 				Verdict:     verdict,
+				Mode:        mode,
 				Unavailable: unavailable,
 			}, nil
 		}
 		if len(verdict.Tracks) > 0 {
-			reasons = verdictReasons(info.Tracks, verdict)
+			remuxReasons = verdictReasons(info.Tracks, verdict)
 		}
 	}
 
+	if !transcodeTried {
+		if sel, ok := tryTranscode(TranscodeReasonCodecUnsupported); ok {
+			return sel, nil
+		}
+	}
+
+	reasons := remuxReasons
+	if len(reasons) == 0 {
+		reasons = transcodeReasons
+	}
 	if len(reasons) == 0 {
 		reasons = unavailable
 	}
 	return Selection{}, &CannotPlayError{Reasons: reasons, Err: lastErr}
+}
+
+// transcodeSpec builds the engine request from the preset (if any) and the
+// client's own height limit, taking the smaller cap. vod has no width in its
+// spec, so MaxWidth cannot tighten it; an original-quality fallback has no
+// preset height and lets vod keep the source height within the profile's cap.
+func transcodeSpec(p preset, profile ClientProfile) *vodengine.TranscodeSpec {
+	height := p.height
+	if height == 0 || (profile.MaxHeight > 0 && profile.MaxHeight < height) {
+		height = profile.MaxHeight
+	}
+	height = transcodeHeight(height)
+	return &vodengine.TranscodeSpec{
+		VideoCodec:    transcodeVideoCodec,
+		MaxHeight:     height,
+		MaxBitrateBPS: p.bitrate,
+	}
+}
+
+// transcodeHeight folds a height cap into vod's valid range: even and in
+// [144, 4320]. Zero means "keep the source height".
+func transcodeHeight(height int) int {
+	if height <= 0 {
+		return 0
+	}
+	if height > 4320 {
+		height = 4320
+	}
+	if height < 144 {
+		height = 144
+	}
+	if height%2 != 0 {
+		height--
+	}
+	return height
+}
+
+// mergeUnavailable appends extra to base, skipping tracks base already names.
+func mergeUnavailable(base, extra []UnavailableTrack) []UnavailableTrack {
+	for _, e := range extra {
+		known := false
+		for _, b := range base {
+			if b.Type == e.Type && b.Number == e.Number {
+				known = true
+				break
+			}
+		}
+		if !known {
+			base = append(base, e)
+		}
+	}
+	return base
+}
+
+// transcodeSupports reports whether the engine advertises this
+// protocol/packager pair as a transcode target. A nil section disables
+// transcoding entirely.
+func transcodeSupports(caps vodengine.Capabilities, protocol vodengine.Protocol, packager vodengine.Packager) bool {
+	if caps.Transcode == nil {
+		return false
+	}
+	for _, t := range caps.Transcode.Targets {
+		if t.Protocol == protocol && t.Packager == packager {
+			return true
+		}
+	}
+	return false
 }
 
 // chooseVideo returns the first video track the profile's codecs and limits
