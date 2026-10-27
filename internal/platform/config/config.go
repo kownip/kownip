@@ -16,14 +16,28 @@ import (
 
 // Config is the process configuration.
 type Config struct {
-	HTTPAddr          string         // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
-	DataDir           string         // MOSS_DATA_DIR, "data"
-	DBDriver          string         // MOSS_DB_DRIVER, "sqlite" | "postgres"
-	DBDSN             string         // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
-	LogLevel          string         // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
-	SegmentDurationMS uint64         // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
-	SigningKey        secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
-	TMDBAPIKey        secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	HTTPAddr          string // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
+	DataDir           string // MOSS_DATA_DIR, "data"
+	DBDriver          string // MOSS_DB_DRIVER, "sqlite" | "postgres"
+	DBDSN             string // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
+	LogLevel          string // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
+	SegmentDurationMS uint64 // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
+	// FFmpegPath is the ffmpeg binary vod runs, MOSS_FFMPEG_PATH. Empty means
+	// transcoding is disabled and every playback answer stays a remux.
+	FFmpegPath string
+	// TranscodeWorkDir is where vod keeps finished transcode segments,
+	// MOSS_TRANSCODE_WORK_DIR; defaults to <DataDir>/transcode. vod owns the
+	// directory completely (see vod's Transcoding docs).
+	TranscodeWorkDir string
+	// TranscodeCacheBytes caps the finished-segment cache,
+	// MOSS_TRANSCODE_CACHE_BYTES. Zero means vod's default: min(4 GiB, a
+	// quarter of the work directory's filesystem).
+	TranscodeCacheBytes int64
+	// TranscodeMaxConcurrent bounds running ffmpeg processes,
+	// MOSS_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
+	TranscodeMaxConcurrent int
+	SigningKey             secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	TMDBAPIKey             secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
@@ -36,11 +50,12 @@ const DefaultPlaybackLinkTTL = 6 * time.Hour
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr: env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
-		DataDir:  env("MOSS_DATA_DIR", "data"),
-		DBDriver: env("MOSS_DB_DRIVER", "sqlite"),
-		DBDSN:    env("MOSS_DB_DSN", ""),
-		LogLevel: strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+		HTTPAddr:   env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
+		DataDir:    env("MOSS_DATA_DIR", "data"),
+		DBDriver:   env("MOSS_DB_DRIVER", "sqlite"),
+		DBDSN:      env("MOSS_DB_DSN", ""),
+		LogLevel:   strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+		FFmpegPath: env("MOSS_FFMPEG_PATH", ""),
 	}
 	var err error
 	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
@@ -67,6 +82,21 @@ func Load() (Config, error) {
 		}
 		cfg.SegmentDurationMS = ms
 	}
+	cfg.TranscodeWorkDir = env("MOSS_TRANSCODE_WORK_DIR", filepath.Join(cfg.DataDir, "transcode"))
+	if raw := env("MOSS_TRANSCODE_CACHE_BYTES", ""); raw != "" {
+		n, err := strconv.ParseInt(raw, 10, 64)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_TRANSCODE_CACHE_BYTES %q: %w", raw, err)
+		}
+		cfg.TranscodeCacheBytes = n
+	}
+	if raw := env("MOSS_TRANSCODE_MAX_CONCURRENT", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_TRANSCODE_MAX_CONCURRENT %q: %w", raw, err)
+		}
+		cfg.TranscodeMaxConcurrent = n
+	}
 	return cfg, nil
 }
 
@@ -75,6 +105,12 @@ func (c Config) Validate() error {
 	var errs []error
 	if c.PlaybackLinkTTL < 0 {
 		errs = append(errs, errors.New("config: MOSS_PLAYBACK_LINK_TTL must not be negative"))
+	}
+	if c.TranscodeCacheBytes < 0 {
+		errs = append(errs, errors.New("config: MOSS_TRANSCODE_CACHE_BYTES must not be negative"))
+	}
+	if c.TranscodeMaxConcurrent < 0 {
+		errs = append(errs, errors.New("config: MOSS_TRANSCODE_MAX_CONCURRENT must not be negative"))
 	}
 
 	if c.HTTPAddr == "" {
