@@ -9,6 +9,10 @@ type OkJson<T> = T extends { responses: { 200: { content: { 'application/json': 
 
 export type HealthResponse = OkJson<paths['/healthz']['get']>
 export type LibraryList = OkJson<paths['/api/v1/libraries']['get']>
+export type JobList = OkJson<paths['/api/v1/jobs']['get']>
+export type ActivityList = OkJson<paths['/api/v1/activity']['get']>
+export type Job = components['schemas']['Job']
+export type ActivityEvent = components['schemas']['ActivityEvent']
 
 /** Non-2xx moss response. Branch on `code`, never on `message` (API.md). */
 export class ApiError extends Error {
@@ -49,3 +53,5 @@ async function request<T>(path: string): Promise<T> {
 
 export const getHealth = () => request<HealthResponse>('/healthz')
 export const listLibraries = () => request<LibraryList>('/api/v1/libraries')
+export const listJobs = () => request<JobList>('/api/v1/jobs')
+export const listActivity = (limit = 20) => request<ActivityList>(`/api/v1/activity?limit=${limit}`)

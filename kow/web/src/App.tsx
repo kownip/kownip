@@ -2,11 +2,11 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { AppShell } from './components/AppShell'
+import { Dashboard } from './pages/Dashboard'
 import { Libraries } from './pages/Libraries'
 import { Placeholder } from './pages/Placeholder'
 
 const PLACEHOLDERS: [path: string, title: string][] = [
-  ['dashboard', 'Dashboard'],
   ['inspector', 'Inspector'],
   ['policy', 'Policy'],
   ['acquisition', 'Acquisition'],
@@ -20,6 +20,7 @@ export function AppRoutes() {
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<Navigate to="/libraries" replace />} />
+        <Route path="dashboard" element={<Dashboard />} />
         <Route path="libraries" element={<Libraries />} />
         {PLACEHOLDERS.map(([path, title]) => (
           <Route key={path} path={path} element={<Placeholder title={title} />} />
