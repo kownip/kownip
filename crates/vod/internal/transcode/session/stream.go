@@ -26,12 +26,16 @@ type StreamKey struct {
 
 // Hash names the stream in the segment cache. Strings are quoted so that no
 // field can run into the next one, and the digest is cut to 128 bits, which is
-// enough to tell streams apart and short enough for a directory name.
+// enough to tell streams apart and short enough for a directory name. The
+// container is marked only for fMP4, so every MPEG-TS hash stays what it was.
 func (k StreamKey) Hash() string {
 	h := sha256.New()
 	fmt.Fprintf(h, "%q %q %q %d %d %d %d %d %d %d %d %d %d",
 		k.ID, k.Version, k.Spec.VideoCodec, k.Spec.MaxHeight, k.Spec.MaxBitrateBPS, k.Spec.BurnSubtitle,
 		k.VideoPos, k.AudioPos, k.BurnPos, k.SrcWidth, k.SrcHeight, k.SegmentMS, k.DurationMS)
+	if k.FMP4 {
+		fmt.Fprint(h, " fmp4")
+	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
 

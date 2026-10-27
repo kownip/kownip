@@ -45,6 +45,7 @@ const (
 	reasonIdle     = "idle"
 	reasonEvicted  = "evicted"
 	reasonClosed   = "closed"
+	reasonInit     = "init"
 	reasonFinished = "finished"
 	reasonError    = "error"
 	reasonBusy     = "busy"
@@ -179,6 +180,11 @@ func New(cfg Config) (*Manager, error) {
 	if cfg.OnEvent == nil {
 		cfg.OnEvent = func(Event) {}
 	}
+	if cfg.Inits == nil {
+		// A caller that wires no init tier still gets working fMP4: the init of
+		// the first run of a stream is kept for the life of this Manager.
+		cfg.Inits = newMemInits()
+	}
 	m := &Manager{
 		cfg:      cfg,
 		streams:  make(map[string]*stream),
@@ -272,16 +278,24 @@ func (m *Manager) planLocked(ctx context.Context, key StreamKey, hash string, op
 	}
 
 	// Step 7.
-	return m.startLocked(ctx, key, hash, s, open, k)
+	return m.startLocked(ctx, key, hash, s, open, k, false)
 }
 
 // startLocked is step 7: free a slot if one can be freed, then start a run at k.
 // It returns a busy channel instead of a run when the caller must wait for a
-// run that is being stopped first.
-func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s *stream, open Opener, k int) (*run, <-chan struct{}, store.Segment, error) {
-	// 7a. A scrubbing viewer leaves runs nobody waits for and nobody used.
+// run that is being stopped first. initOnly marks a run that Init started: it is
+// counted as an init waiter rather than a segment waiter, and its own upload of
+// the init stops it (see initUpload).
+func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s *stream, open Opener, k int, initOnly bool) (*run, <-chan struct{}, store.Segment, error) {
+	// 7a. A scrubbing viewer leaves runs nobody waits for and nobody used. An
+	// init request counts as a waiter here, so a run that only exists to produce
+	// an init is not torn down under the request that started it; if the init
+	// waiter did lose the run it would have to plan again and could race the
+	// start that replaced it. At the capacity cap (7b) that run is still
+	// reclaimable as abandoned, and the init request then replans onto whatever
+	// run takes its place: every fMP4 run uploads the same init (plan T10).
 	for _, r := range s.runs {
-		if r.waiters == 0 && r.used == 0 {
+		if r.waiters == 0 && r.initWaiters == 0 && r.used == 0 {
 			m.stopLocked(r, reasonSeek)
 		}
 	}
@@ -299,7 +313,9 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 			return nil, v.done, nil, nil
 		}
 		idle := m.now().Add(-m.cfg.IdleTimeout / 2)
-		if v := m.victimLocked(func(r *run) bool { return r.waiters == 0 && r.lastUsed.Before(idle) }); v != nil {
+		if v := m.victimLocked(func(r *run) bool {
+			return r.waiters == 0 && r.initWaiters == 0 && r.lastUsed.Before(idle)
+		}); v != nil {
 			m.stopLocked(v, reasonEvicted)
 			return nil, v.done, nil, nil
 		}
@@ -331,25 +347,18 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 		start:     k,
 		next:      k,
 		lastK:     k,
-		waiters:   1,
 		done:      make(chan struct{}),
+		fmp4:      key.FMP4,
+		initKey:   m.initKey(key, hash),
+		initOnly:  initOnly,
+	}
+	if initOnly {
+		r.initWaiters = 1
+	} else {
+		r.waiters = 1
 	}
 	lr, unregister := m.cfg.Loopback.Register(f, modTime, m.uploadFunc(r))
-	argv := ffargs.Build(ffargs.Job{
-		FFmpeg:       m.cfg.FFmpeg,
-		InputURL:     lr.InputURL,
-		StartSegment: k,
-		SegmentMS:    key.SegmentMS,
-		VideoPos:     key.VideoPos,
-		AudioPos:     key.AudioPos,
-		BurnPos:      key.BurnPos,
-		SrcWidth:     key.SrcWidth,
-		SrcHeight:    key.SrcHeight,
-		Spec:         key.Spec,
-		Preset:       m.cfg.Preset,
-		Threads:      m.cfg.Threads,
-		OutputBase:   lr.OutputBase,
-	})
+	argv := ffargs.Build(m.jobFor(key, k, lr.InputURL, lr.OutputBase))
 	p, err := m.cfg.Starter.Start(context.Background(), argv, "")
 	if err != nil {
 		unregister()
@@ -370,10 +379,38 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 	return r, nil, nil, nil
 }
 
-// Init returns the fMP4 init segment of the stream: from the init cache, or from
-// the first run that uploads one (plan T10). Stub: filled in by the init work.
-func (m *Manager) Init(ctx context.Context, key StreamKey, open Opener) ([]byte, error) {
-	return nil, ErrEncoder
+// jobFor builds the ffmpeg job of a run of key at start, on top of the URLs the
+// loopback handed out. It is the one place the job is built, so the argv of a
+// run and the init key's fingerprint cannot drift apart.
+func (m *Manager) jobFor(key StreamKey, start int, inputURL, outputBase string) ffargs.Job {
+	return ffargs.Job{
+		FFmpeg:       m.cfg.FFmpeg,
+		InputURL:     inputURL,
+		StartSegment: start,
+		SegmentMS:    key.SegmentMS,
+		VideoPos:     key.VideoPos,
+		AudioPos:     key.AudioPos,
+		BurnPos:      key.BurnPos,
+		SrcWidth:     key.SrcWidth,
+		SrcHeight:    key.SrcHeight,
+		Spec:         key.Spec,
+		Preset:       m.cfg.Preset,
+		Threads:      m.cfg.Threads,
+		OutputBase:   outputBase,
+		FMP4:         key.FMP4,
+	}
+}
+
+// initKey names the stream's init row: the stream hash, the ffmpeg build and the
+// arguments that do not depend on the start segment (plan T10). An ffmpeg
+// upgrade or a changed encoder setting therefore misses an older row instead of
+// pairing an old init with new segments.
+func (m *Manager) initKey(key StreamKey, hash string) initcache.Key {
+	return initcache.Key{
+		Stream: hash,
+		FFmpeg: m.cfg.FFmpegVersion,
+		Args:   ffargs.Fingerprint(m.jobFor(key, 0, "in", "out")),
+	}
 }
 
 // Touch refreshes the idle clock of the stream's runs. The playlist request calls
@@ -511,7 +548,7 @@ func (m *Manager) reap() {
 	defer m.mu.Unlock()
 	now := m.now()
 	for _, r := range m.runs {
-		if !r.stopping && r.waiters == 0 && now.Sub(r.lastUsed) > m.cfg.IdleTimeout {
+		if !r.stopping && r.waiters == 0 && r.initWaiters == 0 && now.Sub(r.lastUsed) > m.cfg.IdleTimeout {
 			m.stopLocked(r, reasonIdle)
 		}
 	}
