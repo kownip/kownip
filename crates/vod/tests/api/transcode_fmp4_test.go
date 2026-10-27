@@ -715,17 +715,26 @@ func fmCheckFirstFrame(t *testing.T, ffmpeg, src, tsec string, srcW, srcH, maxHe
 // segment from one process. ffmpeg cuts on the forced grid either way, so the
 // PTS must agree to the tolerance (1 ms for 30 fps video; one frame period for
 // the 23.976 fps source, whose grid is not on a frame boundary).
-func fmCheckSplice(t *testing.T, storage vod.Storage, segMS uint64, id, token string,
+//
+// root names the Source root; "" is the corpus directory of the other tests.
+func fmCheckSplice(t *testing.T, storage vod.Storage, segMS uint64, root, id, token string,
 	pl fmPlaylist, k int, videoTol, audioTol float64) {
 	t.Helper()
+	newRig := func() *tcRig {
+		return fmNewRigOpts(t, storage, segMS, func(o *vod.Options) {
+			if root != "" {
+				o.Root = root
+			}
+		})
+	}
 
-	fromK := tcNewRig(t, storage, segMS, nil)
+	fromK := newRig()
 	initK := fromK.mustFetch(t, fmInitPath(t, pl, id))
 	fromK.mustFetch(t, fmSegPath(t, pl, id, k))
 	b := fromK.mustFetch(t, fmSegPath(t, pl, id, k+1))
 	fromK.Close(t)
 
-	fromZero := tcNewRig(t, storage, segMS, nil)
+	fromZero := newRig()
 	initZero := fromZero.mustFetch(t, fmInitPath(t, pl, id))
 	for j := 0; j <= k; j++ {
 		fromZero.mustFetch(t, fmSegPath(t, pl, id, j))
@@ -803,7 +812,7 @@ func TestTranscodeTG7FMP4SeekAndSplice(t *testing.T) {
 			for _, k := range []int{0, 3} {
 				k := k
 				t.Run(fmt.Sprintf("splice K=%d", k), func(t *testing.T) {
-					fmCheckSplice(t, storage, tcAVGridMS, tcAVFixture, token, pl, k, 0.001, 0.050)
+					fmCheckSplice(t, storage, tcAVGridMS, "", tcAVFixture, token, pl, k, 0.001, 0.050)
 				})
 			}
 		})
@@ -816,7 +825,13 @@ func TestTranscodeTG7FMP4SeekAndSplice(t *testing.T) {
 func TestTranscodeTG7FMP4RealWorld(t *testing.T) {
 	ffmpeg := tcFFmpeg(t)
 	corpus := tcCorpus(t)
-	src := filepath.Join(corpus, "..", "real", fmRealFixture)
+	// The fixture lives next to the corpus, outside the Source root of the other
+	// tests, so this test serves its own directory.
+	realDir := filepath.Join(corpus, "..", "real")
+	src := filepath.Join(realDir, fmRealFixture)
+	newRig := func() *tcRig {
+		return fmNewRigOpts(t, vod.StorageMemory, 0, func(o *vod.Options) { o.Root = realDir })
+	}
 	if _, err := os.Stat(src); err != nil {
 		if os.Getenv("VOD_TRANSCODE_LONG") == "1" {
 			t.Fatalf("real-world fixture missing: %v (check-transcode requires it)", err)
@@ -828,7 +843,7 @@ func TestTranscodeTG7FMP4RealWorld(t *testing.T) {
 	// third probe point and exists in either grid.
 	const gridMS = 4000
 
-	grid := tcNewRig(t, vod.StorageMemory, 0, nil) // 0 = the 4 s default
+	grid := newRig() // 0 = the 4 s default grid
 	pl := fmFetchPlaylist(t, grid, fmRealFixture, token)
 	if n := len(pl.segments); n < 15 {
 		t.Fatalf("grid N = %d for %s, want at least 15 (60 s / 4 s)", n, fmRealFixture)
@@ -838,7 +853,7 @@ func TestTranscodeTG7FMP4RealWorld(t *testing.T) {
 	for _, k := range []int{0, 3, 14} {
 		k := k
 		t.Run(fmt.Sprintf("K=%d", k), func(t *testing.T) {
-			rig := tcNewRig(t, vod.StorageMemory, 0, nil)
+			rig := newRig()
 			init := rig.mustFetch(t, fmInitPath(t, pl, fmRealFixture))
 			seg := rig.mustFetch(t, fmSegPath(t, pl, fmRealFixture, k))
 
@@ -853,7 +868,7 @@ func TestTranscodeTG7FMP4RealWorld(t *testing.T) {
 	for _, k := range []int{0, 3} {
 		k := k
 		t.Run(fmt.Sprintf("splice K=%d", k), func(t *testing.T) {
-			fmCheckSplice(t, vod.StorageMemory, 0, fmRealFixture, token, pl, k,
+			fmCheckSplice(t, vod.StorageMemory, 0, realDir, fmRealFixture, token, pl, k,
 				fmRealFramePeriod, 0.050)
 		})
 	}
