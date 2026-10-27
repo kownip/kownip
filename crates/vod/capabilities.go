@@ -33,7 +33,9 @@ import (
 // 4 (task B1c): every target gained mov_text (ISO BMFF tx3g), also served as
 // a WebVTT rendition.
 // 5 (B6): transcode rows (Mode "transcode") and the Transcode section.
-const CapabilitiesVersion = 5
+// 6 (B6c): hls+fmp4 joined hls+mpegts as a transcode target, so every output
+// codec gained a second row.
+const CapabilitiesVersion = 6
 
 // CapabilityMatrix returns the capability matrix this build advertises.
 // Entries are sorted by protocol, packager and codec name, so the JSON is
@@ -79,22 +81,35 @@ func sortCapabilityEntries(entries []CapabilityEntry) {
 }
 
 // transcodeEntries are the capability rows a transcoding engine adds to the
-// remux matrix: the output codecs (plan D6 and §6) on the only protocol and
-// packager v1 transcodes to.
+// remux matrix: the output codecs (plan D6 and §6) on every protocol and
+// packager v1 transcodes to — the MPEG-TS and the fMP4 HLS locations, which
+// carry the same encoder output in a different container (B6c).
 func transcodeEntries() []CapabilityEntry {
-	target := Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS}
-	return []CapabilityEntry{
-		{Target: target, Codec: "aac", Mode: ModeTranscode},
-		{Target: target, Codec: "h264", Mode: ModeTranscode},
+	var out []CapabilityEntry
+	for _, target := range transcodeTargets() {
+		out = append(out,
+			CapabilityEntry{Target: target, Codec: "aac", Mode: ModeTranscode},
+			CapabilityEntry{Target: target, Codec: "h264", Mode: ModeTranscode},
+		)
+	}
+	return out
+}
+
+// transcodeTargets are the protocol/packager pairs a -q URL can name. DASH and
+// hardware encoders stay out of Phase 2 (plan §1).
+func transcodeTargets() []Target {
+	return []Target{
+		{Protocol: ProtocolHLS, Packager: PackagerMPEGTS},
+		{Protocol: ProtocolHLS, Packager: PackagerFMP4},
 	}
 }
 
 // transcodeCapabilitiesFor is the Transcode section an engine advertises once
 // ffmpeg passed Detect and Require. The values are this build's fixed output
-// (plan §4.1): H.264 + AAC into HLS/MPEG-TS, software only, no HDR.
+// (plan §4.1): H.264 + AAC into HLS, MPEG-TS or fMP4, software only, no HDR.
 func transcodeCapabilitiesFor(info ffargs.Info) *TranscodeCapabilities {
 	return &TranscodeCapabilities{
-		Targets:     []Target{{Protocol: ProtocolHLS, Packager: PackagerMPEGTS}},
+		Targets:     transcodeTargets(),
 		VideoCodecs: []string{"h264"},
 		AudioCodecs: []string{"aac"},
 		BurnIn:      []string{"pgs", "vobsub"},
@@ -305,8 +320,10 @@ func canServeTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, er
 // checkTranscodeTarget holds the input rules that need no MediaInfo, so Location
 // and CanServe refuse the same Targets (plan §4.4 rules 2 and 3).
 func checkTranscodeTarget(t Target) error {
-	if t.Protocol != ProtocolHLS || t.Packager != PackagerMPEGTS {
-		return fmt.Errorf("%w: transcode needs hls+mpegts, not %s+%s", ErrUnsupportedFormat, t.Protocol, t.Packager)
+	if t.Protocol != ProtocolHLS ||
+		(t.Packager != PackagerMPEGTS && t.Packager != PackagerFMP4) {
+		return fmt.Errorf("%w: transcode needs hls+mpegts or hls+fmp4, not %s+%s",
+			ErrUnsupportedFormat, t.Protocol, t.Packager)
 	}
 	if t.Video == 0 {
 		return errors.New("vod: transcode target needs a video track; audio 0 means no audio")

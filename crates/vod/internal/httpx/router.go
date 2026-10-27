@@ -230,8 +230,10 @@ type Route struct {
 	// number, as in the t<N> token. Set for KindSubtitleASS only.
 	SubtitleIndex int
 	// Transcode is the -q token's spec (B6, plan §5): a re-encoded stream
-	// instead of a remux. Only ProtoHLS master, index, .ts and .vtt routes can
-	// carry one; elsewhere the token is a 404 wrapping ErrUnsupportedFormat.
+	// instead of a remux. Only the HLS master, media playlist and rendition
+	// routes carry one, plus the segment artifact of the location's container:
+	// .ts (and .vtt) on ProtoHLS, .m4s, init and .vtt on ProtoHLSFMP4 (B6c).
+	// Elsewhere the token is a 404 wrapping ErrUnsupportedFormat.
 	Transcode *spec.Spec
 	// tracksExplicit reports that the request named at least one v/a/t track
 	// token, which clears the descriptor's default masks. A -q request makes
@@ -586,7 +588,7 @@ func tokenize(rest string, flags uint32, route *Route) error {
 		if err != nil {
 			return BadRequest("failed to parse transcode spec in %q: %v", rest, err)
 		}
-		if route.Proto != ProtoHLS || !transcodeKind(route.Kind) {
+		if !transcodeKind(route.Proto, route.Kind) {
 			return unsupportedFormat("transcoding is not supported for this request")
 		}
 		// A transcode selects its tracks explicitly (plan D13): an un-tokened
@@ -749,14 +751,26 @@ func isTrackToken(s string) bool {
 		strings.HasPrefix(s, "dt")
 }
 
-// transcodeKind reports the artifacts a -q token may name in v1: the HLS
-// master, the media playlist, an MPEG-TS segment and a WebVTT segment. fMP4
-// and DASH output are Phase 3 (plan §1), so the router refuses -q there even
-// though those protocols have their own artifact kinds.
-func transcodeKind(k Kind) bool {
+// transcodeKind reports the artifacts a -q token may name: the HLS master, the
+// media playlist and a WebVTT segment on both HLS locations, plus the segment
+// artifact of the location's container — .ts on ProtoHLS, .m4s and the init on
+// ProtoHLSFMP4 (B6c, plan T10).
+//
+// The pairing is deliberate. A transcoded stream's container follows its
+// location (the route's Proto selects the muxer), so a .ts segment can only
+// belong to a ProtoHLS stream and an fMP4 segment or init only to a
+// ProtoHLSFMP4 one. Remux keeps the grammar it had (both locations serve fMP4
+// segments; .ts parses on both) — the -q token is not a way to spell an
+// artifact the container cannot produce. DASH output is Phase 3 (plan §1), so
+// -q stays a 404 there.
+func transcodeKind(proto Proto, k Kind) bool {
 	switch k {
-	case KindHLSMaster, KindHLSIndex, KindHLSTS, KindHLSVTT:
-		return true
+	case KindHLSMaster, KindHLSIndex, KindHLSVTT:
+		return proto == ProtoHLS || proto == ProtoHLSFMP4
+	case KindHLSTS:
+		return proto == ProtoHLS
+	case KindHLSFMP4, KindHLSInit:
+		return proto == ProtoHLSFMP4
 	}
 	return false
 }

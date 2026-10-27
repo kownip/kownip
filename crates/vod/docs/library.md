@@ -173,6 +173,97 @@ parse writes, off the response path, best effort; a bad or stale blob is a miss,
 never an error. `IndexDialect` is required whenever `IndexDB` is set. vod creates
 and owns its tables but imports no SQL driver.
 
+## Transcoding
+
+A `Target` with `Transcode` asks for a re-encoded stream instead of a remux:
+H.264 video and AAC audio, software only, written into either HLS container.
+
+```go
+target := vod.Target{
+    Protocol:     vod.ProtocolHLS,
+    Packager:     vod.PackagerFMP4, // or vod.PackagerMPEGTS
+    Video:        1,                // required: a transcode names its video
+    Audio:        2,                // 0 means "no audio", not "default audio"
+    Subtitle:     3,                // optional WebVTT rendition
+    OnlySelected: true,
+    Transcode: &vod.TranscodeSpec{
+        VideoCodec:    "h264", // the only output codec
+        MaxHeight:     720,    // 0 = keep the source height (never upscales)
+        MaxBitrateBPS: 3_000_000,
+        BurnSubtitle:  0, // Track.Number of a PGS or VobSub track to draw in
+    },
+}
+```
+
+`CanServe` answers with `Mode "transcode"` and per-track verdicts; HDR video and
+burn-in of a text subtitle are refused (`hdr_tonemap_unsupported`,
+`burn_in_unsupported`), and other A/V tracks are `not_selected`. With no ffmpeg
+configured every transcode Target is refused with `transcode_unavailable` and
+`Capabilities().Transcode` is nil.
+
+The URL grammar follows from `Location`: the `-q<c><H>r<K>[b<B>]` token rides
+after the selection tokens, e.g. `hlsfmp4/9f3a/master-v1-a2-qh720r3000.m3u8`.
+The packager picks the artifact names:
+
+| Artifact | `/hls/` | `/hlsfmp4/` |
+|---|---|---|
+| media playlist | `index-v1-a2-qh720r3000.m3u8` | same |
+| init segment | none (MPEG-TS) | `init-v1-a2-qh720r3000.mp4`, `video/mp4` |
+| segment N | `seg-N-v1-a2-qh720r3000.ts`, `video/mp2t` | `seg-N-v1-a2-qh720r3000.m4s`, `video/mp4` |
+
+Configuring the engine (plan §7.4b):
+
+```go
+Transcode: vod.TranscodeOptions{
+    FFmpegPath:     "/usr/bin/ffmpeg", // "" disables transcoding
+    Storage:        vod.StorageDisk,   // or vod.StorageMemory
+    WorkDir:        "/var/cache/vod",  // disk only; "" = os.TempDir()/vod-transcode
+    MaxConcurrent:  2,                 // ffmpeg processes; over the cap is 503
+    IdleTimeout:    60 * time.Second,  // stop a run no request has used
+    SegmentTimeout: 30 * time.Second,  // a request waiting longer gets 503
+    CacheBytes:     0,                 // 0 = disk: min(4 GiB, ¼ of the filesystem)
+    MaxAhead:       15,                // segments a run may get ahead before pausing
+    Threads:        0,                 // ffmpeg's default
+    Preset:         "veryfast",        // x264 preset
+}
+```
+
+Segments are a cache, never a library: nothing survives `Close`, and the disk
+tier evicts by the byte budget. The startup log line
+`transcode enabled` names the ffmpeg version, the storage and the work
+directory; `transcode init cache` names the init tiers.
+
+`New` fails rather than start half a stack: a missing binary, libx264, the AAC
+encoder, the filter `subtitles` or one of the decoders `CanServe` advertises is a
+configuration error at startup. The library runs ffmpeg as a subprocess with one
+argument vector per run; the source is fed over a loopback HTTP listener, so a
+remote `Source` works without a local copy.
+
+## Transcode init cache
+
+An fMP4 stream needs its init segment before any media segment, and every segment
+of the stream depends on that one init. Its lookup order is memory → index
+database → generate (a run started at segment 0, stopped once the init is
+pinned), and it is kept apart from the segment cache:
+
+- The first init of a stream is **pinned**: the segment cache's byte budget never
+  evicts it, so a player that already holds segments cannot be handed a
+  different init.
+- A later run whose init differs byte for byte ends the run with `Reason
+  "error"`; the next segment request is a 502 and the `end` event carries `Err`.
+- The key is the stream (item id, version, transcode spec, track positions and
+  grid) + the ffmpeg version + a hash of the arguments that do not depend on the
+  start segment. An ffmpeg upgrade or a preset change misses the old rows
+  instead of mixing timelines.
+- The database tier is `Options.IndexDB`/`IndexDialect`, the same handle as the
+  MKV index and the same driver-free ownership (vod creates the table). Rows are
+  bounded by a 30-day TTL and a 10,000-row cap.
+- `IndexDB == nil` is memory only and never an error: the library does not
+  require a database.
+
+A run started only to produce an init ends with `Reason "init"` once the init is
+pinned; a segment request that arrives meanwhile keeps it alive.
+
 ## Close
 
 ```go

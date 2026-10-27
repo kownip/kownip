@@ -961,8 +961,18 @@ func transcodeCases(t *testing.T) []transcodeCase {
 			err:    errAny,
 		},
 		{
-			name: "transcode on hls+fmp4 is unsupported", info: avcAAC,
-			target: withSelection(Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Transcode: &TranscodeSpec{VideoCodec: "h264"}}, 1, 1, 0, true),
+			name: "transcode on hls+fmp4 is allowed like hls+mpegts", info: avcAAC,
+			target: withSelection(Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Transcode: &h264}, 1, 1, 0, true),
+			ok:     true, tracks: []wantTrackVerdict{ok, ok},
+		},
+		{
+			name: "hdr on hls+fmp4 is refused: no tone mapping", info: hdr,
+			target: withSelection(Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Transcode: &h264}, 1, 1, 0, true),
+			ok:     false, tracks: []wantTrackVerdict{{reason: ReasonHDRUnsupported}, ok},
+		},
+		{
+			name: "transcode on dash+fmp4 is unsupported", info: avcAAC,
+			target: withSelection(Target{Protocol: ProtocolDASH, Packager: PackagerFMP4, Transcode: &TranscodeSpec{VideoCodec: "h264"}}, 1, 1, 0, true),
 			err:    ErrUnsupportedFormat,
 		},
 		{
@@ -1052,10 +1062,10 @@ func TestCanServeTranscodeUnavailable(t *testing.T) {
 }
 
 // TestCanServeRemuxModeIsRemux: a remux verdict sets Mode remux on every served
-// track and leaves it empty on a refused one, and the matrix is version 5.
+// track and leaves it empty on a refused one, and the matrix is version 6.
 func TestCanServeRemuxModeIsRemux(t *testing.T) {
-	if CapabilitiesVersion != 5 || CapabilityMatrix().Version != 5 {
-		t.Errorf("CapabilitiesVersion = %d, matrix version %d; want 5", CapabilitiesVersion, CapabilityMatrix().Version)
+	if CapabilitiesVersion != 6 || CapabilityMatrix().Version != 6 {
+		t.Errorf("CapabilitiesVersion = %d, matrix version %d; want 6", CapabilitiesVersion, CapabilityMatrix().Version)
 	}
 	subs := transcodeCorpus(t, "avc_aac_subs.mkv")
 	v, err := CanServe(subs, Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS})

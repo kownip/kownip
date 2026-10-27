@@ -611,7 +611,8 @@ H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
     `ErrUnsupportedFormat`; master, index, init and segment answer 200 with CORS and the
     right content types; the HLS+MPEG-TS gate (TG1 to TG6) stays green unchanged.
   - `make ci` and `make check-transcode` are green.
-- **In progress** (branch `b6-t10-fmp4-transcode`).
+- **In progress** (branches `b6-t10-w1-initcache`, `b6-t10-w2-session`, `b6-t10-w3-http`
+  and `b6-t10-w4-gate-tests`; `b6-t10-fmp4-transcode` integrates them).
 
 #### B6a. Urgency-based encoder priority (deferred 2026-10-23, decided with the owner)
 
