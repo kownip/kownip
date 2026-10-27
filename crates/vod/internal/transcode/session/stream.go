@@ -21,6 +21,7 @@ type StreamKey struct {
 	SrcWidth, SrcHeight int
 	SegmentMS           uint64
 	DurationMS          uint64
+	FMP4                bool // fragmented MP4 output (hlsfmp4); false = MPEG-TS
 }
 
 // Hash names the stream in the segment cache. Strings are quoted so that no

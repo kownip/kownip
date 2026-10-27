@@ -21,6 +21,7 @@ import (
 	"time"
 
 	"github.com/kownip/vod/internal/transcode/ffargs"
+	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/loopback"
 	"github.com/kownip/vod/internal/transcode/proc"
 	"github.com/kownip/vod/internal/transcode/spec"
@@ -95,9 +96,13 @@ type Event struct {
 // Config is the Manager's wiring and limits. Zero durations and counts take the
 // defaults named in each comment.
 type Config struct {
-	FFmpeg         string
-	Cache          *store.Cache // built by the caller from TranscodeOptions
-	MaxConcurrent  int          // running ffmpeg processes; 0 = unlimited
+	FFmpeg string
+	Cache  *store.Cache // built by the caller from TranscodeOptions
+	// Inits is the tiered init cache for fMP4 streams. nil = memory only.
+	Inits initcache.Store
+	// FFmpegVersion is the detected version line; it is part of the init key.
+	FFmpegVersion  string
+	MaxConcurrent  int // running ffmpeg processes; 0 = unlimited
 	IdleTimeout    time.Duration
 	SegmentTimeout time.Duration
 	MaxAhead       int // segments a run may get ahead of its furthest viewer; 0 = 15
@@ -363,6 +368,12 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 	m.emitLocked(Event{Kind: "start", ID: key.ID, Stream: hash, RunID: r.id, Spec: key.Spec,
 		StartSegment: k + 1, Running: len(m.runs)})
 	return r, nil, nil, nil
+}
+
+// Init returns the fMP4 init segment of the stream: from the init cache, or from
+// the first run that uploads one (plan T10). Stub: filled in by the init work.
+func (m *Manager) Init(ctx context.Context, key StreamKey, open Opener) ([]byte, error) {
+	return nil, ErrEncoder
 }
 
 // Touch refreshes the idle clock of the stream's runs. The playlist request calls
