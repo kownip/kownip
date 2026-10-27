@@ -63,6 +63,31 @@ func TestParseTranscodeRoutes(t *testing.T) {
 			KindHLSMaster, 0,
 			spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3000_000}, 1,
 		},
+		{
+			"master on hlsfmp4", "/hlsfmp4/9f3a/master-v1-a2-qh720r3000.m3u8",
+			KindHLSMaster, 0,
+			spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3000_000}, 0,
+		},
+		{
+			"media playlist on hlsfmp4", "/hlsfmp4/9f3a/index-v1-a2-qh720r3000.m3u8",
+			KindHLSIndex, 0,
+			spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3000_000}, 0,
+		},
+		{
+			"fmp4 segment on hlsfmp4", "/hlsfmp4/9f3a/seg-3-v1-a2-qh720r3000.m4s",
+			KindHLSFMP4, 2,
+			spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3000_000}, 0,
+		},
+		{
+			"init on hlsfmp4", "/hlsfmp4/9f3a/init-v1-a2-qh720r3000.mp4",
+			KindHLSInit, 0,
+			spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3000_000}, 0,
+		},
+		{
+			"rendition segment on hlsfmp4", "/hlsfmp4/9f3a/seg-1-v1-a2-t3-qh720r3000.vtt",
+			KindHLSVTT, 0,
+			spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3000_000}, 0,
+		},
 	}
 	for _, tc := range cases {
 		t.Run(tc.name, func(t *testing.T) {
@@ -137,6 +162,8 @@ func TestParseTranscodeBadTokens(t *testing.T) {
 		"/hls/9f3a/master-v1-a2-qh721r1.m3u8",          // odd height
 		"/hls/9f3a/master-v1-a2-qh720r99.m3u8",         // bitrate below 100 kbps
 		"/hls/9f3a/master-v1-a2-qh-garbage.m3u8",       // q with no number
+		"/hlsfmp4/9f3a/seg-1-v1-a2-qh0720r3000.m4s",    // leading zero
+		"/hlsfmp4/9f3a/init-v1-qh720r50.mp4",           // bitrate below 100 kbps
 		// The token must follow the track tokens.
 		"/hls/9f3a/master-qh720r3000-v1.m3u8",
 		"/hls/9f3a/seg-1-qh720r3000-v1-a2.ts",
@@ -149,16 +176,17 @@ func TestParseTranscodeBadTokens(t *testing.T) {
 
 func TestParseTranscodeUnsupportedFormat(t *testing.T) {
 	// A valid token on a protocol or artifact v1 cannot transcode is a 404
-	// wrapping ErrUnsupportedFormat.
+	// wrapping ErrUnsupportedFormat. A transcoded stream's container follows
+	// its location, so the .ts and .m4s spellings each belong to one location.
 	for _, uri := range []string{
-		"/hlsfmp4/9f3a/master-v1-a2-qh720r3000.m3u8",
-		"/hlsfmp4/9f3a/index-v1-a2-qh720r3000.m3u8",
-		"/hlsfmp4/9f3a/seg-1-v1-a2-qh720r3000.m4s",
 		"/dash/9f3a/manifest-v1-a2-qh720r3000.mpd",
 		"/dash/9f3a/fragment-1-v1-qh720r3000.m4s",
+		"/dash/9f3a/init-v1-qh720r3000.mp4",
 		"/hls/9f3a/iframes-v1-qh720r3000.m3u8",
 		"/hls/9f3a/init-v1-qh720r3000.mp4",
 		"/hls/9f3a/seg-1-v1-qh720r3000.m4s",
+		"/hlsfmp4/9f3a/iframes-v1-qh720r3000.m3u8",
+		"/hlsfmp4/9f3a/seg-1-v1-a2-qh720r3000.ts",
 	} {
 		t.Run(uri, func(t *testing.T) {
 			_, err := ParseRoute(uri)

@@ -1,10 +1,13 @@
-// Transcode routes (B6, plan §7.7 and §8): the HLS master, the media
-// playlist and the MPEG-TS segment of a -q URL. The master and the playlist
-// are built here from synthetic hls.Track values (the output codecs and
-// geometry ffmpeg will produce); a segment is produced on demand by the
-// session Manager and streamed from the segment cache.
+// Transcode routes (B6, plan §7.7 and §8; B6c for fMP4): the HLS master, the
+// media playlist, the init segment and the media segment of a -q URL. The
+// master and the playlist are built here from synthetic hls.Track values (the
+// output codecs and geometry ffmpeg will produce); a segment is produced on
+// demand by the session Manager and streamed from the segment cache, and the
+// init comes from the Manager's init cache.
 //
-// A -q route selects its tracks explicitly (plan D13): the router clears the
+// The container follows the request's location: /hls/ transcodes to MPEG-TS,
+// /hlsfmp4/ to fragmented MP4 (the same single-variant encoder output). A -q
+// route selects its tracks explicitly (plan D13): the router clears the
 // descriptor's default masks unless the request names them, so the selection
 // helpers below read the masks as-is. They deliberately ignore the request
 // descriptor's codec mask: transcoding exists to decode what a remux cannot
@@ -13,6 +16,7 @@
 package server
 
 import (
+	"bytes"
 	"errors"
 	"net/http"
 	"time"
@@ -26,9 +30,51 @@ import (
 	"github.com/kownip/vod/internal/transcode/spec"
 )
 
-// transcodeContentType is the Content-Type of a transcoded segment. MPEG-TS is
-// the only v1 output container (plan §1); the remux path spells it video/MP2T.
-const transcodeContentType = "video/mp2t"
+// Content types of a transcoded artifact. The remux path spells MPEG-TS
+// video/MP2T; a fragmented MP4 segment and init are video/mp4 on both the
+// segment and the init route.
+const (
+	transcodeContentTypeTS   = "video/mp2t"
+	transcodeContentTypeFMP4 = "video/mp4"
+)
+
+// transcodeContainer is the container a -q request produces: the location
+// decides it, exactly as for remux (the fMP4 location forces fMP4). Both HLS
+// locations exist in nginx.conf, and a transcoded stream serves one container
+// per location, so a .ts and an .m4s of the same selection are different
+// streams.
+func transcodeContainer(route *httpx.Route) hls.ContainerFormat {
+	if route.Proto == httpx.ProtoHLSFMP4 {
+		return hls.ContainerFMP4
+	}
+	return hls.ContainerMPEGTS
+}
+
+// transcodeArtifactFor reports whether the route's kind is the artifact of the
+// route's container. The router already refuses the other spellings; this is
+// the handler's own guard, because a key's FMP4 flag decides which segments
+// exist and one must never be served as the other artifact (a .ts answer from
+// an fMP4 key would be a corrupt stream, not a 404).
+func transcodeArtifactFor(route *httpx.Route) bool {
+	switch route.Kind {
+	case httpx.KindHLSTS:
+		return transcodeContainer(route) == hls.ContainerMPEGTS
+	case httpx.KindHLSFMP4:
+		return transcodeContainer(route) == hls.ContainerFMP4
+	case httpx.KindHLSInit:
+		// Only fMP4 has an init segment; MPEG-TS has none.
+		return transcodeContainer(route) == hls.ContainerFMP4
+	}
+	return true
+}
+
+// transcodeContentType is the Content-Type of a segment of this container.
+func transcodeContentType(c hls.ContainerFormat) string {
+	if c == hls.ContainerFMP4 {
+		return transcodeContentTypeFMP4
+	}
+	return transcodeContentTypeTS
+}
 
 // transcodeAudioBitrate is the AAC-LC stereo bitrate the encoder always uses
 // (plan D6). It is added to the master's BANDWIDTH.
@@ -60,8 +106,11 @@ func (s *Server) handleTranscodeMaster(route *httpx.Route, asset *httpx.Asset) (
 	srcH := int(plan.video.MediaInfo.Video.Height)
 	outW, outH := spec.OutputSize(srcW, srcH, plan.spec.MaxHeight)
 
-	// BANDWIDTH is the video cap plus the fixed audio bitrate, scaled for TS
-	// overhead and rounded up (plan §7.7).
+	// BANDWIDTH is the video cap plus the fixed audio bitrate, scaled for
+	// container overhead and rounded up (plan §7.7). The 10% headroom covers
+	// MPEG-TS's worst case; fMP4's overhead is smaller, but the master keeps
+	// the same formula so one selection advertises one band on both locations
+	// (the encoder is the same, only the muxer differs).
 	bandwidth := plan.spec.MaxBitrateBPS
 	if bandwidth == 0 {
 		bandwidth = spec.DefaultBitrate(outH)
@@ -103,7 +152,7 @@ func (s *Server) handleTranscodeMaster(route *httpx.Route, asset *httpx.Asset) (
 	body, err := hls.BuildMasterPlaylist(&hls.MasterParams{
 		Conf:         hls.DefaultConfig(),
 		Tracks:       tracks,
-		Container:    hls.ContainerMPEGTS,
+		Container:    transcodeContainer(route),
 		MediaTypeVOD: true,
 		ClipCount:    1,
 	})
@@ -133,7 +182,7 @@ func (s *Server) handleTranscodeIndex(route *httpx.Route, asset *httpx.Asset) (*
 	}
 	body, err := hls.BuildIndexPlaylist(&hls.IndexParams{
 		Conf:               hls.DefaultConfig(),
-		Container:          hls.ContainerMPEGTS,
+		Container:          transcodeContainer(route),
 		Set:                hls.PlaylistSet{Tracks: transcodePlaylistTracks(plan), MediaTypeVOD: true, PresentationEnd: true},
 		Durations:          transcodeDurations(plan.totalMS, plan.segMS),
 		MaxSegmentDuration: s.engine.SegmentConf().MaxSegmentDuration,
@@ -151,6 +200,12 @@ func (s *Server) handleTranscodeIndex(route *httpx.Route, asset *httpx.Asset) (*
 // the statuses of plan §8; a client that disconnects while waiting gets no
 // response at all, only a request event carrying its context error.
 func (s *Server) handleTranscodeSegment(w http.ResponseWriter, r *http.Request, route *httpx.Route, asset *httpx.Asset, emit func(status int, written int64, resp *response, err error)) {
+	if !transcodeArtifactFor(route) {
+		err := httpx.NotFound("transcode: %d is not this stream's segment kind", route.Kind)
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
+		return
+	}
 	plan, err := s.transcodePlan(route, asset)
 	if err != nil {
 		code := s.writeError(w, r, err)
@@ -174,12 +229,49 @@ func (s *Server) handleTranscodeSegment(w http.ResponseWriter, r *http.Request, 
 	startMS, endMS, _ := httpx.TranscodeWindow(plan.totalMS, plan.segMS, route.SegmentIndex)
 	cw := &countingWriter{ResponseWriter: w}
 	h := cw.Header()
-	h.Set("Content-Type", transcodeContentType)
+	h.Set("Content-Type", transcodeContentType(transcodeContainer(route)))
 	h.Set("Access-Control-Allow-Origin", "*")
 	// No ETag and no Last-Modified: x264 output is not byte-identical across
 	// runs. The remux segment path sends no Cache-Control either.
 	http.ServeContent(cw, r, "", time.Time{}, seg)
 	emit(cw.statusCode(), cw.n, &response{startMS: startMS, endMS: endMS}, cw.writeErr)
+}
+
+// handleTranscodeInit answers init-….mp4: the fMP4 initialisation segment of
+// the stream, from the Manager's init cache or from a run it starts for that
+// purpose (plan T10). The bytes are small and complete, so http.ServeContent
+// owns HEAD, Range and Content-Length; like a segment it sends CORS and no
+// validator header, because the init is generated, not a versioned file.
+func (s *Server) handleTranscodeInit(w http.ResponseWriter, r *http.Request, route *httpx.Route, asset *httpx.Asset, emit func(status int, written int64, resp *response, err error)) {
+	if !transcodeArtifactFor(route) {
+		err := httpx.NotFound("transcode: an MPEG-TS stream has no init segment")
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
+		return
+	}
+	plan, err := s.transcodePlan(route, asset)
+	if err != nil {
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
+		return
+	}
+	init, err := s.config.Transcode.Init(r.Context(), plan.key, s.engine.TranscodeOpener(route.ID))
+	if err != nil {
+		if cerr := r.Context().Err(); cerr != nil && errors.Is(err, cerr) {
+			emit(0, 0, nil, err)
+			return
+		}
+		err = transcodeHTTPError(err)
+		code := s.writeError(w, r, err)
+		emit(code, int64(len(err.Error())+1), nil, err)
+		return
+	}
+	cw := &countingWriter{ResponseWriter: w}
+	h := cw.Header()
+	h.Set("Content-Type", transcodeContentTypeFMP4)
+	h.Set("Access-Control-Allow-Origin", "*")
+	http.ServeContent(cw, r, "", time.Time{}, bytes.NewReader(init))
+	emit(cw.statusCode(), cw.n, nil, cw.writeErr)
 }
 
 // transcodeHTTPError maps the session Manager's sentinels onto plan §8.
@@ -256,6 +348,9 @@ func (s *Server) transcodePlan(route *httpx.Route, asset *httpx.Asset) (*transco
 			SrcHeight:  int(video.MediaInfo.Video.Height),
 			SegmentMS:  segMS,
 			DurationMS: totalMS,
+			// The container is part of the stream: ffmpeg writes .ts or .m4s
+			// for it, and the init cache exists only for fMP4 (plan T10).
+			FMP4: transcodeContainer(route) == hls.ContainerFMP4,
 		},
 	}
 	if hasAudio {

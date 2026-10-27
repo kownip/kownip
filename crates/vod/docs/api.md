@@ -116,7 +116,7 @@ The package-level forms of the decisions are kept too:
 func CapabilityMatrix() Capabilities      // method form: Engine.Capabilities()
 func CanServe(info *MediaInfo, t Target) (Verdict, error)
 func Location(id string, t Target) (string, error)
-const CapabilitiesVersion = 3
+const CapabilitiesVersion = 6
 ```
 
 `Close` refuses new loads immediately, then waits for in-flight leases and
@@ -265,7 +265,7 @@ of range, or an unknown id, is `ErrNotFound`. The index is valid for the `Versio
 ```go
 type Protocol string // "hls" | "dash"
 type Packager string // "mpegts" | "fmp4" | "webm"
-type Mode string     // "remux" | "transcode" (transcode reserved, never returned yet)
+type Mode string     // "remux" | "transcode" (a Target with Transcode set answers "transcode")
 
 type Target struct {
     Protocol Protocol `json:"protocol"`
@@ -297,16 +297,32 @@ type TrackVerdict struct {
 }
 
 // Reason is a stable, machine-readable code. Image-based subtitles are refused
-// with "subtitle_image_based" for now; once transcode exists the same track can
-// get a verdict of OK with Mode "transcode" (burned into the video).
+// with "subtitle_image_based" unless a transcode burns them in (Mode
+// "transcode", BurnIn true).
 // The list is not exhaustive; compiled in api_types.go as Reason* constants.
 type Reason string // "codec_unsupported_for_target" | "no_av_tracks" |
                    // "subtitle_only" | "subtitle_image_based" |
-                   // "container_unsupported" | ...
+                   // "container_unsupported" | "transcode_unavailable" |
+                   // "hdr_tonemap_unsupported" | "burn_in_unsupported" |
+                   // "not_selected"
 
 type Capabilities struct {
-    Version int            `json:"version"` // bumped when the matrix changes
-    Entries []CapabilityEntry `json:"entries"`
+    Version   int                    `json:"version"` // bumped when the matrix changes
+    Entries   []CapabilityEntry      `json:"entries"`
+    Transcode *TranscodeCapabilities `json:"transcode,omitempty"` // nil: no ffmpeg
+}
+
+// TranscodeCapabilities is what a transcoding engine advertises. The targets
+// are both HLS packagers: the same H.264/AAC output in MPEG-TS or fMP4.
+type TranscodeCapabilities struct {
+    Targets     []Target `json:"targets"`      // hls+mpegts, hls+fmp4
+    VideoCodecs []string `json:"video_codecs"` // ["h264"]
+    AudioCodecs []string `json:"audio_codecs"` // ["aac"]
+    BurnIn      []string `json:"burn_in"`      // ["pgs", "vobsub"]
+    MaxHeight   int      `json:"max_height"`   // 2160
+    HDR         bool     `json:"hdr"`          // false: HDR sources are refused
+    HWAccel     string   `json:"hwaccel"`      // "" = software
+    FFmpeg      string   `json:"ffmpeg"`       // version line, for diagnostics
 }
 
 type CapabilityEntry struct {
@@ -327,6 +343,13 @@ type CapabilityEntry struct {
 | `dash` | `fmp4` | `/dash/` | AVC, HEVC, AAC, AC-3, E-AC-3 |
 | `dash` | `webm` | `/dash/` | VP8, VP9, AV1, Vorbis, Opus (the MPD picks per codec) |
 | `hls`+`webm`, `dash`+`mpegts` | | | not supported: `ErrUnsupportedFormat` |
+
+`Target.Transcode` (the `-q` URL token) is accepted on `hls`+`mpegts` and
+`hls`+`fmp4`: both carry the same H.264/AAC software output, one in MPEG-TS and
+one in fragmented MP4. `dash`+`fmp4`, `dash`+`webm`, `hls`+`webm` and every
+other pair still answer `ErrUnsupportedFormat`, and `CanServe` then returns no
+verdict. `Engine.Capabilities().Transcode.Targets` lists exactly those two
+pairs, and the matrix gains an `h264`/`aac` row (Mode `"transcode"`) for each.
 
 Embedded text subtitles (Matroska SRT, ASS, SSA and WebVTT, task B1b) are
 carried by every target as WebVTT renditions: HLS gets an `EXT-X-MEDIA`
@@ -475,6 +498,49 @@ The handler serves paths **without** a prefix:
 - `cmd/vod` alone keeps a `/local/<proto>/content/<id>/<artifact>` rewrite shim
   for the old developer commands; the library handler does 404 on it.
 
+### Transcode URLs (`-q`)
+
+A `Target` with `Transcode` set names a master under `/hls/` (MPEG-TS) or
+`/hlsfmp4/` (fragmented MP4); the packager picks the container of the same
+H.264/AAC output. The token follows the selection tokens and precedes `-x<N>`:
+
+```
+-q<c><H>r<K>[b<B>]      c = "h" (h264), H = max height (0 = source height),
+                        K = max bitrate / 1000 (0 = default for H),
+                        B = burn-in subtitle number (omitted when 0)
+```
+
+For id `9f3a`, video 1, audio 2, 720p, 3 Mbps:
+
+| Artifact | `/hls/` (MPEG-TS) | `/hlsfmp4/` (fMP4) |
+|---|---|---|
+| master | `master-v1-a2-qh720r3000.m3u8` | same name |
+| media playlist | `index-v1-a2-qh720r3000.m3u8` | same name |
+| init segment | — (MPEG-TS has none) | `init-v1-a2-qh720r3000.mp4`, `video/mp4` |
+| segment N | `seg-N-v1-a2-qh720r3000.ts`, `video/mp2t` | `seg-N-v1-a2-qh720r3000.m4s`, `video/mp4` |
+| subtitle rendition | `index-v1-a2-t3-qh720r3000.m3u8`, `seg-N-v1-a2-t3-qh720r3000.vtt` | same names |
+
+- The artifact follows the location: `.ts` only under `/hls/`, `.m4s` and
+  `init-….mp4` only under `/hlsfmp4/`. A mismatching spelling is a 404 wrapping
+  `ErrUnsupportedFormat`, so one container's key never answers the other's
+  artifact. Remux is unchanged: both locations still serve `.m4s`, and `.ts`
+  parses on both.
+- A non-canonical token (`qh0720r3000`, `qh720r03000`, `b0`) is a 400; `-q` on
+  `/dash/` or on an iframe playlist is a 404 wrapping `ErrUnsupportedFormat`.
+  With transcoding disabled every `-q` URL is that same 404.
+- The fMP4 media playlist carries `#EXT-X-VERSION:6` and
+  `#EXT-X-MAP:URI="init-<the same tokens>.mp4"`; the MPEG-TS one keeps
+  `#EXT-X-VERSION:3`. Both masters advertise the same `CODECS` and `BANDWIDTH`:
+  the 10% container headroom is sized for MPEG-TS, the larger container, so one
+  selection does not change its band with the location.
+- A transcoded stream's timeline starts at +10 s (the MPEG-TS splice offset), so
+  its WebVTT renditions carry `X-TIMESTAMP-MAP=MPEGTS:900000,…`; the remux
+  renditions of the same track do not.
+- Error rows: 503 + `Retry-After: 5` over the concurrency cap, 503 +
+  `Retry-After: 2` when a segment or init misses `SegmentTimeout`, 502 when
+  ffmpeg fails (including an init that differs from the pinned one), 404 past
+  the end of the grid. A client that disconnects while waiting gets no response.
+
 ## 7. What changes for `cmd/vod`
 
 It builds `e, _ := vod.New(Options{Source: DirSource{Root}})` and serves
@@ -489,9 +555,9 @@ then calls `Engine.Close()` with the configured timeout.
 
 ## 8. Not in this API (deferred, logged)
 
-Thumbnails, subtitle extraction, transcoding (`Mode "transcode"` is reserved),
-the Matroska Colour, Projection and ContentEncodings elements and MP4 metadata
-(backlog B1 left them out), AES-128, live/growing files.
+Thumbnails, subtitle extraction, DASH transcode output and hardware encoders
+(Phase 3), the Matroska Colour, Projection and ContentEncodings elements and MP4
+metadata (backlog B1 left them out), AES-128, live/growing files.
 
 ## 9. Design history
 

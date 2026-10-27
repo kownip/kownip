@@ -2,7 +2,9 @@
 
 A video-on-demand engine in Go: it serves HLS and DASH from MP4, MKV and WebM
 files by **remuxing** — the compressed frames are copied out of the source, never
-re-encoded. One process, no database, no FFmpeg at runtime.
+re-encoded — and, when enabled, by **transcoding** to H.264/AAC with an ffmpeg
+subprocess (MPEG-TS and fMP4 HLS output). One process, no database, no FFmpeg
+unless you ask for transcoding.
 
 It is both a CLI and an embeddable library (`github.com/kownip/vod`), sharing one
 code path. The output is byte-verified against the reference implementation
@@ -63,9 +65,11 @@ roster := e.Capabilities()                        // the advertised codec matrix
 ```
 
 A `Target` is a protocol (`hls`, `dash`), a packager (`mpegts`, `fmp4`, `webm`)
-and a track selection (`Video`, `Audio`, `Subtitle`, `OnlySelected`). `Location`
-returns a path relative to the mount, with no leading slash and no ID in the
-artifacts.
+and a track selection (`Video`, `Audio`, `Subtitle`, `OnlySelected`). A
+`Transcode` on the Target asks for a re-encoded stream instead: the packager then
+picks the HLS container (`mpegts` or `fmp4`) and the URL gains the `-q` token
+(`master-v1-a2-qh720r3000.m3u8`). `Location` returns a path relative to the
+mount, with no leading slash and no ID in the artifacts.
 
 ### Authorize requests
 
@@ -110,7 +114,9 @@ e, _ := vod.New(vod.Options{
 
 vod creates and owns its table but imports no driver. The lookup order is memory
 → database → cold parse; a cold MKV parse warms the database for the next
-process.
+process. The same handle also stores the pinned fMP4 init segments of transcoded
+streams (30-day TTL, 10,000-row cap); with `IndexDB` nil both caches are memory
+only.
 
 ## Documentation
 
@@ -122,4 +128,5 @@ process.
 ## Requirements
 
 Go 1.26+. MP4, Matroska/WebM and WebVTT side files are read; HLS (MPEG-TS and
-fMP4) and DASH (fMP4 and WebM) are written. No transcoding, no live, no DRM.
+fMP4) and DASH (fMP4 and WebM) are written. Transcoding (H.264/AAC, HLS MPEG-TS
+or fMP4) needs an ffmpeg on `PATH` and is off unless configured; no live, no DRM.

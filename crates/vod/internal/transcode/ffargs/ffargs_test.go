@@ -1,6 +1,7 @@
 package ffargs
 
 import (
+	"bytes"
 	"io"
 	"math"
 	"net/http"
@@ -171,6 +172,170 @@ func TestBuildGolden(t *testing.T) {
 	}
 }
 
+// The fMP4 golden argv is the TS argv with the container flags of plan T10 in
+// place of -hls_segment_type mpegts, and .m4s segment names. Written out by hand
+// for the same reason as the TS table.
+func TestBuildGoldenFMP4(t *testing.T) {
+	cases := []struct {
+		name string
+		job  Job
+		want string
+	}{
+		{
+			name: "K0 audio, no burn, no downscale, default bitrate",
+			job: Job{
+				FFmpeg: "ffmpeg", InputURL: inURL, StartSegment: 0, SegmentMS: 4000,
+				VideoPos: 0, AudioPos: 1, BurnPos: -1,
+				SrcWidth: 1280, SrcHeight: 720,
+				Spec: spec.Spec{VideoCodec: "h264"}, Preset: "veryfast",
+				OutputBase: outURL, FMP4: true,
+			},
+			want: "ffmpeg -hide_banner -nostdin -loglevel error -y " +
+				"-reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> " +
+				"-map 0:0 -vf format=yuv420p -map 0:1 " +
+				"-c:v libx264 -preset veryfast -profile:v high -level:v 4.1 -crf 21 " +
+				"-maxrate 4000000 -bufsize 8000000 -sc_threshold 0 " +
+				"-force_key_frames expr:gte(t,n_forced*4.000) " +
+				"-c:a aac -ac 2 -b:a 160k " +
+				"-output_ts_offset 10.000 -muxdelay 0 -muxpreload 0 " +
+				"-f hls -hls_time 4.000 -hls_list_size 0 -hls_playlist_type event " +
+				"-hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 " +
+				"-hls_segment_options movflags=+frag_discont+negative_cts_offsets " +
+				"-method PUT -http_persistent 1 -start_number 0 " +
+				"-hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8",
+		},
+		{
+			name: "K1 audio, downscale 1080 to 720, threads",
+			job: Job{
+				FFmpeg: "ffmpeg", InputURL: inURL, StartSegment: 1, SegmentMS: 4000,
+				VideoPos: 0, AudioPos: 1, BurnPos: -1,
+				SrcWidth: 1920, SrcHeight: 1080,
+				Spec: spec.Spec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}, Preset: "veryfast",
+				Threads: 4, OutputBase: outURL, FMP4: true,
+			},
+			want: "ffmpeg -hide_banner -nostdin -loglevel error -y -threads 4 " +
+				"-ss 4.000 -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> " +
+				"-map 0:0 -vf scale=w=-2:h=720:flags=bicubic,format=yuv420p -map 0:1 " +
+				"-c:v libx264 -preset veryfast -profile:v high -level:v 4.1 -crf 21 " +
+				"-maxrate 3000000 -bufsize 6000000 -sc_threshold 0 " +
+				"-force_key_frames expr:gte(t,n_forced*4.000) " +
+				"-c:a aac -ac 2 -b:a 160k " +
+				"-output_ts_offset 14.000 -muxdelay 0 -muxpreload 0 " +
+				"-f hls -hls_time 4.000 -hls_list_size 0 -hls_playlist_type event " +
+				"-hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 " +
+				"-hls_segment_options movflags=+frag_discont+negative_cts_offsets " +
+				"-method PUT -http_persistent 1 -start_number 1 " +
+				"-hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8",
+		},
+		{
+			name: "K0 no audio, burn-in with downscale",
+			job: Job{
+				FFmpeg: "ffmpeg", InputURL: inURL, StartSegment: 0, SegmentMS: 4000,
+				VideoPos: 0, AudioPos: -1, BurnPos: 3,
+				SrcWidth: 1920, SrcHeight: 1080,
+				Spec: spec.Spec{VideoCodec: "h264", MaxHeight: 720, BurnSubtitle: 2}, Preset: "veryfast",
+				OutputBase: outURL, FMP4: true,
+			},
+			want: "ffmpeg -hide_banner -nostdin -loglevel error -y " +
+				"-reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> " +
+				"-filter_complex [0:0][0:3]overlay=eof_action=pass[ov];[ov]scale=w=-2:h=720:flags=bicubic,format=yuv420p[v] " +
+				"-map [v] " +
+				"-c:v libx264 -preset veryfast -profile:v high -level:v 4.1 -crf 21 " +
+				"-maxrate 4000000 -bufsize 8000000 -sc_threshold 0 " +
+				"-force_key_frames expr:gte(t,n_forced*4.000) " +
+				"-output_ts_offset 10.000 -muxdelay 0 -muxpreload 0 " +
+				"-f hls -hls_time 4.000 -hls_list_size 0 -hls_playlist_type event " +
+				"-hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 " +
+				"-hls_segment_options movflags=+frag_discont+negative_cts_offsets " +
+				"-method PUT -http_persistent 1 -start_number 0 " +
+				"-hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8",
+		},
+		{
+			name: "K2 audio, burn-in, no downscale of 2160 (level 5.1), 2 s segments",
+			job: Job{
+				FFmpeg: "ffmpeg", InputURL: inURL, StartSegment: 2, SegmentMS: 2000,
+				VideoPos: 0, AudioPos: 1, BurnPos: 2,
+				SrcWidth: 3840, SrcHeight: 2160,
+				Spec: spec.Spec{VideoCodec: "h264", BurnSubtitle: 1}, Preset: "medium",
+				OutputBase: outURL, FMP4: true,
+			},
+			want: "ffmpeg -hide_banner -nostdin -loglevel error -y " +
+				"-ss 4.000 -reconnect 1 -reconnect_on_network_error 1 -reconnect_delay_max 5 -i <IN> " +
+				"-filter_complex [0:0][0:2]overlay=eof_action=pass[ov];[ov]format=yuv420p[v] " +
+				"-map [v] -map 0:1 " +
+				"-c:v libx264 -preset medium -profile:v high -level:v 5.1 -crf 21 " +
+				"-maxrate 20000000 -bufsize 40000000 -sc_threshold 0 " +
+				"-force_key_frames expr:gte(t,n_forced*2.000) " +
+				"-c:a aac -ac 2 -b:a 160k " +
+				"-output_ts_offset 14.000 -muxdelay 0 -muxpreload 0 " +
+				"-f hls -hls_time 2.000 -hls_list_size 0 -hls_playlist_type event " +
+				"-hls_segment_type fmp4 -hls_fmp4_init_filename init.mp4 " +
+				"-hls_segment_options movflags=+frag_discont+negative_cts_offsets " +
+				"-method PUT -http_persistent 1 -start_number 2 " +
+				"-hls_segment_filename <OUT>/seg-%d.m4s <OUT>/ffmpeg.m3u8",
+		},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			got := Build(c.job)
+			want := strings.Fields(strings.NewReplacer("<IN>", inURL, "<OUT>", outURL).Replace(c.want))
+			if !slices.Equal(got, want) {
+				t.Errorf("Build argv differs\n got: %q\nwant: %q", got, want)
+			}
+		})
+	}
+}
+
+// fingerprintJob is the job Fingerprint is pinned with: every field that must
+// change the fingerprint is set to something non-default.
+func fingerprintJob() Job {
+	return Job{
+		FFmpeg: "/usr/local/bin/ffmpeg", InputURL: inURL, StartSegment: 0, SegmentMS: 4000,
+		VideoPos: 0, AudioPos: 1, BurnPos: -1,
+		SrcWidth: 1280, SrcHeight: 720,
+		Spec: spec.Spec{VideoCodec: "h264", MaxHeight: 720}, Preset: "veryfast",
+		Threads: 4, OutputBase: outURL, FMP4: true,
+	}
+}
+
+// TestFingerprint pins the two properties the init cache relies on: a run at any
+// start segment of one stream has the same fingerprint, and every setting that
+// changes the init produces a new one (plan T10, TG10 d).
+func TestFingerprint(t *testing.T) {
+	base := Fingerprint(fingerprintJob())
+
+	other := fingerprintJob()
+	other.StartSegment = 7
+	other.InputURL = "http://127.0.0.1:9000/in/other"
+	other.OutputBase = "http://127.0.0.1:9000/out/other"
+	if got := Fingerprint(other); got != base {
+		t.Errorf("fingerprint changed with the start segment or the URLs: %s, want %s", got, base)
+	}
+	if len(base) != 64 {
+		t.Errorf("fingerprint %q is not a hex SHA-256", base)
+	}
+
+	cases := map[string]func(*Job){
+		"preset": func(j *Job) { j.Preset = "medium" },
+		"MaxHeight": func(j *Job) {
+			j.Spec.MaxHeight = 480
+		},
+		"bitrate":         func(j *Job) { j.Spec.MaxBitrateBPS = 1_000_000 },
+		"threads":         func(j *Job) { j.Threads = 0 },
+		"FMP4":            func(j *Job) { j.FMP4 = false },
+		"audio off":       func(j *Job) { j.AudioPos = -1 },
+		"burn-in":         func(j *Job) { j.BurnPos = 2; j.Spec.BurnSubtitle = 1 },
+		"source geometry": func(j *Job) { j.SrcWidth, j.SrcHeight = 1920, 1080 },
+	}
+	for name, mutate := range cases {
+		j := fingerprintJob()
+		mutate(&j)
+		if got := Fingerprint(j); got == base {
+			t.Errorf("%s: fingerprint unchanged", name)
+		}
+	}
+}
+
 func TestSecs(t *testing.T) {
 	cases := map[uint64]string{
 		0:     "0.000",
@@ -276,6 +441,128 @@ func TestSmokeSegmentsOnGrid(t *testing.T) {
 			}
 		})
 	}
+}
+
+// TestSmokeFMP4Uploads runs the real ffmpeg with the fMP4 argv and checks the
+// upload protocol the session depends on (plan T10, docs/backlog.md B6c): a run
+// PUTs init.mp4 before its first segment, the init of a run started at K is
+// byte-identical to the one from a run started at 0, so one init serves every
+// run, and every segment starts with an ISO BMFF box header. ffmpeg is part of
+// the build's test requirements here: without it this test fails, it does not
+// skip, because it is the only real-encoder check of the init.
+func TestSmokeFMP4Uploads(t *testing.T) {
+	ffmpeg, err := exec.LookPath("ffmpeg")
+	if err != nil {
+		t.Fatalf("ffmpeg not installed: %v", err)
+	}
+	dir := t.TempDir()
+	src := filepath.Join(dir, "src.mp4")
+	gen := exec.Command(ffmpeg, "-hide_banner", "-loglevel", "error",
+		"-f", "lavfi", "-i", "testsrc2=size=1280x720:rate=30",
+		"-f", "lavfi", "-i", "sine",
+		"-t", "12", "-c:v", "libx264", "-c:a", "aac", src)
+	if out, err := gen.CombinedOutput(); err != nil {
+		t.Fatalf("generate source: %v\n%s", err, out)
+	}
+	// Same reason as TestSmokeSegmentsOnGrid: Build emits -reconnect, which
+	// ffmpeg 8.1 rejects for a local path.
+	in := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		http.ServeFile(w, r, src)
+	}))
+	defer in.Close()
+
+	cases := []struct {
+		name  string
+		start int
+		segs  []string
+	}{
+		{"from 0", 0, []string{"seg-0.m4s", "seg-1.m4s", "seg-2.m4s"}},
+		{"from segment 1", 1, []string{"seg-1.m4s", "seg-2.m4s"}},
+	}
+	var inits [][]byte
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			var mu sync.Mutex
+			var order []string
+			got := make(map[string][]byte)
+			srv := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+				if r.Method != http.MethodPut {
+					http.Error(w, "want PUT", http.StatusMethodNotAllowed)
+					return
+				}
+				body, err := io.ReadAll(r.Body)
+				if err != nil {
+					http.Error(w, err.Error(), http.StatusBadRequest)
+					return
+				}
+				name := path.Base(r.URL.Path)
+				mu.Lock()
+				order = append(order, name)
+				got[name] = body
+				mu.Unlock()
+			}))
+			defer srv.Close()
+
+			argv := Build(Job{
+				FFmpeg: ffmpeg, InputURL: in.URL + "/in/smoke", StartSegment: c.start, SegmentMS: 4000,
+				VideoPos: 0, AudioPos: 1, BurnPos: -1,
+				SrcWidth: 1280, SrcHeight: 720,
+				Spec: spec.Spec{VideoCodec: "h264"}, Preset: "veryfast",
+				OutputBase: srv.URL + "/out/smoke", FMP4: true,
+			})
+			if out, err := exec.Command(argv[0], argv[1:]...).CombinedOutput(); err != nil {
+				t.Fatalf("ffmpeg: %v\n%s", err, out)
+			}
+
+			mu.Lock()
+			defer mu.Unlock()
+			if len(order) == 0 {
+				t.Fatal("ffmpeg uploaded nothing")
+			}
+			if order[0] != "init.mp4" {
+				t.Errorf("first upload = %q, want init.mp4", order[0])
+			}
+			for _, name := range order {
+				switch {
+				case name == "init.mp4", name == "ffmpeg.m3u8":
+				case strings.HasPrefix(name, "seg-") && strings.HasSuffix(name, ".m4s"):
+				default:
+					t.Errorf("upload %q is neither init.mp4 nor seg-N.m4s nor ffmpeg.m3u8", name)
+				}
+			}
+			var names []string
+			for name := range got {
+				if strings.HasPrefix(name, "seg-") {
+					names = append(names, name)
+				}
+			}
+			slices.Sort(names)
+			if !slices.Equal(names, c.segs) {
+				t.Fatalf("uploaded segments %v, want %v", names, c.segs)
+			}
+			for _, name := range c.segs {
+				if box := firstBox(got[name]); box != "styp" && box != "moof" {
+					t.Errorf("%s starts with box %q, want styp or moof", name, box)
+				}
+			}
+			inits = append(inits, got["init.mp4"])
+		})
+	}
+	if len(inits) != len(cases) {
+		t.Fatalf("%d init uploads, want %d", len(inits), len(cases))
+	}
+	if !bytes.Equal(inits[0], inits[1]) {
+		t.Errorf("init.mp4 differs between runs started at %d and %d", cases[0].start, cases[1].start)
+	}
+}
+
+// firstBox returns the type of the first ISO BMFF box in b, or "" if b cannot
+// hold one.
+func firstBox(b []byte) string {
+	if len(b) < 8 {
+		return ""
+	}
+	return string(b[4:8])
 }
 
 // checkSegment writes one uploaded segment to dir and asks ffprobe for its

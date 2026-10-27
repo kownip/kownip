@@ -322,9 +322,9 @@ func TestProbeAndCapabilityFLACDash(t *testing.T) {
 	}
 	// 2 was task A1 (dash+fmp4 gained MP3/DTS/FLAC); task B1b bumped it to 3
 	// for the embedded text subtitle formats, and task B1c to 4 for mov_text;
-	// B6 bumped it to 5 for the transcode rows.
-	if CapabilitiesVersion != 5 {
-		t.Errorf("CapabilitiesVersion = %d, want 5 (the matrix changed)", CapabilitiesVersion)
+	// B6 bumped it to 5 for the transcode rows, B6c to 6 for hls+fmp4.
+	if CapabilitiesVersion != 6 {
+		t.Errorf("CapabilitiesVersion = %d, want 6 (the matrix changed)", CapabilitiesVersion)
 	}
 }
 

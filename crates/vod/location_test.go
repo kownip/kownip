@@ -364,6 +364,12 @@ func TestLocationTranscode(t *testing.T) {
 			"hls/9f3a/master-v1-a2-qh720r3000.m3u8",
 		},
 		{
+			"master v1 a2 720p 3 Mbps on hls+fmp4", Target{Protocol: ProtocolHLS, Packager: PackagerFMP4,
+				Video: 1, Audio: 2, OnlySelected: true,
+				Transcode: &TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}},
+			"hlsfmp4/9f3a/master-v1-a2-qh720r3000.m3u8",
+		},
+		{
 			"master v1 a2 720p 3 Mbps, not only selected: still -a2", hlsTS(1, 2, false, TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 3_000_000}),
 			"hls/9f3a/master-v1-a2-qh720r3000.m3u8",
 		},
@@ -422,8 +428,8 @@ func TestLocationTranscodeErrors(t *testing.T) {
 		target Target
 		is     error
 	}{
-		{"hls+fmp4 has no -q", Target{Protocol: ProtocolHLS, Packager: PackagerFMP4, Video: 1, Transcode: &ok}, ErrUnsupportedFormat},
-		{"dash has no -q", Target{Protocol: ProtocolDASH, Packager: PackagerFMP4, Video: 1, Transcode: &ok}, ErrUnsupportedFormat},
+		{"dash+fmp4 has no -q", Target{Protocol: ProtocolDASH, Packager: PackagerFMP4, Video: 1, Transcode: &ok}, ErrUnsupportedFormat},
+		{"dash+webm has no -q", Target{Protocol: ProtocolDASH, Packager: PackagerWebM, Video: 1, Transcode: &ok}, ErrUnsupportedFormat},
 		{"video 0 is an error", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Transcode: &ok}, nil},
 		{"odd max height", Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS, Video: 1,
 			Transcode: &TranscodeSpec{VideoCodec: "h264", MaxHeight: 721}}, nil},

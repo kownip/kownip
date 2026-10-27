@@ -4,8 +4,10 @@ import (
 	"errors"
 	"fmt"
 	"strings"
+	"sync"
 	"time"
 
+	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/proc"
 )
 
@@ -28,9 +30,30 @@ type run struct {
 
 	start, next int // first segment; lowest segment not yet finished
 	lastK       int // highest segment a request has asked of this run
-	waiters     int // requests blocked on this run right now
+	waiters     int // segment requests blocked on this run right now
 	used        int // requests the run has served or touched
 	finished    int // uploads completed, counted for the end event
+
+	fmp4      bool          // the stream is fragmented MP4: segments are .m4s
+	initKey   initcache.Key // the init row this run pins and verifies
+	initOnly  bool          // started by Init: stops once its init is pinned
+	initOK    bool          // the run's init is pinned and matches
+	initBytes []byte        // the verified init, kept when the store cannot keep it
+	badInit   bool          // the run's init was refused: nothing it uploads is stored
+	// initWaiters counts Init requests waiting on this run. It is separate from
+	// waiters because an init request is not segment use: it never sets used, and
+	// the merge and throttle rules ignore it. Every stop rule that protects a
+	// segment waiter protects an init waiter too.
+	initWaiters int
+	// upMu serialises this run's uploads, so that an init mismatch is recorded
+	// after the segment upload that was already in flight and before every later
+	// one. Order is upMu, then m.mu, never the other way.
+	upMu sync.Mutex
+	// initFin is closed when the run's init upload has been answered. It is
+	// created when that upload starts, so a segment upload that arrives while the
+	// init is still being read can wait for it instead of reading the run as
+	// "segment before init". Guarded by m.mu.
+	initFin chan struct{}
 
 	secPerSeg time.Duration // EWMA of encode time per segment
 	haveRate  bool
@@ -106,13 +129,16 @@ func (m *Manager) supervise(r *run) {
 	m.mu.Lock()
 	reason := r.stopReason
 	var err error
-	if reason == "" {
-		if waitErr == nil {
-			reason = reasonFinished
-		} else {
-			reason = reasonError
-			err = m.exitError(r, waitErr)
-		}
+	switch {
+	case reason == "" && waitErr != nil:
+		reason = reasonError
+		err = m.exitError(r, waitErr)
+	case reason == "":
+		reason = reasonFinished
+	case reason == reasonError:
+		// vod stopped a run for its own cause (a bad init upload); the process
+		// exit is only the consequence, so the cause is the run's error.
+		err = r.err
 	}
 	r.endReason = reason
 	r.err = err

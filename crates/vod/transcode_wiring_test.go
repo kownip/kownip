@@ -133,13 +133,18 @@ func TestNewTranscodeAvailabilityMatrix(t *testing.T) {
 		t.Errorf("FFmpeg = %q, want the version line", caps.Transcode.FFmpeg)
 	}
 	var gotVideo, gotAudio bool
+	rows := map[Target]map[string]bool{}
 	for _, entry := range caps.Entries {
 		if entry.Mode != ModeTranscode {
 			continue
 		}
-		if entry.Target.Protocol != ProtocolHLS || entry.Target.Packager != PackagerMPEGTS {
+		if entry.Target.Protocol != ProtocolHLS {
 			t.Errorf("transcode row on %s+%s", entry.Target.Protocol, entry.Target.Packager)
 		}
+		if rows[entry.Target] == nil {
+			rows[entry.Target] = map[string]bool{}
+		}
+		rows[entry.Target][entry.Codec] = true
 		switch entry.Codec {
 		case "h264":
 			gotVideo = true
@@ -149,6 +154,25 @@ func TestNewTranscodeAvailabilityMatrix(t *testing.T) {
 	}
 	if !gotVideo || !gotAudio {
 		t.Errorf("transcode rows: h264=%v aac=%v, want both", gotVideo, gotAudio)
+	}
+	// Both HLS packagers are advertised: the same encoder output in MPEG-TS or
+	// fMP4 (B6c). DASH has no transcode rows.
+	wantTargets := []Target{
+		{Protocol: ProtocolHLS, Packager: PackagerMPEGTS},
+		{Protocol: ProtocolHLS, Packager: PackagerFMP4},
+	}
+	for _, target := range wantTargets {
+		for _, codec := range []string{"h264", "aac"} {
+			if !rows[target][codec] {
+				t.Errorf("no %s transcode row on %s+%s", codec, target.Protocol, target.Packager)
+			}
+		}
+	}
+	if len(rows) != len(wantTargets) {
+		t.Errorf("transcode rows on %d targets, want %d: %+v", len(rows), len(wantTargets), rows)
+	}
+	if got := caps.Transcode.Targets; !reflect.DeepEqual(got, wantTargets) {
+		t.Errorf("Transcode.Targets = %+v, want %+v", got, wantTargets)
 	}
 
 	verdict, err = on.CanServe(info, transcodeWiringTarget())
