@@ -612,8 +612,11 @@ H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
     `ErrUnsupportedFormat`; master, index, init and segment answer 200 with CORS and the
     right content types; the HLS+MPEG-TS gate (TG1 to TG6) stays green unchanged.
   - `make ci` and `make check-transcode` are green.
-- **In progress** (branches `b6-t10-w1-initcache`, `b6-t10-w2-session`, `b6-t10-w3-http`
-  and `b6-t10-w4-gate-tests`; `b6-t10-fmp4-transcode` integrates them).
+- **Done 2026-10-27** on branch `b6-t10-fmp4-transcode`: TG7, TG9, TG10 and TG11 are
+  green with `make ci` and `make check-transcode`; TG10's Postgres variants skip without
+  `VOD_TEST_POSTGRES_DSN`. TG8 lives in the vod-test repo (branch
+  `b6-t10-tg8-hlsfmp4-playback`): hls.js 1.7.3 plays the fMP4 transcode with
+  `negative_cts_offsets`, so no fallback to `frag_discont` alone was needed.
 
 #### B6a. Urgency-based encoder priority (deferred 2026-10-23, decided with the owner)
 
