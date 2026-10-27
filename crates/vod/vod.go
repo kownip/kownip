@@ -46,6 +46,7 @@ import (
 	"github.com/kownip/vod/internal/mkv"
 	"github.com/kownip/vod/internal/source"
 	"github.com/kownip/vod/internal/transcode/ffargs"
+	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/loopback"
 	"github.com/kownip/vod/internal/transcode/session"
 	"github.com/kownip/vod/internal/transcode/store"
@@ -113,10 +114,11 @@ type Options struct {
 	// new bytes.
 	RevalidateAfter time.Duration
 
-	// IndexDB is an optional SQL handle for the persistent MKV index (stage
-	// 4b): memory cache -> IndexDB -> cold parse. vod owns the table but
-	// imports no driver, so the caller opens the database. Nil means the
-	// memory tier only.
+	// IndexDB is an optional SQL handle for the persistent caches (stage 4b,
+	// B6 T10): the MKV index and the pinned fMP4 init segments of transcoded
+	// streams, both with memory cache -> IndexDB -> cold parse/generate. vod
+	// owns the tables but imports no driver, so the caller opens the database.
+	// Nil means the memory tiers only.
 	IndexDB *sql.DB
 
 	// IndexDialect is the SQL flavour of IndexDB. It is required (and must be
@@ -542,8 +544,12 @@ func New(opts Options) (*Engine, error) {
 	engine.SetRevalidateAfter(opts.RevalidateAfter)
 	engine.SetCacheSize(opts.CacheSize)
 	engine.SetCacheBytes(opts.CacheBytes)
+	// The dialect is resolved once and shared: the MKV index and the transcode
+	// init cache both write into Options.IndexDB, and both must refuse a
+	// missing or unknown dialect rather than guess.
+	var dialect indexstore.Dialect
 	if opts.IndexDB != nil {
-		dialect, err := indexStoreDialect(opts.IndexDialect)
+		dialect, err = indexStoreDialect(opts.IndexDialect)
 		if err != nil {
 			return nil, err
 		}
@@ -571,7 +577,8 @@ func New(opts Options) (*Engine, error) {
 	)
 	if opts.Transcode.FFmpegPath != "" {
 		var err error
-		transcode, loopServer, segments, transcodeCaps, err = newTranscode(opts.Transcode, logger, sink.transcodeInternal)
+		transcode, loopServer, segments, transcodeCaps, err = newTranscode(
+			opts.Transcode, opts.IndexDB, dialect, logger, sink.transcodeInternal)
 		if err != nil {
 			return nil, err
 		}
@@ -612,11 +619,16 @@ func New(opts Options) (*Engine, error) {
 const defaultTranscodeDir = "vod-transcode"
 
 // newTranscode builds the transcode stack an engine owns: the detected ffmpeg,
-// the loopback listener ffmpeg reads and uploads through, the segment cache,
-// and the session Manager. It fails rather than start half a stack: a missing
-// binary, encoder, filter or decoder is a configuration error at startup
-// (plan D10), not a surprise on the first play.
-func newTranscode(o TranscodeOptions, logger *slog.Logger, onEvent func(TranscodeEvent)) (
+// the init cache, the loopback listener ffmpeg reads and uploads through, the
+// segment cache, and the session Manager. It fails rather than start half a
+// stack: a missing binary, encoder, filter or decoder is a configuration error
+// at startup (plan D10), not a surprise on the first play.
+//
+// indexDB and dialect are Options.IndexDB/Opts.IndexDialect already resolved
+// (dialect is only meaningful when indexDB is set): the init cache's database
+// tier is the same handle the MKV index uses (plan T10).
+func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialect,
+	logger *slog.Logger, onEvent func(TranscodeEvent)) (
 	mgr *session.Manager, loop *loopback.Server, segments *store.Cache, caps *TranscodeCapabilities, err error,
 ) {
 	path, err := exec.LookPath(o.FFmpegPath)
@@ -642,6 +654,11 @@ func newTranscode(o TranscodeOptions, logger *slog.Logger, onEvent func(Transcod
 	if err != nil {
 		return nil, nil, nil, nil, err
 	}
+	inits, err := newInitCache(indexDB, dialect, logger)
+	if err != nil {
+		_ = loop.Close()
+		return nil, nil, nil, nil, err
+	}
 	storage := string(o.Storage)
 	if storage == "" {
 		storage = string(StorageDisk)
@@ -663,6 +680,8 @@ func newTranscode(o TranscodeOptions, logger *slog.Logger, onEvent func(Transcod
 	mgr, err = session.New(session.Config{
 		FFmpeg:         path,
 		Cache:          segments,
+		Inits:          inits,
+		FFmpegVersion:  info.Version,
 		MaxConcurrent:  o.MaxConcurrent,
 		IdleTimeout:    o.IdleTimeout,
 		SegmentTimeout: o.SegmentTimeout,
@@ -684,6 +703,27 @@ func newTranscode(o TranscodeOptions, logger *slog.Logger, onEvent func(Transcod
 		"ffmpeg", info.Version, "storage", storage, "dir", workDir,
 		"max_concurrent", o.MaxConcurrent)
 	return mgr, loop, segments, transcodeCapabilitiesFor(info), nil
+}
+
+// newInitCache builds the transcode init cache: the memory tier always, the
+// database tier only when Options.IndexDB is set (never a requirement for the
+// library). An init is one to two kilobytes, every segment of its stream
+// depends on it and it must not change under a player that already holds
+// segments, so it is pinned apart from the segment cache's byte budget and the
+// two tiers are bounded by TTL and row count instead (plan T10, docs/library.md
+// "Transcode init cache").
+func newInitCache(db *sql.DB, dialect indexstore.Dialect, logger *slog.Logger) (initcache.Store, error) {
+	mem := initcache.NewMemory(initcache.MemoryConfig{})
+	if db == nil {
+		logger.Info("transcode init cache", "tier", "memory")
+		return mem, nil
+	}
+	sqlTier, err := initcache.NewSQL(db, dialect, initcache.SQLConfig{})
+	if err != nil {
+		return nil, fmt.Errorf("vod: transcode: open init cache: %w", err)
+	}
+	logger.Info("transcode init cache", "tier", "memory+"+dialect.String())
+	return initcache.NewTiered(mem, sqlTier, logger), nil
 }
 
 // transcodeEventFromSession converts the session package's event to the public
