@@ -9,6 +9,7 @@ import (
 	"net/http"
 	"strconv"
 	"strings"
+	"time"
 
 	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/loopback"
@@ -52,6 +53,17 @@ func (m *Manager) uploadFunc(r *run) loopback.UploadFunc {
 // bytes differ is an encoder whose output cannot be spliced with what players
 // already hold, so it is stopped with the reason of a real failure (plan T10).
 func (m *Manager) initUpload(r *run, body io.Reader) int {
+	// ffmpeg opens the segment's upload while the init's is still open, and the
+	// two handlers run concurrently (measured under CPU load: the segment took
+	// upMu first). A segment upload waits on initFin for an init that has started.
+	m.mu.Lock()
+	if r.initFin == nil {
+		fin := make(chan struct{})
+		r.initFin = fin
+		defer close(fin)
+	}
+	m.mu.Unlock()
+
 	init, err := io.ReadAll(io.LimitReader(body, initLimit+1))
 	if err != nil {
 		_, _ = io.Copy(io.Discard, body)
@@ -122,6 +134,16 @@ func (m *Manager) failInitLocked(r *run, err error) {
 // first: ffmpeg always uploads it first, so a segment before it means the run is
 // not producing what vod thinks it is, and nothing of it may be kept.
 func (m *Manager) segmentUpload(r *run, k int, body io.Reader) int {
+	m.mu.Lock()
+	fin := r.initFin
+	m.mu.Unlock()
+	if fin != nil {
+		select {
+		case <-fin:
+		case <-time.After(m.cfg.SegmentTimeout):
+		}
+	}
+
 	r.upMu.Lock()
 	defer r.upMu.Unlock()
 

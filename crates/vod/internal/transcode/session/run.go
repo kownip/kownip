@@ -49,6 +49,11 @@ type run struct {
 	// after the segment upload that was already in flight and before every later
 	// one. Order is upMu, then m.mu, never the other way.
 	upMu sync.Mutex
+	// initFin is closed when the run's init upload has been answered. It is
+	// created when that upload starts, so a segment upload that arrives while the
+	// init is still being read can wait for it instead of reading the run as
+	// "segment before init". Guarded by m.mu.
+	initFin chan struct{}
 
 	secPerSeg time.Duration // EWMA of encode time per segment
 	haveRate  bool

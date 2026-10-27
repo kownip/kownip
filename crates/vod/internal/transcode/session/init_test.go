@@ -3,6 +3,7 @@ package session
 import (
 	"context"
 	"errors"
+	"io"
 	"strings"
 	"testing"
 	"time"
@@ -282,6 +283,52 @@ func TestInitMismatch(t *testing.T) {
 			h.wantErr(seg, ErrEncoder)
 			if h.cache.Has(h.key.Hash(), 0) {
 				t.Fatalf("the segment reached the cache before the init")
+			}
+		})
+
+		// ffmpeg opens the first segment's upload while the init's is still being
+		// read, and the two handlers run concurrently. The segment is not "before
+		// the init" then: it waits for the init to finish.
+		t.Run("a segment that arrives while the init is being read", func(t *testing.T) {
+			h := newInitHarness(t, storage, newFakeInits(), "v1", nil)
+			defer h.finish()
+
+			seg := h.request(bg, 0)
+			fr := h.run(0)
+			pr, pw := io.Pipe()
+			initStatus := make(chan int, 1)
+			go func() { initStatus <- fr.upload("init.mp4", pr) }()
+			h.waitFor("the init upload to start", func() bool {
+				p := fr.process()
+				h.m.mu.Lock()
+				defer h.m.mu.Unlock()
+				for _, r := range h.m.runs {
+					if r.proc == p {
+						return r.initFin != nil
+					}
+				}
+				return false
+			})
+			segStatus := make(chan int, 1)
+			go func() { segStatus <- fr.emitM4S(0) }()
+			// The segment must be waiting, not refused.
+			select {
+			case st := <-segStatus:
+				t.Fatalf("the segment was answered (%d) before the init finished", st)
+			case <-time.After(50 * time.Millisecond):
+			}
+			if _, err := pw.Write([]byte("init-bytes")); err != nil {
+				t.Fatal(err)
+			}
+			pw.Close()
+			if st := <-initStatus; st != 201 {
+				t.Fatalf("init: status %d, want 201", st)
+			}
+			if st := <-segStatus; st != 201 {
+				t.Fatalf("segment: status %d, want 201", st)
+			}
+			if got := h.body(seg); got != "run1:0" {
+				t.Fatalf("segment body = %q, want run1:0", got)
 			}
 		})
 	})
