@@ -617,6 +617,22 @@ H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
   `VOD_TEST_POSTGRES_DSN`. TG8 lives in the vod-test repo (branch
   `b6-t10-tg8-hlsfmp4-playback`): hls.js 1.7.3 plays the fMP4 transcode with
   `negative_cts_offsets`, so no fallback to `frag_discont` alone was needed.
+- **Continuity gate** (added 2026-10-27, `tests/api/transcode_fmp4_continuity_test.go`, on
+  `avc_aac.mp4` and the real-world fixture): consecutive segments of one run join exactly
+  (video and audio, read from the `tfdt` and cts in the boxes, not from ffprobe, whose
+  mov demuxer shifts timestamps per file). Across two runs (a seek) video is off by up to
+  half a frame (−8 ms and −20 ms at 23.976 fps, exact at 30 fps) and audio has a hole of
+  29 to 43 ms, inside TG7's 50 ms bound and the same as the MPEG-TS path. Playback
+  metrics (dropped frames, rebuffering) are not measured.
+- **Fixes found by the gate**:
+  - A stopping run stores nothing (`9c5dd7e`). ffmpeg treats SIGTERM as a request to
+    finish, so it uploaded the segment it was writing, with a few frames, and vod cached
+    it. Probably affects the MPEG-TS path too; not reproduced there.
+  - A segment upload waits for an init upload already in flight (`020311b`). ffmpeg opens
+    the first segment's PUT while the init's is still open, and under CPU load the
+    segment handler could win and fail the run with "segment before init" (502).
+- **Open**: TG10's Postgres variants have never been run; the vod-test branch
+  `b6-t10-tg8-hlsfmp4-playback` is not merged.
 
 #### B6a. Urgency-based encoder priority (deferred 2026-10-23, decided with the owner)
 
