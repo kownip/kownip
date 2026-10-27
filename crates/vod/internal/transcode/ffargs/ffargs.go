@@ -7,6 +7,8 @@
 package ffargs
 
 import (
+	"crypto/sha256"
+	"encoding/hex"
 	"strconv"
 
 	"github.com/kownip/vod/internal/transcode/spec"
@@ -28,6 +30,7 @@ type Job struct {
 	Preset              string
 	Threads             int    // 0 leaves ffmpeg's default
 	OutputBase          string // "http://127.0.0.1:<port>/out/<token>", no trailing slash
+	FMP4                bool   // fragmented MP4 output (hlsfmp4) instead of MPEG-TS
 }
 
 // audioBitrate is fixed in v1 (plan D6): audio is always AAC-LC stereo.
@@ -106,12 +109,50 @@ func Build(j Job) []string {
 	argv = append(argv,
 		"-output_ts_offset", secs(startMS+spec.BaseOffsetMS),
 		"-muxdelay", "0", "-muxpreload", "0",
-		"-f", "hls", "-hls_time", seg, "-hls_list_size", "0", "-hls_playlist_type", "event",
-		"-hls_segment_type", "mpegts", "-method", "PUT", "-http_persistent", "1",
+		"-f", "hls", "-hls_time", seg, "-hls_list_size", "0", "-hls_playlist_type", "event")
+
+	// The fMP4 muxer flags are the measured condition for a splice-safe init
+	// (plan T10): without them the mov muxer rebases every run to tfdt 0 and
+	// writes the +10 s offset into an edit list of the init, so init.mp4 would
+	// differ per start segment. With them the init is byte-identical for every
+	// K and the track time base is absolute.
+	ext := ".ts"
+	if j.FMP4 {
+		argv = append(argv,
+			"-hls_segment_type", "fmp4",
+			"-hls_fmp4_init_filename", "init.mp4",
+			"-hls_segment_options", "movflags=+frag_discont+negative_cts_offsets")
+		ext = ".m4s"
+	} else {
+		argv = append(argv, "-hls_segment_type", "mpegts")
+	}
+
+	argv = append(argv,
+		"-method", "PUT", "-http_persistent", "1",
 		"-start_number", strconv.Itoa(j.StartSegment),
-		"-hls_segment_filename", j.OutputBase+"/seg-%d.ts",
+		"-hls_segment_filename", j.OutputBase+"/seg-%d"+ext,
 		j.OutputBase+"/ffmpeg.m3u8")
 	return argv
+}
+
+// Fingerprint names the encoder settings that decide the fMP4 init segment: the
+// SHA-256 of the argv with everything that does not change the init held
+// constant. It is the same for every start segment and every run of one stream,
+// and changes when the preset, the spec, the geometry, the tracks or the
+// container change (plan T10).
+func Fingerprint(j Job) string {
+	j.StartSegment = 0
+	j.InputURL = "in"
+	j.OutputBase = "out"
+	j.FFmpeg = "ffmpeg"
+	h := sha256.New()
+	for _, a := range Build(j) {
+		// NUL cannot occur in an element ("in", "out", numbers, fixed flags), so
+		// the separator keeps two different argvs from hashing alike.
+		h.Write([]byte(a))
+		h.Write([]byte{0})
+	}
+	return hex.EncodeToString(h.Sum(nil))
 }
 
 // secs formats ms milliseconds as seconds with exactly three decimals, which is

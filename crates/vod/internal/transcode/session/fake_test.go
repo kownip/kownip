@@ -12,6 +12,7 @@ import (
 	"sync"
 	"time"
 
+	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/loopback"
 	"github.com/kownip/vod/internal/transcode/proc"
 )
@@ -90,6 +91,81 @@ func (fr *fakeRun) process() *fakeProc {
 	defer fr.mu.Unlock()
 	return fr.proc
 }
+
+// uploadInit posts the init segment that ffmpeg sends before the first segment
+// of an fMP4 run.
+func (fr *fakeRun) uploadInit(init string) int {
+	return fr.upload("init.mp4", strings.NewReader(init))
+}
+
+// emitM4S is emit for an fMP4 stream, whose segments are .m4s.
+func (fr *fakeRun) emitM4S(k int) int {
+	return fr.upload(fmt.Sprintf("seg-%d.m4s", k), strings.NewReader(fmt.Sprintf("run%d:%d", fr.id, k)))
+}
+
+// fakeInits is an initcache.Store over a map. Two Managers of one test share it
+// the way two vod processes share a database, which the restart test needs.
+type fakeInits struct {
+	mu     sync.Mutex
+	rows   map[string][]byte
+	order  []string // row ids in the order they were pinned
+	gets   int
+	pins   int
+	pinErr error // when set, Pin fails like a broken tier
+}
+
+func newFakeInits() *fakeInits {
+	return &fakeInits{rows: make(map[string][]byte)}
+}
+
+func (s *fakeInits) Get(_ context.Context, k initcache.Key) ([]byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.gets++
+	b, ok := s.rows[k.String()]
+	if !ok {
+		return nil, false, nil
+	}
+	return append([]byte(nil), b...), true, nil
+}
+
+// Pin keeps the first copy, like the real tiers: a later run's bytes come back
+// unchanged for the caller to compare.
+func (s *fakeInits) Pin(_ context.Context, k initcache.Key, init []byte) ([]byte, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	s.pins++
+	if s.pinErr != nil {
+		return nil, false, s.pinErr
+	}
+	id := k.String()
+	if b, ok := s.rows[id]; ok {
+		return append([]byte(nil), b...), false, nil
+	}
+	s.rows[id] = append([]byte(nil), init...)
+	s.order = append(s.order, id)
+	return append([]byte(nil), init...), true, nil
+}
+
+// all returns the pinned inits in the order they were pinned, so a test can
+// check that a later run did not replace the first one.
+func (s *fakeInits) all() [][]byte {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	out := make([][]byte, 0, len(s.order))
+	for _, id := range s.order {
+		out = append(out, append([]byte(nil), s.rows[id]...))
+	}
+	return out
+}
+
+func (s *fakeInits) failPins(err error) {
+	s.mu.Lock()
+	s.pinErr = err
+	s.mu.Unlock()
+}
+
+var _ initcache.Store = (*fakeInits)(nil)
 
 // fakeRegistrar stands in for the loopback server.
 type fakeRegistrar struct {
