@@ -1,0 +1,101 @@
+import { afterEach, beforeEach, expect, test } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { MemoryRouter } from 'react-router'
+import { AppRoutes } from './App'
+
+function renderAt(path: string) {
+  return render(
+    <MemoryRouter initialEntries={[path]}>
+      <AppRoutes />
+    </MemoryRouter>,
+  )
+}
+
+beforeEach(() => localStorage.clear())
+afterEach(cleanup)
+
+test('sidebar toggle flips aria-expanded and persists the choice', () => {
+  renderAt('/libraries')
+  const toggle = screen.getByRole('button', { name: 'Expand navigation' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(toggle)
+  const open = screen.getByRole('button', { name: 'Collapse navigation' })
+  expect(open).toHaveAttribute('aria-expanded', 'true')
+  expect(localStorage.getItem('kow.rail')).toBe('open')
+  fireEvent.click(open)
+  expect(localStorage.getItem('kow.rail')).toBe('closed')
+})
+
+test('sidebar starts open when the saved choice is open', () => {
+  localStorage.setItem('kow.rail', 'open')
+  renderAt('/libraries')
+  expect(screen.getByRole('button', { name: 'Collapse navigation' })).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('Actions menu: ArrowDown opens and focuses, arrows move, Escape returns focus', () => {
+  renderAt('/libraries')
+  const trigger = screen.getByRole('button', { name: 'Actions' })
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  const items = screen.getAllByRole('menuitem') as [HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+  expect(items.map((i) => i.textContent)).toEqual([
+    'Scan all libraries',
+    'Refresh metadata',
+    'Clear cache',
+    'Keyboard shortcuts',
+  ])
+  expect(items[0]).toHaveFocus()
+  fireEvent.keyDown(items[0], { key: 'ArrowDown' })
+  expect(items[1]).toHaveFocus()
+  fireEvent.keyDown(items[1], { key: 'End' })
+  expect(items[3]).toHaveFocus()
+  fireEvent.keyDown(items[3], { key: 'Escape' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(trigger).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('choosing a mock action closes the menu and shows a toast', () => {
+  renderAt('/libraries')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Clear cache' }))
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(screen.getByRole('status')).toHaveTextContent(
+    'Clear cache: mock action in this prototype, nothing was sent to moss.',
+  )
+})
+
+test('an outside click closes the account menu', () => {
+  renderAt('/libraries')
+  fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
+  expect(screen.getByRole('menu', { name: 'Account' })).toBeInTheDocument()
+  fireEvent.click(document.body)
+  expect(screen.queryByRole('menu')).toBeNull()
+})
+
+test('"/" focuses the search unless typing in a field; Escape blurs', () => {
+  renderAt('/libraries')
+  const search = within(screen.getByRole('search')).getByRole('searchbox')
+  act(() => {
+    fireEvent.keyDown(document.body, { key: '/' })
+  })
+  expect(search).toHaveFocus()
+  fireEvent.keyDown(search, { key: 'Escape' })
+  expect(search).not.toHaveFocus()
+})
+
+test('redirects / to Libraries and marks the current link', () => {
+  renderAt('/')
+  expect(screen.getByRole('heading', { name: 'Libraries' })).toBeInTheDocument()
+  const nav = screen.getByRole('navigation', { name: 'Main' })
+  expect(within(nav).getByRole('link', { name: 'Libraries' })).toHaveAttribute('aria-current', 'page')
+  expect(within(nav).getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current')
+})
+
+test('a placeholder route renders its title and an honest line', () => {
+  renderAt('/api-docs')
+  expect(screen.getByRole('heading', { name: 'API docs' })).toBeInTheDocument()
+  expect(screen.getByText('Not built yet.')).toBeInTheDocument()
+  const nav = screen.getByRole('navigation', { name: 'Main' })
+  expect(within(nav).getByRole('link', { name: 'API docs' })).toHaveAttribute('aria-current', 'page')
+})

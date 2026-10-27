@@ -1,0 +1,40 @@
+/* boxless: items sit on the backdrop; the current page and the hovered item get a small glass box */
+.rail { grid-row: 2; grid-column: 1; position: relative; z-index: 2; min-width: 0; margin: 8px 0 0; padding: 12px 0 0; border-right: 1px solid var(--glass-line); }
+.rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.rail-list li.gap { height: 1px; width: 20px; margin: 10px auto; background: var(--glass-line); }
+.rail-list a { position: relative; display: grid; place-items: center; height: 44px; margin: 0 16px; border: 1px solid transparent; border-radius: var(--radius-chrome); color: var(--muted); transition: color 150ms ease, background-color 150ms ease; }
+.rail-list a:hover, .rail-list a[aria-current="page"] { color: var(--text); background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border-color: var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge); }
+.rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.14); }
+.rail-list svg { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rail-list .lbl { display: none; }
+.rail-list .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; border-radius: 8px; background: rgba(17, 17, 17, 0.94); border: 1px solid var(--glass-line); color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms ease, visibility 0s 150ms; z-index: 30; }
+.rail-list a:hover .tip, .rail-list a:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
+
+.app[data-rail="open"] .rail-list a { display: flex; justify-content: flex-start; gap: 12px; padding: 0 13px; }
+.app[data-rail="open"] .rail-list .lbl { display: block; font-size: var(--fs-base); font-weight: 500; white-space: nowrap; }
+.app[data-rail="open"] .rail-list .tip { display: none; }
+.app[data-rail="open"] .rail-list li.gap { width: calc(100% - 40px); }
+
+/* phone: a floating glass tab bar with five destinations; the current one in its own capsule */
+@media (max-width: 860px) {
+  .rail { position: fixed; left: 12px; right: 12px; bottom: 12px; height: 68px; margin: 0; padding: 6px; z-index: 20; border: 1px solid var(--glass-line); border-radius: 34px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: inset 0 1px 0 var(--glass-edge); }
+  .rail-list { flex-direction: row; justify-content: space-around; align-items: stretch; gap: 2px; margin: 0; width: auto; flex: 1; }
+  .rail-list li { flex: 1; }
+  .rail-list li.gap, .rail-list li.users, .rail-list li.logs, .rail-list li.apidocs { display: none; }
+  .app .rail-list a, .app[data-rail="open"] .rail-list a { display: grid; place-items: initial; align-content: center; gap: 3px; width: 100%; height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  .app .rail-list a[aria-current="page"], .app[data-rail="open"] .rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.16); border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-edge); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+  .rail-list svg { width: 24px; height: 24px; margin: 0 auto; }
+  .rail-list .lbl, .app[data-rail="open"] .rail-list .lbl { display: block; font-size: 13px; line-height: 12px; font-weight: 500; text-align: center; }
+  .rail-list .tip, .app[data-rail="open"] .rail-list .tip { display: none; }
+}
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .rail-list a:hover, .rail-list a[aria-current="page"] { background: var(--glass-fallback); }
+  @media (max-width: 860px) { .rail { background: var(--glass-fallback) !important; } }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .rail-list a:hover, .rail-list a[aria-current="page"] { background: var(--glass-fallback) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  .app .rail-list a[aria-current="page"] { background: var(--glass-fallback) !important; }
+  .rail { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
+  @media (max-width: 860px) { .rail { background: var(--glass-fallback) !important; } }
+}

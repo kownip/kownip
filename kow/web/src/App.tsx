@@ -1,0 +1,42 @@
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { useState } from 'react'
+import { HashRouter, Navigate, Route, Routes } from 'react-router'
+import { AppShell } from './components/AppShell'
+import { Libraries } from './pages/Libraries'
+import { Placeholder } from './pages/Placeholder'
+
+const PLACEHOLDERS: [path: string, title: string][] = [
+  ['dashboard', 'Dashboard'],
+  ['inspector', 'Inspector'],
+  ['policy', 'Policy'],
+  ['acquisition', 'Acquisition'],
+  ['users', 'Users'],
+  ['logs', 'Logs'],
+  ['api-docs', 'API docs'],
+]
+
+export function AppRoutes() {
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<Navigate to="/libraries" replace />} />
+        <Route path="libraries" element={<Libraries />} />
+        {PLACEHOLDERS.map(([path, title]) => (
+          <Route key={path} path={path} element={<Placeholder title={title} />} />
+        ))}
+        <Route path="*" element={<Placeholder title="Not found" />} />
+      </Route>
+    </Routes>
+  )
+}
+
+export function App() {
+  const [client] = useState(() => new QueryClient())
+  return (
+    <QueryClientProvider client={client}>
+      <HashRouter>
+        <AppRoutes />
+      </HashRouter>
+    </QueryClientProvider>
+  )
+}

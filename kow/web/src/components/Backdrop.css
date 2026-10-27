@@ -1,0 +1,25 @@
+/* Three flat ellipses at fixed pixel sizes (no vw/vh), each blurred by about 40% of its short side, on their own
+   composited layers inside a clipped, contained box: a resize moves layers and never re-rasters them. */
+.backdrop { position: fixed; inset: 0; z-index: 0; pointer-events: none; overflow: hidden; contain: strict; background: var(--ground); }
+.backdrop i { position: absolute; border-radius: 50%; width: 900px; height: 640px; filter: blur(250px); transform: translateZ(0); will-change: transform; backface-visibility: hidden; }
+.backdrop i:nth-child(1) { left: -8%; top: -16%; background: var(--backdrop-1); }
+.backdrop i:nth-child(2) { right: -10%; top: 20%; width: 800px; height: 600px; background: var(--backdrop-2); }
+.backdrop i:nth-child(3) { left: 22%; bottom: -26%; width: 880px; height: 620px; background: var(--backdrop-3); }
+@media (max-width: 1200px) {
+  .backdrop i { filter: blur(190px); }
+  .backdrop i:nth-child(1) { width: 660px; height: 480px; left: -12%; top: -12%; }
+  .backdrop i:nth-child(2) { width: 600px; height: 460px; right: -16%; top: 30%; }
+  .backdrop i:nth-child(3) { width: 660px; height: 480px; left: 10%; bottom: -18%; }
+}
+@media (max-width: 600px) {
+  .backdrop i { opacity: 0.7; }
+}
+/* vignette: darker toward the left edge, so the boxless sidebar sits on a quieter ground */
+.backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.35) 160px, rgba(0, 0, 0, 0) 420px); } /* taste-skill-ignore: approved vignette, DESIGN.md */
+
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .backdrop { display: none; }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .backdrop { display: none; }
+}

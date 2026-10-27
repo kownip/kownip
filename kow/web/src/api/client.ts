@@ -1,0 +1,51 @@
+import { getConfig } from '../config'
+import type { components, paths } from './schema'
+
+export type Library = components['schemas']['Library']
+
+type OkJson<T> = T extends { responses: { 200: { content: { 'application/json': infer B } } } }
+  ? B
+  : never
+
+export type HealthResponse = OkJson<paths['/healthz']['get']>
+export type LibraryList = OkJson<paths['/api/v1/libraries']['get']>
+
+/** Non-2xx moss response. Branch on `code`, never on `message` (API.md). */
+export class ApiError extends Error {
+  readonly status: number
+  readonly code: string
+  readonly details: unknown
+  constructor(status: number, code: string, message: string, details?: unknown) {
+    super(message)
+    this.name = 'ApiError'
+    this.status = status
+    this.code = code
+    this.details = details
+  }
+}
+
+async function request<T>(path: string): Promise<T> {
+  const res = await fetch(`${getConfig().apiBase}${path}`, {
+    headers: { Accept: 'application/json' },
+  })
+  const text = await res.text()
+  let body: unknown
+  try {
+    body = text ? JSON.parse(text) : undefined
+  } catch {
+    body = undefined
+  }
+  if (!res.ok) {
+    const err = (body as components['schemas']['Error'] | undefined)?.error
+    throw new ApiError(
+      res.status,
+      err?.code ?? 'unknown',
+      err?.message ?? res.statusText,
+      err?.details,
+    )
+  }
+  return body as T
+}
+
+export const getHealth = () => request<HealthResponse>('/healthz')
+export const listLibraries = () => request<LibraryList>('/api/v1/libraries')
