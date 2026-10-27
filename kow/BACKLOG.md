@@ -36,3 +36,24 @@ discussion first.
 
 Until then the header search in `design/library-glass/` only filters libraries by
 name and path. Blocked on: an API contract for search (`API.md` has none).
+
+## Requests to moss for the dashboard
+
+Items the dashboard needs that the pinned spec cannot provide. Each one is a
+request to the moss repo; KOW does not invent the data. Full wording and the
+reasons are in `API.md`, section "Requests to moss".
+
+- Item counts per library (movies or series, episodes, files, files not yet
+  probed, items with no metadata match).
+- Version and uptime: the moss version, the spec version it serves, uptime.
+- Resource figures: process memory, data directory disk free and total, whether
+  library roots are visible (and say if CPU is not available).
+- Metadata provider state: configured, last success, last error.
+- Active streams: a count and list of open playback sessions, or a statement that
+  moss cannot know.
+- Spec fixes: declare `ActivityEvent.time` as `date-time`; say whether `ops` is
+  a surface and whether `/healthz` stays unauthenticated; add `license` and a
+  non-localhost `servers` entry; persist jobs across restarts or expose moss's
+  start time so the screen can say history was cleared.
+
+Blocked on: the moss owner. Until each lands, the dashboard leaves that item out.
