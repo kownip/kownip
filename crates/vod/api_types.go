@@ -189,6 +189,8 @@ type Target struct {
 	// Transcode, when non-nil, asks for a re-encoded stream (Mode
 	// "transcode"). It requires Video > 0, and Audio == 0 then means "no
 	// audio" rather than "default audio" (docs/plans/b6-transcoding.md D13).
+	// The packager selects the HLS output container: mpegts or fmp4. Any
+	// other protocol or packager (DASH, webm) is ErrUnsupportedFormat.
 	Transcode *TranscodeSpec `json:"transcode,omitempty"`
 }
 
@@ -271,7 +273,7 @@ type Capabilities struct {
 // TranscodeCapabilities says which transcodes this engine can run. Nil when
 // transcoding is disabled (no Options.Transcode.FFmpegPath).
 type TranscodeCapabilities struct {
-	Targets     []Target `json:"targets"`      // protocol+packager pairs, e.g. hls+mpegts
+	Targets     []Target `json:"targets"`      // protocol+packager pairs, e.g. hls+mpegts and hls+fmp4
 	VideoCodecs []string `json:"video_codecs"` // output, e.g. ["h264"]
 	AudioCodecs []string `json:"audio_codecs"` // output, e.g. ["aac"]
 	BurnIn      []string `json:"burn_in"`      // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
@@ -346,9 +348,9 @@ type TranscodeEvent struct {
 	Spec         TranscodeSpec
 	StartSegment int           // 1-based segment the run started at (wire numbering)
 	Segments     int           // "end": segments the run finished
-	Reason       string        // "end": "idle" | "seek" | "merged" | "ahead" | "evicted" | "finished" | "error" | "closed"; "reject": "busy"
+	Reason       string        // "end": "idle" | "seek" | "merged" | "ahead" | "evicted" | "finished" | "init" | "error" | "closed"; "reject": "busy"
 	Duration     time.Duration // "end": process lifetime
-	Err          error         // "end" with Reason "error": exit status and a short cause
+	Err          error         // "end" with Reason "error": exit status and a short cause, or an init that differs from the pinned one (502 on the next segment); the run that produced an init and was stopped once it was pinned ends with Reason "init"
 	Running      int           // runs alive after this event (lets moss show a gauge without counting)
 }
 
