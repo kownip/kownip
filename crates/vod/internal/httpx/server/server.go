@@ -207,10 +207,18 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 		return
 	}
 	// A transcoded segment is produced by ffmpeg and streamed as it becomes
-	// available, so it does not go through the in-memory response contract.
-	if route.Transcode != nil && route.Kind == httpx.KindHLSTS {
-		s.handleTranscodeSegment(w, r, route, asset, emit)
-		return
+	// available, so it does not go through the in-memory response contract; the
+	// init is a small complete body but shares the Manager's cache and its
+	// error mapping, so it has its own streaming handler too (B6c).
+	if route.Transcode != nil {
+		switch route.Kind {
+		case httpx.KindHLSTS, httpx.KindHLSFMP4:
+			s.handleTranscodeSegment(w, r, route, asset, emit)
+			return
+		case httpx.KindHLSInit:
+			s.handleTranscodeInit(w, r, route, asset, emit)
+			return
+		}
 	}
 	resp, err := s.handle(route, asset)
 	if err != nil {
@@ -494,9 +502,9 @@ func (s *Server) failBody(w http.ResponseWriter, r *http.Request, err error) (in
 const relativeBase = ""
 
 func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, error) {
-	// A -q route is built by the transcode handlers below. A .ts segment never
-	// reaches here (ServeHTTP streams it directly); a .vtt segment keeps the
-	// subtitle builder.
+	// A -q route is built by the transcode handlers below. A media segment
+	// (.ts or .m4s) and an init segment never reach here (ServeHTTP streams
+	// them directly); a .vtt segment keeps the subtitle builder.
 	if route.Transcode != nil {
 		switch route.Kind {
 		case httpx.KindHLSMaster:
