@@ -19,9 +19,40 @@ import (
 	"fmt"
 )
 
-// ErrMismatch reports an init upload whose bytes differ from the pinned init of
-// the same key. The session ends the run with it.
-var ErrMismatch = errors.New("initcache: init differs from the pinned one")
+// maxInitSize bounds one init. An init is 1 to 2 KB; a megabyte leaves room for
+// a longer moov without letting a bad upload into the database.
+const maxInitSize = 1 << 20
+
+var (
+	// ErrMismatch reports an init upload whose bytes differ from the pinned init
+	// of the same key. The session ends the run with it.
+	ErrMismatch = errors.New("initcache: init differs from the pinned one")
+	// ErrEmptyInit reports a Pin without bytes; an init is never empty, so an
+	// empty upload is a broken run, not something to cache.
+	ErrEmptyInit = errors.New("initcache: init is empty")
+	// ErrInitTooLarge reports a Pin larger than maxInitSize.
+	ErrInitTooLarge = errors.New("initcache: init is larger than 1 MiB")
+)
+
+// validateInit rejects what is not an init at all. Every tier calls it, so a
+// caller gets the same error from memory, database and tiered.
+func validateInit(init []byte) error {
+	if len(init) == 0 {
+		return ErrEmptyInit
+	}
+	if len(init) > maxInitSize {
+		return fmt.Errorf("%w: %d bytes", ErrInitTooLarge, len(init))
+	}
+	return nil
+}
+
+// clone returns a copy of b that shares no storage with it, so no tier retains
+// a caller's slice and no caller can mutate a stored init.
+func clone(b []byte) []byte {
+	out := make([]byte, len(b))
+	copy(out, b)
+	return out
+}
 
 // Key names one init. Stream is session.StreamKey.Hash() (item id, version,
 // spec, tracks, grid); FFmpeg is the version line of the binary; Args is
