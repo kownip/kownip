@@ -14,6 +14,7 @@ import (
 	"log/slog"
 	"net/http"
 	"path"
+	"strconv"
 	"strings"
 	"time"
 
@@ -58,15 +59,24 @@ type Progress interface {
 	ResumePosition(ctx context.Context, ownerKind, itemID string) (ms int64, ok bool)
 }
 
+// Admission bounds concurrent transcode viewers. A nil Admission admits every
+// request, which is the behaviour when neither cap is configured.
+type Admission interface {
+	// Admit reserves one viewer slot. It returns false when a cap is reached;
+	// retryAfter is the client hint for when to try again.
+	Admit(id string, spec *vodengine.TranscodeSpec) (retryAfter time.Duration, ok bool)
+}
+
 // Handler serves POST /api/v1/items/{id}/playback.
 type Handler struct {
-	items    Items
-	engine   Engine
-	signer   Signer
-	ttl      time.Duration
-	log      *slog.Logger
-	progress Progress
-	now      func() time.Time
+	items     Items
+	engine    Engine
+	signer    Signer
+	ttl       time.Duration
+	log       *slog.Logger
+	progress  Progress
+	admission Admission
+	now       func() time.Time
 }
 
 // Option configures optional Handler collaborators.
@@ -75,6 +85,12 @@ type Option func(*Handler)
 // WithProgress adds saved-position lookup.
 func WithProgress(p Progress) Option {
 	return func(h *Handler) { h.progress = p }
+}
+
+// WithAdmission adds the transcode admission limiter. It applies only to
+// transcode answers; a remux is never refused.
+func WithAdmission(a Admission) Option {
+	return func(h *Handler) { h.admission = a }
 }
 
 // WithClock overrides the time source, so tests can pin expires_at.
@@ -308,6 +324,13 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 			resp.NextEpisode = &next
 		}
 	}
+	// Admission runs last, once every other answer is ready, so a refusal
+	// leaves no slot behind. A remux is never refused.
+	if sel.Mode == vodengine.ModeTranscode && h.admission != nil {
+		if retryAfter, ok := h.admission.Admit(file.ID, sel.Target.Transcode); !ok {
+			return transcodeBusy(w, retryAfter)
+		}
+	}
 	api.WriteJSON(w, http.StatusOK, resp)
 	return nil
 }
@@ -409,4 +432,17 @@ func cannotPlay(err error) error {
 	}
 	return api.Errorf(http.StatusUnprocessableEntity, "cannot_play", "no supported playback target").
 		WithDetails(map[string]any{"reasons": reasons})
+}
+
+// transcodeBusy is the 503 for a start over an admission cap. Retry-After and
+// details.retry_after_s carry the same whole-second hint; a sub-second wait is
+// rounded up to 1 because Retry-After has no smaller unit.
+func transcodeBusy(w http.ResponseWriter, retryAfter time.Duration) error {
+	seconds := int((retryAfter + time.Second - 1) / time.Second)
+	if seconds < 1 {
+		seconds = 1
+	}
+	w.Header().Set("Retry-After", strconv.Itoa(seconds))
+	return api.Errorf(http.StatusServiceUnavailable, "transcode_busy", "transcoding is at capacity").
+		WithDetails(map[string]any{"retry_after_s": seconds})
 }

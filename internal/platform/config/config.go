@@ -36,8 +36,13 @@ type Config struct {
 	// TranscodeMaxConcurrent bounds running ffmpeg processes,
 	// MOSS_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
 	TranscodeMaxConcurrent int
-	SigningKey             secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
-	TMDBAPIKey             secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// TranscodeMaxStreams bounds the playback viewers moss admits to
+	// transcoding, MOSS_TRANSCODE_MAX_STREAMS. It is separate from
+	// TranscodeMaxConcurrent: viewers of one stream share one vod run. Zero
+	// means unlimited.
+	TranscodeMaxStreams int
+	SigningKey          secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	TMDBAPIKey          secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
@@ -97,6 +102,13 @@ func Load() (Config, error) {
 		}
 		cfg.TranscodeMaxConcurrent = n
 	}
+	if raw := env("MOSS_TRANSCODE_MAX_STREAMS", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_TRANSCODE_MAX_STREAMS %q: %w", raw, err)
+		}
+		cfg.TranscodeMaxStreams = n
+	}
 	return cfg, nil
 }
 
@@ -111,6 +123,9 @@ func (c Config) Validate() error {
 	}
 	if c.TranscodeMaxConcurrent < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_MAX_CONCURRENT must not be negative"))
+	}
+	if c.TranscodeMaxStreams < 0 {
+		errs = append(errs, errors.New("config: MOSS_TRANSCODE_MAX_STREAMS must not be negative"))
 	}
 
 	if c.HTTPAddr == "" {

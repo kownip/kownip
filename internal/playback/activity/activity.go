@@ -55,6 +55,20 @@ type Event struct {
 	Source    string `json:"source,omitempty"`
 	BytesRead int64  `json:"bytes_read,omitempty"`
 
+	// Transcodes. TranscodeKind is vod's "start", "end" or "reject"; Type is
+	// "transcode". RunID is 0 and Stream is empty for a reject.
+	TranscodeKind string `json:"transcode_kind,omitempty"`
+	Stream        string `json:"stream,omitempty"`
+	RunID         uint64 `json:"run_id,omitempty"`
+	Reason        string `json:"reason,omitempty"`
+	StartSegment  int    `json:"start_segment,omitempty"`
+	Segments      int    `json:"segments,omitempty"`
+	Running       int    `json:"running,omitempty"`
+	Codec         string `json:"codec,omitempty"`
+	MaxHeight     int    `json:"max_height,omitempty"`
+	MaxBitrateBPS uint64 `json:"max_bitrate_bps,omitempty"`
+	BurnSubtitle  int    `json:"burn_subtitle,omitempty"`
+
 	DurationMS int64  `json:"duration_ms"`
 	Error      string `json:"error,omitempty"`
 }
@@ -84,6 +98,7 @@ type Recorder struct {
 	bytes       int64
 	errors      int64
 	loads       int64
+	transcodes  int64
 	lastDropped int64
 	lastLog     time.Time
 }
@@ -119,7 +134,7 @@ func newRecorder(logger *slog.Logger, opts Options) *Recorder {
 
 // Hooks returns the vod hooks to install on the engine.
 func (r *Recorder) Hooks() vodengine.Hooks {
-	return vodengine.Hooks{OnRequest: r.onRequest, OnLoad: r.onLoad}
+	return vodengine.Hooks{OnRequest: r.onRequest, OnLoad: r.onLoad, OnTranscode: r.onTranscode}
 }
 
 func (r *Recorder) onRequest(e vodengine.RequestEvent) {
@@ -146,6 +161,27 @@ func (r *Recorder) onLoad(e vodengine.LoadEvent) {
 		BytesRead:  e.BytesRead,
 		DurationMS: e.Duration.Milliseconds(),
 		Error:      errText(e.Err),
+	})
+}
+
+func (r *Recorder) onTranscode(e vodengine.TranscodeEvent) {
+	r.push(Event{
+		Time:          r.now().UTC().Format(timeFormat),
+		Type:          "transcode",
+		FileID:        e.ID,
+		TranscodeKind: e.Kind,
+		Stream:        e.Stream,
+		RunID:         e.RunID,
+		Reason:        e.Reason,
+		StartSegment:  e.StartSegment,
+		Segments:      e.Segments,
+		Running:       e.Running,
+		Codec:         e.Spec.VideoCodec,
+		MaxHeight:     e.Spec.MaxHeight,
+		MaxBitrateBPS: e.Spec.MaxBitrateBPS,
+		BurnSubtitle:  e.Spec.BurnSubtitle,
+		DurationMS:    e.Duration.Milliseconds(),
+		Error:         errText(e.Err),
 	})
 }
 
@@ -204,6 +240,11 @@ func (r *Recorder) record(e Event) {
 		if e.Error != "" {
 			r.errors++
 		}
+	case "transcode":
+		r.transcodes++
+		if e.Error != "" {
+			r.errors++
+		}
 	}
 	r.maybeLog()
 }
@@ -217,7 +258,8 @@ func (r *Recorder) maybeLog() {
 	}
 	dropped := r.dropped.Load()
 	sinceDropped := dropped - r.lastDropped
-	if r.requests == 0 && r.bytes == 0 && r.errors == 0 && r.loads == 0 && sinceDropped == 0 {
+	if r.requests == 0 && r.bytes == 0 && r.errors == 0 && r.loads == 0 &&
+		r.transcodes == 0 && sinceDropped == 0 {
 		return
 	}
 	r.lastLog = now
@@ -228,10 +270,11 @@ func (r *Recorder) maybeLog() {
 			"bytes", r.bytes,
 			"errors", r.errors,
 			"loads", r.loads,
+			"transcodes", r.transcodes,
 			"dropped", sinceDropped,
 		)
 	}
-	r.requests, r.bytes, r.errors, r.loads = 0, 0, 0, 0
+	r.requests, r.bytes, r.errors, r.loads, r.transcodes = 0, 0, 0, 0, 0
 }
 
 // snapshot returns up to limit events, newest first, and the total number of

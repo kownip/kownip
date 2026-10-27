@@ -41,7 +41,8 @@ func New(a *app.App) *Server {
 	a.Metadata.Routes(mux)
 	a.Jobs.Routes(mux)
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackTTL, log,
-		start.WithProgress(progress.NewResumeLookup(a.Progress, log))).Routes(mux)
+		start.WithProgress(progress.NewResumeLookup(a.Progress, log)),
+		start.WithAdmission(a.TranscodeLimit)).Routes(mux)
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 	a.Activity.Routes(mux)
 	dashboard.New(dashboard.Sources{

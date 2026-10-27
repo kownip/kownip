@@ -4,6 +4,7 @@ import (
 	"github.com/kownip/moss/internal/catalog/scan"
 	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/metrics"
+	"github.com/kownip/moss/internal/vodengine"
 )
 
 // jobBuckets are job duration bounds in seconds. Scans of large libraries run
@@ -43,4 +44,27 @@ func recordJobs(reg *metrics.Registry) func(jobs.Job) {
 			scanFiles.WithLabelValues(outcome).Add(uint64(counts[outcome]))
 		}
 	}
+}
+
+// recordTranscodes registers the transcode metrics and returns two feeders.
+// onTranscode is installed on the engine, wrapped with the activity recorder's
+// and the admission limiter's hooks. rejected counts a start that moss's own
+// admission cap refuses before it reaches vod, so no engine hook reports it.
+func recordTranscodes(reg *metrics.Registry) (onTranscode func(vodengine.TranscodeEvent), rejected func()) {
+	active := reg.NewGauge("moss_transcodes_active", "Transcode runs active in vod.")
+	rejections := reg.NewCounterVec("moss_transcode_rejections_total", "Transcode requests refused by an admission cap.")
+	failures := reg.NewCounterVec("moss_transcode_failures_total", "Transcode runs that ended with an error.")
+
+	countRejection := func() { rejections.WithLabelValues().Inc() }
+	return func(e vodengine.TranscodeEvent) {
+		// Every event carries the runs alive after it, so the gauge needs no
+		// counting of its own.
+		active.Set(int64(e.Running))
+		if e.Kind == "reject" {
+			countRejection()
+		}
+		if e.Kind == "end" && e.Err != nil {
+			failures.WithLabelValues().Inc()
+		}
+	}, countRejection
 }

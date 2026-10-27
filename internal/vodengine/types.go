@@ -24,6 +24,7 @@ type (
 	CapabilityEntry = vod.CapabilityEntry
 	RequestEvent    = vod.RequestEvent
 	LoadEvent       = vod.LoadEvent
+	TranscodeEvent  = vod.TranscodeEvent
 
 	// Transcoding: a Target may carry a TranscodeSpec, the engine advertises
 	// TranscodeCapabilities and TranscodeOptions turns ffmpeg on.

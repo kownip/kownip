@@ -172,3 +172,51 @@ func TestEventJSONShape(t *testing.T) {
 		t.Errorf("time is not RFC3339 with milliseconds: %v", err)
 	}
 }
+
+func TestTranscodeEventShape(t *testing.T) {
+	at := time.Date(2026, 10, 23, 12, 0, 0, 123_000_000, time.UTC)
+	r := New(nil, Options{Now: func() time.Time { return at }})
+	hooks := r.Hooks()
+	hooks.OnTranscode(vodengine.TranscodeEvent{
+		Kind:         "start",
+		ID:           "file-1",
+		Stream:       "9f3a",
+		RunID:        7,
+		Spec:         vodengine.TranscodeSpec{VideoCodec: "h264", MaxHeight: 720, MaxBitrateBPS: 4_000_000},
+		StartSegment: 1,
+		Segments:     3,
+		Reason:       "idle",
+		Duration:     8 * time.Millisecond,
+		Running:      2,
+	})
+	if err := r.Close(); err != nil {
+		t.Fatal(err)
+	}
+	ts := newTestServer(r)
+	defer ts.Close()
+
+	status, body, raw := getActivity(t, ts, "")
+	if status != http.StatusOK {
+		t.Fatalf("status = %d: %s", status, raw)
+	}
+	items, _ := body["items"].([]any)
+	if len(items) != 1 {
+		t.Fatalf("items = %v", items)
+	}
+	event, _ := items[0].(map[string]any)
+	want := map[string]any{
+		"type": "transcode", "file_id": "file-1", "transcode_kind": "start",
+		"stream": "9f3a", "run_id": float64(7), "reason": "idle",
+		"start_segment": float64(1), "segments": float64(3), "running": float64(2),
+		"codec": "h264", "max_height": float64(720), "max_bitrate_bps": float64(4_000_000),
+		"duration_ms": float64(8), "time": "2026-10-23T12:00:00.123Z",
+	}
+	for key, value := range want {
+		if event[key] != value {
+			t.Errorf("event[%q] = %v, want %v", key, event[key], value)
+		}
+	}
+	if _, has := event["kind"]; has {
+		t.Errorf("a transcode event carries request kind: %v", event)
+	}
+}
