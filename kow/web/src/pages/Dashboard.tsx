@@ -16,7 +16,7 @@ function when(iso: string | undefined): string {
 }
 
 function jobSummary(job: Job): string {
-  const p = job.progress
+  const p = job.state === 'running' ? job.progress : undefined
   if (job.state === 'failed') return job.error ?? 'failed'
   if (p && 'phase' in p) return `${p.phase}: ${p.probed} of ${p.to_probe} probed, ${p.found} found`
   if (p && 'done' in p) return `${p.done} of ${p.total}`

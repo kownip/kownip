@@ -104,13 +104,16 @@ requests and the reasons are in `API.md`, section "Requests to moss".
 
 ## Steps
 
-### 6. Dashboard from the existing endpoints (built, not yet checked live)
+### 6. Dashboard from the existing endpoints (built, checked live)
 
 - Done: `/dashboard` reads health, libraries, jobs and activity through
   `getDashboard()` (`web/src/api/dashboard.ts`). One failing source does not hide
   the others. Tests use stubbed `fetch`.
-- Left: check it against a running moss (dev proxy: `KOW_API_TARGET`), and check
-  the layout in a browser.
+- Checked against a running moss (dev proxy: `KOW_API_TARGET`) with one test
+  library, at desktop and phone width. That caught one bug: a finished job showed
+  its last progress instead of its result, hiding failed files. Fixed.
+- Not checked: failure states in the browser (moss down, a source erroring), and
+  a long job or activity list.
 
 ### 7. Requests to moss for the missing items
 

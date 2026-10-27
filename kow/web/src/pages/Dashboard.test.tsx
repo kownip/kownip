@@ -46,6 +46,8 @@ test('shows each source, and one failing source does not hide the others', async
       json({
         items: [{
           id: 'j1', kind: 'scan', key: 'l1', state: 'succeeded', started_at: '2026-01-01T00:00:00Z',
+          // a finished job keeps its last progress; the result must win
+          progress: { phase: 'cleaning', found: 3, to_probe: 3, probed: 3 },
           result: { found: 3, added: 3, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [] },
         }],
       }),
