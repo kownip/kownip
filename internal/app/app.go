@@ -21,6 +21,7 @@ import (
 	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/metrics"
 	"github.com/kownip/moss/internal/playback/activity"
+	"github.com/kownip/moss/internal/playback/admission"
 	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
@@ -62,6 +63,9 @@ type App struct {
 	// Metrics holds the process counters served at GET /metrics. The job
 	// metrics are fed by Jobs as jobs finish.
 	Metrics *metrics.Registry
+	// TranscodeLimit is the transcode admission limiter the playback endpoint
+	// consults. It counts viewers and tracks vod's running processes.
+	TranscodeLimit *admission.Limiter
 
 	ownsEngine    bool
 	stopScheduler func()
@@ -86,9 +90,15 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		"work_dir", cfg.TranscodeWorkDir,
 		"cache_bytes", cfg.TranscodeCacheBytes,
 		"max_concurrent", cfg.TranscodeMaxConcurrent,
+		"max_streams", cfg.TranscodeMaxStreams,
 	)
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("app: data dir: %w", err)
+	}
+
+	ttl := cfg.PlaybackLinkTTL
+	if ttl == 0 {
+		ttl = config.DefaultPlaybackLinkTTL
 	}
 
 	database, err := db.Open(cfg)
@@ -100,11 +110,26 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, err
 	}
 	store := catalog.NewStore(database)
+
+	registry := metrics.New()
+	transcodeHook, transcodeRejected := recordTranscodes(registry)
+	limit := admission.New(cfg.TranscodeMaxStreams, cfg.TranscodeMaxConcurrent, ttl,
+		admission.WithOnReject(transcodeRejected))
+
 	recorder := activity.New(logger, activity.Options{})
+	hooks := recorder.Hooks()
+	activityTranscode := hooks.OnTranscode
+	hooks.OnTranscode = func(e vodengine.TranscodeEvent) {
+		if activityTranscode != nil {
+			activityTranscode(e)
+		}
+		limit.Observe(e)
+		transcodeHook(e)
+	}
 
 	engine, ownsEngine := deps.Engine, false
 	if engine == nil {
-		built, err := newVodEngine(cfg, database, store, logger, recorder.Hooks())
+		built, err := newVodEngine(cfg, database, store, logger, hooks)
 		if err != nil {
 			_ = recorder.Close()
 			_ = database.Close()
@@ -113,7 +138,6 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		engine, ownsEngine = built, true
 	}
 
-	registry := metrics.New()
 	runner := jobs.NewRunner()
 	runner.Logger = logger
 	runner.OnFinish = recordJobs(registry)
@@ -138,10 +162,6 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		_ = database.Close()
 		return nil, fmt.Errorf("app: %w", err)
 	}
-	ttl := cfg.PlaybackLinkTTL
-	if ttl == 0 {
-		ttl = config.DefaultPlaybackLinkTTL
-	}
 
 	scans := scan.NewManager(scanner, runner)
 
@@ -163,6 +183,8 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Progress:    progress.NewStore(database, nil),
 		Activity:    recorder,
 		Metrics:     registry,
+
+		TranscodeLimit: limit,
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,

@@ -628,6 +628,19 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: |
+            Transcoding is at capacity (`transcode_busy`). This is the only
+            retryable playback answer; a remux is never refused. The suggested
+            wait is in `details.retry_after_s`, in seconds, and is also sent as
+            the `Retry-After` header.
+          headers:
+            Retry-After:
+              description: Suggested wait before retrying, in seconds.
+              schema: { type: integer, minimum: 1 }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/items/{id}/progress:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -966,8 +979,10 @@ components:
     ActivityEvent:
       type: object
       description: |
-        A request or a load. Fields that do not apply to the event type are
-        omitted.
+        A request, a load or a transcode. Fields that do not apply to the event
+        type are omitted. `type` is `request`, `load` or `transcode`; a
+        transcode event uses `transcode_kind` rather than `kind`, which belongs
+        to a media request.
       required: [time, type, file_id, duration_ms]
       properties:
         time: { type: string }
@@ -980,6 +995,20 @@ components:
         range: { type: boolean }
         source: { type: string }
         bytes_read: { type: integer, format: int64 }
+        transcode_kind:
+          type: string
+          enum: [start, end, reject]
+          description: vod's transcode lifecycle kind.
+        stream: { type: string }
+        run_id: { type: integer, format: int64 }
+        reason: { type: string }
+        start_segment: { type: integer }
+        segments: { type: integer }
+        running: { type: integer }
+        codec: { type: string }
+        max_height: { type: integer }
+        max_bitrate_bps: { type: integer, format: int64 }
+        burn_subtitle: { type: integer }
         duration_ms: { type: integer, format: int64 }
         error: { type: string }
     Rating:

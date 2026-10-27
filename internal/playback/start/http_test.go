@@ -93,6 +93,22 @@ func (p fakeProgress) ResumePosition(_ context.Context, kind, itemID string) (in
 	return p.ms, p.ok && kind == p.kind && itemID == p.id
 }
 
+// fakeAdmission records calls and answers with a canned decision.
+type fakeAdmission struct {
+	admit func(id string, spec *vodengine.TranscodeSpec) (time.Duration, bool)
+	calls int
+	ids   []string
+}
+
+func (f *fakeAdmission) Admit(id string, spec *vodengine.TranscodeSpec) (time.Duration, bool) {
+	f.calls++
+	f.ids = append(f.ids, id)
+	if f.admit != nil {
+		return f.admit(id, spec)
+	}
+	return 0, true
+}
+
 var testMediaInfo = func() json.RawMessage {
 	raw, err := json.Marshal(vodengine.MediaInfo{
 		ID:        "f1",
@@ -163,6 +179,12 @@ func newServer(t *testing.T, items Items, engine Engine, log *slog.Logger, opts 
 
 func post(t *testing.T, ts *httptest.Server, movieID, body string) (int, []byte) {
 	t.Helper()
+	resp, raw := postFull(t, ts, movieID, body)
+	return resp.StatusCode, raw
+}
+
+func postFull(t *testing.T, ts *httptest.Server, movieID, body string) (*http.Response, []byte) {
+	t.Helper()
 	resp, err := http.Post(ts.URL+"/api/v1/items/"+movieID+"/playback", "application/json", strings.NewReader(body))
 	if err != nil {
 		t.Fatal(err)
@@ -172,7 +194,7 @@ func post(t *testing.T, ts *httptest.Server, movieID, body string) (int, []byte)
 	if err != nil {
 		t.Fatal(err)
 	}
-	return resp.StatusCode, raw
+	return resp, raw
 }
 
 type errorEnvelope struct {
@@ -1127,6 +1149,79 @@ func TestQualityMPEGTSOnlyProfile(t *testing.T) {
 	}
 	if got.Packager != vodengine.PackagerMPEGTS || packager != vodengine.PackagerMPEGTS {
 		t.Errorf("packager = %s/location %s, want mpegts", got.Packager, packager)
+	}
+}
+
+const qualityBody = `{
+	"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+	"quality": "720p"
+}`
+
+func TestAdmissionAdmitsUnderCap(t *testing.T) {
+	admission := &fakeAdmission{}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engineWithTranscode(modeAware), nil, WithAdmission(admission))
+
+	status, raw := post(t, ts, "m1", qualityBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if got := decodeResponse(t, raw); got.Mode != vodengine.ModeTranscode {
+		t.Errorf("mode = %q, want transcode", got.Mode)
+	}
+	if admission.calls != 1 {
+		t.Errorf("Admit calls = %d, want 1", admission.calls)
+	}
+}
+
+func TestAdmissionRefusesOverCap(t *testing.T) {
+	admission := &fakeAdmission{admit: func(string, *vodengine.TranscodeSpec) (time.Duration, bool) {
+		return 7 * time.Second, false
+	}}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engineWithTranscode(modeAware), nil, WithAdmission(admission))
+
+	resp, raw := postFull(t, ts, "m1", qualityBody)
+	if resp.StatusCode != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", resp.StatusCode, raw)
+	}
+	env := decodeError(t, raw)
+	if env.Error.Code != "transcode_busy" {
+		t.Errorf("code = %q, want transcode_busy", env.Error.Code)
+	}
+	if got := resp.Header.Get("Retry-After"); got != "7" {
+		t.Errorf("Retry-After = %q, want 7", got)
+	}
+	var details struct {
+		RetryAfterS int `json:"retry_after_s"`
+	}
+	if err := json.Unmarshal(env.Error.Details, &details); err != nil {
+		t.Fatalf("decode details %q: %v", env.Error.Details, err)
+	}
+	if details.RetryAfterS != 7 {
+		t.Errorf("details.retry_after_s = %d, want 7", details.RetryAfterS)
+	}
+}
+
+func TestRemuxIsNeverRefused(t *testing.T) {
+	admission := &fakeAdmission{admit: func(string, *vodengine.TranscodeSpec) (time.Duration, bool) {
+		return time.Second, false
+	}}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engineWithTranscode(modeAware), nil, WithAdmission(admission))
+
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if got := decodeResponse(t, raw); got.Mode != vodengine.ModeRemux {
+		t.Errorf("mode = %q, want remux", got.Mode)
+	}
+	if admission.calls != 0 {
+		t.Errorf("Admit calls = %d for a remux, want 0", admission.calls)
 	}
 }
 
