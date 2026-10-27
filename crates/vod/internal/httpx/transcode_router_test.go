@@ -162,6 +162,8 @@ func TestParseTranscodeBadTokens(t *testing.T) {
 		"/hls/9f3a/master-v1-a2-qh721r1.m3u8",          // odd height
 		"/hls/9f3a/master-v1-a2-qh720r99.m3u8",         // bitrate below 100 kbps
 		"/hls/9f3a/master-v1-a2-qh-garbage.m3u8",       // q with no number
+		"/hlsfmp4/9f3a/seg-1-v1-a2-qh0720r3000.m4s",    // leading zero
+		"/hlsfmp4/9f3a/init-v1-qh720r50.mp4",           // bitrate below 100 kbps
 		// The token must follow the track tokens.
 		"/hls/9f3a/master-qh720r3000-v1.m3u8",
 		"/hls/9f3a/seg-1-qh720r3000-v1-a2.ts",
