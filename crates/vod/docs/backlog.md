@@ -543,7 +543,21 @@ hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after
   - TG6: a run paused for 120 s resumes on the same ffmpeg process (its input
     connection survives) and serves the next segments.
   - `make check-transcode` fails, rather than skips, without ffmpeg.
-- **Not started.**
+- **Status (2026-10-27): the gate is met.** Merged to main: T1 spec, T2 ffargs, T3 proc,
+  T4 loopback, T4b store, T5 public API and CanServe rules, T6 session manager, T7 PGS
+  fixture, T8 integration (piece C `ContainerIndex` f86eb36, piece A router/handlers/
+  engine opener 61836ff, piece B wiring/flags/`MPEGTSOffset` 3a8d577; transcoding is
+  on when `Options.Transcode` is set and ffmpeg is detected). `make ci` is green.
+  T9 end-to-end gate tests TG2 to TG6 merged (0261b4a; `make check-transcode` green,
+  143 s, not part of `ci`); docs written on disk. T10 (B6c, fMP4) merged 9a42d1e.
+  Deviations are recorded at the end of `docs/plans/b6-transcoding.md` §12.
+  - **TG1 ran green on 2026-10-27** (vod-test group HT on `/hls/`, hls.js 1.7.3, `-q`
+    streams, against this branch): HT1 to HT4 over `avc_aac.mp4`, `hevc_aac.mp4`,
+    `avc_ac3.mp4`, `vp9_opus.mkv` at `qh480r1000`, plus HT5 (plays) and HT6 (50 % seek) on
+    the generated 300 s `long_720p.mp4`: 6 passed, 0 failed, 41 s.
+  - **Gap**: no MPEG-TS test plays `real_world_1min.mkv`, which TG1 lists; HT5 and HT6 are
+    its stand-in. The real fixture is covered on `/hlsfmp4/` only (HT7, HT8, B6c TG8).
+  - B6a, B6b and B6d stay deferred behind their own gates.
 
 #### B6c. HLS+fMP4 transcode output (plan T10; gate written 2026-10-27)
 
@@ -628,11 +642,24 @@ H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
   - A stopping run stores nothing (`9c5dd7e`). ffmpeg treats SIGTERM as a request to
     finish, so it uploaded the segment it was writing, with a few frames, and vod cached
     it. Probably affects the MPEG-TS path too; not reproduced there.
+    **Checked 2026-10-27: it did affect MPEG-TS, and the same fix covers it.** The
+    `stopping` guard in `segmentUpload` sits above the fMP4 branch, so it is shared.
+    `TestSegmentUploadStoppingRunMPEGTS` (session, fake process) and
+    `TestTranscodeMPEGTSPartialSegmentDiscarded` (`tests/api/transcode_stop_test.go`, real
+    ffmpeg, runs under `make check-transcode`; 1 s grid, `MaxAhead` 1, idle reap) pin it.
+    With the guard disabled the real-ffmpeg test failed in 3 of 3 runs (segment 4 held 14,
+    15 and 17 video packets against 30, and lasted 0.5 s against 1.0 s); with it, it passes.
   - A segment upload waits for an init upload already in flight (`020311b`). ffmpeg opens
     the first segment's PUT while the init's is still open, and under CPU load the
     segment handler could win and fail the run with "segment before init" (502).
-- **Open**: TG10's Postgres variants have never been run; the vod-test branch
-  `b6-t10-tg8-hlsfmp4-playback` is not merged.
+- **Closed 2026-10-27**: TG10's Postgres variants ran against PostgreSQL 16.15 (a throwaway
+  `postgres:16` container, `VOD_TEST_POSTGRES_DSN` set), none skipped:
+  `TestStoreContract/SQL/Postgres` (7 of 7 subtests) and
+  `TestTranscodeTG10InitCacheRestartPostgres`. TG8 ran green against this branch from the
+  vod-test branch `b6-t10-tg8-hlsfmp4-playback` (8b47c30, a fast-forward of vod-test
+  `main`): HT1F to HT4F, HT5F, HT6F, HT7 and HT8, 8 of 8 passed, including
+  `real_world_1min.mkv` at `qh720r0` (HT7 plays, HT8 seeks to 50 %). The vod-test branch
+  is still not merged into vod-test `main` (its checkout has uncommitted edits).
 
 #### B6d. DASH transcode output (deferred 2026-10-27)
 
@@ -642,6 +669,31 @@ ffmpeg process (two `-f hls` outputs, reusing the B6c init cache and movflags),
 
 - **Open decision**: `/dash/` URLs carry no packager (G11). Decide how the transcode spec
   rides in the URL and how `CanServe`/`Location` name the target.
+- **Proposal for the open decision** (drafted 2026-10-27, for the owner to pick):
+  the transcode output is always H.264/AAC in fMP4, so the one thing G11 cannot tell
+  apart (`dash+webm` vs `dash+fmp4`) does not exist for a transcode: a `-q` stream has no
+  packager choice to make. The question is only where the spec goes.
+  - **Option A: the `-q` token on `/dash/` artifacts, as on `/hls/` and `/hlsfmp4/`.**
+    `Location` spells `dash/<id>/manifest-v1-a2-qh720r3000.mpd`; the MPD's
+    representation URLs (`init-…`, `seg-N-…`) carry the same tokens, so every URL is
+    self-describing and cache keys stay the same shape as B6c's. `CanServe` accepts
+    `Target{dash, fmp4, Transcode}` and keeps refusing `dash+webm` and `dash+mpegts` with
+    a transcode (the G11 cell stays refused, correct per the mapping). A `-q` token on
+    `/dash/` stops being a 404 `ErrUnsupportedFormat` when transcoding is on; with it off
+    it stays that 404. Cost: the dash handler grows a token parser and the 404 test in
+    TG11 changes; the packager-blind handler is unchanged for remux.
+  - **Option B: a separate location for transcodes** (for example `/dashq/<id>/…`, like
+    `/hlsfmp4/` next to `/hls/`), so the remux `/dash/` handler never sees a `-q`
+    request. Cost: a new route, CORS and content-type tables, a second capability
+    spelling, and a `Location` that picks the prefix from `Transcode != nil`; the
+    benefit is that a bug in transcode handling cannot reach the remux path.
+  - **Recommendation: A.** It follows what B6c did (one token grammar, `api.md` §Transcode
+    URLs extended by one column), keeps G11 closed by design, and adds no route. B only
+    pays off if the dash handler's token parsing turns out to be entangled with remux;
+    check that first (read the `/dash/` route parser) before choosing.
+  - Either way, TG-D4 below covers the 404s and `CanServe` rows; add one case per
+    option's spelling when the item starts. This does not start B6d: the gate below is
+    still unwritten as tests.
 - **Gate to start**: TG-D1 dash.js plays a `-q` stream for `avc_aac.mp4`, `hevc_aac.mp4` and
   the real-world fixture; TG-D2 seek splice per representation, same tolerances as B6c;
   TG-D3 audio and video representations stay in sync after a seek (presentation offset
@@ -831,6 +883,47 @@ seam that reverses it.
 
 **Done:** D11 is now in PLAN.md §9 with its cost and the C6 pointer, so the
 performance workstream starts from the register rather than from memory.
+
+### C7. Logging through the embedder's logger, at levels (added 2026-10-27, owner intent)
+
+Intent (owner): the project that imports vod passes a logger and sets its level, and vod
+emits logs according to that logger. Hooks stay for structured events; they are not the
+logging channel.
+
+- **Measured gaps** (b6-followups, 2026-10-27):
+  - Every per-request line is `Info`. `vod.go` adapts `Options.Logger` with
+    `slog.NewLogLogger(handler, slog.LevelInfo)` so the text of the `*log.Logger` lines
+    survives, so a 200, a 404 and a failed body write all log at the same level and an
+    embedder cannot hide the first and keep the last (`internal/httpx/server/server.go`).
+  - Some lines skip the logger: `internal/httpx/engine.go` (a subtitle track dropped over
+    the cue or byte cap, or whose cue payloads failed to read) and
+    `internal/httpx/indexwire.go` (index read, encode and write errors) call the global
+    `log.Printf`, so `Options.Logger` and its level never apply.
+  - The transcode manager logs problems only (`internal/transcode/session`, slog). A run
+    start, a normal end and the ffmpeg spawn leave no line; only the `OnTranscode` hook
+    sees them. An `error` end keeps just the first stderr line, in `Err`.
+  - The `Options.Logger` comment says "startup-level diagnostics and panic reports from
+    Hooks", which is out of date.
+  - `cmd/vod` builds a plain `log.Logger` and has no level flag.
+- **Proposed levels** (to confirm when the item starts): 2xx and 304 requests `Debug`; 4xx
+  `Info`; 5xx `Error`; a failed body write `Warn`; transcode run start and a normal end
+  `Info`, an `error` end `Warn` with the redacted stderr tail, ffmpeg spawn `Debug`; a
+  `reject` (busy) `Info`. Attributes are structured (`slog.Attr`), and no line carries a
+  URL token, a storage identifier or a full ffmpeg argument list.
+- **Open decision**: the per-request text may change when it becomes structured; anything
+  that matches the old text (scripts, tests) breaks. Owner to say whether that is fine.
+- **Gate to start**: this entry and the gate below, written. **Gate to finish**:
+  - with a capture handler at `Warn`, a full playback session (master, index, segments, a
+    Range request, a 404) and a transcode run produce no output, except the 5xx and
+    failure cases the test provokes on purpose;
+  - at `Debug`, each served segment logs exactly one request line and each transcode run
+    logs its start and its end;
+  - with the global `log` output set to a buffer, nothing is written to it during
+    requests, index reads, subtitle caps or a transcode run (this fails today);
+  - a test table pins the status-to-level mapping above;
+  - `Options.Logger` documents what it receives; `cmd/vod` takes a `-log-level` flag;
+  - `make ci` and `make check-transcode` stay green.
+- **Not started.**
 
 ---
 
