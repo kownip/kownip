@@ -29,6 +29,10 @@ type Server struct {
 	handler http.Handler
 }
 
+// SpecVersion is info.version of api/openapi.yaml, the contract this binary
+// serves. openapi_test.go fails when the two drift apart.
+const SpecVersion = "0.5.0"
+
 func New(a *app.App) *Server {
 	log := a.Logger
 	mux := api.NewMux()
@@ -46,9 +50,17 @@ func New(a *app.App) *Server {
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 	a.Activity.Routes(mux)
 	dashboard.New(dashboard.Sources{
-		Ping:      a.DB.PingContext,
-		Libraries: a.Store.ListLibraries,
-		Jobs:      a.Jobs.List,
+		Ping:          a.DB.PingContext,
+		Libraries:     a.Store.ListLibraries,
+		LibraryCounts: a.Store.LibraryCounts,
+		Server: func() dashboard.ServerInfo {
+			return dashboard.ServerInfo{
+				Version:     app.BuildVersion(),
+				SpecVersion: SpecVersion,
+				StartedAt:   a.StartedAt,
+			}
+		},
+		Jobs: a.Jobs.List,
 		Activity: func(limit int) ([]any, int64) {
 			events, dropped := a.Activity.Recent(limit)
 			out := make([]any, len(events))

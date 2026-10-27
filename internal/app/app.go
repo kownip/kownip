@@ -66,6 +66,8 @@ type App struct {
 	// TranscodeLimit is the transcode admission limiter the playback endpoint
 	// consults. It counts viewers and tracks vod's running processes.
 	TranscodeLimit *admission.Limiter
+	// StartedAt is when this App was built; the dashboard reports uptime from it.
+	StartedAt time.Time
 
 	ownsEngine    bool
 	stopScheduler func()
@@ -185,6 +187,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Metrics:     registry,
 
 		TranscodeLimit: limit,
+		StartedAt:      time.Now().UTC(),
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.4.0
+  version: 0.5.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -80,15 +80,15 @@ paths:
         One call that gives KOW everything its
         first screen needs, so the browser does not stitch several calls
         together. Every field is built from data moss already has: the database
-        ping from `/healthz`, the job list, the activity ring and the library
-        list. Library item counts are not available today (the store has no
-        count queries), so they are not in this shape; add them here when the
-        store can answer them.
+        ping from `/healthz`, the job list, the activity ring, the library
+        list, per-library item counts, and the build and start time of the
+        running server.
 
         A section that cannot be built is reported in `unavailable` and left
-        out of the body, so one failing part does not hide the rest. Today only
-        `libraries` can fail this way. A database that does not answer shows as
-        `health.status: unhealthy` and the response is still 200.
+        out of the body, so one failing part does not hide the rest. Today
+        `libraries` and `library_counts` can fail this way. A database that
+        does not answer shows as `health.status: unhealthy` and the response is
+        still 200.
       tags: [admin]
       security:
         - adminToken: []
@@ -1478,23 +1478,52 @@ components:
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
-        be built (today only `libraries`); each is then absent.
+        be built (`libraries` or `library_counts`); each is then absent.
       type: object
-      required: [generated_at, unavailable, health, jobs, activity]
+      required: [generated_at, unavailable, health, server, jobs, activity]
       properties:
         generated_at: { type: string, format: date-time }
         unavailable:
           type: array
-          items: { type: string, enum: [libraries] }
+          items: { type: string, enum: [libraries, library_counts] }
         health:
           type: object
           required: [status]
           properties:
             status: { type: string, enum: [ok, unhealthy] }
+        server:
+          type: object
+          description: The running binary. Always present.
+          required: [version, spec_version, uptime_s, started_at]
+          properties:
+            version: { type: string, description: Build version, or `dev`. }
+            spec_version:
+              type: string
+              description: "`info.version` of the OpenAPI spec this build serves."
+            uptime_s:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Whole seconds since the server was built.
+            started_at: { type: string, format: date-time }
         libraries:
           type: array
           description: Same shape as `listLibraries` items.
           items: { $ref: "#/components/schemas/Library" }
+        library_counts:
+          type: array
+          description: One entry per library, including libraries with no items.
+          items:
+            type: object
+            required: [library_id, movies, series, episodes, files, unprobed, unmatched]
+            properties:
+              library_id: { type: string }
+              movies: { type: integer, description: Movies in a movie library, 0 otherwise. }
+              series: { type: integer }
+              episodes: { type: integer }
+              files: { type: integer, description: Live video files. }
+              unprobed: { type: integer, description: Live files not probed yet. }
+              unmatched: { type: integer, description: Movies plus series with match_status unmatched. }
         jobs:
           type: object
           required: [running, recent]

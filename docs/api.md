@@ -78,5 +78,3 @@ Nothing runs it automatically yet: the repo has no CI.
 - `/api/` is the JSON 404 for unknown paths under it; it has no operation.
 - Under `/video/`, only the token segment is part of the contract. The paths
   below it belong to vod (`docs/vod-contract.md`).
-- `GET /api/v1/admin/dashboard` leaves out library item counts,
-  because the store cannot count items today.

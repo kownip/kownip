@@ -59,6 +59,17 @@ func loadSpec(t *testing.T) (doc map[string]any, ops map[string]specOperation) {
 	return doc, ops
 }
 
+func TestSpecVersionMatchesConst(t *testing.T) {
+	doc, _ := loadSpec(t)
+	info, ok := doc["info"].(map[string]any)
+	if !ok {
+		t.Fatal("spec has no info object")
+	}
+	if got := info["version"]; got != SpecVersion {
+		t.Errorf("api/openapi.yaml info.version = %v, server.SpecVersion = %q", got, SpecVersion)
+	}
+}
+
 func TestSpecMatchesRoutes(t *testing.T) {
 	e := newEnv(t, &fakeEngine{})
 	_, ops := loadSpec(t)

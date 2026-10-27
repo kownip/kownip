@@ -25,10 +25,21 @@ const (
 
 // Section names reported in "unavailable".
 const (
-	sectionLibraries = "libraries"
-	sectionJobs      = "jobs"
-	sectionActivity  = "activity"
+	sectionLibraries     = "libraries"
+	sectionLibraryCounts = "library_counts"
+	sectionJobs          = "jobs"
+	sectionActivity      = "activity"
 )
+
+// ServerInfo describes the running binary.
+type ServerInfo struct {
+	// Version is the moss build version.
+	Version string
+	// SpecVersion is info.version of the API spec this build serves.
+	SpecVersion string
+	// StartedAt is when the server was built, not the time of a request.
+	StartedAt time.Time
+}
 
 // Sources is everything the dashboard reads.
 type Sources struct {
@@ -36,6 +47,10 @@ type Sources struct {
 	Ping func(ctx context.Context) error
 	// Libraries lists every library.
 	Libraries func(ctx context.Context) ([]catalog.Library, error)
+	// LibraryCounts returns item counts per library, in ListLibraries order.
+	LibraryCounts func(ctx context.Context) ([]catalog.LibraryCounts, error)
+	// Server reports the build and start time shown in the server section.
+	Server func() ServerInfo
 	// Jobs lists jobs, newest first.
 	Jobs func() []jobs.Job
 	// Activity returns up to limit recent events, newest first, and the
@@ -80,6 +95,23 @@ type jobsJSON struct {
 	Recent  []jobs.Job `json:"recent"`
 }
 
+type libraryCountJSON struct {
+	LibraryID string `json:"library_id"`
+	Movies    int    `json:"movies"`
+	Series    int    `json:"series"`
+	Episodes  int    `json:"episodes"`
+	Files     int    `json:"files"`
+	Unprobed  int    `json:"unprobed"`
+	Unmatched int    `json:"unmatched"`
+}
+
+type serverJSON struct {
+	Version     string    `json:"version"`
+	SpecVersion string    `json:"spec_version"`
+	UptimeS     int64     `json:"uptime_s"`
+	StartedAt   time.Time `json:"started_at"`
+}
+
 type activityJSON struct {
 	Dropped int64 `json:"dropped"`
 	Recent  []any `json:"recent"`
@@ -88,12 +120,14 @@ type activityJSON struct {
 // response leaves out a section that could not be built; its name is then in
 // Unavailable.
 type response struct {
-	GeneratedAt time.Time      `json:"generated_at"`
-	Unavailable []string       `json:"unavailable"`
-	Health      healthJSON     `json:"health"`
-	Libraries   *[]libraryJSON `json:"libraries,omitempty"`
-	Jobs        *jobsJSON      `json:"jobs,omitempty"`
-	Activity    *activityJSON  `json:"activity,omitempty"`
+	GeneratedAt   time.Time           `json:"generated_at"`
+	Unavailable   []string            `json:"unavailable"`
+	Health        healthJSON          `json:"health"`
+	Server        *serverJSON         `json:"server,omitempty"`
+	Libraries     *[]libraryJSON      `json:"libraries,omitempty"`
+	LibraryCounts *[]libraryCountJSON `json:"library_counts,omitempty"`
+	Jobs          *jobsJSON           `json:"jobs,omitempty"`
+	Activity      *activityJSON       `json:"activity,omitempty"`
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
@@ -119,6 +153,20 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 		resp.Health.Status = "unhealthy"
 	}
 
+	if h.src.Server != nil {
+		info := h.src.Server()
+		uptime := int64(h.now().Sub(info.StartedAt) / time.Second)
+		if uptime < 0 {
+			uptime = 0
+		}
+		resp.Server = &serverJSON{
+			Version:     info.Version,
+			SpecVersion: info.SpecVersion,
+			UptimeS:     uptime,
+			StartedAt:   info.StartedAt.UTC(),
+		}
+	}
+
 	libs, err := h.src.Libraries(r.Context())
 	if err != nil {
 		h.warn("dashboard: list libraries", "error", err)
@@ -132,6 +180,24 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 			})
 		}
 		resp.Libraries = &items
+	}
+
+	if h.src.LibraryCounts != nil {
+		counts, err := h.src.LibraryCounts(r.Context())
+		if err != nil {
+			h.warn("dashboard: library counts", "error", err)
+			resp.Unavailable = append(resp.Unavailable, sectionLibraryCounts)
+		} else {
+			items := make([]libraryCountJSON, 0, len(counts))
+			for _, c := range counts {
+				items = append(items, libraryCountJSON{
+					LibraryID: c.LibraryID, Movies: c.Movies, Series: c.Series,
+					Episodes: c.Episodes, Files: c.Files, Unprobed: c.Unprobed,
+					Unmatched: c.Unmatched,
+				})
+			}
+			resp.LibraryCounts = &items
+		}
 	}
 
 	all := h.src.Jobs()

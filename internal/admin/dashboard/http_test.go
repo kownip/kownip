@@ -1,6 +1,7 @@
 package dashboard
 
 import (
+	"bytes"
 	"context"
 	"encoding/json"
 	"errors"
@@ -19,6 +20,16 @@ func sources() Sources {
 		Libraries: func(context.Context) ([]catalog.Library, error) {
 			return []catalog.Library{{ID: "l1", Name: "Films", Kind: catalog.KindMovies, StorageType: "local", RootPath: "/films"}}, nil
 		},
+		LibraryCounts: func(context.Context) ([]catalog.LibraryCounts, error) {
+			return []catalog.LibraryCounts{{LibraryID: "l1", Movies: 3, Files: 4, Unprobed: 1, Unmatched: 2}}, nil
+		},
+		Server: func() ServerInfo {
+			return ServerInfo{
+				Version:     "1.2.3",
+				SpecVersion: "0.5.0",
+				StartedAt:   time.Date(2026, 10, 23, 11, 0, 0, 0, time.UTC),
+			}
+		},
 		Jobs: func() []jobs.Job {
 			return []jobs.Job{
 				{ID: "j3", State: jobs.StateRunning},
@@ -30,7 +41,7 @@ func sources() Sources {
 	}
 }
 
-func get(t *testing.T, src Sources, query string) (int, map[string]any) {
+func getRaw(t *testing.T, src Sources, query string) (int, []byte) {
 	t.Helper()
 	h := New(src, nil)
 	h.now = func() time.Time { return time.Date(2026, 10, 23, 12, 0, 0, 0, time.UTC) }
@@ -38,11 +49,17 @@ func get(t *testing.T, src Sources, query string) (int, map[string]any) {
 	h.Routes(routerFunc(mux.Handle))
 	rec := httptest.NewRecorder()
 	mux.ServeHTTP(rec, httptest.NewRequest("GET", "/api/v1/admin/dashboard"+query, nil))
+	return rec.Code, rec.Body.Bytes()
+}
+
+func get(t *testing.T, src Sources, query string) (int, map[string]any) {
+	t.Helper()
+	code, raw := getRaw(t, src, query)
 	var body map[string]any
-	if err := json.Unmarshal(rec.Body.Bytes(), &body); err != nil {
-		t.Fatalf("body %q: %v", rec.Body.String(), err)
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatalf("body %q: %v", raw, err)
 	}
-	return rec.Code, body
+	return code, body
 }
 
 type routerFunc func(string, http.Handler)
@@ -70,6 +87,71 @@ func TestDashboard(t *testing.T) {
 	a := body["activity"].(map[string]any)
 	if a["dropped"].(float64) != 4 || len(a["recent"].([]any)) != 0 {
 		t.Errorf("activity = %v", a)
+	}
+	counts := body["library_counts"].([]any)
+	if len(counts) != 1 {
+		t.Fatalf("library_counts = %v", counts)
+	}
+	c := counts[0].(map[string]any)
+	if c["library_id"] != "l1" || c["movies"].(float64) != 3 || c["files"].(float64) != 4 ||
+		c["unprobed"].(float64) != 1 || c["unmatched"].(float64) != 2 {
+		t.Errorf("library_counts[0] = %v", c)
+	}
+	s := body["server"].(map[string]any)
+	if s["version"] != "1.2.3" || s["spec_version"] != "0.5.0" ||
+		s["uptime_s"].(float64) != 3600 || s["started_at"] != "2026-10-23T11:00:00Z" {
+		t.Errorf("server = %v", s)
+	}
+}
+
+func TestDashboardLibraryCountsFail(t *testing.T) {
+	src := sources()
+	src.LibraryCounts = func(context.Context) ([]catalog.LibraryCounts, error) {
+		return nil, errors.New("boom")
+	}
+	status, body := get(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d %v", status, body)
+	}
+	u := body["unavailable"].([]any)
+	if len(u) != 1 || u[0] != "library_counts" {
+		t.Errorf("unavailable = %v", u)
+	}
+	if _, ok := body["library_counts"]; ok {
+		t.Error("library_counts present although unavailable")
+	}
+	for _, key := range []string{"libraries", "jobs", "activity", "server"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("%s missing", key)
+		}
+	}
+}
+
+func TestDashboardEmptyLibraryCounts(t *testing.T) {
+	src := sources()
+	src.LibraryCounts = func(context.Context) ([]catalog.LibraryCounts, error) { return nil, nil }
+	status, raw := getRaw(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d", status)
+	}
+	if !bytes.Contains(raw, []byte(`"library_counts":[]`)) {
+		t.Errorf("empty library_counts is not []: %s", raw)
+	}
+}
+
+func TestDashboardNilOptionalSources(t *testing.T) {
+	src := sources()
+	src.LibraryCounts = nil
+	src.Server = nil
+	status, body := get(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d %v", status, body)
+	}
+	if _, ok := body["server"]; ok {
+		t.Error("server present without a source")
+	}
+	if _, ok := body["library_counts"]; ok {
+		t.Error("library_counts present without a source")
 	}
 }
 
