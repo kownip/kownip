@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.2.0
+  version: 0.3.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -1293,6 +1293,17 @@ components:
         file_id:
           type: string
           description: A specific file of the item. Omit to let moss choose.
+        quality:
+          type: string
+          enum: [original, 1080p, 720p, 480p]
+          default: original
+          description: |
+            `original` plays the file as it is (remux) and transcodes only when
+            the client cannot play it. A preset forces a transcode capped at
+            that height and a matching bitrate. Unknown values, including
+            `auto`, are rejected with `invalid_quality`. When the server has
+            transcoding disabled, selection behaves as it did before this
+            field existed.
     UnavailableTrack:
       type: object
       required: [type, number, reason]
@@ -1323,7 +1334,18 @@ components:
         - unavailable
         - resume_position_ms
         - next_episode
+        - mode
       properties:
+        mode:
+          type: string
+          enum: [remux, transcode]
+          description: How the stream is produced.
+        transcode_reason:
+          type: string
+          enum: [codec_unsupported, quality, burn_subtitle]
+          description: |
+            Why moss chose to transcode. Present only when `mode` is
+            `transcode`.
         url:
           type: string
           description: Signed, relative to the server origin. Open it as it is.

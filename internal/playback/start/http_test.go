@@ -198,6 +198,8 @@ type response struct {
 	FileID           string                       `json:"file_id"`
 	Protocol         vodengine.Protocol           `json:"protocol"`
 	Packager         vodengine.Packager           `json:"packager"`
+	Mode             vodengine.Mode               `json:"mode"`
+	TranscodeReason  selection.TranscodeReason    `json:"transcode_reason"`
 	Tracks           trackSelection               `json:"tracks"`
 	Subtitle         *subtitleRef                 `json:"subtitle"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
@@ -236,6 +238,15 @@ func TestHappyPath(t *testing.T) {
 	}
 	if got.Protocol != vodengine.ProtocolHLS || got.Packager != vodengine.PackagerFMP4 {
 		t.Errorf("target = %s/%s, want hls/fmp4", got.Protocol, got.Packager)
+	}
+	if got.Mode != vodengine.ModeRemux {
+		t.Errorf("mode = %q, want remux", got.Mode)
+	}
+	if got.TranscodeReason != "" {
+		t.Errorf("transcode_reason = %q, want none", got.TranscodeReason)
+	}
+	if !bytes.Contains(raw, []byte(`"mode":"remux"`)) {
+		t.Errorf("mode must always be present, body = %s", raw)
 	}
 	if got.Tracks != (trackSelection{Video: 1, Audio: 1, Subtitle: 0}) {
 		t.Errorf("tracks = %+v", got.Tracks)
@@ -947,6 +958,177 @@ func TestSubtitleLanguageOmitted(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+// engineWithTranscode is a fake engine that advertises both HLS transcodes on
+// top of a remux matrix, like an ffmpeg-backed engine.
+func engineWithTranscode(canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) fakeEngine {
+	return fakeEngine{
+		caps: vodengine.Capabilities{
+			Entries: []vodengine.CapabilityEntry{{
+				Target: vodengine.Target{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerFMP4},
+				Codec:  "h264",
+				Mode:   vodengine.ModeRemux,
+			}},
+			Transcode: &vodengine.TranscodeCapabilities{
+				Targets: []vodengine.Target{
+					{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerFMP4},
+					{Protocol: vodengine.ProtocolHLS, Packager: vodengine.PackagerMPEGTS},
+				},
+				VideoCodecs: []string{"h264"},
+				AudioCodecs: []string{"aac"},
+				MaxHeight:   2160,
+			},
+		},
+		canServe: canServe,
+	}
+}
+
+// modeAware answers remux and transcode targets with their own mode.
+func modeAware(_ *vodengine.MediaInfo, target vodengine.Target) (vodengine.Verdict, error) {
+	if target.Transcode != nil {
+		return vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}, nil
+	}
+	return vodengine.Verdict{OK: true, Mode: vodengine.ModeRemux}, nil
+}
+
+func TestInvalidQuality(t *testing.T) {
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, fakeEngine{}, nil)
+
+	for _, quality := range []string{"auto", "4k", "1080P"} {
+		t.Run(quality, func(t *testing.T) {
+			body := fmt.Sprintf(`{"profile":{"protocols":["hls"],"packagers":["fmp4"]},"quality":%q}`, quality)
+			status, raw := post(t, ts, "m1", body)
+			if status != http.StatusBadRequest {
+				t.Fatalf("status = %d, body = %s", status, raw)
+			}
+			if code := decodeError(t, raw).Error.Code; code != "invalid_quality" {
+				t.Errorf("code = %q, want invalid_quality", code)
+			}
+		})
+	}
+}
+
+func TestQualityPresetTranscodes(t *testing.T) {
+	var spec *vodengine.TranscodeSpec
+	engine := engineWithTranscode(modeAware)
+	engine.locate = func(id string, target vodengine.Target) (string, error) {
+		spec = target.Transcode
+		return "hlsfmp4/" + id + "/master-qh720r4000.m3u8", nil
+	}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engine, nil)
+
+	body := `{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		"quality": "720p"
+	}`
+	status, raw := post(t, ts, "m1", body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Mode != vodengine.ModeTranscode {
+		t.Errorf("mode = %q, want transcode", got.Mode)
+	}
+	if got.TranscodeReason != selection.TranscodeReasonQuality {
+		t.Errorf("transcode_reason = %q, want quality", got.TranscodeReason)
+	}
+	if got.Packager != vodengine.PackagerFMP4 {
+		t.Errorf("packager = %s, want fmp4", got.Packager)
+	}
+	if spec == nil {
+		t.Fatal("Location got no transcode spec")
+	}
+	if spec.MaxHeight != 720 || spec.MaxBitrateBPS != 4_000_000 || spec.VideoCodec != "h264" {
+		t.Errorf("spec = %#v, want h264/720p/4Mbps", *spec)
+	}
+	if want := "/video/" + testToken + "/hlsfmp4/f1/master-qh720r4000.m3u8"; got.URL != want {
+		t.Errorf("url = %q, want %q", got.URL, want)
+	}
+}
+
+func TestQualityRemuxImpossibleFallsBack(t *testing.T) {
+	engine := engineWithTranscode(func(_ *vodengine.MediaInfo, target vodengine.Target) (vodengine.Verdict, error) {
+		if target.Transcode != nil {
+			return vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}, nil
+		}
+		return vodengine.Verdict{
+			Tracks: []vodengine.TrackVerdict{{
+				Index:  0,
+				Served: false,
+				Reason: vodengine.ReasonCodecUnsupportedForTarget,
+			}},
+		}, nil
+	})
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engine, nil)
+
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Mode != vodengine.ModeTranscode {
+		t.Errorf("mode = %q, want transcode", got.Mode)
+	}
+	if got.TranscodeReason != selection.TranscodeReasonCodecUnsupported {
+		t.Errorf("transcode_reason = %q, want codec_unsupported", got.TranscodeReason)
+	}
+}
+
+func TestQualityPresetWithoutTranscodeSection(t *testing.T) {
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, fakeEngine{}, nil)
+
+	body := `{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		"quality": "1080p"
+	}`
+	status, raw := post(t, ts, "m1", body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Mode != vodengine.ModeRemux {
+		t.Errorf("mode = %q, want remux with transcoding disabled", got.Mode)
+	}
+	if got.TranscodeReason != "" {
+		t.Errorf("transcode_reason = %q, want none", got.TranscodeReason)
+	}
+}
+
+func TestQualityMPEGTSOnlyProfile(t *testing.T) {
+	var packager vodengine.Packager
+	engine := engineWithTranscode(modeAware)
+	engine.locate = func(_ string, target vodengine.Target) (string, error) {
+		packager = target.Packager
+		return "hls/f1/master-qh720r4000.m3u8", nil
+	}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engine, nil)
+
+	body := `{
+		"profile": {"protocols": ["hls"], "packagers": ["mpegts"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		"quality": "720p"
+	}`
+	status, raw := post(t, ts, "m1", body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Mode != vodengine.ModeTranscode {
+		t.Errorf("mode = %q, want transcode", got.Mode)
+	}
+	if got.Packager != vodengine.PackagerMPEGTS || packager != vodengine.PackagerMPEGTS {
+		t.Errorf("packager = %s/location %s, want mpegts", got.Packager, packager)
+	}
+}
 
 // mediaInfoWithoutSubtitles is the probe of a file with no subtitle tracks.
 func mediaInfoWithoutSubtitles(t *testing.T, container string) json.RawMessage {

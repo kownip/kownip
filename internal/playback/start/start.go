@@ -150,6 +150,7 @@ type startRequest struct {
 	Profile     *selection.ClientProfile `json:"profile"`
 	Preferences selection.Preferences    `json:"preferences"`
 	FileID      string                   `json:"file_id"`
+	Quality     string                   `json:"quality"`
 }
 
 type trackSelection struct {
@@ -175,6 +176,8 @@ type startResponse struct {
 	FileID           string                       `json:"file_id"`
 	Protocol         vodengine.Protocol           `json:"protocol"`
 	Packager         vodengine.Packager           `json:"packager"`
+	Mode             vodengine.Mode               `json:"mode"`
+	TranscodeReason  selection.TranscodeReason    `json:"transcode_reason,omitempty"`
 	Tracks           trackSelection               `json:"tracks"`
 	Subtitle         *subtitleRef                 `json:"subtitle"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
@@ -197,6 +200,10 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err := req.Preferences.Validate(); err != nil {
 		return api.BadRequest("invalid_preferences", "%v", err)
+	}
+	quality, err := selection.ParseQuality(req.Quality)
+	if err != nil {
+		return api.BadRequest("invalid_quality", "%v", err)
 	}
 
 	itemID := r.PathValue("id")
@@ -223,7 +230,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("start: decode media info for file %s: %w", file.ID, err)
 	}
 
-	sel, err := selection.Select(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, h.engine.CanServe)
+	sel, err := selection.Select(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, quality, h.engine.CanServe)
 	if err != nil {
 		if errors.Is(err, selection.ErrCannotPlay) {
 			return cannotPlay(err)
@@ -256,14 +263,16 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	token := h.signer.Issue(file.ID, h.ttl, now)
 	rel := strings.TrimPrefix(location, "/")
 	resp := startResponse{
-		URL:         "/video/" + token + "/" + rel,
-		ExpiresAt:   expires.UTC().Format(time.RFC3339),
-		FileID:      file.ID,
-		Protocol:    sel.Target.Protocol,
-		Packager:    sel.Target.Packager,
-		Tracks:      trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
-		Subtitle:    assSubtitle(&info, sel.Subtitle, rel, token),
-		Unavailable: unavailable,
+		URL:             "/video/" + token + "/" + rel,
+		ExpiresAt:       expires.UTC().Format(time.RFC3339),
+		FileID:          file.ID,
+		Protocol:        sel.Target.Protocol,
+		Packager:        sel.Target.Packager,
+		Mode:            sel.Mode,
+		TranscodeReason: sel.TranscodeReason,
+		Tracks:          trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
+		Subtitle:        assSubtitle(&info, sel.Subtitle, rel, token),
+		Unavailable:     unavailable,
 	}
 	if h.progress != nil {
 		if ms, ok := h.progress.ResumePosition(r.Context(), item.OwnerKind, itemID); ok {
