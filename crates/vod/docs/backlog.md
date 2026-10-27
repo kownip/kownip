@@ -556,8 +556,9 @@ H.264/AAC only, software only. DASH and hardware encoders stay out (Phase 3).
     (the track `elst` holds an empty edit of K·D + 10 s), and the mov muxer rebases every
     run to `tfdt = 0`, so the +10 s offset lives only in the init.
   - `-hls_segment_options movflags=+frag_discont+negative_cts_offsets` fixes both:
-    `init.mp4` is **byte-identical** for K = 0, 1, 2 (360p) and K = 0, 3, 14 (720p), has no
-    edit list, `tfdt` is absolute (K·D + 10 s), and the first video PTS equals `tfdt`
+    `init.mp4` is **byte-identical** for K = 0, 1, 2 (360p) and K = 0, 3, 14 (720p), carries
+    only a no-op edit list entry (`media_time` 0, the same for every K; the test refuses any
+    other `media_time`), `tfdt` is absolute (K·D + 10 s), and the first video PTS equals `tfdt`
     (cts of the first sample is 0; later B-frames carry negative cts, `trun` version 1).
   - Timestamps match the MPEG-TS path: 30 fps source, first video PTS 10 + K·4 s exactly,
     one sync sample and it is first; splice against the K = 0 run: video 0.000 ms, audio
