@@ -884,6 +884,47 @@ seam that reverses it.
 **Done:** D11 is now in PLAN.md §9 with its cost and the C6 pointer, so the
 performance workstream starts from the register rather than from memory.
 
+### C7. Logging through the embedder's logger, at levels (added 2026-10-27, owner intent)
+
+Intent (owner): the project that imports vod passes a logger and sets its level, and vod
+emits logs according to that logger. Hooks stay for structured events; they are not the
+logging channel.
+
+- **Measured gaps** (b6-followups, 2026-10-27):
+  - Every per-request line is `Info`. `vod.go` adapts `Options.Logger` with
+    `slog.NewLogLogger(handler, slog.LevelInfo)` so the text of the `*log.Logger` lines
+    survives, so a 200, a 404 and a failed body write all log at the same level and an
+    embedder cannot hide the first and keep the last (`internal/httpx/server/server.go`).
+  - Some lines skip the logger: `internal/httpx/engine.go` (a subtitle track dropped over
+    the cue or byte cap, or whose cue payloads failed to read) and
+    `internal/httpx/indexwire.go` (index read, encode and write errors) call the global
+    `log.Printf`, so `Options.Logger` and its level never apply.
+  - The transcode manager logs problems only (`internal/transcode/session`, slog). A run
+    start, a normal end and the ffmpeg spawn leave no line; only the `OnTranscode` hook
+    sees them. An `error` end keeps just the first stderr line, in `Err`.
+  - The `Options.Logger` comment says "startup-level diagnostics and panic reports from
+    Hooks", which is out of date.
+  - `cmd/vod` builds a plain `log.Logger` and has no level flag.
+- **Proposed levels** (to confirm when the item starts): 2xx and 304 requests `Debug`; 4xx
+  `Info`; 5xx `Error`; a failed body write `Warn`; transcode run start and a normal end
+  `Info`, an `error` end `Warn` with the redacted stderr tail, ffmpeg spawn `Debug`; a
+  `reject` (busy) `Info`. Attributes are structured (`slog.Attr`), and no line carries a
+  URL token, a storage identifier or a full ffmpeg argument list.
+- **Open decision**: the per-request text may change when it becomes structured; anything
+  that matches the old text (scripts, tests) breaks. Owner to say whether that is fine.
+- **Gate to start**: this entry and the gate below, written. **Gate to finish**:
+  - with a capture handler at `Warn`, a full playback session (master, index, segments, a
+    Range request, a 404) and a transcode run produce no output, except the 5xx and
+    failure cases the test provokes on purpose;
+  - at `Debug`, each served segment logs exactly one request line and each transcode run
+    logs its start and its end;
+  - with the global `log` output set to a buffer, nothing is written to it during
+    requests, index reads, subtitle caps or a transcode run (this fails today);
+  - a test table pins the status-to-level mapping above;
+  - `Options.Logger` documents what it receives; `cmd/vod` takes a `-log-level` flag;
+  - `make ci` and `make check-transcode` stay green.
+- **Not started.**
+
 ---
 
 ## D. Coverage debts (harness, not port)
