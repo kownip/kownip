@@ -31,6 +31,9 @@ once. Scan and metadata jobs are counted separately; extra jobs are accepted in 
 `queued` and start in FIFO order as slots free. A job can be paused, resumed or canceled
 through `/api/v1/jobs/{id}/pause`, `/resume` and `/cancel`.
 
+`MOSS_JOB_LOG_ENTRIES` (default 500, minimum 1) caps how many log entries each job
+keeps; the oldest are dropped once the cap is reached.
+
 A first session, with a media directory of movies named like `Dune (2021).mkv`:
 
 ```sh

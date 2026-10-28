@@ -45,8 +45,12 @@ type Config struct {
 	// separately) running at once, MOSS_JOB_CONCURRENCY. Further jobs wait in
 	// FIFO order. It must be at least 1.
 	JobConcurrency int
-	SigningKey     secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
-	TMDBAPIKey     secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// JobLogEntries caps the log entries kept per job, MOSS_JOB_LOG_ENTRIES.
+	// The oldest entries are dropped once the cap is reached. It must be at
+	// least 1.
+	JobLogEntries int
+	SigningKey    secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	TMDBAPIKey    secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
@@ -60,6 +64,10 @@ const DefaultPlaybackLinkTTL = 6 * time.Hour
 // refresh jobs) may run at once.
 const DefaultJobConcurrency = 2
 
+// DefaultJobLogEntries is how many log entries one job keeps before the oldest
+// are dropped.
+const DefaultJobLogEntries = 500
+
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
@@ -70,6 +78,7 @@ func Load() (Config, error) {
 		LogLevel:       strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
 		FFmpegPath:     env("MOSS_FFMPEG_PATH", ""),
 		JobConcurrency: DefaultJobConcurrency,
+		JobLogEntries:  DefaultJobLogEntries,
 	}
 	var err error
 	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
@@ -125,6 +134,13 @@ func Load() (Config, error) {
 		}
 		cfg.JobConcurrency = n
 	}
+	if raw := env("MOSS_JOB_LOG_ENTRIES", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_JOB_LOG_ENTRIES %q: %w", raw, err)
+		}
+		cfg.JobLogEntries = n
+	}
 	return cfg, nil
 }
 
@@ -145,6 +161,9 @@ func (c Config) Validate() error {
 	}
 	if c.JobConcurrency < 1 {
 		errs = append(errs, errors.New("config: MOSS_JOB_CONCURRENCY must be at least 1"))
+	}
+	if c.JobLogEntries < 1 {
+		errs = append(errs, errors.New("config: MOSS_JOB_LOG_ENTRIES must be at least 1"))
 	}
 
 	if c.HTTPAddr == "" {

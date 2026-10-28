@@ -26,6 +26,7 @@ var allEnv = []string{
 	"MOSS_TRANSCODE_MAX_CONCURRENT",
 	"MOSS_TRANSCODE_MAX_STREAMS",
 	"MOSS_JOB_CONCURRENCY",
+	"MOSS_JOB_LOG_ENTRIES",
 	"MOSS_SIGNING_KEY",
 	"MOSS_SIGNING_KEY_FILE",
 	"MOSS_TMDB_API_KEY",
@@ -63,6 +64,7 @@ func TestLoad(t *testing.T) {
 				PlaybackLinkTTL:  DefaultPlaybackLinkTTL,
 				TranscodeWorkDir: filepath.Join("data", "transcode"),
 				JobConcurrency:   DefaultJobConcurrency,
+				JobLogEntries:    DefaultJobLogEntries,
 			},
 		},
 		{
@@ -81,6 +83,7 @@ func TestLoad(t *testing.T) {
 				"MOSS_TRANSCODE_MAX_CONCURRENT": "2",
 				"MOSS_TRANSCODE_MAX_STREAMS":    "3",
 				"MOSS_JOB_CONCURRENCY":          "3",
+				"MOSS_JOB_LOG_ENTRIES":          "1000",
 				"MOSS_SIGNING_KEY":              "secret",
 			},
 			want: Config{
@@ -97,6 +100,7 @@ func TestLoad(t *testing.T) {
 				TranscodeMaxConcurrent: 2,
 				TranscodeMaxStreams:    3,
 				JobConcurrency:         3,
+				JobLogEntries:          1000,
 				SigningKey:             secrets.New("secret"),
 			},
 		},
@@ -221,6 +225,7 @@ func TestValidate(t *testing.T) {
 		LogLevel:       "info",
 		SigningKey:     secrets.New("secret"),
 		JobConcurrency: DefaultJobConcurrency,
+		JobLogEntries:  DefaultJobLogEntries,
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid Config: %v", err)
@@ -243,6 +248,8 @@ func TestValidate(t *testing.T) {
 		{name: "negative max streams", mutate: func(c *Config) { c.TranscodeMaxStreams = -1 }, wantErr: "MOSS_TRANSCODE_MAX_STREAMS"},
 		{name: "zero job concurrency", mutate: func(c *Config) { c.JobConcurrency = 0 }, wantErr: "MOSS_JOB_CONCURRENCY"},
 		{name: "negative job concurrency", mutate: func(c *Config) { c.JobConcurrency = -1 }, wantErr: "MOSS_JOB_CONCURRENCY"},
+		{name: "zero job log entries", mutate: func(c *Config) { c.JobLogEntries = 0 }, wantErr: "MOSS_JOB_LOG_ENTRIES"},
+		{name: "negative job log entries", mutate: func(c *Config) { c.JobLogEntries = -1 }, wantErr: "MOSS_JOB_LOG_ENTRIES"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
