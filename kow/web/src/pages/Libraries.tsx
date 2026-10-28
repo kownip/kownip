@@ -364,27 +364,10 @@ export function Libraries() {
             the view tools and the page actions. A divider stands between two groups that both have
             something in them, so an empty selection never leaves one on its own. */}
         <div className="toolbar-tools">
-          <div className="tool-group bulk">
-            <button
-              ref={selectAll}
-              type="button"
-              className="icon-btn bulk-select"
-              aria-label={selectAllLabel}
-              aria-pressed={allVisibleSelected}
-              disabled={shown.length === 0}
-              onClick={toggleAllVisible}
-            >
-              <SelectAllIcon />
-              <Tip>{selectAllLabel}</Tip>
-            </button>
-            <span className="sr" aria-live="polite">
-              {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
-            </span>
-          </div>
-          <span className="tool-divider" aria-hidden="true" />
           {selectedCount > 0 && (
             <>
               <div className="tool-group bulk">
+                <span className="sel-count">{selectedCount} selected</span>
                 <button
                   type="button"
                   className="icon-btn"
@@ -414,7 +397,6 @@ export function Libraries() {
                   <TrashIcon />
                   <Tip>{bulkAction('Remove')}</Tip>
                 </button>
-                <span className="sel-count">{selectedCount} selected</span>
                 <button
                   type="button"
                   className="icon-btn bulk-clear"
@@ -428,6 +410,24 @@ export function Libraries() {
               <span className="tool-divider" aria-hidden="true" />
             </>
           )}
+          <div className="tool-group bulk">
+            <button
+              ref={selectAll}
+              type="button"
+              className="icon-btn bulk-select"
+              aria-label={selectAllLabel}
+              aria-pressed={allVisibleSelected}
+              disabled={shown.length === 0}
+              onClick={toggleAllVisible}
+            >
+              <SelectAllIcon />
+              <Tip>{selectAllLabel}</Tip>
+            </button>
+            <span className="sr" aria-live="polite">
+              {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
+            </span>
+          </div>
+          <span className="tool-divider" aria-hidden="true" />
           <div className="tool-group">
             <button
               type="button"

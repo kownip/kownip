@@ -552,8 +552,8 @@ test('the toolbar leads with the count and note, then the action groups, each di
   expect(dividers()[0]).toHaveAttribute('aria-hidden', 'true')
 
   fireEvent.click(selectAll)
-  expect(follows(selectAll, bulkButton('Scan 3 selected libraries'))).toBe(true)
-  expect(follows(bulkButton('Clear selection'), add)).toBe(true)
+  expect(follows(bulkButton('Scan 3 selected libraries'), selectAll)).toBe(true)
+  expect(follows(bulkButton('Clear selection'), selectAll)).toBe(true)
   expect(follows(add, filter)).toBe(true)
   expect(dividers()).toHaveLength(3)
 })
