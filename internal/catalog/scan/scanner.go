@@ -14,6 +14,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/catalog"
+	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/storage/local"
 	"github.com/kownip/moss/internal/vodengine"
 )
@@ -127,6 +128,12 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	if report == nil {
 		report = func(Progress) {}
 	}
+	// Per-file lines go to the job's log ring. A scan run outside a job (the
+	// scheduler) has no ring, so they are discarded.
+	log := jobs.Logger(ctx)
+	if log == nil {
+		log = slog.New(slog.DiscardHandler)
+	}
 	var res Result
 	lib, err := s.store.GetLibrary(ctx, libraryID)
 	if err != nil {
@@ -193,6 +200,9 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 				return res, fmt.Errorf("scan: %w", err)
 			}
 			res.Added++
+			if jobs.Sample(i) {
+				log.Info("scan: file added", "path", d.rel)
+			}
 			toProbe = append(toProbe, f)
 		case ex.Version != version:
 			s.engine.Invalidate(ex.ID)
@@ -202,17 +212,26 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 				return res, fmt.Errorf("scan: %w", err)
 			}
 			res.Updated++
+			if jobs.Sample(i) {
+				log.Info("scan: file changed", "path", d.rel, "reason", "modified")
+			}
 			toProbe = append(toProbe, ex)
 		case ex.ProbedAt.IsZero():
 			// An earlier probe failed; try again.
 			ex.RemovedAt = time.Time{}
 			res.Updated++
+			if jobs.Sample(i) {
+				log.Info("scan: file changed", "path", d.rel, "reason", "probe retry")
+			}
 			toProbe = append(toProbe, ex)
 		case ex.Removed():
 			if err := s.store.MarkFileRestored(ctx, ex.ID); err != nil {
 				return res, fmt.Errorf("scan: %w", err)
 			}
 			res.Restored++
+			if jobs.Sample(i) {
+				log.Info("scan: file restored", "path", d.rel)
+			}
 		default:
 			res.Unchanged++
 		}
@@ -221,7 +240,7 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 
 	// Phase 2, concurrent: probe and record.
 	report(Progress{Phase: "probing", Found: res.Found, ToProbe: len(toProbe), PhaseTotal: len(toProbe)})
-	res.addFailures(s.probeAll(ctx, toProbe, func(done int) {
+	res.addFailures(s.probeAll(ctx, toProbe, log, func(done int) {
 		report(Progress{
 			Phase: "probing", Found: res.Found, ToProbe: len(toProbe), Probed: done,
 			PhaseDone: done, PhaseTotal: len(toProbe),
@@ -250,6 +269,9 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 			return res, fmt.Errorf("scan: %w", err)
 		}
 		res.Removed++
+		if jobs.Sample(res.Removed - 1) {
+			log.Info("scan: file removed", "path", ex.RelPath)
+		}
 	}
 	report(Progress{
 		Phase: "cleaning", Found: res.Found, ToProbe: len(toProbe), Probed: len(toProbe),
@@ -266,6 +288,10 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	if err := s.store.TouchScan(ctx, lib.ID, now); err != nil {
 		return res, fmt.Errorf("scan: %w", err)
 	}
+	log.Info("scan: finished",
+		"found", res.Found, "added", res.Added, "updated", res.Updated,
+		"unchanged", res.Unchanged, "restored", res.Restored,
+		"removed", res.Removed, "purged", res.Purged, "failed", res.FailedTotal)
 	return res, nil
 }
 
@@ -306,7 +332,7 @@ func (s *Scanner) movieFor(ctx context.Context, libraryID string, p ParsedMovie,
 
 // probeAll probes files with a pool of workers and returns the failures.
 // onProbed is told how many files are done after each one, in order.
-func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile, onProbed func(done int)) []FileError {
+func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile, log *slog.Logger, onProbed func(done int)) []FileError {
 	workers := s.Workers
 	if workers < 1 {
 		workers = 1
@@ -319,16 +345,20 @@ func (s *Scanner) probeAll(ctx context.Context, files []catalog.VideoFile, onPro
 		queue  = make(chan catalog.VideoFile)
 	)
 	finish := func(rel string, err error) {
-		if err != nil {
-			s.Logger.Warn("scan: probe failed", "path", rel, "error", err)
-		}
 		mu.Lock()
-		defer mu.Unlock()
+		at := done
+		done++
 		if err != nil {
 			failed = append(failed, FileError{RelPath: rel, Message: err.Error()})
 		}
-		done++
 		onProbed(done)
+		mu.Unlock()
+		if err != nil {
+			s.Logger.Warn("scan: probe failed", "path", rel, "error", err)
+			if jobs.Sample(at) {
+				log.Warn("scan: probe failed", "path", rel, "error", err)
+			}
+		}
 	}
 	for i := 0; i < workers; i++ {
 		wg.Add(1)

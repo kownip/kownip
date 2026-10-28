@@ -244,6 +244,34 @@ func TestManagerStartLibraryReportsRunningJob(t *testing.T) {
 	f.waitDone(first.ID)
 }
 
+func TestManagerLogsMetadataOutcomes(t *testing.T) {
+	f := newManagerFixture(t, nil, 2)
+	started, err := f.m.Start(context.Background(), "lib1")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job := f.waitDone(started.ID); job.Result.Unmatched != 2 {
+		t.Fatalf("result = %+v, want two unmatched movies", job.Result)
+	}
+
+	page, ok := f.runner.Logs(started.ID, 0, 100)
+	if !ok {
+		t.Fatal("no log for the finished refresh")
+	}
+	counts := map[string]int{}
+	for _, e := range page.Items {
+		counts[e.Message]++
+	}
+	if counts["metadata: no match"] != 2 || counts["metadata: finished"] != 1 {
+		t.Errorf("log messages = %v", counts)
+	}
+	summary := page.Items[len(page.Items)-1]
+	if summary.Message != "metadata: finished" || summary.Fields["unmatched"] != int64(2) ||
+		summary.Fields["matched"] != int64(0) || summary.Fields["skipped"] != int64(0) {
+		t.Errorf("summary = %+v", summary)
+	}
+}
+
 func TestManagerOnlySeesMetadataJobs(t *testing.T) {
 	f := newManagerFixture(t, nil, 0)
 	release := make(chan struct{})

@@ -28,9 +28,11 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 6.3 Postgres contract tests
 - [x] 6.4 Metrics (only if wanted)
 - [ ] 7.1 PGS subtitles for client-side rendering (blocked on a vod route; see Phase 7)
-- [ ] 8.1 Transcode in the playback request (blocked on vod transcode; see Phase 8)
-- [ ] 8.2 Transcode admission limit and metrics (after 8.1)
-- [ ] 8.3 Subtitle burn-in (after 8.1; PGS)
+- [x] 8.0 Wire the vod transcode engine (vod B6 merged 2026-10-27; see Phase 8)
+- [x] 8.1 Transcode in the playback request (after 8.0)
+- [x] 8.2 Transcode admission limit and metrics (after 8.1)
+- [x] 8.3 Subtitle burn-in (after 8.1; PGS)
+- [x] 9.1 Per-job log ring and polling endpoint (see Phase 9)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
@@ -42,7 +44,8 @@ patch, delete), scan, jobs, movie and show browse, artwork, signed playback link
 (movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
 links (no authentication).
 
-Not built: web UI (deferred), accounts, transcode (vod-dependent, vod backlog B6).
+Not built: web UI (deferred), accounts, transcode (vod's side, backlog B6, is merged for HLS with MPEG-TS or
+fMP4; moss's side is Phase 8).
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -300,19 +303,37 @@ the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it
   PGS chosen and URL shape; unavailable list unchanged for VobSub.
 - Needs from vod: the route, its caps and 404 rules, and the `SubtitleFormat` value for PGS (`pgs`).
 
-## Phase 8: transcode (blocked on vod)
+## Phase 8: transcode (vod B6 merged 2026-10-27)
 
 Decided 2026-10-23: vod owns the encoder (it runs ffmpeg or equivalent itself); moss decides policy and
 never touches an encoder. Software H.264 first; hardware acceleration is a priority but comes later. The user
 chooses the quality. Automatic quality is backlog. vod tracks transcode as its backlog B6 (vod B5 is
-thumbnails); `Mode "transcode"` is reserved in `../vod/docs/api.md` and never returned.
+thumbnails); `Mode "transcode"` is returned by `CanServe` for a `Target` that carries a transcode spec.
 
-What vod must provide (moss builds against a fake engine until it does): an optional transcode spec on
-`Target` (output video codec, max height, max bitrate, subtitle track to burn in), `CanServe` returning
-`Mode: "transcode"` with per-track reasons, capability entries saying which transcodes exist, `Location`
-encoding the spec in the URL tokens (so cache keys and signed links stay consistent), on-demand segments
-with the playlist listing every segment up front (a seek starts the encoder at that segment), idle-session
-teardown, session start/end hooks, and a cache size cap with eviction.
+What vod provides now (merged to vod `main`, 2026-10-27; see `../vod/docs/library.md` "Transcoding"): an
+optional `Transcode` spec on `Target` (output video codec, max height, max bitrate, subtitle track to burn
+in), `CanServe` returning `Mode: "transcode"` with per-track reasons, capability entries and a
+`Capabilities().Transcode` section (nil when ffmpeg is not configured), `Location` encoding the spec in the
+URL tokens (so cache keys and signed links stay consistent), on-demand segments with the playlist listing every
+segment up front (a seek starts the encoder at that segment), idle-session teardown, a `Hooks.OnTranscode`
+event for each ffmpeg run (start and end), and a cache size cap with eviction. Output is H.264/AAC over HLS,
+as MPEG-TS (`hls+mpegts`) or fMP4 (`hls+fmp4`). Not yet: DASH (vod B6d), hardware encoders, HDR sources
+(refused), automatic quality. vod's `MaxConcurrent` counts ffmpeg processes, not viewers: viewers of one stream
+share a run.
+
+### 8.0 Wire the vod transcode engine
+
+- Config: `MOSS_FFMPEG_PATH` (empty disables transcoding; every playback answer stays remux), a work
+  directory, a segment cache size and a maximum number of ffmpeg processes. They map to vod's
+  `TranscodeOptions`. vod's init cache reuses the `IndexDB` handle moss already passes, so there is no
+  extra database setting.
+- Bump the vod dependency to the merged `main`. Do not edit the `replace ... => ../vod` directive to make a
+  worktree build.
+- Extend `vodengine/stub` to return transcode capability rows and transcode verdicts, so the contract tests
+  in `internal/app/contract_test.go` cover them.
+- Log the effective settings at startup and fail `New` on a bad ffmpeg, as vod does.
+- Tests: transcoding off by default; `Capabilities().Transcode` nil without ffmpeg; the stub and the real
+  engine pass the same contract.
 
 ### 8.1 Transcode in the playback request
 
@@ -321,7 +342,12 @@ teardown, session start/end hooks, and a cache size cap with eviction.
   exists (see Backlog).
 - `selection.Select`: try remux first. Use transcode when `quality` is not `original`, or when remux gives no
   playable verdict (for example a video codec the client lacks). Take the mode and per-track reasons from
-  vod's `CanServe`; moss knows no codecs.
+  vod's `CanServe`; moss knows no codecs. Transcode candidates are the targets in
+  `Capabilities().Transcode.Targets` that the client profile allows; with that section nil, selection keeps
+  today's behaviour. Build the `TranscodeSpec` from the preset's height and bitrate cap and the client
+  profile's maximum width and height.
+- Packager order for transcode: undecided (see Open questions). Proposal: `hls+fmp4` first, `hls+mpegts`
+  as the fallback for clients that profile only MPEG-TS.
 - Response gains `mode` (`remux` | `transcode`) and, for transcode, `transcode_reason` (`codec_unsupported`,
   `quality`, `burn_subtitle`) so a client can show it. `cannot_play` stays final.
 - Tests with a fake engine: original stays remux; preset forces transcode; remux impossible falls back;
@@ -330,7 +356,10 @@ teardown, session start/end hooks, and a cache size cap with eviction.
 ### 8.2 Admission limit and metrics
 
 - Config: maximum concurrent transcodes. Over the cap the endpoint returns a typed error (`transcode_busy`,
-  with a retry hint) instead of degrading running streams. The count comes from vod's session start/end hooks.
+  with a retry hint) instead of degrading running streams. The count comes from vod's `Hooks.OnTranscode`
+  events (the `start` and `end` of each ffmpeg run). Proposal: moss counts its own playback viewers for the
+  cap, because vod's `MaxConcurrent` counts ffmpeg processes and viewers of one stream share a run; vod's
+  cap stays as the CPU backstop (a request over it gets a 503, which moss maps to `transcode_busy`).
 - `activity` shows transcode sessions; `/metrics` gains active transcodes, rejections and failures.
 
 ### 8.3 Subtitle burn-in
@@ -338,6 +367,30 @@ teardown, session start/end hooks, and a cache size cap with eviction.
 Request gains `burn_subtitle: <track number>` (PGS and other image-based tracks; companion to 7.1 for
 clients that cannot render PGS). The response points at a transcoded stream with the subtitle in the picture.
 A burned-in track cannot be toggled; a client that wants another track sends a new playback request.
+
+## Phase 9: job logs
+
+Added 2026-10-27. Today a job exposes only `state`, timestamps, the latest `progress` snapshot, a final
+`result` and an `error` string (`internal/platform/jobs/runner.go`). Nothing records what a job did along the
+way, so a long scan or metadata refresh can only be watched through `progress`, and the one `slog` line a
+failed job writes goes to the process log, not the API.
+
+### 9.1 Per-job log ring and polling endpoint
+
+- `internal/platform/jobs`: `Func` gains a way to log (for example a `log` callback beside `report`, or a
+  logger carried on `ctx`; pick one and keep existing job functions compiling). Each job keeps a bounded
+  ring of entries `{seq, time, level, message, fields}`; `seq` is monotonic per job. The cap is a config
+  value with a small default (for example 500 entries, oldest dropped, with a dropped count on the job).
+  The ring lives and dies with the job's in-memory history (`MaxHistory`).
+- `GET /api/v1/jobs/{id}/logs?after=<seq>&limit=<n>`: entries after `seq`, oldest first, plus `next` (the
+  last `seq` returned) and `dropped`. Unknown id is the usual 404 `api.Error`. Empty is `[]`, never `null`.
+  Added to `api/openapi.yaml` (minor version bump), `docs/api.md`, and the route snapshot test.
+- Scan and metadata jobs log meaningful events: file added, changed or removed, probe failure, metadata
+  match or miss, and a closing summary. Rate-limit or sample per-file lines on large libraries.
+- Tests: ring bound and `dropped`, `after` paging, concurrent writers (race detector), 404, and one scan job
+  producing the expected entries.
+- Not in 9.1: a stream. SSE (`GET /api/v1/jobs/{id}/logs` with `Accept: text/event-stream`, using the same
+  `seq` as `Last-Event-ID`) is 9.2, and only if polling proves too slow for a client.
 
 ## Verification debt
 
@@ -373,6 +426,9 @@ A burned-in track cannot be toggled; a client that wants another track sends a n
 - vod-dependent: transcode (B6), thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
 ## Open questions for the user
+
+0. Transcode (Phase 8): which packager does selection try first, `hls+fmp4` (proposed) or `hls+mpegts`? And
+   does moss count viewers for the admission cap (proposed), or only vod's ffmpeg-process cap?
 
 1. Playback link TTL: 6h default shipped (`MOSS_PLAYBACK_LINK_TTL`). Still open: should links be refreshable?
 2. Settled: the `user_id = 'local'` seam in `watch_progress` shipped; accounts add the real column later.

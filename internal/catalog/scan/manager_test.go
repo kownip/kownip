@@ -3,6 +3,8 @@ package scan
 import (
 	"context"
 	"errors"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -275,5 +277,65 @@ func TestManagerAfterRunnerClosed(t *testing.T) {
 	runner.Close()
 	if _, err := m.Start(context.Background(), f.lib.ID); !errors.Is(err, jobs.ErrClosed) {
 		t.Errorf("Start on a closed runner err = %v, want jobs.ErrClosed", err)
+	}
+}
+
+// A finished scan leaves what it did in the job's log, so a client can poll
+// the history instead of watching progress snapshots.
+func TestManagerLogsScanEvents(t *testing.T) {
+	f := newFixture(t)
+	f.write("Dune (2021).mkv", "aa")
+	f.write("Arrival (2016).mkv", "bb")
+	m, runner := f.manager()
+
+	started, err := m.Start(context.Background(), f.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job := waitDone(t, m, started.ID); job.State != StateCompleted {
+		t.Fatalf("job = %+v", job)
+	}
+	page, ok := runner.Logs(started.ID, 0, 100)
+	if !ok {
+		t.Fatal("no log for the finished scan")
+	}
+	counts := map[string]int{}
+	var lastSeq int64
+	for _, e := range page.Items {
+		if e.Seq <= lastSeq {
+			t.Errorf("seq went backwards: %d after %d", e.Seq, lastSeq)
+		}
+		lastSeq = e.Seq
+		counts[e.Message]++
+	}
+	if counts["scan: file added"] != 2 || counts["scan: finished"] != 1 {
+		t.Errorf("log messages = %v", counts)
+	}
+	summary := page.Items[len(page.Items)-1]
+	if summary.Message != "scan: finished" || summary.Level != "info" ||
+		summary.Fields["added"] != int64(2) || summary.Fields["found"] != int64(2) {
+		t.Errorf("summary = %+v", summary)
+	}
+
+	// Removing a file is logged on the next scan.
+	if err := os.Remove(filepath.Join(f.root, "Arrival (2016).mkv")); err != nil {
+		t.Fatal(err)
+	}
+	second, err := m.Start(context.Background(), f.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if job := waitDone(t, m, second.ID); job.Result.Removed != 1 {
+		t.Fatalf("second scan = %+v", job.Result)
+	}
+	page, _ = runner.Logs(second.ID, 0, 100)
+	removed := 0
+	for _, e := range page.Items {
+		if e.Message == "scan: file removed" && e.Fields["path"] == "Arrival (2016).mkv" {
+			removed++
+		}
+	}
+	if removed != 1 {
+		t.Errorf("log of the second scan has %d removed lines, want 1: %+v", removed, page.Items)
 	}
 }

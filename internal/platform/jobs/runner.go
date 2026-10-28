@@ -44,9 +44,12 @@ const (
 	// DefaultMaxRunningPerKind bounds jobs of one kind in state running at
 	// once. Extra jobs wait in FIFO order.
 	DefaultMaxRunningPerKind = 2
+	// DefaultMaxLogEntries caps the log ring of one job.
+	DefaultMaxLogEntries = 500
 )
 
-// Job is a snapshot of one run.
+// Job is a snapshot of one run. The log ring is not part of the snapshot; use
+// Runner.Logs to read it.
 type Job struct {
 	ID         string    `json:"id"`
 	Kind       string    `json:"kind"`
@@ -58,6 +61,8 @@ type Job struct {
 	Progress   any       `json:"progress,omitempty"`   // latest value passed to report
 	Result     any       `json:"result,omitempty"`     // returned by the job function, kept even when it failed
 	Error      string    `json:"error,omitempty"`      // set when State is failed
+
+	logs *logRing // lives and dies with the job
 }
 
 // Func is the work of a job. It should stop soon after ctx is canceled and may
@@ -77,8 +82,9 @@ type waiter struct {
 }
 
 type Runner struct {
-	MaxHistory int          // jobs remembered, running ones never forgotten; set before first use
-	Logger     *slog.Logger // failures are logged here
+	MaxHistory    int          // jobs remembered, running ones never forgotten; set before first use
+	MaxLogEntries int          // log entries kept per job, oldest dropped; set before first use
+	Logger        *slog.Logger // failures are logged here
 	// MaxRunningPerKind bounds jobs of one kind in state running at once; set
 	// it before the first Start. Values below 1 mean DefaultMaxRunningPerKind.
 	MaxRunningPerKind int
@@ -107,6 +113,7 @@ func NewRunner() *Runner {
 	ctx, stop := context.WithCancel(context.Background())
 	return &Runner{
 		MaxHistory:        DefaultMaxHistory,
+		MaxLogEntries:     DefaultMaxLogEntries,
 		MaxRunningPerKind: DefaultMaxRunningPerKind,
 		Logger:            slog.Default(),
 		now:               time.Now,
@@ -144,6 +151,11 @@ func (r *Runner) Start(kind, jobKey string, fn Func) (Job, error) {
 
 	now := r.now()
 	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateQueued, CreatedAt: now}
+	logLimit := r.MaxLogEntries
+	if logLimit < 1 {
+		logLimit = DefaultMaxLogEntries
+	}
+	job.logs = newLogRing(logLimit)
 	r.jobs[job.ID] = job
 	r.order = append(r.order, job.ID)
 	r.active[k] = job.ID
@@ -170,6 +182,10 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	defer r.wg.Done()
 	defer cancel()
 
+	// The job's own log lines go to its ring, not the process log. Jobs read
+	// it with Logger(ctx).
+	ctx = context.WithValue(ctx, loggerKey{}, slog.New(&ringHandler{ring: job.logs}))
+
 	var (
 		result any
 		err    error
@@ -195,9 +211,11 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 		job.State = StateCompleted
 	case ctx.Err() != nil:
 		job.State = StateCanceled
+		job.logs.add("warn", "job canceled", r.now(), nil)
 	default:
 		job.State = StateFailed
 		job.Error = err.Error()
+		job.logs.add("error", "job failed", r.now(), map[string]any{"error": err.Error()})
 		r.Logger.Error("job failed", "kind", job.Kind, "key", job.Key, "job", job.ID, "error", err)
 	}
 	k := key{job.Kind, job.Key}
@@ -319,6 +337,7 @@ func (r *Runner) Cancel(id string) bool {
 		r.removeQueuedLocked(job)
 		job.State = StateCanceled
 		job.FinishedAt = r.now()
+		job.logs.add("warn", "job canceled before it started", job.FinishedAt, nil)
 		delete(r.active, key{job.Kind, job.Key})
 		final := *job
 		r.mu.Unlock()
@@ -370,6 +389,7 @@ func (r *Runner) Close() {
 			}
 			job.State = StateCanceled
 			job.FinishedAt = now
+			job.logs.add("warn", "job canceled before it started", now, nil)
 			delete(r.active, key{job.Kind, job.Key})
 			canceled = append(canceled, *job)
 		}
