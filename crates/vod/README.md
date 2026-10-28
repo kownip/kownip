@@ -23,6 +23,7 @@ Then ask for what a player asks for:
 curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/master.m3u8
 curl -s http://127.0.0.1:8000/hls/avc_aac.mp4/index-v1-a1.m3u8
 curl -o seg1.ts http://127.0.0.1:8000/hls/avc_aac.mp4/seg-1-v1-a1.ts
+curl -o sub.sup http://127.0.0.1:8000/hls/avc_aac_pgs.mkv/sub-t1.sup
 ```
 
 Manifests contain only relative URLs (bare artifact names such as
