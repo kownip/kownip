@@ -26,7 +26,8 @@ type Job struct {
 	ID         string     `json:"id"`
 	LibraryID  string     `json:"library_id"`
 	State      jobs.State `json:"state"`
-	StartedAt  time.Time  `json:"started_at"`
+	CreatedAt  time.Time  `json:"created_at"`           // when the refresh was accepted
+	StartedAt  time.Time  `json:"started_at,omitzero"`  // zero while queued
 	FinishedAt time.Time  `json:"finished_at,omitzero"` // zero while running
 	Progress   Progress   `json:"progress"`             // latest, updated while running
 	Result     Result     `json:"result"`               // set when the refresh ends, even if it failed part-way
@@ -145,7 +146,7 @@ func fromJob(j jobs.Job) Job {
 	result, _ := j.Result.(Result)
 	return Job{
 		ID: j.ID, LibraryID: j.Key, State: j.State,
-		StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
+		CreatedAt: j.CreatedAt, StartedAt: j.StartedAt, FinishedAt: j.FinishedAt,
 		Progress: progress, Result: result, Error: j.Error,
 	}
 }

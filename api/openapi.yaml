@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.7.0
+  version: 0.8.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -224,7 +224,7 @@ paths:
     post:
       operationId: startScan
       summary: Start a scan
-      description: Starts a scan job and returns at once.
+      description: Starts a scan job and returns at once. The job starts running immediately.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -265,7 +265,7 @@ paths:
     post:
       operationId: startMetadataRefresh
       summary: Start a metadata refresh
-      description: Movies and shows libraries only.
+      description: Movies and shows libraries only. The job starts running immediately.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -932,7 +932,12 @@ components:
       default: 0
     Job:
       type: object
-      required: [id, kind, key, state, started_at]
+      description: |
+        One background job. The current server starts every job immediately, so
+        `scan` and `metadata` jobs are never `queued`; the state is reserved for
+        a future queue and clients should already accept it. A queued job has
+        no `started_at`; it is set when the job begins running.
+      required: [id, kind, key, state, created_at]
       properties:
         id: { type: string }
         kind:
@@ -943,8 +948,21 @@ components:
         key:
           type: string
           description: What the job runs on, the library id for both kinds.
-        state: { type: string, enum: [running, succeeded, failed, canceled] }
-        started_at: { type: string, format: date-time }
+        state:
+          type: string
+          description: |
+            `queued` means accepted but not started yet. The current server
+            starts jobs at once, so it does not produce `queued` for scan or
+            metadata jobs.
+          enum: [queued, running, succeeded, failed, canceled]
+        created_at:
+          type: string
+          format: date-time
+          description: When the job was accepted. Always set.
+        started_at:
+          type: string
+          format: date-time
+          description: When the job began running. Omitted while queued.
         finished_at:
           type: string
           format: date-time

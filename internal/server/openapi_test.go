@@ -168,3 +168,41 @@ func resolveRef(doc map[string]any, ref string) error {
 	}
 	return nil
 }
+
+func TestSpecJobQueuedStateAndCreatedAt(t *testing.T) {
+	doc, _ := loadSpec(t)
+	components, _ := doc["components"].(map[string]any)
+	schemas, _ := components["schemas"].(map[string]any)
+	job, ok := schemas["Job"].(map[string]any)
+	if !ok {
+		t.Fatal("spec has no Job schema")
+	}
+
+	required, _ := job["required"].([]any)
+	hasCreated, hasStarted := false, false
+	for _, field := range required {
+		switch field {
+		case "created_at":
+			hasCreated = true
+		case "started_at":
+			hasStarted = true
+		}
+	}
+	if !hasCreated {
+		t.Error("Job schema does not require created_at")
+	}
+	if hasStarted {
+		t.Error("Job schema still requires started_at, which queued jobs omit")
+	}
+
+	properties, _ := job["properties"].(map[string]any)
+	state, _ := properties["state"].(map[string]any)
+	enum, _ := state["enum"].([]any)
+	if !slices.Contains(enum, any("queued")) {
+		t.Errorf("Job.state enum = %v, want queued", enum)
+	}
+	created, _ := properties["created_at"].(map[string]any)
+	if created["format"] != "date-time" {
+		t.Errorf("Job.created_at format = %v, want date-time", created["format"])
+	}
+}
