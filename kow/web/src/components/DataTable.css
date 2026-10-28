@@ -1,0 +1,52 @@
+/* Shared table chrome: sortable headers, resize handles, selection and loading. Page-specific
+   cell styling, hover and breakpoints stay with the page that owns the table. */
+
+/* Columns may outgrow their container once someone widens them. The overflow is the table's own
+   business: it scrolls here, never the page, and the bar stays thin and dark. */
+.dt-scroll { overflow-x: auto; overscroll-behavior-x: contain; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+.dt-scroll::-webkit-scrollbar { height: 8px; }
+.dt-scroll::-webkit-scrollbar-track { background: transparent; }
+.dt-scroll::-webkit-scrollbar-thumb { background: var(--control); border-radius: 999px; }
+.dt-scroll::-webkit-scrollbar-thumb:hover { background: var(--muted); }
+
+/* The width comes from the column list (inline): `fixed` then follows the numbers instead of
+   dividing the container. */
+.dt { table-layout: fixed; width: auto; border-collapse: collapse; }
+.dt th { position: relative; }
+.dt .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+
+/* sortable headers: the label itself is the button, so it keeps the header's type and colour.
+   The whole cell is the target in numeric columns, so the label keeps its right edge. */
+.dt th .sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
+.dt th.n .sort { display: flex; justify-content: flex-end; }
+.dt th .sort:hover { color: var(--text); }
+.dt th .sort:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+.dt th[aria-sort="ascending"] .sort, .dt th[aria-sort="descending"] .sort { color: var(--text); }
+.dt th .arrow { font-size: 10px; line-height: 1; color: var(--muted); }
+
+/* A grab area entirely inside the header cell, so the previous column's handle can never sit over
+   the start of the next one. It only takes pointer events while its own header is hovered or while
+   a resize is in progress; the 1px rule still lands on the column boundary. */
+.dt th .resize { position: absolute; top: 0; right: 0; z-index: 2; width: 9px; height: 100%; cursor: col-resize; touch-action: none; pointer-events: none; }
+.dt th .resize::after { content: ""; position: absolute; top: 22%; bottom: 22%; right: 0; width: 1px; background: var(--surface-edge); opacity: 0; transition: opacity 120ms ease; }
+.dt th:hover .resize, .dt th:focus-within .resize, body.dt-resizing .dt th .resize { pointer-events: auto; }
+/* Hovering the band shows where the handle is, before the pointer is pressed. */
+.dt th .resize:hover { background: rgba(255, 255, 255, 0.06); }
+.dt th:hover .resize::after, .dt th .resize:focus-visible::after, .dt th .resize:hover::after { opacity: 1; }
+.dt th .resize:focus-visible { outline: 2px solid var(--text); outline-offset: -4px; }
+body.dt-resizing { user-select: none; -webkit-user-select: none; }
+body.dt-resizing * { cursor: col-resize !important; }
+
+.dt tbody tr[data-interactive] { cursor: pointer; }
+.dt tbody tr[tabindex]:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.dt tbody tr[data-selected] td { background: var(--active); }
+
+.dt .sk { display: inline-block; height: 12px; border-radius: 6px; background: var(--raised); vertical-align: middle; }
+
+/* The narrow card layout has no header row and no column widths, so there is nothing to drag and
+   nothing to scroll sideways. */
+@media (max-width: 1320px) {
+  .dt-scroll { overflow-x: visible; }
+  .dt-scroll > .dt { width: 100% !important; }
+  .dt th .resize { display: none; }
+}

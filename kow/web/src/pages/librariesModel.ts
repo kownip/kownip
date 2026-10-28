@@ -1,11 +1,95 @@
-import type { Job, Library } from '../api/client'
+import type { Job, Library, LibraryCounts } from '../api/client'
 
 export type ScanResult = Extract<NonNullable<Job['result']>, { added: number }>
 export type MetadataResult = Extract<NonNullable<Job['result']>, { matched: number }>
 export type StatusKind = 'running' | 'new' | 'failed' | 'ok'
 
+/** One row of the live libraries table: the library, its state and the jobs that decide them. */
+export interface LibraryRow {
+  lib: Library
+  kind: StatusKind
+  running: Job | undefined
+  scan: Job | undefined
+}
+
+/** What a library holds, in the words the table uses. moss calls a show library `shows`. */
+export const KIND_LABEL: Record<Library['kind'], string> = { movies: 'Movies', shows: 'Shows' }
+
+/** Every column the unified table can sort by; the actions column has none. */
+export type SortKey =
+  | 'name'
+  | 'kind'
+  | 'items'
+  | 'seasons'
+  | 'episodes'
+  | 'size'
+  | 'unmatched'
+  | 'unprobed'
+  | 'last'
+  | 'progress'
+  | 'state'
+
+/** The table opens sorted here; DataTable owns the live sort. */
+export const DEFAULT_SORT: { key: SortKey; dir: 'asc' | 'desc' } = { key: 'name', dir: 'asc' }
+
+/** Issues come first when sorting ascending, so the table opens on the rows that need a look. */
+const STATE_RANK: Record<StatusKind, number> = { running: 0, failed: 1, new: 2, ok: 3 }
+
+/** The running job's own percentage, or nothing when there is no job to measure. */
+function progressPct(job: Job | undefined): number | undefined {
+  const p = job?.progress
+  if (!p) return undefined
+  if ('phase' in p) {
+    if (p.phase !== 'probing' || p.to_probe <= 0) return 0
+    return p.probed / p.to_probe
+  }
+  if (p.total <= 0) return 0
+  return p.done / p.total
+}
+
+/** A row's value in a column. `undefined` is the dashes: no counts, no scan, no job, no data. */
+export function librarySortValue(row: LibraryRow, counts: Map<string, LibraryCounts>, key: SortKey) {
+  const c = counts.get(row.lib.id)
+  switch (key) {
+    case 'name':
+      return row.lib.name.toLowerCase()
+    case 'kind':
+      return KIND_LABEL[row.lib.kind]
+    case 'items':
+      return row.lib.kind === 'movies' ? c?.movies : c?.series
+    case 'episodes':
+      return row.lib.kind === 'shows' ? c?.episodes : undefined
+    case 'unmatched':
+      return c?.unmatched
+    case 'unprobed':
+      return c?.unprobed
+    case 'seasons':
+    case 'size':
+      return undefined
+    case 'last': {
+      if (!row.lib.last_scan_at) return undefined
+      const t = Date.parse(row.lib.last_scan_at)
+      return Number.isNaN(t) ? undefined : t
+    }
+    case 'progress':
+      return progressPct(row.running)
+    case 'state':
+      return STATE_RANK[row.kind]
+  }
+}
+
+/** Narrow a job result by its shape; the drawer reads counts from the matching variant. */
 export const isScanResult = (r: Job['result']): r is ScanResult => !!r && 'added' in r
 export const isMetadataResult = (r: Job['result']): r is MetadataResult => !!r && 'matched' in r
+
+/** Scan intervals offered in the forms; 0 is manual only. */
+export const INTERVAL_OPTIONS: [number, string][] = [
+  [0, 'Manual'],
+  [3600, '1 h'],
+  [21600, '6 h'],
+  [43200, '12 h'],
+  [86400, '24 h'],
+]
 
 /** Scan interval from seconds. 0 means manual only (API.md). */
 export function formatInterval(seconds: number): string {
@@ -58,37 +142,4 @@ export function statusOf(lib: Library, jobs: Job[], scan: Job | undefined): Stat
   const r = scan?.result
   if (isScanResult(r) && r.failed.length) return 'failed'
   return 'ok'
-}
-
-export interface Bar {
-  left: number
-  width: number
-  kind: 'scan' | 'meta' | 'fail'
-  label: string
-}
-
-export const STRIP_HOURS = 12
-
-/** Jobs of the last 12 hours as bars, in percent of the strip, plus where "now" sits (100). */
-export function stripBars(libraryId: string, jobs: Job[], now: Date): Bar[] {
-  const end = now.getTime()
-  const start = end - STRIP_HOURS * 36e5
-  const frac = (t: number) => Math.min(1, Math.max(0, (t - start) / (end - start))) * 100
-  const bars: Bar[] = []
-  for (const j of jobs) {
-    if (j.key !== libraryId) continue
-    const from = new Date(j.started_at).getTime()
-    const to = j.finished_at ? new Date(j.finished_at).getTime() : end
-    if (Number.isNaN(from) || to < start) continue
-    const r = j.result
-    const failed = isScanResult(r) && r.failed.length > 0
-    const left = frac(from)
-    bars.push({
-      left,
-      width: frac(to) - left,
-      kind: j.kind === 'metadata' ? 'meta' : failed ? 'fail' : 'scan',
-      label: `${j.kind === 'scan' ? 'Scan' : 'Metadata'} ${hm(new Date(from))} to ${j.finished_at ? hm(new Date(to)) : 'now'}`,
-    })
-  }
-  return bars
 }

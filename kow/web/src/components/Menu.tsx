@@ -1,7 +1,32 @@
-import { useCallback, useEffect, useId, useRef, useState, type KeyboardEvent, type ReactNode } from 'react'
+import {
+  useCallback,
+  useEffect,
+  useId,
+  useLayoutEffect,
+  useRef,
+  useState,
+  type KeyboardEvent,
+  type MouseEvent as ReactMouseEvent,
+  type ReactNode,
+} from 'react'
 import './Menu.css'
 
-export type MenuEntry = 'separator' | { label: string; onSelect: () => void }
+export type MenuEntry =
+  | 'separator'
+  /** A non-interactive label above a run of entries. */
+  | { group: string }
+  | {
+      label: string
+      onSelect: () => void
+      /** State of a single-choice or multi-choice entry; see `selection` on the menu. */
+      checked?: boolean
+    }
+
+/**
+ * What `checked` means, and therefore which ARIA role an entry gets. It is deliberately separate
+ * from `closeOnSelect`: a single-choice menu may stay open, and a checklist may close.
+ */
+export type MenuSelection = 'single' | 'multiple'
 
 interface MenuProps {
   /** Accessible name of the menu panel. */
@@ -11,107 +36,190 @@ interface MenuProps {
   triggerClassName: string
   /** Set when the trigger shows no text of its own. */
   triggerLabel?: string
+  /** Native tooltip; defaults to the trigger's label. */
+  triggerTitle?: string
+  /** Single-choice entries are menuitemradio, multi-choice entries are menuitemcheckbox. */
+  selection?: MenuSelection
   items: MenuEntry[]
   /** Non-interactive block above the items (the account name). */
   header?: ReactNode
   /** "start" aligns the panel to the trigger's left edge on a phone. */
   phoneAlign?: 'end' | 'start'
+  /** Keep the panel open after an item is chosen. Behaviour only, not semantics. */
+  closeOnSelect?: boolean
 }
 
-type Target = 'first' | 'last' | null
+type FocusTarget = 'first' | 'last' | null
 
-export function Menu({ label, children, triggerClassName, triggerLabel, items, header, phoneAlign = 'end' }: MenuProps) {
+const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]'
+
+const isGroup = (entry: MenuEntry): entry is { group: string } =>
+  typeof entry === 'object' && 'group' in entry
+
+export function Menu({
+  label,
+  children,
+  triggerClassName,
+  triggerLabel,
+  triggerTitle,
+  selection,
+  items,
+  header,
+  phoneAlign = 'end',
+  closeOnSelect = true,
+}: MenuProps) {
   const [open, setOpen] = useState(false)
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
-  const pending = useRef<Target>(null)
+  const pending = useRef<FocusTarget>(null)
   const id = useId()
 
   const entries = useCallback(
-    () => Array.from(panel.current?.querySelectorAll<HTMLElement>('[role="menuitem"]') ?? []),
+    () => Array.from(panel.current?.querySelectorAll<HTMLElement>(ITEM_SELECTOR) ?? []),
     [],
   )
+
+  /** Focus an entry and keep it inside the panel's scroll area. */
+  const focusAt = useCallback((target: Exclude<FocusTarget, null>) => {
+    const list = entries()
+    const entry = target === 'first' ? list[0] : list[list.length - 1]
+    if (!entry) return
+    entry.focus()
+    entry.scrollIntoView?.({ block: 'nearest' })
+  }, [entries])
 
   const close = useCallback((returnFocus: boolean) => {
     setOpen(false)
     if (returnFocus) trigger.current?.focus()
   }, [])
 
-  const openWith = (target: Target) => {
+  const openWith = (target: FocusTarget) => {
     pending.current = target
     setOpen(true)
   }
 
   useEffect(() => {
     if (!open) return
-    const list = entries()
-    if (pending.current === 'first') list[0]?.focus()
-    else if (pending.current === 'last') list[list.length - 1]?.focus()
-    pending.current = null
-    const onDocClick = (e: MouseEvent) => {
-      if (!wrap.current?.contains(e.target as Node)) setOpen(false)
+    if (pending.current) {
+      focusAt(pending.current)
+      pending.current = null
+    }
+    const onDocClick = (event: MouseEvent) => {
+      if (!wrap.current?.contains(event.target as Node)) setOpen(false)
     }
     document.addEventListener('click', onDocClick)
     return () => document.removeEventListener('click', onDocClick)
-  }, [open, entries])
+  }, [open, focusAt])
 
-  const onTriggerKeyDown = (e: KeyboardEvent) => {
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      openWith('first')
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      openWith('last')
+  // Open upward when a trigger near the bottom edge (the last row's ⋯) has more room above. This
+  // writes the attribute before paint, so the panel never shows in the wrong place.
+  const place = useCallback(() => {
+    const leader = trigger.current
+    const menu = panel.current
+    if (!leader || !menu) return
+    const rect = leader.getBoundingClientRect()
+    const width = menu.offsetWidth
+    const height = menu.offsetHeight
+    const gap = 8
+    const margin = 8
+    // The fixed panel lives in the layout viewport, which excludes a classic scrollbar.
+    const viewport = document.documentElement.clientWidth || window.innerWidth
+    const start = phoneAlign === 'start' && viewport <= 860
+    let left = start ? rect.left : rect.right - width
+    left = Math.min(Math.max(margin, left), Math.max(margin, viewport - width - margin))
+    let top = rect.bottom + gap
+    let drop = 'down'
+    if (top + height > window.innerHeight - margin && rect.top - gap - height >= margin) {
+      top = rect.top - gap - height
+      drop = 'up'
+    }
+    top = Math.min(Math.max(margin, top), Math.max(margin, window.innerHeight - height - margin))
+    menu.style.left = `${Math.round(left)}px`
+    menu.style.top = `${Math.round(top)}px`
+    menu.dataset.drop = drop
+  }, [phoneAlign])
+
+  useLayoutEffect(() => {
+    if (!open) return
+    place()
+    const onMove = () => place()
+    window.addEventListener('resize', onMove)
+    // Capture catches the table's own horizontal scroller as well as the page.
+    window.addEventListener('scroll', onMove, true)
+    return () => {
+      window.removeEventListener('resize', onMove)
+      window.removeEventListener('scroll', onMove, true)
+    }
+  }, [open, place])
+
+  const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
+    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+      event.preventDefault()
+      const target = event.key === 'ArrowDown' ? 'first' : 'last'
+      // An open trigger can still take the keys: move into the panel instead of doing nothing.
+      if (open) focusAt(target)
+      else openWith(target)
+    } else if (event.key === 'Escape' && open) {
+      event.preventDefault()
+      close(true)
+    } else if (event.key === 'Tab' && open) {
+      // Tabbing off the trigger leaves the menu behind; it should not stay open over the page.
+      setOpen(false)
     }
   }
 
-  const onPanelKeyDown = (e: KeyboardEvent) => {
+  const onPanelKeyDown = (event: KeyboardEvent) => {
     const list = entries()
-    const i = list.indexOf(document.activeElement as HTMLElement)
-    if (e.key === 'ArrowDown') {
-      e.preventDefault()
-      list[(i + 1) % list.length]?.focus()
-    } else if (e.key === 'ArrowUp') {
-      e.preventDefault()
-      list[(i - 1 + list.length) % list.length]?.focus()
-    } else if (e.key === 'Home') {
-      e.preventDefault()
-      list[0]?.focus()
-    } else if (e.key === 'End') {
-      e.preventDefault()
-      list[list.length - 1]?.focus()
-    } else if (e.key === 'Escape') {
-      e.preventDefault()
-      e.stopPropagation()
+    const index = list.indexOf(document.activeElement as HTMLElement)
+    const move = (next: number) => {
+      event.preventDefault()
+      list[(next + list.length) % list.length]?.focus()
+    }
+    if (event.key === 'ArrowDown') {
+      event.preventDefault()
+      if (index === -1) return focusAt('first')
+      move(index + 1)
+    } else if (event.key === 'ArrowUp') {
+      event.preventDefault()
+      // ArrowUp with nothing focused lands on the last item, not the second-to-last.
+      if (index === -1) return focusAt('last')
+      move(index - 1)
+    } else if (event.key === 'Home') {
+      event.preventDefault()
+      focusAt('first')
+    } else if (event.key === 'End') {
+      event.preventDefault()
+      focusAt('last')
+    } else if (event.key === 'Escape') {
+      event.preventDefault()
+      event.stopPropagation()
       close(true)
-    } else if (e.key === 'Tab') {
+    } else if (event.key === 'Tab') {
       close(false)
     }
   }
 
-  const onTriggerEscape = (e: KeyboardEvent) => {
-    if (e.key === 'Escape' && open) {
-      e.preventDefault()
-      close(true)
-    }
+  const choose = (event: ReactMouseEvent<HTMLButtonElement>, entry: { label: string; onSelect: () => void }) => {
+    if (closeOnSelect) close(true)
+    entry.onSelect()
+    // A keep-open checklist re-renders in place: keep keyboard focus on the item just toggled.
+    if (!closeOnSelect) event.currentTarget.focus()
   }
 
   return (
     <div className="menu-wrap" ref={wrap}>
       <button
         ref={trigger}
-        className={triggerClassName}
+        className={`${triggerClassName} menu-trigger`}
         type="button"
         aria-label={triggerLabel}
+        title={triggerTitle ?? triggerLabel ?? label}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
         onClick={() => (open ? close(true) : openWith(null))}
-        onKeyDown={(e) => {
-          onTriggerKeyDown(e)
-          onTriggerEscape(e)
-        }}
+        onKeyDown={onTriggerKeyDown}
       >
         {children}
       </button>
@@ -127,23 +235,35 @@ export function Menu({ label, children, triggerClassName, triggerLabel, items, h
           onKeyDown={onPanelKeyDown}
         >
           {header}
-          {items.map((entry, n) =>
-            entry === 'separator' ? (
-              <div key={`sep${n}`} className="sep" role="separator" />
-            ) : (
+          {items.map((entry, index) => {
+            if (entry === 'separator') return <div key={`sep${index}`} className="sep" role="separator" />
+            if (isGroup(entry)) {
+              return (
+                <div key={`group${index}`} className="menu-group" role="presentation">
+                  {entry.group}
+                </div>
+              )
+            }
+            const role = entry.checked === undefined || selection === undefined
+              ? 'menuitem'
+              : selection === 'single'
+                ? 'menuitemradio'
+                : 'menuitemcheckbox'
+            const selected = entry.checked === true
+            return (
               <button
-                key={entry.label}
+                key={`${role}-${entry.label}`}
                 type="button"
-                role="menuitem"
-                onClick={() => {
-                  close(true)
-                  entry.onSelect()
-                }}
+                className={selected ? 'selected' : undefined}
+                role={role}
+                aria-checked={role === 'menuitem' ? undefined : Boolean(entry.checked)}
+                tabIndex={-1}
+                onClick={(event) => choose(event, entry)}
               >
                 {entry.label}
               </button>
-            ),
-          )}
+            )
+          })}
         </div>
       )}
     </div>

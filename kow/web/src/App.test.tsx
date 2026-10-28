@@ -116,8 +116,11 @@ test('the libraries route serves the live page by default', () => {
   expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
 })
 
-test('?mock serves the libraries redesign mock instead', () => {
+test('?mock renders the same live libraries page and adds no second screen', async () => {
   renderAt('/libraries?mock')
-  expect(screen.getByText(/Counts, sizes, queued state and settings are mock data/)).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Library settings' })).toBeInTheDocument()
+  // The route is shared; mock mode only swaps the HTTP layer outside React (mock/install.ts).
+  expect(screen.getByRole('heading', { name: 'Libraries' })).toBeInTheDocument()
+  expect(await screen.findByText(/No libraries yet/)).toBeInTheDocument()
+  expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Library settings' })).toBeNull()
 })

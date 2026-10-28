@@ -1,6 +1,6 @@
-/* The quiet content surface: no blur, no vignette, no dim gradient over the fill. A low white
-   fill sits on a dark base (for contrast on the brightest backdrop), a hairline border wraps it,
-   and a crisp 1px specular line on the top edge fades toward the corners. */
+/* The quiet content surface: no blur, no vignette, no dim gradient over the fill. The 9% white
+   fill sits on the shared --material-base (black 25%, for contrast on the brightest backdrop), a
+   hairline border wraps it, and a crisp 1px specular line on the top edge fades toward the corners. */
 
 .kow-surface { position: relative; min-width: 0; color: var(--text); }
 

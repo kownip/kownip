@@ -25,10 +25,12 @@ dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
 
 ## Rules for the first slice
 
-- Read-only for now. The live pages make only `GET` calls. The user has decided
-  that write actions (scan, refresh metadata, edit, remove a library) are in
-  scope, so `POST`, `PATCH` and `DELETE` calls will be added, but today they exist
-  only in the mock at `/libraries?mock` and send nothing to moss.
+- Write actions are in scope and wired: add a library (`POST /api/v1/libraries`),
+  scan and refresh metadata (`POST /api/v1/libraries/{id}/scan`,
+  `…/metadata/refresh`), edit (`PATCH /api/v1/libraries/{id}`) and remove
+  (`DELETE /api/v1/libraries/{id}`), plus cancelling a job. Add library takes a
+  typed absolute path until a moss directory browser (request 8 below) replaces
+  the field. Pages still read with `GET` only.
 - No auth. Moss has none (every request is the user `local`). Run it on
   localhost or a trusted network only. The `adminToken` and `userToken` schemes
   in the spec are placeholders and nothing enforces them.
@@ -108,6 +110,13 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
    no CPU figure and no byte counter today, and `/metrics` is a single reading.
    Shape and limits are in `MOSS-REQUESTS.md`, section 9.
 
+8. **Directory browser for the library root.** KOW's Add library drawer needs a
+   directory on the server's filesystem, and the browser cannot see it.
+   Proposed `GET /api/v1/admin/fs?path=`, directories only and read-only.
+   Why: `POST /api/v1/libraries` requires an absolute path to an existing
+   directory, so a typed path fails only after submit. Shape, errors and the
+   confinement decision are in `MOSS-REQUESTS.md`, section 10.
+
 ## Proposed dashboard endpoint: checks
 
 `GET /api/v1/admin/dashboard`, read from the spec and the moss handlers for
@@ -137,3 +146,4 @@ health, libraries, jobs and activity.
   endpoints behind one small function, and switch to the dashboard endpoint when
   moss ships it. The screens do not change.
 - Which write operations to wire up first, now that write actions are in scope.
+  Add library is ready once moss ships the directory browser (request 8).

@@ -138,27 +138,44 @@ dashboard leaves that item out.
   surface and whether `/healthz` stays unauthenticated; add `license` and a
   non-localhost `servers` entry; persist jobs across restarts or expose moss's
   start time so the screen can say history was cleared.
+- A directory browser for the library root (`GET /api/v1/admin/fs?path=`), so the
+  Add library drawer can pick a server-side directory instead of typing one.
+  See `MOSS-REQUESTS.md`, section 10.
 
 Done when: each request is sent to moss, and the pinned spec is refreshed
 (`api/PIN.md`) as items land.
 
-### 8. Libraries redesign (mock, on branch `libraries-redesign`)
+### 8. Libraries redesign (merged into the live page)
 
-- Built: `/libraries?mock` serves a mock of the redesign; plain `/libraries` stays
-  the live page. Movies and Shows get their own tables (stacked, or as tabs, to
-  compare), with counts, size, Last scan, a Progress column, State at the far
-  right, a `⋯` row menu, a right-side row drawer (details, counts, failed files,
-  jobs, edit, remove) and a library settings drawer of placeholder settings, each
-  marked "Not supported by moss yet".
-- All data in the mock is local to the browser. Nothing is sent to moss. Counts,
-  size, the Queued state and the settings are invented because moss has none of
-  them (see step 7 and `BACKLOG.md`).
-- Next: the user picks Stacked or Tabs, then the chosen layout replaces the live
-  page, with the mock data swapped for real fields as moss adds them.
+- Built, then merged and simplified: `/libraries` now has one flat table for
+  every library, movie or show, with a Kind column. The stacked/tabs layouts and
+  the View menu were dropped. Column headers sort (ascending on the first click,
+  then reversed; missing values stay last). A filter icon at the right of the
+  toolbar opens a single-select menu: All libraries, Movies, Shows, Running,
+  Failed files, Not scanned, Scanned, each with a count. Saved or combined
+  filters are future work. Counts are joined from the dashboard; Items is movies
+  for a movie library and series for a show library, Episodes is shows only, and
+  Size and Seasons stay "—" because moss has neither. The row menu and side
+  drawer are live: scan, refresh metadata, cancel, edit name/scan interval,
+  remove (kind and root path are read-only, per moss). The bottom Failed files
+  and Jobs sections lost their glass cards and sit flat on the page.
+- `/libraries?mock` renders the same live page against an in-browser mock moss
+  server (`web/src/mock/server.ts`, enabled by `?mock`), so the page can be seen
+  without a moss instance. It is not a separate prototype.
+- The Add library drawer is live (`POST /api/v1/libraries`), with a typed root
+  path until moss's directory browser (step 7) lands.
+- Still from moss: library size, season counts, a queued job state and the
+  directory browser (step 7). Sorting is header-only, so the mobile card list
+  has no sort control yet.
 
 ### 9. Decisions that wait for the user
 
 - Decided: write actions (scan, refresh metadata, edit, remove) are in scope.
   They are mocked first. Calls to moss follow once the user agrees which
   operations to wire up.
+- Decided 2026-10-28: adding a library is a primary button in the Libraries title
+  row (and in the empty state) opening a side drawer (name, kind, root path, scan
+  interval) that calls `POST /api/v1/libraries`. The root path is typed for now;
+  a moss directory browser (step 7) will replace the field. `kind` and
+  `root_path` are immutable after creation, per moss.
 - The first-version scope in `SPEC.md`.

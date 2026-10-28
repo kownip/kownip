@@ -1,35 +1,75 @@
-import { useEffect, useMemo, useState } from 'react'
-import type { Job, Library } from '../api/client'
-import { useJobs, useLatestScans, useLibraries } from '../api/hooks'
-import { ChevronIcon } from '../components/icons'
-import { Menu } from '../components/Menu'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import type { Library } from '../api/client'
+import {
+  mutationMessage,
+  useCancelJob,
+  useDashboard,
+  useDeleteLibraries,
+  useJobs,
+  useLatestScans,
+  useLibraries,
+  useRefreshLibrariesMetadata,
+  useRefreshLibraryMetadata,
+  useScanAllLibraries,
+  useScanLibraries,
+  useScanLibrary,
+  type BulkFailure,
+} from '../api/hooks'
+import { ConfirmDialog } from '../components/Drawer'
+import {
+  ChevronIcon,
+  CloseIcon,
+  FilterIcon,
+  GearIcon,
+  RefreshIcon,
+  ScanIcon,
+  SelectAllIcon,
+  TrashIcon,
+} from '../components/icons'
+import { Menu, type MenuEntry } from '../components/Menu'
+import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { mockMessage, useToast } from '../hooks/useToast'
-import { FailedFilesPanel, JobsPanel, ErrorIcon, RunPill } from './LibraryPanels'
+import { CreateLibraryDrawer } from './CreateLibraryDrawer'
+import { LiveLibraryDrawer } from './LiveLibraryDrawer'
+import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
+import { ErrorIcon, FailedFilesPanel, JobsPanel } from './LibraryPanels'
 import {
-  formatInterval,
-  hm,
   hms,
-  isScanResult,
   lastFinishedScan,
   runningJob,
   statusOf,
-  stripBars,
-  when,
+  type LibraryRow,
   type StatusKind,
 } from './librariesModel'
 import './pages.css'
 import './Libraries.css'
 
 const SHORTCUTS = 'Press / to search. Press Escape to close a menu or leave the search field.'
+const NOTE = 'Size and Seasons are not reported by moss yet.'
 
-type TabId = 'all' | StatusKind
-const TABS: [TabId, string][] = [
-  ['all', 'All'],
-  ['running', 'Running'],
-  ['failed', 'Failed files'],
-  ['new', 'Not scanned'],
+/** One prefs key per table; the page owns the instance so the gear menu and the table agree. */
+const TABLE_STORE = localStorageTablePrefs('kow.libraries.table')
+const DEFAULT_HIDDEN = LIBRARY_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
+
+/** One active filter at a time. Kind and state are separate choices for now; saved filters come later. */
+type FilterId = 'all' | Library['kind'] | StatusKind
+const FILTER_LABEL: Record<FilterId, string> = {
+  all: 'All libraries',
+  movies: 'Movies',
+  shows: 'Shows',
+  running: 'Running',
+  failed: 'Failed files',
+  new: 'Not scanned',
+  ok: 'Scanned',
+}
+const FILTER_GROUPS: FilterId[][] = [
+  ['all'],
+  ['movies', 'shows'],
+  ['running', 'failed', 'new', 'ok'],
 ]
+
+const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
 
 function useNow(everyMs = 30000) {
   const [now, setNow] = useState(() => new Date())
@@ -40,113 +80,173 @@ function useNow(everyMs = 30000) {
   return now
 }
 
-const Dash = () => <span className="dash" aria-label="none">—</span>
-
-function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefined }) {
-  if (kind === 'running') return <RunPill>{job?.kind === 'metadata' ? 'Matching metadata' : 'Scanning'}</RunPill>
-  if (kind === 'new') {
-    return (
-      <span className="pill">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
-        Not scanned yet
-      </span>
-    )
-  }
-  if (kind === 'failed') {
-    return (
-      <span className="pill neg">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1 9.5 9h-9z" fill="currentColor" /></svg>
-        Failed files
-      </span>
-    )
-  }
-  return (
-    <span className="pill">
-      <svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
-      Scanned
-    </span>
-  )
-}
-
-const sign = (n: number, p: '+' | '-') => (n === 0 ? '0' : `${p === '-' ? '−' : '+'}${n.toLocaleString('en-GB')}`)
-const kindLabel = (k: Library['kind']) => (k === 'movies' ? 'Movies' : 'Series')
-const NB = ' '
-
-interface Row {
-  lib: Library
-  kind: StatusKind
-  running: Job | undefined
-  scan: Job | undefined
-}
-
-function Strip({ lib, jobs, now }: { lib: Library; jobs: Job[]; now: Date }) {
-  const bars = stripBars(lib.id, jobs, now)
-  return (
-    <span className="strip" role="img" aria-label={`Jobs in the last 12 hours for ${lib.name}`}>
-      {bars.map((b, i) => (
-        <b key={i} className={b.kind === 'scan' ? '' : b.kind} style={{ left: `${b.left.toFixed(2)}%`, width: `${b.width.toFixed(2)}%` }} title={b.label} />
-      ))}
-      <u style={{ left: '100%' }} title={`Now ${hm(now)}`} />
-    </span>
-  )
-}
-
-function Axis({ now }: { now: Date }) {
-  const at = (h: number) => hm(new Date(now.getTime() - h * 36e5))
-  return (
-    <span className="axis">
-      <span>{at(12)}</span>
-      <span>{at(6)}</span>
-      <span>{at(0)}</span>
-    </span>
-  )
-}
-
-const COLS = (
-  <colgroup>
-    <col className="c-name" /><col className="c-every" /><col className="c-last" /><col className="c-add" />
-    <col className="c-rem" /><col className="c-fail" /><col className="c-strip" /><col className="c-state" /><col className="c-act" />
-  </colgroup>
-)
-
-function Head({ now }: { now: Date }) {
-  return (
-    <thead>
-      <tr>
-        <th>Library</th>
-        <th className="c-every">Every</th>
-        <th>Last scan</th>
-        <th className="n">Added</th>
-        <th className="n c-rem">Removed</th>
-        <th className="n">Failed</th>
-        <th><Axis now={now} /></th>
-        <th>State</th>
-        <th><span className="sr">Actions</span></th>
-      </tr>
-    </thead>
-  )
-}
-
 export function Libraries() {
   const toast = useToast()
   const { query } = useGlobalSearch()
   const now = useNow()
   const libsQ = useLibraries()
   const jobsQ = useJobs()
+  const dashQ = useDashboard()
   const libs = useMemo(() => libsQ.data?.items ?? [], [libsQ.data])
   const jobs = useMemo(() => jobsQ.data?.items ?? [], [jobsQ.data])
   const scansQ = useLatestScans(libs.map((l) => l.id))
-  const [tab, setTab] = useState<TabId>('all')
+  const scan = useScanLibrary()
+  const scanAll = useScanAllLibraries()
+  const scanSelected = useScanLibraries()
+  const refreshMetadata = useRefreshLibraryMetadata()
+  const refreshSelected = useRefreshLibrariesMetadata()
+  const removeSelected = useDeleteLibraries()
+  const cancel = useCancelJob()
+  const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
+  const [filter, setFilter] = useState<FilterId>('all')
+  const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
   const [picked, setPicked] = useState<string | undefined>()
+  const [open, setOpen] = useState<{ id: string; section?: 'edit' | 'remove' } | null>(null)
+  const [adding, setAdding] = useState(false)
+  const [removeTargets, setRemoveTargets] = useState<string[]>([])
+  const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])
+  /** The row a shift range starts from, and the displayed order the table last reported. */
+  const anchor = useRef<string | undefined>(undefined)
+  const order = useRef<string[]>([])
+  const rememberOrder = useCallback((ids: string[]) => { order.current = ids }, [])
+  /** Where focus lands after a bulk remove, whose opener unmounts with the selection. */
+  const selectAll = useRef<HTMLButtonElement>(null)
 
-  const rows: Row[] = libs.map((lib, i) => {
-    const scan = lastFinishedScan(lib.id, scansQ[i]?.data, jobs)
-    return { lib, kind: statusOf(lib, jobs, scan), running: runningJob(lib.id, jobs), scan }
+  const rows: LibraryRow[] = libs.map((lib, i) => {
+    const last = lastFinishedScan(lib.id, scansQ[i]?.data, jobs)
+    return { lib, kind: statusOf(lib, jobs, last), running: runningJob(lib.id, jobs), scan: last }
   })
-  const selected = rows.find((r) => r.lib.id === picked) ?? rows.find((r) => r.kind === 'failed') ?? rows[0]
+  const counts = useMemo(
+    () => new Map((dashQ.data?.library_counts ?? []).map((c) => [c.library_id, c])),
+    [dashQ.data],
+  )
   const q = query.trim().toLowerCase()
-  const inTab = (r: Row) => tab === 'all' || r.kind === tab
-  const shown = rows.filter(inTab).filter((r) => !q || `${r.lib.name} ${r.lib.root_path}`.toLowerCase().includes(q))
+  const matchesSearch = (r: LibraryRow) =>
+    !q || `${r.lib.name} ${r.lib.root_path}`.toLowerCase().includes(q)
+  const searched = rows.filter(matchesSearch)
+  const matchesFilter = (r: LibraryRow) =>
+    filter === 'all' ||
+    (filter === 'movies' || filter === 'shows' ? r.lib.kind === filter : r.kind === filter)
+  const shown = searched.filter(matchesFilter)
+  const selected = shown.find((r) => r.lib.id === picked) ?? shown.find((r) => r.kind === 'failed') ?? shown[0]
+  const openRow = open ? rows.find((r) => r.lib.id === open.id) : undefined
+
+  // Selection is only ever a visible set. Search and filter prune it; sorting does not, because the
+  // ids stay the same and only their order changes. Adjusting it during render (the documented
+  // "state derived from the view" pattern) commits the prune before the new rows paint.
+  const visibleKey = shown.map((r) => r.lib.id).join('\u0001')
+  const [view, setView] = useState(visibleKey)
+  if (view !== visibleKey) {
+    const visible = new Set(visibleKey ? visibleKey.split('\u0001') : [])
+    setView(visibleKey)
+    setSelection((previous) => {
+      if ([...previous].every((id) => visible.has(id))) return previous
+      return new Set([...previous].filter((id) => visible.has(id)))
+    })
+  }
+
+  const selectedCount = selection.size
+  const allVisibleSelected = shown.length > 0 && shown.every((r) => selection.has(r.lib.id))
+  const librariesWord = libraryCount(shown.length)
+  const selectAllLabel = shown.length === 0
+    ? 'Select all libraries'
+    : allVisibleSelected
+      ? `Deselect all ${librariesWord}`
+      : `Select all ${librariesWord}`
+
+  const selectRow = (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => {
+    setPicked(id)
+    const from = modifiers.shift ? anchor.current : undefined
+    const start = from === undefined ? -1 : order.current.indexOf(from)
+    const end = order.current.indexOf(id)
+    const ranged = from !== undefined && start >= 0 && end >= 0
+    setSelection((previous) => {
+      const next = new Set(previous)
+      if (ranged) {
+        // A shift range follows the rows as they are shown and adds every row between the anchor
+        // and the clicked row, including the anchor itself: Shift-clicking the anchor must never
+        // remove it. A plain click is the toggle.
+        const [first, last] = start < end ? [start, end] : [end, start]
+        for (let index = first; index <= last; index += 1) {
+          const rowId = order.current[index]
+          if (rowId !== undefined) next.add(rowId)
+        }
+        return next
+      }
+      if (next.has(id)) next.delete(id)
+      else next.add(id)
+      return next
+    })
+    // Every other click starts a range where it landed, a shift-click with no anchor included:
+    // that one acts as a plain toggle, so a second shift-click extends from it.
+    if (!ranged) anchor.current = id
+  }
+
+  const toggleAllVisible = () => {
+    setSelection((previous) => {
+      const next = new Set(previous)
+      if (allVisibleSelected) for (const row of shown) next.delete(row.lib.id)
+      else for (const row of shown) next.add(row.lib.id)
+      return next
+    })
+  }
+
+  const clearSelection = () => {
+    anchor.current = undefined
+    setSelection(new Set<string>())
+  }
+
+  const selectedIds = () => {
+    // Follow the order on screen (the table sorts), and fall back to the API order for any row the
+    // table has not reported yet.
+    const ordered = order.current.filter((id) => selection.has(id))
+    const seen = new Set(ordered)
+    return [...ordered, ...shown.filter((r) => selection.has(r.lib.id) && !seen.has(r.lib.id)).map((r) => r.lib.id)]
+  }
+
+  // One bulk batch at a time. The buttons disable while either runs, and the ref stops a click or
+  // key press that arrives before that disabled state has painted from starting a second batch.
+  const bulkPending = scanSelected.isPending || refreshSelected.isPending
+  const bulkStarted = useRef(false)
+  const startBulk = (run: (ids: string[], done: () => void) => void) => {
+    if (bulkStarted.current || bulkPending) return
+    const ids = selectedIds()
+    if (ids.length === 0) return
+    bulkStarted.current = true
+    run(ids, () => { bulkStarted.current = false })
+  }
+  const scanSelection = () =>
+    startBulk((ids, done) => scanSelected.mutate(ids, { onSettled: done }))
+  const refreshSelection = () =>
+    startBulk((ids, done) => refreshSelected.mutate(ids, { onSettled: done }))
+
+  const openRemove = () => {
+    setRemoveFailures([])
+    setRemoveTargets(selectedIds())
+  }
+
+  const closeRemove = () => {
+    setRemoveFailures([])
+    setRemoveTargets([])
+  }
+
+  const confirmRemove = () => {
+    removeSelected.mutate(removeTargets, {
+      onSuccess: (outcome) => {
+        if (outcome.failed.length === 0) {
+          closeRemove()
+          clearSelection()
+          return
+        }
+        // Keep the dialog open on the libraries that failed, and keep only those selected.
+        const failedIds = outcome.failed.map((failure) => failure.id)
+        setRemoveFailures(outcome.failed)
+        setRemoveTargets(failedIds)
+        setSelection(new Set(failedIds))
+        anchor.current = undefined
+      },
+    })
+  }
 
   const loading = libsQ.isPending
   const failed = libsQ.isError && !libsQ.data
@@ -154,19 +254,91 @@ export function Libraries() {
   const mock = (action: string) => ({ label: action, onSelect: () => toast(mockMessage(action)) })
   const retry = () => { void libsQ.refetch(); void jobsQ.refetch() }
   const lastGood = libsQ.dataUpdatedAt ? new Date(libsQ.dataUpdatedAt) : undefined
-  const count = (t: TabId) => rows.filter((r) => t === 'all' || r.kind === t).length
+  const count = (id: FilterId) =>
+    id === 'all'
+      ? searched.length
+      : id === 'movies' || id === 'shows'
+        ? searched.filter((r) => r.lib.kind === id).length
+        : searched.filter((r) => r.kind === id).length
+  const filterItems: MenuEntry[] = []
+  FILTER_GROUPS.forEach((group, index) => {
+    if (index > 0) filterItems.push('separator')
+    for (const id of group) {
+      filterItems.push({
+        label: `${FILTER_LABEL[id]} (${count(id)})`,
+        onSelect: () => setFilter(id),
+        checked: filter === id,
+      })
+    }
+  })
+  const resultCount =
+    filter === 'all'
+      ? libraryCount(shown.length)
+      : `${shown.length} of ${searched.length} ${searched.length === 1 ? 'library' : 'libraries'}`
+  const columnChoices = LIBRARY_COLUMNS.filter((column) => column.hideable !== false)
+  const hiddenColumns = columnChoices.filter((column) => tablePrefs.isHidden(column.id)).length
+  const columnItems: MenuEntry[] = [
+    { group: 'Columns' },
+    ...columnChoices.map((column) => ({
+      label: column.header,
+      checked: !tablePrefs.isHidden(column.id),
+      onSelect: () => tablePrefs.toggle(column.id),
+    })),
+    'separator',
+    { label: 'Show all columns', onSelect: tablePrefs.showAll },
+  ]
+  const settingsLabel = hiddenColumns === 0
+    ? 'Table settings'
+    : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
+
+  const pick = (id: string, section?: 'edit' | 'remove') => {
+    setPicked(id)
+    setOpen({ id, section })
+  }
+
+  const selectedWord = `${selectedCount} ${selectedCount === 1 ? 'selected library' : 'selected libraries'}`
+  const bulkAction = (label: string) => `${label} ${selectedWord}`
+
+  const removeItems = removeTargets.map((id) => ({
+    id,
+    name: libs.find((lib) => lib.id === id)?.name ?? id,
+  }))
+  const removeCount = removeTargets.length
+  const removeWord = libraryCount(removeCount)
+
+  const table = (items: LibraryRow[], skeleton = false) => (
+    <LiveLibraryTable
+      rows={items}
+      counts={counts}
+      now={now}
+      selectedIds={selection}
+      prefs={tablePrefs}
+      loading={skeleton}
+      onRowSelect={selectRow}
+      onOrderChange={rememberOrder}
+      onOpen={(id) => pick(id)}
+      onEdit={(id) => pick(id, 'edit')}
+      onRemove={(id) => pick(id, 'remove')}
+      onScan={(id) => scan.mutate(id)}
+      onRefreshMetadata={(id) => refreshMetadata.mutate(id)}
+      onCancel={(jobId) => cancel.mutate(jobId)}
+    />
+  )
 
   return (
     <div className="libs">
       <div className="title-row">
         <h1>Libraries</h1>
         <div className="stamp-group">
+          <button type="button" className="btn primary" onClick={() => setAdding(true)}>
+            Add library
+          </button>
           <Menu
             label="Actions"
-            triggerClassName="btn primary"
+            triggerClassName="btn"
             phoneAlign="start"
             items={[
-              mock('Scan all libraries'),
+              { label: 'Scan all libraries', onSelect: () => scanAll.mutate(libs.map((l) => l.id)) },
               mock('Refresh metadata'),
               mock('Clear cache'),
               'separator',
@@ -189,107 +361,114 @@ export function Libraries() {
         </div>
       )}
 
-      <div className="tabs" role="tablist" aria-label="Libraries by state">
-        {TABS.map(([id, label]) => (
-          <button key={id} role="tab" type="button" aria-selected={tab === id} onClick={() => setTab(id)}>
-            {label}
-            <span className="n">{loading || failed ? '—' : count(id)}</span>
+      <div className="toolbar" role="toolbar" aria-label="Library actions">
+        <div className="bulk">
+          <button
+            ref={selectAll}
+            type="button"
+            className="icon-btn bulk-select"
+            aria-label={selectAllLabel}
+            aria-pressed={allVisibleSelected}
+            title={selectAllLabel}
+            disabled={shown.length === 0}
+            onClick={toggleAllVisible}
+          >
+            <SelectAllIcon />
           </button>
-        ))}
-      </div>
-
-      <div className="toolbar">
-        {!loading && !failed && (
-          <span className="legend">
-            <span><i style={{ background: 'var(--scan)' }} />Scan</span>
-            <span><i style={{ background: 'var(--fail)' }} />Scan with failed files</span>
-            <span><i style={{ background: 'var(--meta)' }} />Metadata</span>
+          <span className="sr" aria-live="polite">
+            {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
           </span>
-        )}
-        <span className="count">{loading || failed ? '' : `${shown.length} ${shown.length === 1 ? 'library' : 'libraries'}`}</span>
+          {selectedCount > 0 && (
+            <>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={bulkAction('Scan')}
+                title={bulkAction('Scan')}
+                disabled={bulkPending}
+                onClick={scanSelection}
+              >
+                <ScanIcon />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={`Refresh metadata for ${selectedWord}`}
+                title={`Refresh metadata for ${selectedWord}`}
+                disabled={bulkPending}
+                onClick={refreshSelection}
+              >
+                <RefreshIcon />
+              </button>
+              <button
+                type="button"
+                className="icon-btn"
+                aria-label={bulkAction('Remove')}
+                title={bulkAction('Remove')}
+                onClick={openRemove}
+              >
+                <TrashIcon />
+              </button>
+              <span className="sel-count">{selectedCount} selected</span>
+              <button
+                type="button"
+                className="icon-btn bulk-clear"
+                aria-label="Clear selection"
+                title="Clear selection"
+                onClick={clearSelection}
+              >
+                <CloseIcon />
+              </button>
+            </>
+          )}
+        </div>
+        <span className="moss-note">{NOTE}</span>
+        <span className="count">{loading || failed ? '' : resultCount}</span>
+        <Menu
+          label="Filter libraries"
+          triggerClassName={`icon-btn filter-btn${filter === 'all' ? '' : ' on'}`}
+          triggerLabel={filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`}
+          selection="single"
+          items={filterItems}
+        >
+          <FilterIcon />
+        </Menu>
+        <Menu
+          label="Table settings"
+          triggerClassName={`icon-btn table-settings-btn${hiddenColumns === 0 ? '' : ' on'}`}
+          triggerLabel={settingsLabel}
+          selection="multiple"
+          items={columnItems}
+          closeOnSelect={false}
+        >
+          <GearIcon />
+        </Menu>
       </div>
 
-      <section aria-label="Libraries">
-        {loading ? (
-          <table>
-            {COLS}
-            <Head now={now} />
-            <tbody>
-              {[0, 1, 2].map((i) => (
-                <tr key={i}>
-                  {['name', 'every', 'last', 'add', 'rem', 'c-fail-n', 'strip-c', 'state'].map((c) => (
-                    <td key={c} className={c}><span className="sk" style={{ width: c === 'strip-c' ? '90%' : '65%' }} /></td>
-                  ))}
-                  <td className="act" />
-                </tr>
-              ))}
-            </tbody>
-          </table>
-        ) : failed ? (
-          <>
-            <table>{COLS}<Head now={now} /></table>
-            <div className="err" role="alert">
-              <ErrorIcon />
-              <span>Couldn't load libraries. Is moss running?</span>
-              <button className="btn text" type="button" onClick={retry}>Retry</button>
-            </div>
-          </>
-        ) : rows.length === 0 ? (
-          <>
-            <table>{COLS}<Head now={now} /></table>
-            <div className="empty" role="status">
-              moss reports no libraries.
-              <button className="btn" type="button" onClick={retry}>Refresh</button>
-            </div>
-          </>
-        ) : (
-          <>
-            <table>
-              {COLS}
-              <Head now={now} />
-              <tbody>
-                {shown.map(({ lib, kind, running, scan }) => {
-                  const r = scan?.result
-                  const sc = isScanResult(r) ? r : undefined
-                  const nf = sc ? sc.failed.length : undefined
-                  const meta = [
-                    kindLabel(lib.kind),
-                    lib.scan_interval_s > 0 ? `every${NB}${formatInterval(lib.scan_interval_s)}` : `manual${NB}scans`,
-                    lib.last_scan_at ? when(lib.last_scan_at, now).replace(' ', NB) : `not${NB}scanned`,
-                  ].join(' · ')
-                  const isSel = lib.id === selected?.lib.id
-                  return (
-                    <tr key={lib.id} data-selected={isSel ? '' : undefined}>
-                      <td className="name">
-                        <button type="button" className="nm" aria-pressed={isSel} onClick={() => setPicked(lib.id)}>{lib.name}</button>
-                        <span className="p mono" title={lib.root_path}>{lib.root_path}</span>
-                        <span className="meta2">
-                          {meta}
-                          {sc && <><br />{sc.added} added · {sc.removed} removed · {nf} failed</>}
-                          <span className="mono">{lib.root_path}</span>
-                        </span>
-                      </td>
-                      <td className="every dim">{formatInterval(lib.scan_interval_s)}</td>
-                      <td className="last dim" title={lib.last_scan_at}>{lib.last_scan_at ? when(lib.last_scan_at, now) : <Dash />}</td>
-                      <td className="n add dim">{sc ? sign(sc.added, '+') : <Dash />}</td>
-                      <td className="n rem c-rem dim">{sc ? sign(sc.removed, '-') : <Dash />}</td>
-                      <td className="n c-fail-n key">{sc ? nf : <Dash />}</td>
-                      <td className="strip-c"><Strip lib={lib} jobs={jobs} now={now} /></td>
-                      <td className="state"><StatusPill kind={kind} job={running} /></td>
-                      <td className="act">
-                        {nf ? <button type="button" onClick={() => setPicked(lib.id)}>View failed files</button> : null}
-                      </td>
-                    </tr>
-                  )
-                })}
-              </tbody>
-            </table>
-            {shown.length === 0 && (
-              <div className="empty" role="status">No library matches{q ? ` “${query.trim()}”` : ' this view'}.</div>
-            )}
-          </>
-        )}
-      </section>
+      {loading ? (
+        table([], true)
+      ) : failed ? (
+        <section aria-label="Libraries">
+          <div className="err" role="alert">
+            <ErrorIcon />
+            <span>Couldn't load libraries. Is moss running?</span>
+            <button className="btn text" type="button" onClick={retry}>Retry</button>
+          </div>
+        </section>
+      ) : rows.length === 0 ? (
+        <section aria-label="Libraries">
+          <div className="empty">
+            <span>No libraries yet. Add one to start scanning your media.</span>
+            <button className="btn" type="button" onClick={() => setAdding(true)}>
+              Add your first library
+            </button>
+          </div>
+        </section>
+      ) : shown.length === 0 ? (
+        <p className="live-none" role="status">No library matches this view.</p>
+      ) : (
+        table(shown)
+      )}
 
       <div className={`lower${loading || failed || rows.length === 0 ? ' ragged' : ''}`}>
         <FailedFilesPanel
@@ -308,6 +487,58 @@ export function Libraries() {
           now={now}
         />
       </div>
+
+      {openRow && (
+        <LiveLibraryDrawer
+          library={openRow.lib}
+          jobs={jobs}
+          scan={openRow.scan}
+          counts={counts.get(openRow.lib.id)}
+          now={now}
+          initialSection={open?.section}
+          onClose={() => setOpen(null)}
+        />
+      )}
+
+      {removeTargets.length > 0 && (
+        <ConfirmDialog
+          layer="page"
+          title={`Remove ${removeWord}?`}
+          confirmLabel={`Remove ${removeWord}`}
+          pendingLabel="Removing…"
+          pending={removeSelected.isPending}
+          onConfirm={confirmRemove}
+          onCancel={closeRemove}
+          returnFocus={selectAll}
+        >
+          <ul className="confirm-names">
+            {removeItems.map((item) => <li key={item.id}>{item.name}</li>)}
+          </ul>
+          <p>The libraries leave KOW and their files stop being tracked. The files on disk stay where they are.</p>
+          {removeFailures.length > 0 && (
+            <div className="confirm-error" role="alert">
+              <p>Not removed:</p>
+              <ul>
+                {removeFailures.map((failure) => (
+                  <li key={failure.id}>
+                    {removeItems.find((item) => item.id === failure.id)?.name ?? failure.id} — {mutationMessage(failure.error, 'delete')}
+                  </li>
+                ))}
+              </ul>
+            </div>
+          )}
+        </ConfirmDialog>
+      )}
+
+      {adding && (
+        <CreateLibraryDrawer
+          onClose={() => setAdding(false)}
+          onCreated={(lib: Library) => {
+            setAdding(false)
+            toast(`Added ${lib.name}.`)
+          }}
+        />
+      )}
     </div>
   )
 }

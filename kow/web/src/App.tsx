@@ -1,10 +1,9 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
-import { HashRouter, Navigate, Route, Routes, useLocation } from 'react-router'
+import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { AppShell } from './components/AppShell'
 import { Dashboard } from './pages/Dashboard'
 import { Libraries } from './pages/Libraries'
-import { LibrariesMock } from './pages/LibrariesMock'
 import { Placeholder } from './pages/Placeholder'
 
 const PLACEHOLDERS: [path: string, title: string][] = [
@@ -16,19 +15,14 @@ const PLACEHOLDERS: [path: string, title: string][] = [
   ['api-docs', 'API docs'],
 ]
 
-/** The redesign mock is a separate screen behind ?mock, so the live route is untouched. */
-function LibrariesRoute() {
-  const { search } = useLocation()
-  return new URLSearchParams(search).has('mock') ? <LibrariesMock /> : <Libraries />
-}
-
+/** ?mock only changes where HTTP goes (see mock/install.ts), never which screen renders. */
 export function AppRoutes() {
   return (
     <Routes>
       <Route element={<AppShell />}>
         <Route index element={<Navigate to="/libraries" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
-        <Route path="libraries" element={<LibrariesRoute />} />
+        <Route path="libraries" element={<Libraries />} />
         {PLACEHOLDERS.map(([path, title]) => (
           <Route key={path} path={path} element={<Placeholder title={title} />} />
         ))}

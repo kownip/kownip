@@ -1,0 +1,104 @@
+import { afterEach, expect, test } from 'vitest'
+import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { useEffect, useRef, useState } from 'react'
+import { ConfirmDialog } from './Drawer'
+
+afterEach(cleanup)
+
+/** Lets a test end the pending state without moving focus away from the dialog. */
+let finishPending: () => void = () => {}
+
+function Harness() {
+  const [pending, setPending] = useState(false)
+  useEffect(() => {
+    finishPending = () => setPending(false)
+  }, [])
+  return (
+    <ConfirmDialog
+      title="Remove 2 libraries?"
+      confirmLabel="Remove 2 libraries"
+      pendingLabel="Removing…"
+      pending={pending}
+      onConfirm={() => setPending(true)}
+      onCancel={() => {}}
+    >
+      <p>The files on disk stay where they are.</p>
+    </ConfirmDialog>
+  )
+}
+
+test('after a pending confirmation ends, Tab stays inside the dialog', () => {
+  render(<Harness />)
+  const dialog = screen.getByRole('alertdialog', { name: 'Remove 2 libraries?' })
+  const cancel = screen.getByRole('button', { name: 'Cancel' })
+  const confirm = screen.getByRole('button', { name: 'Remove 2 libraries' })
+
+  expect(cancel).toHaveFocus()
+  fireEvent.click(confirm)
+  expect(dialog).toHaveFocus()
+  expect(confirm).toBeDisabled()
+
+  act(() => finishPending())
+  expect(dialog).toHaveFocus()
+
+  // Focus rests on the dialog itself once the requests settle. Shift+Tab must go to the last
+  // control, and Tab to the first, instead of escaping to the page behind.
+  fireEvent.keyDown(dialog, { key: 'Tab', shiftKey: true })
+  expect(confirm).toHaveFocus()
+
+  fireEvent.keyDown(dialog, { key: 'Tab' })
+  expect(cancel).toHaveFocus()
+
+  dialog.focus()
+  fireEvent.keyDown(dialog, { key: 'Tab' })
+  expect(cancel).toHaveFocus()
+})
+
+/** A bulk remove: confirming drops the selection, which unmounts the button that opened the dialog. */
+function BulkHarness({ fallback }: { fallback?: boolean }) {
+  const [open, setOpen] = useState(false)
+  const [gone, setGone] = useState(false)
+  const returnTo = useRef<HTMLButtonElement>(null)
+  return (
+    <>
+      <button ref={returnTo} type="button">Select all 3 libraries</button>
+      {!gone && (
+        <button type="button" onClick={() => setOpen(true)}>Remove 2 selected libraries</button>
+      )}
+      {open && (
+        <ConfirmDialog
+          title="Remove 2 libraries?"
+          confirmLabel="Remove 2 libraries"
+          returnFocus={fallback ? returnTo : undefined}
+          onConfirm={() => { setGone(true); setOpen(false) }}
+          onCancel={() => setOpen(false)}
+        >
+          <p>The files on disk stay where they are.</p>
+        </ConfirmDialog>
+      )}
+    </>
+  )
+}
+
+test('a confirm whose opener unmounted moves focus to the fallback target', () => {
+  render(<BulkHarness fallback />)
+  const opener = screen.getByRole('button', { name: 'Remove 2 selected libraries' })
+  opener.focus()
+  fireEvent.click(opener)
+  fireEvent.click(screen.getByRole('button', { name: 'Remove 2 libraries' }))
+
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Remove 2 selected libraries' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Select all 3 libraries' })).toHaveFocus()
+})
+
+test('without a fallback, a closed dialog whose opener is gone does not steal focus', () => {
+  render(<BulkHarness />)
+  const opener = screen.getByRole('button', { name: 'Remove 2 selected libraries' })
+  opener.focus()
+  fireEvent.click(opener)
+  fireEvent.click(screen.getByRole('button', { name: 'Remove 2 libraries' }))
+
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.getByRole('button', { name: 'Select all 3 libraries' })).not.toHaveFocus()
+})

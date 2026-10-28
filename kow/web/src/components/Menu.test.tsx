@@ -1,0 +1,201 @@
+import { afterEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen } from '@testing-library/react'
+import { Menu, type MenuEntry } from './Menu'
+
+afterEach(() => {
+  cleanup()
+})
+
+const plain: MenuEntry[] = [
+  { label: 'Rename', onSelect: () => {} },
+  { label: 'Duplicate', onSelect: () => {} },
+  'separator',
+  { label: 'Remove', onSelect: () => {} },
+]
+
+function toggle(label: string, checked: boolean, onSelect = vi.fn()) {
+  return { label, checked, onSelect } satisfies MenuEntry
+}
+
+function renderMenu(items: MenuEntry[], props: Partial<Parameters<typeof Menu>[0]> = {}) {
+  render(
+    <Menu
+      label="Panel"
+      triggerClassName="icon-btn"
+      triggerLabel="Open panel"
+      items={items}
+      {...props}
+    >
+      <span aria-hidden="true">☰</span>
+    </Menu>,
+  )
+  return { trigger: screen.getByRole('button', { name: 'Open panel' }) }
+}
+
+test('plain entries are menuitems with no checked state, and a group label is not an item', () => {
+  const { trigger } = renderMenu([
+    { group: 'Columns' },
+    { label: 'Rename', onSelect: () => {} },
+  ])
+  fireEvent.click(trigger)
+
+  expect(screen.getByText('Columns')).toHaveAttribute('role', 'presentation')
+  expect(screen.queryByRole('menuitem', { name: 'Columns' })).toBeNull()
+  const rename = screen.getByRole('menuitem', { name: 'Rename' })
+  expect(rename).not.toHaveAttribute('aria-checked')
+  expect(rename).not.toHaveClass('selected')
+})
+
+test('a single-choice menu exposes menuitemradio and aria-checked, not aria-current', () => {
+  const { trigger } = renderMenu(
+    [toggle('Library', true), toggle('Kind', false)],
+    { selection: 'single' },
+  )
+  fireEvent.click(trigger)
+
+  const library = screen.getByRole('menuitemradio', { name: 'Library' })
+  const kind = screen.getByRole('menuitemradio', { name: 'Kind' })
+  expect(library).toHaveAttribute('aria-checked', 'true')
+  expect(kind).toHaveAttribute('aria-checked', 'false')
+  expect(library).toHaveClass('selected')
+  expect(kind).not.toHaveClass('selected')
+  expect(library).not.toHaveAttribute('aria-current')
+})
+
+test('a multi-choice menu exposes menuitemcheckbox independently of closeOnSelect', () => {
+  const { trigger } = renderMenu(
+    [toggle('Library', true), toggle('Kind', false)],
+    { selection: 'multiple', closeOnSelect: false },
+  )
+  fireEvent.click(trigger)
+
+  expect(screen.getByRole('menuitemcheckbox', { name: 'Library' })).toHaveAttribute('aria-checked', 'true')
+  expect(screen.getByRole('menuitemcheckbox', { name: 'Kind' })).toHaveAttribute('aria-checked', 'false')
+})
+
+test('a checklist stays open through several toggles and keeps focus on the toggled row', () => {
+  const library = vi.fn()
+  const kind = vi.fn()
+  const { trigger } = renderMenu(
+    [{ label: 'Library', checked: true, onSelect: library }, { label: 'Kind', checked: false, onSelect: kind }],
+    { selection: 'multiple', closeOnSelect: false },
+  )
+  fireEvent.click(trigger)
+  const libraryItem = screen.getByRole('menuitemcheckbox', { name: 'Library' })
+  const kindItem = screen.getByRole('menuitemcheckbox', { name: 'Kind' })
+
+  fireEvent.click(libraryItem)
+  expect(library).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('menu', { name: 'Panel' })).toBeInTheDocument()
+  expect(libraryItem).toHaveFocus()
+
+  fireEvent.click(kindItem)
+  expect(kind).toHaveBeenCalledTimes(1)
+  expect(screen.getByRole('menu', { name: 'Panel' })).toBeInTheDocument()
+  expect(kindItem).toHaveFocus()
+})
+
+test('outside click and a second trigger click both close, and Escape returns focus', () => {
+  const { trigger } = renderMenu(plain)
+
+  fireEvent.click(trigger)
+  expect(screen.getByRole('menu', { name: 'Panel' })).toBeInTheDocument()
+  fireEvent.click(document.body)
+  expect(screen.queryByRole('menu')).toBeNull()
+
+  fireEvent.click(trigger)
+  fireEvent.click(trigger)
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(trigger).toHaveFocus()
+
+  fireEvent.click(trigger)
+  const first = screen.getByRole('menuitem', { name: 'Rename' })
+  first.focus()
+  fireEvent.keyDown(first, { key: 'Escape' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(trigger).toHaveFocus()
+})
+
+test('Tab from an open trigger closes the panel', () => {
+  const { trigger } = renderMenu(plain)
+  trigger.focus()
+  fireEvent.click(trigger)
+  expect(screen.getByRole('menu', { name: 'Panel' })).toBeInTheDocument()
+
+  fireEvent.keyDown(trigger, { key: 'Tab' })
+  expect(screen.queryByRole('menu')).toBeNull()
+})
+
+test('ArrowDown and ArrowUp open into the first and last item', () => {
+  const { trigger } = renderMenu(plain)
+
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus()
+  fireEvent.keyDown(trigger, { key: 'Escape' })
+
+  fireEvent.keyDown(trigger, { key: 'ArrowUp' })
+  expect(screen.getByRole('menuitem', { name: 'Remove' })).toHaveFocus()
+})
+
+test('arrow keys on an already-open trigger still enter the panel', () => {
+  const { trigger } = renderMenu(plain)
+  fireEvent.click(trigger)
+  expect(screen.getByRole('menu', { name: 'Panel' })).toBeInTheDocument()
+
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  expect(screen.getByRole('menuitem', { name: 'Rename' })).toHaveFocus()
+
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowUp' })
+  expect(screen.getByRole('menuitem', { name: 'Remove' })).toHaveFocus()
+})
+
+test('ArrowUp with no focused item lands on the last item, not the second to last', () => {
+  const { trigger } = renderMenu(plain)
+  fireEvent.click(trigger)
+  const panel = screen.getByRole('menu', { name: 'Panel' })
+
+  fireEvent.keyDown(panel, { key: 'ArrowUp' })
+  expect(screen.getByRole('menuitem', { name: 'Remove' })).toHaveFocus()
+})
+
+test('arrows cycle, Home and End jump, and Tab closes without stealing focus back', () => {
+  const { trigger } = renderMenu(plain)
+  trigger.focus()
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  const first = screen.getByRole('menuitem', { name: 'Rename' })
+  const second = screen.getByRole('menuitem', { name: 'Duplicate' })
+  const last = screen.getByRole('menuitem', { name: 'Remove' })
+
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  expect(second).toHaveFocus()
+  fireEvent.keyDown(second, { key: 'ArrowDown' })
+  expect(last).toHaveFocus()
+  fireEvent.keyDown(last, { key: 'ArrowDown' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first, { key: 'ArrowUp' })
+  expect(last).toHaveFocus()
+  fireEvent.keyDown(last, { key: 'End' })
+  expect(last).toHaveFocus()
+  fireEvent.keyDown(last, { key: 'Home' })
+  expect(first).toHaveFocus()
+
+  fireEvent.keyDown(first, { key: 'Tab' })
+  expect(screen.queryByRole('menu')).toBeNull()
+})
+
+test('the trigger carries a tooltip, menu semantics and the open state', () => {
+  const { trigger } = renderMenu(plain, { triggerTitle: 'Table settings' })
+
+  expect(trigger).toHaveAttribute('title', 'Table settings')
+  expect(trigger).toHaveClass('menu-trigger')
+  expect(trigger).toHaveAttribute('aria-haspopup', 'menu')
+  expect(trigger).toHaveAttribute('aria-expanded', 'false')
+
+  fireEvent.click(trigger)
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  const panel = screen.getByRole('menu', { name: 'Panel' })
+  expect(trigger).toHaveAttribute('aria-controls', panel.id)
+})

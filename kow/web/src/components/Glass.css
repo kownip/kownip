@@ -1,7 +1,7 @@
 /* Glass for the navigation layer only: the chrome that floats above the content (header, rail,
-   menus, drawers, toasts). A dark dim layer under the --glass fill, backdrop blur, an inset 1px
-   outline plus an inset top edge. Content panels and tiles use Surface.css: no blur, no dim
-   gradient. Never stack one glass element on another. */
+   menus, drawers, toasts). The shared --material-base under the --glass fill, backdrop blur, an
+   inset 1px outline plus an inset top edge. Content panels and tiles use Surface.css: same fill
+   and base, no blur. Never stack one glass element on another. */
 
 .kow-glass { position: relative; min-width: 0; color: var(--text); }
 

@@ -29,6 +29,7 @@ green, and tell KOW to refresh the pin.
 | 7 | Library settings | Not requested | none |
 | 8 | Active streams (who, what, how) | Open | Playing now |
 | 9 | Metrics history (CPU, bandwidth) | Open | CPU and bandwidth graph |
+| 10 | Directory browser for library roots | Not in spec | none (upgrade for Add library) |
 
 ## 1. Per-library counts and size
 
@@ -78,9 +79,12 @@ indexing, probing and cleaning. There is no total while files are being walked.
 The spec already has `LibraryCreate` and `LibraryPatch`. Confirm the intended
 scope:
 
-- `LibraryPatch` takes only `name` and `scan_interval_s`. The KOW edit form also
-  shows kind and root path. Either allow them in the patch, or KOW makes them
-  read-only on an existing library. Tell us which.
+- `LibraryPatch` takes only `name` and `scan_interval_s`. Moss answered that
+  `kind` and `root_path` stay immutable, so KOW makes both read-only on an
+  existing library.
+- Create: `POST /api/v1/libraries` is in the spec and KOW calls it from the Add
+  library drawer. The root path is typed for now; item 10 replaces it with a
+  browser.
 - Remove: say what deleting a library does to its items and jobs. The KOW
   confirmation says "files on disk stay where they are"; confirm that is true.
 - Scan and refresh: return the created job (see 2) and reject a second request
@@ -255,10 +259,67 @@ samples:                       # oldest first, evenly spaced; a missed sample is
   browser. It works for a tab that stays open, loses history on reload and shows
   nothing for the time KOW was closed. It is a fallback, not the plan.
 
+## 10. A directory browser for the library root
+
+What KOW needs: "Add library" on the live Libraries page opens a drawer with
+name, kind, root path and scan interval, then `POST /api/v1/libraries`. The
+browser cannot see moss's filesystem, so a text field makes the admin guess an
+absolute server-side path and learn it was wrong only from a 400. A directory
+list is the better field. KOW ships the typed path first; this request upgrades
+it, so it is not a blocker.
+
+What moss has today: nothing. Create validates `root_path` (absolute, existing
+directory, not already a library root) and answers `invalid_root_path`, or 409
+`library_exists` with `details.library_id`; there is no way to read a directory.
+`listLibraries` exposes `root_path` of existing libraries, which is enough to
+offer shortcuts but not to browse.
+
+Proposal:
+
+```
+GET /api/v1/admin/fs?path=/srv/media
+```
+
+```yaml
+path: string          # cleaned absolute path, symlinks resolved
+parent: string|null   # null at /
+entries:              # directories only, sorted by name
+  - name: string
+    path: string      # absolute; what the client sends back as root_path
+truncated: boolean    # true when the directory holds more than the cap
+```
+
+- `path` omitted means `/`.
+- Directories only. No file names, sizes, contents or timestamps.
+- One `os.ReadDir` per request, no recursion. Cap entries (say 1000) and say
+  whether `truncated` is a lower bound; the admin narrows by descending into a
+  child. `?q=` filtering is a later addition, not needed for the first version.
+- Resolve symlinks and `..` and return the resolved path, so the value stored as
+  `root_path` is the one moss scans and the one `library_exists` compares. Say if
+  moss would rather keep the requested spelling.
+- Errors in the existing `Error` shape: 400 `invalid_path` (relative, NUL),
+  404 `path_not_found`, 400 `not_a_directory`, 403 `permission_denied`.
+- `admin`-tagged and local-only until auth exists: it exposes the host's
+  directory names. Read-only; never file contents, never writes.
+- Open decision for moss: the whole filesystem, or only configured roots (say
+  `MOSS_MEDIA_ROOTS`). On localhost-only moss it is equivalent to shell access;
+  an allowlist is the safer default once the portal can be reached off-host.
+  See `moss/docs/BACKLOG.md`.
+- Starting point for the picker: `/`, plus the parent of each existing library
+  root as a shortcut. KOW derives that from `listLibraries`; no extra field.
+- Tests: `/`, nested, a regular file, a missing path, a relative path,
+  permission denied, symlink resolution, and the entry cap/`truncated`.
+
+Why not a native picker: the browser's file picker yields a local file, and moss
+needs a path on the server's filesystem. A text field plus validation is the
+fallback if moss prefers not to expose browsing; KOW has not built that because
+a wrong path is only discovered on submit.
+
 ## Order
 
 1 (size) and 3 unblock the real Libraries table. 2 and 4 unblock the write
-actions. 5 (`resources`, `metadata_providers`) and 8 fill the dashboard
+actions. 10 unblocks the Add library drawer and nothing else, so it can go any
+time after 4. 5 (`resources`, `metadata_providers`) and 8 fill the dashboard
 placeholders; 8 and 9 are the largest and need design on the moss side, and 8
 needs auth for the "who". 9 can ship before 8 if `streams` is left out of the
 samples. 6 and 7 can follow in any order.

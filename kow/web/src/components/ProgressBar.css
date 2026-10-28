@@ -1,0 +1,28 @@
+/* The eased fill and the sweep that marks a running job. Colours and sizes stay with the page
+   that owns the bar; this file only adds the motion. */
+
+.live-bar { min-width: 0; }
+.live-bar .bar { position: relative; }
+.live-bar .bar i { position: relative; overflow: hidden; }
+
+/* A soft highlight crossing the filled part, left to right. Low contrast and slow: it reads as a
+   pulse, not a stripe. Clipped by the fill, so it never leaves the coloured width. */
+.live-bar .bar[data-running] i::after {
+  content: "";
+  position: absolute;
+  inset: 0;
+  width: 45%;
+  background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.5), transparent);
+  animation: kow-bar-sweep 1.8s ease-in-out infinite;
+  pointer-events: none;
+}
+
+@keyframes kow-bar-sweep {
+  0% { transform: translateX(-110%); opacity: 0.35; }
+  50% { opacity: 0.8; }
+  100% { transform: translateX(330%); opacity: 0.35; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .live-bar .bar[data-running] i::after { animation: none; opacity: 0; }
+}

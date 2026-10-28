@@ -93,6 +93,55 @@ export function ChevronIcon() {
   )
 }
 
+export function FilterIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M3 5h14l-5.5 6.5V16l-3 2v-7.5z" />
+    </svg>
+  )
+}
+
+/** Select all: a bracketed field with one tick, so it reads at 20px without a checkbox glyph. */
+export function SelectAllIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4 7V5.5A1.5 1.5 0 0 1 5.5 4H7M13 4h1.5A1.5 1.5 0 0 1 16 5.5V7M16 13v1.5a1.5 1.5 0 0 1-1.5 1.5H13M7 16H5.5A1.5 1.5 0 0 1 4 14.5V13" />
+      <path d="m7.2 10 1.9 1.9 3.7-3.8" />
+    </svg>
+  )
+}
+
+/** Scan: corner brackets around a scan line. Never a magnifier, which the search already uses. */
+export function ScanIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4 7V4h3M13 4h3v3M16 13v3h-3M7 16H4v-3" />
+      <path d="M3.5 10h13" />
+    </svg>
+  )
+}
+
+/** Refresh metadata: a circular arrow, open at the top right where the head sits. */
+export function RefreshIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M16 10a6 6 0 1 1-1.9-4.4" />
+      <path d="M16 4v3.4h-3.4" />
+    </svg>
+  )
+}
+
+/** Remove: a bin with a lid and two ribs. */
+export function TrashIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M4 6h12M8 6V3.8h4V6" />
+      <path d="m6.4 6 .7 10.2h5.8L13.6 6" />
+      <path d="M8.6 8.8v4.6M11.4 8.8v4.6" />
+    </svg>
+  )
+}
+
 export function KowMark() {
   return (
     <svg viewBox="0 0 24 24" width="22" height="22" fill="none" stroke="currentColor" strokeWidth="2" strokeLinecap="square" aria-hidden="true">

@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import type { Job, Library } from '../api/client'
+import { ProgressBar } from '../components/ProgressBar'
 import { duration, hm, isMetadataResult, isScanResult, when } from './librariesModel'
 
 const num = (n: number) => n.toLocaleString('en-GB')
@@ -47,7 +48,7 @@ export function FailedFilesPanel({
 }) {
   if (loading) {
     return (
-      <section className="panel glass failed" aria-labelledby="failed-h">
+      <section className="panel failed" aria-labelledby="failed-h">
         <PanelHead id="failed-h" title="Failed files" />
         {[0, 1, 2].map((i) => (
           <div className="nest frow" key={i}>
@@ -60,7 +61,7 @@ export function FailedFilesPanel({
   }
   if (!library) {
     return (
-      <section className="panel glass failed" aria-labelledby="failed-h">
+      <section className="panel failed" aria-labelledby="failed-h">
         <PanelHead id="failed-h" title="Failed files" />
         <div className="empty" role="status">Pick a library to see its failed files.</div>
       </section>
@@ -73,7 +74,7 @@ export function FailedFilesPanel({
       ? `${failed.length} ${failed.length === 1 ? 'file' : 'files'} · finished ${when(scan.finished_at, now)}`
       : undefined
   return (
-    <section className="panel glass failed" aria-labelledby="failed-h">
+    <section className="panel failed" aria-labelledby="failed-h">
       <PanelHead id="failed-h" title={`Failed files in the last ${library.name} scan`} meta={meta} />
       {failed.length ? (
         <>
@@ -121,14 +122,15 @@ function JobRow({ job, libs, now }: { job: Job; libs: Library[]; now: Date }) {
       detail = <div className="bar-l"><span>{num(p.found)} files found · {num(p.probed)} of {num(p.to_probe)} probed</span></div>
     } else if (p && 'total' in p) {
       phase = 'Matching metadata'
-      const pc = p.total ? (p.done / p.total) * 100 : 0
       detail = (
-        <>
-          <div className="bar-l"><span>{num(p.done)} of {num(p.total)} matched</span><span>{pc.toFixed(1)}%</span></div>
-          <div className="bar" role="progressbar" aria-label={name} aria-valuenow={Math.round(pc * 10) / 10} aria-valuemin={0} aria-valuemax={100}>
-            <i style={{ width: `${pc}%` }} />
-          </div>
-        </>
+        <ProgressBar
+          key={job.id}
+          done={p.done}
+          total={p.total}
+          label={name}
+          text={<span>{num(p.done)} of {num(p.total)} matched</span>}
+          decimals={1}
+        />
       )
     }
     return (
@@ -183,7 +185,7 @@ export function JobsPanel({
 }) {
   if (failed && !jobs && quiet) {
     return (
-      <section className="panel glass jobs" aria-labelledby="jobs-h">
+      <section className="panel jobs" aria-labelledby="jobs-h">
         <PanelHead id="jobs-h" title="Jobs" />
         <div className="empty" role="status">Jobs are not loaded.</div>
       </section>
@@ -191,7 +193,7 @@ export function JobsPanel({
   }
   if (failed && !jobs) {
     return (
-      <section className="panel glass jobs" aria-labelledby="jobs-h">
+      <section className="panel jobs" aria-labelledby="jobs-h">
         <PanelHead id="jobs-h" title="Jobs" />
         <div className="err" role="alert">
           <ErrorIcon />
@@ -203,7 +205,7 @@ export function JobsPanel({
   }
   if (loading || !jobs) {
     return (
-      <section className="panel glass jobs" aria-labelledby="jobs-h">
+      <section className="panel jobs" aria-labelledby="jobs-h">
         <PanelHead id="jobs-h" title="Jobs" />
         {[0, 1, 2].map((i) => (
           <div className="nest jrow" key={i}>
@@ -221,7 +223,7 @@ export function JobsPanel({
   // moss keeps jobs in memory, so an empty list after a restart is not "nothing ever ran" (API.md)
   const note = 'moss keeps jobs in memory, so this list is empty after a restart.'
   return (
-    <section className="panel glass jobs" aria-labelledby="jobs-h">
+    <section className="panel jobs" aria-labelledby="jobs-h">
       <PanelHead id="jobs-h" title="Jobs" meta={`${running.length} running`} />
       {list.length ? (
         list.map((j) => <JobRow key={j.id} job={j} libs={libs} now={now} />)

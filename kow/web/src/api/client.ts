@@ -2,6 +2,8 @@ import { getConfig } from '../config'
 import type { components, paths } from './schema'
 
 export type Library = components['schemas']['Library']
+export type LibraryCreate = components['schemas']['LibraryCreate']
+export type LibraryPatch = components['schemas']['LibraryPatch']
 
 type OkJson<T> = T extends { responses: { 200: { content: { 'application/json': infer B } } } }
   ? B
@@ -30,19 +32,28 @@ export class ApiError extends Error {
   }
 }
 
-async function request<T>(path: string): Promise<T> {
+async function request<T>(
+  path: string,
+  init?: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown },
+): Promise<T> {
+  const body = init?.body
   const res = await fetch(`${getConfig().apiBase}${path}`, {
-    headers: { Accept: 'application/json' },
+    method: init?.method,
+    headers: {
+      Accept: 'application/json',
+      ...(body === undefined ? {} : { 'Content-Type': 'application/json' }),
+    },
+    body: body === undefined ? undefined : JSON.stringify(body),
   })
   const text = await res.text()
-  let body: unknown
+  let payload: unknown
   try {
-    body = text ? JSON.parse(text) : undefined
+    payload = text ? JSON.parse(text) : undefined
   } catch {
-    body = undefined
+    payload = undefined
   }
   if (!res.ok) {
-    const err = (body as components['schemas']['Error'] | undefined)?.error
+    const err = (payload as components['schemas']['Error'] | undefined)?.error
     throw new ApiError(
       res.status,
       err?.code ?? 'unknown',
@@ -50,12 +61,24 @@ async function request<T>(path: string): Promise<T> {
       err?.details,
     )
   }
-  return body as T
+  return payload as T
 }
 
 export const getHealth = () => request<HealthResponse>('/healthz')
 export const listLibraries = () => request<LibraryList>('/api/v1/libraries')
+export const createLibrary = (input: LibraryCreate) =>
+  request<Library>('/api/v1/libraries', { method: 'POST', body: input })
 export const listJobs = () => request<JobList>('/api/v1/jobs')
+export const scanLibrary = (id: string) =>
+  request<Job>(`/api/v1/libraries/${encodeURIComponent(id)}/scan`, { method: 'POST' })
+export const refreshLibraryMetadata = (id: string) =>
+  request<Job>(`/api/v1/libraries/${encodeURIComponent(id)}/metadata/refresh`, { method: 'POST' })
+export const cancelJob = (id: string) =>
+  request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+export const updateLibrary = (id: string, patch: LibraryPatch) =>
+  request<Library>(`/api/v1/libraries/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
+export const deleteLibrary = (id: string) =>
+  request<void>(`/api/v1/libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const getDashboard = (q: { jobs: number; activity: number }) =>
   request<Dashboard>(`/api/v1/admin/dashboard?jobs=${q.jobs}&activity=${q.activity}`)
 export const listActivity = (limit = 20) => request<ActivityList>(`/api/v1/activity?limit=${limit}`)

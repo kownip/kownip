@@ -16,7 +16,7 @@
   /* text */
   --text: #fff;
   --muted: #cdcdcd;
-  --faint: #bcbcbc;
+  --faint: #c1c1c1;
 
   /* data colour: moss is the one data hue; colour appears only on data and on failure */
   --accent: #9fd35c;
@@ -31,11 +31,18 @@
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
   --pill-neutral-bg: #222;     --pill-neutral-ink: #fff;
 
-  /* contents: a quiet surface, no blur. A low white fill over a dark base keeps muted and faint
-     text at their measured ratios on the brightest backdrop (see TOKENS.md), and the crisp top
-     edge is a lit hairline, not interior shading. */
-  --surface-fill: rgba(255, 255, 255, 0.05);   /* the lit fill over the backdrop */
-  --surface-base: rgba(0, 0, 0, 0.50);         /* dark base under the fill; carries contrast without blur */
+  /* One material base under every translucent surface, content and chrome. The 9% white fill
+     sits over the backdrop and this base is composited over it. Defined once so a component
+     cannot drift; --surface-base and --glass-dim are aliases, not values of their own.
+     25% is the lightest base that keeps faint text above AA, and only together with --faint
+     at #c1c1c1; see TOKENS.md, "The material base". */
+  --material-base: rgba(0, 0, 0, 0.25);
+
+  /* contents: a quiet surface, no blur. A low white fill over the material base keeps muted and
+     faint text at their measured ratios on the brightest backdrop (see TOKENS.md), and the crisp
+     top edge is a lit hairline, not interior shading. */
+  --surface-fill: rgba(255, 255, 255, 0.09);   /* the lit fill over the backdrop */
+  --surface-base: var(--material-base);        /* dark base under the fill; carries contrast without blur */
   --surface-line: rgba(255, 255, 255, 0.12);   /* hairline border and row rule */
   --surface-faint: rgba(255, 255, 255, 0.06);  /* ghost gridlines; quieter than a border */
   --surface-edge: rgba(255, 255, 255, 0.26);   /* crisp 1px specular top edge */
@@ -47,13 +54,14 @@
   --glass-line: rgba(255, 255, 255, 0.16);
   --glass-blur: blur(36px) saturate(1.5);
   --glass-bar: rgba(0, 0, 0, 0.55);   /* the floating header */
-  --glass-menu: rgba(20, 20, 20, 0.97);
+  --glass-menu: rgba(18, 18, 18, 0.58); /* menus and toasts: glass, not a solid panel */
+  --glass-menu-base: rgba(0, 0, 0, 0.62); /* the dim under the menu fill, so a menu over glass is not glass on glass */
   --well: rgba(0, 0, 0, 0.4);         /* nested row inside glass */
   --glass-fallback: #111;             /* no backdrop-filter, or reduced transparency */
   --glass-bar-fallback: #0a0a0a;
 
-  /* the glass tile's optional dark layer (Glass only; content no longer uses it) */
-  --glass-dim: rgba(0, 0, 0, 0.24);
+  /* the glass tile's optional dark layer (Glass only); same base as content */
+  --glass-dim: var(--material-base);
 
   /* backdrop fields: flat ellipses, blurred by ~40% of the short side (see glass.css for sizes) */
   --backdrop-1: rgba(110, 170, 70, 0.40);
@@ -72,6 +80,7 @@
   --radius-tile: 12px;       /* smaller content tiles */
   --radius-nested: 14px;     /* wells, selected row */
   --radius-chrome: 12px;     /* floating header, nav items, icon buttons */
+  --radius-item: 8px;        /* menu rows: chrome, but denser than a nav item */
   --radius-control: 999px;   /* pills, buttons, search */
   --control-height: 36px;
   --header-h: 68px;

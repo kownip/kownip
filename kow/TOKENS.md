@@ -8,18 +8,23 @@ earlier Linear-based draft, kept for the original theme (see `design/THEMES.md`)
 Nothing here is final until the real build passes the inspector.
 
 Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, text `#fff` / muted
-`#cdcdcd` / faint `#bcbcbc`, one data hue (moss `#9fd35c`), failure `#e5566f`,
+`#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
 warning `#e5a93b`. The navigation layer is glass: white 9% over the backdrop, a
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
-is a darker glass (black 55%), menus are near opaque (97%), nested wells are
-black 40%.
+is a darker glass (black 55%). Menus and toasts are their own glass: an `18,18,18`
+fill at 58% over a 62% black dim with the same blur, so the backdrop still reads
+through them while the labels stay legible, and a menu over the glass header does
+not become glass on glass. This is a user-requested departure from the earlier
+near-opaque menu (97%). Nested wells are black 40%.
 
-Content is a quiet surface instead: a white 5% fill over a black 50% base, a 1px
+Content is a quiet surface instead: a white 9% fill with a black 25% base, a 1px
 `--surface-line` border at 12%, and a crisp 1px top edge at 26% that fades toward
-the corners. No blur, no vignette, no dim gradient over the fill. Apple's Liquid
-Glass guidance reserves the material for the navigation layer that floats above
-the content, and content (a table view) stays out of it so the hierarchy does not
-compete (WWDC25 session 219). `DESIGN.md` has the quote.
+the corners. No blur, no vignette, no dim gradient over the fill. The base is a
+single token, `--material-base`, shared with the glass chrome (see "The material
+base" below). Apple's Liquid Glass guidance reserves the material for the
+navigation layer that floats above the content, and content (a table view) stays
+out of it so the hierarchy does not compete (WWDC25 session 219). `DESIGN.md` has
+the quote.
 
 Contrast, WCAG 2.x, computed here against the flat colours:
 
@@ -27,9 +32,9 @@ Contrast, WCAG 2.x, computed here against the flat colours:
 |---|---|
 | `text` on `ground` | 21.0 |
 | `muted` on `ground` | 13.2 |
-| `faint` on `ground` | 11.1 |
-| `faint` on `surface` | 9.9 |
-| `faint` on `raised` | 7.6 |
+| `faint` on `ground` | 11.7 |
+| `faint` on `surface` | 10.5 |
+| `faint` on `raised` | 8.0 |
 | moss on `ground` | 11.9 |
 | failure red on `ground` | 5.9 |
 | failure red on its pill (`#2c1a20`) | 4.6 |
@@ -41,26 +46,38 @@ brightest point of the backdrop, not a blurred average. The three backdrop
 fields composited in DOM order over `ground` peak at `#30623b` (relative
 luminance 0.0968): that is the value used below.
 
-The surface is the black base at 50% over that backdrop, then the white fill at
-5%. WCAG 2.x relative luminance, computed with a small script:
+The surface is the white fill at 9% over that backdrop, with the black base at
+25% composited over it. WCAG 2.x relative luminance, computed with a small
+script:
 
 | Pair | Surface over brightest backdrop |
 |---|---|
-| composite colour | `#1d3522` (L 0.0292) |
-| `text` | 13.3 |
-| `muted` | 8.3 |
-| `faint` | 7.0 |
-| moss | 7.5 |
+| composite colour | `#325439` (L 0.0733) |
+| `text` | 8.5 |
+| `muted` | 5.4 |
+| `faint` | 4.7 |
+| moss | 4.8 |
 
-That is better than the prototype's glass measurement for content: white 10.7,
+That is a little below the prototype's glass measurement for content: white 10.7,
 muted 6.7, faint 5.6, moss 6.1 (measured by a subagent over ten viewport sizes;
-I checked it only as far as reading the report). Those glass figures still hold
-for the chrome, where the blur and the darker fill remain.
+I checked it only as far as reading the report). All four still pass AA; the more
+see-through base, with a lighter `--faint` to pay for it, is what the eye
+preferred on the dashboard. Those glass figures still hold for the chrome, where
+the blur and the darker fill remain.
 
-The base is load-bearing: dropping it to 40% gives muted 7.2 and faint 6.1,
-30% gives 6.2 and 5.2 (faint worse than the prototype), and removing it gives
-4.0 and 3.3, both failing AA on the brightest backdrop. Keep the base when
-changing the fill.
+The base and `--faint` are a pair: with the 9% fill, removing the base gives
+muted 3.6 and faint 3.0, both failing AA. At 25% the old `--faint` (#bcbcbc) is
+4.483, just under AA; at `#c1c1c1` it is 4.7. That pairing is the floor. Going
+lighter needs a lighter `--faint` too, so measure the two together; do not lower
+the fill, which is what makes the surface read as lit.
+
+Menus measure separately, because a menu can sit over the header and over the
+brightest backdrop field. `--glass-menu` is `18,18,18` at 58% and
+`--glass-menu-base` is black 62% under it. Over the brightest field (`#30623b`)
+the panel composites to about `#0c140d`: `muted` is 11.8:1 and `faint` is 10.3:1
+there. Over the header glass the panel lands slightly darker still, so the menu
+stays readable in both places. If the fill is lowered again, darken the dim layer
+instead of raising the alpha.
 
 Open:
 - `control` `#444` on `ground` is 2.2:1. Controls and focus states need 3:1 for
@@ -81,12 +98,12 @@ content (tables, panels, rows) stays off it. Both are defined in
 `tokens/kow.css` and shared components under `web/src/components/`.
 
 **Chrome: `Glass`** (`Glass.tsx`), kept for the navigation layer only: the
-header, rail, menus, drawers and toasts. Variants `panel`, `tile`, `pending`; a
-dark dim layer (`--glass-dim`) under the `--glass` fill,
-`backdrop-filter: var(--glass-blur)`, an inset 1px outline (`--glass-line`) plus
-a brighter inset top edge (`--glass-edge`). Fallbacks for no `backdrop-filter`
-and `prefers-reduced-transparency` live in `Glass.css` once. Never put one glass
-element on another.
+header, rail, menus, drawers and toasts. Variants `panel`, `tile`, `pending`; the
+shared material base (`--glass-dim`, an alias of `--material-base`) under the
+`--glass` fill, `backdrop-filter: var(--glass-blur)`, an inset 1px outline
+(`--glass-line`) plus a brighter inset top edge (`--glass-edge`). Fallbacks for
+no `backdrop-filter` and `prefers-reduced-transparency` live in `Glass.css` once.
+Never put one glass element on another.
 
 **Content: `Surface`** (`Surface.tsx`), the quiet surface for everything on the
 page:
@@ -97,12 +114,30 @@ page:
 - `pending` — the "Not available yet" look: dashed `--surface-line`, transparent,
   no top edge.
 
-A surface is a white 5% fill (`--surface-fill`) over a black 50% base
-(`--surface-base`, kept for contrast on the brightest backdrop), a 1px
-`--surface-line` border at 12%, and a crisp 1px `--surface-edge` top edge at 26%
-that fades toward the corners. Ghost gridlines use `--surface-faint` (white 6%),
-one step quieter than a border. No blur, no vignette, no dim gradient over the
-fill: it is lit, not pillowy.
+A surface is a white 9% fill (`--surface-fill`) with a black 25% base
+(`--surface-base`, an alias of `--material-base`), a 1px `--surface-line` border
+at 12%, and a crisp 1px `--surface-edge` top edge at 26% that fades toward the
+corners. Ghost gridlines use `--surface-faint` (white 6%), one step quieter than
+a border. No blur, no vignette, no dim gradient over the fill: it is lit, not
+pillowy.
+
+**The material base (one standard).** Every component that uses the 9% white
+fill gets the same base under it: `--material-base`, black 25%, defined once in
+`tokens/kow.css`. `--surface-base` (content) and `--glass-dim` (chrome) are
+aliases, not values of their own. A new material component composes its fill over
+that base; it does not add a base token. The AA floor pairs this base with
+`--faint` at `#c1c1c1`; changing one means re-measuring the other.
+
+- `Surface` panel/tile: fill + base, no blur.
+- `Glass` panel/tile/dim: fill + base + `--glass-blur`.
+- The Libraries content panels that still use the prototype `.glass` recipe get
+  the same base through `--material-base`; they keep their blur until they move
+  to `Surface`.
+- Exception, darker chrome: the header (`--glass-bar`, 55% black), menus and
+  toasts (the `--glass-menu` fill at 58% over `--glass-menu-base`) and the drawer
+  (72%) keep their own darker recipes for legibility. A menu is the one place a
+  dim layer sits under another translucent fill on purpose: that is what the user
+  asked for, not glass decorating glass.
 
 Components on top:
 
@@ -114,6 +149,11 @@ Components on top:
 - **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
   It adds no material of its own (no surface inside a surface); the separators
   use `--surface-line`.
+- **`Menu`** (`Menu.tsx`) — chrome at menu scale: the `--glass-menu` fill with the
+  shared base and blur, a `--radius-chrome` panel and 32px rows at `--radius-item`
+  (8px), a new token because a menu row is denser than a nav item and must not
+  borrow the pill radius. A chosen entry is a neutral white 12% wash with full-strength ink
+  (never a check mark); hover is neutral white 7%. Menus never nest.
 
 The old vignette recipe (radial header gradient plus a divider fading at both
 ends, `--glass-vignette`, `--glass-vignette-soft`, `--glass-divider`) is
