@@ -101,13 +101,12 @@ Status: `open` (not discussed), `leaning` (a direction, not agreed), `agreed`.
 - Leaning: aggregate in moss and expose one dashboard endpoint. KOW renders.
 - Alternatives: the browser queries several sources; a BFF aggregates.
 - Conflicts: A2.
-- Finding (phase 1): moss specified `GET /api/v1/admin/dashboard` as
-  `x-status: proposed`, not implemented. It returns health, libraries, jobs
-  and activity, and lists failed sections in `unavailable` (partial failure is
-  handled). Library item counts and resource figures are missing. The full
-  mapping and the requests to moss are in `API.md`. Until it exists, KOW can
-  build the same screen from `/healthz`, `/api/v1/libraries`, `/api/v1/jobs`
-  and `/api/v1/activity`, so the first slice does not wait on it.
+- Finding (updated 2026-10-28): moss implements `GET /api/v1/admin/dashboard`
+  (spec 0.6.0): health, server version and uptime, libraries with per-library
+  counts, jobs and activity, with failed sections listed in `unavailable`. KOW
+  renders it in one call. Still missing in moss: resource figures (disk),
+  library size, metadata provider state and active streams. The mapping and the
+  requests to moss are in `API.md`.
 
 ## B. Features
 

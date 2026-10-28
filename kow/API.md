@@ -5,11 +5,13 @@ dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
 
 ## Contract
 
-> Update 2026-10-26: the spec is now committed in moss and pinned in this repo as
-> `api/moss-openapi.yaml` (see `api/PIN.md`): `info.version` 0.2.0, which is newer
-> than the 0.1.0 described below. The dashboard endpoint marked "proposed" in the
-> table has since been added to moss (`GET /api/v1/admin/dashboard`). The rest of
-> this file is not yet re-checked against 0.2.0.
+> Update 2026-10-28: the pinned spec (`api/moss-openapi.yaml`, see `api/PIN.md`) is
+> `info.version` 0.6.0. `GET /api/v1/admin/dashboard` is implemented in moss,
+> including the `server` section (version, spec version, uptime, start time) and
+> `library_counts` (movies, series, episodes, files, unprobed, unmatched per
+> library). `unavailable` can name `libraries` or `library_counts`. KOW renders it
+> in one call. The rest of this file was written against 0.1.0 and is not fully
+> re-checked.
 
 - Source: `api/openapi.yaml` in the moss repo, OpenAPI 3.1, hand-written.
 - Version read for this document: `info.version` 0.1.0. Uncommitted in moss at
@@ -51,12 +53,12 @@ Mark: **spec** (an operation exists today), **proposed** (only in the
 | Jobs: running and recent | `GET /api/v1/jobs` | spec |
 | Job progress | `Job.progress` (scan phase and counts, metadata done of total) | spec |
 | Current activity (vod requests and loads) | `GET /api/v1/activity?limit=` | spec |
-| Everything above in one call | `GET /api/v1/admin/dashboard` | proposed |
-| Library item counts (movies, series, files) | none | missing |
+| Everything above in one call | `GET /api/v1/admin/dashboard` | spec (implemented, 0.6.0) |
+| Library item counts (movies, series, files) | `library_counts` in the dashboard | spec (0.6.0) |
 | Resource figures (CPU, memory, disk free) | none; `/metrics` has only HTTP and job counters | missing |
-| Server version, uptime | none | missing |
+| Server version, uptime | `server` in the dashboard | spec (0.6.0) |
 | Metadata provider state (key set, last error) | none | missing |
-| Items not yet matched or probed | none | missing |
+| Items not yet matched or probed | `library_counts[].unmatched`, `unprobed` | spec (0.6.0) |
 | Playing now (active streams) | none; only recent request events | missing |
 
 `/metrics` is Prometheus text. The names found in moss are
@@ -67,7 +69,7 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
 
 ## Requests to moss
 
-1. **Item counts.** Add `libraries[].counts` to the dashboard (and to
+1. **Item counts. Done in 0.6.0** (`library_counts` in the dashboard, not on `Library`; the size aggregate, `queued` and scan-phase totals below are still open). Add `libraries[].counts` to the dashboard (and to
    `Library`): movies or series, episodes, files, files not yet probed, items
    with no metadata match. Why: the first thing an admin looks at is "is my
    library there". The moss agent said the store has no count queries; they
@@ -75,7 +77,7 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
    Also a **size aggregate** per library (total bytes), a **`queued` value for
    `Job.state`**, and a **total for every scan phase** (`found` is the only count
    while walking files), so the screen can show size, Queued and "x of y".
-2. **Version and uptime.** `GET /api/v1/system` (or a `server` section of the
+2. **Version and uptime. Done in 0.6.0** (`server` section of the dashboard). `GET /api/v1/system` (or a `server` section of the
    dashboard) with the moss version, the spec version it serves and uptime.
    Why: KOW can show which moss it talks to and warn when the pinned spec is
    older.
@@ -89,8 +91,7 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
    a statement that moss cannot know. Why: "current activity" from a 256-event
    ring is history, not "now".
 6. **Spec fixes.**
-   - `ActivityEvent.time` is `type: string` with no format; declare
-     `date-time` if it is RFC 3339, so clients parse it safely.
+   - `ActivityEvent.time` now declares `date-time` (done in 0.6.0).
    - `/healthz` is tagged `admin` and `ops`; say whether `ops` is a surface
      or just a label, and whether KOW may rely on it staying unauthenticated.
    - Add a `license` and a non-localhost `servers` entry, or document why not
