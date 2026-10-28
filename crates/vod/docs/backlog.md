@@ -476,10 +476,27 @@ separate, later item; this one does not depend on it.
   MKV with a PGS track (add a fixture if none exists); a non-PGS track, an MP4 and a
   missing track give 404; the `Authorizer` runs; fuzz target on the segment rebuild;
   `make ci` green.
-- **Open**: whether HDMV segments need the `PG` header with PTS/DTS (the `.sup`
-  format) or a bare stream, depending on what the JS renderers (for example libpgs-js)
-  and native players accept; check before fixing the format.
-- **Not started.**
+- **Decided (2026-10-28): the standard `.sup` with the `PG` header.** The route is
+  `sub-t<N>.sup` (N as in `sub-t<N>.ass`), `Content-Type: application/octet-stream`.
+  Each segment is written as `"PG"` + PTS (u32 BE, 90 kHz) + DTS (u32 BE) + segment type
+  (u8) + payload size (u16 BE) + payload, which is what `mkvextract` writes and what
+  libpgs-js, ffmpeg/mpv (`pgssub` demuxer) and ExoPlayer's `.sup` side-loading parse.
+  A bare stream is rejected: the Matroska block carries the segments without `PG`/PTS/DTS
+  (the timestamp lives in the block), so a bare stream would lose all timing. PTS is the
+  block timestamp in 90 kHz ticks (rounded from ms); DTS is 0, as `mkvextract` writes it.
+  One Matroska block is one display set: its segments share the block's PTS. A segment
+  whose size field overruns the block is dropped with the rest of that block.
+- **Decided: how moss tells.** `CanServe`/`Reason` are unchanged: a PGS track is still
+  refused with `subtitle_image_based` for the manifest and WebVTT paths. `Track` gains
+  `RawSubtitle string` (`json:"raw_subtitle,omitempty"`), set to `"sub-t<N>.sup"` for an
+  MKV PGS track (empty otherwise, including PGS in a container the route 404s), so moss
+  builds the URL from that name beside the manifest.
+- **Gate (written 2026-10-28)**: fixture `avc_aac_pgs.mkv` already exists (`tests/corpus/pgsgen`,
+  six packets: three shows, three clears). The test compares the served `.sup` with
+  `mkvextract tracks tests/corpus/files/avc_aac_pgs.mkv N:out.sup` byte for byte (skip
+  without `mkvextract`), plus a segment-level (type, PTS) parse check that needs no tool.
+  The remaining checks are those listed in **Gate** above.
+- **In progress** (2026-10-28).
 
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 
