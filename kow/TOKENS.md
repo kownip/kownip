@@ -11,11 +11,12 @@ Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, text `#fff` / muted
 `#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
 warning `#e5a93b`. The navigation layer is glass: white 9% over the backdrop, a
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
-is a darker glass (black 55%). Menus and toasts are their own glass: an `18,18,18`
-fill at 58% over a 62% black dim with the same blur, so the backdrop still reads
-through them while the labels stay legible, and a menu over the glass header does
-not become glass on glass. This is a user-requested departure from the earlier
-near-opaque menu (97%). Nested wells are black 40%.
+is a darker glass (black 55%). Toasts and tooltips are their own glass: an `18,18,18`
+fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`). Menus are
+heavier: an `18,18,18` fill at 80% over a 72% black dim with `blur(56px)
+saturate(1.6)` (set in `Menu.css`), so the backdrop only tints them and the
+labels never sit on a bright patch; a menu over the glass header does not become
+glass on glass. This was a user request: menus are less see-through than toasts. Nested wells are black 40%.
 
 Content is a quiet surface instead: a white 9% fill with a black 25% base, a 1px
 `--surface-line` border at 12%, and a crisp 1px top edge at 26% that fades toward
@@ -71,13 +72,13 @@ muted 3.6 and faint 3.0, both failing AA. At 25% the old `--faint` (#bcbcbc) is
 lighter needs a lighter `--faint` too, so measure the two together; do not lower
 the fill, which is what makes the surface read as lit.
 
-Menus measure separately, because a menu can sit over the header and over the
-brightest backdrop field. `--glass-menu` is `18,18,18` at 58% and
+Toasts and tooltips measure separately, because they can sit over the header and
+over the brightest backdrop field. `--glass-menu` is `18,18,18` at 58% and
 `--glass-menu-base` is black 62% under it. Over the brightest field (`#30623b`)
 the panel composites to about `#0c140d`: `muted` is 11.8:1 and `faint` is 10.3:1
-there. Over the header glass the panel lands slightly darker still, so the menu
-stays readable in both places. If the fill is lowered again, darken the dim layer
-instead of raising the alpha.
+there. Menus are darker still (80% fill over a 72% dim), so they pass by a wider
+margin. If a fill is lowered again, darken the dim layer instead of raising the
+alpha.
 
 Open:
 - `control` `#444` on `ground` is 2.2:1. Controls and focus states need 3:1 for
@@ -146,13 +147,21 @@ Components on top:
   a table panel draws one plain hairline under its header row instead.
 - **`Tile`** / **`PendingTile`** (`Tile.tsx`) — a `tile` / `pending` surface with
   a label, value and optional note.
+- **`Toolbar`** (`Toolbar.tsx`, with `ToolGroup`, `ToolDivider` and `Tip`) — the
+  page toolbar: a lead (count, note) at the left and icon-only tools at the right.
+  Every icon button is one `--control-height` square; groups are 8px apart and a
+  1px `--glass-line` divider, 17px tall, separates two groups that both have
+  content. Tooltips are the rail's label, below the icon. On a phone the dividers,
+  tips and the selection count go, and with `page-head` on the page root the tools
+  share the title's row.
 - **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
   It adds no material of its own (no surface inside a surface); the separators
   use `--surface-line`.
-- **`Menu`** (`Menu.tsx`) — chrome at menu scale: the `--glass-menu` fill with the
-  shared base and blur, a `--radius-chrome` panel and 32px rows at `--radius-item`
-  (8px), a new token because a menu row is denser than a nav item and must not
-  borrow the pill radius. A chosen entry is a neutral white 12% wash with full-strength ink
+- **`Menu`** (`Menu.tsx`) — chrome at menu scale: a near-opaque frosted panel (see
+  above), a `--radius-chrome` panel and 40px rows at `--radius-item` (8px), a
+  token of its own because a menu row is denser than a nav item and must not
+  borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
+  can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink
   (never a check mark); hover is neutral white 7%. Menus never nest.
 
 The old vignette recipe (radial header gradient plus a divider fading at both

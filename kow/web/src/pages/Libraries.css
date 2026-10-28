@@ -12,67 +12,6 @@
 .libs .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #fff; }
 .libs .tabs .n { margin-left: 6px; color: var(--faint); font-size: 15.5px; }
 
-/* toolbar: the count leads, then the note; the action groups sit at the right end, next to the view
-   tools. Groups are tight (8px between icons) and a divider, not a gap, separates them. */
-.libs .toolbar { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 16px; margin-bottom: 4px; min-height: 36px; }
-/* The count and the note are one item, so a narrow toolbar never lets the note slip below the icons. */
-.libs .toolbar-lead { display: flex; align-items: baseline; gap: 16px; min-width: 0; flex: 1 1 auto; }
-.libs .toolbar-tools { display: flex; align-items: center; gap: 10px; margin-left: auto; }
-.libs .tool-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; }
-/* A quiet hairline between groups: 17px tall so it reads as a separator, not a border on the icons. */
-.libs .tool-divider { width: 1px; height: 17px; flex: none; background: var(--glass-line); }
-.libs .bulk .icon-btn { width: var(--control-height); height: var(--control-height); margin: 0; flex: none; }
-.libs .add-btn,
-.libs .page-actions-btn { width: var(--control-height); height: var(--control-height); margin: 0; flex: none; }
-/* The bulk icons share the flat fill of the filter and gear triggers: no blur borrowed from the header. */
-.libs .bulk .icon-btn:hover,
-.libs .bulk .icon-btn[aria-pressed="true"] {
-  background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px var(--glass-line);
-  -webkit-backdrop-filter: none;
-  backdrop-filter: none;
-  color: var(--text);
-}
-.libs .bulk .icon-btn[aria-pressed="true"] { background: rgba(255, 255, 255, 0.12); }
-.libs .bulk .icon-btn[disabled] { opacity: 0.45; cursor: default; background: none; box-shadow: none; }
-.libs .bulk .icon-btn[disabled]:hover { background: none; }
-.libs .sel-count { color: var(--faint); font-size: var(--fs-sm); white-space: nowrap; padding: 0 2px; }
-.libs .count { flex: none; color: var(--faint); font-size: 15.5px; font-variant-numeric: tabular-nums; white-space: nowrap; }
-
-/* Toolbar tooltips: the rail's quiet label, below the icon and centred. The tip is absolutely
-   positioned and never part of the row, so hover and focus cannot move the controls. The right-most
-   controls align their tip to the right edge, so a long label stays inside the viewport. */
-.libs .toolbar .icon-btn { position: relative; }
-.libs .toolbar .tip {
-  position: absolute;
-  top: calc(100% + 8px);
-  left: 50%;
-  transform: translateX(-50%);
-  z-index: 30;
-  padding: 4px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-line);
-  background:
-    linear-gradient(var(--glass-menu-base, rgba(0, 0, 0, 0.62)), var(--glass-menu-base, rgba(0, 0, 0, 0.62))),
-    var(--glass-menu, rgba(18, 18, 18, 0.58));
-  color: var(--text);
-  font-size: var(--fs-sm);
-  line-height: 18px;
-  white-space: nowrap;
-  opacity: 0;
-  visibility: hidden;
-  pointer-events: none;
-  transition: opacity 150ms ease, visibility 0s 150ms;
-}
-.libs .toolbar .tip.tip-end { left: auto; right: 0; transform: none; }
-.libs .toolbar .icon-btn:hover .tip,
-.libs .toolbar .icon-btn:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
-/* While the pointer is on one control, only that control's tip shows. A keyboard-focused tip
-   elsewhere would otherwise sit under the hovered one, and the two labels would collide. */
-.libs .toolbar:has(.icon-btn:hover) .icon-btn:not(:hover) .tip { opacity: 0; visibility: hidden; }
-/* An open menu sits in the same place as the tip; the panel is the only label shown then. */
-.libs .toolbar .icon-btn[aria-expanded="true"] .tip { opacity: 0; visibility: hidden; }
-
 /* table: on the ground, no card; 56px pitch; identity column widest */
 .libs table { table-layout: fixed; width: 100%; border-collapse: collapse; }
 .libs th { height: 48px; padding: 0 12px; color: var(--faint); font-weight: 400; font-size: 15.5px; text-align: left; border: 0; }
@@ -180,7 +119,6 @@
 @media (max-width: 860px) {
   .libs .tabs { overflow-x: auto; gap: 20px; scrollbar-width: none; }
   .libs .tabs button { white-space: nowrap; }
-  .libs .toolbar { gap: 8px 16px; min-height: 0; }
   .libs .legend { margin-left: 0; flex-wrap: wrap; gap: 4px 14px; }
   .libs table, .libs tbody, .libs tr, .libs td { display: block; }
   .libs thead { display: none; }
@@ -211,13 +149,6 @@
    with no card, the header band is closed by one hairline, and the rows are hairlines too. The
    two bottom panels have no glass of their own. */
 .libs .live-none { margin: 0; padding: 18px 16px; border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); color: var(--muted); font-size: var(--fs-md); }
-
-.libs .moss-note { color: var(--faint); font-size: var(--fs-sm); }
-.libs .filter-btn, .libs .table-settings-btn { position: relative; width: var(--control-height); height: var(--control-height); margin: 0; flex: none; }
-/* Both toolbar triggers carry a dot when their state is not the default: a filter is applied, or
-   some columns are hidden. The tooltip and accessible name say which. */
-.libs .filter-btn.on, .libs .table-settings-btn.on { color: #fff; }
-.libs .filter-btn.on::after, .libs .table-settings-btn.on::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
 .libs .live-table { position: relative; border-collapse: separate; border-spacing: 0; }
 .libs .live-table th, .libs .live-table td { padding-left: 8px; padding-right: 8px; }
@@ -311,31 +242,10 @@
   .libs .live-table .meta2 { display: block; margin-top: 4px; color: var(--muted); font-size: var(--fs-sm); }
 }
 
-@media (max-width: 860px) {
-  /* On a phone the right-hand cluster needs the room the "N selected" text took. The count is still
-     in the live region and in every action's accessible name, so nothing is lost to a screen reader. */
-  .libs .sel-count { display: none; }
-  /* The cluster wraps by group at this width, so a divider that ends a line would be left hanging:
-     the space between groups carries the grouping instead, and the icons keep their 8px. */
-  .libs .toolbar-tools { flex-wrap: wrap; justify-content: flex-end; column-gap: 14px; row-gap: 8px; }
-  .libs .tool-divider { display: none; }
-  /* A tip cannot be placed over a phone layout usefully; every label stays in the accessible name. */
-  .libs .toolbar .tip { display: none; }
-}
-
-/* Phone header: the title and the table's action icons share one row. The toolbar's own box is
-   dissolved so its lead (count and note) drops under the title while its tools join the title's row.
-   Activity and Jobs are top-level sections here, so they carry the page title's size instead of a
+/* Phone: Activity and Jobs are top-level sections here, so they carry the page title's size instead of a
    second, smaller heading level, and the three sections are one --section apart. */
 @media (max-width: 860px) {
-  .libs { --section: 28px; display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
-  .libs > * { grid-column: 1 / -1; }
-  .libs > .title-row { grid-column: 1; grid-row: 1; margin-bottom: 0; padding-top: 0; }
-  .libs > .title-row h1 { white-space: nowrap; }
-  .libs .toolbar { display: contents; }
-  .libs .toolbar-tools { grid-column: 2; grid-row: 1; justify-self: end; margin-left: 0; column-gap: 2px; row-gap: 2px; }
-  .libs .toolbar-lead { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 12px; }
-  .libs .toolbar .icon-btn, .libs .bulk .icon-btn, .libs .add-btn, .libs .page-actions-btn { width: 34px; height: 34px; }
+  .libs { --section: 28px; }
   .libs .lower { margin-top: var(--section); gap: var(--section); }
   .libs .panel { padding-top: 20px; }
   .libs .panel header { margin-bottom: 14px; }

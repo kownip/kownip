@@ -68,4 +68,25 @@ Do not archive a worktree whose merge failed or whose verification did not pass.
 
 ## Project-specific rules
 
+The Libraries page defines how KOW pages look and behave. Before building or changing a
+page, read `PAGES.md` (the page recipe) and `TOKENS.md` (the design tokens and
+components), and open `web/src/pages/Libraries.tsx` as the reference.
+
+- Reuse the shared components in `web/src/components/` (`Toolbar`, `Menu`, `DataTable`,
+  `Panel`, `Surface`, `Drawer`, the icons in `icons.tsx`). Do not write a one-off version of
+  something that exists. If a page needs a variation, extend the shared component.
+- Style with the tokens in `tokens/kow.css` only: no raw colours, radii or font sizes. A new
+  value becomes a token, documented in `TOKENS.md`.
+- Page CSS styles the page's own content. A pattern that a second page will need (a toolbar,
+  a pill, a table treatment) belongs in `components/` next to its component, not in a page
+  file. Do not copy rules out of `Libraries.css`.
+- Toolbars are icon-only, grouped by `ToolGroup` and divided by `ToolDivider`, in the order
+  given in `PAGES.md`. Selection and bulk actions work as on Libraries.
+- Every page works at phone width (390px) and desktop width. Check both in a browser before
+  calling a page done; a passing test suite is not enough for layout.
+- New icons live in `icons.tsx`: 20px viewBox, stroke 1.5, round caps and joins, no fill,
+  drawn to match the neighbours.
+- Keep `TOKENS.md` and `PAGES.md` current: when a page changes a shared pattern, update the
+  doc in the same commit.
+
 <!-- Conventions, things not to touch, gotchas, and decisions already made. -->
