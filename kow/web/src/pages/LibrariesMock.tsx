@@ -119,14 +119,14 @@ export function LibrariesMock() {
               <h2 id="mock-movies-h">Movies</h2>
               <span className="n">{movies.length} libraries</span>
             </div>
-            <Panel header>{table('movies')}</Panel>
+            <Panel className="mock-table-panel">{table('movies')}</Panel>
           </section>
           <section className="mock-section" aria-labelledby="mock-shows-h">
             <div className="mock-section-head">
               <h2 id="mock-shows-h">Shows</h2>
               <span className="n">{shows.length} libraries</span>
             </div>
-            <Panel header>{table('shows')}</Panel>
+            <Panel className="mock-table-panel">{table('shows')}</Panel>
           </section>
         </div>
       ) : (
@@ -160,7 +160,7 @@ export function LibrariesMock() {
             role="tabpanel"
             aria-labelledby={tab === 'movies' ? 'mock-tab-movies' : 'mock-tab-shows'}
           >
-            <Panel header>{table(tab)}</Panel>
+            <Panel className="mock-table-panel">{table(tab)}</Panel>
           </div>
         </>
       )}

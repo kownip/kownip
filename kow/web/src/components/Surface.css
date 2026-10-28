@@ -1,0 +1,36 @@
+/* The quiet content surface: no blur, no vignette, no dim gradient over the fill. A low white
+   fill sits on a dark base (for contrast on the brightest backdrop), a hairline border wraps it,
+   and a crisp 1px specular line on the top edge fades toward the corners. */
+
+.kow-surface { position: relative; min-width: 0; color: var(--text); }
+
+/* panel and tile share one material; only the radius differs */
+.kow-surface--panel,
+.kow-surface--tile {
+  background: linear-gradient(var(--surface-base), var(--surface-base)), var(--surface-fill);
+  box-shadow: inset 0 0 0 1px var(--surface-line);
+}
+
+/* the lit top edge: 1px, brightest in the middle, gone before the corners */
+.kow-surface--panel::before,
+.kow-surface--tile::before {
+  content: '';
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--surface-edge) 14%, var(--surface-edge) 86%, transparent);
+  pointer-events: none;
+}
+
+.kow-surface--panel { border-radius: var(--radius-panel); }
+.kow-surface--tile { border-radius: var(--radius-tile); }
+
+/* pending — "Not available yet": dashed, transparent, and deliberately unlit */
+.kow-surface--pending {
+  border-radius: var(--radius-tile);
+  border: 1px dashed var(--surface-line);
+  background: transparent;
+  box-shadow: none;
+}

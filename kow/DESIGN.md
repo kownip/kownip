@@ -14,9 +14,9 @@ so it should be dense, scannable and honest about state.
 Signs to avoid:
 - Default component-library look with no choices made (stock shadows, radii,
   blue buttons).
-- Purple or blue gradients, decorative blobs. Glass only as the decided recipe
-  (dark dim layer under the fill, backdrop blur, inset 1px edge, fallbacks); bare
-  glassmorphism without that recipe is slop.
+- Purple or blue gradients, decorative blobs. Glass only for the navigation
+  layer, never on content and never on glass (see "Material" below); bare
+  glassmorphism, or glass used to decorate a content panel, is slop.
 - Card inside card inside card, with the same padding everywhere.
 - A centred hero and a marketing tone ("Unlock the power of your library").
 - Emoji as icons, or a mix of icon sets.
@@ -25,6 +25,27 @@ Signs to avoid:
 - Invented numbers and lorem text in mock-ups.
 - Cheerful empty states that say nothing useful.
 - Every screen shaped the same, regardless of the task.
+
+## Material: glass chrome, quiet surfaces for content
+
+Apple's Liquid Glass guidance is the reference (WWDC25 session 219,
+<https://developer.apple.com/videos/play/wwdc2025/219/>). Liquid Glass is "best
+reserved for the navigation layer that floats above the content"; content such
+as a table view stays out of it, because it "would compete with other elements
+and muddy the hierarchy"; and "always avoid glass on glass". Its signature is
+lensing and a crisp specular highlight that follows the geometry, not soft
+interior shading. Tint is for primary actions only. Reduced Transparency makes
+the material frostier and Increase Contrast adds a border.
+
+KOW splits the materials by layer. The header, rail, menus, drawers and toasts
+keep the glass recipe: that is the navigation layer. Content is not glass:
+dashboard panels and stat tiles, the Libraries tables and their rows use a quiet
+`Surface` — a low white fill over a dark base, a hairline border, and a crisp
+1px lit top edge that fades toward the corners. No blur, no vignette, no dim
+gradient over the fill. Pending placeholders stay dashed, transparent and
+unlit. Nothing stacks glass on glass, or surface on surface. Contrast is
+measured on the brightest backdrop in `TOKENS.md`; the base under the fill is
+what keeps muted text at 8.3:1.
 
 ## Principles
 
@@ -159,14 +180,15 @@ new patterns after a partial rewrite.
   indigo accent `#5e6ad2`, fast 150 ms opacity hovers). Other references (Sonarr,
   Grafana, Proxmox, Tailscale) were not picked.
 
-- Glass, decided: the Apple-style glass from `design/preview/index.html`, as a
-  recipe rather than bare glassmorphism. Translucent panels with a dark dim layer
-  under the fill (so small figures keep contrast on the brightest part of the
-  backdrop), backdrop blur, a bright 1px top edge plus an inset 1px outline, 16px
-  radius, and a header vignette over table panels. Fallbacks cover browsers
-  without `backdrop-filter` and `prefers-reduced-transparency`. The slop-list ban
-  on "glassy cards" is now "no glass without this recipe" (see "Glass components"
-  in `TOKENS.md`).
+- Glass, decided, and then narrowed: the Apple-style glass from
+  `design/preview/index.html` is kept for the navigation layer only (header,
+  rail, menus, drawers, toasts). Content moved off it after the shared recipe
+  read as "too round": the radial vignette, dim layer, uniform blur and inset
+  highlight made panels feel pillowy, and the guidance says content should stay
+  out of the material. Panels, tiles and table rows are now quiet `Surface`s
+  with a hairline and a crisp lit top edge; the vignette recipe is superseded.
+  The slop-list ban on "glassy cards" stays, now as "glass only for chrome"
+  (see "Glass for chrome, Surface for content" in `TOKENS.md`).
 
 ### Where the Linear kit and this plan disagree
 

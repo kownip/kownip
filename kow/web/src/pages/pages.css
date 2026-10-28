@@ -37,7 +37,7 @@
   font-weight: 400;
   font-size: var(--fs-xs);
   color: var(--faint);
-  border-bottom: 1px solid var(--glass-line);
+  border-bottom: 1px solid var(--surface-line);
 }
 .streams th:first-child { padding-left: 0; }
 .streams th:last-child { padding-right: 0; }
@@ -49,7 +49,7 @@
   min-height: 52px;
   padding: 14px 16px;
   text-align: center;
-  border: 1px dashed var(--glass-line);
+  border: 1px dashed var(--surface-line);
   border-radius: var(--radius-nested);
   color: var(--muted);
   font-size: var(--fs-sm);
@@ -57,11 +57,11 @@
 
 /* Server load: a ghost line graph (axes only) and a legend */
 .load-graph { display: block; width: 100%; height: 200px; }
-.load-graph .grid { stroke: var(--glass-line); }
-.load-graph .axis { stroke: var(--control); }
+.load-graph .grid { stroke: var(--surface-line); }
+.load-graph .axis { stroke: var(--surface-line); }
 .load-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 12px; }
 .load-key { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
-.load-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--control); flex: none; }
+.load-swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--surface-line); flex: none; }
 
 @media (max-width: 860px) {
   .load-graph { height: 140px; }

@@ -1,38 +1,7 @@
-/* Panel layout on top of Glass. */
+/* Panel layout on top of Surface. */
 
 .kow-panel { padding: var(--pad); }
 .kow-panel-title { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
 
 /* full-width panel inside the two-column dashboard grid */
 .kow-panel.wide { grid-column: 1 / -1; }
-
-/* table-style panel: a header vignette that fades out downward and toward the sides, and a divider
-   under it that fades at both ends. The header band is 68px, the divider sits at 48px, matching the
-   mock table's thead height. */
-.kow-panel--header { padding: 6px 10px; }
-.kow-panel--header::before {
-  content: '';
-  position: absolute;
-  inset: 0 0 auto 0;
-  height: 68px;
-  border-radius: var(--radius-panel) var(--radius-panel) 0 0;
-  background: radial-gradient(90% 100% at 50% 0%, var(--glass-vignette), var(--glass-vignette-soft) 55%, transparent 100%);
-  pointer-events: none;
-}
-.kow-panel--header::after {
-  content: '';
-  position: absolute;
-  left: 10px;
-  right: 10px;
-  top: 48px;
-  height: 1px;
-  background: linear-gradient(90deg, transparent, var(--glass-divider) 18%, var(--glass-divider) 82%, transparent);
-  pointer-events: none;
-}
-
-/* titled header (header + title): the vignette and divider frame the h2 title instead of the 47px
-   table header row. Padding stays var(--pad); the divider lands under the title's 12px bottom
-   margin (24px pad + 24px title line + 12px gap = 60px) and spans the content width. */
-.kow-panel--header.kow-panel--titled { padding: var(--pad); }
-.kow-panel--header.kow-panel--titled::before { height: 80px; }
-.kow-panel--header.kow-panel--titled::after { top: 60px; left: var(--pad); right: var(--pad); }

@@ -1,5 +1,5 @@
-/* A hairline-separated list on glass: each row is plain text with a 1px separator matching the
-   Libraries table rows (`color-mix(in srgb, var(--glass-line) 60%, transparent)`), no opaque
+/* A hairline-separated list inside a Surface (it adds no material of its own: no surface inside a
+   surface). Each row is plain text with a 1px separator from the surface material, no opaque
    `--well` boxes. Text stays at --text / --muted; pills are unchanged. */
 .kow-rows { list-style: none; display: grid; }
 .kow-rows > li {
@@ -8,7 +8,7 @@
   align-items: center;
   gap: 4px 12px;
   padding: 10px 0;
-  border-bottom: 1px solid color-mix(in srgb, var(--glass-line) 60%, transparent);
+  border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent);
   overflow-wrap: anywhere;
 }
 .kow-rows > li:last-child { border-bottom: 0; }
