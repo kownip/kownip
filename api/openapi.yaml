@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.13.0
+  version: 0.14.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -452,7 +452,7 @@ paths:
       - $ref: "#/components/parameters/Id"
     get:
       operationId: getJobLogs
-      summary: Poll a job's log
+      summary: Poll a job's log or stream it
       description: |
         Lines the job wrote to its in-memory log ring, oldest first. The ring
         is bounded (500 entries by default) and is discarded with the job;
@@ -462,6 +462,18 @@ paths:
         empty log until it starts, and a job canceled before it started has one
         cancellation line; polling works in every state, so clients need no
         special case.
+
+        With `Accept: text/event-stream` the response is a server-sent event
+        stream instead of a page. Each log entry is one `event: log` whose
+        `data` is the entry JSON and whose `id` is its `seq`; a client that
+        reconnects sends the last id in `Last-Event-ID` and resumes after it
+        (`Last-Event-ID` wins over `after`). If entries fell out of the ring
+        before the request, one `event: dropped` with `{"dropped": n}` comes
+        first. The stream sends `: keepalive` comments while the job is quiet,
+        ends with `event: end` and `{"state": "..."}` once the job is
+        `completed`, `failed` or `canceled`, and stays open while it is
+        `queued` or `paused`. A bad `Last-Event-ID` or `after` is a 400 and an
+        unknown id a 404, both before any event.
       tags: [admin]
       security: *adminOnly
       parameters:
@@ -473,12 +485,25 @@ paths:
           in: query
           description: Maximum entries to return.
           schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: Last-Event-ID
+          in: header
+          description: |
+            Resume the event stream after this entry `seq`; wins over `after`.
+            Only used with `Accept: text/event-stream`.
+          schema: { type: integer, format: int64, minimum: 0 }
       responses:
         "200":
-          description: One page of log entries.
+          description: One page of log entries, or an event stream.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/JobLogs" }
+            text/event-stream:
+              schema:
+                type: string
+              description: |
+                Server-sent events with `event: log` (entry JSON, `id` set to
+                `seq`), `event: dropped` (`{"dropped": n}`), `event: end`
+                (`{"state": "..."}`) and `: keepalive` comments.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
