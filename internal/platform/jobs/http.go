@@ -2,8 +2,15 @@ package jobs
 
 import (
 	"net/http"
+	"net/url"
+	"strconv"
 
 	"github.com/kownip/moss/internal/platform/api"
+)
+
+const (
+	defaultLogLimit = 100
+	maxLogLimit     = 500
 )
 
 // Routes registers the endpoints that list, inspect and cancel jobs of every
@@ -11,6 +18,7 @@ import (
 func (r *Runner) Routes(rt api.Router) {
 	rt.Handle("GET /api/v1/jobs", api.Handle(r.handleList, r.Logger))
 	rt.Handle("GET /api/v1/jobs/{id}", api.Handle(r.handleGet, r.Logger))
+	rt.Handle("GET /api/v1/jobs/{id}/logs", api.Handle(r.handleLogs, r.Logger))
 	rt.Handle("POST /api/v1/jobs/{id}/cancel", api.Handle(r.handleCancel, r.Logger))
 }
 
@@ -26,6 +34,54 @@ func (r *Runner) handleGet(w http.ResponseWriter, req *http.Request) error {
 	}
 	api.WriteJSON(w, http.StatusOK, job)
 	return nil
+}
+
+// handleLogs serves one page of a job's log ring. Clients poll with the
+// previous response's next value as after.
+func (r *Runner) handleLogs(w http.ResponseWriter, req *http.Request) error {
+	id := req.PathValue("id")
+	if _, ok := r.Get(id); !ok {
+		return api.NotFound("job not found")
+	}
+	// Parse the query ourselves so a malformed one is a 400 instead of
+	// silently falling back to the defaults.
+	query, err := url.ParseQuery(req.URL.RawQuery)
+	if err != nil {
+		return api.BadRequest("invalid_query_string", "the query string is malformed")
+	}
+	after, err := parseAfter(query.Get("after"))
+	if err != nil {
+		return err
+	}
+	limit, err := parseLogLimit(query.Get("limit"))
+	if err != nil {
+		return err
+	}
+	page, _ := r.Logs(id, after, limit)
+	api.WriteJSON(w, http.StatusOK, page)
+	return nil
+}
+
+func parseAfter(raw string) (int64, error) {
+	if raw == "" {
+		return 0, nil
+	}
+	n, err := strconv.ParseInt(raw, 10, 64)
+	if err != nil || n < 0 {
+		return 0, api.BadRequest("invalid_after", "after must be a non-negative integer")
+	}
+	return n, nil
+}
+
+func parseLogLimit(raw string) (int, error) {
+	if raw == "" {
+		return defaultLogLimit, nil
+	}
+	n, err := strconv.Atoi(raw)
+	if err != nil || n < 1 || n > maxLogLimit {
+		return 0, api.BadRequest("invalid_limit", "limit must be between 1 and %d", maxLogLimit)
+	}
+	return n, nil
 }
 
 func (r *Runner) handleCancel(w http.ResponseWriter, req *http.Request) error {
