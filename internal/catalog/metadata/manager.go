@@ -18,7 +18,8 @@ const JobKind = "metadata"
 var ErrUnsupportedLibrary = errors.New("metadata: unsupported library kind")
 
 // ErrAlreadyRunning is returned by Start, StartSeries or StartLibrary when the
-// library is being refreshed; the Job returned alongside it is the running one.
+// library has a refresh queued or running; the Job returned alongside it is
+// that job.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one library refresh.
@@ -132,8 +133,8 @@ func (m *Manager) Latest(libraryID string) (Job, bool) {
 	return fromJob(job), true
 }
 
-// Cancel asks a running refresh to stop. It reports whether the job was a
-// running metadata refresh.
+// Cancel asks a queued or running refresh to stop. It reports whether the job
+// was a metadata refresh.
 func (m *Manager) Cancel(id string) bool {
 	if _, ok := m.Get(id); !ok {
 		return false

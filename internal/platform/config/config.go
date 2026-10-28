@@ -41,8 +41,12 @@ type Config struct {
 	// TranscodeMaxConcurrent: viewers of one stream share one vod run. Zero
 	// means unlimited.
 	TranscodeMaxStreams int
-	SigningKey          secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
-	TMDBAPIKey          secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// JobConcurrency bounds jobs of one kind (scan and metadata are counted
+	// separately) running at once, MOSS_JOB_CONCURRENCY. Further jobs wait in
+	// FIFO order. It must be at least 1.
+	JobConcurrency int
+	SigningKey     secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	TMDBAPIKey     secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
@@ -52,15 +56,20 @@ type Config struct {
 // DefaultPlaybackLinkTTL covers a long film plus pauses.
 const DefaultPlaybackLinkTTL = 6 * time.Hour
 
+// DefaultJobConcurrency is how many scan jobs (and, separately, metadata
+// refresh jobs) may run at once.
+const DefaultJobConcurrency = 2
+
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr:   env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
-		DataDir:    env("MOSS_DATA_DIR", "data"),
-		DBDriver:   env("MOSS_DB_DRIVER", "sqlite"),
-		DBDSN:      env("MOSS_DB_DSN", ""),
-		LogLevel:   strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
-		FFmpegPath: env("MOSS_FFMPEG_PATH", ""),
+		HTTPAddr:       env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
+		DataDir:        env("MOSS_DATA_DIR", "data"),
+		DBDriver:       env("MOSS_DB_DRIVER", "sqlite"),
+		DBDSN:          env("MOSS_DB_DSN", ""),
+		LogLevel:       strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+		FFmpegPath:     env("MOSS_FFMPEG_PATH", ""),
+		JobConcurrency: DefaultJobConcurrency,
 	}
 	var err error
 	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
@@ -109,6 +118,13 @@ func Load() (Config, error) {
 		}
 		cfg.TranscodeMaxStreams = n
 	}
+	if raw := env("MOSS_JOB_CONCURRENCY", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_JOB_CONCURRENCY %q: %w", raw, err)
+		}
+		cfg.JobConcurrency = n
+	}
 	return cfg, nil
 }
 
@@ -126,6 +142,9 @@ func (c Config) Validate() error {
 	}
 	if c.TranscodeMaxStreams < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_MAX_STREAMS must not be negative"))
+	}
+	if c.JobConcurrency < 1 {
+		errs = append(errs, errors.New("config: MOSS_JOB_CONCURRENCY must be at least 1"))
 	}
 
 	if c.HTTPAddr == "" {

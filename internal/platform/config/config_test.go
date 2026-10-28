@@ -25,6 +25,7 @@ var allEnv = []string{
 	"MOSS_TRANSCODE_CACHE_BYTES",
 	"MOSS_TRANSCODE_MAX_CONCURRENT",
 	"MOSS_TRANSCODE_MAX_STREAMS",
+	"MOSS_JOB_CONCURRENCY",
 	"MOSS_SIGNING_KEY",
 	"MOSS_SIGNING_KEY_FILE",
 	"MOSS_TMDB_API_KEY",
@@ -61,6 +62,7 @@ func TestLoad(t *testing.T) {
 
 				PlaybackLinkTTL:  DefaultPlaybackLinkTTL,
 				TranscodeWorkDir: filepath.Join("data", "transcode"),
+				JobConcurrency:   DefaultJobConcurrency,
 			},
 		},
 		{
@@ -78,6 +80,7 @@ func TestLoad(t *testing.T) {
 				"MOSS_TRANSCODE_CACHE_BYTES":    "4294967296",
 				"MOSS_TRANSCODE_MAX_CONCURRENT": "2",
 				"MOSS_TRANSCODE_MAX_STREAMS":    "3",
+				"MOSS_JOB_CONCURRENCY":          "3",
 				"MOSS_SIGNING_KEY":              "secret",
 			},
 			want: Config{
@@ -93,6 +96,7 @@ func TestLoad(t *testing.T) {
 				TranscodeCacheBytes:    4294967296,
 				TranscodeMaxConcurrent: 2,
 				TranscodeMaxStreams:    3,
+				JobConcurrency:         3,
 				SigningKey:             secrets.New("secret"),
 			},
 		},
@@ -157,6 +161,21 @@ func TestLoad(t *testing.T) {
 			wantErr: "MOSS_TRANSCODE_MAX_CONCURRENT",
 		},
 		{
+			name:    "unparsable job concurrency",
+			env:     map[string]string{"MOSS_JOB_CONCURRENCY": "two", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_JOB_CONCURRENCY",
+		},
+		{
+			name:    "zero job concurrency",
+			env:     map[string]string{"MOSS_JOB_CONCURRENCY": "0", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_JOB_CONCURRENCY",
+		},
+		{
+			name:    "negative job concurrency",
+			env:     map[string]string{"MOSS_JOB_CONCURRENCY": "-1", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_JOB_CONCURRENCY",
+		},
+		{
 			name:    "unparsable transcode max streams",
 			env:     map[string]string{"MOSS_TRANSCODE_MAX_STREAMS": "many", "MOSS_SIGNING_KEY": "secret"},
 			wantErr: "MOSS_TRANSCODE_MAX_STREAMS",
@@ -195,12 +214,13 @@ func TestLoad(t *testing.T) {
 
 func TestValidate(t *testing.T) {
 	valid := Config{
-		HTTPAddr:   ":8080",
-		DataDir:    "data",
-		DBDriver:   "sqlite",
-		DBDSN:      filepath.Join("data", "moss.db"),
-		LogLevel:   "info",
-		SigningKey: secrets.New("secret"),
+		HTTPAddr:       ":8080",
+		DataDir:        "data",
+		DBDriver:       "sqlite",
+		DBDSN:          filepath.Join("data", "moss.db"),
+		LogLevel:       "info",
+		SigningKey:     secrets.New("secret"),
+		JobConcurrency: DefaultJobConcurrency,
 	}
 	if err := valid.Validate(); err != nil {
 		t.Fatalf("valid Config: %v", err)
@@ -221,6 +241,8 @@ func TestValidate(t *testing.T) {
 		{name: "negative transcode cache", mutate: func(c *Config) { c.TranscodeCacheBytes = -1 }, wantErr: "MOSS_TRANSCODE_CACHE_BYTES"},
 		{name: "negative max concurrent", mutate: func(c *Config) { c.TranscodeMaxConcurrent = -1 }, wantErr: "MOSS_TRANSCODE_MAX_CONCURRENT"},
 		{name: "negative max streams", mutate: func(c *Config) { c.TranscodeMaxStreams = -1 }, wantErr: "MOSS_TRANSCODE_MAX_STREAMS"},
+		{name: "zero job concurrency", mutate: func(c *Config) { c.JobConcurrency = 0 }, wantErr: "MOSS_JOB_CONCURRENCY"},
+		{name: "negative job concurrency", mutate: func(c *Config) { c.JobConcurrency = -1 }, wantErr: "MOSS_JOB_CONCURRENCY"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {

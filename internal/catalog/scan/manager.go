@@ -21,8 +21,8 @@ const (
 	StateCanceled  = jobs.StateCanceled
 )
 
-// ErrAlreadyRunning is returned by Start when the library is being scanned;
-// the Job returned alongside it is the running one.
+// ErrAlreadyRunning is returned by Start when the library has a scan queued or
+// running; the Job returned alongside it is that job.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one scan run.
@@ -51,7 +51,7 @@ func NewManager(scanner *Scanner, runner *jobs.Runner) *Manager {
 }
 
 // Start begins scanning the library in the background and returns at once. If
-// that library is already being scanned it returns the running job and
+// that library already has a scan queued or running it returns that job and
 // ErrAlreadyRunning. ctx only covers the up-front library lookup; the scan
 // itself outlives the caller's request.
 func (m *Manager) Start(ctx context.Context, libraryID string) (Job, error) {
@@ -85,8 +85,8 @@ func (m *Manager) Latest(libraryID string) (Job, bool) {
 	return fromJob(job), true
 }
 
-// Cancel asks a running scan to stop. It reports whether the job was a running
-// scan.
+// Cancel asks a queued or running scan to stop. It reports whether the job was
+// a scan.
 func (m *Manager) Cancel(id string) bool {
 	if _, ok := m.Get(id); !ok {
 		return false

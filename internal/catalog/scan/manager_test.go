@@ -117,6 +117,49 @@ func TestManagerAllowsOneScanPerLibrary(t *testing.T) {
 	}
 }
 
+func TestManagerQueuedScanCountsAsDuplicate(t *testing.T) {
+	f := newFixture(t)
+	f.write("Dune (2021).mkv", "aa")
+	f.engine.gate = make(chan struct{})
+	m, runner := f.manager()
+	runner.MaxRunningPerKind = 1
+
+	first, err := m.Start(context.Background(), f.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitFor(t, "probing to start", func() bool {
+		job, _ := m.Get(first.ID)
+		return job.Progress.Phase == "probing"
+	})
+
+	other := catalog.Library{Name: "Other", Kind: catalog.KindMovies, RootPath: t.TempDir()}
+	if err := f.store.CreateLibrary(context.Background(), &other); err != nil {
+		t.Fatal(err)
+	}
+	queued, err := m.Start(context.Background(), other.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if queued.State != StateQueued || !queued.StartedAt.IsZero() || queued.CreatedAt.IsZero() {
+		t.Fatalf("second library = %+v, want queued with zero started_at", queued)
+	}
+
+	dup, err := m.Start(context.Background(), other.ID)
+	if !errors.Is(err, ErrAlreadyRunning) || dup.ID != queued.ID {
+		t.Errorf("duplicate while queued = %+v, %v; want job %s and ErrAlreadyRunning", dup, err, queued.ID)
+	}
+
+	close(f.engine.gate)
+	if job := waitDone(t, m, first.ID); job.State != StateCompleted {
+		t.Errorf("first job = %+v", job)
+	}
+	waitFor(t, "queued scan to finish", func() bool {
+		job, _ := m.Get(queued.ID)
+		return job.State == StateCompleted
+	})
+}
+
 func TestManagerCancel(t *testing.T) {
 	f := newFixture(t)
 	f.write("Dune (2021).mkv", "aa")

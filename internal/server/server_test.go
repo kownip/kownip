@@ -464,6 +464,52 @@ func TestCancelAScanThroughTheAPI(t *testing.T) {
 	}
 }
 
+func TestQueuedScanBlocksDuplicatesAndLibraryDelete(t *testing.T) {
+	gate := make(chan struct{})
+	e := newEnv(t, &fakeEngine{gate: gate})
+	e.app.Jobs.MaxRunningPerKind = 1
+	firstID, _ := e.newLibrary("Dune (2021).mkv")
+	secondID, _ := e.newLibrary("Arrival (2016).mkv")
+
+	status, first, _ := e.call("POST", "/api/v1/libraries/"+firstID+"/scan", nil)
+	if status != 202 || str(first, "state") != "running" {
+		t.Fatalf("first scan = %d %v, want 202 running", status, first)
+	}
+
+	status, queued, _ := e.call("POST", "/api/v1/libraries/"+secondID+"/scan", nil)
+	queuedID := str(queued, "id")
+	if status != 202 || str(queued, "state") != "queued" || queuedID == "" {
+		t.Fatalf("second scan = %d %v, want 202 queued", status, queued)
+	}
+	if _, ok := queued["started_at"]; ok {
+		t.Errorf("queued scan JSON has started_at: %v", queued)
+	}
+
+	status, dup, _ := e.call("POST", "/api/v1/libraries/"+secondID+"/scan", nil)
+	if status != 409 || str(dup, "error", "code") != "already_running" || str(dup, "error", "details", "id") != queuedID {
+		t.Errorf("scan while queued = %d %v, want 409 already_running with the queued job", status, dup)
+	}
+
+	status, del, _ := e.call("DELETE", "/api/v1/libraries/"+secondID, nil)
+	if status != 409 || str(del, "error", "code") != "library_busy" {
+		t.Errorf("delete while queued = %d %v, want 409 library_busy", status, del)
+	}
+
+	if status, _, _ := e.call("POST", "/api/v1/jobs/"+queuedID+"/cancel", nil); status != 202 {
+		t.Fatalf("cancel queued = %d, want 202", status)
+	}
+	_, canceled, _ := e.call("GET", "/api/v1/jobs/"+queuedID, nil)
+	if str(canceled, "state") != "canceled" || canceled["finished_at"] == nil {
+		t.Errorf("queued job after cancel = %v, want canceled with finished_at", canceled)
+	}
+	if _, ok := canceled["started_at"]; ok {
+		t.Errorf("canceled queued job has started_at: %v", canceled)
+	}
+
+	close(gate)
+	e.waitState("/api/v1/libraries/"+firstID+"/scan", "completed")
+}
+
 func TestMetadataRefreshThroughTheAPI(t *testing.T) {
 	e := newEnv(t, &fakeEngine{})
 	id, _ := e.newLibrary("Dune (2021).mkv", "Arrival (2016).mkv")
