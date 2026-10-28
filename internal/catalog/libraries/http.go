@@ -37,22 +37,53 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("PATCH /api/v1/libraries/{id}", api.Handle(h.patch, h.log))
 }
 
-type library struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Kind          string    `json:"kind"`
-	StorageType   string    `json:"storage_type"`
-	RootPath      string    `json:"root_path"`
-	ScanIntervalS int       `json:"scan_interval_s"`
-	LastScanAt    time.Time `json:"last_scan_at,omitzero"`
-	CreatedAt     time.Time `json:"created_at"`
+// CountsJSON is the kind-specific count object of a library. Fields that do not
+// apply to the library kind are omitted rather than sent as zero.
+type CountsJSON struct {
+	Movies    *int `json:"movies,omitempty"`
+	Series    *int `json:"series,omitempty"`
+	Seasons   *int `json:"seasons,omitempty"`
+	Episodes  *int `json:"episodes,omitempty"`
+	Files     int  `json:"files"`
+	Unprobed  int  `json:"unprobed"`
+	Unmatched int  `json:"unmatched"`
 }
 
-func toJSON(l catalog.Library) library {
-	return library{
+// LibraryJSON is the wire shape of a library. The dashboard reuses it so both
+// endpoints stay in step.
+type LibraryJSON struct {
+	ID            string      `json:"id"`
+	Name          string      `json:"name"`
+	Kind          string      `json:"kind"`
+	StorageType   string      `json:"storage_type"`
+	RootPath      string      `json:"root_path"`
+	ScanIntervalS int         `json:"scan_interval_s"`
+	LastScanAt    time.Time   `json:"last_scan_at,omitzero"`
+	CreatedAt     time.Time   `json:"created_at"`
+	Counts        *CountsJSON `json:"counts,omitempty"`
+	SizeBytes     *int64      `json:"size_bytes,omitempty"`
+}
+
+// ToJSON renders l for the wire. counts may be nil, in which case counts and
+// size_bytes are omitted; otherwise only the fields that apply to l.Kind are
+// set.
+func ToJSON(l catalog.Library, counts *catalog.LibraryCounts) LibraryJSON {
+	out := LibraryJSON{
 		ID: l.ID, Name: l.Name, Kind: l.Kind, StorageType: l.StorageType, RootPath: l.RootPath,
 		ScanIntervalS: l.ScanIntervalS, LastScanAt: l.LastScanAt, CreatedAt: l.CreatedAt,
 	}
+	if counts == nil {
+		return out
+	}
+	c := CountsJSON{Files: counts.Files, Unprobed: counts.Unprobed, Unmatched: counts.Unmatched}
+	if l.Kind == catalog.KindShows {
+		c.Series, c.Seasons, c.Episodes = &counts.Series, &counts.Seasons, &counts.Episodes
+	} else {
+		c.Movies = &counts.Movies
+	}
+	size := counts.SizeBytes
+	out.Counts, out.SizeBytes = &c, &size
+	return out
 }
 
 func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
@@ -60,9 +91,21 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items := make([]library, 0, len(libs))
+	counts, err := h.store.LibraryCounts(r.Context())
+	if err != nil {
+		return err
+	}
+	byID := make(map[string]catalog.LibraryCounts, len(counts))
+	for _, c := range counts {
+		byID[c.LibraryID] = c
+	}
+	items := make([]LibraryJSON, 0, len(libs))
 	for _, l := range libs {
-		items = append(items, toJSON(l))
+		c, ok := byID[l.ID]
+		if !ok {
+			c = catalog.LibraryCounts{LibraryID: l.ID}
+		}
+		items = append(items, ToJSON(l, &c))
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
@@ -76,7 +119,11 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, toJSON(l))
+	counts, err := h.store.LibraryCountsFor(r.Context(), l.ID)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, ToJSON(l, &counts))
 	return nil
 }
 
@@ -100,7 +147,7 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	w.Header().Set("Location", "/api/v1/libraries/"+l.ID)
-	api.WriteJSON(w, http.StatusCreated, toJSON(l))
+	api.WriteJSON(w, http.StatusCreated, ToJSON(l, &catalog.LibraryCounts{LibraryID: l.ID}))
 	return nil
 }
 
