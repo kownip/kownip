@@ -42,24 +42,29 @@ func (r *Runner) handleGet(w http.ResponseWriter, req *http.Request) error {
 // previous response's next value as after.
 func (r *Runner) handleLogs(w http.ResponseWriter, req *http.Request) error {
 	id := req.PathValue("id")
-	if _, ok := r.Get(id); !ok {
-		return api.NotFound("job not found")
-	}
 	// Parse the query ourselves so a malformed one is a 400 instead of
 	// silently falling back to the defaults.
 	query, err := url.ParseQuery(req.URL.RawQuery)
+	var after int64
+	var limit int
+	var badQuery error
 	if err != nil {
-		return api.BadRequest("invalid_query_string", "the query string is malformed")
+		badQuery = api.BadRequest("invalid_query_string", "the query string is malformed")
+	} else if after, err = parseAfter(query.Get("after")); err != nil {
+		badQuery = err
+	} else if limit, err = parseLogLimit(query.Get("limit")); err != nil {
+		badQuery = err
 	}
-	after, err := parseAfter(query.Get("after"))
-	if err != nil {
-		return err
+	// One lookup answers both questions: an unknown id is a 404 even when the
+	// query is also bad, and a job pruned between the two old calls no longer
+	// turns into an empty 200.
+	page, ok := r.Logs(id, after, limit)
+	if !ok {
+		return api.NotFound("job not found")
 	}
-	limit, err := parseLogLimit(query.Get("limit"))
-	if err != nil {
-		return err
+	if badQuery != nil {
+		return badQuery
 	}
-	page, _ := r.Logs(id, after, limit)
 	api.WriteJSON(w, http.StatusOK, page)
 	return nil
 }

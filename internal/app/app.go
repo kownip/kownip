@@ -91,6 +91,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if cfg.JobConcurrency == 0 {
 		cfg.JobConcurrency = config.DefaultJobConcurrency
 	}
+	if cfg.JobLogEntries == 0 {
+		cfg.JobLogEntries = config.DefaultJobLogEntries
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -156,6 +159,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 	runner := jobs.NewRunner()
 	runner.MaxRunningPerKind = cfg.JobConcurrency
+	runner.MaxLogEntries = cfg.JobLogEntries
 	runner.Logger = logger
 	runner.OnFinish = recordJobs(registry)
 
