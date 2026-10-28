@@ -1,6 +1,9 @@
 # Test harness for the Go VOD server.
 #
-#   make corpus        build the media corpus (awkward remuxing edge cases)
+#   make corpus-verify check every pin in tests/corpus/files.sha256
+#   make corpus-restore copy the pinned files from the corpus cache, verified
+#   make corpus-cache  copy this checkout's verified corpus into that cache
+#   make corpus        REGENERATE the corpus (local ffmpeg: 5 pins will differ)
 #   make oracle        generate ffmpeg reference outputs from the corpus
 #   make check-oracle  verify ffmpeg's output   <- proves the VERIFIER works
 #   make reference     build the faithful nginx-vod-module image (no MKV input)
@@ -31,6 +34,8 @@
 SHELL      := /bin/bash
 HERE       := $(shell cd $(dir $(lastword $(MAKEFILE_LIST))) && pwd)
 CORPUS     := $(HERE)/corpus/files
+VOD_CORPUS_CACHE ?= $(HOME)/.cache/kownip-vod/corpus
+CORPUS_SCRIPT := $(HERE)/corpus/corpus_cache.sh
 ORACLE     := $(HERE)/oracle/ffmpeg
 PORT       ?= 18080
 REF_PORT   ?= 8001
@@ -40,7 +45,8 @@ PYTHON     ?= python3
 MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
          avc_aac_2audio hevc_aac avc_ac3 vp9_opus avc_flac tiny_3s
 
-.PHONY: help corpus oracle serve serve-if-needed stop-serve dump clean \
+.PHONY: help corpus corpus-verify corpus-restore corpus-cache \
+        oracle serve serve-if-needed stop-serve dump clean \
         check-oracle check-url check-grammar check-goldens check-webm \
         check-subtitles check-subtitles-go check-player check-player-url check-real check-verifier \
         capture-goldens selftest \
@@ -51,9 +57,29 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
         scoreboard scoreboard-json scoreboard-baseline
 
 help:
-	@sed -n '3,27p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
+	@sed -n '3,32p' $(lastword $(MAKEFILE_LIST)) | sed 's/^# //'
 
+# The pinned bytes in tests/corpus/files.sha256 ARE the corpus: ffmpeg does not
+# reproduce them (see docs/backlog.md, "The corpus is not reproducible"). These
+# three targets move and check those bytes; tests/corpus/corpus_cache.sh does
+# the work and verifies every hash before a file is copied in either direction.
+corpus-verify:
+	@VOD_CORPUS_CACHE="$(VOD_CORPUS_CACHE)" bash $(CORPUS_SCRIPT) verify
+
+corpus-restore:
+	@VOD_CORPUS_CACHE="$(VOD_CORPUS_CACHE)" bash $(CORPUS_SCRIPT) restore
+
+corpus-cache:
+	@VOD_CORPUS_CACHE="$(VOD_CORPUS_CACHE)" bash $(CORPUS_SCRIPT) cache
+
+# Explicit regeneration only. make_corpus.sh overwrites the files it writes, so
+# this warning must stay in front of it - the output is NOT the pinned corpus.
 corpus:
+	@echo "WARNING: make corpus REGENERATES tests/corpus/files with the local ffmpeg."
+	@echo "         These five pins will NOT match afterwards:"
+	@echo "           avc_aac.mkv avc_aac_nocues.mkv avc_flac.mkv vp9_opus.mkv vp9_opus.mp4"
+	@echo "         bunny_qt.mov is not generated at all; it is user-supplied."
+	@echo "         To return to the pinned corpus: make -C tests corpus-restore"
 	@bash $(HERE)/corpus/make_corpus.sh $(CORPUS)
 
 oracle:
@@ -145,13 +171,15 @@ check-url:
 #   reference-mkv  same code with media_formats[] uncommented, so .mkv sources
 #                  are read. This is the oracle for our own MKV reader.
 #
-# Build the corpus first (the image bakes it in at build time).
+# Build the corpus first (the image bakes it in at build time) and keep it
+# pinned: both targets depend on corpus-verify, never on corpus, so building an
+# image cannot regenerate (and silently change) the media under the goldens.
 # ---------------------------------------------------------------------------
-reference: corpus
+reference: corpus-verify
 	docker build -f $(HERE)/reference/Dockerfile -t vod-reference $(HERE)/..
 	@echo "run:  docker run -d --name vod-ref -p $(REF_PORT):8001 vod-reference"
 
-reference-mkv: corpus
+reference-mkv: corpus-verify
 	docker build -f $(HERE)/reference/Dockerfile --build-arg ENABLE_MKV=1 \
 		-t vod-reference-mkv $(HERE)/..
 	@echo "run:  docker run -d --name vod-ref-mkv -p $(REF_MKV_PORT):8001 vod-reference-mkv"
@@ -178,7 +206,7 @@ check-reference-mkv:
 # fixture sweep with the known-reference-defect list enabled, plus two grammar
 # checks. That is the acceptance gate for the port itself.
 # ---------------------------------------------------------------------------
-ci: ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest check-verifier go-test
+ci: corpus-verify ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest check-verifier go-test
 	@echo "ci: all reference-facing gates passed"
 
 ci-guard:

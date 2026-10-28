@@ -25,7 +25,9 @@ tests/
   run_checks.sh                verify any base URL or directory (ffmpeg oracle, our server)
   run_reference.sh             verify the running reference container, per file+protocol
   corpus/
-    make_corpus.sh             builds the media corpus (awkward remuxing cases)
+    make_corpus.sh             regenerates the corpus (local ffmpeg - NOT the pins)
+    corpus_cache.sh            verify / restore / cache the pinned corpus bytes
+    files.sha256               the corpus contract (repo-relative paths)
     make_oracle.sh             builds ffmpeg reference outputs
     files/                     the corpus itself (gitignored, ~15MB)
   reference/
@@ -45,7 +47,7 @@ tests/
 ## Running it
 
 ```bash
-tests/corpus/make_corpus.sh                 # ~3s, 20MB
+make -C tests corpus-restore                # pinned corpus from the local cache
 
 # oracle 1: the real reference
 docker build -f tests/reference/Dockerfile -t vod-reference .
@@ -65,6 +67,60 @@ make -C tests check-oracle
 bash tests/run_checks.sh http://localhost:8080
 python3 tests/verifier/verify_timing.py http://localhost:8080/movie/index.m3u8
 ```
+
+## Fresh checkout
+
+The media is not in git. `tests/corpus/files.sha256` pins the exact bytes the
+goldens were captured from, and those bytes are the corpus: `make_corpus.sh`
+uses the local ffmpeg, which does not reproduce them (five pins differ and
+`bunny_qt.mov` is user-supplied). A fresh worktree therefore starts with no
+`tests/corpus/files/`, and `make ci` will refuse to run until the pinned bytes
+are restored.
+
+Restore is verified and comes from a local cache (`VOD_CORPUS_CACHE`, default
+`~/.cache/kownip-vod/corpus`):
+
+```bash
+make -C tests corpus-restore   # copy missing/mismatched files from the cache
+make -C tests corpus-verify    # optional: check every pin explicitly
+```
+
+`corpus-restore` copies a cached file only when the cached copy matches the pin,
+then re-runs `corpus-verify`; it never copies an unverified byte. If the cache
+is empty, fill it once from a checkout whose corpus verifies:
+
+```bash
+make -C tests corpus-verify    # must pass before anything is cached
+make -C tests corpus-cache     # copy the pinned files into the cache
+```
+
+`bunny_qt.mov` is user-supplied: no script generates or downloads it, so
+`corpus-cache` can only cache it when it is already present and correct. Put it
+in the cache dir by hand (`~/.cache/kownip-vod/corpus/bunny_qt.mov`) before
+seeding from a checkout that lacks it.
+
+`make corpus` still exists for deliberate regeneration, but it prints a warning
+that it uses the local ffmpeg and will not match five pins (`avc_aac.mkv`,
+`avc_aac_nocues.mkv`, `avc_flac.mkv`, `vp9_opus.mkv`, `vp9_opus.mp4`), and that
+`bunny_qt.mov` is not generated at all. After a regeneration, return to the
+contract with `corpus-restore`.
+
+The documented route from a fresh checkout to a green `make ci` is:
+
+```bash
+make -C tests corpus-restore            # pinned corpus, verified
+make -C tests reference                 # depends on corpus-verify, not corpus
+make -C tests reference-mkv             # same, MKV input enabled
+docker run -d --name vod-ref     -p 8001:8001 vod-reference
+docker run -d --name vod-ref-mkv -p 8002:8001 vod-reference-mkv
+make -C tests ci                        # corpus-verify runs first
+```
+
+Both image builds depend on `corpus-verify`; neither regenerates the corpus, so
+the second build cannot invalidate the first image. `make ci` also starts with
+`corpus-verify`, which means a missing or drifted corpus is reported by name
+(`MISSING` / `MISMATCH`) with the fix (`make -C tests corpus-restore`) instead
+of surfacing later as a stale-reference or golden failure.
 
 ## What the verifier actually asserts
 
