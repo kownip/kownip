@@ -41,6 +41,14 @@
   --glass-fallback: #111;             /* no backdrop-filter, or reduced transparency */
   --glass-bar-fallback: #0a0a0a;
 
+  /* the panel recipe (was .libs .mock-panel in LibrariesMock.css): a dark dim layer under the
+     glass fill steadies contrast on the brightest backdrop, a header vignette and a divider that
+     fades at both ends sit above table panels. Components compose the gradients from these. */
+  --glass-dim: rgba(0, 0, 0, 0.24);          /* dark layer under the glass fill */
+  --glass-vignette: rgba(255, 255, 255, 0.20);      /* header vignette, strong centre */
+  --glass-vignette-soft: rgba(255, 255, 255, 0.08); /* header vignette, mid stop */
+  --glass-divider: rgba(255, 255, 255, 0.28);       /* fading divider under the header */
+
   /* backdrop fields: flat ellipses, blurred by ~40% of the short side (see glass.css for sizes) */
   --backdrop-1: rgba(110, 170, 70, 0.40);
   --backdrop-2: rgba(30, 125, 130, 0.36);
@@ -53,7 +61,9 @@
   --lh-base: 24px;
 
   /* shape and size */
-  --radius-card: 20px;       /* panels */
+  --radius-card: 20px;       /* panels (superseded by --radius-panel for glass) */
+  --radius-panel: 16px;      /* the glass panel recipe (panels, tables) */
+  --radius-tile: 12px;       /* smaller glass tiles */
   --radius-nested: 14px;     /* wells, selected row */
   --radius-chrome: 12px;     /* floating header, nav items, icon buttons */
   --radius-control: 999px;   /* pills, buttons, search */
