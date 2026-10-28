@@ -184,6 +184,7 @@ func TestRoutes(t *testing.T) {
 		"/api/", "/video/",
 		"GET /healthz", "GET /metrics",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
+		"GET /api/v1/jobs/{id}/logs",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/libraries/{id}/movies", "GET /api/v1/movies/{id}",
 		"GET /api/v1/libraries/{id}/series", "GET /api/v1/series/{id}",

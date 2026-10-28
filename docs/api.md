@@ -14,6 +14,15 @@ request is the user `local`), so the schemes are placeholders. The rule they
 record: a user token must never be accepted by an admin-only operation. A test
 checks that the tags and the schemes agree.
 
+## Job logs
+
+A job writes to a bounded in-memory ring of `{seq, time, level, message, fields}`
+entries, discarded with the job (`MaxHistory`). `GET /api/v1/jobs/{id}/logs`
+polls it with `after` (the last `seq` seen) and `limit` (1-500, default 100);
+the response carries `items`, `next` for the following poll and `dropped`, the
+number of entries the ring has overwritten. Polling is the only read: there is
+no stream yet.
+
 ## Validate
 
 ```sh

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.5.0
+  version: 0.6.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -362,6 +362,39 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/jobs/{id}/logs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getJobLogs
+      summary: Poll a job's log
+      description: |
+        Lines the job wrote to its in-memory log ring, oldest first. The ring
+        is bounded (500 entries by default) and is discarded with the job;
+        `dropped` counts entries that fell out of it. Poll with `after` set to
+        the previous response's `next` to read new lines. An `after` older than
+        the oldest retained entry returns from the oldest.
+      tags: [admin]
+      security: *adminOnly
+      parameters:
+        - name: after
+          in: query
+          description: Return only entries with a greater `seq`.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          description: Maximum entries to return.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: One page of log entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobLogs" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/activity:
     get:
       operationId: listActivity
@@ -935,6 +968,36 @@ components:
         error:
           type: string
           description: Set when `state` is `failed`.
+    JobLogs:
+      type: object
+      required: [items, next, dropped]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/JobLogEntry" }
+        next:
+          type: integer
+          format: int64
+          description: The `seq` of the last entry returned, or `after` when the page is empty.
+        dropped:
+          type: integer
+          format: int64
+          description: Entries that fell out of the ring, oldest first.
+    JobLogEntry:
+      type: object
+      required: [seq, time, level, message]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: Monotonic within one job.
+        time: { type: string, format: date-time }
+        level: { type: string, enum: [debug, info, warn, error] }
+        message: { type: string }
+        fields:
+          type: object
+          additionalProperties: true
+          description: Structured key/value pairs. Omitted when empty.
     ScanProgress:
       type: object
       required: [phase, found, to_probe, probed]
