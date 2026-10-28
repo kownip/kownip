@@ -345,7 +345,14 @@ storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
   runs the shared store-contract suite against a real Postgres when
   `VOD_TEST_POSTGRES_DSN` is set and skips cleanly otherwise; it has never been
   executed locally, so only the CI service-container job can prove it.
-- **Not started.**
+- **Done (2026-10-28)**: the store is read only for MKV, a single-flight shares one cold
+  parse and one store write between Probe and loads, the decode cost is measured above,
+  and the operator note is in `docs/library.md` ("Operating the index").
+  - Read gate: `TestIndexStoreQueriedOnlyForMKV` (an MP4 or WebVTT load makes zero store
+    Get and Put calls and counts no miss; an MKV load is unchanged).
+  - Single-flight: `TestIndexProbeAndLoadShareOneColdParse` (one Probe and eight loads on a
+    cold MKV give one cold parse, one store Put and one cache load; passes under
+    `go test -race -count=3`).
 
 #### B2a. Stale index blobs after a parser change (found by moss 2026-10-23; must be addressed)
 
@@ -364,13 +371,14 @@ restored `eng` and the `#EXT-X-MEDIA:TYPE=SUBTITLES` line.
   were dropped). Any database that still holds `vod_index` rows from an older build must
   have them deleted, or those blobs match again and serve stale data. Bump
   `IndexParserVersion` whenever the reader's output changes from here on.
-- **Prevent**: a test that fails when the reader's output for the corpus changes without
-  a version bump, for example a golden digest of `parseTracks`/`Asset` encoding per
-  corpus MKV stored next to the constant, with a message that says to bump the version.
-  Today the bump is a manual convention nothing enforces.
+- **Prevent (guard test dropped by the owner)**: the test that would fail when the reader's
+  output changes without a version bump is not being built. The bump stays a manual
+  convention, enforced by review.
 - **Operators**: document that a stale blob can be dropped with
   `DELETE FROM vod_index WHERE id = ...` (or the whole table; it is only a cache).
-- **Reset done; the guard test (low priority while experimental) and the operator note are not started.**
+- **Reset done; operator note done (2026-10-28)**: `docs/library.md` ("Operating the index")
+  covers the `DELETE FROM vod_index` drop and the two version constants. The guard test was
+  dropped by the owner, so this item is closed without it.
 
 ### B3. Memory-tier cap by bytes (added 2026-10-21; byte cap implemented 2026-10-22)
 

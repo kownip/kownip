@@ -195,6 +195,24 @@ parse writes, off the response path, best effort; a bad or stale blob is a miss,
 never an error. `IndexDialect` is required whenever `IndexDB` is set. vod creates
 and owns its tables but imports no SQL driver.
 
+### Operating the index
+
+`vod_index` is a cache, never the source of truth. A row is keyed by `(id, version)`,
+so to drop a stale or suspect entry delete it, and the next load of that file cold-parses
+and rewrites it:
+
+```sql
+DELETE FROM vod_index WHERE id = 'example.mkv'; -- every version of one file
+DELETE FROM vod_index;                                 -- or the whole cache
+```
+
+Two constants in `internal/httpx/indexblob.go` control whether a stored blob is still
+served. Bump `IndexParserVersion` when the MKV reader's output changes (a new parsed
+field, a different duration rule). Bump `IndexFormatVersion` when the blob layout changes
+(a field is added, removed or changes meaning). A blob with a different version is a
+miss, so it is never served. A write for a new version of a file replaces that file's
+older rows, so after a bump the old rows go on their own as each file is next parsed.
+
 ## Transcoding
 
 Transcoding is **off by default**. Set `TranscodeOptions.FFmpegPath` (CLI:
