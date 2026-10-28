@@ -26,14 +26,14 @@ func (e *Engine) SubtitleASSBody(route *Route, asset *Asset) ([]byte, string, er
 	if asset.Format != media.FormatIDMKV || asset.file == nil {
 		return nil, "", NotFound("no ASS subtitle track in %q", asset.ID)
 	}
-	t := assTrackByNumber(asset, route.SubtitleIndex)
+	t := subtitleTrackByNumber(asset, route.SubtitleIndex)
 	if t == nil {
 		return nil, "", NotFound("no subtitle track %d in %q", route.SubtitleIndex, asset.ID)
 	}
 	if c := t.MediaInfo.CodecID; c != media.CodecASS && c != media.CodecSSA {
 		return nil, "", NotFound("subtitle track %d of %q is not ASS or SSA", route.SubtitleIndex, asset.ID)
 	}
-	if err := checkASSTrackCaps(t); err != nil {
+	if err := checkRawSubtitleCaps(t); err != nil {
 		return nil, "", err
 	}
 	data, ok := e.subtitleBlockData(asset.file, t)
@@ -51,9 +51,9 @@ func (e *Engine) SubtitleASSBody(route *Route, asset *Asset) ([]byte, string, er
 	return subtitles.BuildASSFile(t.MediaInfo.ExtraData, blocks), SubtitleASSContentType, nil
 }
 
-// assTrackByNumber returns the subtitle track with 1-based per-type number n,
-// or nil. Track.Index is the 0-based position among subtitle tracks.
-func assTrackByNumber(asset *Asset, n int) *media.Track {
+// subtitleTrackByNumber returns the subtitle track with 1-based per-type number
+// n, or nil. Track.Index is the 0-based position among subtitle tracks.
+func subtitleTrackByNumber(asset *Asset, n int) *media.Track {
 	for i := range asset.Tracks {
 		t := &asset.Tracks[i]
 		if t.MediaInfo.MediaType == media.MediaTypeSubtitle && int(t.Index) == n-1 {
@@ -63,9 +63,10 @@ func assTrackByNumber(asset *Asset, n int) *media.Track {
 	return nil
 }
 
-// checkASSTrackCaps applies the WebVTT path's limits to the raw track: the same
-// cue count, the same payload bytes, and a truncated block table is refused.
-func checkASSTrackCaps(t *media.Track) error {
+// checkRawSubtitleCaps applies the WebVTT path's limits to a raw subtitle
+// track (ASS or PGS): the same cue count, the same payload bytes, and a
+// truncated block table is refused.
+func checkRawSubtitleCaps(t *media.Track) error {
 	if t.SubtitleTruncated || len(t.SubtitleBlocks) > subtitleDocMaxCues {
 		return NotFound("subtitle track %d is over the %d-cue cap", t.Index+1, subtitleDocMaxCues)
 	}

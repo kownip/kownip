@@ -942,6 +942,34 @@ func TestProbeSubtitleFormatMapping(t *testing.T) {
 	}
 }
 
+// TestProbeRawSubtitle pins the B4b raw-route hint: an MKV PGS track names its
+// .sup route from its 1-based per-type number; every other track, and a PGS
+// track in a container the route refuses, carries no name.
+func TestProbeRawSubtitle(t *testing.T) {
+	pgs := func(number uint32) *media.Track {
+		return &media.Track{Index: number, MediaInfo: media.MediaInfo{
+			MediaType: media.MediaTypeSubtitle, CodecID: media.CodecPGS}}
+	}
+	for _, tc := range []struct {
+		format media.FormatID
+		track  *media.Track
+		want   string
+	}{
+		{media.FormatIDMKV, pgs(0), "sub-t1.sup"},
+		{media.FormatIDMKV, pgs(1), "sub-t2.sup"},
+		{media.FormatIDMP4, pgs(0), ""},
+		{media.FormatIDMKV, &media.Track{MediaInfo: media.MediaInfo{
+			MediaType: media.MediaTypeSubtitle, CodecID: media.CodecSRT}}, ""},
+		{media.FormatIDMKV, &media.Track{MediaInfo: media.MediaInfo{
+			MediaType: media.MediaTypeVideo, CodecID: media.CodecAVC}}, ""},
+	} {
+		if got := probeTrack(0, tc.format, tc.track).RawSubtitle; got != tc.want {
+			t.Errorf("%v PGS track %d: raw_subtitle = %q, want %q",
+				tc.format, tc.track.Index, got, tc.want)
+		}
+	}
+}
+
 func TestProbeMP4WebVTTIsNotServable(t *testing.T) {
 	tr := &media.Track{MediaInfo: media.MediaInfo{MediaType: media.MediaTypeSubtitle, CodecID: media.CodecWebVTT}}
 	if got := probeTrack(0, media.FormatIDMP4, tr).SubtitleFormat; got != "wvtt" {

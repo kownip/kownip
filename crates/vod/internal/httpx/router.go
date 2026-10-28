@@ -21,6 +21,7 @@
 //	/dash/<id>/init-v1-x3.mp4       DASH init segment
 //	/hls/<id>/attachment-<N>        MKV attachment N (0-based), under all three prefixes
 //	/hls/<id>/sub-t<N>.ass          MKV ASS/SSA track N (1-based per type), all three prefixes
+//	/hls/<id>/sub-t<N>.sup          MKV PGS track N (1-based per type), all three prefixes
 //
 // Deviation (PLAN.md non-goal, M4/W11): the reference serves MPEG-TS on the
 // /local/hls/ location for AVC sources. This server has no TS muxer yet, so
@@ -76,6 +77,7 @@ const (
 	KindDASHTTML
 	KindAttachment
 	KindSubtitleASS
+	KindSubtitlePGS
 )
 
 // Request-target filename prefixes, mirroring the merged nginx defaults
@@ -226,8 +228,9 @@ type Route struct {
 	// AttachmentIndex is the 0-based N of attachment-<N>: the position in
 	// Extra.Attachments (mkv.Attachment.Index). Set for KindAttachment only.
 	AttachmentIndex int
-	// SubtitleIndex is the 1-based N of sub-t<N>.ass: the per-type subtitle
-	// number, as in the t<N> token. Set for KindSubtitleASS only.
+	// SubtitleIndex is the 1-based N of sub-t<N>.ass and sub-t<N>.sup: the
+	// per-type subtitle number, as in the t<N> token. Set for KindSubtitleASS
+	// and KindSubtitlePGS only.
 	SubtitleIndex int
 	// Transcode is the -q token's spec (B6, plan §5): a re-encoded stream
 	// instead of a remux. Only the HLS master, media playlist and rendition
@@ -918,11 +921,18 @@ func ParseRoute(escapedPath string) (*Route, error) {
 		return nil, err
 	}
 	if rest, ok := matchPrefixPostfix(fileName, prefixSub, ".ass"); ok {
-		n, err := parseSubtitleASSIndex(rest)
+		n, err := parseSubtitleTrackIndex(rest)
 		if err != nil {
 			return nil, err
 		}
 		return &Route{Proto: proto, ID: id, Kind: KindSubtitleASS, SubtitleIndex: n}, nil
+	}
+	if rest, ok := matchPrefixPostfix(fileName, prefixSub, ".sup"); ok {
+		n, err := parseSubtitleTrackIndex(rest)
+		if err != nil {
+			return nil, err
+		}
+		return &Route{Proto: proto, ID: id, Kind: KindSubtitlePGS, SubtitleIndex: n}, nil
 	}
 	if rest, ok := cutPrefix(fileName, prefixAttachment); ok {
 		index, err := parseDecimal(rest)
@@ -965,10 +975,10 @@ func parseDecimal(s string) (int, error) {
 	return n, nil
 }
 
-// parseSubtitleASSIndex reads the N of sub-t<N>.ass. N is the 1-based per-type
-// subtitle number, the same as the t<N> token of the .vtt routes, so
-// sub-t1.ass is the first subtitle track. Zero is a 404.
-func parseSubtitleASSIndex(rest string) (int, error) {
+// parseSubtitleTrackIndex reads the N of sub-t<N>.ass and sub-t<N>.sup. N is
+// the 1-based per-type subtitle number, the same as the t<N> token of the .vtt
+// routes, so sub-t1.ass is the first subtitle track. Zero is a 404.
+func parseSubtitleTrackIndex(rest string) (int, error) {
 	digits, ok := cutPrefix(rest, "-t")
 	if !ok {
 		return 0, NotFound("%q is not a subtitle track", rest)

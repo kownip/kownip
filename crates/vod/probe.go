@@ -29,6 +29,8 @@ package vod
 // serving path).
 
 import (
+	"strconv"
+
 	"github.com/kownip/vod/internal/codec"
 	"github.com/kownip/vod/internal/httpx"
 	"github.com/kownip/vod/internal/media"
@@ -99,6 +101,13 @@ func probeTrack(index int, format media.FormatID, t *media.Track) Track {
 			// by vod yet: a distinct format string keeps CanServe honest
 			// (webvtt is servable only from MKV and sidecar .vtt files).
 			out.SubtitleFormat = "wvtt"
+		}
+		// The raw .sup route (B4b) is MKV-only and PGS-only. CanServe/Reason
+		// stay unchanged: the track is still subtitle_image_based for the
+		// manifest and WebVTT paths, and RawSubtitle is how a caller learns
+		// that the bitmap track can be fetched as a file.
+		if format == media.FormatIDMKV && t.MediaInfo.CodecID == media.CodecPGS {
+			out.RawSubtitle = "sub-t" + strconv.Itoa(out.Number) + ".sup"
 		}
 	}
 	if v := t.MediaInfo.Video; v != nil {
