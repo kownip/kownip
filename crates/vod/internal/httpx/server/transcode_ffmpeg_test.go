@@ -9,7 +9,7 @@ import (
 	"encoding/json"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"os"
 	"os/exec"
 	"path/filepath"
@@ -56,7 +56,7 @@ func newRealTranscodeRig(t *testing.T, dir, ffmpeg string) *transcodeRig {
 		t.Fatal(err)
 	}
 	rig := &transcodeRig{t: t, engine: engine, mgr: mgr}
-	rig.handler = NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
+	rig.handler = NewWithConfig(engine, slog.New(slog.NewTextHandler(io.Discard, nil)), Config{
 		OnRequest: func(ev httpx.RequestEvent) {
 			rig.mu.Lock()
 			rig.events = append(rig.events, ev)

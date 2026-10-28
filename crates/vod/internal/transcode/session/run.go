@@ -146,9 +146,13 @@ func (m *Manager) supervise(r *run) {
 	m.forgetLocked(r)
 	r.s.signal()
 	close(r.done)
-	m.emitLocked(Event{Kind: "end", ID: r.s.key.ID, Stream: r.hash, RunID: r.id, Spec: r.s.key.Spec,
+	ev := Event{Kind: "end", ID: r.s.key.ID, Stream: r.hash, RunID: r.id, Spec: r.s.key.Spec,
 		StartSegment: r.start + 1, Segments: r.finished, Reason: reason,
-		Duration: m.now().Sub(r.startedAt), Err: err, Running: len(m.runs)})
+		Duration: m.now().Sub(r.startedAt), Err: err, Running: len(m.runs)}
+	if reason == reasonError {
+		ev.stderrTail = m.redactedStderrTail(r)
+	}
+	m.emitLocked(ev)
 	m.mu.Unlock()
 	m.flush()
 }
@@ -180,6 +184,24 @@ func (m *Manager) exitError(r *run, waitErr error) error {
 		return fmt.Errorf("transcode: ffmpeg exited: %w", waitErr)
 	}
 	return fmt.Errorf("transcode: ffmpeg exited: %w: %s", waitErr, cause)
+}
+
+// maxStderrTailLog bounds the stderr the "run failed" line carries. The tail
+// is 8 KiB; a log line does not need all of it.
+const maxStderrTailLog = 2000
+
+// redactedStderrTail returns the run's stderr with the loopback token replaced
+// and the end of the tail kept, so the failure line describes why ffmpeg died
+// without carrying the URL a caller could replay.
+func (m *Manager) redactedStderrTail(r *run) string {
+	tail := strings.TrimSpace(r.proc.StderrTail())
+	if r.token != "" {
+		tail = strings.ReplaceAll(tail, r.token, "<token>")
+	}
+	if len(tail) > maxStderrTailLog {
+		tail = tail[len(tail)-maxStderrTailLog:]
+	}
+	return tail
 }
 
 // dyingLocked returns a run that has been asked to stop and has not exited yet,

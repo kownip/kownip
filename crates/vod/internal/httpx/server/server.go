@@ -22,7 +22,7 @@ package server
 import (
 	"errors"
 	"fmt"
-	"log"
+	"log/slog"
 	"net/http"
 	"strconv"
 	"strings"
@@ -63,19 +63,19 @@ type Config struct {
 // Server is the HTTP front end over an httpx Engine.
 type Server struct {
 	engine *httpx.Engine
-	logger *log.Logger
+	logger *slog.Logger
 	config Config
 }
 
 // New wires an Engine to HTTP handling with the zero Config.
-func New(engine *httpx.Engine, logger *log.Logger) *Server {
+func New(engine *httpx.Engine, logger *slog.Logger) *Server {
 	return NewWithConfig(engine, logger, Config{})
 }
 
 // NewWithConfig wires an Engine to HTTP handling with a policy Config.
-func NewWithConfig(engine *httpx.Engine, logger *log.Logger, cfg Config) *Server {
+func NewWithConfig(engine *httpx.Engine, logger *slog.Logger, cfg Config) *Server {
 	if logger == nil {
-		logger = log.Default()
+		logger = slog.Default()
 	}
 	return &Server{engine: engine, logger: logger, config: cfg}
 }
@@ -158,7 +158,13 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if err != nil {
 		// No item ID was parsed, so there is nothing to report: a hook event
 		// with an empty ID would be noise, not an observation of an item.
-		s.writeError(w, r, err)
+		// The request line still goes out, with the status the error maps to.
+		code := s.writeError(w, r, err)
+		s.logRequest(httpx.RequestEvent{
+			Status:   code,
+			Duration: time.Since(started),
+			Err:      err,
+		}, r)
 		return
 	}
 	kind := requestKind(route.Kind)
@@ -182,6 +188,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 			ev.StartMS, ev.EndMS = resp.startMS, resp.endMS
 		}
 		s.emitRequest(ev)
+		s.logRequest(ev, r)
 	}
 
 	if s.config.Authorize != nil {
@@ -237,13 +244,14 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	emit(status, written, resp, werr)
 }
 
-// writeError answers an engine or handler failure and returns its status.
+// writeError answers an engine or handler failure and returns its status. The
+// request line is emitted by the caller with the same error, so nothing is
+// logged here.
 func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) int {
 	code := httpx.StatusCode(err)
 	if ra, ok := err.(interface{ RetryAfter() int }); ok && ra.RetryAfter() > 0 {
 		w.Header().Set("Retry-After", strconv.Itoa(ra.RetryAfter()))
 	}
-	s.logger.Printf("%s %s -> %d (%s)", r.Method, r.URL.Path, code, err.Error())
 	http.Error(w, err.Error(), code)
 	return code
 }
@@ -253,7 +261,6 @@ func (s *Server) writeError(w http.ResponseWriter, r *http.Request, err error) i
 // message is deliberately not echoed: it may describe storage or credentials.
 func (s *Server) deny(w http.ResponseWriter, r *http.Request, err error) int {
 	code := authorizeStatus(err)
-	s.logger.Printf("%s %s -> %d (authorizer: %s)", r.Method, r.URL.Path, code, err.Error())
 	http.Error(w, http.StatusText(code), code)
 	return code
 }
@@ -264,6 +271,49 @@ func (s *Server) emitRequest(ev httpx.RequestEvent) {
 	if s.config.OnRequest != nil {
 		s.config.OnRequest(ev)
 	}
+}
+
+// requestLevel maps a finished request to its log level: 2xx and 304 are
+// Debug, 4xx Info, 5xx Error, and a body write that failed after a success
+// status is Warn so an embedder can keep the first without the last.
+func requestLevel(status int, writeErr error) slog.Level {
+	switch {
+	case status >= http.StatusInternalServerError:
+		return slog.LevelError
+	case status >= http.StatusBadRequest:
+		return slog.LevelInfo
+	case writeErr != nil:
+		return slog.LevelWarn
+	default:
+		return slog.LevelDebug
+	}
+}
+
+// logRequest emits the one structured line per request. A request the client
+// cancelled (status 0) wrote no response and gets no line. The attributes
+// carry no URL, token or storage identifier.
+func (s *Server) logRequest(ev httpx.RequestEvent, r *http.Request) {
+	if ev.Status == 0 {
+		return
+	}
+	attrs := []slog.Attr{
+		slog.String("method", r.Method),
+		slog.String("id", ev.ID),
+		slog.String("kind", ev.Kind),
+		slog.Int("status", ev.Status),
+		slog.Int64("bytes", ev.Bytes),
+		slog.Duration("duration", ev.Duration),
+	}
+	if ev.Segment > 0 {
+		attrs = append(attrs, slog.Int("segment", ev.Segment))
+	}
+	if ev.Range {
+		attrs = append(attrs, slog.Bool("range", true))
+	}
+	if ev.Err != nil {
+		attrs = append(attrs, slog.String("err", ev.Err.Error()))
+	}
+	s.logger.LogAttrs(r.Context(), requestLevel(ev.Status, ev.Err), "vod: request", attrs...)
 }
 
 // requestKind names the artifact a route serves, for the request hook. The
@@ -421,7 +471,6 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 
 	// If-None-Match precedes Range (a match is 304 even with a Range).
 	if inm := r.Header.Get("If-None-Match"); inm != "" && etagMatches(inm, etag) {
-		s.logger.Printf("%s %s -> 304 (%d bytes, %s)", r.Method, r.URL.Path, size, resp.contentType)
 		h.Del("Content-Type")
 		w.WriteHeader(http.StatusNotModified)
 		return http.StatusNotModified, 0, nil
@@ -438,7 +487,6 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 				start, end, ok, unsat := singleRange(rng, size)
 				switch {
 				case unsat:
-					s.logger.Printf("%s %s -> 416 (range %q on %d bytes)", r.Method, r.URL.Path, rng, size)
 					ebody := rangeNotSatisfiableBody()
 					h.Set("Content-Type", "text/html")
 					h.Del("ETag")
@@ -452,15 +500,11 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 					if err != nil {
 						return s.failBody(w, r, err)
 					}
-					s.logger.Printf("%s %s -> 206 (bytes %d-%d/%d)", r.Method, r.URL.Path, start, end, size)
 					h.Del("Accept-Ranges")
 					h.Set("Content-Range", fmt.Sprintf("bytes %d-%d/%d", start, end, size))
 					h.Set("Content-Length", strconv.Itoa(end-start+1))
 					w.WriteHeader(http.StatusPartialContent)
 					n, err := w.Write(part)
-					if err != nil {
-						s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, end-start+1, err)
-					}
 					return http.StatusPartialContent, int64(n), err
 				}
 			}
@@ -475,15 +519,11 @@ func (s *Server) writeResponse(w http.ResponseWriter, r *http.Request, resp *res
 			return s.failBody(w, r, err)
 		}
 	}
-	s.logger.Printf("%s %s -> 200 (%d bytes, %s)", r.Method, r.URL.Path, size, resp.contentType)
 	h.Set("Accept-Ranges", "bytes")
 	h.Set("Content-Length", strconv.Itoa(size))
 	w.WriteHeader(http.StatusOK)
 	if r.Method == http.MethodGet {
 		n, err := w.Write(body)
-		if err != nil {
-			s.logger.Printf("%s %s -> body write failed after %d of %d bytes: %v", r.Method, r.URL.Path, n, size, err)
-		}
 		return http.StatusOK, int64(n), err
 	}
 	return http.StatusOK, 0, nil

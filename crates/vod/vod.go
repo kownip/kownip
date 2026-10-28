@@ -31,7 +31,6 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
 	"log/slog"
 	"net/http"
 	"os"
@@ -139,8 +138,15 @@ type Options struct {
 	// request. Events carry no URLs, tokens or storage identifiers.
 	Hooks Hooks
 
-	// Logger receives startup-level diagnostics and panic reports from Hooks.
-	// Nil means slog.Default().
+	// Logger receives vod's own diagnostics, at their levels. Requests make
+	// one structured line each: 2xx and 304 Debug, 4xx Info, 5xx Error, and a
+	// body write that failed after a success status Warn. Transcoding logs the
+	// ffmpeg spawn at Debug, a run's start and end at Info, and a run that
+	// failed at Warn with its redacted stderr tail; a refused (busy) run is
+	// Info. A recovered Hook panic is Error. Attributes never carry a URL
+	// token, a storage identifier or the ffmpeg argument list. A handler's own
+	// level decides how much is emitted; Debug shows every request. Nil means
+	// slog.Default().
 	Logger *slog.Logger
 
 	// CloseTimeout bounds how long Close waits for in-flight leases and index
@@ -233,7 +239,7 @@ const (
 // before the helper swallows it.
 type hookSink struct {
 	hooks  Hooks
-	logger *log.Logger
+	logger *slog.Logger
 }
 
 func (s *hookSink) requestInternal(ev httpx.RequestEvent) {
@@ -250,7 +256,7 @@ func (s *hookSink) requestInternal(ev httpx.RequestEvent) {
 	h.OnRequest = func(e RequestEvent) {
 		defer func() {
 			if r := recover(); r != nil {
-				s.logger.Printf("vod: OnRequest hook panic: %v", r)
+				s.logger.Error(fmt.Sprintf("vod: OnRequest hook panic: %v", r))
 			}
 		}()
 		user(e)
@@ -270,7 +276,7 @@ func (s *hookSink) transcodeInternal(ev TranscodeEvent) {
 	h.OnTranscode = func(e TranscodeEvent) {
 		defer func() {
 			if r := recover(); r != nil {
-				s.logger.Printf("vod: OnTranscode hook panic: %v", r)
+				s.logger.Error(fmt.Sprintf("vod: OnTranscode hook panic: %v", r))
 			}
 		}()
 		user(e)
@@ -292,7 +298,7 @@ func (s *hookSink) loadInternal(ev httpx.LoadEvent) {
 	h.OnLoad = func(e LoadEvent) {
 		defer func() {
 			if r := recover(); r != nil {
-				s.logger.Printf("vod: OnLoad hook panic: %v", r)
+				s.logger.Error(fmt.Sprintf("vod: OnLoad hook panic: %v", r))
 			}
 		}()
 		user(e)
@@ -306,7 +312,7 @@ func (s *hookSink) loadInternal(ev httpx.LoadEvent) {
 type Engine struct {
 	handler      http.Handler
 	engine       *httpx.Engine
-	logger       *log.Logger
+	logger       *slog.Logger
 	closeTimeout time.Duration
 	// transcodeOn is whether this engine can run transcodes: Options.Transcode
 	// named an ffmpeg that passed Detect and Require. When it is false every
@@ -564,10 +570,7 @@ func New(opts Options) (*Engine, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
-	// The handler and hook sink were written around *log.Logger (stage 6);
-	// adapt the slog handler so log lines keep their exact text.
-	logLogger := slog.NewLogLogger(logger.Handler(), slog.LevelInfo)
-	sink := &hookSink{hooks: opts.Hooks, logger: logLogger}
+	sink := &hookSink{hooks: opts.Hooks, logger: logger}
 
 	var (
 		transcode     *session.Manager
@@ -602,9 +605,9 @@ func New(opts Options) (*Engine, error) {
 		closeTimeout = defaultCloseTimeout
 	}
 	return &Engine{
-		handler:       server.NewWithConfig(engine, logLogger, cfg).Mux(),
+		handler:       server.NewWithConfig(engine, logger, cfg).Mux(),
 		engine:        engine,
-		logger:        logLogger,
+		logger:        logger,
 		closeTimeout:  closeTimeout,
 		transcodeOn:   transcode != nil,
 		transcode:     transcode,

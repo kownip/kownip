@@ -8,7 +8,7 @@ import (
 	"bytes"
 	"context"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -101,7 +101,7 @@ func newRigOver(engine *httpx.Engine) *attachmentRig {
 		},
 		OnRequest: func(ev httpx.RequestEvent) { rig.events = append(rig.events, ev) },
 	}
-	rig.handler = NewWithConfig(engine, log.New(io.Discard, "", 0), cfg).Mux()
+	rig.handler = NewWithConfig(engine, slog.New(slog.NewTextHandler(io.Discard, nil)), cfg).Mux()
 	return rig
 }
 

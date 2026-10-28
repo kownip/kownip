@@ -7,7 +7,7 @@ import (
 	"errors"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"path/filepath"
@@ -226,7 +226,7 @@ func TestLocationConformance(t *testing.T) {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	h := server.New(engine, log.New(io.Discard, "", 0)).Mux()
+	h := server.New(engine, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 
 	gapSeen := map[string]bool{}
 	gapTested := map[string]bool{}

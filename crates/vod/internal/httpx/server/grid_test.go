@@ -17,7 +17,7 @@ import (
 	"encoding/binary"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"os"
 	"strconv"
@@ -285,5 +285,5 @@ func testEngineAndServer(t *testing.T, root string) (*httpx.Engine, http.Handler
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	return engine, New(engine, log.New(io.Discard, "", 0)).Mux()
+	return engine, New(engine, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 }

@@ -8,7 +8,6 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
@@ -216,7 +215,7 @@ func newTranscodeRig(t *testing.T, dir string, cfg session.Config) *transcodeRig
 		t.Fatal(err)
 	}
 	rig := &transcodeRig{t: t, engine: engine, mgr: mgr, reg: reg, starter: starter}
-	rig.handler = NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
+	rig.handler = NewWithConfig(engine, cfg.Logger, Config{
 		Authorize: func(*http.Request, string) error { return rig.authErr },
 		OnRequest: func(ev httpx.RequestEvent) {
 			rig.mu.Lock()
@@ -450,7 +449,7 @@ func TestTranscodeDisabled(t *testing.T) {
 	}
 	t.Cleanup(func() { _ = engine.Close() })
 	var event httpx.RequestEvent
-	h := NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
+	h := NewWithConfig(engine, testLogger(), Config{
 		OnRequest: func(ev httpx.RequestEvent) { event = ev },
 	}).Mux()
 	req := httptest.NewRequest(http.MethodGet, "/hls/avc_aac.mp4/seg-1-v1-a1-qh0r0.ts", nil)
@@ -468,7 +467,7 @@ func TestTranscodeDisabled(t *testing.T) {
 
 	// The authorizer runs first even with transcoding disabled: its denial is
 	// a 403, not the 404 the missing manager would answer.
-	denied := NewWithConfig(engine, log.New(io.Discard, "", 0), Config{
+	denied := NewWithConfig(engine, testLogger(), Config{
 		Authorize: func(*http.Request, string) error { return verr.ErrForbidden },
 	}).Mux()
 	rec = httptest.NewRecorder()

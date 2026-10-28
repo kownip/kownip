@@ -12,7 +12,7 @@ import (
 	"context"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -195,7 +195,7 @@ func subtitleHandler(t *testing.T, dir string) http.Handler {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	return server.New(engine, log.New(io.Discard, "", 0)).Mux()
+	return server.New(engine, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 }
 
 // fetchGET performs one GET through the handler.
@@ -504,7 +504,7 @@ func TestSubtitleLocationConformance(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	h := server.New(engine, log.New(io.Discard, "", 0)).Mux()
+	h := server.New(engine, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 	asset, version, err := engine.ProbeAsset(context.Background(), name)
 	if err != nil {
 		t.Fatalf("ProbeAsset: %v", err)

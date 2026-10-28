@@ -5,7 +5,7 @@ package server
 import (
 	"bytes"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -33,7 +33,7 @@ func testServer(t *testing.T, root string) http.Handler {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	return New(engine, log.New(io.Discard, "", 0)).Mux()
+	return New(engine, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 }
 
 func fetch(t *testing.T, h http.Handler, path string) (int, []byte) {
