@@ -129,25 +129,60 @@ func jobSnapshot(j jobs.Job) fixtures.Job {
 }
 
 // allJobs merges live runner jobs with the seeded completed history, newest
-// first. history is immutable after New, so no lock is needed for it.
+// first. history is replaced on a scenario switch, so it is read under jobMu.
 func (s *Server) allJobs() []fixtures.Job {
+	s.jobMu.RLock()
+	since := s.stateSince
+	s.jobMu.RUnlock()
+	return s.allJobsSince(since)
+}
+
+// allJobsSince is allJobs for a caller that already holds mu.
+func (s *Server) allJobsSince(since time.Time) []fixtures.Job {
 	live := s.runner.List()
-	out := make([]fixtures.Job, 0, len(live)+len(s.history))
+	s.jobMu.RLock()
+	history := append([]fixtures.Job(nil), s.history...)
+	s.jobMu.RUnlock()
+	out := make([]fixtures.Job, 0, len(live)+len(history))
 	for _, j := range live {
+		if j.CreatedAt.Before(since) {
+			continue // a job left over from the scenario before a switch
+		}
 		out = append(out, jobSnapshot(j))
 	}
-	out = append(out, s.history...)
+	out = append(out, history...)
 	sort.SliceStable(out, func(i, j int) bool { return out[i].CreatedAt.After(out[j].CreatedAt) })
 	return out
 }
 
+// jobVisible reports whether a live job belongs to the current scenario.
+func (s *Server) jobVisible(created time.Time) bool {
+	s.jobMu.RLock()
+	defer s.jobMu.RUnlock()
+	return !created.Before(s.stateSince)
+}
+
 // latestJobFor returns the newest job of a kind for a library, live or seeded.
 func (s *Server) latestJobFor(kind, libraryID string) (fixtures.Job, bool) {
-	if job, ok := s.runner.Latest(kind, libraryID); ok {
+	if job, ok := s.runner.Latest(kind, libraryID); ok && s.jobVisible(job.CreatedAt) {
 		return jobSnapshot(job), true
 	}
+	s.jobMu.RLock()
+	defer s.jobMu.RUnlock()
 	for _, job := range s.history {
 		if job.Kind == kind && job.Key == libraryID {
+			return job, true
+		}
+	}
+	return fixtures.Job{}, false
+}
+
+// historyJob returns a seeded completed job by id.
+func (s *Server) historyJob(id string) (fixtures.Job, bool) {
+	s.jobMu.RLock()
+	defer s.jobMu.RUnlock()
+	for _, job := range s.history {
+		if job.ID == id {
 			return job, true
 		}
 	}
@@ -179,16 +214,33 @@ func (s *Server) listJobs(w http.ResponseWriter, _ *http.Request) error {
 func (s *Server) getJob(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	if job, ok := s.runner.Get(id); ok {
+		if !s.jobVisible(job.CreatedAt) {
+			return api.NotFound("job not found")
+		}
 		api.WriteJSON(w, http.StatusOK, jobSnapshot(job))
 		return nil
 	}
-	for _, job := range s.history {
-		if job.ID == id {
-			api.WriteJSON(w, http.StatusOK, job)
-			return nil
-		}
+	if job, ok := s.historyJob(id); ok {
+		api.WriteJSON(w, http.StatusOK, job)
+		return nil
 	}
 	return api.NotFound("job not found")
+}
+
+// jobControl wraps the runner's control routes so a seeded completed job id
+// answers like the real server does for a finished job: 409, not 404.
+func (s *Server) jobControl(action string, next http.Handler) http.Handler {
+	return api.Handle(func(w http.ResponseWriter, r *http.Request) error {
+		job, ok := s.historyJob(r.PathValue("id"))
+		if !ok {
+			next.ServeHTTP(w, r)
+			return nil
+		}
+		if action == "resume" {
+			return api.Conflict("not_paused", "job is %s, not paused", job.State).WithDetails(job)
+		}
+		return api.Conflict("not_running", "job is already %s", job.State).WithDetails(job)
+	}, s.log)
 }
 
 // --- wire shapes -------------------------------------------------------

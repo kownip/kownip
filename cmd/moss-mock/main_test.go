@@ -1,6 +1,9 @@
 package main
 
-import "testing"
+import (
+	"strings"
+	"testing"
+)
 
 func TestLoadConfigFlagsWinOverEnv(t *testing.T) {
 	t.Setenv("MOSS_MOCK_ADDR", "127.0.0.1:9999")
@@ -32,5 +35,15 @@ func TestLoadConfigRejectsBadEnv(t *testing.T) {
 	t.Setenv("MOSS_MOCK_SEED", "not-a-number")
 	if _, err := loadConfig(nil); err == nil {
 		t.Fatal("bad MOSS_MOCK_SEED was accepted")
+	}
+}
+
+func TestRunRejectsUnknownScenario(t *testing.T) {
+	err := run([]string{"--scenario", "degraded"})
+	if err == nil {
+		t.Fatal("unknown scenario was accepted")
+	}
+	if !strings.Contains(err.Error(), "healthy") || !strings.Contains(err.Error(), "empty-server") {
+		t.Fatalf("error does not list the valid scenarios: %v", err)
 	}
 }
