@@ -95,6 +95,10 @@ type Engine struct {
 	indexWrites sync.WaitGroup
 	indexHits   atomic.Uint64
 	indexMisses atomic.Uint64
+	// indexFormats remembers the container of the file versions this engine
+	// has loaded, so an MP4 or WebVTT load stops querying the store. See
+	// formatMemo (indexwire.go); it needs no lock of its own here.
+	indexFormats formatMemo
 	// loadHook reports a metadata load that missed the memory cache (stage 6
 	// Part D). Set before serving; invoked without any engine lock held.
 	loadHook func(LoadEvent)
