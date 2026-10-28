@@ -87,6 +87,10 @@ type MetadataProviderInfo struct {
 // then wires the catalog, the scanner and the metadata service. It validates
 // cfg, so callers need not.
 func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
+	// A hand-built Config may leave the zero value; config.Load always sets it.
+	if cfg.JobConcurrency == 0 {
+		cfg.JobConcurrency = config.DefaultJobConcurrency
+	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -151,6 +155,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	}
 
 	runner := jobs.NewRunner()
+	runner.MaxRunningPerKind = cfg.JobConcurrency
 	runner.Logger = logger
 	runner.OnFinish = recordJobs(registry)
 
@@ -252,13 +257,13 @@ func (a *App) Close() error {
 	return errors.Join(engineErr, a.Activity.Close(), a.DB.Close())
 }
 
-// Busy reports whether a scan or metadata refresh is running for the library,
-// so it is not deleted underneath the job.
+// Busy reports whether a scan or metadata refresh is queued or running for the
+// library, so it is not deleted underneath the job.
 func (a *App) Busy(libraryID string) bool {
-	if j, ok := a.Scans.Latest(libraryID); ok && j.State == jobs.StateRunning {
+	if j, ok := a.Scans.Latest(libraryID); ok && (j.State == jobs.StateRunning || j.State == jobs.StateQueued) {
 		return true
 	}
-	if j, ok := a.Metadata.Latest(libraryID); ok && j.State == jobs.StateRunning {
+	if j, ok := a.Metadata.Latest(libraryID); ok && (j.State == jobs.StateRunning || j.State == jobs.StateQueued) {
 		return true
 	}
 	return false

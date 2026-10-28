@@ -26,12 +26,16 @@ Settings come from `MOSS_*` environment variables (`internal/platform/config`). 
 suffix, for example `MOSS_TMDB_API_KEY_FILE=/run/secrets/tmdb`. Data (the SQLite database,
 downloaded images) lives in `MOSS_DATA_DIR` (default `./data`).
 
+`MOSS_JOB_CONCURRENCY` (default 2, minimum 1) bounds how many jobs of one kind run at
+once. Scan and metadata jobs are counted separately; extra jobs are accepted in state
+`queued` and start in FIFO order as slots free.
+
 A first session, with a media directory of movies named like `Dune (2021).mkv`:
 
 ```sh
 curl -s -X POST localhost:8080/api/v1/libraries \
   -d '{"name":"Films","kind":"movies","root_path":"/media/films"}'     # -> {"id": "<lib>", ...}
-curl -s -X POST localhost:8080/api/v1/libraries/<lib>/scan              # -> a running job
+curl -s -X POST localhost:8080/api/v1/libraries/<lib>/scan              # -> a job (running, or queued)
 curl -s localhost:8080/api/v1/libraries/<lib>/scan                      # poll until "completed"
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # manual, needs a TMDB key
 curl -s -X PATCH localhost:8080/api/v1/libraries/<lib> -d '{"scan_interval_s":3600}'  # rescan hourly; 0 = manual

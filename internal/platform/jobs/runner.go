@@ -1,6 +1,9 @@
 // Package jobs runs long operations in the background and tracks their
 // status. Features start a job with a kind (what it is) and a key (what it
-// works on); only one job per kind and key runs at a time.
+// works on); only one job per kind and key is active at a time.
+//
+// Each kind has its own concurrency limit. Jobs over the limit wait in a FIFO
+// queue with state queued until a running job of that kind finishes.
 //
 // The Runner lives in the server process. Moving jobs to a table that a
 // separate worker process claims would change this package, not its callers.
@@ -21,8 +24,7 @@ type State string
 
 const (
 	// StateQueued is a job accepted but not started yet. Its StartedAt is zero.
-	// The runner starts jobs at once today, so scan and metadata jobs are never
-	// queued; the state is reserved for a future queue.
+	// It starts, in FIFO order, when its kind has a free slot.
 	StateQueued    State = "queued"
 	StateRunning   State = "running"
 	StateCompleted State = "completed"
@@ -32,12 +34,17 @@ const (
 
 var (
 	// ErrAlreadyRunning is returned by Start when a job with the same kind and
-	// key is running; the Job returned alongside it is the running one.
+	// key is queued or running; the Job returned alongside it is that job.
 	ErrAlreadyRunning = errors.New("jobs: a job with this kind and key is already running")
 	ErrClosed         = errors.New("jobs: runner is closed")
 )
 
-const DefaultMaxHistory = 50
+const (
+	DefaultMaxHistory = 50
+	// DefaultMaxRunningPerKind bounds jobs of one kind in state running at
+	// once. Extra jobs wait in FIFO order.
+	DefaultMaxRunningPerKind = 2
+)
 
 // Job is a snapshot of one run.
 type Job struct {
@@ -64,9 +71,17 @@ type run struct {
 	cancel context.CancelFunc
 }
 
+type waiter struct {
+	jobID string
+	fn    Func
+}
+
 type Runner struct {
 	MaxHistory int          // jobs remembered, running ones never forgotten; set before first use
 	Logger     *slog.Logger // failures are logged here
+	// MaxRunningPerKind bounds jobs of one kind in state running at once; set
+	// it before the first Start. Values below 1 mean DefaultMaxRunningPerKind.
+	MaxRunningPerKind int
 	// OnFinish, when set, is called once for each job that completes, fails or
 	// is canceled, with its final state. It runs after the state is stored and
 	// outside the runner's lock, so it may call back into the runner. Set it
@@ -79,46 +94,76 @@ type Runner struct {
 	wg   sync.WaitGroup
 
 	mu      sync.Mutex
+	closed  bool
 	jobs    map[string]*Job
 	order   []string // job ids, oldest first
+	active  map[key]string
 	running map[key]run
+	counts  map[string]int      // running jobs per kind
+	queues  map[string][]waiter // FIFO waiting jobs per kind
 }
 
 func NewRunner() *Runner {
 	ctx, stop := context.WithCancel(context.Background())
 	return &Runner{
-		MaxHistory: DefaultMaxHistory,
-		Logger:     slog.Default(),
-		now:        time.Now,
-		ctx:        ctx,
-		stop:       stop,
-		jobs:       map[string]*Job{},
-		running:    map[key]run{},
+		MaxHistory:        DefaultMaxHistory,
+		MaxRunningPerKind: DefaultMaxRunningPerKind,
+		Logger:            slog.Default(),
+		now:               time.Now,
+		ctx:               ctx,
+		stop:              stop,
+		jobs:              map[string]*Job{},
+		active:            map[key]string{},
+		running:           map[key]run{},
+		counts:            map[string]int{},
+		queues:            map[string][]waiter{},
 	}
 }
 
-// Start runs fn in the background and returns at once. If a job with the same
-// kind and key is running it returns that job and ErrAlreadyRunning instead.
+func (r *Runner) limit() int {
+	if r.MaxRunningPerKind < 1 {
+		return DefaultMaxRunningPerKind
+	}
+	return r.MaxRunningPerKind
+}
+
+// Start accepts a job and returns at once. If a job with the same kind and key
+// is queued or running it returns that job and ErrAlreadyRunning instead. When
+// the kind already has its limit of running jobs, the job is returned in state
+// queued and starts later.
 func (r *Runner) Start(kind, jobKey string, fn Func) (Job, error) {
 	r.mu.Lock()
 	defer r.mu.Unlock()
-	if r.ctx.Err() != nil {
+	if r.closed {
 		return Job{}, ErrClosed
 	}
 	k := key{kind, jobKey}
-	if existing, ok := r.running[k]; ok {
-		return *r.jobs[existing.jobID], ErrAlreadyRunning
+	if id, ok := r.active[k]; ok {
+		return *r.jobs[id], ErrAlreadyRunning
 	}
 
-	accepted := r.now()
-	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateRunning, CreatedAt: accepted, StartedAt: accepted}
-	ctx, cancel := context.WithCancel(r.ctx)
+	now := r.now()
+	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateQueued, CreatedAt: now}
 	r.jobs[job.ID] = job
 	r.order = append(r.order, job.ID)
-	r.running[k] = run{jobID: job.ID, cancel: cancel}
+	r.active[k] = job.ID
+	if r.counts[kind] < r.limit() {
+		r.launchLocked(job, fn)
+	} else {
+		r.queues[kind] = append(r.queues[kind], waiter{jobID: job.ID, fn: fn})
+	}
+	return *job, nil
+}
+
+// launchLocked moves job to running and starts its goroutine. Callers hold mu.
+func (r *Runner) launchLocked(job *Job, fn Func) {
+	job.State = StateRunning
+	job.StartedAt = r.now()
+	ctx, cancel := context.WithCancel(r.ctx)
+	r.running[key{job.Kind, job.Key}] = run{jobID: job.ID, cancel: cancel}
+	r.counts[job.Kind]++
 	r.wg.Add(1)
 	go r.execute(ctx, cancel, job, fn)
-	return *job, nil
 }
 
 func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Job, fn Func) {
@@ -155,7 +200,13 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 		job.Error = err.Error()
 		r.Logger.Error("job failed", "kind", job.Kind, "key", job.Key, "job", job.ID, "error", err)
 	}
-	delete(r.running, key{job.Kind, job.Key})
+	k := key{job.Kind, job.Key}
+	delete(r.running, k)
+	delete(r.active, k)
+	r.counts[job.Kind]--
+	if !r.closed {
+		r.startNextLocked(job.Kind)
+	}
 	r.prune()
 	final := *job
 	r.mu.Unlock()
@@ -163,6 +214,31 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	// Still inside the WaitGroup, so Close waits for the hook too.
 	if r.OnFinish != nil {
 		r.OnFinish(final)
+	}
+}
+
+// startNextLocked starts the oldest queued job of kind when it has a free
+// slot. Callers hold mu.
+func (r *Runner) startNextLocked(kind string) {
+	if r.counts[kind] >= r.limit() {
+		return
+	}
+	queue := r.queues[kind]
+	for len(queue) > 0 {
+		w := queue[0]
+		queue = queue[1:]
+		job, ok := r.jobs[w.jobID]
+		if !ok || job.State != StateQueued {
+			continue
+		}
+		r.queues[kind] = queue
+		r.launchLocked(job, w.fn)
+		return
+	}
+	if len(queue) == 0 {
+		delete(r.queues, kind)
+	} else {
+		r.queues[kind] = queue
 	}
 }
 
@@ -217,8 +293,7 @@ func (r *Runner) List() []Job {
 	return out
 }
 
-// CountQueued returns how many of jobs are waiting to start. The server starts
-// jobs immediately today, so it is normally zero.
+// CountQueued returns how many of jobs are waiting to start.
 func CountQueued(jobs []Job) int {
 	n := 0
 	for _, job := range jobs {
@@ -229,23 +304,84 @@ func CountQueued(jobs []Job) int {
 	return n
 }
 
-// Cancel asks a running job to stop. It reports whether the job was running.
+// Cancel stops a queued or running job. It reports whether the job was either.
+// A queued job becomes canceled at once without starting; a running job stops
+// asynchronously when its function returns.
 func (r *Runner) Cancel(id string) bool {
 	r.mu.Lock()
-	defer r.mu.Unlock()
-	for _, rn := range r.running {
-		if rn.jobID == id {
-			rn.cancel()
-			return true
+	job, ok := r.jobs[id]
+	if !ok {
+		r.mu.Unlock()
+		return false
+	}
+	switch job.State {
+	case StateQueued:
+		r.removeQueuedLocked(job)
+		job.State = StateCanceled
+		job.FinishedAt = r.now()
+		delete(r.active, key{job.Kind, job.Key})
+		final := *job
+		r.mu.Unlock()
+		if r.OnFinish != nil {
+			r.OnFinish(final)
+		}
+		return true
+	case StateRunning:
+		for _, rn := range r.running {
+			if rn.jobID == id {
+				rn.cancel()
+				r.mu.Unlock()
+				return true
+			}
 		}
 	}
+	r.mu.Unlock()
 	return false
 }
 
-// Close cancels every running job and waits for them to stop. Start fails
+// removeQueuedLocked drops job from its queue. Callers hold mu.
+func (r *Runner) removeQueuedLocked(job *Job) {
+	queue := r.queues[job.Kind]
+	for i, w := range queue {
+		if w.jobID == job.ID {
+			r.queues[job.Kind] = append(queue[:i:i], queue[i+1:]...)
+			if len(r.queues[job.Kind]) == 0 {
+				delete(r.queues, job.Kind)
+			}
+			return
+		}
+	}
+}
+
+// Close cancels every queued and running job and waits for running ones to
+// stop. Queued jobs become canceled without ever starting. Start fails
 // afterwards.
 func (r *Runner) Close() {
+	r.mu.Lock()
+	r.closed = true
 	r.stop()
+	now := r.now()
+	var canceled []Job
+	for kind, queue := range r.queues {
+		for _, w := range queue {
+			job, ok := r.jobs[w.jobID]
+			if !ok || job.State != StateQueued {
+				continue
+			}
+			job.State = StateCanceled
+			job.FinishedAt = now
+			delete(r.active, key{job.Kind, job.Key})
+			canceled = append(canceled, *job)
+		}
+		delete(r.queues, kind)
+	}
+	r.mu.Unlock()
+
+	for _, job := range canceled {
+		if r.OnFinish != nil {
+			r.OnFinish(job)
+		}
+	}
 	r.wg.Wait()
 }
 

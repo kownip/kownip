@@ -348,3 +348,245 @@ func TestCountQueued(t *testing.T) {
 		t.Errorf("CountQueued of a runner that starts jobs at once = %d, want 0", got)
 	}
 }
+
+// gated is a Func that announces its name on started, then waits for a token
+// on release (or ctx cancellation). Tests use the channels instead of sleeps.
+func gated(name string, started chan<- string, release <-chan struct{}) Func {
+	return func(ctx context.Context, _ func(any)) (any, error) {
+		started <- name
+		select {
+		case <-release:
+			return name, nil
+		case <-ctx.Done():
+			return nil, ctx.Err()
+		}
+	}
+}
+
+func recv(t *testing.T, what string, ch <-chan string) string {
+	t.Helper()
+	select {
+	case got := <-ch:
+		return got
+	case <-time.After(5 * time.Second):
+		t.Fatalf("timed out waiting for %s", what)
+		return ""
+	}
+}
+
+func TestRunnerQueuesFIFOWithLimitOne(t *testing.T) {
+	r := newRunner(t)
+	r.MaxRunningPerKind = 1
+	started := make(chan string)
+	release := make(chan struct{})
+
+	first, err := r.Start("scan", "a", gated("a", started, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first.State != StateRunning || first.StartedAt.IsZero() {
+		t.Fatalf("first job = %+v, want running with started_at", first)
+	}
+	if got := recv(t, "a to start", started); got != "a" {
+		t.Fatalf("started %q, want a", got)
+	}
+
+	second, err := r.Start("scan", "b", gated("b", started, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+	third, err := r.Start("scan", "c", gated("c", started, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, job := range []Job{second, third} {
+		if job.State != StateQueued || !job.StartedAt.IsZero() || job.CreatedAt.IsZero() {
+			t.Errorf("queued job = %+v, want queued, zero started_at, created_at set", job)
+		}
+	}
+
+	select {
+	case name := <-started:
+		t.Fatalf("%s started while the limit was full", name)
+	default:
+	}
+
+	release <- struct{}{}
+	if got := recv(t, "b to start after a", started); got != "b" {
+		t.Fatalf("started %q, want b (FIFO)", got)
+	}
+	if job, _ := r.Get(second.ID); job.State != StateRunning || job.StartedAt.IsZero() {
+		t.Errorf("second job after its turn = %+v, want running", job)
+	}
+	if job, _ := r.Get(third.ID); job.State != StateQueued {
+		t.Errorf("third job = %+v, want still queued", job)
+	}
+
+	release <- struct{}{}
+	if got := recv(t, "c to start after b", started); got != "c" {
+		t.Fatalf("started %q, want c (FIFO)", got)
+	}
+	release <- struct{}{}
+	for _, id := range []string{first.ID, second.ID, third.ID} {
+		if job := waitDone(t, r, id); job.State != StateCompleted {
+			t.Errorf("job %s = %+v", id, job)
+		}
+	}
+}
+
+func TestRunnerQueuesFIFOWithLimitTwo(t *testing.T) {
+	r := newRunner(t)
+	r.MaxRunningPerKind = 2
+	started := make(chan string)
+	release := make(chan struct{})
+
+	first, _ := r.Start("scan", "a", gated("a", started, release))
+	second, _ := r.Start("scan", "b", gated("b", started, release))
+	seen := map[string]bool{recv(t, "a or b to start", started): true, recv(t, "the other to start", started): true}
+	if !seen["a"] || !seen["b"] {
+		t.Fatalf("started %v, want a and b", seen)
+	}
+
+	third, err := r.Start("scan", "c", gated("c", started, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if third.State != StateQueued || !third.StartedAt.IsZero() {
+		t.Fatalf("third job = %+v, want queued", third)
+	}
+	select {
+	case name := <-started:
+		t.Fatalf("%s started while both slots were full", name)
+	default:
+	}
+
+	release <- struct{}{} // one of a or b finishes, freeing a slot for c
+	if got := recv(t, "c to start after a slot frees", started); got != "c" {
+		t.Fatalf("started %q, want c", got)
+	}
+	release <- struct{}{}
+	release <- struct{}{}
+	for _, id := range []string{first.ID, second.ID, third.ID} {
+		if job := waitDone(t, r, id); job.State != StateCompleted {
+			t.Errorf("job %s = %+v", id, job)
+		}
+	}
+}
+
+func TestRunnerQueuesPerKind(t *testing.T) {
+	r := newRunner(t)
+	r.MaxRunningPerKind = 1
+	started := make(chan string)
+	release := make(chan struct{})
+
+	scan, _ := r.Start("scan", "a", gated("a", started, release))
+	recv(t, "scan a to start", started)
+	queued, _ := r.Start("scan", "b", gated("b", started, release))
+	if queued.State != StateQueued {
+		t.Fatalf("second scan = %+v, want queued", queued)
+	}
+	metadata, err := r.Start("metadata", "a", gated("metadata", started, release))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if metadata.State != StateRunning {
+		t.Errorf("metadata job = %+v, want running: the limit is per kind", metadata)
+	}
+	if got := recv(t, "metadata to start", started); got != "metadata" {
+		t.Fatalf("started %q, want metadata", got)
+	}
+	_ = scan
+}
+
+func TestRunnerQueuedJobCountsAsDuplicate(t *testing.T) {
+	r := newRunner(t)
+	r.MaxRunningPerKind = 1
+	started := make(chan string)
+	release := make(chan struct{})
+
+	running, _ := r.Start("scan", "a", gated("a", started, release))
+	recv(t, "a to start", started)
+	queued, _ := r.Start("scan", "b", gated("b", started, release))
+
+	dup, err := r.Start("scan", "b", gated("dup", started, release))
+	if !errors.Is(err, ErrAlreadyRunning) || dup.ID != queued.ID {
+		t.Errorf("duplicate while queued = %+v, %v; want queued job %s and ErrAlreadyRunning", dup, err, queued.ID)
+	}
+	if job, _ := r.Get(queued.ID); job.State != StateQueued {
+		t.Errorf("queued job changed state: %+v", job)
+	}
+	_ = running
+}
+
+func TestRunnerCancelQueued(t *testing.T) {
+	r := newRunner(t)
+	r.MaxRunningPerKind = 1
+	started := make(chan string)
+	release := make(chan struct{})
+
+	running, _ := r.Start("scan", "a", gated("a", started, release))
+	recv(t, "a to start", started)
+	queued, _ := r.Start("scan", "b", gated("b", started, release))
+
+	if !r.Cancel(queued.ID) {
+		t.Fatal("Cancel of a queued job returned false")
+	}
+	job, _ := r.Get(queued.ID)
+	if job.State != StateCanceled || !job.StartedAt.IsZero() || job.FinishedAt.IsZero() {
+		t.Errorf("canceled queued job = %+v, want canceled, zero started_at, finished_at set", job)
+	}
+	if r.Cancel(queued.ID) {
+		t.Error("Cancel of an already canceled job returned true")
+	}
+	select {
+	case name := <-started:
+		t.Fatalf("%s started after the queued job was canceled", name)
+	default:
+	}
+	if got, _ := r.Get(running.ID); got.State != StateRunning {
+		t.Errorf("running job = %+v, want unaffected", got)
+	}
+
+	release <- struct{}{}
+	waitDone(t, r, running.ID)
+}
+
+func TestRunnerCloseCancelsQueuedWithoutStartingThem(t *testing.T) {
+	r := NewRunner()
+	r.MaxRunningPerKind = 1
+	started := make(chan string)
+	release := make(chan struct{})
+
+	running, _ := r.Start("scan", "a", gated("a", started, release))
+	recv(t, "a to start", started)
+	queued, _ := r.Start("scan", "b", gated("b", started, release))
+
+	closed := make(chan struct{})
+	go func() {
+		r.Close()
+		close(closed)
+	}()
+	select {
+	case <-closed:
+	case <-time.After(5 * time.Second):
+		t.Fatal("Close did not return")
+	}
+
+	select {
+	case name := <-started:
+		t.Fatalf("%s started during shutdown", name)
+	default:
+	}
+	for _, id := range []string{running.ID, queued.ID} {
+		job, ok := r.Get(id)
+		if !ok || job.State != StateCanceled || job.FinishedAt.IsZero() {
+			t.Errorf("job %s after Close = %+v, %v; want canceled with finished_at", id, job, ok)
+		}
+	}
+	if got, _ := r.Get(queued.ID); !got.StartedAt.IsZero() {
+		t.Errorf("queued job was started during shutdown: %+v", got)
+	}
+	if _, err := r.Start("scan", "c", gated("c", started, release)); !errors.Is(err, ErrClosed) {
+		t.Errorf("Start after Close err = %v, want ErrClosed", err)
+	}
+}

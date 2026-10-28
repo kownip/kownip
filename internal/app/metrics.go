@@ -28,7 +28,10 @@ func recordJobs(reg *metrics.Registry) func(jobs.Job) {
 
 	return func(j jobs.Job) {
 		finished.WithLabelValues(j.Kind, string(j.State)).Inc()
-		duration.WithLabelValues(j.Kind).Observe(j.FinishedAt.Sub(j.StartedAt).Seconds())
+		// A job canceled while queued never started, so it has no duration.
+		if !j.StartedAt.IsZero() {
+			duration.WithLabelValues(j.Kind).Observe(j.FinishedAt.Sub(j.StartedAt).Seconds())
+		}
 
 		// A failed scan keeps the counts it reached, so they are recorded too.
 		res, ok := j.Result.(scan.Result)

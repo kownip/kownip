@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.10.0
+  version: 0.11.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -226,7 +226,14 @@ paths:
     post:
       operationId: startScan
       summary: Start a scan
-      description: Starts a scan job and returns at once. The job starts running immediately.
+      description: |
+        Starts a scan job and returns at once. A scan already queued or
+        running for the library is refused with `already_running`.
+
+        The job runs immediately while the library has a free scan slot;
+        otherwise it is returned in state `queued` and starts later in FIFO
+        order. The number of scans that may run at once is server
+        configuration, not part of the request.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -267,7 +274,14 @@ paths:
     post:
       operationId: startMetadataRefresh
       summary: Start a metadata refresh
-      description: Movies and shows libraries only. The job starts running immediately.
+      description: |
+        Movies and shows libraries only. A refresh already queued or running
+        for the library is refused with `already_running`.
+
+        The job runs immediately while the library has a free metadata slot;
+        otherwise it is returned in state `queued` and starts later in FIFO
+        order. The per-kind limit is server configuration, not part of the
+        request.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -311,7 +325,7 @@ paths:
     get:
       operationId: listJobs
       summary: List jobs
-      description: Running jobs and recent finished ones, newest first. Kept in memory only.
+      description: Queued and running jobs and recent finished ones, newest first. Kept in memory only.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -347,12 +361,16 @@ paths:
       - $ref: "#/components/parameters/Id"
     post:
       operationId: cancelJob
-      summary: Cancel a running job
+      summary: Cancel a queued or running job
+      description: |
+        A queued job becomes `canceled` at once and never starts. A running job
+        is asked to stop; it leaves `running` when its work returns, so poll
+        the job until it is `canceled`. A finished job is `not_running`.
       tags: [admin]
       security: *adminOnly
       responses:
         "202":
-          description: Cancellation requested. The body is the job as it was.
+          description: Cancellation accepted. The body is the job as it was when the request arrived.
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Job" }
@@ -939,15 +957,18 @@ components:
     Job:
       type: object
       description: |
-        One background job. The current server starts every job immediately, so
-        `scan` and `metadata` jobs are never `queued`; the state is reserved for
-        a future queue and clients should already accept it. A queued job has
-        no `started_at`; it is set when the job begins running.
+        One background job. Jobs are accepted at once. A job runs while its
+        kind has a free slot; otherwise it waits in FIFO order in state
+        `queued`. The per-kind limit (scan and metadata are counted
+        separately) is server configuration. A queued job has no `started_at`;
+        it is set when the job begins running. A queued job canceled before it
+        starts keeps a zero `started_at` and gets `finished_at`.
 
         `completed` means the job ran to the end. Per-file failures are
         reported in `result.failed` / `result.failed_total` and do not change
         the state. `failed` means the job itself could not run to the end (an
-        error such as a missing root, or a crash). `canceled` is unchanged.
+        error such as a missing root, or a crash). `canceled` means the job
+        was canceled before or while running.
       required: [id, kind, key, state, created_at]
       properties:
         id: { type: string }
@@ -962,11 +983,11 @@ components:
         state:
           type: string
           description: |
-            `queued` means accepted but not started yet. The current server
-            starts jobs at once, so it does not produce `queued` for scan or
-            metadata jobs. `completed` means the job ran to the end, even if
-            some files failed; see the schema description for the difference
-            from `failed`.
+            `queued` means accepted but not started yet, waiting for a running
+            job of the same kind to finish. Jobs of one kind start in FIFO
+            order. `completed` means the job ran to the end, even if some files
+            failed; see the schema description for the difference from
+            `failed`.
           enum: [queued, running, completed, failed, canceled]
         created_at:
           type: string
