@@ -64,7 +64,7 @@ const tile = (name: string) => screen.getByRole('group', { name })
 test('shows tiles, libraries with counts, and jobs from one call', async () => {
   stub({ '/api/v1/admin/dashboard': () => json(body()) })
   renderDashboard()
-  const libs = screen.getByRole('region', { name: 'Libraries' })
+  const libs = await screen.findByRole('region', { name: 'Libraries' })
   expect(await within(libs).findByText('Films')).toBeInTheDocument()
   expect(within(libs).getByText('12 movies · 14 files')).toBeInTheDocument()
   expect(within(libs).getByText('2 not probed')).toBeInTheDocument()
@@ -103,7 +103,7 @@ test('libraries unavailable shows an error in the libraries panel only', async (
   delete (b as Record<string, unknown>).library_counts
   stub({ '/api/v1/admin/dashboard': () => json(b) })
   renderDashboard()
-  const libs = screen.getByRole('region', { name: 'Libraries' })
+  const libs = await screen.findByRole('region', { name: 'Libraries' })
   expect(await within(libs).findByRole('alert')).toHaveTextContent('Libraries could not be loaded.')
   expect(within(screen.getByRole('region', { name: 'Jobs' })).getByText('scan · l1')).toBeInTheDocument()
 })
