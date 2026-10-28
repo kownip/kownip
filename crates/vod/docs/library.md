@@ -192,6 +192,8 @@ storage identifier or the ffmpeg argument list.
 | transcode run start, normal end, refused (busy) run | `Info` |
 | transcode run that failed, with the redacted stderr tail | `Warn` |
 | ffmpeg spawn | `Debug` |
+| index read, encode or write failure (the file is then parsed cold) | `Warn` |
+| subtitle track dropped over the cue or byte cap, or unreadable | `Warn` |
 
 A request the client cancelled before any response gets no line. Hooks remain
 the structured-event channel; the log is the operational one.
