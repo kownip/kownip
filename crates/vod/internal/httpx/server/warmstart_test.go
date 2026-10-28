@@ -137,3 +137,55 @@ func TestWarmStartServesSameASSAndAttachments(t *testing.T) {
 		t.Fatalf("warm start wrote %d blobs back, want 0", st2.puts.Load())
 	}
 }
+
+// TestWarmStartServesSamePGS is the B4b counterpart for sub-t<N>.sup: the block
+// table in the index blob is enough to rebuild the stream, so a second engine
+// over the same database serves byte-identical .sup with a store hit and no
+// parse. The fixture is the corpus file (make -C tests corpus).
+func TestWarmStartServesSamePGS(t *testing.T) {
+	dir := pgsCorpusDir(t)
+	dbPath := filepath.Join(t.TempDir(), "index.db")
+	target := "/dash/" + pgsFixture + "/sub-t1.sup"
+
+	db1, st1 := openIndexDB(t, dbPath)
+	e1 := startEngine(t, dir, st1)
+	rig1 := newRigOver(e1)
+	rec := rig1.serve(http.MethodGet, target, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("before restart %s: status %d: %s", target, rec.Code, rec.Body.String())
+	}
+	before := append([]byte(nil), rec.Body.Bytes()...)
+	if n := len(parseSUP(t, before)); n != 24 {
+		t.Fatalf("cold .sup has %d segments, want 24", n)
+	}
+	e1.FlushIndexWrites()
+	if st1.puts.Load() != 1 {
+		t.Fatalf("puts before restart = %d, want 1", st1.puts.Load())
+	}
+	if err := e1.Close(); err != nil {
+		t.Fatal(err)
+	}
+	if err := db1.Close(); err != nil {
+		t.Fatal(err)
+	}
+
+	_, st2 := openIndexDB(t, dbPath)
+	e2 := startEngine(t, dir, st2)
+	t.Cleanup(func() { _ = e2.Close() })
+	rig2 := newRigOver(e2)
+	rec = rig2.serve(http.MethodGet, target, "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("after restart %s: status %d: %s", target, rec.Code, rec.Body.String())
+	}
+	if !bytes.Equal(rec.Body.Bytes(), before) {
+		t.Errorf("after restart %s: body differs (%d vs %d bytes)",
+			target, rec.Body.Len(), len(before))
+	}
+	if hits, misses := e2.IndexStats(); hits != 1 || misses != 0 {
+		t.Fatalf("warm hits/misses = %d/%d, want 1/0", hits, misses)
+	}
+	e2.FlushIndexWrites()
+	if st2.puts.Load() != 0 {
+		t.Fatalf("warm start wrote %d blobs back, want 0", st2.puts.Load())
+	}
+}

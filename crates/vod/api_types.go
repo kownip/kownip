@@ -44,6 +44,7 @@ type Track struct {
 	Default        bool       `json:"default"`
 	Forced         bool       `json:"forced,omitempty"`          // subtitles: forced narrative track
 	SubtitleFormat string     `json:"subtitle_format,omitempty"` // "webvtt", "srt", "ass", "pgs", ... (image-based formats are unservable until transcode)
+	RawSubtitle    string     `json:"raw_subtitle,omitempty"`    // raw route beside the manifest, e.g. "sub-t1.sup" for an MKV PGS track (B4b); empty when there is none
 	DurationMS     uint64     `json:"duration_ms"`
 	BitrateBPS     uint64     `json:"bitrate_bps"`
 	Video          *VideoInfo `json:"video,omitempty"` // Width, Height, FrameRate, HDR
@@ -357,7 +358,7 @@ type TranscodeEvent struct {
 // RequestEvent describes one served request.
 type RequestEvent struct {
 	ID      string // the item ID
-	Kind    string // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle", "subtitle_ass", "attachment"
+	Kind    string // "master", "index", "iframes", "manifest", "init", "segment", "fragment", "subtitle", "subtitle_ass", "subtitle_pgs", "attachment"
 	Segment int    // segment number for Kind "segment", else 0
 	Status  int    // HTTP status written
 	Bytes   int64  // body bytes written

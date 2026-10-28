@@ -103,6 +103,11 @@ func TestPGSFixtureProbe(t *testing.T) {
 	if len(subs) != 1 || subs[0].SubtitleFormat != "pgs" {
 		t.Fatalf("subtitle tracks = %+v, want one with SubtitleFormat \"pgs\"", subs)
 	}
+	// The raw route is advertised by name beside the manifest (B4b); the
+	// per-type subtitle number is 1, so the name is sub-t1.sup.
+	if subs[0].RawSubtitle != "sub-t1.sup" {
+		t.Errorf("raw_subtitle = %q, want sub-t1.sup", subs[0].RawSubtitle)
+	}
 }
 
 // TestPGSFixtureBurnIn checks that ffmpeg draws the first caption: at 3.5 s the

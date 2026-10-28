@@ -496,7 +496,32 @@ separate, later item; this one does not depend on it.
   `mkvextract tracks tests/corpus/files/avc_aac_pgs.mkv N:out.sup` byte for byte (skip
   without `mkvextract`), plus a segment-level (type, PTS) parse check that needs no tool.
   The remaining checks are those listed in **Gate** above.
-- **In progress** (2026-10-28).
+- **Done (2026-10-28)**: `sub-t<N>.sup` serves an MKV PGS track as a standard
+  `.sup` (`PG` + PTS u32 BE at 90 kHz + DTS 0 + type u8 + size u16 BE + payload)
+  under `/hls/`, `/hlsfmp4/` and `/dash/`, with N the 1-based per-type subtitle
+  number (`Content-Type: application/octet-stream`). One Matroska block is one
+  display set, so all its segments share the block's PTS; a segment whose size
+  overruns the block is dropped with the rest of that block.
+  `subtitles.BuildPGSFile` is the pure rebuild; `httpx.SubtitlePGSBody` owns the
+  route, the MKV/PGS checks and the same cue/byte caps as the `.ass` route
+  (404 for a non-PGS track, a missing track, a non-MKV container or a cap
+  overrun). `KindSubtitlePGS` parses the name, `RequestEvent.Kind` is
+  `subtitle_pgs`, and `Probe` sets `Track.RawSubtitle` (`sub-t<N>.sup`) for an
+  MKV PGS track while `CanServe`/`Reason` stay `subtitle_image_based` for the
+  manifest and WebVTT paths. Nothing new is cached: the stream is rebuilt per
+  request from the block table and the held `File`, including on a warm start
+  from the index blob; the route is in no manifest.
+- **Tests (2026-10-28)**: `TestSubtitlePGSBody` (byte-identical to
+  `mkvextract tracks tests/corpus/files/avc_aac_pgs.mkv N:out.sup`, plus the
+  tool-free segment type/PTS parse and the six display-set times),
+  `TestSubtitlePGSRange`, `TestSubtitlePGS404s`, `TestSubtitlePGSAuthorizer`,
+  `TestSubtitlePGSNotInManifests`, `TestWarmStartServesSamePGS`,
+  `TestParseSubtitlePGSRoute`/`TestParseSubtitlePGSRouteRejects`,
+  `TestProbeRawSubtitle`, `FuzzBuildPGSFile`, and the corpus assertion in
+  `TestPGSFixtureProbe`. `make ci` green 2026-10-28.
+- **Docs (2026-10-28)**: `docs/api.md` §3 (`Track.RawSubtitle`) and §6 ("Raw
+  subtitle files", both `.ass` and `.sup`), `docs/library.md` ("Raw subtitle
+  files") and the README curl example.
 
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 

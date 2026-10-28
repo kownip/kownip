@@ -291,6 +291,8 @@ func requestKind(k httpx.Kind) string {
 		return "attachment"
 	case httpx.KindSubtitleASS:
 		return "subtitle_ass"
+	case httpx.KindSubtitlePGS:
+		return "subtitle_pgs"
 	}
 	return ""
 }
@@ -573,6 +575,12 @@ func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, erro
 		return s.handleAttachment(route, asset)
 	case httpx.KindSubtitleASS:
 		body, contentType, err := s.engine.SubtitleASSBody(route, asset)
+		if err != nil {
+			return nil, err
+		}
+		return &response{body: body, contentType: contentType}, nil
+	case httpx.KindSubtitlePGS:
+		body, contentType, err := s.engine.SubtitlePGSBody(route, asset)
 		if err != nil {
 			return nil, err
 		}
