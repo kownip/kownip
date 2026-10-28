@@ -81,9 +81,38 @@ test('figures moss does not provide yet show as not available', async () => {
   stub({ '/api/v1/admin/dashboard': () => json(body()) })
   renderDashboard()
   await screen.findByText('Films')
-  for (const name of ['Disk free', 'Library size', 'Metadata providers', 'Playing now']) {
+  for (const name of ['Disk free', 'Library size', 'Metadata providers']) {
     expect(within(tile(name)).getByText('Not available yet')).toBeInTheDocument()
   }
+})
+
+test('playing now shows its columns and a not-available note, with no stream rows', async () => {
+  stub({ '/api/v1/admin/dashboard': () => json(body()) })
+  renderDashboard()
+  const playing = await screen.findByRole('region', { name: 'Playing now' })
+  for (const column of ['User', 'Watching', 'Mode', 'Client', 'Progress']) {
+    expect(within(playing).getByRole('columnheader', { name: column })).toBeInTheDocument()
+  }
+  expect(
+    within(playing).getByText(
+      'Not available yet. Needs moss to report open streams (MOSS-REQUESTS.md, section 8).',
+    ),
+  ).toBeInTheDocument()
+  // the header row plus the single dashed empty-state row, and no stream rows
+  expect(within(playing).getAllByRole('row')).toHaveLength(2)
+})
+
+test('server load shows a ghost graph legend and a not-available note', async () => {
+  stub({ '/api/v1/admin/dashboard': () => json(body()) })
+  renderDashboard()
+  const load = await screen.findByRole('region', { name: 'Server load' })
+  expect(within(load).getByText('CPU usage')).toBeInTheDocument()
+  expect(within(load).getByText('Bandwidth (media sent)')).toBeInTheDocument()
+  expect(
+    within(load).getByText(
+      'Not available yet. Needs moss to keep a CPU and bandwidth history (MOSS-REQUESTS.md, section 9).',
+    ),
+  ).toBeInTheDocument()
 })
 
 test('counts use thousands separators', async () => {

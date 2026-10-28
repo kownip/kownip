@@ -40,3 +40,40 @@
 .tile.negative .tile-value { color: var(--pill-negative-ink); }
 .tile.pending { background: transparent; border-style: dashed; }
 .tile.pending .tile-value { color: var(--faint); }
+
+/* full-width dashboard panels: span both columns of the .panels grid */
+.panel.wide { grid-column: 1 / -1; }
+
+/* Playing now: a ghost table with visible columns and a dashed empty state */
+.streams { width: 100%; border-collapse: collapse; }
+.streams th {
+  padding: 0 12px 10px;
+  text-align: left;
+  font-weight: 400;
+  font-size: var(--fs-xs);
+  color: var(--faint);
+  border-bottom: 1px solid var(--glass-line);
+}
+.streams th:first-child { padding-left: 0; }
+.streams th:last-child { padding-right: 0; }
+.streams td { padding: 12px 0 0; border: 0; }
+.streams-empty {
+  display: flex;
+  align-items: center;
+  justify-content: center;
+  min-height: 52px;
+  padding: 14px 16px;
+  text-align: center;
+  border: 1px dashed var(--glass-line);
+  border-radius: var(--radius-nested);
+  color: var(--muted);
+  font-size: var(--fs-sm);
+}
+
+/* Server load: a ghost line graph (axes only) and a legend */
+.load-graph { display: block; width: 100%; height: auto; }
+.load-graph .grid { stroke: var(--glass-line); }
+.load-graph .axis { stroke: var(--control); }
+.load-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 12px; }
+.load-key { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
+.load-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--control); flex: none; }

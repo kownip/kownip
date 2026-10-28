@@ -117,8 +117,74 @@ function Tiles({ data }: { data: DashboardData }) {
       <PendingTile label="Disk free" />
       <PendingTile label="Library size" />
       <PendingTile label="Metadata providers" />
-      <PendingTile label="Playing now" />
     </div>
+  )
+}
+
+const STREAM_COLUMNS = ['User', 'Watching', 'Mode', 'Client', 'Progress'] as const
+
+/** Active streams moss does not report yet (MOSS-REQUESTS.md, section 8). A ghost table keeps the
+    columns visible so real rows can drop in later. */
+function PlayingNow() {
+  return (
+    <section className="panel wide" aria-label="Playing now">
+      <h2>Playing now</h2>
+      <table className="streams">
+        <thead>
+          <tr>
+            {STREAM_COLUMNS.map((column) => (
+              <th key={column}>{column}</th>
+            ))}
+          </tr>
+        </thead>
+        <tbody>
+          <tr>
+            <td colSpan={STREAM_COLUMNS.length}>
+              <div className="streams-empty">
+                Not available yet. Needs moss to report open streams (MOSS-REQUESTS.md, section 8).
+              </div>
+            </td>
+          </tr>
+        </tbody>
+      </table>
+    </section>
+  )
+}
+
+/** Server load moss cannot report yet (MOSS-REQUESTS.md, section 9). Ghost axes only, no data. */
+function ServerLoad() {
+  return (
+    <section className="panel wide" aria-label="Server load">
+      <h2>Server load</h2>
+      <svg className="load-graph" viewBox="0 0 600 200" aria-hidden="true">
+        <g className="grid" strokeWidth="1">
+          <line x1="40" y1="20" x2="580" y2="20" />
+          <line x1="40" y1="60" x2="580" y2="60" />
+          <line x1="40" y1="100" x2="580" y2="100" />
+          <line x1="40" y1="140" x2="580" y2="140" />
+          <line x1="175" y1="20" x2="175" y2="180" />
+          <line x1="310" y1="20" x2="310" y2="180" />
+          <line x1="445" y1="20" x2="445" y2="180" />
+        </g>
+        <g className="axis" strokeWidth="1">
+          <line x1="40" y1="20" x2="40" y2="180" />
+          <line x1="40" y1="180" x2="580" y2="180" />
+        </g>
+      </svg>
+      <div className="load-legend">
+        <span className="load-key">
+          <i className="load-swatch" aria-hidden="true" />
+          CPU usage
+        </span>
+        <span className="load-key">
+          <i className="load-swatch" aria-hidden="true" />
+          Bandwidth (media sent)
+        </span>
+      </div>
+      <p className="not-built">
+        Not available yet. Needs moss to keep a CPU and bandwidth history (MOSS-REQUESTS.md, section 9).
+      </p>
+    </section>
   )
 }
 
@@ -211,6 +277,8 @@ export function Dashboard() {
         <>
           <Tiles data={data} />
           <div className="panels">
+            <PlayingNow />
+            <ServerLoad />
             <Panel title="Libraries">
               {data.libraries ? (
                 <Libraries items={data.libraries} counts={data.library_counts} />
