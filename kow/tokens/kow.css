@@ -37,6 +37,7 @@
   --surface-fill: rgba(255, 255, 255, 0.05);   /* the lit fill over the backdrop */
   --surface-base: rgba(0, 0, 0, 0.50);         /* dark base under the fill; carries contrast without blur */
   --surface-line: rgba(255, 255, 255, 0.12);   /* hairline border and row rule */
+  --surface-faint: rgba(255, 255, 255, 0.06);  /* ghost gridlines; quieter than a border */
   --surface-edge: rgba(255, 255, 255, 0.26);   /* crisp 1px specular top edge */
 
   /* glass: the navigation-layer material only (header, rail, menus, drawers, toasts):

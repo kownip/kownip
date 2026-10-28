@@ -100,7 +100,8 @@ page:
 A surface is a white 5% fill (`--surface-fill`) over a black 50% base
 (`--surface-base`, kept for contrast on the brightest backdrop), a 1px
 `--surface-line` border at 12%, and a crisp 1px `--surface-edge` top edge at 26%
-that fades toward the corners. No blur, no vignette, no dim gradient over the
+that fades toward the corners. Ghost gridlines use `--surface-faint` (white 6%),
+one step quieter than a border. No blur, no vignette, no dim gradient over the
 fill: it is lit, not pillowy.
 
 Components on top:

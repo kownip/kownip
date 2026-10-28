@@ -57,11 +57,11 @@
 
 /* Server load: a ghost line graph (axes only) and a legend */
 .load-graph { display: block; width: 100%; height: 200px; }
-.load-graph .grid { stroke: var(--surface-line); }
+.load-graph .grid { stroke: var(--surface-faint); }
 .load-graph .axis { stroke: var(--surface-line); }
 .load-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 12px; }
 .load-key { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
-.load-swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--surface-line); flex: none; }
+.load-swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--muted); flex: none; }
 
 @media (max-width: 860px) {
   .load-graph { height: 140px; }
