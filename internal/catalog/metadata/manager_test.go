@@ -91,7 +91,7 @@ func TestManagerRefreshesInBackground(t *testing.T) {
 		t.Errorf("Start = %+v", started)
 	}
 	job := f.waitDone(started.ID)
-	if job.State != jobs.StateSucceeded || job.Error != "" || job.FinishedAt.IsZero() {
+	if job.State != jobs.StateCompleted || job.Error != "" || job.FinishedAt.IsZero() {
 		t.Fatalf("job = %+v", job)
 	}
 	if job.Result.Unmatched != 3 || job.Progress.Done != 3 || job.Progress.Total != 3 {
@@ -124,7 +124,7 @@ func TestManagerAllowsOneRefreshPerLibrary(t *testing.T) {
 	}
 
 	close(gate)
-	if job := f.waitDone(first.ID); job.State != jobs.StateSucceeded {
+	if job := f.waitDone(first.ID); job.State != jobs.StateCompleted {
 		t.Errorf("first job = %+v", job)
 	}
 	f.waitDone(other.ID)
@@ -182,7 +182,7 @@ func TestManagerRefreshesSeriesLibrary(t *testing.T) {
 		t.Fatal(err)
 	}
 	job := f.waitDone(started.ID)
-	if job.State != jobs.StateSucceeded || job.Result.Matched != 1 || job.Progress.Total != 1 {
+	if job.State != jobs.StateCompleted || job.Result.Matched != 1 || job.Progress.Total != 1 {
 		t.Errorf("job = %+v", job)
 	}
 }
@@ -197,7 +197,7 @@ func TestManagerStartLibraryDispatchesOnKind(t *testing.T) {
 	if movies.State != jobs.StateRunning || movies.LibraryID != "lib1" {
 		t.Errorf("StartLibrary of a movies library = %+v", movies)
 	}
-	if job := f.waitDone(movies.ID); job.State != jobs.StateSucceeded || job.Result.Unmatched != 2 {
+	if job := f.waitDone(movies.ID); job.State != jobs.StateCompleted || job.Result.Unmatched != 2 {
 		t.Errorf("movie refresh job = %+v", job)
 	}
 
@@ -209,7 +209,7 @@ func TestManagerStartLibraryDispatchesOnKind(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if job := f.waitDone(shows.ID); job.State != jobs.StateSucceeded || job.Result.Matched != 1 || job.Progress.Total != 1 {
+	if job := f.waitDone(shows.ID); job.State != jobs.StateCompleted || job.Result.Matched != 1 || job.Progress.Total != 1 {
 		t.Errorf("series refresh job = %+v", job)
 	}
 }

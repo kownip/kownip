@@ -176,7 +176,7 @@ func TestScanThenRefreshThroughTheApp(t *testing.T) {
 	if scanErr != "" || refreshErr != "" {
 		t.Fatalf("scan error %q, refresh error %q", scanErr, refreshErr)
 	}
-	if refresh.State != jobs.StateSucceeded || refresh.Result.Matched != 1 {
+	if refresh.State != jobs.StateCompleted || refresh.Result.Matched != 1 {
 		t.Fatalf("refresh job = %+v", refresh)
 	}
 
@@ -227,7 +227,7 @@ func TestRefreshWithoutKeyMakesNoRequests(t *testing.T) {
 	if scanErr != "" || refreshErr != "" {
 		t.Fatalf("scan error %q, refresh error %q", scanErr, refreshErr)
 	}
-	if refresh.State != jobs.StateSucceeded || refresh.Result.Skipped != 1 || refresh.Result.Matched != 0 {
+	if refresh.State != jobs.StateCompleted || refresh.Result.Skipped != 1 || refresh.Result.Matched != 0 {
 		t.Errorf("refresh job = %+v, want the movie skipped", refresh)
 	}
 	if n := e.requests.Load(); n != 0 {

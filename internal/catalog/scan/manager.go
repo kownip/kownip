@@ -16,7 +16,7 @@ type State = jobs.State
 const (
 	StateQueued    = jobs.StateQueued
 	StateRunning   = jobs.StateRunning
-	StateSucceeded = jobs.StateSucceeded
+	StateCompleted = jobs.StateCompleted
 	StateFailed    = jobs.StateFailed
 	StateCanceled  = jobs.StateCanceled
 )

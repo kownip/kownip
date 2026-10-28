@@ -81,7 +81,7 @@ func scanOnce(t *testing.T, a *App, libraryID string) scan.Job {
 	}
 	waitUntil(t, "scan", func() bool { g, _ := a.Scans.Get(j.ID); return g.State != jobs.StateRunning })
 	done, _ := a.Scans.Get(j.ID)
-	if done.State != jobs.StateSucceeded {
+	if done.State != jobs.StateCompleted {
 		t.Fatalf("scan job = %+v", done)
 	}
 	return done

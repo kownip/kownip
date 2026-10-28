@@ -417,7 +417,7 @@ func TestScanThroughTheAPI(t *testing.T) {
 	}
 
 	close(gate)
-	done := e.waitState("/api/v1/libraries/"+id+"/scan", "succeeded")
+	done := e.waitState("/api/v1/libraries/"+id+"/scan", "completed")
 	if num(done, "result", "added") != 2 || num(done, "result", "found") != 2 ||
 		num(done, "progress", "probed") != 2 || str(done, "finished_at") == "" {
 		t.Errorf("finished scan = %v", done)
@@ -468,7 +468,7 @@ func TestMetadataRefreshThroughTheAPI(t *testing.T) {
 	e := newEnv(t, &fakeEngine{})
 	id, _ := e.newLibrary("Dune (2021).mkv", "Arrival (2016).mkv")
 	e.call("POST", "/api/v1/libraries/"+id+"/scan", nil)
-	e.waitState("/api/v1/libraries/"+id+"/scan", "succeeded")
+	e.waitState("/api/v1/libraries/"+id+"/scan", "completed")
 
 	if status, _, _ := e.call("GET", "/api/v1/libraries/"+id+"/metadata/refresh", nil); status != 404 {
 		t.Errorf("refresh status before any refresh = %d, want 404", status)
@@ -478,7 +478,7 @@ func TestMetadataRefreshThroughTheAPI(t *testing.T) {
 		t.Fatalf("start refresh = %d %v %v", status, job, hdr)
 	}
 	// The app has no TMDB key, so every movie is skipped and nothing is requested.
-	done := e.waitState("/api/v1/libraries/"+id+"/metadata/refresh", "succeeded")
+	done := e.waitState("/api/v1/libraries/"+id+"/metadata/refresh", "completed")
 	if num(done, "result", "skipped") != 2 || num(done, "result", "matched") != 0 || num(done, "progress", "total") != 2 {
 		t.Errorf("finished refresh = %v", done)
 	}
@@ -501,7 +501,7 @@ func TestMetadataRefreshThroughTheAPI(t *testing.T) {
 		t.Fatalf("start shows refresh = %d %v", status, seriesJob)
 	}
 	// The app has no TMDB key, so the series is skipped and nothing is requested.
-	seriesDone := e.waitState("/api/v1/libraries/"+shows.ID+"/metadata/refresh", "succeeded")
+	seriesDone := e.waitState("/api/v1/libraries/"+shows.ID+"/metadata/refresh", "completed")
 	if num(seriesDone, "result", "skipped") != 1 || num(seriesDone, "result", "matched") != 0 || num(seriesDone, "progress", "total") != 1 {
 		t.Errorf("finished shows refresh = %v", seriesDone)
 	}
@@ -606,7 +606,7 @@ func TestServesARealFileEndToEnd(t *testing.T) {
 	}
 	id := str(lib, "id")
 	e.call("POST", "/api/v1/libraries/"+id+"/scan", nil)
-	done := e.waitState("/api/v1/libraries/"+id+"/scan", "succeeded")
+	done := e.waitState("/api/v1/libraries/"+id+"/scan", "completed")
 	if num(done, "result", "added") != 1 || len(done["result"].(obj)["failed"].([]any)) != 0 {
 		t.Fatalf("scan = %v", done)
 	}
@@ -767,10 +767,10 @@ func TestFinishedScanIsCountedInMetrics(t *testing.T) {
 	if status, _, _ := e.call("POST", "/api/v1/libraries/"+id+"/scan", nil); status != 202 {
 		t.Fatalf("start scan = %d", status)
 	}
-	e.waitState("/api/v1/libraries/"+id+"/scan", "succeeded")
+	e.waitState("/api/v1/libraries/"+id+"/scan", "completed")
 
 	e.waitForMetrics(
-		`moss_jobs_total{kind="scan",state="succeeded"} 1`,
+		`moss_jobs_total{kind="scan",state="completed"} 1`,
 		`moss_scan_files_total{outcome="added"} 2`,
 		`moss_scan_files_total{outcome="failed"} 0`,
 		`moss_job_duration_seconds_count{kind="scan"} 1`,
