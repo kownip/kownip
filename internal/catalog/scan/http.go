@@ -16,14 +16,14 @@ func (m *Manager) Routes(r api.Router) {
 }
 
 // handleStart begins a scan and returns the job at once (202). A scan already
-// queued or running for the library is a 409 carrying that job, so a client
-// can follow it instead of starting another.
+// queued, running or paused for the library is a 409 carrying that job, so a
+// client can follow it instead of starting another.
 func (m *Manager) handleStart(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	job, err := m.Start(r.Context(), id)
 	switch {
 	case errors.Is(err, ErrAlreadyRunning):
-		return api.Conflict("already_running", "a scan is already queued or running for this library").WithDetails(job)
+		return api.Conflict("already_running", "a scan is already queued, running or paused for this library").WithDetails(job)
 	case errors.Is(err, catalog.ErrNotFound):
 		return api.NotFound("library not found")
 	case errors.Is(err, jobs.ErrClosed):

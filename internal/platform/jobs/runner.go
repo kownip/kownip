@@ -25,8 +25,12 @@ type State string
 const (
 	// StateQueued is a job accepted but not started yet. Its StartedAt is zero.
 	// It starts, in FIFO order, when its kind has a free slot.
-	StateQueued    State = "queued"
-	StateRunning   State = "running"
+	StateQueued  State = "queued"
+	StateRunning State = "running"
+	// StatePaused is a job that was stopped by Pause. It keeps its result,
+	// progress and log, holds no concurrency slot and still blocks another job
+	// of its kind and key until it is resumed or canceled.
+	StatePaused    State = "paused"
 	StateCompleted State = "completed"
 	StateFailed    State = "failed"
 	StateCanceled  State = "canceled"
@@ -34,9 +38,14 @@ const (
 
 var (
 	// ErrAlreadyRunning is returned by Start when a job with the same kind and
-	// key is queued or running; the Job returned alongside it is that job.
+	// key is queued, running or paused; the Job returned alongside it is that
+	// job.
 	ErrAlreadyRunning = errors.New("jobs: a job with this kind and key is already running")
 	ErrClosed         = errors.New("jobs: runner is closed")
+
+	// errPaused is the context cause Pause uses to tell execute that the job
+	// stopped because of a pause, not a cancel or a failure.
+	errPaused = errors.New("jobs: paused")
 )
 
 const (
@@ -56,29 +65,31 @@ type Job struct {
 	Key        string    `json:"key"`
 	State      State     `json:"state"`
 	CreatedAt  time.Time `json:"created_at"`           // when the job was accepted
-	StartedAt  time.Time `json:"started_at,omitzero"`  // zero while queued
-	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while running
+	StartedAt  time.Time `json:"started_at,omitzero"`  // first start; zero while queued or a never-started pause
+	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while queued, running or paused
 	Progress   any       `json:"progress,omitempty"`   // latest value passed to report
 	Result     any       `json:"result,omitempty"`     // returned by the job function, kept even when it failed
 	Error      string    `json:"error,omitempty"`      // set when State is failed
 
-	logs *logRing // lives and dies with the job
+	fn              Func     // rerun by Resume; nil only for a Job the caller built by hand
+	logs            *logRing // lives and dies with the job
+	cancelRequested bool     // set by Cancel while running, to win over an earlier pause
 }
 
 // Func is the work of a job. It should stop soon after ctx is canceled and may
-// call report with progress snapshots from any goroutine.
+// call report with progress snapshots from any goroutine. It may run again
+// from the start after a pause, so it must be idempotent.
 type Func func(ctx context.Context, report func(progress any)) (result any, err error)
 
 type key struct{ kind, key string }
 
 type run struct {
 	jobID  string
-	cancel context.CancelFunc
+	cancel context.CancelCauseFunc
 }
 
 type waiter struct {
 	jobID string
-	fn    Func
 }
 
 type Runner struct {
@@ -150,7 +161,7 @@ func (r *Runner) Start(kind, jobKey string, fn Func) (Job, error) {
 	}
 
 	now := r.now()
-	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateQueued, CreatedAt: now}
+	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateQueued, CreatedAt: now, fn: fn}
 	logLimit := r.MaxLogEntries
 	if logLimit < 1 {
 		logLimit = DefaultMaxLogEntries
@@ -160,27 +171,30 @@ func (r *Runner) Start(kind, jobKey string, fn Func) (Job, error) {
 	r.order = append(r.order, job.ID)
 	r.active[k] = job.ID
 	if r.counts[kind] < r.limit() {
-		r.launchLocked(job, fn)
+		r.launchLocked(job)
 	} else {
-		r.queues[kind] = append(r.queues[kind], waiter{jobID: job.ID, fn: fn})
+		r.queues[kind] = append(r.queues[kind], waiter{jobID: job.ID})
 	}
 	return *job, nil
 }
 
-// launchLocked moves job to running and starts its goroutine. Callers hold mu.
-func (r *Runner) launchLocked(job *Job, fn Func) {
+// launchLocked moves job to running and starts its goroutine. StartedAt keeps
+// the first start when a paused job runs again. Callers hold mu.
+func (r *Runner) launchLocked(job *Job) {
 	job.State = StateRunning
-	job.StartedAt = r.now()
-	ctx, cancel := context.WithCancel(r.ctx)
+	if job.StartedAt.IsZero() {
+		job.StartedAt = r.now()
+	}
+	ctx, cancel := context.WithCancelCause(r.ctx)
 	r.running[key{job.Kind, job.Key}] = run{jobID: job.ID, cancel: cancel}
 	r.counts[job.Kind]++
 	r.wg.Add(1)
-	go r.execute(ctx, cancel, job, fn)
+	go r.execute(ctx, cancel, job)
 }
 
-func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Job, fn Func) {
+func (r *Runner) execute(ctx context.Context, cancel context.CancelCauseFunc, job *Job) {
 	defer r.wg.Done()
-	defer cancel()
+	defer cancel(context.Canceled)
 
 	// The job's own log lines go to its ring, not the process log. Jobs read
 	// it with Logger(ctx).
@@ -196,7 +210,7 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 				err = fmt.Errorf("%s job panicked: %v", job.Kind, p)
 			}
 		}()
-		result, err = fn(ctx, func(progress any) {
+		result, err = job.fn(ctx, func(progress any) {
 			r.mu.Lock()
 			job.Progress = progress
 			r.mu.Unlock()
@@ -205,14 +219,26 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 
 	r.mu.Lock()
 	job.Result = result
-	job.FinishedAt = r.now()
+	cause := context.Cause(ctx)
 	switch {
 	case err == nil:
+		job.FinishedAt = r.now()
 		job.State = StateCompleted
+	case r.closed || job.cancelRequested:
+		job.FinishedAt = r.now()
+		job.State = StateCanceled
+		job.logs.add("warn", "job canceled", r.now(), nil)
+	case errors.Is(cause, errPaused):
+		// Paused is not final: keep finished_at zero, the active key and the
+		// log, and leave the slot to the next queued job.
+		job.State = StatePaused
+		job.logs.add("warn", "job paused", r.now(), nil)
 	case ctx.Err() != nil:
+		job.FinishedAt = r.now()
 		job.State = StateCanceled
 		job.logs.add("warn", "job canceled", r.now(), nil)
 	default:
+		job.FinishedAt = r.now()
 		job.State = StateFailed
 		job.Error = err.Error()
 		job.logs.add("error", "job failed", r.now(), map[string]any{"error": err.Error()})
@@ -220,7 +246,9 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	}
 	k := key{job.Kind, job.Key}
 	delete(r.running, k)
-	delete(r.active, k)
+	if job.State != StatePaused {
+		delete(r.active, k)
+	}
 	r.counts[job.Kind]--
 	if !r.closed {
 		r.startNextLocked(job.Kind)
@@ -229,8 +257,9 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	final := *job
 	r.mu.Unlock()
 
-	// Still inside the WaitGroup, so Close waits for the hook too.
-	if r.OnFinish != nil {
+	// Still inside the WaitGroup, so Close waits for the hook too. A pause is
+	// not final, so it gets no hook.
+	if r.OnFinish != nil && final.State != StatePaused {
 		r.OnFinish(final)
 	}
 }
@@ -250,7 +279,7 @@ func (r *Runner) startNextLocked(kind string) {
 			continue
 		}
 		r.queues[kind] = queue
-		r.launchLocked(job, w.fn)
+		r.launchLocked(job)
 		return
 	}
 	if len(queue) == 0 {
@@ -267,7 +296,7 @@ func (r *Runner) prune() {
 	kept := r.order[:0]
 	for _, id := range r.order {
 		state := r.jobs[id].State
-		if excess > 0 && state != StateRunning && state != StateQueued {
+		if excess > 0 && state != StateRunning && state != StateQueued && state != StatePaused {
 			delete(r.jobs, id)
 			excess--
 			continue
@@ -322,9 +351,69 @@ func CountQueued(jobs []Job) int {
 	return n
 }
 
-// Cancel stops a queued or running job. It reports whether the job was either.
-// A queued job becomes canceled at once without starting; a running job stops
-// asynchronously when its function returns.
+// CountPaused returns how many of jobs are paused.
+func CountPaused(jobs []Job) int {
+	n := 0
+	for _, job := range jobs {
+		if job.State == StatePaused {
+			n++
+		}
+	}
+	return n
+}
+
+// Pause stops a queued or running job and reports whether it was either. A
+// queued job becomes paused at once without starting; a running job stops
+// asynchronously when its function returns, then becomes paused and frees its
+// slot. The job keeps its id, result, progress and log.
+func (r *Runner) Pause(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.jobs[id]
+	if !ok {
+		return false
+	}
+	switch job.State {
+	case StateQueued:
+		r.removeQueuedLocked(job)
+		job.State = StatePaused
+		job.logs.add("warn", "job paused before it started", r.now(), nil)
+		return true
+	case StateRunning:
+		for _, rn := range r.running {
+			if rn.jobID == id {
+				rn.cancel(errPaused)
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// Resume returns a paused job to the end of its kind's queue and reports
+// whether it was paused. It runs the same function from the start, which must
+// be idempotent. A free slot starts it at once; otherwise it waits in state
+// queued. StartedAt keeps the first start time.
+func (r *Runner) Resume(id string) bool {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.jobs[id]
+	if !ok || job.State != StatePaused {
+		return false
+	}
+	job.State = StateQueued
+	job.cancelRequested = false
+	job.logs.add("info", "job resumed", r.now(), nil)
+	r.queues[job.Kind] = append(r.queues[job.Kind], waiter{jobID: job.ID})
+	if !r.closed {
+		r.startNextLocked(job.Kind)
+	}
+	return true
+}
+
+// Cancel stops a queued, running or paused job. It reports whether the job was
+// one of those. A queued or paused job becomes canceled at once; a running job
+// stops asynchronously when its function returns.
 func (r *Runner) Cancel(id string) bool {
 	r.mu.Lock()
 	job, ok := r.jobs[id]
@@ -345,10 +434,22 @@ func (r *Runner) Cancel(id string) bool {
 			r.OnFinish(final)
 		}
 		return true
+	case StatePaused:
+		job.State = StateCanceled
+		job.FinishedAt = r.now()
+		job.logs.add("warn", "job canceled while paused", job.FinishedAt, nil)
+		delete(r.active, key{job.Kind, job.Key})
+		final := *job
+		r.mu.Unlock()
+		if r.OnFinish != nil {
+			r.OnFinish(final)
+		}
+		return true
 	case StateRunning:
 		for _, rn := range r.running {
 			if rn.jobID == id {
-				rn.cancel()
+				job.cancelRequested = true
+				rn.cancel(context.Canceled)
 				r.mu.Unlock()
 				return true
 			}
@@ -372,9 +473,9 @@ func (r *Runner) removeQueuedLocked(job *Job) {
 	}
 }
 
-// Close cancels every queued and running job and waits for running ones to
-// stop. Queued jobs become canceled without ever starting. Start fails
-// afterwards.
+// Close cancels every queued, paused and running job and waits for running
+// ones to stop. Queued and paused jobs become canceled without starting.
+// Start fails afterwards.
 func (r *Runner) Close() {
 	r.mu.Lock()
 	r.closed = true
@@ -394,6 +495,16 @@ func (r *Runner) Close() {
 			canceled = append(canceled, *job)
 		}
 		delete(r.queues, kind)
+	}
+	for _, job := range r.jobs {
+		if job.State != StatePaused {
+			continue
+		}
+		job.State = StateCanceled
+		job.FinishedAt = now
+		job.logs.add("warn", "job canceled while paused", now, nil)
+		delete(r.active, key{job.Kind, job.Key})
+		canceled = append(canceled, *job)
 	}
 	r.mu.Unlock()
 

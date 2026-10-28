@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.12.0
+  version: 0.13.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -207,7 +207,7 @@ paths:
       description: |
         Removes the library's catalog entries and artwork. Files on disk are
         not touched. Refused with 409 `library_busy` while a scan or metadata
-        refresh runs for it.
+        refresh is queued, running or paused for it.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -216,7 +216,7 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: A scan or metadata refresh is running (`library_busy`).
+          description: A scan or metadata refresh is queued, running or paused (`library_busy`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -227,8 +227,8 @@ paths:
       operationId: startScan
       summary: Start a scan
       description: |
-        Starts a scan job and returns at once. A scan already queued or
-        running for the library is refused with `already_running`.
+        Starts a scan job and returns at once. A scan already queued, running
+        or paused for the library is refused with `already_running`.
 
         The job runs immediately while the library has a free scan slot;
         otherwise it is returned in state `queued` and starts later in FIFO
@@ -275,8 +275,8 @@ paths:
       operationId: startMetadataRefresh
       summary: Start a metadata refresh
       description: |
-        Movies and shows libraries only. A refresh already queued or running
-        for the library is refused with `already_running`.
+        Movies and shows libraries only. A refresh already queued, running or
+        paused for the library is refused with `already_running`.
 
         The job runs immediately while the library has a free metadata slot;
         otherwise it is returned in state `queued` and starts later in FIFO
@@ -325,7 +325,7 @@ paths:
     get:
       operationId: listJobs
       summary: List jobs
-      description: Queued and running jobs and recent finished ones, newest first. Kept in memory only.
+      description: Queued, running, paused and recent finished jobs, newest first. Kept in memory only.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -361,11 +361,12 @@ paths:
       - $ref: "#/components/parameters/Id"
     post:
       operationId: cancelJob
-      summary: Cancel a queued or running job
+      summary: Cancel a queued, running or paused job
       description: |
-        A queued job becomes `canceled` at once and never starts. A running job
-        is asked to stop; it leaves `running` when its work returns, so poll
-        the job until it is `canceled`. A finished job is `not_running`.
+        A queued or paused job becomes `canceled` at once; a queued one never
+        starts and a paused one never resumes. A running job is asked to stop;
+        it leaves `running` when its work returns, so poll the job until it is
+        `canceled`. A finished job is `not_running`.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -378,7 +379,71 @@ paths:
           $ref: "#/components/responses/NotFound"
         "409":
           description: |
-            The job is not running (`not_running`, with the job in `details`).
+            The job is finished, not queued, running or paused (`not_running`,
+            with the job in `details`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/jobs/{id}/pause:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: pauseJob
+      summary: Pause a queued or running job
+      description: |
+        A queued job leaves the queue at once and becomes `paused`; it never
+        starts. A running job is asked to stop and becomes `paused` when its
+        work returns, freeing its slot for the next queued job of the same
+        kind; poll a running job until it is `paused`.
+
+        A paused job keeps its id, result, progress and log, has no
+        `finished_at`, and still counts as active: starting another job of the
+        same kind and key is `already_running`, and deleting its library is
+        `library_busy`. Pausing a job that is not queued or running, including
+        one already paused, is `not_running`.
+      tags: [admin]
+      security: *adminOnly
+      responses:
+        "202":
+          description: Pause accepted. The body is the job as it was when the request arrived.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The job is not queued or running (`not_running`, with the job in
+            `details`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/jobs/{id}/resume:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: resumeJob
+      summary: Resume a paused job
+      description: |
+        The job goes to the end of its kind's FIFO queue in state `queued`, or
+        starts at once when a slot is free. It runs the same function again
+        from the start; the work is idempotent, so files or items already
+        handled are not redone. Progress counters restart from the beginning
+        and the job's log continues with a `resumed` line. `started_at` keeps
+        the first time the job started.
+      tags: [admin]
+      security: *adminOnly
+      responses:
+        "202":
+          description: Resume accepted. The body is the job as it was when the request arrived.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The job is not paused (`not_paused`, with the job in `details`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -867,8 +932,8 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     AlreadyRunning:
       description: |
-        A job of this kind already runs for the library (`already_running`).
-        `details` is that job.
+        A job of this kind is already queued, running or paused for the
+        library (`already_running`). `details` is that job.
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1006,6 +1071,14 @@ components:
         error such as a missing root, or a crash). `canceled` means the job
         was canceled before or while running.
 
+        `paused` means the job was stopped by `pauseJob` and is waiting for
+        `resumeJob` or `cancelJob`. A paused job holds no concurrency slot but
+        still counts as active for its kind and key, keeps its `result`,
+        `progress` and log, and has no `finished_at`. Resuming it starts the
+        same work again from the beginning; the work is idempotent, so files
+        or items already handled are not redone. `started_at` keeps the first
+        time the job started, including across a resume.
+
         The job's own log lines are not part of this snapshot; poll
         `GET /api/v1/jobs/{id}/logs` for them.
       required: [id, kind, key, state, created_at]
@@ -1026,8 +1099,9 @@ components:
             job of the same kind to finish. Jobs of one kind start in FIFO
             order. `completed` means the job ran to the end, even if some files
             failed; see the schema description for the difference from
-            `failed`.
-          enum: [queued, running, completed, failed, canceled]
+            `failed`. `paused` means stopped by `pauseJob` and not yet resumed
+            or canceled.
+          enum: [queued, running, paused, completed, failed, canceled]
         created_at:
           type: string
           format: date-time
@@ -1035,11 +1109,13 @@ components:
         started_at:
           type: string
           format: date-time
-          description: When the job began running. Omitted while queued.
+          description: |
+            The first time the job began running. Omitted while queued and for
+            a paused job that never started. Kept when a paused job resumes.
         finished_at:
           type: string
           format: date-time
-          description: Omitted while running.
+          description: Omitted while queued, running or paused.
         progress:
           description: Latest snapshot. Omitted until the job reports.
           oneOf:
@@ -1666,8 +1742,8 @@ components:
         Body of `getDashboard`. `unavailable` names the sections that could not
         be built; each is then absent. `resources`, `metadata_providers` and
         `streams` are optional sections: a server older than the section simply
-        leaves it out without listing it. `jobs.queued` is optional for the
-        same reason.
+        leaves it out without listing it. `jobs.queued` and `jobs.paused` are
+        optional for the same reason.
       type: object
       required: [generated_at, unavailable, health, server, jobs, activity]
       properties:
@@ -1722,6 +1798,12 @@ components:
           required: [running, recent]
           properties:
             running: { type: integer, description: Jobs in the `running` state. }
+            paused:
+              type: integer
+              minimum: 0
+              description: |
+                Jobs in the `paused` state. Optional because older servers do
+                not send it; this build always does, including as 0.
             queued:
               type: integer
               minimum: 0

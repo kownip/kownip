@@ -18,8 +18,8 @@ const JobKind = "metadata"
 var ErrUnsupportedLibrary = errors.New("metadata: unsupported library kind")
 
 // ErrAlreadyRunning is returned by Start, StartSeries or StartLibrary when the
-// library has a refresh queued or running; the Job returned alongside it is
-// that job.
+// library has a refresh queued, running or paused; the Job returned alongside
+// it is that job.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one library refresh.
@@ -28,8 +28,8 @@ type Job struct {
 	LibraryID  string     `json:"library_id"`
 	State      jobs.State `json:"state"`
 	CreatedAt  time.Time  `json:"created_at"`           // when the refresh was accepted
-	StartedAt  time.Time  `json:"started_at,omitzero"`  // zero while queued
-	FinishedAt time.Time  `json:"finished_at,omitzero"` // zero while running
+	StartedAt  time.Time  `json:"started_at,omitzero"`  // first start; zero while queued
+	FinishedAt time.Time  `json:"finished_at,omitzero"` // zero while queued, running or paused
 	Progress   Progress   `json:"progress"`             // latest, updated while running
 	Result     Result     `json:"result"`               // set when the refresh ends, even if it failed part-way
 	Error      string     `json:"error,omitempty"`      // set when State is failed
@@ -133,8 +133,8 @@ func (m *Manager) Latest(libraryID string) (Job, bool) {
 	return fromJob(job), true
 }
 
-// Cancel asks a queued or running refresh to stop. It reports whether the job
-// was a metadata refresh.
+// Cancel asks a queued, running or paused refresh to stop. It reports whether
+// the job was a metadata refresh.
 func (m *Manager) Cancel(id string) bool {
 	if _, ok := m.Get(id); !ok {
 		return false

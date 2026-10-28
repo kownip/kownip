@@ -25,6 +25,8 @@ no stream yet.
 
 The log is readable in every state: a `queued` job has an empty one until it
 starts, and a job canceled before it started has a single cancellation line.
+A pause appends a `paused` line and a later resume appends a `resumed` line to
+the same log.
 
 ## Validate
 

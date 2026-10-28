@@ -42,7 +42,7 @@ func sources() Sources {
 			return []jobs.Job{
 				{ID: "j4", State: jobs.StateQueued},
 				{ID: "j3", State: jobs.StateRunning},
-				{ID: "j2", State: jobs.StateCompleted},
+				{ID: "j2", State: jobs.StatePaused},
 				{ID: "j1", State: jobs.StateRunning},
 			}
 		},
@@ -126,7 +126,8 @@ func TestDashboard(t *testing.T) {
 		t.Errorf("shows library has movies counts: %v", showCounts)
 	}
 	j := body["jobs"].(map[string]any)
-	if j["running"].(float64) != 2 || j["queued"].(float64) != 1 || len(j["recent"].([]any)) != 2 {
+	if j["running"].(float64) != 2 || j["queued"].(float64) != 1 || j["paused"].(float64) != 1 ||
+		len(j["recent"].([]any)) != 2 {
 		t.Errorf("jobs = %v", j)
 	}
 	a := body["activity"].(map[string]any)

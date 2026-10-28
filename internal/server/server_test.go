@@ -184,7 +184,7 @@ func TestRoutes(t *testing.T) {
 		"/api/", "/video/",
 		"GET /healthz", "GET /metrics",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
-		"GET /api/v1/jobs/{id}/logs",
+		"GET /api/v1/jobs/{id}/logs", "POST /api/v1/jobs/{id}/pause", "POST /api/v1/jobs/{id}/resume",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/libraries/{id}/movies", "GET /api/v1/movies/{id}",
 		"GET /api/v1/libraries/{id}/series", "GET /api/v1/series/{id}",
@@ -509,6 +509,53 @@ func TestQueuedScanBlocksDuplicatesAndLibraryDelete(t *testing.T) {
 
 	close(gate)
 	e.waitState("/api/v1/libraries/"+firstID+"/scan", "completed")
+}
+
+func TestPausedScanBlocksDuplicatesAndLibraryDelete(t *testing.T) {
+	gate := make(chan struct{})
+	e := newEnv(t, &fakeEngine{gate: gate})
+	id, _ := e.newLibrary("Dune (2021).mkv")
+
+	status, job, _ := e.call("POST", "/api/v1/libraries/"+id+"/scan", nil)
+	jobID := str(job, "id")
+	if status != 202 || str(job, "state") != "running" {
+		t.Fatalf("scan = %d %v, want 202 running", status, job)
+	}
+	// Wait until the probe blocks, so the pause has to stop real work.
+	deadline := time.Now().Add(5 * time.Second)
+	for str(job, "progress", "phase") != "probing" {
+		if time.Now().After(deadline) {
+			t.Fatal("scan never reached probing")
+		}
+		time.Sleep(3 * time.Millisecond)
+		_, job, _ = e.call("GET", "/api/v1/jobs/"+jobID, nil)
+	}
+	if status, body, _ := e.call("POST", "/api/v1/jobs/"+jobID+"/pause", nil); status != 202 || str(body, "id") != jobID {
+		t.Fatalf("pause = %d %v", status, body)
+	}
+	paused := e.waitState("/api/v1/jobs/"+jobID, "paused")
+	if paused["finished_at"] != nil {
+		t.Errorf("paused scan has finished_at: %v", paused)
+	}
+
+	status, dup, _ := e.call("POST", "/api/v1/libraries/"+id+"/scan", nil)
+	if status != 409 || str(dup, "error", "code") != "already_running" || str(dup, "error", "details", "id") != jobID {
+		t.Errorf("scan while paused = %d %v, want 409 already_running with the paused job", status, dup)
+	}
+	status, del, _ := e.call("DELETE", "/api/v1/libraries/"+id, nil)
+	if status != 409 || str(del, "error", "code") != "library_busy" {
+		t.Errorf("delete while paused = %d %v, want 409 library_busy", status, del)
+	}
+
+	if status, _, _ := e.call("POST", "/api/v1/jobs/"+jobID+"/resume", nil); status != 202 {
+		t.Fatalf("resume = %d, want 202", status)
+	}
+	close(gate)
+	done := e.waitState("/api/v1/libraries/"+id+"/scan", "completed")
+	if num(done, "result", "added") != 0 || num(done, "result", "updated") != 1 ||
+		num(done, "progress", "probed") != 1 {
+		t.Errorf("resumed scan = %v", done)
+	}
 }
 
 func TestMetadataRefreshThroughTheAPI(t *testing.T) {

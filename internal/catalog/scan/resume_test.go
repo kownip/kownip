@@ -7,6 +7,7 @@ import (
 	"testing"
 	"time"
 
+	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/vodengine"
 )
 
@@ -137,5 +138,128 @@ func TestScanResumesAfterCancellation(t *testing.T) {
 	if !again.ProbedAt.Equal(probedAt) || string(again.MediaInfo) != mediaInfo {
 		t.Errorf("finished file changed on resume: probed_at %v -> %v, media_info %q -> %q",
 			probedAt, again.ProbedAt, mediaInfo, string(again.MediaInfo))
+	}
+}
+
+// catalogState is the part of a file row an uninterrupted and an interrupted
+// scan must agree on. Generated ids and timestamps are left out.
+type catalogState struct {
+	Size       int64
+	Versioned  bool
+	Container  string
+	DurationMS int64
+	Probed     bool
+	Removed    bool
+}
+
+func snapshotCatalog(t *testing.T, f *fixture) map[string]catalogState {
+	t.Helper()
+	files, err := f.store.ListVideoFiles(context.Background(), f.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	out := make(map[string]catalogState, len(files))
+	for _, file := range files {
+		out[file.RelPath] = catalogState{
+			Size: file.Size, Versioned: file.Version != "", Container: file.Container,
+			DurationMS: file.DurationMS, Probed: !file.ProbedAt.IsZero(), Removed: file.Removed(),
+		}
+	}
+	return out
+}
+
+// TestScanPauseThenResume pauses after every file is probed but before the
+// scan finishes, then resumes. The rerun must find the same catalog as an
+// uninterrupted scan and must not probe a file again.
+func TestScanPauseThenResume(t *testing.T) {
+	paths := []string{"A (2020).mkv", "B (2021).mkv", "C (2022).mkv"}
+
+	uninterrupted := newFixture(t)
+	for _, rel := range paths {
+		uninterrupted.write(rel, "video")
+	}
+	uninterrupted.scan()
+	want := snapshotCatalog(t, uninterrupted)
+
+	f := newFixture(t)
+	for _, rel := range paths {
+		f.write(rel, "video")
+	}
+	engine := &resumableEngine{
+		fakeEngine: f.engine,
+		started:    make(chan struct{}),
+		gate:       make(chan struct{}),
+	}
+	f.scanner = New(f.store, engine)
+
+	runner := jobs.NewRunner()
+	runner.MaxRunningPerKind = 1
+	t.Cleanup(runner.Close)
+
+	probedAll := make(chan struct{})
+	var once sync.Once
+	job, err := runner.Start(Kind, f.lib.ID, func(ctx context.Context, report func(any)) (any, error) {
+		return f.scanner.ScanWithProgress(ctx, f.lib.ID, func(p Progress) {
+			report(p)
+			if p.Phase == "probing" && p.ToProbe > 0 && p.Probed == p.ToProbe {
+				once.Do(func() { close(probedAll) })
+				<-ctx.Done()
+			}
+		})
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	select {
+	case <-probedAll:
+	case <-time.After(5 * time.Second):
+		t.Fatal("scan never finished probing")
+	}
+	if !runner.Pause(job.ID) {
+		t.Fatal("Pause returned false")
+	}
+	waitFor(t, "scan to pause", func() bool {
+		j, _ := runner.Get(job.ID)
+		return j.State == jobs.StatePaused
+	})
+
+	paused, _ := runner.Get(job.ID)
+	if !paused.FinishedAt.IsZero() {
+		t.Errorf("paused job has finished_at %v", paused.FinishedAt)
+	}
+	res, ok := paused.Result.(Result)
+	if !ok || res.Found != len(paths) || res.Added != len(paths) {
+		t.Errorf("partial result = %+v, %v; want %d found and added", paused.Result, ok, len(paths))
+	}
+	progress, _ := paused.Progress.(Progress)
+	if progress.Probed != len(paths) || progress.ToProbe != len(paths) {
+		t.Errorf("paused progress = %+v, want %d of %d probed", progress, len(paths), len(paths))
+	}
+
+	if !runner.Resume(job.ID) {
+		t.Fatal("Resume returned false")
+	}
+	waitFor(t, "scan to finish after resume", func() bool {
+		j, _ := runner.Get(job.ID)
+		return j.State == jobs.StateCompleted
+	})
+	done, _ := runner.Get(job.ID)
+	if done.FinishedAt.IsZero() {
+		t.Error("completed scan has no finished_at")
+	}
+
+	got := snapshotCatalog(t, f)
+	if len(got) != len(want) {
+		t.Fatalf("catalog has %d files, want %d", len(got), len(want))
+	}
+	for rel, wantState := range want {
+		if got[rel] != wantState {
+			t.Errorf("%s = %+v, want %+v", rel, got[rel], wantState)
+		}
+	}
+	for _, rel := range paths {
+		if n := engine.attempts(rel); n != 1 {
+			t.Errorf("%s was probed %d times, want once", rel, n)
+		}
 	}
 }

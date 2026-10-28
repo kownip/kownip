@@ -28,7 +28,8 @@ downloaded images) lives in `MOSS_DATA_DIR` (default `./data`).
 
 `MOSS_JOB_CONCURRENCY` (default 2, minimum 1) bounds how many jobs of one kind run at
 once. Scan and metadata jobs are counted separately; extra jobs are accepted in state
-`queued` and start in FIFO order as slots free.
+`queued` and start in FIFO order as slots free. A job can be paused, resumed or canceled
+through `/api/v1/jobs/{id}/pause`, `/resume` and `/cancel`.
 
 A first session, with a media directory of movies named like `Dune (2021).mkv`:
 
@@ -41,6 +42,8 @@ curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # manual
 curl -s -X PATCH localhost:8080/api/v1/libraries/<lib> -d '{"scan_interval_s":3600}'  # rescan hourly; 0 = manual
 curl -s -X DELETE localhost:8080/api/v1/libraries/<lib>                   # 204; 409 while a scan runs
 curl -s localhost:8080/api/v1/jobs                                      # every job, newest first
+curl -s -X POST localhost:8080/api/v1/jobs/<job>/pause                  # -> paused; keeps result, progress and log
+curl -s -X POST localhost:8080/api/v1/jobs/<job>/resume                 # re-queued at the end of its kind
 curl -s "localhost:8080/api/v1/libraries/<lib>/movies?limit=50"         # browse; follow next_cursor
 curl -s localhost:8080/api/v1/movies/<movie>                            # detail, files and tracks
 curl -s localhost:8080/images/movies/<movie>/poster -o poster.jpg       # artwork
