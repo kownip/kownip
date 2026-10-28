@@ -95,10 +95,25 @@ type Engine struct {
 	indexWrites sync.WaitGroup
 	indexHits   atomic.Uint64
 	indexMisses atomic.Uint64
+	// indexParses counts cold parses of a Matroska file that started through
+	// the index path. It is the backlog-B2 single-flight gate instrument (one
+	// Probe plus concurrent loads of the same cold MKV advance it by one);
+	// see IndexParseCount.
+	indexParses atomic.Uint64
 	// indexFormats remembers the container of the file versions this engine
 	// has loaded, so an MP4 or WebVTT load stops querying the store. See
 	// formatMemo (indexwire.go); it needs no lock of its own here.
 	indexFormats formatMemo
+	// indexFlights is the per-(id, version) single-flight for cold index
+	// loads: a Probe and concurrent request loads of the same cold MKV share
+	// one parse and one store write (backlog B2). Like flights, entries exist
+	// only while the work runs.
+	indexMu      sync.Mutex
+	indexFlights map[string]*indexFlight
+	// indexFlightSeam is a test-only seam (nil in production): the leader runs
+	// it before the store lookup and each joiner right after joining, so a
+	// test can hold the leader until every follower is in place.
+	indexFlightSeam func(leader bool)
 	// loadHook reports a metadata load that missed the memory cache (stage 6
 	// Part D). Set before serving; invoked without any engine lock held.
 	loadHook func(LoadEvent)
@@ -522,6 +537,9 @@ func (e *Engine) loadEntry(ctx context.Context, id string, f source.File, cancel
 // off the response path, so this never delays a response); every other load
 // fires immediately. The hook runs synchronously here, with no engine lock
 // held (loadEntry is called by the single-flight leader outside mu).
+//
+// The save is a broadcast (indexSave), because every load that shared the cold
+// parse shares its outcome.
 func (e *Engine) emitLoad(f *countingFile, id, version string, load indexLoad, started time.Time, err error) {
 	if e.loadHook == nil {
 		return
@@ -541,7 +559,8 @@ func (e *Engine) emitLoad(f *countingFile, id, version string, load indexLoad, s
 		return
 	}
 	go func() {
-		ev.IndexSaved = <-load.saved
+		<-load.saved.done
+		ev.IndexSaved = load.saved.ok
 		e.fireLoad(ev)
 	}()
 }
