@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.14.0
+  version: 0.15.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -500,10 +500,10 @@ paths:
             text/event-stream:
               schema:
                 type: string
-              description: |
-                Server-sent events with `event: log` (entry JSON, `id` set to
-                `seq`), `event: dropped` (`{"dropped": n}`), `event: end`
-                (`{"state": "..."}`) and `: keepalive` comments.
+                description: |
+                  Server-sent events with `event: log` (entry JSON, `id` set to
+                  `seq`), `event: dropped` (`{"dropped": n}`), `event: end`
+                  (`{"state": "..."}`) and `: keepalive` comments.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -1244,6 +1244,14 @@ components:
             Count of all failed files, at least `len(failed)`. Always present in
             results from this version; older servers omit it, so treat a
             missing value as `len(failed)`.
+        outcome:
+          type: string
+          enum: [ok, partial, all_failed]
+          description: |
+            `ok` = no file failed; `partial` = some files failed and some
+            succeeded; `all_failed` = every file that was processed failed
+            (and at least one did). `failed_total` counts every failure,
+            including those beyond the 100-entry cap of `failed`.
     MetadataProgress:
       type: object
       description: |
@@ -1788,7 +1796,7 @@ components:
           description: The running binary. Always present.
           required: [version, spec_version, uptime_s, started_at]
           properties:
-            version: { type: string, description: Build version, or `dev`. }
+            version: { type: string, description: "Build version, or `dev`." }
             spec_version:
               type: string
               description: "`info.version` of the OpenAPI spec this build serves."
@@ -1810,7 +1818,7 @@ components:
             required: [library_id, movies, series, episodes, files, unprobed, unmatched]
             properties:
               library_id: { type: string }
-              movies: { type: integer, description: Movies in a movie library, 0 otherwise. }
+              movies: { type: integer, description: "Movies in a movie library, 0 otherwise." }
               series: { type: integer }
               seasons: { type: integer }
               episodes: { type: integer }

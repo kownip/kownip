@@ -64,6 +64,35 @@ type Result struct {
 	Failed    []FileError `json:"failed"`   // at most maxFailed failures
 	// FailedTotal counts every failed file, including those beyond the cap.
 	FailedTotal int `json:"failed_total"`
+	// Outcome summarises the run: ok, partial or all_failed. Empty on a zero
+	// Result that never ran a scan.
+	Outcome Outcome `json:"outcome,omitempty"`
+}
+
+// Outcome describes how a scan ended.
+type Outcome string
+
+const (
+	// OutcomeOK means no file failed.
+	OutcomeOK Outcome = "ok"
+	// OutcomePartial means some files failed and at least one succeeded.
+	OutcomePartial Outcome = "partial"
+	// OutcomeAllFailed means every processed file failed, and at least one did.
+	OutcomeAllFailed Outcome = "all_failed"
+)
+
+// classifyOutcome returns the outcome for succeeded files processed without
+// error and failed files counted by FailedTotal. A scan that processed no files
+// is ok.
+func classifyOutcome(succeeded, failed int) Outcome {
+	switch {
+	case failed == 0:
+		return OutcomeOK
+	case succeeded > 0:
+		return OutcomePartial
+	default:
+		return OutcomeAllFailed
+	}
 }
 
 // MarshalJSON writes an empty failure list as [] rather than null, so clients
@@ -157,6 +186,9 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	})
 	res.Found = len(found)
 	res.addFailures(walkErrs)
+	// Failures recorded so far came from walking, not from probing: no added or
+	// updated file corresponds to them.
+	walkFailures := res.FailedTotal
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
@@ -246,6 +278,7 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 			PhaseDone: done, PhaseTotal: len(toProbe),
 		})
 	}))
+	probeFailures := res.FailedTotal - walkFailures
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
@@ -288,6 +321,12 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	if err := s.store.TouchScan(ctx, lib.ID, now); err != nil {
 		return res, fmt.Errorf("scan: %w", err)
 	}
+	// Added and Updated count a file before its probe, so a probe failure still
+	// appears in them. Subtract those failures to count files that were
+	// processed without error; walk failures have no matching file counter and
+	// do not reduce it. This is the conservative reading of "succeeded".
+	succeeded := res.Added + res.Updated + res.Unchanged + res.Restored - probeFailures
+	res.Outcome = classifyOutcome(succeeded, res.FailedTotal)
 	log.Info("scan: finished",
 		"found", res.Found, "added", res.Added, "updated", res.Updated,
 		"unchanged", res.Unchanged, "restored", res.Restored,
