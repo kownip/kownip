@@ -59,7 +59,8 @@ Mark: **spec** (an operation exists today), **proposed** (only in the
 | Server version, uptime | `server` in the dashboard | spec (0.6.0) |
 | Metadata provider state (key set, last error) | none | missing |
 | Items not yet matched or probed | `library_counts[].unmatched`, `unprobed` | spec (0.6.0) |
-| Playing now (active streams) | none; only recent request events | missing |
+| Playing now (who, what, direct play or transcode) | none; only recent request events | missing |
+| CPU and bandwidth over time | none; `/metrics` has no CPU or byte counter, and no history | missing |
 
 `/metrics` is Prometheus text. The names found in moss are
 `moss_http_requests_total`, `moss_http_requests_in_flight`,
@@ -87,9 +88,12 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
    needs to see. Do not invent these in KOW.
 4. **Metadata provider state.** Per provider: configured, last success, last
    error. Why: "metadata refresh failed" has no explanation in the spec today.
-5. **Active streams.** A count and list of playback sessions currently open, or
-   a statement that moss cannot know. Why: "current activity" from a 256-event
-   ring is history, not "now".
+5. **Active streams.** A count and list of playback sessions currently open:
+   who is watching, what, and whether it is direct play (`mode: remux`) or a
+   transcode with its reason. Or a statement that moss cannot know. Why:
+   "current activity" from a 256-event ring is history, not "now". Auth is not
+   implemented, so "who" is `local` for everyone until users exist. Shape and
+   questions are in `MOSS-REQUESTS.md`, section 8.
 6. **Spec fixes.**
    - `ActivityEvent.time` now declares `date-time` (done in 0.6.0).
    - `/healthz` is tagged `admin` and `ops`; say whether `ops` is a surface
@@ -98,6 +102,11 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
      (the linter warns on both).
    - Persisting jobs across restarts, or a field telling the client the
      history was cleared (`started_at` of moss), so the screen can say so.
+
+7. **Metrics history.** A ring of CPU and media-bandwidth samples served as
+   JSON (`GET /api/v1/admin/metrics?window=&step=`), for a line graph. Moss has
+   no CPU figure and no byte counter today, and `/metrics` is a single reading.
+   Shape and limits are in `MOSS-REQUESTS.md`, section 9.
 
 ## Proposed dashboard endpoint: checks
 

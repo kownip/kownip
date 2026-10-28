@@ -1,38 +1,52 @@
 # Work spec for moss: dashboard and libraries
 
-Status: draft, for the moss side. Written against the pinned spec
-(`api/moss-openapi.yaml`, `info.version` 0.2.0, see `api/PIN.md`). Nothing here is
-built. KOW shows mock data for every item until it lands (`/libraries?mock`, see
-step 8 in `PLAN.md`). Reasons and the longer list are in `API.md`, "Requests to
-moss".
+Status: draft, for the moss side. Checked against moss spec 0.6.0 (pinned in
+`api/moss-openapi.yaml`, see `api/PIN.md`) on 2026-10-28. Each item says what is
+done and what is still open. KOW shows "Not available yet" placeholders on the
+dashboard for the open dashboard items, and mock data on `/libraries?mock` for
+the open Libraries items (step 8 in `PLAN.md`). Reasons and the longer list are
+in `API.md`, "Requests to moss".
 
 Rules for all of it: additive changes only, so the current KOW dashboard and
 Libraries page keep working. New fields are optional until moss can always fill
 them. Update `info.version`, keep the spec test (spec against registered routes)
 green, and tell KOW to refresh the pin.
 
+## Summary
+
+| # | Request | State in 0.6.0 | Dashboard placeholder |
+|---|---|---|---|
+| 1 | Per-library counts | Done, in the dashboard as `library_counts` | none |
+| 1 | Per-library size (`size_bytes`) | Open | Library size |
+| 2 | `queued` job state | Open | none |
+| 3 | Progress totals for every phase | Open | none |
+| 4 | Library write scope | Open (questions) | none |
+| 5 | Dashboard: `server` | Done | none |
+| 5 | Dashboard: `resources` (disk, memory) | Open | Disk free |
+| 5 | Dashboard: `metadata_providers` | Open | Metadata providers |
+| 5 | Dashboard: `jobs.queued`, cap on `failed` | Open | none |
+| 6 | Spec fixes | `ActivityEvent.time` done; the rest open | none |
+| 7 | Library settings | Not requested | none |
+| 8 | Active streams (who, what, how) | Open | Playing now |
+| 9 | Metrics history (CPU, bandwidth) | Open | CPU and bandwidth graph |
+
 ## 1. Per-library counts and size
 
 What KOW needs: the Libraries table shows, per library, how much is in it.
 
-Add an optional `counts` object to `Library` (so `listLibraries`, `getLibrary` and
-the dashboard `libraries` items all carry it), and `size_bytes`:
+**Counts are done** in a different shape than first asked: the dashboard has a
+`library_counts` section with `movies`, `series`, `episodes`, `files`,
+`unprobed` and `unmatched` per library. The dashboard uses it today. The
+Libraries page calls `listLibraries`, which has no counts, so it still needs
+them. Either add the same object to `Library` (preferred, so `listLibraries`,
+`getLibrary` and the dashboard share it) or tell KOW to read the dashboard.
+`seasons` is not in `library_counts`; say whether it is wanted.
 
-```yaml
-counts:
-  items: integer        # movies libraries
-  series: integer       # shows libraries
-  seasons: integer      # shows libraries
-  episodes: integer     # shows libraries
-  files: integer
-  not_probed: integer   # files with no probe result yet
-  unmatched: integer    # items with no metadata match
-size_bytes: integer     # total bytes of the library's files
-```
+**Size is open.** Add `size_bytes` (total bytes of the library's live files),
+to `Library` or to `library_counts`.
 
-- Fields that do not apply to a kind are omitted.
-- The store has no count queries today; they need adding. Counts and size may be
-  cached and refreshed at the end of a scan, but say so in the description.
+- The store may cache counts and size and refresh them at the end of a scan; say
+  so in the description.
 - Why: "is my library there" is the first thing an admin checks. Size is on the
   backlog in `BACKLOG.md` ("Library size from moss").
 
@@ -75,32 +89,35 @@ scope:
 
 ## 5. Dashboard (`GET /api/v1/admin/dashboard`)
 
-It exists (see `getDashboard` in the pinned spec). Changes:
+It exists. Done in 0.6.0: `server` (`version`, `spec_version`, `uptime_s`,
+`started_at`) and `library_counts`, both in `unavailable` when they fail. Still
+open:
 
-- `libraries` items pick up 1 and 2 through the shared `Library` schema, with no
-  other change.
-- Add `jobs.queued` (integer) beside `jobs.running`.
+- Add `jobs.queued` (integer) beside `jobs.running`, with 2.
 - Add optional sections, each listed in `unavailable` when it cannot be built:
-  - `server`: `version`, `spec_version`, `started_at` (so the screen can say
-    history was cleared on restart, since jobs and activity are in memory).
   - `resources`: process memory, data directory free and total bytes, and
-    whether each library root is readable. Say if CPU is not available.
-  - `metadata_providers[]`: `name`, `configured`, `last_success_at`, `last_error`.
-  - `streams`: `active` count and a list of open playback sessions, or a
-    statement that moss cannot know.
-- Widen `unavailable` from `enum: [libraries]` to the new section names.
+    whether each library root is readable. This is the **Disk free** tile. Disk
+    full is the failure an admin most needs to see, and KOW cannot measure it
+    from the browser. Say if CPU is not available (CPU history is 9).
+  - `metadata_providers[]`: `name`, `configured`, `last_success_at`,
+    `last_error`. This is the **Metadata providers** tile. Without it, "metadata
+    refresh failed" has no explanation.
+  - `streams`: see 8.
+- Widen `unavailable` from `enum: [libraries, library_counts]` to the new section
+  names.
 - Cap `ScanResult.failed` (say 100) and add `failed_total`, so a bad scan of a
   big library cannot make the response large.
 - Say the minimum poll interval moss expects; KOW polls every 5 seconds.
 
 ## 6. Spec fixes
 
-- `ActivityEvent.time`: declare `format: date-time` if it is RFC 3339.
+- Done: `ActivityEvent.time` is `format: date-time`.
 - `/healthz` is tagged `admin` and `ops`: say whether `ops` is a surface and
   whether KOW may rely on `/healthz` staying unauthenticated.
 - Add `license` and a non-localhost `servers` entry, or document why not.
-- Persist jobs across restarts, or expose `started_at` of moss (5) so the client
-  can tell.
+- Persist jobs across restarts, or say that the history is cleared. KOW can now
+  read `server.started_at`, but there is no field saying the job list was
+  emptied by a restart.
 - A scan that finishes with every file failed reports `succeeded`. Say whether
   that is intended; KOW currently shows failed files from the result.
 
@@ -114,7 +131,134 @@ seasons. They are placeholders to discuss, not a request. Which of them moss
 should own, and the endpoint shape (for example `GET` and `PATCH
 /api/v1/admin/settings`), is open.
 
+## 8. Active streams: who is watching, what, and how
+
+What KOW needs: a "Playing now" list on the dashboard. One row per open playback
+session, showing who is watching, what they are watching, and snippets about
+the stream, above all whether it is direct play or a transcode.
+
+What moss has today, and why it is not enough:
+
+- `startPlayback` already decides `mode` (`remux` or `transcode`),
+  `transcode_reason` (`codec_unsupported`, `quality`, `burn_subtitle`),
+  `protocol`, `packager` and the chosen `tracks`. That answer goes to the client
+  and is not kept.
+- `GET /api/v1/activity` is a ring of 256 request, load and transcode events
+  keyed by `file_id`. It is history, it has no item or user, and there is no
+  "session ended" event, so KOW cannot tell what is open now.
+- `/metrics` has `moss_transcodes_active`, a count with no detail.
+- **Auth is not implemented**: every request is the user `local`. "Who" cannot be
+  answered until users exist. Until then the `user` field is `local` for
+  everyone, and KOW will show that.
+
+Proposal: add a `streams` section to the dashboard (and a
+`GET /api/v1/admin/streams` with the same body for a screen of its own):
+
+```yaml
+streams:
+  active: integer              # count of open sessions
+  transcodes: integer          # how many of them are transcoding
+  items:                       # newest first, capped like the other lists
+    - id: string               # session id (the playback token's id; never the token)
+      user: { id: string, name: string }   # `local` until auth lands
+      item:                    # what is being watched
+        id: string
+        kind: movie | episode
+        title: string
+        series_title: string   # episodes only
+        season: integer        # episodes only
+        episode: integer       # episodes only
+        year: integer
+      started_at: date-time
+      last_seen_at: date-time  # last request for a segment; the session is idle after a gap
+      position_ms: integer     # from the progress endpoint or the last segment, say which
+      duration_ms: integer
+      mode: remux | transcode  # shown as "Direct play" or "Transcode"
+      transcode_reason: codec_unsupported | quality | burn_subtitle   # transcodes only
+      protocol: hls | dash
+      packager: mpegts | fmp4 | webm
+      video: { codec: string, width: integer, height: integer }       # of the source
+      audio: { codec: string, channels: integer, language: string }   # the chosen track
+      output:                  # transcodes only: what is being produced
+        video_codec: string
+        max_height: integer
+        bitrate_bps: integer
+      client: { name: string, address: string }   # profile name and remote address
+      bitrate_bps: integer     # recent delivered rate, from bytes served
+```
+
+Questions for moss:
+
+- What ends a session? A signed link expiring (`expires_at`), no segment
+  request for N seconds, or an explicit stop call. KOW needs the rule stated so
+  it can label a stalled session. An `idle` flag on the item would be enough.
+- Is `position_ms` knowable without the client posting progress? If not, omit it
+  and KOW shows `started_at`.
+- Which fields are secret? `address` and the user name are admin data. This
+  section must be `admin`-only once auth exists.
+- Add the section to `unavailable` when it cannot be built.
+
+The minimum useful version is `active`, `transcodes` and per item: `user`,
+`item` (id, title), `started_at`, `mode` and `transcode_reason`. KOW can add the
+rest as moss gets to it.
+
+## 9. Metrics history: CPU and bandwidth
+
+What KOW needs: a line graph on the dashboard of CPU usage and bandwidth over
+time. A graph needs history. A single reading is not enough, and KOW polling
+every 5 seconds would lose everything on each page load.
+
+What moss has today: `/metrics` (Prometheus text) with HTTP request counts,
+in-flight requests, request duration, job counters, `moss_scan_files_total`,
+`moss_transcodes_active`, `moss_transcode_failures_total` and
+`moss_transcode_rejections_total`. There is **no CPU figure and no byte counter**
+(`ActivityEvent.bytes` exists per request, but only for the last 256 events).
+Parsing Prometheus text in the browser is the wrong tool; prefer JSON.
+
+Proposal: moss keeps a ring of samples in memory, the same way it keeps the
+activity ring, and serves it as JSON:
+
+```
+GET /api/v1/admin/metrics?window=1h&step=10s
+```
+
+```yaml
+window_s: integer              # what was asked for, after clamping
+step_s: integer
+samples:                       # oldest first, evenly spaced; a missed sample is null
+  - time: date-time
+    cpu:
+      process_pct: number      # moss process, 0 to 100 per core count; say which
+      host_pct: number | null  # whole machine, if moss can read it
+    net:
+      out_bytes_per_s: number  # media bytes served by moss (segments and files)
+    streams: integer           # open sessions at that moment (see 8)
+    transcodes: integer        # active transcode runs
+```
+
+- Say what CPU means: percent of one core or of the whole machine, process or
+  host, and the sampling method. If moss cannot read host CPU, return only
+  `process_pct`. The transcode engine may run as a child process; say whether its
+  CPU is counted in the process figure, since that is where most of the load
+  comes from.
+- Bandwidth is bytes moss sent for media, not the network card's total. Say so.
+  Inbound is not requested.
+- Limits: a maximum `window` (say 24h), allowed `step` values, and the memory the
+  ring takes. History is lost on restart; `server.started_at` already tells the
+  client.
+- The latest sample could also sit in the dashboard `resources` section (5) so
+  the tiles do not need a second call.
+- Add `/metrics` counters for the same data (`moss_process_cpu_seconds_total`,
+  `moss_media_bytes_sent_total`) if Prometheus users are meant to scrape them;
+  that is moss's call.
+- Alternative: KOW samples the dashboard itself and keeps the history in the
+  browser. It works for a tab that stays open, loses history on reload and shows
+  nothing for the time KOW was closed. It is a fallback, not the plan.
+
 ## Order
 
-1 and 3 unblock the real Libraries table. 2 and 4 unblock the write actions.
-5 can follow in any order. 7 waits for a decision on which settings are real.
+1 (size) and 3 unblock the real Libraries table. 2 and 4 unblock the write
+actions. 5 (`resources`, `metadata_providers`) and 8 fill the dashboard
+placeholders; 8 and 9 are the largest and need design on the moss side, and 8
+needs auth for the "who". 9 can ship before 8 if `streams` is left out of the
+samples. 6 and 7 can follow in any order.
