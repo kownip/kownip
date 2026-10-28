@@ -62,6 +62,10 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, toJSON(l))
+	counts, err := h.store.LibraryCountsFor(r.Context(), l.ID)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, ToJSON(l, &counts))
 	return nil
 }

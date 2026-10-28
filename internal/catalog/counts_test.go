@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"errors"
 	"testing"
 	"time"
 )
@@ -102,14 +103,24 @@ func TestLibraryCountsPerLibrary(t *testing.T) {
 	mustEpisodeFile(t, s, shows, ep, "manual-1b.mkv")
 
 	want := map[string]LibraryCounts{
-		films.ID: {LibraryID: films.ID, Movies: 3, Files: 2, Unprobed: 1, Unmatched: 1},
+		films.ID: {LibraryID: films.ID, Movies: 3, Files: 2, Unprobed: 1, Unmatched: 1, SizeBytes: 200},
 		other.ID: {LibraryID: other.ID, Movies: 1, Unmatched: 0},
-		shows.ID: {LibraryID: shows.ID, Series: 2, Episodes: 3, Files: 1, Unprobed: 1, Unmatched: 1},
+		shows.ID: {LibraryID: shows.ID, Series: 2, Seasons: 2, Episodes: 3, Files: 1, Unprobed: 1, Unmatched: 1, SizeBytes: 100},
 	}
 	for id, w := range want {
 		if got := countsFor(t, s, Library{ID: id}); got != w {
 			t.Errorf("library %s = %+v, want %+v", id, got, w)
 		}
+		got, err := s.LibraryCountsFor(ctx, id)
+		if err != nil {
+			t.Fatalf("LibraryCountsFor(%s): %v", id, err)
+		}
+		if got != w {
+			t.Errorf("LibraryCountsFor(%s) = %+v, want %+v", id, got, w)
+		}
+	}
+	if _, err := s.LibraryCountsFor(ctx, "missing"); !errors.Is(err, ErrNotFound) {
+		t.Errorf("LibraryCountsFor(missing) error = %v, want ErrNotFound", err)
 	}
 }
 

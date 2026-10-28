@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.5.0
+  version: 0.6.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -879,6 +879,33 @@ components:
           format: date-time
           description: Omitted until a scan has finished.
         created_at: { type: string, format: date-time }
+        counts:
+          $ref: "#/components/schemas/LibraryCounts"
+        size_bytes:
+          type: integer
+          format: int64
+          minimum: 0
+          description: |
+            Bytes of the library's live files. Computed live with `counts`;
+            omitted when the server cannot count this library.
+    LibraryCounts:
+      type: object
+      description: |
+        Item counts for one library, computed live when the request is served.
+        Only the fields that apply to the library's kind are present: `movies`
+        for a movies library; `series`, `seasons` and `episodes` for a shows
+        library. `files`, `unprobed` and `unmatched` apply to both.
+      required: [files, unprobed, unmatched]
+      properties:
+        movies: { type: integer, description: Movies in a movies library. }
+        series: { type: integer, description: Series in a shows library. }
+        seasons: { type: integer, description: Seasons in a shows library. }
+        episodes: { type: integer, description: Episodes in a shows library. }
+        files: { type: integer, description: Live video files. }
+        unprobed: { type: integer, description: Live files not probed yet. }
+        unmatched:
+          type: integer
+          description: Movies plus series with match_status unmatched.
     LibraryCreate:
       type: object
       additionalProperties: false
@@ -1520,10 +1547,12 @@ components:
               library_id: { type: string }
               movies: { type: integer, description: Movies in a movie library, 0 otherwise. }
               series: { type: integer }
+              seasons: { type: integer }
               episodes: { type: integer }
               files: { type: integer, description: Live video files. }
               unprobed: { type: integer, description: Live files not probed yet. }
               unmatched: { type: integer, description: Movies plus series with match_status unmatched. }
+              size_bytes: { type: integer, format: int64, minimum: 0, description: Bytes of the library's live files. }
         jobs:
           type: object
           required: [running, recent]

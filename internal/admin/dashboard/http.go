@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/catalog"
+	libapi "github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/platform/jobs"
 )
@@ -79,16 +80,7 @@ type healthJSON struct {
 }
 
 // libraryJSON has the wire shape of the libraries endpoint.
-type libraryJSON struct {
-	ID            string    `json:"id"`
-	Name          string    `json:"name"`
-	Kind          string    `json:"kind"`
-	StorageType   string    `json:"storage_type"`
-	RootPath      string    `json:"root_path"`
-	ScanIntervalS int       `json:"scan_interval_s"`
-	LastScanAt    time.Time `json:"last_scan_at,omitzero"`
-	CreatedAt     time.Time `json:"created_at"`
-}
+type libraryJSON = libapi.LibraryJSON
 
 type jobsJSON struct {
 	Running int        `json:"running"`
@@ -99,10 +91,12 @@ type libraryCountJSON struct {
 	LibraryID string `json:"library_id"`
 	Movies    int    `json:"movies"`
 	Series    int    `json:"series"`
+	Seasons   int    `json:"seasons"`
 	Episodes  int    `json:"episodes"`
 	Files     int    `json:"files"`
 	Unprobed  int    `json:"unprobed"`
 	Unmatched int    `json:"unmatched"`
+	SizeBytes int64  `json:"size_bytes"`
 }
 
 type serverJSON struct {
@@ -167,21 +161,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	libs, err := h.src.Libraries(r.Context())
-	if err != nil {
-		h.warn("dashboard: list libraries", "error", err)
-		resp.Unavailable = append(resp.Unavailable, sectionLibraries)
-	} else {
-		items := make([]libraryJSON, 0, len(libs))
-		for _, l := range libs {
-			items = append(items, libraryJSON{
-				ID: l.ID, Name: l.Name, Kind: l.Kind, StorageType: l.StorageType, RootPath: l.RootPath,
-				ScanIntervalS: l.ScanIntervalS, LastScanAt: l.LastScanAt, CreatedAt: l.CreatedAt,
-			})
-		}
-		resp.Libraries = &items
-	}
-
+	countsByID := map[string]catalog.LibraryCounts{}
 	if h.src.LibraryCounts != nil {
 		counts, err := h.src.LibraryCounts(r.Context())
 		if err != nil {
@@ -190,14 +170,31 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 		} else {
 			items := make([]libraryCountJSON, 0, len(counts))
 			for _, c := range counts {
+				countsByID[c.LibraryID] = c
 				items = append(items, libraryCountJSON{
 					LibraryID: c.LibraryID, Movies: c.Movies, Series: c.Series,
-					Episodes: c.Episodes, Files: c.Files, Unprobed: c.Unprobed,
-					Unmatched: c.Unmatched,
+					Seasons: c.Seasons, Episodes: c.Episodes, Files: c.Files,
+					Unprobed: c.Unprobed, Unmatched: c.Unmatched, SizeBytes: c.SizeBytes,
 				})
 			}
 			resp.LibraryCounts = &items
 		}
+	}
+
+	libs, err := h.src.Libraries(r.Context())
+	if err != nil {
+		h.warn("dashboard: list libraries", "error", err)
+		resp.Unavailable = append(resp.Unavailable, sectionLibraries)
+	} else {
+		items := make([]libraryJSON, 0, len(libs))
+		for _, l := range libs {
+			var c *catalog.LibraryCounts
+			if got, ok := countsByID[l.ID]; ok {
+				c = &got
+			}
+			items = append(items, libapi.ToJSON(l, c))
+		}
+		resp.Libraries = &items
 	}
 
 	all := h.src.Jobs()

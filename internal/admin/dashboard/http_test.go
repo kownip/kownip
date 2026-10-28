@@ -18,10 +18,16 @@ func sources() Sources {
 	return Sources{
 		Ping: func(context.Context) error { return nil },
 		Libraries: func(context.Context) ([]catalog.Library, error) {
-			return []catalog.Library{{ID: "l1", Name: "Films", Kind: catalog.KindMovies, StorageType: "local", RootPath: "/films"}}, nil
+			return []catalog.Library{
+				{ID: "l1", Name: "Films", Kind: catalog.KindMovies, StorageType: "local", RootPath: "/films"},
+				{ID: "l2", Name: "Shows", Kind: catalog.KindShows, StorageType: "local", RootPath: "/shows"},
+			}, nil
 		},
 		LibraryCounts: func(context.Context) ([]catalog.LibraryCounts, error) {
-			return []catalog.LibraryCounts{{LibraryID: "l1", Movies: 3, Files: 4, Unprobed: 1, Unmatched: 2}}, nil
+			return []catalog.LibraryCounts{
+				{LibraryID: "l1", Movies: 3, Files: 4, Unprobed: 1, Unmatched: 2, SizeBytes: 400},
+				{LibraryID: "l2", Series: 2, Seasons: 5, Episodes: 10, Files: 9, Unmatched: 1, SizeBytes: 900},
+			}, nil
 		},
 		Server: func() ServerInfo {
 			return ServerInfo{
@@ -77,8 +83,30 @@ func TestDashboard(t *testing.T) {
 	if len(body["unavailable"].([]any)) != 0 {
 		t.Errorf("unavailable = %v", body["unavailable"])
 	}
-	if len(body["libraries"].([]any)) != 1 {
+	if len(body["libraries"].([]any)) != 2 {
 		t.Errorf("libraries = %v", body["libraries"])
+	}
+	libs := body["libraries"].([]any)
+	film := libs[0].(map[string]any)
+	filmCounts := film["counts"].(map[string]any)
+	if filmCounts["movies"].(float64) != 3 || filmCounts["files"].(float64) != 4 ||
+		filmCounts["unprobed"].(float64) != 1 || filmCounts["unmatched"].(float64) != 2 {
+		t.Errorf("libraries[0].counts = %v", filmCounts)
+	}
+	if _, ok := filmCounts["series"]; ok {
+		t.Errorf("movies library has series counts: %v", filmCounts)
+	}
+	if film["size_bytes"].(float64) != 400 {
+		t.Errorf("libraries[0].size_bytes = %v", film["size_bytes"])
+	}
+	show := libs[1].(map[string]any)
+	showCounts := show["counts"].(map[string]any)
+	if showCounts["series"].(float64) != 2 || showCounts["seasons"].(float64) != 5 ||
+		showCounts["episodes"].(float64) != 10 || showCounts["files"].(float64) != 9 {
+		t.Errorf("libraries[1].counts = %v", showCounts)
+	}
+	if _, ok := showCounts["movies"]; ok {
+		t.Errorf("shows library has movies counts: %v", showCounts)
 	}
 	j := body["jobs"].(map[string]any)
 	if j["running"].(float64) != 2 || len(j["recent"].([]any)) != 2 {
@@ -89,13 +117,18 @@ func TestDashboard(t *testing.T) {
 		t.Errorf("activity = %v", a)
 	}
 	counts := body["library_counts"].([]any)
-	if len(counts) != 1 {
+	if len(counts) != 2 {
 		t.Fatalf("library_counts = %v", counts)
 	}
 	c := counts[0].(map[string]any)
 	if c["library_id"] != "l1" || c["movies"].(float64) != 3 || c["files"].(float64) != 4 ||
-		c["unprobed"].(float64) != 1 || c["unmatched"].(float64) != 2 {
+		c["unprobed"].(float64) != 1 || c["unmatched"].(float64) != 2 || c["size_bytes"].(float64) != 400 {
 		t.Errorf("library_counts[0] = %v", c)
+	}
+	c = counts[1].(map[string]any)
+	if c["library_id"] != "l2" || c["series"].(float64) != 2 || c["seasons"].(float64) != 5 ||
+		c["episodes"].(float64) != 10 || c["size_bytes"].(float64) != 900 {
+		t.Errorf("library_counts[1] = %v", c)
 	}
 	s := body["server"].(map[string]any)
 	if s["version"] != "1.2.3" || s["spec_version"] != "0.5.0" ||
