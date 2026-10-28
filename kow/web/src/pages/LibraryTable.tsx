@@ -163,7 +163,7 @@ function Head({ kind }: { kind: LibraryKind }) {
             <th className="n">Items <MockTag /></th>
             <th className="n">Size <MockTag /></th>
             <th className="n">Unmatched <MockTag /></th>
-            <th className="n">Not probed <MockTag /></th>
+            <th className="n mock-gap">Not probed <MockTag /></th>
           </>
         ) : (
           <>
@@ -171,7 +171,7 @@ function Head({ kind }: { kind: LibraryKind }) {
             <th className="n">Seasons <MockTag /></th>
             <th className="n">Episodes <MockTag /></th>
             <th className="n">Size <MockTag /></th>
-            <th className="n">Unmatched <MockTag /></th>
+            <th className="n mock-gap">Unmatched <MockTag /></th>
           </>
         )}
         <th>Last scan</th>
@@ -236,7 +236,7 @@ export function LibraryTable({ kind, libraries, jobs, now, onOpen, onEdit, onRem
                   <td className="n" data-label="Items">{num(counts.items ?? 0)}</td>
                   <td className="n" data-label="Size">{formatSize(lib.sizeBytes)}</td>
                   <td className="n" data-label="Unmatched">{num(lib.unmatched)}</td>
-                  <td className="n" data-label="Not probed">{num(lib.notProbed)}</td>
+                  <td className="n mock-gap" data-label="Not probed">{num(lib.notProbed)}</td>
                 </>
               ) : (
                 <>
@@ -244,7 +244,7 @@ export function LibraryTable({ kind, libraries, jobs, now, onOpen, onEdit, onRem
                   <td className="n" data-label="Seasons">{num(counts.seasons ?? 0)}</td>
                   <td className="n" data-label="Episodes">{num(counts.episodes ?? 0)}</td>
                   <td className="n" data-label="Size">{formatSize(lib.sizeBytes)}</td>
-                  <td className="n" data-label="Unmatched">{num(lib.unmatched)}</td>
+                  <td className="n mock-gap" data-label="Unmatched">{num(lib.unmatched)}</td>
                 </>
               )}
               <td className="mock-last dim" data-label="Last scan" title={lib.lastScanAt}>

@@ -3,7 +3,7 @@
    switch and the drawer content. */
 
 /* layout switch: a small segmented control in the toolbar */
-.libs .mock-toolbar { justify-content: space-between; }
+.libs .mock-toolbar { justify-content: space-between; margin-bottom: 22px; }
 .libs .mock-seg { display: inline-flex; padding: 3px; border-radius: var(--radius-control); border: 1px solid var(--glass-line); background: var(--well); }
 .libs .mock-seg button { height: 30px; padding: 0 14px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .libs .mock-seg button:hover { color: #fff; }
@@ -16,7 +16,8 @@
 .libs .mock-section-head .n { color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
 
 /* mock-only bits carry a visible tag; the table puts it under the column label so narrow
-   numeric columns still fit */
+   numeric columns still fit. Headers are top-aligned so every label shares one baseline
+   whether or not it carries a tag. */
 .libs .mock-tag, .libs .mock-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--control); border-radius: 6px; color: var(--faint); font-size: 12.5px; font-weight: 500; line-height: 17px; white-space: nowrap; }
 .libs .mock-table th .mock-tag { display: block; width: fit-content; margin-top: 2px; padding: 0 5px; font-size: 11.5px; line-height: 15px; color: var(--muted); }
 .libs .mock-table th.n .mock-tag { margin-left: auto; }
@@ -27,11 +28,13 @@
 /* the table: same shape as the live one, columns differ by kind. The mock has more columns, so
    figures and headers sit a step smaller than the live table's. */
 .libs .mock-table th, .libs .mock-table td { padding-left: 6px; padding-right: 6px; }
-.libs .mock-table th { color: var(--faint); font-size: 13px; font-weight: 400; white-space: nowrap; }
+.libs .mock-table th { color: var(--faint); font-size: 13px; font-weight: 400; white-space: nowrap; vertical-align: top; padding-top: 12px; }
 .libs .mock-table td { height: 72px; font-size: var(--fs-md); }
 .libs .mock-table td.name .nm { font-size: var(--fs-base); }
 .libs .mock-table th:first-child, .libs .mock-table td:first-child { padding-left: 16px; }
 .libs .mock-table th:last-child, .libs .mock-table td:last-child { padding-right: 16px; }
+/* air between the last count column and Last scan, on both tables */
+.libs .mock-table .mock-gap { padding-right: 20px; }
 .libs .mock-table tbody tr { cursor: pointer; }
 .libs .mock-table tbody tr:hover td { background: rgba(255, 255, 255, 0.03); }
 .libs .mock-table td.mock-last { color: var(--muted); }
