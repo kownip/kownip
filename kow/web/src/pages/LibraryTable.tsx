@@ -36,10 +36,6 @@ const JOB_LABEL: Record<MockJob['state'], string> = {
   canceled: 'Canceled',
 }
 
-function MockTag() {
-  return <span className="mock-tag">Mock</span>
-}
-
 const Dash = () => <span className="dash" aria-label="none">—</span>
 
 /** One shape per state, as on the live page, so colour is never the only signal. */
@@ -160,23 +156,23 @@ function Head({ kind }: { kind: LibraryKind }) {
         <th>Library</th>
         {kind === 'movies' ? (
           <>
-            <th className="n">Items <MockTag /></th>
-            <th className="n">Size <MockTag /></th>
-            <th className="n">Unmatched <MockTag /></th>
-            <th className="n mock-gap">Not probed <MockTag /></th>
+            <th className="n">Items</th>
+            <th className="n">Size</th>
+            <th className="n">Unmatched</th>
+            <th className="n mock-gap">Not probed</th>
           </>
         ) : (
           <>
-            <th className="n">Series <MockTag /></th>
-            <th className="n">Seasons <MockTag /></th>
-            <th className="n">Episodes <MockTag /></th>
-            <th className="n">Size <MockTag /></th>
-            <th className="n mock-gap">Unmatched <MockTag /></th>
+            <th className="n">Series</th>
+            <th className="n">Seasons</th>
+            <th className="n">Episodes</th>
+            <th className="n">Size</th>
+            <th className="n mock-gap">Unmatched</th>
           </>
         )}
         <th>Last scan</th>
         <th>Progress</th>
-        <th>State <MockTag /></th>
+        <th>State</th>
         <th><span className="sr">Actions</span></th>
       </tr>
     </thead>
