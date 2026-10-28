@@ -7,6 +7,8 @@ import (
 	"errors"
 	"net/http"
 	"net/http/httptest"
+	"os"
+	"path/filepath"
 	"testing"
 	"time"
 
@@ -38,12 +40,27 @@ func sources() Sources {
 		},
 		Jobs: func() []jobs.Job {
 			return []jobs.Job{
+				{ID: "j4", State: jobs.StateQueued},
 				{ID: "j3", State: jobs.StateRunning},
 				{ID: "j2", State: jobs.StateSucceeded},
 				{ID: "j1", State: jobs.StateRunning},
 			}
 		},
 		Activity: func(limit int) ([]any, int64) { return nil, 4 },
+		Resources: func(context.Context) (Resources, error) {
+			return Resources{
+				Memory:  &Memory{AllocBytes: 1000, SysBytes: 2000},
+				DataDir: &DataDirSpace{FreeBytes: 3000, TotalBytes: 4000},
+				LibraryRoots: []LibraryRoot{
+					{LibraryID: "l1", Readable: true},
+					{LibraryID: "l2", Readable: false},
+				},
+			}, nil
+		},
+		MetadataProviders: func() ([]MetadataProvider, error) {
+			return []MetadataProvider{{Name: "tmdb", Configured: true}}, nil
+		},
+		Streams: func() (Streams, error) { return Streams{Active: 2}, nil },
 	}
 }
 
@@ -109,12 +126,49 @@ func TestDashboard(t *testing.T) {
 		t.Errorf("shows library has movies counts: %v", showCounts)
 	}
 	j := body["jobs"].(map[string]any)
-	if j["running"].(float64) != 2 || len(j["recent"].([]any)) != 2 {
+	if j["running"].(float64) != 2 || j["queued"].(float64) != 1 || len(j["recent"].([]any)) != 2 {
 		t.Errorf("jobs = %v", j)
 	}
 	a := body["activity"].(map[string]any)
 	if a["dropped"].(float64) != 4 || len(a["recent"].([]any)) != 0 {
 		t.Errorf("activity = %v", a)
+	}
+	res := body["resources"].(map[string]any)
+	mem := res["memory"].(map[string]any)
+	if mem["alloc_bytes"].(float64) != 1000 || mem["sys_bytes"].(float64) != 2000 {
+		t.Errorf("resources.memory = %v", mem)
+	}
+	dataDir := res["data_dir"].(map[string]any)
+	if dataDir["free_bytes"].(float64) != 3000 || dataDir["total_bytes"].(float64) != 4000 {
+		t.Errorf("resources.data_dir = %v", dataDir)
+	}
+	roots := res["library_roots"].([]any)
+	if len(roots) != 2 {
+		t.Fatalf("resources.library_roots = %v", roots)
+	}
+	root := roots[0].(map[string]any)
+	if root["library_id"] != "l1" || root["readable"] != true {
+		t.Errorf("library_roots[0] = %v", root)
+	}
+	if root := roots[1].(map[string]any); root["library_id"] != "l2" || root["readable"] != false {
+		t.Errorf("library_roots[1] = %v", root)
+	}
+	providers := body["metadata_providers"].([]any)
+	if len(providers) != 1 {
+		t.Fatalf("metadata_providers = %v", providers)
+	}
+	provider := providers[0].(map[string]any)
+	if provider["name"] != "tmdb" || provider["configured"] != true {
+		t.Errorf("metadata_providers[0] = %v", provider)
+	}
+	if _, ok := provider["last_success_at"]; ok {
+		t.Errorf("metadata_providers[0] reports last_success_at: %v", provider)
+	}
+	if _, ok := provider["last_error"]; ok {
+		t.Errorf("metadata_providers[0] reports last_error: %v", provider)
+	}
+	if active := body["streams"].(map[string]any)["active"].(float64); active != 2 {
+		t.Errorf("streams.active = %v", active)
 	}
 	counts := body["library_counts"].([]any)
 	if len(counts) != 2 {
@@ -176,6 +230,9 @@ func TestDashboardNilOptionalSources(t *testing.T) {
 	src := sources()
 	src.LibraryCounts = nil
 	src.Server = nil
+	src.Resources = nil
+	src.MetadataProviders = nil
+	src.Streams = nil
 	status, body := get(t, src, "")
 	if status != 200 {
 		t.Fatalf("status = %d %v", status, body)
@@ -183,8 +240,13 @@ func TestDashboardNilOptionalSources(t *testing.T) {
 	if _, ok := body["server"]; ok {
 		t.Error("server present without a source")
 	}
-	if _, ok := body["library_counts"]; ok {
-		t.Error("library_counts present without a source")
+	for _, key := range []string{"library_counts", "resources", "metadata_providers", "streams"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("%s present without a source", key)
+		}
+	}
+	if u := body["unavailable"].([]any); len(u) != 0 {
+		t.Errorf("unavailable = %v", u)
 	}
 }
 
@@ -216,5 +278,122 @@ func TestDashboardBadCounts(t *testing.T) {
 		if status != 400 || body["error"].(map[string]any)["code"] != "invalid_limit" {
 			t.Errorf("%s = %d %v", q, status, body)
 		}
+	}
+}
+
+func TestDashboardNewSectionsFail(t *testing.T) {
+	src := sources()
+	src.Resources = func(context.Context) (Resources, error) {
+		return Resources{}, errors.New("boom")
+	}
+	src.MetadataProviders = func() ([]MetadataProvider, error) {
+		return nil, errors.New("boom")
+	}
+	src.Streams = func() (Streams, error) { return Streams{}, errors.New("boom") }
+
+	status, body := get(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d %v", status, body)
+	}
+	want := []any{"resources", "metadata_providers", "streams"}
+	got := body["unavailable"].([]any)
+	if len(got) != len(want) {
+		t.Fatalf("unavailable = %v, want %v", got, want)
+	}
+	for i := range want {
+		if got[i] != want[i] {
+			t.Errorf("unavailable[%d] = %v, want %v", i, got[i], want[i])
+		}
+	}
+	for _, key := range []string{"resources", "metadata_providers", "streams"} {
+		if _, ok := body[key]; ok {
+			t.Errorf("%s present although unavailable", key)
+		}
+	}
+	for _, key := range []string{"libraries", "library_counts", "jobs", "activity", "server"} {
+		if _, ok := body[key]; !ok {
+			t.Errorf("%s missing", key)
+		}
+	}
+}
+
+func TestDashboardResourcesPartial(t *testing.T) {
+	src := sources()
+	src.Resources = func(context.Context) (Resources, error) { return Resources{}, nil }
+	status, raw := getRaw(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d", status)
+	}
+	if !bytes.Contains(raw, []byte(`"resources":{}`)) {
+		t.Errorf("empty resources is not an empty object: %s", raw)
+	}
+}
+
+func TestDashboardQueuedZeroIsSent(t *testing.T) {
+	src := sources()
+	src.Jobs = func() []jobs.Job {
+		return []jobs.Job{{ID: "j1", State: jobs.StateRunning}}
+	}
+	status, raw := getRaw(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d", status)
+	}
+	if !bytes.Contains(raw, []byte(`"queued":0`)) {
+		t.Errorf("queued 0 is not sent: %s", raw)
+	}
+}
+
+func TestResourcesSource(t *testing.T) {
+	dataDir := t.TempDir()
+	readable := t.TempDir()
+	file := filepath.Join(dataDir, "not-a-directory")
+	if err := os.WriteFile(file, []byte("x"), 0o644); err != nil {
+		t.Fatal(err)
+	}
+
+	src := ResourcesSource(dataDir, func(context.Context) ([]catalog.Library, error) {
+		return []catalog.Library{
+			{ID: "l1", RootPath: readable},
+			{ID: "l2", RootPath: filepath.Join(dataDir, "missing")},
+			{ID: "l3", RootPath: file},
+		}, nil
+	})
+	res, err := src(context.Background())
+	if err != nil {
+		t.Fatalf("ResourcesSource: %v", err)
+	}
+	if res.Memory == nil || res.Memory.SysBytes == 0 {
+		t.Errorf("memory = %+v", res.Memory)
+	}
+	if res.DataDir == nil || res.DataDir.FreeBytes <= 0 || res.DataDir.TotalBytes <= 0 {
+		t.Errorf("data_dir = %+v", res.DataDir)
+	}
+	if len(res.LibraryRoots) != 3 {
+		t.Fatalf("library_roots = %+v", res.LibraryRoots)
+	}
+	want := []bool{true, false, false}
+	for i, root := range res.LibraryRoots {
+		if root.LibraryID != []string{"l1", "l2", "l3"}[i] || root.Readable != want[i] {
+			t.Errorf("library_roots[%d] = %+v, want readable %v", i, root, want[i])
+		}
+	}
+}
+
+func TestResourcesSourceOmitsUnreadableParts(t *testing.T) {
+	src := ResourcesSource("", func(context.Context) ([]catalog.Library, error) {
+		return nil, errors.New("boom")
+	})
+	res, err := src(context.Background())
+	if err != nil {
+		t.Fatalf("ResourcesSource: %v", err)
+	}
+	if res.Memory == nil {
+		t.Error("memory missing")
+	}
+	if res.DataDir != nil {
+		t.Errorf("data_dir = %+v, want omitted", res.DataDir)
+	}
+	if res.LibraryRoots != nil {
+		t.Errorf("library_roots = %+v, want omitted", res.LibraryRoots)
 	}
 }

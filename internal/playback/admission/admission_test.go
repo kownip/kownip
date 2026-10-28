@@ -164,3 +164,22 @@ func TestConcurrentAdmitHonoursTheCap(t *testing.T) {
 		t.Errorf("admitted = %d, want 4", admitted)
 	}
 }
+
+func TestActiveCountsLiveViewers(t *testing.T) {
+	l, clk := newLimiter(t, 4, 0, time.Hour)
+
+	if got := l.Active(); got != 0 {
+		t.Errorf("Active with no viewers = %d, want 0", got)
+	}
+	l.Admit("a", spec(720))
+	l.Admit("a", spec(720))
+	l.Admit("b", spec(480))
+	if got := l.Active(); got != 3 {
+		t.Errorf("Active = %d, want 3", got)
+	}
+
+	clk.t = clk.t.Add(time.Hour + time.Second)
+	if got := l.Active(); got != 0 {
+		t.Errorf("Active after the links expired = %d, want 0", got)
+	}
+}
