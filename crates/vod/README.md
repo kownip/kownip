@@ -32,8 +32,9 @@ binary also accepts the pre-library grammar `/local/<proto>/content/<id>/<x>` as
 a compatibility shim; the library handler does not.
 
 Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db`
-(SQLite file for the persistent MKV index), `-close-timeout`, `-pprof`, and the
-transcode flags `-ffmpeg`, `-transcode-storage` (`disk` or `memory`),
+(SQLite file for the persistent MKV index), `-close-timeout`, `-pprof`,
+`-log-level` (`debug`, `info`, `warn` or `error`; `debug` logs every request),
+and the transcode flags `-ffmpeg`, `-transcode-storage` (`disk` or `memory`),
 `-transcode-dir`, `-transcode-cache` (bytes) and `-transcode-max` (concurrent
 encoders).
 
