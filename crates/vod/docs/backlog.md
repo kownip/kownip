@@ -81,21 +81,39 @@ storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
   encoder, not vod's real format): corpus 12 s MKVs 2.4-3.6 KB; 23.7 min anime
   episode (987 MB, 79,255 frames) 227 KB; 26 min REMUX (7.7 GB, 83,654 frames)
   389 KB. Tracks frame count, not file size. A 10,000-episode library is roughly
-  2-4 GB. Load/decode time not measured.
+  2-4 GB. Decode time is measured below.
+- **Decode cost (measured 2026-10-28)**: `go test -run '^$' -bench Index -benchmem
+  ./internal/httpx`, one run, Apple M1 Pro. Real `blob_bytes` from the encoder. `Warm`
+  is a fresh engine's `ProbeAsset` that hits the store: open, head read, decode. Single-run
+  warm numbers swing by 2-3x between runs; the decode column is the stable one.
+  `real_world_1min.mkv` is not in `tests/corpus/files`, so it was not measured.
+
+  | fixture | blob | Encode ns/op, B/op | Decode ns/op, B/op | Warm ns/op, B/op |
+  |---|---|---|---|---|
+  | avc_aac.mkv | 3694 B | 517,856, 850,792 | 76,483, 82,528 | 642,488, 150,446 |
+  | avc_aac_meta.mkv | 3720 B | 448,309, 849,435 | 77,785, 82,448 | 452,116, 150,417 |
+  | avc_aac_nocues.mkv | 3705 B | 455,278, 849,435 | 78,010, 82,536 | 380,266, 150,473 |
+  | avc_aac_pgs.mkv | 4467 B | 595,326, 869,218 | 88,609, 90,480 | 361,427, 158,826 |
+  | avc_aac_subs.mkv | 4464 B | 441,589, 867,867 | 93,657, 86,960 | 197,855, 156,355 |
+  | avc_flac.mkv | 1987 B | 253,759, 832,355 | 166,593, 63,729 | 174,883, 131,662 |
+  | vp9_opus.mkv | 2172 B | 404,633, 848,994 | 268,087, 85,402 | 144,650, 153,383 |
+
+  Decode is 76-268 µs per fixture. Encode runs only on the cold path, off the response
+  path. The cold-parse cost was not benchmarked here.
 - **Gate**: see stage 4b tests (identical bodies cold vs index, zero cluster bytes
   warm, bad blobs are misses, one parse and one write under concurrency).
 - **Postgres contract test (added 2026-10-22)**: `internal/indexstore/store_postgres_test.go`
   runs the shared store-contract suite against a real Postgres when
   `VOD_TEST_POSTGRES_DSN` is set and skips cleanly otherwise; it has never been
   executed locally, so only the CI service-container job can prove it.
-- **Landed (audited 2026-10-28)**: store (`internal/indexstore`), blob codec
-  (`internal/httpx/indexblob.go`), read-through wiring (`indexwire.go`), `Options.IndexDB`
-  and `Probe` warming all exist, with a test for each item of the stage 4b test list.
-  Open: B2a below; blob load/decode time was never measured (no benchmark); the index
-  read is not gated to MKV (an MP4 or WebVTT request does one wasted lookup, only the
-  write is gated, `indexwire.go:60`); `Probe` is not single-flighted with requests, so
-  a concurrent `Probe` and request can parse and write twice (`probe.go:94`); no real
-  old-format blob fixture (a bit flip stands in).
+- **Done (2026-10-28)**: the store is read only for MKV, a single-flight shares one cold
+  parse and one store write between Probe and loads, the decode cost is measured above,
+  and the operator note is in `docs/library.md` ("Operating the index").
+  - Read gate: `TestIndexStoreQueriedOnlyForMKV` (an MP4 or WebVTT load makes zero store
+    Get and Put calls and counts no miss; an MKV load is unchanged).
+  - Single-flight: `TestIndexProbeAndLoadShareOneColdParse` (one Probe and eight loads on a
+    cold MKV give one cold parse, one store Put and one cache load; passes under
+    `go test -race -count=3`).
 
 #### B2a. Stale index blobs after a parser change (found by moss 2026-10-23; must be addressed)
 
@@ -114,12 +132,14 @@ restored `eng` and the `#EXT-X-MEDIA:TYPE=SUBTITLES` line.
   were dropped). Both are now 2 (B6 T8, `ContainerIndex`; `internal/httpx/indexblob.go`). Any database that still holds `vod_index` rows from an older build must
   have them deleted, or those blobs match again and serve stale data. Bump
   `IndexParserVersion` whenever the reader's output changes from here on.
-- **Prevent — dropped (owner, 2026-10-28)**: no guard test. The version bump stays a
-  manual convention (the comment on `IndexParserVersion` says when to bump); kownip is
-  experimental and a stale blob is fixed by deleting the row.
+- **Prevent (guard test dropped by the owner)**: the test that would fail when the reader's
+  output changes without a version bump is not being built. The bump stays a manual
+  convention, enforced by review.
 - **Operators**: document that a stale blob can be dropped with
   `DELETE FROM vod_index WHERE id = ...` (or the whole table; it is only a cache).
-- **Reset done; the guard test is dropped; the operator note is not started.**
+- **Reset done; operator note done (2026-10-28)**: `docs/library.md` ("Operating the index")
+  covers the `DELETE FROM vod_index` drop and the two version constants. The guard test was
+  dropped by the owner, so this item is closed without it.
 
 ### B3. Memory-tier cap by bytes (added 2026-10-21; byte cap implemented 2026-10-22)
 
