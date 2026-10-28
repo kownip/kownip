@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -285,7 +286,7 @@ func TestScanProbeFailureIsRetried(t *testing.T) {
 	f.engine.failPaths["Broken (2000).mkv"] = true
 
 	res := f.scan()
-	expect(t, "first", res, Result{Found: 2, Added: 2, Failed: []FileError{{}}})
+	expect(t, "first", res, Result{Found: 2, Added: 2, Failed: []FileError{{}}, FailedTotal: 1})
 	if res.Failed[0].RelPath != "Broken (2000).mkv" {
 		t.Errorf("failed path = %q", res.Failed[0].RelPath)
 	}
@@ -296,7 +297,7 @@ func TestScanProbeFailureIsRetried(t *testing.T) {
 	// Still broken: retried, still reported, the good file untouched.
 	probes := f.probes()
 	res = f.scan()
-	expect(t, "retry", res, Result{Found: 2, Updated: 1, Unchanged: 1, Failed: []FileError{{}}})
+	expect(t, "retry", res, Result{Found: 2, Updated: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
 	if f.probes() != probes+1 {
 		t.Errorf("probes = %d, want %d", f.probes(), probes+1)
 	}
@@ -326,7 +327,7 @@ func TestScanUnreadableDirectoryKeepsItsFiles(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
 
 	res := f.scan()
-	expect(t, "locked", res, Result{Found: 1, Unchanged: 1, Failed: []FileError{{}}})
+	expect(t, "locked", res, Result{Found: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
 	if f.file("Locked/Vault (1999).mkv").Removed() {
 		t.Error("files in an unreadable directory were flagged as removed")
 	}
@@ -424,6 +425,114 @@ func TestScanReportsProgress(t *testing.T) {
 	}
 }
 
+func TestScanProgressPhaseCounters(t *testing.T) {
+	f := newFixture(t)
+	f.write("Dune (2021).mkv", "aa")
+	f.write("Arrival (2016).mkv", "bb")
+	f.scan() // seed two rows, so cleaning has something to consider
+
+	f.write("Heat (1995).mkv", "cc")
+	f.write("Up (2009).mkv", "dd")
+
+	var mu sync.Mutex
+	var seen []Progress
+	_, err := f.scanner.ScanWithProgress(context.Background(), f.lib.ID, func(p Progress) {
+		mu.Lock()
+		seen = append(seen, p)
+		mu.Unlock()
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	byPhase := map[string][]Progress{}
+	for _, p := range seen {
+		byPhase[p.Phase] = append(byPhase[p.Phase], p)
+	}
+	lastOf := func(phase string) Progress {
+		ps := byPhase[phase]
+		if len(ps) == 0 {
+			t.Fatalf("no %s progress reported", phase)
+		}
+		return ps[len(ps)-1]
+	}
+
+	// Walking has no known total, but counts the files found so far.
+	for _, p := range byPhase["walking"] {
+		if p.PhaseTotal != 0 {
+			t.Errorf("walking progress %+v has a total, want none", p)
+		}
+	}
+	if got := lastOf("walking").PhaseDone; got != 4 {
+		t.Errorf("walking phase_done = %d, want 4", got)
+	}
+
+	// Indexing counts files indexed out of the files found.
+	if got := lastOf("indexing"); got.PhaseDone != 4 || got.PhaseTotal != 4 {
+		t.Errorf("final indexing progress = %+v, want 4 of 4", got)
+	}
+
+	// Probing counts probed files out of the new files that need probing.
+	for _, p := range byPhase["probing"] {
+		if p.PhaseTotal != 2 {
+			t.Errorf("probing progress %+v has total %d, want 2", p, p.PhaseTotal)
+		}
+	}
+	if got := lastOf("probing"); got.PhaseDone != 2 || got.Probed != 2 {
+		t.Errorf("final probing progress = %+v, want 2 done", got)
+	}
+
+	// Cleaning counts the two catalog rows it has to consider.
+	if got := lastOf("cleaning"); got.PhaseDone != 2 || got.PhaseTotal != 2 {
+		t.Errorf("final cleaning progress = %+v, want 2 of 2", got)
+	}
+}
+
+func TestProgressJSONOmitsUnknownTotals(t *testing.T) {
+	b, err := json.Marshal(Progress{Phase: "walking", Found: 2, PhaseDone: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if strings.Contains(string(b), "phase_total") {
+		t.Errorf("walking progress = %s, want no phase_total", b)
+	}
+	if !strings.Contains(string(b), `"phase_done":2`) {
+		t.Errorf("walking progress = %s, want phase_done", b)
+	}
+
+	b, err = json.Marshal(Progress{Phase: "probing", PhaseDone: 1, PhaseTotal: 2})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(b), `"phase_done":1`) || !strings.Contains(string(b), `"phase_total":2`) {
+		t.Errorf("probing progress = %s, want phase_done and phase_total", b)
+	}
+}
+
+func TestScanFailedListIsCapped(t *testing.T) {
+	const files = maxFailed + 5
+	f := newFixture(t)
+	for i := 0; i < files; i++ {
+		rel := fmt.Sprintf("Broken (%04d).mkv", i)
+		f.write(rel, "xx")
+		f.engine.failPaths[rel] = true
+	}
+
+	res := f.scan()
+	if len(res.Failed) != maxFailed {
+		t.Errorf("len(Failed) = %d, want %d", len(res.Failed), maxFailed)
+	}
+	if res.FailedTotal != files {
+		t.Errorf("FailedTotal = %d, want %d", res.FailedTotal, files)
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if want := fmt.Sprintf(`"failed_total":%d`, files); !strings.Contains(string(b), want) {
+		t.Errorf("result JSON = %s, want %s", b, want)
+	}
+}
+
 func TestScanAcceptsShowsLibraries(t *testing.T) {
 	ctx := context.Background()
 	f := newShowFixture(t)
@@ -441,6 +550,9 @@ func TestResultJSONListsAreNeverNull(t *testing.T) {
 	}
 	if !strings.Contains(string(b), `"failed":[]`) {
 		t.Errorf("empty Result = %s, want failed as []", b)
+	}
+	if !strings.Contains(string(b), `"failed_total":0`) {
+		t.Errorf("empty Result = %s, want failed_total 0", b)
 	}
 	b, _ = json.Marshal(Result{Found: 1, Failed: []FileError{{RelPath: "a.mkv", Message: "bad"}}})
 	if !strings.Contains(string(b), `"failed":[{"path":"a.mkv","message":"bad"}]`) {

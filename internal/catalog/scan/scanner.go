@@ -21,6 +21,10 @@ import (
 const (
 	DefaultWorkers    = 4
 	DefaultPurgeGrace = 30 * 24 * time.Hour
+
+	// maxFailed caps Result.Failed so one scan over a broken library cannot
+	// produce an unbounded response. Result.FailedTotal keeps the real count.
+	maxFailed = 100
 )
 
 // Scanner brings the catalog in line with the files of a movies or shows
@@ -56,7 +60,9 @@ type Result struct {
 	Restored  int         `json:"restored"` // removed files that came back unchanged
 	Removed   int         `json:"removed"`  // files that disappeared
 	Purged    int         `json:"purged"`   // removed files deleted after the grace period
-	Failed    []FileError `json:"failed"`
+	Failed    []FileError `json:"failed"`   // at most maxFailed failures
+	// FailedTotal counts every failed file, including those beyond the cap.
+	FailedTotal int `json:"failed_total"`
 }
 
 // MarshalJSON writes an empty failure list as [] rather than null, so clients
@@ -67,6 +73,20 @@ func (r Result) MarshalJSON() ([]byte, error) {
 		r.Failed = []FileError{}
 	}
 	return json.Marshal(plain(r))
+}
+
+// addFailures records errs, counting all of them in FailedTotal but keeping at
+// most maxFailed entries in Failed.
+func (r *Result) addFailures(errs []FileError) {
+	r.FailedTotal += len(errs)
+	room := maxFailed - len(r.Failed)
+	if room <= 0 {
+		return
+	}
+	if len(errs) > room {
+		errs = errs[:room]
+	}
+	r.Failed = append(r.Failed, errs...)
 }
 
 type FileError struct {
@@ -85,6 +105,12 @@ type Progress struct {
 	Found   int    `json:"found"`    // video files seen on disk
 	ToProbe int    `json:"to_probe"` // files that need probing
 	Probed  int    `json:"probed"`   // files probed so far, successfully or not
+
+	// PhaseDone and PhaseTotal are the x-of-y counters for the current phase.
+	// Walking has no known total, so PhaseTotal is omitted there and clients
+	// show no bar. Both are omitted while they are still zero.
+	PhaseDone  int `json:"phase_done,omitempty"`
+	PhaseTotal int `json:"phase_total,omitempty"`
 }
 
 // Scan walks the library, probes new and changed files, flags missing ones and
@@ -119,13 +145,15 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	}
 
 	report(Progress{Phase: "walking"})
-	found, unreadable, walkErrs := walk(lib.RootPath)
+	found, unreadable, walkErrs := walk(lib.RootPath, func(n int) {
+		report(Progress{Phase: "walking", Found: n, PhaseDone: n})
+	})
 	res.Found = len(found)
-	res.Failed = append(res.Failed, walkErrs...)
+	res.addFailures(walkErrs)
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
-	report(Progress{Phase: "indexing", Found: res.Found})
+	report(Progress{Phase: "indexing", Found: res.Found, PhaseTotal: res.Found})
 
 	stored, err := s.store.ListVideoFiles(ctx, lib.ID)
 	if err != nil {
@@ -142,7 +170,8 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 	var toProbe []catalog.VideoFile
 	resolve := s.ownerResolver(lib)
 	seen := make(map[string]bool, len(found))
-	for _, d := range found {
+	for i, d := range found {
+		report(Progress{Phase: "indexing", Found: res.Found, PhaseDone: i, PhaseTotal: res.Found})
 		seen[d.rel] = true
 		version := local.VersionOf(d.info)
 		ex, ok := existing[d.rel]
@@ -188,20 +217,31 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 			res.Unchanged++
 		}
 	}
+	report(Progress{Phase: "indexing", Found: res.Found, PhaseDone: res.Found, PhaseTotal: res.Found})
 
 	// Phase 2, concurrent: probe and record.
-	report(Progress{Phase: "probing", Found: res.Found, ToProbe: len(toProbe)})
-	res.Failed = append(res.Failed, s.probeAll(ctx, toProbe, func(done int) {
-		report(Progress{Phase: "probing", Found: res.Found, ToProbe: len(toProbe), Probed: done})
-	})...)
+	report(Progress{Phase: "probing", Found: res.Found, ToProbe: len(toProbe), PhaseTotal: len(toProbe)})
+	res.addFailures(s.probeAll(ctx, toProbe, func(done int) {
+		report(Progress{
+			Phase: "probing", Found: res.Found, ToProbe: len(toProbe), Probed: done,
+			PhaseDone: done, PhaseTotal: len(toProbe),
+		})
+	}))
 	if err := ctx.Err(); err != nil {
 		return res, err
 	}
 
 	// Phase 3: files that vanished.
-	report(Progress{Phase: "cleaning", Found: res.Found, ToProbe: len(toProbe), Probed: len(toProbe)})
+	report(Progress{
+		Phase: "cleaning", Found: res.Found, ToProbe: len(toProbe), Probed: len(toProbe),
+		PhaseTotal: len(stored),
+	})
 	now := s.now()
-	for _, ex := range stored {
+	for i, ex := range stored {
+		report(Progress{
+			Phase: "cleaning", Found: res.Found, ToProbe: len(toProbe), Probed: len(toProbe),
+			PhaseDone: i, PhaseTotal: len(stored),
+		})
 		if seen[ex.RelPath] || ex.Removed() || underAny(ex.RelPath, unreadable) {
 			continue
 		}
@@ -211,6 +251,10 @@ func (s *Scanner) ScanWithProgress(ctx context.Context, libraryID string, report
 		}
 		res.Removed++
 	}
+	report(Progress{
+		Phase: "cleaning", Found: res.Found, ToProbe: len(toProbe), Probed: len(toProbe),
+		PhaseDone: len(stored), PhaseTotal: len(stored),
+	})
 
 	if s.PurgeGrace >= 0 {
 		n, err := s.store.PurgeRemoved(ctx, lib.ID, now.Add(-s.PurgeGrace))
@@ -348,10 +392,11 @@ func tracksFrom(info *vodengine.MediaInfo) []catalog.Track {
 	return tracks
 }
 
-// walk lists the video files under root. Hidden directories are skipped,
-// symlinked files are followed, and anything that could not be read is
-// reported both as an error and as an unreadable path.
-func walk(root string) (found []diskFile, unreadable []string, errs []FileError) {
+// walk lists the video files under root, calling onFound with the count so far
+// after each one. Hidden directories are skipped, symlinked files are followed,
+// and anything that could not be read is reported both as an error and as an
+// unreadable path.
+func walk(root string, onFound func(found int)) (found []diskFile, unreadable []string, errs []FileError) {
 	_ = filepath.WalkDir(root, func(p string, d fs.DirEntry, err error) error {
 		rel, relErr := filepath.Rel(root, p)
 		if relErr != nil {
@@ -388,6 +433,9 @@ func walk(root string) (found []diskFile, unreadable []string, errs []FileError)
 		}
 		if info.Mode().IsRegular() {
 			found = append(found, diskFile{rel: rel, info: info})
+			if onFound != nil {
+				onFound(len(found))
+			}
 		}
 		return nil
 	})
