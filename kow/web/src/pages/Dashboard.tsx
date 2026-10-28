@@ -1,6 +1,12 @@
 import type { ReactNode } from 'react'
-import { ApiError, type ActivityEvent, type Job, type Library } from '../api/client'
-import type { Part } from '../api/dashboard'
+import {
+  ApiError,
+  type ActivityEvent,
+  type Dashboard as DashboardData,
+  type Job,
+  type Library,
+  type LibraryCounts,
+} from '../api/client'
 import { useDashboard } from '../api/hooks'
 import './pages.css'
 
@@ -33,43 +39,112 @@ function pillClass(state: Job['state']): string {
   return 'pill neutral'
 }
 
-function Panel<T>({
-  title,
-  part,
-  children,
-}: {
-  title: string
-  part: Part<T> | undefined
-  children: (data: T) => ReactNode
-}) {
+function uptime(seconds: number): string {
+  const d = Math.floor(seconds / 86400)
+  const h = Math.floor((seconds % 86400) / 3600)
+  const m = Math.floor((seconds % 3600) / 60)
+  if (d > 0) return `${d}d ${h}h`
+  if (h > 0) return `${h}h ${m}m`
+  return `${m}m`
+}
+
+function Panel({ title, children }: { title: string; children: ReactNode }) {
   return (
     <section className="panel" aria-label={title}>
       <h2>{title}</h2>
-      {!part ? (
-        <p className="not-built">Loading…</p>
-      ) : part.ok ? (
-        children(part.data)
-      ) : (
-        <p role="alert" className="panel-error">
-          Could not load: {describeError(part.error)}
-        </p>
-      )}
+      {children}
     </section>
   )
 }
 
-function Libraries({ items }: { items: Library[] }) {
+function Tile({
+  label,
+  value,
+  note,
+  tone,
+}: {
+  label: string
+  value: ReactNode
+  note?: ReactNode
+  tone?: 'positive' | 'negative'
+}) {
+  return (
+    <div className={`tile${tone ? ` ${tone}` : ''}`} role="group" aria-label={label}>
+      <span className="tile-label">{label}</span>
+      <span className="tile-value">{value}</span>
+      {note && <span className="tile-note">{note}</span>}
+    </div>
+  )
+}
+
+/** A figure moss does not provide yet. Listed so the gap is visible (API.md, Requests to moss). */
+function PendingTile({ label }: { label: string }) {
+  return (
+    <div className="tile pending" role="group" aria-label={label}>
+      <span className="tile-label">{label}</span>
+      <span className="tile-value">—</span>
+      <span className="tile-note">Not available yet</span>
+    </div>
+  )
+}
+
+function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched'): number {
+  return counts.reduce((n, c) => n + c[key], 0)
+}
+
+function Tiles({ data }: { data: DashboardData }) {
+  const counts = data.library_counts
+  const healthy = data.health.status === 'ok'
+  const figure = (key: 'files' | 'unprobed' | 'unmatched') => (counts ? sum(counts, key) : '—')
+  return (
+    <div className="tiles">
+      <Tile
+        label="Database"
+        value={healthy ? 'Healthy' : 'Unhealthy'}
+        note={healthy ? 'Reachable' : 'Not answering'}
+        tone={healthy ? 'positive' : 'negative'}
+      />
+      <Tile label="Moss" value={data.server.version} note={`API spec ${data.server.spec_version}`} />
+      <Tile label="Uptime" value={uptime(data.server.uptime_s)} />
+      <Tile label="Running jobs" value={data.jobs.running} />
+      <Tile label="Video files" value={figure('files')} />
+      <Tile label="Not probed" value={figure('unprobed')} />
+      <Tile label="Not matched" value={figure('unmatched')} />
+      <PendingTile label="Disk free" />
+      <PendingTile label="Library size" />
+      <PendingTile label="Metadata providers" />
+      <PendingTile label="Playing now" />
+    </div>
+  )
+}
+
+function countsLine(kind: Library['kind'], c: LibraryCounts): string {
+  return kind === 'movies'
+    ? `${c.movies} movies · ${c.files} files`
+    : `${c.series} series · ${c.episodes} episodes · ${c.files} files`
+}
+
+function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[] | undefined }) {
   if (items.length === 0) return <p className="not-built">No libraries yet.</p>
   return (
-    <ul className="rows">
-      {items.map((l) => (
-        <li key={l.id}>
-          <span>{l.name}</span>
-          <span className="mono">{l.root_path}</span>
-          <span className="not-built">Last scan: {when(l.last_scan_at)}</span>
-        </li>
-      ))}
-    </ul>
+    <>
+      <ul className="rows">
+        {items.map((l) => {
+          const c = counts?.find((x) => x.library_id === l.id)
+          return (
+            <li key={l.id}>
+              <span>{l.name}</span>
+              <span className="mono">{l.root_path}</span>
+              <span className="not-built">{c ? countsLine(l.kind, c) : 'Counts unavailable'}</span>
+              {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed} not probed</span>}
+              {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched} not matched</span>}
+              <span className="not-built">Last scan: {when(l.last_scan_at)}</span>
+            </li>
+          )
+        })}
+      </ul>
+      {!counts && <p role="alert" className="panel-error">Item counts could not be built.</p>}
+    </>
   )
 }
 
@@ -113,27 +188,39 @@ function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number 
 }
 
 export function Dashboard() {
-  const { data } = useDashboard()
-  const libraries = data?.libraries.ok ? data.libraries.data.items : []
+  const { data, isPending, error } = useDashboard()
   return (
     <>
       <div className="title-row">
         <h1>Dashboard</h1>
+        {data && <span className="not-built">Updated {when(data.generated_at)}</span>}
       </div>
-      <div className="panels">
-        <Panel title="Server" part={data?.health}>
-          {() => <p><span className="pill positive">healthy</span> Database reachable.</p>}
-        </Panel>
-        <Panel title="Libraries" part={data?.libraries}>
-          {(d) => <Libraries items={d.items} />}
-        </Panel>
-        <Panel title="Jobs" part={data?.jobs}>
-          {(d) => <Jobs items={d.items} libraries={libraries} />}
-        </Panel>
-        <Panel title="Activity" part={data?.activity}>
-          {(d) => <Activity items={d.items} dropped={d.dropped} />}
-        </Panel>
-      </div>
+      {isPending ? (
+        <p className="not-built">Loading…</p>
+      ) : error ? (
+        <p role="alert" className="panel-error">
+          Could not load the dashboard: {describeError(error)}
+        </p>
+      ) : (
+        <>
+          <Tiles data={data} />
+          <div className="panels">
+            <Panel title="Libraries">
+              {data.libraries ? (
+                <Libraries items={data.libraries} counts={data.library_counts} />
+              ) : (
+                <p role="alert" className="panel-error">Libraries could not be loaded.</p>
+              )}
+            </Panel>
+            <Panel title="Jobs">
+              <Jobs items={data.jobs.recent} libraries={data.libraries ?? []} />
+            </Panel>
+            <Panel title="Activity">
+              <Activity items={data.activity.recent} dropped={data.activity.dropped} />
+            </Panel>
+          </div>
+        </>
+      )}
     </>
   )
 }

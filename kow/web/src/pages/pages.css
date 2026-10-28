@@ -29,3 +29,13 @@
 @media (max-width: 860px) {
   .panels { grid-template-columns: minmax(0, 1fr); }
 }
+
+.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
+.tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 18px var(--pad); background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius-card); }
+.tile-label { font-size: var(--fs-xs); color: var(--muted); }
+.tile-value { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.tile-note { font-size: var(--fs-xs); color: var(--muted); }
+.tile.positive .tile-value { color: var(--pill-positive-ink); }
+.tile.negative .tile-value { color: var(--pill-negative-ink); }
+.tile.pending { background: transparent; border-style: dashed; }
+.tile.pending .tile-value { color: var(--faint); }
