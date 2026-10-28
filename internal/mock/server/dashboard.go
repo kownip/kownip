@@ -27,6 +27,19 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	now := time.Now().UTC()
+	view := s.view
+	unavailable := append([]string(nil), view.unavailable...)
+	if unavailable == nil {
+		unavailable = []string{}
+	}
+	omitted := func(section string) bool {
+		for _, name := range unavailable {
+			if name == section {
+				return true
+			}
+		}
+		return false
+	}
 
 	libraries := make([]fixtures.Library, 0, len(s.state.Libraries))
 	counts := make([]map[string]any, 0, len(s.state.Libraries))
@@ -59,7 +72,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 		roots = append(roots, map[string]any{"library_id": lib.ID, "readable": true})
 	}
 
-	jobs := s.allJobs()
+	jobs := s.allJobsSince(s.stateSince)
 	running, paused, queued := 0, 0, 0
 	for _, job := range jobs {
 		switch job.State {
@@ -83,13 +96,33 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 		activity = activity[:activityCount]
 	}
 
+	free, total := int64(100<<30), int64(500<<30)
+	if view.diskFree != nil {
+		free = *view.diskFree
+	}
+	if view.diskTotal != nil {
+		total = *view.diskTotal
+	}
+	providers := view.providers
+	if providers == nil {
+		providers = []providerStatus{{name: "tmdb", configured: true}}
+	}
+	providerList := make([]map[string]any, 0, len(providers))
+	for _, p := range providers {
+		entry := map[string]any{"name": p.name, "configured": p.configured}
+		if p.lastError != "" {
+			entry["last_error"] = p.lastError
+		}
+		providerList = append(providerList, entry)
+	}
+
 	uptime := int64(now.Sub(s.startedAt).Seconds())
 	if uptime < 0 {
 		uptime = 0
 	}
 	body := map[string]any{
 		"generated_at": now,
-		"unavailable":  []string{},
+		"unavailable":  unavailable,
 		"health":       map[string]any{"status": "ok"},
 		"server": map[string]any{
 			"version":      "mock",
@@ -97,8 +130,6 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 			"uptime_s":     uptime,
 			"started_at":   s.startedAt.UTC(),
 		},
-		"libraries":      libraries,
-		"library_counts": counts,
 		"jobs": map[string]any{
 			"running": running,
 			"paused":  paused,
@@ -109,15 +140,25 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 			"dropped": 0,
 			"recent":  nonNil(activity),
 		},
-		"resources": map[string]any{
+	}
+	if !omitted("libraries") {
+		body["libraries"] = libraries
+	}
+	if !omitted("library_counts") {
+		body["library_counts"] = counts
+	}
+	if !omitted("resources") {
+		body["resources"] = map[string]any{
 			"memory":        map[string]any{"alloc_bytes": 32 << 20, "sys_bytes": 64 << 20},
-			"data_dir":      map[string]any{"free_bytes": 100 << 30, "total_bytes": 500 << 30},
+			"data_dir":      map[string]any{"free_bytes": free, "total_bytes": total},
 			"library_roots": roots,
-		},
-		"metadata_providers": []map[string]any{
-			{"name": "tmdb", "configured": true},
-		},
-		"streams": map[string]any{"active": 0},
+		}
+	}
+	if !omitted("metadata_providers") {
+		body["metadata_providers"] = providerList
+	}
+	if !omitted("streams") {
+		body["streams"] = map[string]any{"active": view.streams}
 	}
 	api.WriteJSON(w, http.StatusOK, body)
 	return nil

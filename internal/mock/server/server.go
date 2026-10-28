@@ -31,29 +31,54 @@ type Server struct {
 	startedAt time.Time
 	handler   http.Handler
 
+	// base is the fixture configuration a scenario is applied to, so a
+	// runtime switch rebuilds exactly what the flags asked for.
+	base     fixtures.Config
+	scenario string
+	view     scenarioView
+	// stateSince is guarded by jobMu: live jobs older than it belong to a
+	// scenario the server has left behind.
+	stateSince time.Time
+
 	// Jobs run on the real runner with fake functions, so queueing, pausing
 	// and streaming behave exactly as in moss.
 	runner  *jobs.Runner
-	history []fixtures.Job // seeded completed jobs; never modified
-	jobMu   sync.RWMutex   // guards speed and scripts
+	history []fixtures.Job // seeded completed jobs, replaced when the scenario changes
+	jobMu   sync.RWMutex   // guards speed, scripts and history
 	speed   float64
 	scripts map[string]Script
+}
+
+// scenarioView is the dashboard data a scenario overrides.
+type scenarioView struct {
+	unavailable []string
+	providers   []providerStatus
+	diskFree    *int64
+	diskTotal   *int64
+	streams     int
 }
 
 // New builds a mock server over state. state must already be generated. log
 // may be nil, which suppresses internal-error logging.
 func New(state *fixtures.State, log *slog.Logger) *Server {
 	s := &Server{
-		state:     state,
-		log:       log,
-		startedAt: time.Now(),
-		history:   append([]fixtures.Job(nil), state.Jobs...),
-		speed:     state.Config.Speed,
-		scripts:   map[string]Script{},
+		state:      state,
+		log:        log,
+		base:       state.Config,
+		startedAt:  time.Now(),
+		stateSince: time.Now(),
+		history:    append([]fixtures.Job(nil), state.Jobs...),
+		speed:      state.Config.Speed,
+		scripts:    map[string]Script{},
 	}
 	if s.speed <= 0 {
 		s.speed = 1
 	}
+	sc, err := lookupScenario(state.Config.Scenario)
+	if err != nil {
+		sc = scenarios[0]
+	}
+	s.setScenarioLocked(sc)
 	jobLog := log
 	if jobLog == nil {
 		jobLog = slog.New(slog.DiscardHandler)
@@ -108,9 +133,9 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/jobs", api.Handle(s.listJobs, s.log))
 	r.Handle("GET /api/v1/jobs/{id}", api.Handle(s.getJob, s.log))
 	r.Handle("GET /api/v1/jobs/{id}/logs", jobRoutes)
-	r.Handle("POST /api/v1/jobs/{id}/cancel", jobRoutes)
-	r.Handle("POST /api/v1/jobs/{id}/pause", jobRoutes)
-	r.Handle("POST /api/v1/jobs/{id}/resume", jobRoutes)
+	r.Handle("POST /api/v1/jobs/{id}/cancel", s.jobControl("cancel", jobRoutes))
+	r.Handle("POST /api/v1/jobs/{id}/pause", s.jobControl("pause", jobRoutes))
+	r.Handle("POST /api/v1/jobs/{id}/resume", s.jobControl("resume", jobRoutes))
 	r.Handle("GET /api/v1/activity", api.Handle(s.listActivity, s.log))
 
 	r.Handle("GET /api/v1/libraries/{id}/movies", api.Handle(s.listMovies, s.log))
@@ -134,6 +159,14 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/continue-watching", api.Handle(s.listContinueWatching, s.log))
 
 	r.Handle("GET /video/{token}/{path...}", api.Handle(s.media, s.log))
+
+	// Mock-only controls, outside /api/v1 and the reserved prefixes.
+	r.Handle("GET /__mock/", api.Handle(s.controlPage, s.log))
+	r.Handle("POST /__mock/scenario", api.Handle(s.setScenarioControl, s.log))
+	r.Handle("POST /__mock/speed", api.Handle(s.setSpeedControl, s.log))
+	r.Handle("POST /__mock/reset", api.Handle(s.resetControl, s.log))
+	r.Handle("POST /__mock/jobs", api.Handle(s.startControlJob, s.log))
+
 	// Anything else under /api/ is a JSON 404, never an HTML page.
 	r.Handle("/api/", api.Handle(func(http.ResponseWriter, *http.Request) error {
 		return api.NotFound("no such endpoint")

@@ -21,6 +21,9 @@ type Config struct {
 	ItemsPerLibrary int
 	Scenario        string
 	Speed           float64
+	// Empty builds a server with no libraries, items or seeded jobs. It is
+	// the empty-server scenario; the other fields are ignored.
+	Empty bool
 }
 
 // State is the whole fake catalog. Lookups go through the maps, which are
@@ -325,13 +328,19 @@ const (
 )
 
 // Generate builds a deterministic state from cfg. A zero or negative
-// ItemsPerLibrary falls back to 50, and Libraries falls back to 3.
+// ItemsPerLibrary falls back to 50, and Libraries falls back to 3, unless
+// cfg.Empty asks for a server with nothing in it.
 func Generate(cfg Config) *State {
-	if cfg.ItemsPerLibrary <= 0 {
-		cfg.ItemsPerLibrary = 50
-	}
-	if cfg.Libraries <= 0 {
-		cfg.Libraries = 3
+	if cfg.Empty {
+		cfg.Libraries = 0
+		cfg.ItemsPerLibrary = 0
+	} else {
+		if cfg.ItemsPerLibrary <= 0 {
+			cfg.ItemsPerLibrary = 50
+		}
+		if cfg.Libraries <= 0 {
+			cfg.Libraries = 3
+		}
 	}
 	r := rand.New(rand.NewSource(cfg.Seed))
 	s := &State{Config: cfg, Progress: map[string]Progress{}}
@@ -370,6 +379,12 @@ func Generate(cfg Config) *State {
 	s.seedProgress(r, base)
 	s.seedJobs(base)
 	s.seedActivity(base)
+	if cfg.Empty {
+		// A fresh server has no history to show.
+		s.Progress = map[string]Progress{}
+		s.Jobs = nil
+		s.Activity = nil
+	}
 	s.Rebuild()
 	s.RefreshCounts()
 	return s

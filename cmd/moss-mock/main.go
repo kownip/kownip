@@ -12,6 +12,7 @@ import (
 	"net/http"
 	"os"
 	"strconv"
+	"strings"
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/mock/server"
@@ -29,14 +30,21 @@ func run(args []string) error {
 	if err != nil {
 		return err
 	}
+	if err := server.ValidateScenario(cfg.fixtures.Scenario); err != nil {
+		return err
+	}
 	state := fixtures.Generate(cfg.fixtures)
 	srv := server.New(state, slog.Default())
+	if cfg.fixtures.Scenario != "healthy" {
+		if err := srv.SetScenario(cfg.fixtures.Scenario); err != nil {
+			return err
+		}
+	}
 
 	slog.Info("!!! MOCK SERVER — fake data only, not the real moss !!!",
-		"addr", cfg.addr, "seed", cfg.fixtures.Seed, "scenario", cfg.fixtures.Scenario,
-		"libraries", cfg.fixtures.Libraries, "items_per_library", cfg.fixtures.ItemsPerLibrary,
-		"speed", cfg.fixtures.Speed)
-	slog.Info("mock routes ready", "images", "/images/", "video", "/video/", "api", "/api/v1/")
+		"addr", cfg.addr, "seed", cfg.fixtures.Seed, "scenario", srv.CurrentScenario(),
+		"speed", srv.Speed())
+	slog.Info("mock routes ready", "images", "/images/", "video", "/video/", "api", "/api/v1/", "controls", "/__mock/")
 
 	mux := http.NewServeMux()
 	mux.Handle("/", srv)
@@ -70,7 +78,7 @@ func loadConfig(args []string) (config, error) {
 	fs.StringVar(&addr, "addr", addr, "listen address")
 	fs.Int64Var(&seed, "seed", seed, "fixture seed")
 	fs.Float64Var(&speed, "speed", speed, "multiplier for fake durations")
-	fs.StringVar(&scenario, "scenario", scenario, "named behaviour preset (stored; used from 11.3)")
+	fs.StringVar(&scenario, "scenario", scenario, "behaviour preset: "+strings.Join(server.ScenarioNames(), ", "))
 	libraries := fs.Int("libraries", 3, "number of generated libraries")
 	items := fs.Int("items-per-library", 50, "movies or series per library")
 	if err := fs.Parse(args); err != nil {
