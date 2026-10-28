@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.8.0
+  version: 0.9.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -85,10 +85,10 @@ paths:
         running server.
 
         A section that cannot be built is reported in `unavailable` and left
-        out of the body, so one failing part does not hide the rest. Today
-        `libraries` and `library_counts` can fail this way. A database that
-        does not answer shows as `health.status: unhealthy` and the response is
-        still 200.
+        out of the body, so one failing part does not hide the rest.
+        `libraries`, `library_counts`, `resources`, `metadata_providers` and
+        `streams` can fail this way. A database that does not answer shows as
+        `health.status: unhealthy` and the response is still 200.
       tags: [admin]
       security:
         - adminToken: []
@@ -1068,7 +1068,10 @@ components:
         to a media request.
       required: [time, type, file_id, duration_ms]
       properties:
-        time: { type: string }
+        time:
+          type: string
+          format: date-time
+          description: RFC 3339 in UTC with millisecond precision.
         type: { type: string }
         file_id: { type: string }
         kind: { type: string }
@@ -1558,14 +1561,19 @@ components:
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
-        be built (`libraries` or `library_counts`); each is then absent.
+        be built; each is then absent. `resources`, `metadata_providers` and
+        `streams` are optional sections: a server older than the section simply
+        leaves it out without listing it. `jobs.queued` is optional for the
+        same reason.
       type: object
       required: [generated_at, unavailable, health, server, jobs, activity]
       properties:
         generated_at: { type: string, format: date-time }
         unavailable:
           type: array
-          items: { type: string, enum: [libraries, library_counts] }
+          items:
+            type: string
+            enum: [libraries, library_counts, resources, metadata_providers, streams]
         health:
           type: object
           required: [status]
@@ -1611,6 +1619,12 @@ components:
           required: [running, recent]
           properties:
             running: { type: integer, description: Jobs in the `running` state. }
+            queued:
+              type: integer
+              minimum: 0
+              description: |
+                Jobs in the `queued` state. Optional because older servers do
+                not send it; this build always does, including as 0.
             recent:
               type: array
               description: Newest first, at most the `jobs` query value.
@@ -1623,3 +1637,89 @@ components:
             recent:
               type: array
               items: { $ref: "#/components/schemas/ActivityEvent" }
+        resources:
+          type: object
+          description: |
+            Process and storage figures. Absent when the whole section cannot
+            be built, which also lists `resources` in `unavailable`. A part
+            that fails alone is omitted and the rest stays: `data_dir` when
+            the data directory's filesystem cannot be read, `library_roots`
+            when the library list cannot be. CPU usage is not reported: moss
+            does not sample it.
+          properties:
+            memory:
+              type: object
+              description: Process memory from Go's runtime.
+              required: [alloc_bytes, sys_bytes]
+              properties:
+                alloc_bytes:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: Bytes allocated and still in use.
+                sys_bytes:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: Bytes obtained from the operating system.
+            data_dir:
+              type: object
+              description: |
+                Filesystem holding the data directory, from statfs. Omitted
+                when it cannot be read.
+              required: [free_bytes, total_bytes]
+              properties:
+                free_bytes:
+                  type: integer
+                  format: int64
+                  minimum: 0
+                  description: Bytes available to this process.
+                total_bytes: { type: integer, format: int64, minimum: 0 }
+            library_roots:
+              type: array
+              description: One entry per library. Omitted when the library list cannot be read.
+              items:
+                type: object
+                required: [library_id, readable]
+                properties:
+                  library_id: { type: string }
+                  readable:
+                    type: boolean
+                    description: The root path is a directory that can be opened.
+        metadata_providers:
+          type: array
+          description: |
+            Metadata sources wired into this build, configured or not. A
+            provider without credentials is still listed with
+            `configured: false`. `metadata_providers` is listed in
+            `unavailable` when the provider list cannot be built; the section
+            is then absent. There is no per-provider outcome tracking, so
+            `last_success_at` and `last_error` are not reported yet.
+          items:
+            type: object
+            required: [name, configured]
+            properties:
+              name:
+                type: string
+                description: "Stable provider id, for example `tmdb`."
+              configured:
+                type: boolean
+                description: The provider has what it needs to work, for example an API key.
+              last_success_at:
+                type: string
+                format: date-time
+                description: "Not reported yet: moss tracks refresh jobs per library, not outcomes per provider."
+              last_error:
+                type: string
+                description: Not reported yet, for the same reason as `last_success_at`.
+        streams:
+          type: object
+          description: |
+            Playback activity. `active` is the number of viewers currently
+            holding an admission slot for transcoding; a direct-play or remux
+            start is not admitted and not counted. moss keeps no list of
+            sessions. `streams` is listed in `unavailable` when the admission
+            limiter cannot report its count.
+          required: [active]
+          properties:
+            active: { type: integer, minimum: 0 }

@@ -66,11 +66,21 @@ type App struct {
 	// TranscodeLimit is the transcode admission limiter the playback endpoint
 	// consults. It counts viewers and tracks vod's running processes.
 	TranscodeLimit *admission.Limiter
+	// MetadataProviders lists the metadata sources this build registers and
+	// whether each is configured. The dashboard reports them; outcomes per
+	// provider are not tracked.
+	MetadataProviders []MetadataProviderInfo
 	// StartedAt is when this App was built; the dashboard reports uptime from it.
 	StartedAt time.Time
 
 	ownsEngine    bool
 	stopScheduler func()
+}
+
+// MetadataProviderInfo describes one metadata source for the dashboard.
+type MetadataProviderInfo struct {
+	Name       string
+	Configured bool
 }
 
 // New creates the data directory, opens the database and applies migrations,
@@ -154,6 +164,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		DataDir: cfg.DataDir,
 		Logger:  logger,
 	})
+	providerInfos := []MetadataProviderInfo{
+		{Name: provider.Name(), Configured: cfg.TMDBAPIKey.IsSet()},
+	}
 
 	signer, err := signedlink.New(cfg.SigningKey)
 	if err != nil {
@@ -186,8 +199,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Activity:    recorder,
 		Metrics:     registry,
 
-		TranscodeLimit: limit,
-		StartedAt:      time.Now().UTC(),
+		TranscodeLimit:    limit,
+		MetadataProviders: providerInfos,
+		StartedAt:         time.Now().UTC(),
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,

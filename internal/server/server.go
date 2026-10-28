@@ -31,7 +31,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.8.0"
+const SpecVersion = "0.9.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -68,6 +68,17 @@ func New(a *app.App) *Server {
 				out[i] = e
 			}
 			return out, dropped
+		},
+		Resources: dashboard.ResourcesSource(a.Config.DataDir, a.Store.ListLibraries),
+		MetadataProviders: func() ([]dashboard.MetadataProvider, error) {
+			providers := make([]dashboard.MetadataProvider, 0, len(a.MetadataProviders))
+			for _, p := range a.MetadataProviders {
+				providers = append(providers, dashboard.MetadataProvider{Name: p.Name, Configured: p.Configured})
+			}
+			return providers, nil
+		},
+		Streams: func() (dashboard.Streams, error) {
+			return dashboard.Streams{Active: a.TranscodeLimit.Active()}, nil
 		},
 	}, log).Routes(mux)
 

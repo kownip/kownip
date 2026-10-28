@@ -26,10 +26,13 @@ const (
 
 // Section names reported in "unavailable".
 const (
-	sectionLibraries     = "libraries"
-	sectionLibraryCounts = "library_counts"
-	sectionJobs          = "jobs"
-	sectionActivity      = "activity"
+	sectionLibraries         = "libraries"
+	sectionLibraryCounts     = "library_counts"
+	sectionResources         = "resources"
+	sectionMetadataProviders = "metadata_providers"
+	sectionStreams           = "streams"
+	sectionJobs              = "jobs"
+	sectionActivity          = "activity"
 )
 
 // ServerInfo describes the running binary.
@@ -40,6 +43,19 @@ type ServerInfo struct {
 	SpecVersion string
 	// StartedAt is when the server was built, not the time of a request.
 	StartedAt time.Time
+}
+
+// MetadataProvider is one metadata source in the dashboard. Outcomes are not
+// tracked per provider, so last success and last error are not reported.
+type MetadataProvider struct {
+	Name       string
+	Configured bool
+}
+
+// Streams is the playback part of the dashboard.
+type Streams struct {
+	// Active is the number of viewers currently holding an admission slot.
+	Active int
 }
 
 // Sources is everything the dashboard reads.
@@ -57,6 +73,16 @@ type Sources struct {
 	// Activity returns up to limit recent events, newest first, and the
 	// number of events that fell out of the ring. Each event is marshalled as is.
 	Activity func(limit int) (events []any, dropped int64)
+	// Resources returns process memory, data-directory space and the library
+	// roots. Nil leaves the section out. A part that cannot be built inside a
+	// successful result is omitted by the Source, not by this handler.
+	Resources func(ctx context.Context) (Resources, error)
+	// MetadataProviders lists the metadata sources this build knows. Nil
+	// leaves the section out.
+	MetadataProviders func() ([]MetadataProvider, error)
+	// Streams reports the playback viewers currently admitted. Nil leaves the
+	// section out.
+	Streams func() (Streams, error)
 }
 
 // Handler serves GET /api/v1/admin/dashboard.
@@ -84,6 +110,7 @@ type libraryJSON = libapi.LibraryJSON
 
 type jobsJSON struct {
 	Running int        `json:"running"`
+	Queued  int        `json:"queued"`
 	Recent  []jobs.Job `json:"recent"`
 }
 
@@ -111,17 +138,55 @@ type activityJSON struct {
 	Recent  []any `json:"recent"`
 }
 
+// memoryJSON is the process part of the resources section.
+type memoryJSON struct {
+	AllocBytes uint64 `json:"alloc_bytes"`
+	SysBytes   uint64 `json:"sys_bytes"`
+}
+
+// dataDirJSON is the filesystem part of the resources section.
+type dataDirJSON struct {
+	FreeBytes  int64 `json:"free_bytes"`
+	TotalBytes int64 `json:"total_bytes"`
+}
+
+type libraryRootJSON struct {
+	LibraryID string `json:"library_id"`
+	Readable  bool   `json:"readable"`
+}
+
+// resourcesJSON omits a sub-part that could not be built; the rest stays.
+type resourcesJSON struct {
+	Memory       *memoryJSON        `json:"memory,omitempty"`
+	DataDir      *dataDirJSON       `json:"data_dir,omitempty"`
+	LibraryRoots *[]libraryRootJSON `json:"library_roots,omitempty"`
+}
+
+// metadataProviderJSON never carries last_success_at or last_error: moss does
+// not track outcomes per provider, so the two optional spec fields stay unset.
+type metadataProviderJSON struct {
+	Name       string `json:"name"`
+	Configured bool   `json:"configured"`
+}
+
+type streamsJSON struct {
+	Active int `json:"active"`
+}
+
 // response leaves out a section that could not be built; its name is then in
 // Unavailable.
 type response struct {
-	GeneratedAt   time.Time           `json:"generated_at"`
-	Unavailable   []string            `json:"unavailable"`
-	Health        healthJSON          `json:"health"`
-	Server        *serverJSON         `json:"server,omitempty"`
-	Libraries     *[]libraryJSON      `json:"libraries,omitempty"`
-	LibraryCounts *[]libraryCountJSON `json:"library_counts,omitempty"`
-	Jobs          *jobsJSON           `json:"jobs,omitempty"`
-	Activity      *activityJSON       `json:"activity,omitempty"`
+	GeneratedAt       time.Time               `json:"generated_at"`
+	Unavailable       []string                `json:"unavailable"`
+	Health            healthJSON              `json:"health"`
+	Server            *serverJSON             `json:"server,omitempty"`
+	Libraries         *[]libraryJSON          `json:"libraries,omitempty"`
+	LibraryCounts     *[]libraryCountJSON     `json:"library_counts,omitempty"`
+	Jobs              *jobsJSON               `json:"jobs,omitempty"`
+	Activity          *activityJSON           `json:"activity,omitempty"`
+	Resources         *resourcesJSON          `json:"resources,omitempty"`
+	MetadataProviders *[]metadataProviderJSON `json:"metadata_providers,omitempty"`
+	Streams           *streamsJSON            `json:"streams,omitempty"`
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
@@ -208,7 +273,11 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if len(recent) > jobCount {
 		recent = recent[:jobCount]
 	}
-	resp.Jobs = &jobsJSON{Running: running, Recent: append([]jobs.Job{}, recent...)}
+	resp.Jobs = &jobsJSON{
+		Running: running,
+		Queued:  jobs.CountQueued(all),
+		Recent:  append([]jobs.Job{}, recent...),
+	}
 
 	events, dropped := h.src.Activity(activityCount)
 	if events == nil {
@@ -216,8 +285,60 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp.Activity = &activityJSON{Dropped: dropped, Recent: events}
 
+	if h.src.Resources != nil {
+		res, err := h.src.Resources(r.Context())
+		if err != nil {
+			h.warn("dashboard: resources", "error", err)
+			resp.Unavailable = append(resp.Unavailable, sectionResources)
+		} else {
+			resp.Resources = toResourcesJSON(res)
+		}
+	}
+
+	if h.src.MetadataProviders != nil {
+		providers, err := h.src.MetadataProviders()
+		if err != nil {
+			h.warn("dashboard: metadata providers", "error", err)
+			resp.Unavailable = append(resp.Unavailable, sectionMetadataProviders)
+		} else {
+			items := make([]metadataProviderJSON, 0, len(providers))
+			for _, p := range providers {
+				items = append(items, metadataProviderJSON{Name: p.Name, Configured: p.Configured})
+			}
+			resp.MetadataProviders = &items
+		}
+	}
+
+	if h.src.Streams != nil {
+		s, err := h.src.Streams()
+		if err != nil {
+			h.warn("dashboard: streams", "error", err)
+			resp.Unavailable = append(resp.Unavailable, sectionStreams)
+		} else {
+			resp.Streams = &streamsJSON{Active: s.Active}
+		}
+	}
+
 	api.WriteJSON(w, http.StatusOK, resp)
 	return nil
+}
+
+func toResourcesJSON(res Resources) *resourcesJSON {
+	out := &resourcesJSON{}
+	if res.Memory != nil {
+		out.Memory = &memoryJSON{AllocBytes: res.Memory.AllocBytes, SysBytes: res.Memory.SysBytes}
+	}
+	if res.DataDir != nil {
+		out.DataDir = &dataDirJSON{FreeBytes: res.DataDir.FreeBytes, TotalBytes: res.DataDir.TotalBytes}
+	}
+	if res.LibraryRoots != nil {
+		roots := make([]libraryRootJSON, 0, len(res.LibraryRoots))
+		for _, root := range res.LibraryRoots {
+			roots = append(roots, libraryRootJSON{LibraryID: root.LibraryID, Readable: root.Readable})
+		}
+		out.LibraryRoots = &roots
+	}
+	return out
 }
 
 func (h *Handler) warn(msg string, args ...any) {

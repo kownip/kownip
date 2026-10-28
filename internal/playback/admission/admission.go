@@ -99,6 +99,16 @@ func (l *Limiter) Admit(id string, spec *vodengine.TranscodeSpec) (retryAfter ti
 	return 0, true
 }
 
+// Active returns the number of playback viewers currently holding a slot.
+// Expired slots are dropped first, so the answer follows the same clock as
+// Admit. It is a snapshot for reporting; the count can change immediately.
+func (l *Limiter) Active() int {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.expireLocked(l.now())
+	return len(l.viewers)
+}
+
 // overCapLocked reports whether a start for key must be refused. A stream
 // that is already running shares a vod run, so only vod's process cap can
 // refuse it; moss's viewer cap still applies because it counts viewers.
