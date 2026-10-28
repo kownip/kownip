@@ -1,0 +1,36 @@
+package main
+
+import "testing"
+
+func TestLoadConfigFlagsWinOverEnv(t *testing.T) {
+	t.Setenv("MOSS_MOCK_ADDR", "127.0.0.1:9999")
+	t.Setenv("MOSS_MOCK_SEED", "42")
+	t.Setenv("MOSS_MOCK_SPEED", "2.5")
+	t.Setenv("MOSS_MOCK_SCENARIO", "degraded")
+
+	cfg, err := loadConfig(nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.addr != "127.0.0.1:9999" || cfg.fixtures.Seed != 42 || cfg.fixtures.Speed != 2.5 || cfg.fixtures.Scenario != "degraded" {
+		t.Fatalf("env config = %+v", cfg)
+	}
+	if cfg.fixtures.Libraries != 3 || cfg.fixtures.ItemsPerLibrary != 50 {
+		t.Fatalf("defaults = %+v", cfg.fixtures)
+	}
+
+	cfg, err = loadConfig([]string{"--addr", ":1234", "--seed", "9", "--libraries", "1", "--items-per-library", "4"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if cfg.addr != ":1234" || cfg.fixtures.Seed != 9 || cfg.fixtures.Libraries != 1 || cfg.fixtures.ItemsPerLibrary != 4 {
+		t.Fatalf("flag config = %+v", cfg)
+	}
+}
+
+func TestLoadConfigRejectsBadEnv(t *testing.T) {
+	t.Setenv("MOSS_MOCK_SEED", "not-a-number")
+	if _, err := loadConfig(nil); err == nil {
+		t.Fatal("bad MOSS_MOCK_SEED was accepted")
+	}
+}
