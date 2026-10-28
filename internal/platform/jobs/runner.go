@@ -20,6 +20,10 @@ import (
 type State string
 
 const (
+	// StateQueued is a job accepted but not started yet. Its StartedAt is zero.
+	// The runner starts jobs at once today, so scan and metadata jobs are never
+	// queued; the state is reserved for a future queue.
+	StateQueued    State = "queued"
 	StateRunning   State = "running"
 	StateSucceeded State = "succeeded"
 	StateFailed    State = "failed"
@@ -41,7 +45,8 @@ type Job struct {
 	Kind       string    `json:"kind"`
 	Key        string    `json:"key"`
 	State      State     `json:"state"`
-	StartedAt  time.Time `json:"started_at"`
+	CreatedAt  time.Time `json:"created_at"`           // when the job was accepted
+	StartedAt  time.Time `json:"started_at,omitzero"`  // zero while queued
 	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while running
 	Progress   any       `json:"progress,omitempty"`   // latest value passed to report
 	Result     any       `json:"result,omitempty"`     // returned by the job function, kept even when it failed
@@ -105,7 +110,8 @@ func (r *Runner) Start(kind, jobKey string, fn Func) (Job, error) {
 		return *r.jobs[existing.jobID], ErrAlreadyRunning
 	}
 
-	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateRunning, StartedAt: r.now()}
+	accepted := r.now()
+	job := &Job{ID: newID(), Kind: kind, Key: jobKey, State: StateRunning, CreatedAt: accepted, StartedAt: accepted}
 	ctx, cancel := context.WithCancel(r.ctx)
 	r.jobs[job.ID] = job
 	r.order = append(r.order, job.ID)
@@ -166,7 +172,8 @@ func (r *Runner) prune() {
 	excess := len(r.order) - limit
 	kept := r.order[:0]
 	for _, id := range r.order {
-		if excess > 0 && r.jobs[id].State != StateRunning {
+		state := r.jobs[id].State
+		if excess > 0 && state != StateRunning && state != StateQueued {
 			delete(r.jobs, id)
 			excess--
 			continue
@@ -208,6 +215,18 @@ func (r *Runner) List() []Job {
 		out = append(out, *r.jobs[r.order[i]])
 	}
 	return out
+}
+
+// CountQueued returns how many of jobs are waiting to start. The server starts
+// jobs immediately today, so it is normally zero.
+func CountQueued(jobs []Job) int {
+	n := 0
+	for _, job := range jobs {
+		if job.State == StateQueued {
+			n++
+		}
+	}
+	return n
 }
 
 // Cancel asks a running job to stop. It reports whether the job was running.

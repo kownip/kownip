@@ -2,6 +2,7 @@ package jobs
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"io"
 	"log/slog"
@@ -277,5 +278,73 @@ func TestRunnerOnFinishFiresOncePerFinishedJob(t *testing.T) {
 		if j.ID == failed.ID && (j.Error != "disk on fire" || j.Result != "partial") {
 			t.Errorf("failed job = %+v, want its error and partial result", j)
 		}
+	}
+}
+
+func TestRunnerStartSetsCreatedAt(t *testing.T) {
+	r := newRunner(t)
+	accepted := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	r.now = func() time.Time { return accepted }
+
+	started, err := r.Start("scan", "lib1", func(context.Context, func(any)) (any, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !started.CreatedAt.Equal(accepted) || !started.StartedAt.Equal(accepted) {
+		t.Errorf("Start times = created %v, started %v; want %v", started.CreatedAt, started.StartedAt, accepted)
+	}
+	if job := waitDone(t, r, started.ID); !job.CreatedAt.Equal(accepted) {
+		t.Errorf("finished job created_at = %v, want %v", job.CreatedAt, accepted)
+	}
+}
+
+func TestJobJSONOmitsStartedAtWhileQueued(t *testing.T) {
+	created := time.Date(2026, 10, 28, 12, 0, 0, 0, time.UTC)
+	raw, err := json.Marshal(Job{ID: "j1", Kind: "scan", Key: "lib1", State: StateQueued, CreatedAt: created})
+	if err != nil {
+		t.Fatal(err)
+	}
+	var body map[string]any
+	if err := json.Unmarshal(raw, &body); err != nil {
+		t.Fatal(err)
+	}
+	if body["created_at"] != "2026-10-28T12:00:00Z" {
+		t.Errorf("created_at = %v, want the accept time", body["created_at"])
+	}
+	if _, ok := body["started_at"]; ok {
+		t.Errorf("queued job JSON has started_at: %s", raw)
+	}
+
+	raw, err = json.Marshal(Job{ID: "j2", State: StateRunning, CreatedAt: created, StartedAt: created})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"started_at":"2026-10-28T12:00:00Z"`) {
+		t.Errorf("running job JSON has no started_at: %s", raw)
+	}
+}
+
+func TestCountQueued(t *testing.T) {
+	jobs := []Job{
+		{ID: "a", State: StateQueued},
+		{ID: "b", State: StateRunning},
+		{ID: "c", State: StateQueued},
+		{ID: "d", State: StateSucceeded},
+	}
+	if got := CountQueued(jobs); got != 2 {
+		t.Errorf("CountQueued = %d, want 2", got)
+	}
+	if got := CountQueued(nil); got != 0 {
+		t.Errorf("CountQueued(nil) = %d, want 0", got)
+	}
+
+	r := newRunner(t)
+	job, err := r.Start("scan", "lib1", func(context.Context, func(any)) (any, error) { return nil, nil })
+	if err != nil {
+		t.Fatal(err)
+	}
+	waitDone(t, r, job.ID)
+	if got := CountQueued(r.List()); got != 0 {
+		t.Errorf("CountQueued of a runner that starts jobs at once = %d, want 0", got)
 	}
 }
