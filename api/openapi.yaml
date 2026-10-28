@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.6.0
+  version: 0.7.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -964,14 +964,39 @@ components:
           description: Set when `state` is `failed`.
     ScanProgress:
       type: object
+      description: |
+        Progress of a running scan. `found`, `to_probe` and `probed` are the
+        scan-wide totals and keep their meaning. `phase_done` and
+        `phase_total` are x-of-y counters for the current phase and are omitted
+        when unknown.
+
+        - `walking`: no total is known, so `phase_total` is omitted and clients
+          should show no bar. `phase_done` is the number of files found so far.
+        - `indexing`: `phase_total` is the number of files found and
+          `phase_done` the number of files indexed so far.
+        - `probing`: `phase_total` equals `to_probe` and `phase_done` the number
+          of files probed so far.
+        - `cleaning`: `phase_total` is the number of catalog rows considered and
+          `phase_done` the number of rows handled so far.
       required: [phase, found, to_probe, probed]
       properties:
         phase: { type: string, enum: [walking, indexing, probing, cleaning] }
         found: { type: integer }
         to_probe: { type: integer }
         probed: { type: integer }
+        phase_done:
+          type: integer
+          description: Files handled so far in the current phase. Omitted when unknown.
+        phase_total:
+          type: integer
+          description: |
+            Files the current phase has to handle. Omitted when unknown, and
+            always omitted while walking.
     ScanResult:
       type: object
+      description: |
+        What one scan did. `failed` is capped at 100 entries; `failed_total`
+        counts every failure, including those beyond the cap.
       required: [found, added, updated, unchanged, restored, removed, purged, failed]
       properties:
         found: { type: integer }
@@ -983,14 +1008,24 @@ components:
         purged: { type: integer }
         failed:
           type: array
+          maxItems: 100
+          description: The failures kept for this scan, at most 100.
           items:
             type: object
             required: [path, message]
             properties:
               path: { type: string }
               message: { type: string }
+        failed_total:
+          type: integer
+          description: |
+            Count of all failed files, at least `len(failed)`. Always present in
+            results from this version; older servers omit it, so treat a
+            missing value as `len(failed)`.
     MetadataProgress:
       type: object
+      description: |
+        Already x-of-y: `done` of `total` items handled.
       required: [done, total]
       properties:
         done: { type: integer }
