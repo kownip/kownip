@@ -1,0 +1,14 @@
+/* A hairline-separated list on glass: each row is plain text with a 1px separator matching the
+   Libraries table rows (`color-mix(in srgb, var(--glass-line) 60%, transparent)`), no opaque
+   `--well` boxes. Text stays at --text / --muted; pills are unchanged. */
+.kow-rows { list-style: none; display: grid; }
+.kow-rows > li {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: 4px 12px;
+  padding: 10px 0;
+  border-bottom: 1px solid color-mix(in srgb, var(--glass-line) 60%, transparent);
+  overflow-wrap: anywhere;
+}
+.kow-rows > li:last-child { border-bottom: 0; }

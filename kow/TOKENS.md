@@ -57,10 +57,15 @@ The glass surface is a recipe, not bare glassmorphism. It is defined in
   fill/blur/edge, dim optional). `pending` is the "Not available yet" look:
   dashed, no blur.
 - **`Panel`** (`Panel.tsx`) — a `Glass` panel with an optional `title` (an h2) and
-  an optional `header` vignette + fading divider for table-style panels
-  (`--glass-vignette`, `--glass-vignette-soft`, `--glass-divider`).
+  an optional `header` vignette + fading divider (`--glass-vignette`,
+  `--glass-vignette-soft`, `--glass-divider`). With a `title` it sizes the
+  vignette and divider to the h2 (titled variant); without one it frames the
+  47px table header row.
 - **`Tile`** / **`PendingTile`** (`Tile.tsx`) — a `Glass` tile / pending tile with
   a label, value and optional note.
+- **`Rows`** (`Rows.tsx`) — a hairline-separated list for rows inside a glass
+  panel: children `<li>`, 1px fading separators like the Libraries table rows,
+  no opaque wells.
 
 Fallbacks for no `backdrop-filter` and `prefers-reduced-transparency` live in
 `Glass.css` once. The older flat rules below are superseded by this recipe (see

@@ -8,6 +8,7 @@ import {
 } from '../api/client'
 import { useDashboard } from '../api/hooks'
 import { Panel } from '../components/Panel'
+import { Rows } from '../components/Rows'
 import { PendingTile, Tile } from '../components/Tile'
 import './pages.css'
 
@@ -88,7 +89,7 @@ const STREAM_COLUMNS = ['User', 'Watching', 'Mode', 'Client', 'Progress'] as con
     columns visible so real rows can drop in later. */
 function PlayingNow() {
   return (
-    <Panel title="Playing now" className="wide">
+    <Panel title="Playing now" header className="wide">
       <table className="streams">
         <thead>
           <tr>
@@ -114,7 +115,7 @@ function PlayingNow() {
 /** Server load moss cannot report yet (MOSS-REQUESTS.md, section 9). Ghost axes only, no data. */
 function ServerLoad() {
   return (
-    <Panel title="Server load" className="wide">
+    <Panel title="Server load" header className="wide">
       <svg className="load-graph" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
         <g className="grid" strokeWidth="1">
           <line x1="40" y1="20" x2="580" y2="20" />
@@ -157,7 +158,7 @@ function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[
   if (items.length === 0) return <p className="not-built">No libraries yet.</p>
   return (
     <>
-      <ul className="rows">
+      <Rows>
         {items.map((l) => {
           const c = counts?.find((x) => x.library_id === l.id)
           return (
@@ -173,7 +174,7 @@ function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[
             </li>
           )
         })}
-      </ul>
+      </Rows>
       {!counts && <p role="alert" className="panel-error">Item counts could not be built.</p>}
     </>
   )
@@ -184,7 +185,7 @@ function Jobs({ items, libraries }: { items: Job[]; libraries: Library[] }) {
   if (items.length === 0) return <p className="not-built">No jobs since moss last started.</p>
   const name = (id: string) => libraries.find((l) => l.id === id)?.name ?? id
   return (
-    <ul className="rows">
+    <Rows>
       {items.map((j) => (
         <li key={j.id}>
           <span>
@@ -194,7 +195,7 @@ function Jobs({ items, libraries }: { items: Job[]; libraries: Library[] }) {
           <span className="not-built">{jobSummary(j)}</span>
         </li>
       ))}
-    </ul>
+    </Rows>
   )
 }
 
@@ -202,7 +203,7 @@ function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number 
   if (items.length === 0) return <p className="not-built">No activity since moss last started.</p>
   return (
     <>
-      <ul className="rows">
+      <Rows>
         {items.map((e, i) => (
           <li key={`${e.time}-${i}`}>
             <span className="mono">{e.type}</span>
@@ -212,7 +213,7 @@ function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number 
             </span>
           </li>
         ))}
-      </ul>
+      </Rows>
       {dropped > 0 && <p className="not-built">{dropped} older events dropped.</p>}
     </>
   )
@@ -238,17 +239,17 @@ export function Dashboard() {
           <div className="panels">
             <PlayingNow />
             <ServerLoad />
-            <Panel title="Libraries">
+            <Panel title="Libraries" header>
               {data.libraries ? (
                 <Libraries items={data.libraries} counts={data.library_counts} />
               ) : (
                 <p role="alert" className="panel-error">Libraries could not be loaded.</p>
               )}
             </Panel>
-            <Panel title="Jobs">
+            <Panel title="Jobs" header>
               <Jobs items={data.jobs.recent} libraries={data.libraries ?? []} />
             </Panel>
-            <Panel title="Activity">
+            <Panel title="Activity" header>
               <Activity items={data.activity.recent} dropped={data.activity.dropped} />
             </Panel>
           </div>

@@ -17,8 +17,6 @@
 
 .panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 .panel-error { color: var(--pill-negative-ink); }
-.rows { list-style: none; display: grid; gap: 8px; }
-.rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 14px; border-radius: var(--radius-nested); background: var(--well); overflow-wrap: anywhere; }
 .pill { display: inline-block; padding: 0 10px; border-radius: var(--radius-control); font-size: var(--fs-xs); font-weight: 500; }
 .pill.positive { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
 .pill.negative { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }

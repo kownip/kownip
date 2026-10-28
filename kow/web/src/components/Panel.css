@@ -29,3 +29,10 @@
   background: linear-gradient(90deg, transparent, var(--glass-divider) 18%, var(--glass-divider) 82%, transparent);
   pointer-events: none;
 }
+
+/* titled header (header + title): the vignette and divider frame the h2 title instead of the 47px
+   table header row. Padding stays var(--pad); the divider lands under the title's 12px bottom
+   margin (24px pad + 24px title line + 12px gap = 60px) and spans the content width. */
+.kow-panel--header.kow-panel--titled { padding: var(--pad); }
+.kow-panel--header.kow-panel--titled::before { height: 80px; }
+.kow-panel--header.kow-panel--titled::after { top: 60px; left: var(--pad); right: var(--pad); }
