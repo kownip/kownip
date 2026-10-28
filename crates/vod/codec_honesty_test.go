@@ -14,7 +14,7 @@ import (
 	"bytes"
 	"fmt"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -35,7 +35,7 @@ func codecHonestyHandler(t *testing.T, dir string) http.Handler {
 	if err != nil {
 		t.Fatalf("NewEngine: %v", err)
 	}
-	return server.New(engine, log.New(io.Discard, "", 0)).Mux()
+	return server.New(engine, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 }
 
 // codecFetch returns the recorder so a test can look at headers too.

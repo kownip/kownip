@@ -9,7 +9,7 @@ import (
 	"context"
 	"crypto/sha256"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os"
@@ -55,7 +55,7 @@ func sourceEngine(t *testing.T, src source.Source) *httpx.Engine {
 }
 
 func sourceMux(e *httpx.Engine) http.Handler {
-	return server.New(e, log.New(io.Discard, "", 0)).Mux()
+	return server.New(e, slog.New(slog.NewTextHandler(io.Discard, nil))).Mux()
 }
 
 func sourceGet(h http.Handler, uri string) *httptest.ResponseRecorder {

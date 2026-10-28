@@ -715,7 +715,8 @@ commands in `docs/request-flow.md` keep working. Library-only for now.
 
 Flags: `-root`, `-listen`, `-segment-duration`, `-revalidate`, `-index-db
 <path>` (a SQLite file; the command, unlike the library, imports the driver),
-`-close-timeout`, `-pprof`, and the transcode flags: `-ffmpeg <path>` (empty
+`-close-timeout`, `-pprof`, `-log-level` (`debug`, `info`, `warn` or `error`;
+`debug` logs every request), and the transcode flags: `-ffmpeg <path>` (empty
 disables transcoding; a bare name is resolved through `PATH`),
 `-transcode-storage disk|memory`, `-transcode-dir <path>`,
 `-transcode-cache <bytes>` and `-transcode-max <n>`. On SIGINT/SIGTERM it shuts

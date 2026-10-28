@@ -92,6 +92,9 @@ type Event struct {
 	Duration     time.Duration
 	Err          error
 	Running      int
+	// stderrTail is the redacted stderr of an "error" end, kept for the log
+	// line only: the public event carries the short Err, never the whole tail.
+	stderrTail string
 }
 
 // Config is the Manager's wiring and limits. Zero durations and counts take the
@@ -366,6 +369,8 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 		s.failedAt[k] = now
 		return nil, nil, nil, fmt.Errorf("%w: start ffmpeg: %w", ErrEncoder, err)
 	}
+	m.cfg.Logger.Debug("transcode: ffmpeg started",
+		"id", key.ID, "run", r.id, "start_segment", k+1, "pid", p.Pid())
 	r.proc = p
 	r.unregister = unregister
 	r.release = release
@@ -580,6 +585,39 @@ func (m *Manager) flush() {
 		m.events = m.events[1:]
 		m.mu.Unlock()
 		m.cfg.OnEvent(e)
+		m.logEvent(e)
+	}
+}
+
+// logEvent writes one lifecycle line per event, outside the Manager's lock so
+// a slow handler cannot stall planning: a start, a normal end and a reject are
+// Info; an error end is Warn with the redacted stderr tail. No line carries the
+// run's URL token or its ffmpeg argument list.
+func (m *Manager) logEvent(e Event) {
+	switch e.Kind {
+	case "start":
+		m.cfg.Logger.Info("transcode: run started",
+			"id", e.ID, "run", e.RunID, "start_segment", e.StartSegment, "running", e.Running)
+	case "end":
+		attrs := []any{
+			"id", e.ID, "run", e.RunID, "reason", e.Reason,
+			"start_segment", e.StartSegment, "segments", e.Segments,
+			"duration", e.Duration, "running", e.Running,
+		}
+		if e.Reason != reasonError {
+			m.cfg.Logger.Info("transcode: run ended", attrs...)
+			return
+		}
+		if e.Err != nil {
+			attrs = append(attrs, "err", e.Err)
+		}
+		if e.stderrTail != "" {
+			attrs = append(attrs, "stderr", e.stderrTail)
+		}
+		m.cfg.Logger.Warn("transcode: run failed", attrs...)
+	case "reject":
+		m.cfg.Logger.Info("transcode: busy",
+			"id", e.ID, "start_segment", e.StartSegment, "running", e.Running)
 	}
 }
 

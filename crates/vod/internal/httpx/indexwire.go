@@ -21,7 +21,6 @@ package httpx
 import (
 	"context"
 	"errors"
-	"log"
 	"slices"
 	"sync"
 	"time"
@@ -199,7 +198,7 @@ func (e *Engine) loadIndexed(ctx context.Context, f source.File, id, version, ke
 	load := indexLoad{source: "parse"}
 	if blob, ok, err := e.index.Get(ctx, id, version); err != nil {
 		if ctx.Err() == nil {
-			log.Printf("vod: index read %q: %v", id, err)
+			e.slogger().Warn("vod: index read failed", "id", id, "err", err)
 		}
 	} else if ok {
 		if asset, derr := DecodeIndex(blob); derr == nil && asset.FileSize == f.Size() {
@@ -229,7 +228,7 @@ func (e *Engine) queueIndexWrite(id, version string, asset *Asset) *indexSave {
 	blob, err := EncodeIndex(asset)
 	if err != nil {
 		if !errors.Is(err, ErrIndexUnsupported) {
-			log.Printf("vod: index encode %q: %v", id, err)
+			e.slogger().Warn("vod: index encode failed", "id", id, "err", err)
 		}
 		return nil
 	}
@@ -241,7 +240,7 @@ func (e *Engine) queueIndexWrite(id, version string, asset *Asset) *indexSave {
 		defer cancel()
 		ok := true
 		if err := e.index.Put(ctx, id, version, "matroska", blob); err != nil {
-			log.Printf("vod: index write %q: %v", id, err)
+			e.slogger().Warn("vod: index write failed", "id", id, "err", err)
 			ok = false
 		}
 		saved.ok = ok

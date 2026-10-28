@@ -179,6 +179,25 @@ Events carry no URLs, tokens or storage identifiers. Hooks run synchronously and
 outside every engine lock; a panic is recovered, logged through `Logger`, and
 never fails the request.
 
+## Logging
+
+vod logs through `Options.Logger` and respects its handler's level; there is no
+separate vod setting. Lines carry structured attributes, never a URL token, a
+storage identifier or the ffmpeg argument list.
+
+| Line | Level |
+|---|---|
+| one per request: method, id, kind, status, bytes, duration (segment number and Range when set) | `Debug` for 2xx/304, `Info` for 4xx, `Error` for 5xx |
+| a body write that failed after a success status | `Warn` |
+| transcode run start, normal end, refused (busy) run | `Info` |
+| transcode run that failed, with the redacted stderr tail | `Warn` |
+| ffmpeg spawn | `Debug` |
+| index read, encode or write failure (the file is then parsed cold) | `Warn` |
+| subtitle track dropped over the cue or byte cap, or unreadable | `Warn` |
+
+A request the client cancelled before any response gets no line. Hooks remain
+the structured-event channel; the log is the operational one.
+
 ## Persistent MKV index
 
 ```go
