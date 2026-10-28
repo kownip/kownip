@@ -522,6 +522,19 @@ separate, later item; this one does not depend on it.
 - **Docs (2026-10-28)**: `docs/api.md` §3 (`Track.RawSubtitle`) and §6 ("Raw
   subtitle files", both `.ass` and `.sup`), `docs/library.md` ("Raw subtitle
   files") and the README curl example.
+- **Real consumers (2026-10-28)**: tried: ffprobe/ffmpeg (Homebrew) `-f sup`
+  demuxer on `avc_aac_pgs.mkv`'s served `sub-t1.sup`: all 24 segments demux,
+  stream is `hdmv_pgs_subtitle` 1920x1080, and the six display-set PTS values
+  (225000, 450000, 810000, 990000, 1170000, 1305000 ticks = 2.5, 5, 9, 11, 13,
+  14.5 s) match. Pinned by `TestSubtitlePGSFFmpegDemux` (skips without
+  ffprobe; runs in `go-test`, so in `make ci`). The ffmpeg `hdmv_pgs_subtitle`
+  decoder also renders the caption bitmap (checked once by hand through
+  `overlay` on a colour source, on mkvextract's byte-identical file). Not
+  tried: caption on/off timing through ffmpeg's `overlay` (sub2video showed the
+  first caption early, so it is not a reliable timing oracle), mpv (not
+  installed), VLC (installed, not driven), libpgs-js, ExoPlayer, JASSUB-style
+  browser renderers. The `.sup` route is therefore verified against ffmpeg's
+  parser only, not played in a player.
 
 ### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
 
