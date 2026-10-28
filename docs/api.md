@@ -39,9 +39,9 @@ before the endpoint exists in moss. Prism enforces the placeholder security
 schemes, so send any bearer token (`-H "Authorization: Bearer x"`) or it
 answers 401. Moss itself checks nothing yet.
 
-The linter reports six warnings: no `license`, a localhost server URL, and
-four operations without a documented 4xx response. They are known and left as
-they are.
+The linter reports six warnings: the placeholder `license` has no identifier or
+URL, the server URL is localhost, and four operations have no documented 4xx
+response. They are known and left as they are.
 
 ## Change an endpoint
 

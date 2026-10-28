@@ -32,7 +32,7 @@ A first session, with a media directory of movies named like `Dune (2021).mkv`:
 curl -s -X POST localhost:8080/api/v1/libraries \
   -d '{"name":"Films","kind":"movies","root_path":"/media/films"}'     # -> {"id": "<lib>", ...}
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/scan              # -> a running job
-curl -s localhost:8080/api/v1/libraries/<lib>/scan                      # poll until "succeeded"
+curl -s localhost:8080/api/v1/libraries/<lib>/scan                      # poll until "completed"
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # manual, needs a TMDB key
 curl -s -X PATCH localhost:8080/api/v1/libraries/<lib> -d '{"scan_interval_s":3600}'  # rescan hourly; 0 = manual
 curl -s -X DELETE localhost:8080/api/v1/libraries/<lib>                   # 204; 409 while a scan runs

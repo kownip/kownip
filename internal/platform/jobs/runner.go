@@ -25,7 +25,7 @@ const (
 	// queued; the state is reserved for a future queue.
 	StateQueued    State = "queued"
 	StateRunning   State = "running"
-	StateSucceeded State = "succeeded"
+	StateCompleted State = "completed"
 	StateFailed    State = "failed"
 	StateCanceled  State = "canceled"
 )
@@ -67,7 +67,7 @@ type run struct {
 type Runner struct {
 	MaxHistory int          // jobs remembered, running ones never forgotten; set before first use
 	Logger     *slog.Logger // failures are logged here
-	// OnFinish, when set, is called once for each job that succeeds, fails or
+	// OnFinish, when set, is called once for each job that completes, fails or
 	// is canceled, with its final state. It runs after the state is stored and
 	// outside the runner's lock, so it may call back into the runner. Set it
 	// before the first Start.
@@ -147,7 +147,7 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelFunc, job *Jo
 	job.FinishedAt = r.now()
 	switch {
 	case err == nil:
-		job.State = StateSucceeded
+		job.State = StateCompleted
 	case ctx.Err() != nil:
 		job.State = StateCanceled
 	default:

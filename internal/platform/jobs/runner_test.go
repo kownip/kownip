@@ -73,7 +73,7 @@ func TestRunnerRunsJob(t *testing.T) {
 	}
 
 	job := waitDone(t, r, started.ID)
-	if job.State != StateSucceeded || job.Result != "done" || job.Progress != 2 || job.Error != "" || job.FinishedAt.IsZero() {
+	if job.State != StateCompleted || job.Result != "done" || job.Progress != 2 || job.Error != "" || job.FinishedAt.IsZero() {
 		t.Errorf("job = %+v", job)
 	}
 	if latest, ok := r.Latest("scan", "lib1"); !ok || latest.ID != started.ID {
@@ -107,7 +107,7 @@ func TestRunnerOneJobPerKindAndKey(t *testing.T) {
 
 	close(release)
 	for _, id := range []string{first.ID, otherKey.ID, otherKind.ID} {
-		if job := waitDone(t, r, id); job.State != StateSucceeded {
+		if job := waitDone(t, r, id); job.State != StateCompleted {
 			t.Errorf("job %s = %+v", id, job)
 		}
 	}
@@ -161,7 +161,7 @@ func TestRunnerRecoversFromPanic(t *testing.T) {
 	if err != nil {
 		t.Fatalf("runner unusable after a panic: %v", err)
 	}
-	if job := waitDone(t, r, again.ID); job.State != StateSucceeded {
+	if job := waitDone(t, r, again.ID); job.State != StateCompleted {
 		t.Errorf("job after panic = %+v", job)
 	}
 }
@@ -249,12 +249,12 @@ func TestRunnerOnFinishFiresOncePerFinishedJob(t *testing.T) {
 		finished = append(finished, j)
 	}
 
-	succeeded, _ := r.Start("scan", "a", func(context.Context, func(any)) (any, error) { return "done", nil })
+	completed, _ := r.Start("scan", "a", func(context.Context, func(any)) (any, error) { return "done", nil })
 	failed, _ := r.Start("scan", "b", func(context.Context, func(any)) (any, error) {
 		return "partial", errors.New("disk on fire")
 	})
 	canceled, _ := r.Start("scan", "c", blocked(make(chan struct{})))
-	waitDone(t, r, succeeded.ID)
+	waitDone(t, r, completed.ID)
 	waitDone(t, r, failed.ID)
 	r.Cancel(canceled.ID)
 	waitDone(t, r, canceled.ID)
@@ -265,7 +265,7 @@ func TestRunnerOnFinishFiresOncePerFinishedJob(t *testing.T) {
 	if len(finished) != 3 {
 		t.Fatalf("OnFinish called %d times, want 3: %+v", len(finished), finished)
 	}
-	want := map[string]State{succeeded.ID: StateSucceeded, failed.ID: StateFailed, canceled.ID: StateCanceled}
+	want := map[string]State{completed.ID: StateCompleted, failed.ID: StateFailed, canceled.ID: StateCanceled}
 	seen := map[string]bool{}
 	for _, j := range finished {
 		if seen[j.ID] {
@@ -329,7 +329,7 @@ func TestCountQueued(t *testing.T) {
 		{ID: "a", State: StateQueued},
 		{ID: "b", State: StateRunning},
 		{ID: "c", State: StateQueued},
-		{ID: "d", State: StateSucceeded},
+		{ID: "d", State: StateCompleted},
 	}
 	if got := CountQueued(jobs); got != 2 {
 		t.Errorf("CountQueued = %d, want 2", got)

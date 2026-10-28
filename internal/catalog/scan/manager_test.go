@@ -54,7 +54,7 @@ func TestManagerRunsScanInBackground(t *testing.T) {
 	}
 
 	job := waitDone(t, m, started.ID)
-	if job.State != StateSucceeded || job.Error != "" {
+	if job.State != StateCompleted || job.Error != "" {
 		t.Fatalf("job = %+v", job)
 	}
 	if job.Result.Added != 2 || job.Result.Found != 2 {
@@ -107,12 +107,12 @@ func TestManagerAllowsOneScanPerLibrary(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Start on another library: %v", err)
 	}
-	if job := waitDone(t, m, otherJob.ID); job.State != StateSucceeded {
+	if job := waitDone(t, m, otherJob.ID); job.State != StateCompleted {
 		t.Errorf("other library job = %+v", job)
 	}
 
 	close(f.engine.gate)
-	if job := waitDone(t, m, first.ID); job.State != StateSucceeded || job.Result.Added != 2 {
+	if job := waitDone(t, m, first.ID); job.State != StateCompleted || job.Result.Added != 2 {
 		t.Errorf("first job = %+v", job)
 	}
 }
@@ -199,6 +199,30 @@ func TestManagerReportsFailures(t *testing.T) {
 	job := waitDone(t, m, started.ID)
 	if job.State != StateFailed || job.Error == "" {
 		t.Errorf("job = %+v, want failed with a message", job)
+	}
+}
+
+func TestManagerAllFilesFailedScanCompletes(t *testing.T) {
+	f := newFixture(t)
+	f.write("Dune (2021).mkv", "aa")
+	f.write("Arrival (2016).mkv", "bb")
+	f.engine.failPaths["Dune (2021).mkv"] = true
+	f.engine.failPaths["Arrival (2016).mkv"] = true
+	m, _ := f.manager()
+
+	started, err := m.Start(context.Background(), f.lib.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	job := waitDone(t, m, started.ID)
+	if job.State != StateCompleted || job.Error != "" {
+		t.Fatalf("job = %+v, want completed without an error", job)
+	}
+	if job.Result.FailedTotal != 2 || len(job.Result.Failed) != 2 {
+		t.Errorf("Result = %+v, want both files reported as failed", job.Result)
+	}
+	if job.Result.Added != 2 {
+		t.Errorf("Result.Added = %d, want 2", job.Result.Added)
 	}
 }
 

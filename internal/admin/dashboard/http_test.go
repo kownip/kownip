@@ -42,7 +42,7 @@ func sources() Sources {
 			return []jobs.Job{
 				{ID: "j4", State: jobs.StateQueued},
 				{ID: "j3", State: jobs.StateRunning},
-				{ID: "j2", State: jobs.StateSucceeded},
+				{ID: "j2", State: jobs.StateCompleted},
 				{ID: "j1", State: jobs.StateRunning},
 			}
 		},

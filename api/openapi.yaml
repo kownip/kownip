@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.9.0
+  version: 0.10.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -24,6 +24,8 @@ info:
     are `{"items": [...]}` and are `[]`, never `null`. Pagination is cursor
     based. Ids are opaque UUID strings. Within v1 only additive changes are
     made.
+  # The license is undecided; this placeholder only completes the info object.
+  license: { name: "Unlicensed (placeholder)" }
 servers:
   - url: http://localhost:8080
     description: Default local address; set by moss config.
@@ -917,6 +919,10 @@ components:
         scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
     LibraryPatch:
       type: object
+      description: |
+        Fields that can be changed after a library is created. `kind` and
+        `root_path` are intentionally not patchable: to change either, delete
+        the library and create a new one.
       additionalProperties: false
       minProperties: 1
       properties:
@@ -937,6 +943,11 @@ components:
         `scan` and `metadata` jobs are never `queued`; the state is reserved for
         a future queue and clients should already accept it. A queued job has
         no `started_at`; it is set when the job begins running.
+
+        `completed` means the job ran to the end. Per-file failures are
+        reported in `result.failed` / `result.failed_total` and do not change
+        the state. `failed` means the job itself could not run to the end (an
+        error such as a missing root, or a crash). `canceled` is unchanged.
       required: [id, kind, key, state, created_at]
       properties:
         id: { type: string }
@@ -953,8 +964,10 @@ components:
           description: |
             `queued` means accepted but not started yet. The current server
             starts jobs at once, so it does not produce `queued` for scan or
-            metadata jobs.
-          enum: [queued, running, succeeded, failed, canceled]
+            metadata jobs. `completed` means the job ran to the end, even if
+            some files failed; see the schema description for the difference
+            from `failed`.
+          enum: [queued, running, completed, failed, canceled]
         created_at:
           type: string
           format: date-time
