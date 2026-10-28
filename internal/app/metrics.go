@@ -16,7 +16,8 @@ var scanOutcomes = []string{"added", "updated", "unchanged", "restored", "remove
 
 // recordJobs registers the job metrics and returns the runner's OnFinish hook,
 // which counts every finished job by kind and state, times it, and adds up the
-// files a scan saw by outcome.
+// files a scan saw by outcome. Paused jobs are not finished and never reach the
+// hook, so the state label carries only completed, failed and canceled.
 func recordJobs(reg *metrics.Registry) func(jobs.Job) {
 	finished := reg.NewCounterVec("moss_jobs_total", "Background jobs finished, by kind and final state.", "kind", "state")
 	duration := reg.NewHistogramVec("moss_job_duration_seconds", "Background job duration in seconds, by kind.", jobBuckets, "kind")

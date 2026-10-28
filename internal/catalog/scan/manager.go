@@ -16,13 +16,14 @@ type State = jobs.State
 const (
 	StateQueued    = jobs.StateQueued
 	StateRunning   = jobs.StateRunning
+	StatePaused    = jobs.StatePaused
 	StateCompleted = jobs.StateCompleted
 	StateFailed    = jobs.StateFailed
 	StateCanceled  = jobs.StateCanceled
 )
 
-// ErrAlreadyRunning is returned by Start when the library has a scan queued or
-// running; the Job returned alongside it is that job.
+// ErrAlreadyRunning is returned by Start when the library has a scan queued,
+// running or paused; the Job returned alongside it is that job.
 var ErrAlreadyRunning = jobs.ErrAlreadyRunning
 
 // Job is a snapshot of one scan run.
@@ -31,8 +32,8 @@ type Job struct {
 	LibraryID  string    `json:"library_id"`
 	State      State     `json:"state"`
 	CreatedAt  time.Time `json:"created_at"`           // when the scan was accepted
-	StartedAt  time.Time `json:"started_at,omitzero"`  // zero while queued
-	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while running
+	StartedAt  time.Time `json:"started_at,omitzero"`  // first start; zero while queued
+	FinishedAt time.Time `json:"finished_at,omitzero"` // zero while queued, running or paused
 	Progress   Progress  `json:"progress"`             // latest, updated while running
 	Result     Result    `json:"result"`               // set when the scan ends, even if it failed part-way
 	Error      string    `json:"error,omitempty"`      // set when State is failed
@@ -51,8 +52,8 @@ func NewManager(scanner *Scanner, runner *jobs.Runner) *Manager {
 }
 
 // Start begins scanning the library in the background and returns at once. If
-// that library already has a scan queued or running it returns that job and
-// ErrAlreadyRunning. ctx only covers the up-front library lookup; the scan
+// that library already has a scan queued, running or paused it returns that job
+// and ErrAlreadyRunning. ctx only covers the up-front library lookup; the scan
 // itself outlives the caller's request.
 func (m *Manager) Start(ctx context.Context, libraryID string) (Job, error) {
 	if _, err := m.scanner.store.GetLibrary(ctx, libraryID); err != nil {
@@ -85,8 +86,8 @@ func (m *Manager) Latest(libraryID string) (Job, bool) {
 	return fromJob(job), true
 }
 
-// Cancel asks a queued or running scan to stop. It reports whether the job was
-// a scan.
+// Cancel asks a queued, running or paused scan to stop. It reports whether the
+// job was a scan.
 func (m *Manager) Cancel(id string) bool {
 	if _, ok := m.Get(id); !ok {
 		return false

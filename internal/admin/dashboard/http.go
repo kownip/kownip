@@ -110,6 +110,7 @@ type libraryJSON = libapi.LibraryJSON
 
 type jobsJSON struct {
 	Running int        `json:"running"`
+	Paused  int        `json:"paused"`
 	Queued  int        `json:"queued"`
 	Recent  []jobs.Job `json:"recent"`
 }
@@ -275,6 +276,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	}
 	resp.Jobs = &jobsJSON{
 		Running: running,
+		Paused:  jobs.CountPaused(all),
 		Queued:  jobs.CountQueued(all),
 		Recent:  append([]jobs.Job{}, recent...),
 	}

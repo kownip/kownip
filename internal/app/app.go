@@ -257,14 +257,18 @@ func (a *App) Close() error {
 	return errors.Join(engineErr, a.Activity.Close(), a.DB.Close())
 }
 
-// Busy reports whether a scan or metadata refresh is queued or running for the
-// library, so it is not deleted underneath the job.
+// Busy reports whether a scan or metadata refresh is queued, running or paused
+// for the library, so it is not deleted underneath the job.
 func (a *App) Busy(libraryID string) bool {
-	if j, ok := a.Scans.Latest(libraryID); ok && (j.State == jobs.StateRunning || j.State == jobs.StateQueued) {
+	if j, ok := a.Scans.Latest(libraryID); ok && activeState(j.State) {
 		return true
 	}
-	if j, ok := a.Metadata.Latest(libraryID); ok && (j.State == jobs.StateRunning || j.State == jobs.StateQueued) {
+	if j, ok := a.Metadata.Latest(libraryID); ok && activeState(j.State) {
 		return true
 	}
 	return false
+}
+
+func activeState(state jobs.State) bool {
+	return state == jobs.StateQueued || state == jobs.StateRunning || state == jobs.StatePaused
 }

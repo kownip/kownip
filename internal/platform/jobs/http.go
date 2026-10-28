@@ -13,13 +13,15 @@ const (
 	maxLogLimit     = 500
 )
 
-// Routes registers the endpoints that list, inspect and cancel jobs of every
+// Routes registers the endpoints that list, inspect and control jobs of every
 // kind. Features add their own routes for starting and typed status.
 func (r *Runner) Routes(rt api.Router) {
 	rt.Handle("GET /api/v1/jobs", api.Handle(r.handleList, r.Logger))
 	rt.Handle("GET /api/v1/jobs/{id}", api.Handle(r.handleGet, r.Logger))
 	rt.Handle("GET /api/v1/jobs/{id}/logs", api.Handle(r.handleLogs, r.Logger))
 	rt.Handle("POST /api/v1/jobs/{id}/cancel", api.Handle(r.handleCancel, r.Logger))
+	rt.Handle("POST /api/v1/jobs/{id}/pause", api.Handle(r.handlePause, r.Logger))
+	rt.Handle("POST /api/v1/jobs/{id}/resume", api.Handle(r.handleResume, r.Logger))
 }
 
 func (r *Runner) handleList(w http.ResponseWriter, _ *http.Request) error {
@@ -94,6 +96,33 @@ func (r *Runner) handleCancel(w http.ResponseWriter, req *http.Request) error {
 		return api.Conflict("not_running", "job is already %s", job.State).WithDetails(job)
 	}
 	// Cancellation is asynchronous: the job leaves "running" once it stops.
+	api.WriteJSON(w, http.StatusAccepted, job)
+	return nil
+}
+
+func (r *Runner) handlePause(w http.ResponseWriter, req *http.Request) error {
+	id := req.PathValue("id")
+	job, ok := r.Get(id)
+	if !ok {
+		return api.NotFound("job not found")
+	}
+	if !r.Pause(id) {
+		return api.Conflict("not_running", "job is already %s", job.State).WithDetails(job)
+	}
+	// Pausing a running job is asynchronous: it becomes "paused" once it stops.
+	api.WriteJSON(w, http.StatusAccepted, job)
+	return nil
+}
+
+func (r *Runner) handleResume(w http.ResponseWriter, req *http.Request) error {
+	id := req.PathValue("id")
+	job, ok := r.Get(id)
+	if !ok {
+		return api.NotFound("job not found")
+	}
+	if !r.Resume(id) {
+		return api.Conflict("not_paused", "job is %s, not paused", job.State).WithDetails(job)
+	}
 	api.WriteJSON(w, http.StatusAccepted, job)
 	return nil
 }

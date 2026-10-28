@@ -16,13 +16,13 @@ func (m *Manager) Routes(r api.Router) {
 }
 
 // handleStart begins a refresh and returns the job at once (202). A refresh
-// queued or running for the library is a 409 carrying that job.
+// queued, running or paused for the library is a 409 carrying that job.
 func (m *Manager) handleStart(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	job, err := m.StartLibrary(r.Context(), id)
 	switch {
 	case errors.Is(err, ErrAlreadyRunning):
-		return api.Conflict("already_running", "a metadata refresh is already queued or running for this library").WithDetails(job)
+		return api.Conflict("already_running", "a metadata refresh is already queued, running or paused for this library").WithDetails(job)
 	case errors.Is(err, catalog.ErrNotFound):
 		return api.NotFound("library not found")
 	case errors.Is(err, ErrUnsupportedLibrary):
