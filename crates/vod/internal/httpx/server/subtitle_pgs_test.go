@@ -214,6 +214,67 @@ func TestSubtitlePGSBody(t *testing.T) {
 	}
 }
 
+// TestSubtitlePGSFFmpegDemux decodes the served .sup as a subtitle stream rather
+// than as our own record format: ffprobe must accept it with -f sup and report
+// one packet per segment, with the fixture's six display-set PTS values in
+// order. mkvextract's own .sup gives the same 24 packets with this command.
+func TestSubtitlePGSFFmpegDemux(t *testing.T) {
+	ffprobe, err := exec.LookPath("ffprobe")
+	if err != nil {
+		t.Skip("ffprobe not on PATH")
+	}
+	dir := pgsCorpusDir(t)
+	rig := newAttachmentRig(t, dir)
+	rec := rig.serve(http.MethodGet, "/hls/"+pgsFixture+"/sub-t1.sup", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status %d: %s", rec.Code, rec.Body.String())
+	}
+	body := rec.Body.Bytes()
+	path := filepath.Join(t.TempDir(), "o.sup")
+	if err := os.WriteFile(path, body, 0o644); err != nil {
+		t.Fatal(err)
+	}
+	out, err := exec.Command(ffprobe, "-v", "error", "-f", "sup",
+		"-show_packets", "-show_entries", "packet=pts", "-of", "csv", path).Output()
+	if err != nil {
+		t.Fatalf("ffprobe cannot demux the served body: %v", err)
+	}
+	var pts []uint32
+	for _, line := range strings.Split(strings.TrimSpace(string(out)), "\n") {
+		if line == "" {
+			continue
+		}
+		fields := strings.Split(line, ",")
+		if len(fields) != 2 || fields[0] != "packet" {
+			t.Fatalf("ffprobe line %q, want packet,<pts>", line)
+		}
+		v, err := strconv.ParseUint(fields[1], 10, 32)
+		if err != nil {
+			t.Fatalf("ffprobe line %q: %v", line, err)
+		}
+		pts = append(pts, uint32(v))
+	}
+	if segs := parseSUP(t, body); len(pts) != len(segs) {
+		t.Errorf("ffprobe saw %d packets, want %d segments", len(pts), len(segs))
+	}
+	// One packet per record, so the repeats are the segments of a display set;
+	// the distinct PTS values are the caption starts and clears.
+	var distinct []uint32
+	for _, p := range pts {
+		if len(distinct) == 0 || distinct[len(distinct)-1] != p {
+			distinct = append(distinct, p)
+		}
+	}
+	if len(distinct) != len(pgsShowTimes) {
+		t.Fatalf("ffprobe saw %d distinct PTS values, want %d (%v)", len(distinct), len(pgsShowTimes), distinct)
+	}
+	for i := range distinct {
+		if distinct[i] != pgsShowTimes[i] {
+			t.Errorf("ffprobe packet group %d PTS = %d, want %d", i, distinct[i], pgsShowTimes[i])
+		}
+	}
+}
+
 // TestSubtitlePGSRange pins the Range behaviour the .ass route also inherits
 // from writeResponse: a byte range is a 206 slice of the same body.
 func TestSubtitlePGSRange(t *testing.T) {
