@@ -94,11 +94,16 @@ func main() {
 		"segment cache cap in bytes (0 = 4 GiB from disk, 512 MiB in memory)")
 	transcodeMax := flag.Int("transcode-max", 0,
 		"maximum concurrent ffmpeg processes (0 = unlimited)")
+	logLevel := flag.String("log-level", "info",
+		"minimum level of vod's own log: debug, info, warn or error (debug logs every request)")
 	flag.Parse()
 
 	logger := log.New(os.Stderr, "vod: ", log.LstdFlags|log.Lmicroseconds)
-	// Options.Logger is a *slog.Logger; emit the same text lines to stderr.
-	slogger := slog.New(slog.NewTextHandler(os.Stderr, nil))
+	level, err := parseLogLevel(*logLevel)
+	if err != nil {
+		logger.Fatalf("%v", err)
+	}
+	slogger := slog.New(slog.NewTextHandler(os.Stderr, &slog.HandlerOptions{Level: level}))
 	if *cacheValidate {
 		logger.Printf("-cache-validate is deprecated: cache validation is always on (see -revalidate)")
 	}
@@ -180,6 +185,22 @@ func main() {
 		logger.Printf("close: %v", err)
 	}
 	logger.Printf("stopped")
+}
+
+// parseLogLevel maps -log-level to a slog level. An unknown word is an error,
+// not a silent fallback to Info.
+func parseLogLevel(s string) (slog.Level, error) {
+	switch strings.ToLower(strings.TrimSpace(s)) {
+	case "debug":
+		return slog.LevelDebug, nil
+	case "info":
+		return slog.LevelInfo, nil
+	case "warn":
+		return slog.LevelWarn, nil
+	case "error":
+		return slog.LevelError, nil
+	}
+	return 0, fmt.Errorf("-log-level %q: want debug, info, warn or error", s)
 }
 
 // openIndexDB opens (and creates when absent) the SQLite database behind

@@ -2,13 +2,14 @@ package main
 
 import (
 	"errors"
-
-	"github.com/kownip/vod"
+	"log/slog"
 	"net/http"
 	"net/http/httptest"
 	"os/exec"
 	"path/filepath"
 	"testing"
+
+	"github.com/kownip/vod"
 )
 
 // TestTranscodeOptions pins the transcode flags: no -ffmpeg disables
@@ -68,6 +69,34 @@ func TestOpenIndexDB(t *testing.T) {
 
 	if _, err := openIndexDB(filepath.Join(t.TempDir(), "missing", "dir", "index.db")); err == nil {
 		t.Error("openIndexDB on a nonexistent directory succeeded")
+	}
+}
+
+// TestParseLogLevel pins -log-level: the four slog levels in any case, and an
+// error for anything else rather than a silent fallback.
+func TestParseLogLevel(t *testing.T) {
+	for _, tc := range []struct {
+		in   string
+		want slog.Level
+	}{
+		{"debug", slog.LevelDebug},
+		{"DEBUG", slog.LevelDebug},
+		{"info", slog.LevelInfo},
+		{"warn", slog.LevelWarn},
+		{"WARN", slog.LevelWarn},
+		{"error", slog.LevelError},
+	} {
+		got, err := parseLogLevel(tc.in)
+		if err != nil {
+			t.Errorf("parseLogLevel(%q): %v", tc.in, err)
+			continue
+		}
+		if got != tc.want {
+			t.Errorf("parseLogLevel(%q) = %v, want %v", tc.in, got, tc.want)
+		}
+	}
+	if _, err := parseLogLevel("trace"); err == nil {
+		t.Error("parseLogLevel(trace) succeeded, want an error")
 	}
 }
 
