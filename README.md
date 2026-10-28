@@ -89,6 +89,28 @@ endpoint. `/video/` is the vod media handler and only answers to the signed link
 returns (valid for `MOSS_PLAYBACK_LINK_TTL`, default 6h; a signed link is not authentication), `/healthz` the health check; nothing else is
 served yet.
 
+## Mock server
+
+`cmd/moss-mock` serves the whole `/api/v1` contract from fake in-memory data, for debugging
+UI screens that real moss only reaches slowly (hours-long scans, queued or failing jobs, a
+40 000 item library). It runs the real job runner with scripted scan and metadata jobs, never
+touches a database or library root, and is not linked into `cmd/moss`.
+
+```
+go run ./cmd/moss-mock --scenario slow-scan --speed 20
+```
+
+Flags (env `MOSS_MOCK_ADDR`, `_SEED`, `_SPEED`, `_SCENARIO` give the defaults): `--addr`
+(`127.0.0.1:8081`), `--seed` (same seed, same ids and titles), `--speed` (multiplier for fake
+durations), `--scenario`, `--libraries`, `--items-per-library`.
+
+Scenarios: `healthy`, `slow-scan`, `scan-fails`, `metadata-provider-down`, `disk-nearly-full`,
+`many-streams`, `empty-server`. Switch at runtime with `POST /__mock/scenario`, change speed
+with `POST /__mock/speed`, `POST /__mock/reset`, start a scripted job with `POST /__mock/jobs`;
+`GET /__mock/` lists them with curl examples. Point KOW at it with
+`MOSS_URL=http://127.0.0.1:8081`. A contract test (`internal/mock/server`) fails when the mock
+does not serve a spec route or a response does not validate against the spec.
+
 ## Development and testing
 
 `go test ./...` runs the suite against in-memory SQLite and needs nothing else. The store
