@@ -244,6 +244,9 @@ func (r *Runner) execute(ctx context.Context, cancel context.CancelCauseFunc, jo
 		job.logs.add("error", "job failed", r.now(), map[string]any{"error": err.Error()})
 		r.Logger.Error("job failed", "kind", job.Kind, "key", job.Key, "job", job.ID, "error", err)
 	}
+	// A stream must notice the final state even when the job wrote no last
+	// line, so wake it here while the state is already updated.
+	job.logs.touch()
 	k := key{job.Kind, job.Key}
 	delete(r.running, k)
 	if job.State != StatePaused {

@@ -46,18 +46,46 @@ type logRing struct {
 	start   int
 	seq     int64
 	dropped int64
+	// wake is closed and replaced on every change so a stream waiting on the
+	// old channel wakes up. Holding the lock while taking it closes the race
+	// between a snapshot and the wait.
+	wake chan struct{}
 }
 
 func newLogRing(limit int) *logRing {
 	if limit < 1 {
 		limit = 1
 	}
-	return &logRing{limit: limit}
+	return &logRing{limit: limit, wake: make(chan struct{})}
+}
+
+// touch wakes every stream waiting on the ring. Callers hold mu, or they call
+// touch instead when only the job state changed.
+func (l *logRing) notifyLocked() {
+	close(l.wake)
+	l.wake = make(chan struct{})
+}
+
+// touch wakes every stream waiting on the ring without adding an entry, for
+// example when the job reaches a terminal state.
+func (l *logRing) touch() {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.notifyLocked()
+}
+
+// wait returns a channel that is closed on the next change. Take it before
+// reading a snapshot so a change in between does not go unnoticed.
+func (l *logRing) wait() <-chan struct{} {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	return l.wake
 }
 
 func (l *logRing) add(level, message string, at time.Time, fields map[string]any) {
 	l.mu.Lock()
 	defer l.mu.Unlock()
+	defer l.notifyLocked()
 	l.seq++
 	if len(l.buf) < l.limit {
 		l.buf = append(l.buf, LogEntry{Seq: l.seq, Time: at, Level: level, Message: message, Fields: fields})

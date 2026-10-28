@@ -20,8 +20,16 @@ A job writes to a bounded in-memory ring of `{seq, time, level, message, fields}
 entries, discarded with the job (`MaxHistory`). `GET /api/v1/jobs/{id}/logs`
 polls it with `after` (the last `seq` seen) and `limit` (1-500, default 100);
 the response carries `items`, `next` for the following poll and `dropped`, the
-number of entries the ring has overwritten. Polling is the only read: there is
-no stream yet.
+number of entries the ring has overwritten.
+
+Sending `Accept: text/event-stream` streams the same entries instead. Each
+entry is one `event: log` with the entry JSON as `data` and its `seq` as `id`;
+reconnecting with `Last-Event-ID` (or `after`) resumes where the client
+stopped, and one `event: dropped` with `{"dropped": n}` comes first when the
+ring overwrote unseen entries. Quiet streams get a `: keepalive` comment every
+15 seconds and the stream ends with `event: end` carrying the final job state,
+`{"state": "completed"}` for example. A `queued` or `paused` job keeps the
+stream open.
 
 The log is readable in every state: a `queued` job has an empty one until it
 starts, and a job canceled before it started has a single cancellation line.

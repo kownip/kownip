@@ -1,9 +1,15 @@
 package jobs
 
 import (
+	"encoding/json"
+	"fmt"
+	"math"
+	"mime"
 	"net/http"
 	"net/url"
 	"strconv"
+	"strings"
+	"time"
 
 	"github.com/kownip/moss/internal/platform/api"
 )
@@ -12,6 +18,10 @@ const (
 	defaultLogLimit = 100
 	maxLogLimit     = 500
 )
+
+// logHeartbeat is how often a quiet log stream writes a comment line. It is a
+// variable so tests can shorten it.
+var logHeartbeat = 15 * time.Second
 
 // Routes registers the endpoints that list, inspect and control jobs of every
 // kind. Features add their own routes for starting and typed status.
@@ -38,8 +48,9 @@ func (r *Runner) handleGet(w http.ResponseWriter, req *http.Request) error {
 	return nil
 }
 
-// handleLogs serves one page of a job's log ring. Clients poll with the
-// previous response's next value as after.
+// handleLogs serves a job's log ring. With Accept: text/event-stream it
+// streams events until the job ends; otherwise it returns one page and
+// clients poll with the previous response's next value as after.
 func (r *Runner) handleLogs(w http.ResponseWriter, req *http.Request) error {
 	id := req.PathValue("id")
 	// Parse the query ourselves so a malformed one is a 400 instead of
@@ -65,8 +76,146 @@ func (r *Runner) handleLogs(w http.ResponseWriter, req *http.Request) error {
 	if badQuery != nil {
 		return badQuery
 	}
-	api.WriteJSON(w, http.StatusOK, page)
-	return nil
+	if !wantsStream(req) {
+		api.WriteJSON(w, http.StatusOK, page)
+		return nil
+	}
+	// Resume after Last-Event-ID when the client reconnects, else after the
+	// query parameter. Both are validated before any stream headers go out.
+	if raw := req.Header.Get("Last-Event-ID"); raw != "" {
+		if after, err = parseAfter(raw); err != nil {
+			return api.BadRequest("invalid_last_event_id", "Last-Event-ID must be a non-negative integer")
+		}
+	}
+	return r.streamLogs(w, req, id, after)
+}
+
+// wantsStream reports whether the client asked for server-sent events.
+func wantsStream(req *http.Request) bool {
+	for _, part := range strings.Split(req.Header.Get("Accept"), ",") {
+		mediaType, _, err := mime.ParseMediaType(strings.TrimSpace(part))
+		if err == nil && mediaType == "text/event-stream" {
+			return true
+		}
+	}
+	return false
+}
+
+// logStream returns the ring and current state of a job, or ok false when the
+// job was forgotten between the first lookup and the stream start.
+func (r *Runner) logStream(id string) (*logRing, State, bool) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	job, ok := r.jobs[id]
+	if !ok {
+		return nil, "", false
+	}
+	return job.logs, job.State, true
+}
+
+func isTerminal(state State) bool {
+	return state == StateCompleted || state == StateFailed || state == StateCanceled
+}
+
+// streamLogs replays the ring after after, then follows new entries until the
+// job ends or the client disconnects. Every event is flushed on its own so a
+// proxy does not hold the stream back.
+func (r *Runner) streamLogs(w http.ResponseWriter, req *http.Request, id string, after int64) error {
+	ring, _, ok := r.logStream(id)
+	if !ok {
+		return api.NotFound("job not found")
+	}
+	header := w.Header()
+	header.Set("Content-Type", "text/event-stream")
+	header.Set("Cache-Control", "no-cache")
+	header.Set("X-Accel-Buffering", "no")
+	rc := http.NewResponseController(w)
+	if err := rc.Flush(); err != nil {
+		return api.Errorf(http.StatusInternalServerError, "streaming_unsupported", "streaming is not supported")
+	}
+
+	heartbeat := time.NewTicker(logHeartbeat)
+	defer heartbeat.Stop()
+	announcedDropped := false
+	for {
+		// Take the wake channel before the snapshot so an entry added in
+		// between still wakes the select below.
+		wake := ring.wait()
+		entries, _, dropped := ring.snapshot(after, math.MaxInt)
+		if !announcedDropped {
+			announcedDropped = true
+			var missed int64
+			if len(entries) > 0 {
+				missed = entries[0].Seq - after - 1
+			}
+			if dropped > 0 && missed > 0 {
+				if err := writeEvent(w, rc, "", "dropped", map[string]int64{"dropped": missed}); err != nil {
+					return nil // mid-stream errors cannot change the status; just stop
+				}
+			}
+		}
+		for _, entry := range entries {
+			if err := writeEvent(w, rc, strconv.FormatInt(entry.Seq, 10), "log", entry); err != nil {
+				return nil
+			}
+			after = entry.Seq
+		}
+
+		_, state, ok := r.logStream(id)
+		if !ok {
+			return nil // the job was pruned from history; nothing left to follow
+		}
+		if isTerminal(state) {
+			// The job may have written its last line between the snapshot and
+			// the state read, so drain once more before ending.
+			entries, _, _ := ring.snapshot(after, math.MaxInt)
+			for _, entry := range entries {
+				if err := writeEvent(w, rc, strconv.FormatInt(entry.Seq, 10), "log", entry); err != nil {
+					return nil
+				}
+				after = entry.Seq
+			}
+			if err := writeEvent(w, rc, "", "end", map[string]State{"state": state}); err != nil {
+				return nil
+			}
+			return nil
+		}
+
+		select {
+		case <-wake:
+		case <-heartbeat.C:
+			if err := writeComment(w, rc, "keepalive"); err != nil {
+				return nil
+			}
+		case <-req.Context().Done():
+			return nil
+		}
+	}
+}
+
+// writeEvent writes one server-sent event and flushes it.
+func writeEvent(w http.ResponseWriter, rc *http.ResponseController, id, event string, data any) error {
+	body, err := json.Marshal(data)
+	if err != nil {
+		return err
+	}
+	if id != "" {
+		if _, err := fmt.Fprintf(w, "id: %s\n", id); err != nil {
+			return err
+		}
+	}
+	if _, err := fmt.Fprintf(w, "event: %s\ndata: %s\n\n", event, body); err != nil {
+		return err
+	}
+	return rc.Flush()
+}
+
+// writeComment writes one server-sent comment line and flushes it.
+func writeComment(w http.ResponseWriter, rc *http.ResponseController, text string) error {
+	if _, err := fmt.Fprintf(w, ": %s\n\n", text); err != nil {
+		return err
+	}
+	return rc.Flush()
 }
 
 func parseAfter(raw string) (int64, error) {
