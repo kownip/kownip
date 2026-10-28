@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.2.0
+  version: 0.6.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -80,15 +80,15 @@ paths:
         One call that gives KOW everything its
         first screen needs, so the browser does not stitch several calls
         together. Every field is built from data moss already has: the database
-        ping from `/healthz`, the job list, the activity ring and the library
-        list. Library item counts are not available today (the store has no
-        count queries), so they are not in this shape; add them here when the
-        store can answer them.
+        ping from `/healthz`, the job list, the activity ring, the library
+        list, per-library item counts, and the build and start time of the
+        running server.
 
         A section that cannot be built is reported in `unavailable` and left
-        out of the body, so one failing part does not hide the rest. Today only
-        `libraries` can fail this way. A database that does not answer shows as
-        `health.status: unhealthy` and the response is still 200.
+        out of the body, so one failing part does not hide the rest. Today
+        `libraries` and `library_counts` can fail this way. A database that
+        does not answer shows as `health.status: unhealthy` and the response is
+        still 200.
       tags: [admin]
       security:
         - adminToken: []
@@ -362,6 +362,39 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/jobs/{id}/logs:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getJobLogs
+      summary: Poll a job's log
+      description: |
+        Lines the job wrote to its in-memory log ring, oldest first. The ring
+        is bounded (500 entries by default) and is discarded with the job;
+        `dropped` counts entries that fell out of it. Poll with `after` set to
+        the previous response's `next` to read new lines. An `after` older than
+        the oldest retained entry returns from the oldest.
+      tags: [admin]
+      security: *adminOnly
+      parameters:
+        - name: after
+          in: query
+          description: Return only entries with a greater `seq`.
+          schema: { type: integer, format: int64, minimum: 0, default: 0 }
+        - name: limit
+          in: query
+          description: Maximum entries to return.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: One page of log entries.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/JobLogs" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/activity:
     get:
       operationId: listActivity
@@ -624,7 +657,23 @@ paths:
         "422":
           description: |
             Nothing the client can play (`cannot_play`). `details.reasons` is a
-            list of `UnavailableTrack`.
+            list of `UnavailableTrack`. A requested `burn_subtitle` that cannot
+            be served (transcoding disabled, or the engine cannot burn that
+            track) is refused here with the burned track's reason; there is no
+            fallback to playback without it.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: |
+            Transcoding is at capacity (`transcode_busy`). This is the only
+            retryable playback answer; a remux is never refused. The suggested
+            wait is in `details.retry_after_s`, in seconds, and is also sent as
+            the `Retry-After` header.
+          headers:
+            Retry-After:
+              description: Suggested wait before retrying, in seconds.
+              schema: { type: integer, minimum: 1 }
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -919,6 +968,36 @@ components:
         error:
           type: string
           description: Set when `state` is `failed`.
+    JobLogs:
+      type: object
+      required: [items, next, dropped]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/JobLogEntry" }
+        next:
+          type: integer
+          format: int64
+          description: The `seq` of the last entry returned, or `after` when the page is empty.
+        dropped:
+          type: integer
+          format: int64
+          description: Entries that fell out of the ring, oldest first.
+    JobLogEntry:
+      type: object
+      required: [seq, time, level, message]
+      properties:
+        seq:
+          type: integer
+          format: int64
+          description: Monotonic within one job.
+        time: { type: string, format: date-time }
+        level: { type: string, enum: [debug, info, warn, error] }
+        message: { type: string }
+        fields:
+          type: object
+          additionalProperties: true
+          description: Structured key/value pairs. Omitted when empty.
     ScanProgress:
       type: object
       required: [phase, found, to_probe, probed]
@@ -966,8 +1045,10 @@ components:
     ActivityEvent:
       type: object
       description: |
-        A request or a load. Fields that do not apply to the event type are
-        omitted.
+        A request, a load or a transcode. Fields that do not apply to the event
+        type are omitted. `type` is `request`, `load` or `transcode`; a
+        transcode event uses `transcode_kind` rather than `kind`, which belongs
+        to a media request.
       required: [time, type, file_id, duration_ms]
       properties:
         time: { type: string }
@@ -980,6 +1061,20 @@ components:
         range: { type: boolean }
         source: { type: string }
         bytes_read: { type: integer, format: int64 }
+        transcode_kind:
+          type: string
+          enum: [start, end, reject]
+          description: vod's transcode lifecycle kind.
+        stream: { type: string }
+        run_id: { type: integer, format: int64 }
+        reason: { type: string }
+        start_segment: { type: integer }
+        segments: { type: integer }
+        running: { type: integer }
+        codec: { type: string }
+        max_height: { type: integer }
+        max_bitrate_bps: { type: integer, format: int64 }
+        burn_subtitle: { type: integer }
         duration_ms: { type: integer, format: int64 }
         error: { type: string }
     Rating:
@@ -1293,6 +1388,33 @@ components:
         file_id:
           type: string
           description: A specific file of the item. Omit to let moss choose.
+        quality:
+          type: string
+          enum: [original, 1080p, 720p, 480p]
+          default: original
+          description: |
+            `original` plays the file as it is (remux) and transcodes only when
+            the client cannot play it. A preset forces a transcode capped at
+            that height and a matching bitrate. Unknown values, including
+            `auto`, are rejected with `invalid_quality`. When the server has
+            transcoding disabled, selection behaves as it did before this
+            field existed.
+        burn_subtitle:
+          type: integer
+          minimum: 1
+          description: |
+            The `number` of a subtitle track (as in `Track.number`) to draw
+            into the picture, for image-based tracks such as PGS or VobSub
+            that the client cannot render itself. The stream is transcoded with
+            the subtitle burned in (`mode: transcode`,
+            `transcode_reason: burn_subtitle`) and the `subtitle` object is
+            null. It combines with `quality`: the transcode uses that preset's
+            caps. Burn-in cannot be toggled: a client that wants another track,
+            or none, sends a new request. It costs server CPU. An unknown track
+            or one that is not a subtitle is rejected with `invalid_subtitle`;
+            unavailable transcoding, or a track the engine cannot burn, is
+            `cannot_play` with the reason in `details.reasons`. Omit the field
+            to burn nothing.
     UnavailableTrack:
       type: object
       required: [type, number, reason]
@@ -1323,7 +1445,19 @@ components:
         - unavailable
         - resume_position_ms
         - next_episode
+        - mode
       properties:
+        mode:
+          type: string
+          enum: [remux, transcode]
+          description: How the stream is produced.
+        transcode_reason:
+          type: string
+          enum: [codec_unsupported, quality, burn_subtitle]
+          description: |
+            Why moss chose to transcode. Present only when `mode` is
+            `transcode`. `burn_subtitle` wins over `quality` when both are
+            requested.
         url:
           type: string
           description: Signed, relative to the server origin. Open it as it is.
@@ -1342,7 +1476,10 @@ components:
         subtitle:
           description: |
             A complete .ass document for libass. Only ASS and SSA tracks in
-            Matroska or WebM get one; otherwise null.
+            Matroska or WebM get one; otherwise null. It is also null for a
+            track burned into the picture (`transcode_reason: burn_subtitle`).
+            A transcoded stream with a selected text track keeps its document:
+            it is served from the source file, next to the manifest.
           oneOf:
             - type: "null"
             - type: object
@@ -1404,23 +1541,52 @@ components:
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
-        be built (today only `libraries`); each is then absent.
+        be built (`libraries` or `library_counts`); each is then absent.
       type: object
-      required: [generated_at, unavailable, health, jobs, activity]
+      required: [generated_at, unavailable, health, server, jobs, activity]
       properties:
         generated_at: { type: string, format: date-time }
         unavailable:
           type: array
-          items: { type: string, enum: [libraries] }
+          items: { type: string, enum: [libraries, library_counts] }
         health:
           type: object
           required: [status]
           properties:
             status: { type: string, enum: [ok, unhealthy] }
+        server:
+          type: object
+          description: The running binary. Always present.
+          required: [version, spec_version, uptime_s, started_at]
+          properties:
+            version: { type: string, description: Build version, or `dev`. }
+            spec_version:
+              type: string
+              description: "`info.version` of the OpenAPI spec this build serves."
+            uptime_s:
+              type: integer
+              format: int64
+              minimum: 0
+              description: Whole seconds since the server was built.
+            started_at: { type: string, format: date-time }
         libraries:
           type: array
           description: Same shape as `listLibraries` items.
           items: { $ref: "#/components/schemas/Library" }
+        library_counts:
+          type: array
+          description: One entry per library, including libraries with no items.
+          items:
+            type: object
+            required: [library_id, movies, series, episodes, files, unprobed, unmatched]
+            properties:
+              library_id: { type: string }
+              movies: { type: integer, description: Movies in a movie library, 0 otherwise. }
+              series: { type: integer }
+              episodes: { type: integer }
+              files: { type: integer, description: Live video files. }
+              unprobed: { type: integer, description: Live files not probed yet. }
+              unmatched: { type: integer, description: Movies plus series with match_status unmatched. }
         jobs:
           type: object
           required: [running, recent]

@@ -53,15 +53,15 @@ export interface paths {
          * @description One call that gives KOW everything its
          *     first screen needs, so the browser does not stitch several calls
          *     together. Every field is built from data moss already has: the database
-         *     ping from `/healthz`, the job list, the activity ring and the library
-         *     list. Library item counts are not available today (the store has no
-         *     count queries), so they are not in this shape; add them here when the
-         *     store can answer them.
+         *     ping from `/healthz`, the job list, the activity ring, the library
+         *     list, per-library item counts, and the build and start time of the
+         *     running server.
          *
          *     A section that cannot be built is reported in `unavailable` and left
-         *     out of the body, so one failing part does not hide the rest. Today only
-         *     `libraries` can fail this way. A database that does not answer shows as
-         *     `health.status: unhealthy` and the response is still 200.
+         *     out of the body, so one failing part does not hide the rest. Today
+         *     `libraries` and `library_counts` can fail this way. A database that
+         *     does not answer shows as `health.status: unhealthy` and the response is
+         *     still 200.
          */
         get: operations["getDashboard"];
         put?: never;
@@ -221,6 +221,32 @@ export interface paths {
         put?: never;
         /** Cancel a running job */
         post: operations["cancelJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/logs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Poll a job's log
+         * @description Lines the job wrote to its in-memory log ring, oldest first. The ring
+         *     is bounded (500 entries by default) and is discarded with the job;
+         *     `dropped` counts entries that fell out of it. Poll with `after` set to
+         *     the previous response's `next` to read new lines. An `after` older than
+         *     the oldest retained entry returns from the oldest.
+         */
+        get: operations["getJobLogs"];
+        put?: never;
+        post?: never;
         delete?: never;
         options?: never;
         head?: never;
@@ -648,6 +674,35 @@ export interface components {
             /** @description Set when `state` is `failed`. */
             error?: string;
         };
+        JobLogs: {
+            items: components["schemas"]["JobLogEntry"][];
+            /**
+             * Format: int64
+             * @description The `seq` of the last entry returned, or `after` when the page is empty.
+             */
+            next: number;
+            /**
+             * Format: int64
+             * @description Entries that fell out of the ring, oldest first.
+             */
+            dropped: number;
+        };
+        JobLogEntry: {
+            /**
+             * Format: int64
+             * @description Monotonic within one job.
+             */
+            seq: number;
+            /** Format: date-time */
+            time: string;
+            /** @enum {string} */
+            level: "debug" | "info" | "warn" | "error";
+            message: string;
+            /** @description Structured key/value pairs. Omitted when empty. */
+            fields?: {
+                [key: string]: unknown;
+            };
+        };
         ScanProgress: {
             /** @enum {string} */
             phase: "walking" | "indexing" | "probing" | "cleaning";
@@ -680,8 +735,10 @@ export interface components {
             errors: string[];
         };
         /**
-         * @description A request or a load. Fields that do not apply to the event type are
-         *     omitted.
+         * @description A request, a load or a transcode. Fields that do not apply to the event
+         *     type are omitted. `type` is `request`, `load` or `transcode`; a
+         *     transcode event uses `transcode_kind` rather than `kind`, which belongs
+         *     to a media request.
          */
         ActivityEvent: {
             time: string;
@@ -696,6 +753,23 @@ export interface components {
             source?: string;
             /** Format: int64 */
             bytes_read?: number;
+            /**
+             * @description vod's transcode lifecycle kind.
+             * @enum {string}
+             */
+            transcode_kind?: "start" | "end" | "reject";
+            stream?: string;
+            /** Format: int64 */
+            run_id?: number;
+            reason?: string;
+            start_segment?: number;
+            segments?: number;
+            running?: number;
+            codec?: string;
+            max_height?: number;
+            /** Format: int64 */
+            max_bitrate_bps?: number;
+            burn_subtitle?: number;
             /** Format: int64 */
             duration_ms: number;
             error?: string;
@@ -909,6 +983,32 @@ export interface components {
             preferences?: components["schemas"]["Preferences"];
             /** @description A specific file of the item. Omit to let moss choose. */
             file_id?: string;
+            /**
+             * @description `original` plays the file as it is (remux) and transcodes only when
+             *     the client cannot play it. A preset forces a transcode capped at
+             *     that height and a matching bitrate. Unknown values, including
+             *     `auto`, are rejected with `invalid_quality`. When the server has
+             *     transcoding disabled, selection behaves as it did before this
+             *     field existed.
+             * @default original
+             * @enum {string}
+             */
+            quality: "original" | "1080p" | "720p" | "480p";
+            /**
+             * @description The `number` of a subtitle track (as in `Track.number`) to draw
+             *     into the picture, for image-based tracks such as PGS or VobSub
+             *     that the client cannot render itself. The stream is transcoded with
+             *     the subtitle burned in (`mode: transcode`,
+             *     `transcode_reason: burn_subtitle`) and the `subtitle` object is
+             *     null. It combines with `quality`: the transcode uses that preset's
+             *     caps. Burn-in cannot be toggled: a client that wants another track,
+             *     or none, sends a new request. It costs server CPU. An unknown track
+             *     or one that is not a subtitle is rejected with `invalid_subtitle`;
+             *     unavailable transcoding, or a track the engine cannot burn, is
+             *     `cannot_play` with the reason in `details.reasons`. Omit the field
+             *     to burn nothing.
+             */
+            burn_subtitle?: number;
         };
         UnavailableTrack: {
             type: string;
@@ -924,6 +1024,18 @@ export interface components {
             title: string;
         };
         PlaybackResponse: {
+            /**
+             * @description How the stream is produced.
+             * @enum {string}
+             */
+            mode: "remux" | "transcode";
+            /**
+             * @description Why moss chose to transcode. Present only when `mode` is
+             *     `transcode`. `burn_subtitle` wins over `quality` when both are
+             *     requested.
+             * @enum {string}
+             */
+            transcode_reason?: "codec_unsupported" | "quality" | "burn_subtitle";
             /** @description Signed, relative to the server origin. Open it as it is. */
             url: string;
             /** Format: date-time */
@@ -941,7 +1053,10 @@ export interface components {
             };
             /**
              * @description A complete .ass document for libass. Only ASS and SSA tracks in
-             *     Matroska or WebM get one; otherwise null.
+             *     Matroska or WebM get one; otherwise null. It is also null for a
+             *     track burned into the picture (`transcode_reason: burn_subtitle`).
+             *     A transcoded stream with a selected text track keeps its document:
+             *     it is served from the source file, next to the manifest.
              */
             subtitle: null | {
                 number: number;
@@ -991,18 +1106,46 @@ export interface components {
         };
         /**
          * @description Body of `getDashboard`. `unavailable` names the sections that could not
-         *     be built (today only `libraries`); each is then absent.
+         *     be built (`libraries` or `library_counts`); each is then absent.
          */
         Dashboard: {
             /** Format: date-time */
             generated_at: string;
-            unavailable: "libraries"[];
+            unavailable: ("libraries" | "library_counts")[];
             health: {
                 /** @enum {string} */
                 status: "ok" | "unhealthy";
             };
+            /** @description The running binary. Always present. */
+            server: {
+                /** @description Build version */
+                version: string;
+                /** @description `info.version` of the OpenAPI spec this build serves. */
+                spec_version: string;
+                /**
+                 * Format: int64
+                 * @description Whole seconds since the server was built.
+                 */
+                uptime_s: number;
+                /** Format: date-time */
+                started_at: string;
+            };
             /** @description Same shape as `listLibraries` items. */
             libraries?: components["schemas"]["Library"][];
+            /** @description One entry per library, including libraries with no items. */
+            library_counts?: {
+                library_id: string;
+                /** @description Movies in a movie library */
+                movies: number;
+                series: number;
+                episodes: number;
+                /** @description Live video files. */
+                files: number;
+                /** @description Live files not probed yet. */
+                unprobed: number;
+                /** @description Movies plus series with match_status unmatched. */
+                unmatched: number;
+            }[];
             jobs: {
                 /** @description Jobs in the `running` state. */
                 running: number;
@@ -1516,6 +1659,35 @@ export interface operations {
             };
         };
     };
+    getJobLogs: {
+        parameters: {
+            query?: {
+                /** @description Return only entries with a greater `seq`. */
+                after?: number;
+                /** @description Maximum entries to return. */
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of log entries. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["JobLogs"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listActivity: {
         parameters: {
             query?: {
@@ -1841,10 +2013,29 @@ export interface operations {
             };
             /**
              * @description Nothing the client can play (`cannot_play`). `details.reasons` is a
-             *     list of `UnavailableTrack`.
+             *     list of `UnavailableTrack`. A requested `burn_subtitle` that cannot
+             *     be served (transcoding disabled, or the engine cannot burn that
+             *     track) is refused here with the burned track's reason; there is no
+             *     fallback to playback without it.
              */
             422: {
                 headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description Transcoding is at capacity (`transcode_busy`). This is the only
+             *     retryable playback answer; a remux is never refused. The suggested
+             *     wait is in `details.retry_after_s`, in seconds, and is also sent as
+             *     the `Retry-After` header.
+             */
+            503: {
+                headers: {
+                    /** @description Suggested wait before retrying, in seconds. */
+                    "Retry-After"?: number;
                     [name: string]: unknown;
                 };
                 content: {
