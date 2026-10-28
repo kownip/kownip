@@ -7,7 +7,7 @@
 
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; }
-  .canvas { flex: 1; padding: 16px 16px 104px; }
+  .canvas { flex: 1; padding: 16px 16px calc(104px + env(safe-area-inset-bottom, 0px)); }
 }
 
 .page { animation: page-in 180ms ease-out; }

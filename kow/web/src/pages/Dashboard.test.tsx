@@ -86,14 +86,34 @@ test('figures moss does not provide yet show as not available', async () => {
   }
 })
 
+test('counts use thousands separators', async () => {
+  const big = { ...counts, movies: 12345, files: 123456, unprobed: 1200, unmatched: 3400 }
+  stub({
+    '/api/v1/admin/dashboard': () =>
+      json(body({ library_counts: [big], jobs: { running: 1200, recent: [job] } })),
+  })
+  renderDashboard()
+  await screen.findByText('Films')
+  expect(within(tile('Running jobs')).getByText('1,200')).toBeInTheDocument()
+  expect(within(tile('Video files')).getByText('123,456')).toBeInTheDocument()
+  expect(within(tile('Not probed')).getByText('1,200')).toBeInTheDocument()
+  expect(screen.getByText('12,345 movies · 123,456 files')).toBeInTheDocument()
+  expect(screen.getByText('1,200 not probed')).toBeInTheDocument()
+  expect(screen.getByText('3,400 not matched')).toBeInTheDocument()
+})
+
 test('a section listed as unavailable does not hide the rest', async () => {
   const b = body({ unavailable: ['library_counts'] })
   delete (b as Record<string, unknown>).library_counts
   stub({ '/api/v1/admin/dashboard': () => json(b) })
   renderDashboard()
-  expect(await screen.findByText('Counts unavailable')).toBeInTheDocument()
+  const libs = await screen.findByRole('region', { name: 'Libraries' })
+  expect(await within(libs).findByText('Counts unavailable')).toBeInTheDocument()
   expect(screen.getByRole('alert')).toHaveTextContent('Item counts could not be built.')
-  expect(within(tile('Video files')).getByText('—')).toBeInTheDocument()
+  for (const name of ['Video files', 'Not probed', 'Not matched']) {
+    expect(within(tile(name)).getByText('—')).toBeInTheDocument()
+    expect(within(tile(name)).getByText('Counts unavailable')).toBeInTheDocument()
+  }
   expect(screen.getByText('scan · Films')).toBeInTheDocument()
 })
 
@@ -126,4 +146,10 @@ test('an unreachable moss shows one error', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network') }))
   renderDashboard()
   expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the dashboard: unreachable')
+})
+
+test('a 500 without an error code reads as HTTP 500', async () => {
+  stub({ '/api/v1/admin/dashboard': () => json({ error: { message: 'boom' } }, 500) })
+  renderDashboard()
+  expect(await screen.findByRole('alert')).toHaveTextContent('Could not load the dashboard: HTTP 500')
 })

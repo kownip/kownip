@@ -11,8 +11,10 @@ import { useDashboard } from '../api/hooks'
 import './pages.css'
 
 function describeError(error: unknown): string {
-  if (error instanceof ApiError) return `${error.code} (${error.status})`
-  return 'unreachable'
+  if (!(error instanceof ApiError)) return 'unreachable'
+  return error.code && error.code !== 'unknown'
+    ? `${error.code} (${error.status})`
+    : `HTTP ${error.status}`
 }
 
 function when(iso: string | undefined): string {
@@ -95,7 +97,9 @@ function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched'): 
 function Tiles({ data }: { data: DashboardData }) {
   const counts = data.library_counts
   const healthy = data.health.status === 'ok'
-  const figure = (key: 'files' | 'unprobed' | 'unmatched') => (counts ? sum(counts, key) : '—')
+  const figure = (key: 'files' | 'unprobed' | 'unmatched') =>
+    counts ? sum(counts, key).toLocaleString() : '—'
+  const countNote = counts ? undefined : 'Counts unavailable'
   return (
     <div className="tiles">
       <Tile
@@ -106,10 +110,10 @@ function Tiles({ data }: { data: DashboardData }) {
       />
       <Tile label="Moss" value={data.server.version} note={`API spec ${data.server.spec_version}`} />
       <Tile label="Uptime" value={uptime(data.server.uptime_s)} />
-      <Tile label="Running jobs" value={data.jobs.running} />
-      <Tile label="Video files" value={figure('files')} />
-      <Tile label="Not probed" value={figure('unprobed')} />
-      <Tile label="Not matched" value={figure('unmatched')} />
+      <Tile label="Running jobs" value={data.jobs.running.toLocaleString()} />
+      <Tile label="Video files" value={figure('files')} note={countNote} />
+      <Tile label="Not probed" value={figure('unprobed')} note={countNote} />
+      <Tile label="Not matched" value={figure('unmatched')} note={countNote} />
       <PendingTile label="Disk free" />
       <PendingTile label="Library size" />
       <PendingTile label="Metadata providers" />
@@ -120,8 +124,8 @@ function Tiles({ data }: { data: DashboardData }) {
 
 function countsLine(kind: Library['kind'], c: LibraryCounts): string {
   return kind === 'movies'
-    ? `${c.movies} movies · ${c.files} files`
-    : `${c.series} series · ${c.episodes} episodes · ${c.files} files`
+    ? `${c.movies.toLocaleString()} movies · ${c.files.toLocaleString()} files`
+    : `${c.series.toLocaleString()} series · ${c.episodes.toLocaleString()} episodes · ${c.files.toLocaleString()} files`
 }
 
 function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[] | undefined }) {
@@ -136,9 +140,11 @@ function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[
               <span>{l.name}</span>
               <span className="mono">{l.root_path}</span>
               <span className="not-built">{c ? countsLine(l.kind, c) : 'Counts unavailable'}</span>
-              {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed} not probed</span>}
-              {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched} not matched</span>}
-              <span className="not-built">Last scan: {when(l.last_scan_at)}</span>
+              {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed.toLocaleString()} not probed</span>}
+              {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched.toLocaleString()} not matched</span>}
+              <span className="not-built">
+                Last scan: <span className="nowrap">{when(l.last_scan_at)}</span>
+              </span>
             </li>
           )
         })}
