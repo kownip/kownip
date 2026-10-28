@@ -1,4 +1,3 @@
-import type { ReactNode } from 'react'
 import {
   ApiError,
   type ActivityEvent,
@@ -8,6 +7,8 @@ import {
   type LibraryCounts,
 } from '../api/client'
 import { useDashboard } from '../api/hooks'
+import { Panel } from '../components/Panel'
+import { PendingTile, Tile } from '../components/Tile'
 import './pages.css'
 
 function describeError(error: unknown): string {
@@ -50,46 +51,6 @@ function uptime(seconds: number): string {
   return `${m}m`
 }
 
-function Panel({ title, children }: { title: string; children: ReactNode }) {
-  return (
-    <section className="panel" aria-label={title}>
-      <h2>{title}</h2>
-      {children}
-    </section>
-  )
-}
-
-function Tile({
-  label,
-  value,
-  note,
-  tone,
-}: {
-  label: string
-  value: ReactNode
-  note?: ReactNode
-  tone?: 'positive' | 'negative'
-}) {
-  return (
-    <div className={`tile${tone ? ` ${tone}` : ''}`} role="group" aria-label={label}>
-      <span className="tile-label">{label}</span>
-      <span className="tile-value">{value}</span>
-      {note && <span className="tile-note">{note}</span>}
-    </div>
-  )
-}
-
-/** A figure moss does not provide yet. Listed so the gap is visible (API.md, Requests to moss). */
-function PendingTile({ label }: { label: string }) {
-  return (
-    <div className="tile pending" role="group" aria-label={label}>
-      <span className="tile-label">{label}</span>
-      <span className="tile-value">—</span>
-      <span className="tile-note">Not available yet</span>
-    </div>
-  )
-}
-
 function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched'): number {
   return counts.reduce((n, c) => n + c[key], 0)
 }
@@ -127,8 +88,7 @@ const STREAM_COLUMNS = ['User', 'Watching', 'Mode', 'Client', 'Progress'] as con
     columns visible so real rows can drop in later. */
 function PlayingNow() {
   return (
-    <section className="panel wide" aria-label="Playing now">
-      <h2>Playing now</h2>
+    <Panel title="Playing now" className="wide">
       <table className="streams">
         <thead>
           <tr>
@@ -147,16 +107,15 @@ function PlayingNow() {
           </tr>
         </tbody>
       </table>
-    </section>
+    </Panel>
   )
 }
 
 /** Server load moss cannot report yet (MOSS-REQUESTS.md, section 9). Ghost axes only, no data. */
 function ServerLoad() {
   return (
-    <section className="panel wide" aria-label="Server load">
-      <h2>Server load</h2>
-      <svg className="load-graph" viewBox="0 0 600 200" aria-hidden="true">
+    <Panel title="Server load" className="wide">
+      <svg className="load-graph" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
         <g className="grid" strokeWidth="1">
           <line x1="40" y1="20" x2="580" y2="20" />
           <line x1="40" y1="60" x2="580" y2="60" />
@@ -184,7 +143,7 @@ function ServerLoad() {
       <p className="not-built">
         Not available yet. Needs moss to keep a CPU and bandwidth history (MOSS-REQUESTS.md, section 9).
       </p>
-    </section>
+    </Panel>
   )
 }
 

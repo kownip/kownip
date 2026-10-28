@@ -1,6 +1,7 @@
 import { useEffect, useMemo, useState } from 'react'
 import { ChevronIcon, GearIcon } from '../components/icons'
 import { Menu } from '../components/Menu'
+import { Panel } from '../components/Panel'
 import { mockMessage, useToast } from '../hooks/useToast'
 import { scanAll, useMockStore, type LibraryKind } from '../mock/libraryStore'
 import { LibraryDrawer, SettingsDrawer } from './LibraryDrawers'
@@ -118,14 +119,14 @@ export function LibrariesMock() {
               <h2 id="mock-movies-h">Movies</h2>
               <span className="n">{movies.length} libraries</span>
             </div>
-            <div className="mock-panel">{table('movies')}</div>
+            <Panel header>{table('movies')}</Panel>
           </section>
           <section className="mock-section" aria-labelledby="mock-shows-h">
             <div className="mock-section-head">
               <h2 id="mock-shows-h">Shows</h2>
               <span className="n">{shows.length} libraries</span>
             </div>
-            <div className="mock-panel">{table('shows')}</div>
+            <Panel header>{table('shows')}</Panel>
           </section>
         </div>
       ) : (
@@ -159,7 +160,7 @@ export function LibrariesMock() {
             role="tabpanel"
             aria-labelledby={tab === 'movies' ? 'mock-tab-movies' : 'mock-tab-shows'}
           >
-            <div className="mock-panel">{table(tab)}</div>
+            <Panel header>{table(tab)}</Panel>
           </div>
         </>
       )}
