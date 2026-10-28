@@ -235,8 +235,8 @@ export function LibraryTable({ kind, libraries, jobs, now, onOpen, onEdit, onRem
                 <>
                   <td className="n" data-label="Items">{num(counts.items ?? 0)}</td>
                   <td className="n" data-label="Size">{formatSize(lib.sizeBytes)}</td>
-                  <td className="n" data-label="Unmatched">{num(lib.unmatched)}</td>
-                  <td className="n mock-gap" data-label="Not probed">{num(lib.notProbed)}</td>
+                  <td className="n mock-secondary" data-label="Unmatched">{num(lib.unmatched)}</td>
+                  <td className="n mock-secondary mock-gap" data-label="Not probed">{num(lib.notProbed)}</td>
                 </>
               ) : (
                 <>
@@ -244,7 +244,7 @@ export function LibraryTable({ kind, libraries, jobs, now, onOpen, onEdit, onRem
                   <td className="n" data-label="Seasons">{num(counts.seasons ?? 0)}</td>
                   <td className="n" data-label="Episodes">{num(counts.episodes ?? 0)}</td>
                   <td className="n" data-label="Size">{formatSize(lib.sizeBytes)}</td>
-                  <td className="n mock-gap" data-label="Unmatched">{num(lib.unmatched)}</td>
+                  <td className="n mock-secondary mock-gap" data-label="Unmatched">{num(lib.unmatched)}</td>
                 </>
               )}
               <td className="mock-last dim" data-label="Last scan" title={lib.lastScanAt}>
