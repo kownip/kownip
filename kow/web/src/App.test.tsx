@@ -124,3 +124,23 @@ test('?mock renders the same live libraries page and adds no second screen', asy
   expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
   expect(screen.queryByRole('button', { name: 'Library settings' })).toBeNull()
 })
+
+test('the More screen lists every destination and More is current there', () => {
+  renderAt('/more')
+  expect(screen.getByRole('heading', { name: 'More' })).toBeInTheDocument()
+  const all = within(screen.getByRole('navigation', { name: 'All pages' }))
+  for (const name of ['Dashboard', 'Libraries', 'Inspector', 'Acquisition', 'Policy', 'Users', 'Logs', 'API docs']) {
+    expect(all.getByRole('link', { name })).toBeInTheDocument()
+  }
+  const nav = screen.getByRole('navigation', { name: 'Main' })
+  expect(within(nav).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
+})
+
+test('a page reached through More keeps More current in the tab bar, a tab page does not', () => {
+  renderAt('/users')
+  const nav = screen.getByRole('navigation', { name: 'Main' })
+  expect(within(nav).getByRole('link', { name: 'More' })).toHaveAttribute('aria-current', 'page')
+  cleanup()
+  renderAt('/acquisition')
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).not.toHaveAttribute('aria-current')
+})

@@ -24,6 +24,13 @@ const NAV_ICONS = {
     </>
   ),
   apidocs: <path d="m7.5 6.5-4 3.5 4 3.5M12.5 6.5l4 3.5-4 3.5M11 4.5 9 15.5" />,
+  more: (
+    <>
+      <circle cx="4.5" cy="10" r="1.1" />
+      <circle cx="10" cy="10" r="1.1" />
+      <circle cx="15.5" cy="10" r="1.1" />
+    </>
+  ),
   users: (
     <>
       <circle cx="10" cy="7" r="3" />
@@ -38,6 +45,14 @@ export function NavIcon({ name }: { name: NavIconName }) {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
       {NAV_ICONS[name]}
+    </svg>
+  )
+}
+
+export function ChevronIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="m8 5 5 5-5 5" />
     </svg>
   )
 }
@@ -85,14 +100,6 @@ export function CloseIcon() {
   )
 }
 
-export function ChevronIcon() {
-  return (
-    <svg className="chevron" viewBox="0 0 12 12" aria-hidden="true">
-      <path d="m3 4.5 3 3 3-3" />
-    </svg>
-  )
-}
-
 export function FilterIcon() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
@@ -101,12 +108,27 @@ export function FilterIcon() {
   )
 }
 
-/** Select all: a bracketed field with one tick, so it reads at 20px without a checkbox glyph. */
+/** Add: a plain plus. The stroke set's one stroke weight, round caps. */
+export function AddIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M10 4v12M4 10h12" />
+    </svg>
+  )
+}
+
+/** Select all: a rounded square with a check, and behind it a second square of the same size and the
+ *  same corner radius, stepped up and to the right. Only the part of the back square the front one
+ *  does not cover is drawn: its top edge and right edge, plus its top-left and bottom-right
+ *  corners, which run into the front square's outline so the two read as equal boxes.
+ *  The sheets never overlap, so there is nothing to mask. The stroke is the set's own 1.5 with round
+ *  caps and joins, so it sits with the other toolbar icons. */
 export function SelectAllIcon() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
-      <path d="M4 7V5.5A1.5 1.5 0 0 1 5.5 4H7M13 4h1.5A1.5 1.5 0 0 1 16 5.5V7M16 13v1.5a1.5 1.5 0 0 1-1.5 1.5H13M7 16H5.5A1.5 1.5 0 0 1 4 14.5V13" />
-      <path d="m7.2 10 1.9 1.9 3.7-3.8" />
+      <path d="M4.4 6.6V6A1.8 1.8 0 0 1 6.2 4.2H14.6A1.8 1.8 0 0 1 16.4 6V13.8A1.8 1.8 0 0 1 14.6 15.6H14" />
+      <rect x="2" y="6.6" width="12" height="11.4" rx="1.8" />
+      <path d="m5.2 12.4 2.3 2.4 4-5.2" />
     </svg>
   )
 }

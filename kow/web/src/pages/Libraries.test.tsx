@@ -213,7 +213,8 @@ test('Table settings keeps the checklist open, applies several toggles and remem
   // The trigger reads the changed state out loud, not only the panel.
   const busy = screen.getByRole('button', { name: /^Table settings: 2 of 10 columns hidden/ })
   expect(busy).toHaveClass('on')
-  expect(busy).toHaveAttribute('title', 'Table settings: 2 of 10 columns hidden')
+  expect(busy).not.toHaveAttribute('title')
+  expect(busy.querySelector('.tip')).toHaveTextContent('Table settings: 2 of 10 columns hidden')
 
   fireEvent.click(document.body)
   expect(screen.queryByRole('menu')).toBeNull()
@@ -260,7 +261,8 @@ test('the filter icon narrows by kind or state and shows the active filter', asy
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^Movies \(2\)/ }))
   const moviesTrigger = screen.getByRole('button', { name: 'Filter: Movies' })
   expect(moviesTrigger).toHaveClass('on')
-  expect(moviesTrigger).toHaveAttribute('title', 'Filter: Movies')
+  expect(moviesTrigger).not.toHaveAttribute('title')
+  expect(moviesTrigger.querySelector('.tip')).toHaveTextContent('Filter: Movies')
   expect(screen.queryByText('Series')).toBeNull()
   expect(screen.getByText('2 of 3 libraries')).toBeInTheDocument()
 
@@ -319,14 +321,98 @@ test('a row opens the drawer with details, counts, failed files and jobs', async
 test('the bottom panels follow the last opened row and have no glass pane', async () => {
   standard()
   renderLibraries()
-  const panel = await screen.findByRole('region', { name: 'Failed files in the last Series scan' })
+  const panel = await screen.findByRole('region', { name: 'Activity' })
+  expect(within(panel).getByRole('heading', { name: 'Activity' })).toBeInTheDocument()
   expect(await within(panel).findByText('Dune (2021).mkv')).toBeInTheDocument()
+  // Series is the default (it has failed files), so the Series scan is here and Films is not.
+  expect(within(panel).getByText('2 added · 0 removed')).toBeInTheDocument()
+  expect(within(panel).queryByText('5 added · 0 removed')).toBeNull()
+  expect(within(panel).getByText('Succeeded')).toBeInTheDocument()
+  expect(within(panel).getByText('Failed files')).toBeInTheDocument()
   expect(panel).not.toHaveClass('glass')
   expect(screen.getByRole('region', { name: 'Jobs' })).not.toHaveClass('glass')
 
   fireEvent.click(nameCell('Films'))
-  const films = await screen.findByRole('region', { name: 'Failed files in the last Films scan' })
+  const films = await screen.findByRole('region', { name: 'Activity' })
   expect(within(films).getByText('The last Films scan had no failed files.')).toBeInTheDocument()
+  expect(within(films).getByText('5 added · 0 removed')).toBeInTheDocument()
+  expect(within(films).queryByText('2 added · 0 removed')).toBeNull()
+})
+
+test('activity lists only the selected library’s jobs, with state and result figures', async () => {
+  const metadata = {
+    id: 'meta-b', kind: 'metadata', key: 'b', state: 'running', started_at: hoursAgo(0.1),
+    progress: { done: 40, total: 100 },
+  }
+  const failedJob = {
+    id: 'fail-b', kind: 'scan', key: 'b', state: 'failed', started_at: hoursAgo(1), finished_at: hoursAgo(0.9),
+    error: 'root path vanished',
+  }
+  stub({
+    '/api/v1/libraries': () => json({ items: [
+      lib('a', 'Films', { last_scan_at: hoursAgo(2) }),
+      lib('b', 'Series', { kind: 'shows', last_scan_at: hoursAgo(2) }),
+    ] }),
+    '/api/v1/jobs': () => json({ items: [scanJob('a', { ...okResult, added: 7 }), failedJob, metadata] }),
+    '/api/v1/libraries/a/scan': () => json(scanJob('a', okResult)),
+    '/api/v1/libraries/b/scan': () => json(failedScan),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(nameCell('Series'))
+
+  const panel = await screen.findByRole('region', { name: 'Activity' })
+  expect(within(panel).getByText('Shows · 2 events')).toBeInTheDocument()
+  expect(within(panel).getByText('Metadata refresh')).toBeInTheDocument()
+  expect(within(panel).getByText('Running')).toBeInTheDocument()
+  expect(within(panel).getByText(/Matching metadata · started/)).toBeInTheDocument()
+  expect(within(panel).getAllByText('Scan')).toHaveLength(1)
+  expect(within(panel).getByText('Failed')).toBeInTheDocument()
+  expect(within(panel).getByText('root path vanished')).toBeInTheDocument()
+  // Films' scan result never appears in the selected library's feed.
+  expect(within(panel).queryByText('7 added · 0 removed')).toBeNull()
+  // The failed files from Series' latest scan stay visible, once.
+  expect(within(panel).getAllByText('Dune (2021).mkv')).toHaveLength(1)
+  expect(within(panel).getByText('Failed files')).toBeInTheDocument()
+})
+
+test('activity says when the selected library has no jobs yet', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(2) })] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  const panel = await screen.findByRole('region', { name: 'Activity' })
+  expect(within(panel).getByText('No jobs for this library yet.')).toBeInTheDocument()
+  expect(within(panel).getByText('The last Films scan had no failed files.')).toBeInTheDocument()
+})
+
+test('activity waits for the jobs call instead of claiming it is not loaded', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(2) })] }),
+    // Jobs never answer: the panel must wait, not read the missing list as a failure.
+    '/api/v1/jobs': () => new Promise<Response>(() => {}) as unknown as Response,
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  const panel = screen.getByRole('region', { name: 'Activity' })
+  expect(within(panel).queryByText('Activity is not loaded.')).toBeNull()
+  expect(within(panel).queryByText('Pick a library to see its activity.')).toBeNull()
+  expect(panel.querySelector('.sk')).not.toBeNull()
+})
+
+test('activity says it is not loaded when the jobs call failed', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(2) })] }),
+    '/api/v1/jobs': () => json({ error: { code: 'internal', message: 'boom' } }, 500),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  expect(await screen.findByText('Activity is not loaded.')).toBeInTheDocument()
 })
 
 test('a click selects a row, a second click deselects it, and Space toggles the focused row', async () => {
@@ -437,6 +523,41 @@ test('a filter or search prunes the selection and sorting does not', async () =>
   expect(screen.queryByRole('button', { name: /^Scan \d/ })).toBeNull()
 })
 
+test('the toolbar leads with the count and note, then the action groups, each divided once', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+
+  const toolbar = screen.getByRole('toolbar', { name: 'Library actions' })
+  const count = within(toolbar).getByText('3 libraries')
+  const note = within(toolbar).getByText(/^Size and Seasons/)
+  const selectAll = bulkButton(/^(Select|Deselect) all/)
+  const add = within(toolbar).getByRole('button', { name: 'Add library' })
+  const filter = within(toolbar).getByRole('button', { name: 'Filter libraries' })
+  const settings = within(toolbar).getByRole('button', { name: 'Table settings' })
+  const actions = within(toolbar).getByRole('button', { name: 'Actions' })
+
+  const follows = (first: Element, second: Element) =>
+    Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
+  expect(follows(count, note)).toBe(true)
+  expect(follows(note, selectAll)).toBe(true)
+  expect(follows(selectAll, add)).toBe(true)
+  expect(follows(add, filter)).toBe(true)
+  expect(follows(filter, settings)).toBe(true)
+  expect(follows(settings, actions)).toBe(true)
+
+  // Only between groups that both have something in them: no orphan divider with no selection.
+  const dividers = () => toolbar.querySelectorAll('.tool-divider')
+  expect(dividers()).toHaveLength(2)
+  expect(dividers()[0]).toHaveAttribute('aria-hidden', 'true')
+
+  fireEvent.click(selectAll)
+  expect(follows(selectAll, bulkButton('Scan 3 selected libraries'))).toBe(true)
+  expect(follows(bulkButton('Clear selection'), add)).toBe(true)
+  expect(follows(add, filter)).toBe(true)
+  expect(dividers()).toHaveLength(3)
+})
+
 test('the toolbar shows bulk actions only with a selection and clears it on demand', async () => {
   standard()
   renderLibraries()
@@ -476,6 +597,45 @@ test('the toolbar has one live region for the selection and announces clearing i
   expect(toolbar.querySelectorAll('[aria-live]')).toHaveLength(1)
   expect(toolbar.querySelector('[aria-live]')).toHaveTextContent('Selection cleared')
   expect(within(toolbar).queryByText('3 selected')).toBeNull()
+})
+
+test('the toolbar icons carry a quiet tip that matches their accessible name, not a native title', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+
+  const toolbar = screen.getByRole('toolbar', { name: 'Library actions' })
+  const button = (name: string) => within(toolbar).getByRole('button', { name })
+  const hasTip = (element: HTMLElement, text: string) => {
+    expect(element).not.toHaveAttribute('title')
+    const tips = element.querySelectorAll('.tip')
+    expect(tips).toHaveLength(1)
+    expect(tips[0]).toHaveAttribute('aria-hidden', 'true')
+    expect(tips[0]).toHaveTextContent(text)
+  }
+
+  hasTip(button('Select all 3 libraries'), 'Select all 3 libraries')
+  hasTip(button('Add library'), 'Add library')
+  hasTip(button('Filter libraries'), 'Filter libraries')
+  hasTip(button('Table settings'), 'Table settings')
+  hasTip(button('Actions'), 'Actions')
+
+  fireEvent.click(button('Select all 3 libraries'))
+  hasTip(button('Deselect all 3 libraries'), 'Deselect all 3 libraries')
+  hasTip(button('Scan 3 selected libraries'), 'Scan 3 selected libraries')
+  hasTip(button('Refresh metadata for 3 selected libraries'), 'Refresh metadata for 3 selected libraries')
+  hasTip(button('Remove 3 selected libraries'), 'Remove 3 selected libraries')
+  hasTip(button('Clear selection'), 'Clear selection')
+
+  fireEvent.click(button('Filter libraries'))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: /^Movies \(2\)/ }))
+  hasTip(button('Filter: Movies'), 'Filter: Movies')
+  hasTip(button('Scan 2 selected libraries'), 'Scan 2 selected libraries')
+
+  fireEvent.click(button('Table settings'))
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Table settings' })).getByRole('menuitemcheckbox', { name: 'Kind' }))
+  fireEvent.click(document.body)
+  hasTip(button('Table settings: 1 of 10 columns hidden'), 'Table settings: 1 of 10 columns hidden')
 })
 
 test('double-click opens the drawer at Edit and never toggles the selection twice', async () => {
@@ -652,6 +812,21 @@ test('the remove dialog lists the selected names and Cancel deletes nothing', as
   expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(remove).toHaveFocus()
   expect(deleted).toBe(false)
+})
+
+test('a row menu on a multi-selection offers only the actions that apply to all of them', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+
+  fireEvent.click(bulkButton(/^Select all/))
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  const menu = screen.getByRole('menu', { name: 'Actions for 3 selected libraries' })
+  expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
+    'Scan selected',
+    'Refresh metadata of selected',
+    'Remove selected',
+  ])
 })
 
 test('the row menu opens the details from its first entry', async () => {
@@ -948,6 +1123,7 @@ test('no libraries invites adding one', async () => {
   expect(await screen.findByText(/No libraries yet/)).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Add your first library' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: 'Refresh' })).toBeNull()
+  expect(within(await screen.findByRole('region', { name: 'Activity' })).getByText('Pick a library to see its activity.')).toBeInTheDocument()
   await waitFor(() => expect(screen.getByText('No jobs since moss started.')).toBeInTheDocument())
 })
 

@@ -41,6 +41,21 @@ body.dt-resizing * { cursor: col-resize !important; }
 .dt tbody tr[tabindex]:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .dt tbody tr[data-selected] td { background: var(--active); }
 
+/* The action column is a fixture at the table's right edge, over the page itself: it has no fill, so
+   it looks like the background with the column's buttons on it. The other columns scroll behind it,
+   so DataTable fades each cell out before the column and clips it from the column's left edge on
+   (a mask on the cell, set from the scroll position): nothing of the table shows through. Row states
+   are painted over the cell as translucent washes, so it matches its row. */
+.dt .pinned {
+  --pinned-base: linear-gradient(transparent, transparent);
+  position: sticky;
+  right: 0;
+  z-index: 1;
+}
+.dt th.pinned { z-index: 3; }
+.dt-scroll[data-overflow] .dt .pinned { background: var(--pinned-base); }
+.dt-scroll[data-overflow] .dt tbody tr[data-selected] td.pinned { background: linear-gradient(var(--active), var(--active)), var(--pinned-base); }
+
 .dt .sk { display: inline-block; height: 12px; border-radius: 6px; background: var(--raised); vertical-align: middle; }
 
 /* The narrow card layout has no header row and no column widths, so there is nothing to drag and
@@ -49,4 +64,9 @@ body.dt-resizing * { cursor: col-resize !important; }
   .dt-scroll { overflow-x: visible; }
   .dt-scroll > .dt { width: 100% !important; }
   .dt th .resize { display: none; }
+  /* The card layout has no horizontal scroll, so a pinned cell is just a cell again. */
+  .dt .pinned,
+  .dt-scroll[data-overflow] .dt .pinned,
+  .dt-scroll[data-overflow] .dt tbody tr[data-selected] td.pinned { position: static; right: auto; z-index: auto; background: none; box-shadow: none; }
+  .dt tbody tr[data-selected] td.pinned { background: var(--active); }
 }

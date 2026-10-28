@@ -1,3 +1,4 @@
+import { createPortal } from 'react-dom'
 import {
   useCallback,
   useEffect,
@@ -38,6 +39,13 @@ interface MenuProps {
   triggerLabel?: string
   /** Native tooltip; defaults to the trigger's label. */
   triggerTitle?: string
+  /**
+   * A custom tip below the trigger, shown on hover and keyboard focus. Setting it replaces the
+   * native title for this trigger; menus that leave it out keep their title.
+   */
+  triggerTip?: ReactNode
+  /** Right-align `triggerTip` to the trigger's edge, for a trigger near the viewport's right side. */
+  triggerTipEnd?: boolean
   /** Single-choice entries are menuitemradio, multi-choice entries are menuitemcheckbox. */
   selection?: MenuSelection
   items: MenuEntry[]
@@ -62,6 +70,8 @@ export function Menu({
   triggerClassName,
   triggerLabel,
   triggerTitle,
+  triggerTip,
+  triggerTipEnd = false,
   selection,
   items,
   header,
@@ -106,7 +116,8 @@ export function Menu({
       pending.current = null
     }
     const onDocClick = (event: MouseEvent) => {
-      if (!wrap.current?.contains(event.target as Node)) setOpen(false)
+      const target = event.target as Node
+      if (!wrap.current?.contains(target) && !panel.current?.contains(target)) setOpen(false)
     }
     document.addEventListener('click', onDocClick)
     return () => document.removeEventListener('click', onDocClick)
@@ -214,7 +225,7 @@ export function Menu({
         className={`${triggerClassName} menu-trigger`}
         type="button"
         aria-label={triggerLabel}
-        title={triggerTitle ?? triggerLabel ?? label}
+        title={triggerTip === undefined ? (triggerTitle ?? triggerLabel ?? label) : undefined}
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
@@ -222,8 +233,15 @@ export function Menu({
         onKeyDown={onTriggerKeyDown}
       >
         {children}
+        {triggerTip !== undefined && (
+          <span className={`tip${triggerTipEnd ? ' tip-end' : ''}`} aria-hidden="true">
+            {triggerTip}
+          </span>
+        )}
       </button>
-      {open && (
+      {open && createPortal(
+        // The panel is portalled to <body>: no ancestor (the table's scroller or its masked cells) can
+        // clip or contain it. React events still bubble to the trigger's React parents.
         // The menu role carries the keyboard handling for its items.
         // eslint-disable-next-line jsx-a11y/interactive-supports-focus
         <div
@@ -232,7 +250,14 @@ export function Menu({
           className={`menu menu-phone-${phoneAlign}`}
           role="menu"
           aria-label={label}
-          onKeyDown={onPanelKeyDown}
+          onKeyDown={(event) => {
+            onPanelKeyDown(event)
+            event.stopPropagation()
+          }}
+          // The panel is outside the table's DOM, but React events still bubble to the row it belongs
+          // to: a click or double click here must not select or open that row.
+          onClick={(event) => event.stopPropagation()}
+          onDoubleClick={(event) => event.stopPropagation()}
         >
           {header}
           {items.map((entry, index) => {
@@ -264,7 +289,8 @@ export function Menu({
               </button>
             )
           })}
-        </div>
+        </div>,
+        document.body,
       )}
     </div>
   )

@@ -109,6 +109,7 @@ export const LIBRARY_COLUMNS: readonly LibraryColumnInfo[] = [
     headerHidden: true,
     label: false,
     cellClassName: 'act',
+    pinned: 'right',
   },
 ]
 
@@ -121,10 +122,19 @@ export interface LibraryTableActions {
   onCancel: (jobId: string) => void
 }
 
+/** What a row's menu offers when its row is one of several selected: the actions that apply to all. */
+export interface LibraryBulkActions {
+  onScan: () => void
+  onRefreshMetadata: () => void
+  onRemove: () => void
+}
+
 interface ColumnContext {
   counts: Map<string, LibraryCounts>
   now: Date
   actions: LibraryTableActions
+  selectedIds: ReadonlySet<string>
+  bulk: LibraryBulkActions
 }
 
 const by = (counts: Map<string, LibraryCounts>, key: SortKey) => (row: LibraryRow) =>
@@ -202,10 +212,17 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
     sortValue: by(counts, 'state'),
     render: (row) => <StatusPill kind={row.kind} job={row.running} />,
   }),
-  act: ({ actions }) => ({
+  act: ({ actions, selectedIds, bulk }) => ({
     render: (row) => {
       const { lib, running } = row
-      const items: MenuEntry[] = [
+      const many = selectedIds.size > 1 && selectedIds.has(lib.id)
+      const items: MenuEntry[] = many ? [
+        { group: `${selectedIds.size} libraries selected` },
+        { label: 'Scan selected', onSelect: bulk.onScan },
+        { label: 'Refresh metadata of selected', onSelect: bulk.onRefreshMetadata },
+        'separator',
+        { label: 'Remove selected', onSelect: bulk.onRemove },
+      ] : [
         { label: 'Open library', onSelect: () => actions.onOpen(lib.id) },
         { label: 'Scan library', onSelect: () => actions.onScan(lib.id) },
         { label: 'Refresh metadata', onSelect: () => actions.onRefreshMetadata(lib.id) },
@@ -216,7 +233,7 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
       ]
       return (
         <Menu
-          label={`Actions for ${lib.name}`}
+          label={many ? `Actions for ${selectedIds.size} selected libraries` : `Actions for ${lib.name}`}
           triggerClassName="icon-btn row-menu"
           triggerLabel={`Actions for ${lib.name}`}
           items={items}
@@ -247,6 +264,7 @@ interface LiveLibraryTableProps {
   onScan: (id: string) => void
   onRefreshMetadata: (id: string) => void
   onCancel: (jobId: string) => void
+  bulk: LibraryBulkActions
 }
 
 export function LiveLibraryTable({
@@ -264,8 +282,9 @@ export function LiveLibraryTable({
   onScan,
   onRefreshMetadata,
   onCancel,
+  bulk,
 }: LiveLibraryTableProps) {
-  const columns = libraryColumns({ counts, now, actions: { onOpen, onEdit, onRemove, onScan, onRefreshMetadata, onCancel } })
+  const columns = libraryColumns({ counts, now, selectedIds, bulk, actions: { onOpen, onEdit, onRemove, onScan, onRefreshMetadata, onCancel } })
   return (
     <DataTable
       className="live-table"

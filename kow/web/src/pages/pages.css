@@ -1,6 +1,5 @@
 .title-row { display: flex; justify-content: space-between; align-items: flex-start; gap: 24px; margin-bottom: 18px; padding-top: 8px; }
 .title-row h1 { font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
-.stamp-group { display: flex; align-items: center; gap: 12px; }
 .not-built { color: var(--muted); }
 .nowrap { white-space: nowrap; }
 
@@ -9,7 +8,6 @@
 .btn:active { transform: translateY(1px); }
 .btn.primary { background: #fff; color: #000; border-color: transparent; }
 .btn.primary:hover { background: #e6e6e6; }
-.btn .chevron { width: 12px; height: 12px; margin-left: 8px; fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
 
 @media (max-width: 860px) {
   .title-row { flex-direction: column; gap: 10px; margin-bottom: 12px; }

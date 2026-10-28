@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type ReactNode } from 'react'
 import type { Library } from '../api/client'
 import {
   mutationMessage,
@@ -17,8 +17,9 @@ import {
 } from '../api/hooks'
 import { ConfirmDialog } from '../components/Drawer'
 import {
-  ChevronIcon,
+  AddIcon,
   CloseIcon,
+  DotsIcon,
   FilterIcon,
   GearIcon,
   RefreshIcon,
@@ -33,7 +34,7 @@ import { mockMessage, useToast } from '../hooks/useToast'
 import { CreateLibraryDrawer } from './CreateLibraryDrawer'
 import { LiveLibraryDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
-import { ErrorIcon, FailedFilesPanel, JobsPanel } from './LibraryPanels'
+import { ActivityPanel, ErrorIcon, JobsPanel } from './LibraryPanels'
 import {
   hms,
   lastFinishedScan,
@@ -70,6 +71,15 @@ const FILTER_GROUPS: FilterId[][] = [
 ]
 
 const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
+
+/** The rail's quiet tooltip, placed below the icon: visible on hover and keyboard focus only. */
+function Tip({ children, end = false }: { children: ReactNode; end?: boolean }) {
+  return (
+    <span className={`tip${end ? ' tip-end' : ''}`} aria-hidden="true">
+      {children}
+    </span>
+  )
+}
 
 function useNow(everyMs = 30000) {
   const [now, setNow] = useState(() => new Date())
@@ -290,6 +300,7 @@ export function Libraries() {
   const settingsLabel = hiddenColumns === 0
     ? 'Table settings'
     : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
+  const filterLabel = filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`
 
   const pick = (id: string, section?: 'edit' | 'remove') => {
     setPicked(id)
@@ -322,6 +333,9 @@ export function Libraries() {
       onScan={(id) => scan.mutate(id)}
       onRefreshMetadata={(id) => refreshMetadata.mutate(id)}
       onCancel={(jobId) => cancel.mutate(jobId)}
+      // These only run from the row menu's click handlers; the ref they touch is never read in render.
+      // eslint-disable-next-line react-hooks/refs
+      bulk={{ onScan: scanSelection, onRefreshMetadata: refreshSelection, onRemove: openRemove }}
     />
   )
 
@@ -329,26 +343,6 @@ export function Libraries() {
     <div className="libs">
       <div className="title-row">
         <h1>Libraries</h1>
-        <div className="stamp-group">
-          <button type="button" className="btn primary" onClick={() => setAdding(true)}>
-            Add library
-          </button>
-          <Menu
-            label="Actions"
-            triggerClassName="btn"
-            phoneAlign="start"
-            items={[
-              { label: 'Scan all libraries', onSelect: () => scanAll.mutate(libs.map((l) => l.id)) },
-              mock('Refresh metadata'),
-              mock('Clear cache'),
-              'separator',
-              { label: 'Keyboard shortcuts', onSelect: () => toast(SHORTCUTS) },
-            ]}
-          >
-            Actions
-            <ChevronIcon />
-          </Menu>
-        </div>
       </div>
 
       {stale && (
@@ -362,87 +356,132 @@ export function Libraries() {
       )}
 
       <div className="toolbar" role="toolbar" aria-label="Library actions">
-        <div className="bulk">
-          <button
-            ref={selectAll}
-            type="button"
-            className="icon-btn bulk-select"
-            aria-label={selectAllLabel}
-            aria-pressed={allVisibleSelected}
-            title={selectAllLabel}
-            disabled={shown.length === 0}
-            onClick={toggleAllVisible}
-          >
-            <SelectAllIcon />
-          </button>
-          <span className="sr" aria-live="polite">
-            {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
-          </span>
+        <div className="toolbar-lead">
+          <span className="count">{loading || failed ? '' : resultCount}</span>
+          <span className="moss-note">{NOTE}</span>
+        </div>
+        {/* The actions sit together at the right end: selection, add, what acts on the selection, then
+            the view tools and the page actions. A divider stands between two groups that both have
+            something in them, so an empty selection never leaves one on its own. */}
+        <div className="toolbar-tools">
+          <div className="tool-group bulk">
+            <button
+              ref={selectAll}
+              type="button"
+              className="icon-btn bulk-select"
+              aria-label={selectAllLabel}
+              aria-pressed={allVisibleSelected}
+              disabled={shown.length === 0}
+              onClick={toggleAllVisible}
+            >
+              <SelectAllIcon />
+              <Tip>{selectAllLabel}</Tip>
+            </button>
+            <span className="sr" aria-live="polite">
+              {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
+            </span>
+          </div>
+          <span className="tool-divider" aria-hidden="true" />
           {selectedCount > 0 && (
             <>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={bulkAction('Scan')}
-                title={bulkAction('Scan')}
-                disabled={bulkPending}
-                onClick={scanSelection}
-              >
-                <ScanIcon />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={`Refresh metadata for ${selectedWord}`}
-                title={`Refresh metadata for ${selectedWord}`}
-                disabled={bulkPending}
-                onClick={refreshSelection}
-              >
-                <RefreshIcon />
-              </button>
-              <button
-                type="button"
-                className="icon-btn"
-                aria-label={bulkAction('Remove')}
-                title={bulkAction('Remove')}
-                onClick={openRemove}
-              >
-                <TrashIcon />
-              </button>
-              <span className="sel-count">{selectedCount} selected</span>
-              <button
-                type="button"
-                className="icon-btn bulk-clear"
-                aria-label="Clear selection"
-                title="Clear selection"
-                onClick={clearSelection}
-              >
-                <CloseIcon />
-              </button>
+              <div className="tool-group bulk">
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={bulkAction('Scan')}
+                  disabled={bulkPending}
+                  onClick={scanSelection}
+                >
+                  <ScanIcon />
+                  <Tip>{bulkAction('Scan')}</Tip>
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={`Refresh metadata for ${selectedWord}`}
+                  disabled={bulkPending}
+                  onClick={refreshSelection}
+                >
+                  <RefreshIcon />
+                  <Tip>{`Refresh metadata for ${selectedWord}`}</Tip>
+                </button>
+                <button
+                  type="button"
+                  className="icon-btn"
+                  aria-label={bulkAction('Remove')}
+                  onClick={openRemove}
+                >
+                  <TrashIcon />
+                  <Tip>{bulkAction('Remove')}</Tip>
+                </button>
+                <span className="sel-count">{selectedCount} selected</span>
+                <button
+                  type="button"
+                  className="icon-btn bulk-clear"
+                  aria-label="Clear selection"
+                  onClick={clearSelection}
+                >
+                  <CloseIcon />
+                  <Tip>Clear selection</Tip>
+                </button>
+              </div>
+              <span className="tool-divider" aria-hidden="true" />
             </>
           )}
+          <div className="tool-group">
+            <button
+              type="button"
+              className="icon-btn add-btn"
+              aria-label="Add library"
+              onClick={() => setAdding(true)}
+            >
+              <AddIcon />
+              <Tip>Add library</Tip>
+            </button>
+          </div>
+          <span className="tool-divider" aria-hidden="true" />
+          <div className="tool-group">
+            <Menu
+              label="Filter libraries"
+              triggerClassName={`icon-btn filter-btn${filter === 'all' ? '' : ' on'}`}
+              triggerLabel={filterLabel}
+              triggerTip={filterLabel}
+              selection="single"
+              items={filterItems}
+            >
+              <FilterIcon />
+            </Menu>
+            <Menu
+              label="Table settings"
+              triggerClassName={`icon-btn table-settings-btn${hiddenColumns === 0 ? '' : ' on'}`}
+              triggerLabel={settingsLabel}
+              triggerTip={settingsLabel}
+              triggerTipEnd
+              selection="multiple"
+              items={columnItems}
+              closeOnSelect={false}
+            >
+              <GearIcon />
+            </Menu>
+            <Menu
+              label="Actions"
+              triggerClassName="icon-btn page-actions-btn"
+              triggerLabel="Actions"
+              triggerTip="Actions"
+              triggerTipEnd
+              phoneAlign="start"
+              items={[
+                { label: 'Scan all libraries', onSelect: () => scanAll.mutate(libs.map((l) => l.id)) },
+                mock('Refresh metadata'),
+                mock('Clear cache'),
+                'separator',
+                { label: 'Keyboard shortcuts', onSelect: () => toast(SHORTCUTS) },
+              ]}
+            >
+              <DotsIcon />
+            </Menu>
+          </div>
         </div>
-        <span className="moss-note">{NOTE}</span>
-        <span className="count">{loading || failed ? '' : resultCount}</span>
-        <Menu
-          label="Filter libraries"
-          triggerClassName={`icon-btn filter-btn${filter === 'all' ? '' : ' on'}`}
-          triggerLabel={filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`}
-          selection="single"
-          items={filterItems}
-        >
-          <FilterIcon />
-        </Menu>
-        <Menu
-          label="Table settings"
-          triggerClassName={`icon-btn table-settings-btn${hiddenColumns === 0 ? '' : ' on'}`}
-          triggerLabel={settingsLabel}
-          selection="multiple"
-          items={columnItems}
-          closeOnSelect={false}
-        >
-          <GearIcon />
-        </Menu>
       </div>
 
       {loading ? (
@@ -471,10 +510,13 @@ export function Libraries() {
       )}
 
       <div className={`lower${loading || failed || rows.length === 0 ? ' ragged' : ''}`}>
-        <FailedFilesPanel
+        <ActivityPanel
           library={failed || rows.length === 0 ? undefined : selected?.lib}
+          jobs={jobsQ.data ? jobs : undefined}
           scan={selected?.scan}
           loading={loading}
+          jobsLoading={jobsQ.isPending}
+          jobsFailed={jobsQ.isError && !jobsQ.data}
           now={now}
         />
         <JobsPanel

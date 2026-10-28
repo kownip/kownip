@@ -1,10 +1,23 @@
+import type { ReactNode } from 'react'
 import type { Job } from '../api/client'
-import { RunPill } from './LibraryPanels'
 import type { StatusKind } from './librariesModel'
 
 export const Dash = ({ title }: { title?: string }) => (
   <span className="dash" aria-label="none" title={title}>—</span>
 )
+
+/** The running state's pill: a half-filled ring, so the shape says running without colour. */
+export function RunPill({ children }: { children: ReactNode }) {
+  return (
+    <span className="pill">
+      <svg viewBox="0 0 10 10" aria-hidden="true">
+        <circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
+        <path d="M5 1.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
+      </svg>
+      {children}
+    </span>
+  )
+}
 
 /** The library state, in the same words and shapes the live page has always used. */
 export function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefined }) {

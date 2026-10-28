@@ -7,6 +7,8 @@
 .rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.14); }
 .rail-list svg { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .rail-list .lbl { display: none; }
+.rail-pill { display: none; }
+.rail-list li.more { display: none; }
 .rail-list .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; border-radius: 8px; background: rgba(17, 17, 17, 0.94); border: 1px solid var(--glass-line); color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms ease, visibility 0s 150ms; z-index: 30; }
 .rail-list a:hover .tip, .rail-list a:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
 
@@ -20,13 +22,21 @@
   .rail { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 68px; margin: 0; padding: 6px; z-index: 20; border: 1px solid var(--glass-line); border-radius: 34px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: inset 0 1px 0 var(--glass-edge); }
   .rail-list { flex-direction: row; justify-content: space-around; align-items: stretch; gap: 2px; margin: 0; width: auto; flex: 1; }
   .rail-list li { flex: 1; }
-  .rail-list li.gap, .rail-list li.users, .rail-list li.logs, .rail-list li.apidocs { display: none; }
+  .rail-list li.gap, .rail-list li.secondary { display: none; }
+  .rail-list li.more { display: block; }
   .app .rail-list a, .app[data-rail="open"] .rail-list a { display: grid; place-items: initial; align-content: center; gap: 3px; width: 100%; height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
-  .app .rail-list a[aria-current="page"], .app[data-rail="open"] .rail-list a[aria-current="page"] { background: rgba(255, 255, 255, 0.16); border-color: var(--glass-edge); box-shadow: inset 0 1px 0 var(--glass-edge); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+  /* The capsule is the .rail-pill, which Sidebar slides under the active link; the link itself only
+     brightens. */
+  .app .rail-list a[aria-current="page"], .app[data-rail="open"] .rail-list a[aria-current="page"] { color: var(--text); }
+  .rail-pill { display: block; position: absolute; top: 6px; left: 0; width: var(--pill-w, 0); height: 54px; border: 1px solid var(--glass-edge); border-radius: 27px; background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 var(--glass-edge); transform: translateX(var(--pill-x, 0)); opacity: var(--pill-on, 0); pointer-events: none; }
+  .rail[data-ready] .rail-pill { transition: transform 380ms cubic-bezier(0.32, 0.72, 0, 1), width 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms ease; }
+  .rail-list a { transition: color 260ms ease; }
   .rail-list svg { width: 24px; height: 24px; margin: 0 auto; }
   .rail-list .lbl, .app[data-rail="open"] .rail-list .lbl { display: block; font-size: 13px; line-height: 12px; font-weight: 500; text-align: center; }
   .rail-list .tip, .app[data-rail="open"] .rail-list .tip { display: none; }
 }
+
+@media (prefers-reduced-motion: reduce) { .rail-pill { transition: none !important; } }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .rail-list a:hover, .rail-list a[aria-current="page"] { background: var(--glass-fallback); }
@@ -34,7 +44,10 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .rail-list a:hover, .rail-list a[aria-current="page"] { background: var(--glass-fallback) !important; -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-  .app .rail-list a[aria-current="page"] { background: var(--glass-fallback) !important; }
   .rail { -webkit-backdrop-filter: none !important; backdrop-filter: none !important; }
-  @media (max-width: 860px) { .rail { background: var(--glass-fallback) !important; } }
+  @media (max-width: 860px) {
+    .rail { background: var(--glass-fallback) !important; }
+    .app .rail-list a[aria-current="page"] { background: none !important; }
+    .rail-pill { background: var(--glass-fallback) !important; }
+  }
 }

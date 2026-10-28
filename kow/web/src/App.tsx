@@ -4,6 +4,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { AppShell } from './components/AppShell'
 import { Dashboard } from './pages/Dashboard'
 import { Libraries } from './pages/Libraries'
+import { More } from './pages/More'
 import { Placeholder } from './pages/Placeholder'
 
 const PLACEHOLDERS: [path: string, title: string][] = [
@@ -23,6 +24,7 @@ export function AppRoutes() {
         <Route index element={<Navigate to="/libraries" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="libraries" element={<Libraries />} />
+        <Route path="more" element={<More />} />
         {PLACEHOLDERS.map(([path, title]) => (
           <Route key={path} path={path} element={<Placeholder title={title} />} />
         ))}

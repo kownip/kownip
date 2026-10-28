@@ -47,6 +47,8 @@ export interface DataTableColumn<Row, Id extends string = string> {
   headerHidden?: boolean
   /** false for the actions column: no resize handle. Default true. */
   resizable?: boolean
+  /** Keep this column at the table's edge while the other columns scroll behind it. */
+  pinned?: 'right'
 }
 
 export interface DataTableProps<Row, Id extends string = string> {
@@ -74,6 +76,10 @@ export interface DataTableProps<Row, Id extends string = string> {
 
 const MIN_RESIZE = 48
 const MAX_RESIZE = 2000
+/** How far before the pinned column the scrolling cells start to fade out. */
+const EDGE_FADE = 56
+/** The wide table layout, the only one that scrolls sideways (see DataTable.css). */
+const WIDE_TABLE = '(min-width: 1321px)'
 
 interface DragState {
   id: string
@@ -100,6 +106,9 @@ export function DataTable<Row, Id extends string = string>({
   className,
 }: DataTableProps<Row, Id>) {
   const [sort, setSort] = useState<{ id: Id; dir: SortDir } | undefined>(() => initialSort)
+  // The starting order is not a choice the user made, so it gets no arrow. `chosenSort` records the
+  // column someone clicked; a fallback sort after hiding that column stays arrowless.
+  const [chosenSort, setChosenSort] = useState<Id | undefined>()
   const [drag, setDrag] = useState<DragState | null>(null)
   const dragRef = useRef<DragState | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
@@ -178,6 +187,7 @@ export function DataTable<Row, Id extends string = string>({
   }, [orderKey, onOrderChange])
 
   const toggleSort = (id: Id) => {
+    setChosenSort(id)
     const active = effectiveSort?.id === id ? effectiveSort : undefined
     setSort(active ? { id, dir: active.dir === 'asc' ? 'desc' : 'asc' } : { id, dir: 'asc' })
   }
@@ -268,9 +278,48 @@ export function DataTable<Row, Id extends string = string>({
     meta: event.metaKey,
     ctrl: event.ctrlKey,
   })
+  // Only when the columns outgrow the wrapper does a pinned column need its own edge: at rest it
+  // must look like any other cell.
+  const overflowing = containerWidth > 0 && tableWidth > containerWidth
+
+  // The pinned column has no ground of its own, so nothing may show behind it: every other cell is
+  // faded out over the last EDGE_FADE px before the pinned column and clipped away from its left
+  // edge on. The scroll position decides this per cell, so it is applied here rather than in CSS.
+  const clipBehindPinned = () => {
+    const wrap = scroll.current
+    if (!wrap) return
+    const cells = Array.from(wrap.querySelectorAll<HTMLElement>('th:not(.pinned), td:not(.pinned)'))
+    const pin = wrap.querySelector<HTMLElement>('td.pinned, th.pinned')
+    const wide = typeof window.matchMedia === 'function' && window.matchMedia(WIDE_TABLE).matches
+    const pinLeft = pin && wide && wrap.hasAttribute('data-overflow') ? pin.getBoundingClientRect().left : undefined
+    // Read every box first, then write, so the pass is one layout.
+    const boxes = cells.map((cell) => (pinLeft === undefined ? null : cell.getBoundingClientRect()))
+    cells.forEach((cell, index) => {
+      const box = boxes[index]
+      const fadeStart = pinLeft === undefined ? 0 : pinLeft - EDGE_FADE
+      let mask = ''
+      if (box && box.width > 0 && box.right > fadeStart) {
+        const from = Math.max(0, fadeStart - box.left)
+        const to = Math.max(from, pinLeft! - box.left)
+        mask = `linear-gradient(to right, #000 ${from}px, transparent ${to}px)`
+      }
+      if (cell.style.maskImage !== mask) {
+        cell.style.maskImage = mask
+        cell.style.webkitMaskImage = mask
+      }
+    })
+  }
+  useLayoutEffect(clipBehindPinned)
+  const cellClasses = (column: DataTableColumn<Row, Id>, extra?: string) =>
+    [extra, column.numeric ? 'n' : '', column.pinned ? 'pinned' : ''].filter(Boolean).join(' ') || undefined
 
   return (
-    <div className="dt-scroll" ref={scroll}>
+    <div
+      className="dt-scroll"
+      ref={scroll}
+      data-overflow={overflowing ? '' : undefined}
+      onScroll={clipBehindPinned}
+    >
       <table
         className={className ? `dt ${className}` : 'dt'}
         aria-label={label}
@@ -295,14 +344,17 @@ export function DataTable<Row, Id extends string = string>({
               return (
                 <th
                   key={column.id}
-                  className={column.numeric ? 'n' : undefined}
+                  className={cellClasses(column)}
+                  data-pinned={column.pinned}
                   aria-label={column.header}
                   aria-sort={column.sortValue ? (active ? (sortDir === 'asc' ? 'ascending' : 'descending') : 'none') : undefined}
                 >
                   {column.sortValue ? (
                     <button type="button" className="sort" title={column.headerTitle} onClick={() => toggleSort(column.id)}>
                       {column.headerHidden ? <span className="sr">{column.header}</span> : column.header}
-                      {active && <span className="arrow" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>}
+                      {active && chosenSort === column.id && (
+                        <span className="arrow" aria-hidden="true">{sortDir === 'asc' ? '↑' : '↓'}</span>
+                      )}
                     </button>
                   ) : (
                     <span className={column.headerHidden ? 'sr' : undefined} title={column.headerTitle}>
@@ -378,7 +430,8 @@ export function DataTable<Row, Id extends string = string>({
                 {visible.map((column, index) => (
                   <td
                     key={column.id}
-                    className={[column.numeric ? 'n' : '', column.cellClassName ?? ''].filter(Boolean).join(' ') || undefined}
+                    className={cellClasses(column, column.cellClassName)}
+                    data-pinned={column.pinned}
                     data-label={column.label === false ? undefined : column.label ?? column.header}
                     title={column.cellTitle?.(row)}
                   >

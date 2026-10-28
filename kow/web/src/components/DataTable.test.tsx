@@ -14,7 +14,7 @@ const COLUMNS: DataTableColumn<Row>[] = [
   { id: 'name', header: 'Name', minWidth: 140, hideable: false, render: (row) => row.name, sortValue: (row) => row.name },
   { id: 'score', header: 'Score', numeric: true, defaultWidth: 100, minWidth: 60, render: (row) => row.score ?? '—', sortValue: (row) => row.score },
   { id: 'note', header: 'Note', defaultHidden: true, render: (row) => row.note },
-  { id: 'act', header: 'Actions', defaultWidth: 44, hideable: false, headerHidden: true, label: false, resizable: false, cellClassName: 'act', render: () => <button type="button">Menu</button> },
+  { id: 'act', header: 'Actions', defaultWidth: 44, hideable: false, headerHidden: true, label: false, resizable: false, cellClassName: 'act', pinned: 'right', render: () => <button type="button">Menu</button> },
 ]
 const DEFAULTS = COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 const ROWS: Row[] = [
@@ -125,6 +125,29 @@ test('sorts by a column and keeps undefined values last in both directions', () 
   expect(names()).toEqual(['Gamma', 'Beta', 'Alpha'])
 })
 
+test('the sort arrow appears only after the user picks a column', () => {
+  render(<Toy initialSort={{ id: 'name', dir: 'asc' }} />)
+  const name = () => within(table()).getByRole('columnheader', { name: 'Name' })
+
+  expect(name()).toHaveAttribute('aria-sort', 'ascending')
+  expect(name().querySelector('.arrow')).toBeNull()
+
+  fireEvent.click(within(name()).getByRole('button', { name: 'Name' }))
+  expect(name().querySelector('.arrow')).toHaveTextContent('↓')
+  expect(name()).toHaveAttribute('aria-sort', 'descending')
+
+  fireEvent.click(within(name()).getByRole('button', { name: 'Name' }))
+  expect(name().querySelector('.arrow')).toHaveTextContent('↑')
+  expect(name()).toHaveAttribute('aria-sort', 'ascending')
+
+  // Choosing Score, then hiding it, falls back to Name's order without putting an arrow there.
+  fireEvent.click(within(table()).getByRole('columnheader', { name: 'Score' }).querySelector('button')!)
+  expect(within(table()).getByRole('columnheader', { name: 'Score' }).querySelector('.arrow')).toHaveTextContent('↑')
+  fireEvent.click(screen.getByRole('button', { name: 'Hide score' }))
+  expect(name()).toHaveAttribute('aria-sort', 'ascending')
+  expect(name().querySelector('.arrow')).toBeNull()
+})
+
 test('hiding the active sort column falls back to the starting sort', () => {
   render(<Toy initialSort={{ id: 'name', dir: 'asc' }} />)
   fireEvent.click(within(table()).getByRole('columnheader', { name: 'Score' }).querySelector('button')!)
@@ -212,6 +235,38 @@ test('the table fills its wrapper, with the auto column taking the remainder', (
   expect(colWidth('name')).toBe('496px')
   expect(colWidth('score')).toBe('100px')
   expect(colWidth('act')).toBe('44px')
+})
+
+test('a pinned column is marked on every cell and only gets its edge when the table overflows', () => {
+  container(640)
+  render(<Toy />)
+  const header = within(table()).getByRole('columnheader', { name: 'Actions' })
+  const cells = table().querySelectorAll('td.act')
+
+  expect(header).toHaveClass('pinned')
+  expect(header).toHaveAttribute('data-pinned', 'right')
+  expect(cells).toHaveLength(ROWS.length)
+  for (const cell of cells) {
+    expect(cell).toHaveClass('pinned')
+    expect(cell).toHaveAttribute('data-pinned', 'right')
+  }
+  expect(table().parentElement).not.toHaveAttribute('data-overflow')
+})
+
+test('a pinned column keeps its 44px width while another column is widened into overflow', () => {
+  container(640)
+  render(<Toy />)
+  const handle = screen.getByRole('separator', { name: 'Resize Score column' })
+  const actionsWidth = colWidth('act')
+
+  fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
+  fireEvent.pointerMove(handle, { pointerId: 1, clientX: 1200 })
+
+  expect(table().parentElement).toHaveAttribute('data-overflow')
+  expect(actionsWidth).toBe('44px')
+  expect(colWidth('act')).toBe('44px')
+  expect(within(table()).getAllByRole('button', { name: 'Menu' })).toHaveLength(ROWS.length)
+  fireEvent.pointerUp(handle, { pointerId: 1, clientX: 1200 })
 })
 
 test('the remainder follows the wrapper when it resizes', () => {
