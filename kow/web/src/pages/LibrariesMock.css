@@ -4,7 +4,7 @@
 
 /* layout switch: a small segmented control in the toolbar */
 .libs .mock-toolbar { justify-content: space-between; margin-bottom: 22px; }
-.libs .mock-seg { display: inline-flex; padding: 3px; border-radius: var(--radius-control); border: 1px solid var(--glass-line); background: var(--well); }
+.libs .mock-seg { display: inline-flex; padding: 3px; border-radius: var(--radius-control); border: 1px solid var(--surface-line); background: var(--well); }
 .libs .mock-seg button { height: 30px; padding: 0 14px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
 .libs .mock-seg button:hover { color: #fff; }
 .libs .mock-seg button[aria-pressed="true"] { background: #fff; color: #000; }
@@ -19,25 +19,26 @@
    numeric columns still fit. Headers are top-aligned so every label shares one baseline
    whether or not it carries a tag. */
 .libs .mock-tag, .libs .mock-badge { display: inline-block; padding: 0 6px; border: 1px solid var(--control); border-radius: 6px; color: var(--faint); font-size: 12.5px; font-weight: 500; line-height: 17px; white-space: nowrap; }
-.libs .mock-table th .mock-tag { display: block; width: fit-content; margin-top: 2px; padding: 0 4px; border-color: var(--glass-line); background: rgba(0, 0, 0, 0.18); font-size: 11px; line-height: 14px; color: var(--faint); }
+.libs .mock-table th .mock-tag { display: block; width: fit-content; margin-top: 2px; padding: 0 4px; border-color: var(--surface-line); background: rgba(0, 0, 0, 0.18); font-size: 11px; line-height: 14px; color: var(--faint); }
 .libs .mock-table th.n .mock-tag { margin-left: auto; }
 .libs .mock-table th:first-child .mock-tag { margin-left: 0; }
 .libs .mock-section-head .mock-tag, .libs .drawer-section h3 .mock-tag { margin-left: 6px; vertical-align: 2px; }
 .libs .mock-badge { padding: 0 5px; font-size: 11.5px; line-height: 16px; color: var(--muted); }
 
-/* One glass panel per table, now the shared Panel (components/Panel.tsx, header variant); its glass
-   recipe, vignette and divider live there. What stays here is only what the mock's table needs: a row
-   menu has to leave the panel while it is open, or the rounded panel clips it. Raising the panel keeps
-   the menu above the next section, which is its own glass stacking context. */
+/* One quiet surface per table, the shared Panel (components/Panel.tsx); the table keeps the tight
+   panel padding it had. A row menu has to leave the panel while it is open, or the rounded panel
+   clips it. Raising the panel keeps the menu above the next section. */
+.libs .mock-table-panel { padding: 6px 10px; }
 .libs .kow-panel:has(.menu) { overflow: visible; position: relative; z-index: 20; }
 
-/* the table inside the panel: a quiet header band, hairline rows, no row boxes */
+/* the table inside the panel: a quiet header band closed by one plain hairline, hairline rows, no
+   row boxes. The header hairline is the only rule under the column labels (no panel divider). */
 .libs .mock-table { position: relative; border-collapse: separate; border-spacing: 0; }
 .libs .mock-table th, .libs .mock-table td { padding-left: 8px; padding-right: 8px; }
-.libs .mock-table thead th { height: 47px; padding-top: 0; padding-bottom: 11px; background: none; border-bottom: 0; color: var(--faint); font-size: 12px; font-weight: 400; white-space: nowrap; vertical-align: middle; }
+.libs .mock-table thead th { height: 47px; padding-top: 0; padding-bottom: 11px; background: none; border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: 12px; font-weight: 400; white-space: nowrap; vertical-align: middle; }
 .libs .mock-table thead th:first-child { border-radius: 10px 0 0 0; }
 .libs .mock-table thead th:last-child { border-radius: 0 10px 0 0; }
-.libs .mock-table tbody td { height: 60px; font-size: var(--fs-md); border-bottom: 1px solid color-mix(in srgb, var(--glass-line) 60%, transparent); transition: background-color 150ms ease; }
+.libs .mock-table tbody td { height: 60px; font-size: var(--fs-md); border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); transition: background-color 150ms ease; }
 .libs .mock-table tbody tr:last-child td { border-bottom: 0; }
 .libs .mock-table th:first-child, .libs .mock-table td:first-child { padding-left: 10px; }
 .libs .mock-table th:last-child, .libs .mock-table td:last-child { padding-right: 10px; }
@@ -132,12 +133,11 @@
 
 /* Below the desktop table width the columns become the two-line card list, inside the same panel */
 @media (max-width: 1279px) {
-  .libs .kow-panel::after { display: none; }
   .libs .mock-table { display: block; }
   .libs .mock-table thead { display: none; }
   .libs .mock-table tbody, .libs .mock-table tr, .libs .mock-table td { display: block; }
   .libs .mock-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 10px; }
-  .libs .mock-table tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--glass-line) 60%, transparent); }
+  .libs .mock-table tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
   .libs .mock-table tbody td { height: auto; border-bottom: 0; }
   .libs .mock-table tbody tr:hover td { background: none; }
   .libs .mock-table tbody tr:hover td:first-child,

@@ -1,5 +1,5 @@
 import type { ReactNode } from 'react'
-import { Glass } from './Glass'
+import { Surface } from './Surface'
 import './Tile.css'
 
 export interface TileProps {
@@ -13,21 +13,21 @@ export interface TileProps {
 export function Tile({ label, value, note, tone }: TileProps) {
   const cls = ['kow-tile', tone ? `kow-tile--${tone}` : ''].filter(Boolean).join(' ')
   return (
-    <Glass variant="tile" className={cls} role="group" aria-label={label}>
+    <Surface variant="tile" className={cls} role="group" aria-label={label}>
       <span className="kow-tile-label">{label}</span>
       <span className="kow-tile-value">{value}</span>
       {note && <span className="kow-tile-note">{note}</span>}
-    </Glass>
+    </Surface>
   )
 }
 
 /** A figure moss does not provide yet. Listed so the gap is visible (API.md, Requests to moss). */
 export function PendingTile({ label }: { label: string }) {
   return (
-    <Glass variant="pending" className="kow-tile kow-tile--pending" role="group" aria-label={label}>
+    <Surface variant="pending" className="kow-tile kow-tile--pending" role="group" aria-label={label}>
       <span className="kow-tile-label">{label}</span>
       <span className="kow-tile-value">—</span>
       <span className="kow-tile-note">Not available yet</span>
-    </Glass>
+    </Surface>
   )
 }

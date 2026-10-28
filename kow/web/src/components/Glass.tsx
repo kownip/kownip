@@ -13,9 +13,10 @@ export interface GlassProps extends HTMLAttributes<HTMLElement> {
   children?: ReactNode
 }
 
-/** The shared glass surface: a dark dim layer under the glass fill, backdrop blur, an inset 1px
-    outline and a brighter top edge. Fallbacks for no backdrop-filter and reduced transparency live
-    here once. */
+/** Glass, reserved for the navigation layer: the header, rail, menus, drawers and toasts float
+    above the content, so they get the translucent fill, blur, inset outline and brighter top edge.
+    Content (panels, tables, rows) uses Surface instead; never put one glass element on another.
+    Fallbacks for no backdrop-filter and reduced transparency live here once. */
 export function Glass({ as: Tag = 'div', variant = 'panel', dim, className, children, ...rest }: GlassProps) {
   const cls = ['kow-glass', `kow-glass--${variant}`, dim ? 'kow-glass--dim' : '', className]
     .filter(Boolean)

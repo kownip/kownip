@@ -1,6 +1,6 @@
 # KOW design tokens (draft)
 
-## Current base: glass, dark
+## Current base: glass chrome, quiet content, dark
 
 Source of truth in code form: `tokens/kow.css`. Values come from the approved
 prototype `design/library-glass/glass.css`. The sections below this one are the
@@ -9,9 +9,17 @@ Nothing here is final until the real build passes the inspector.
 
 Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, text `#fff` / muted
 `#cdcdcd` / faint `#bcbcbc`, one data hue (moss `#9fd35c`), failure `#e5566f`,
-warning `#e5a93b`. Glass is white 9% over the backdrop, a 1px top edge at 36%, a
-1px outline at 16%, `blur(36px) saturate(1.5)`. The header is a darker glass
-(black 55%), menus are near opaque (97%), nested wells are black 40%.
+warning `#e5a93b`. The navigation layer is glass: white 9% over the backdrop, a
+1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
+is a darker glass (black 55%), menus are near opaque (97%), nested wells are
+black 40%.
+
+Content is a quiet surface instead: a white 5% fill over a black 50% base, a 1px
+`--surface-line` border at 12%, and a crisp 1px top edge at 26% that fades toward
+the corners. No blur, no vignette, no dim gradient over the fill. Apple's Liquid
+Glass guidance reserves the material for the navigation layer that floats above
+the content, and content (a table view) stays out of it so the hierarchy does not
+compete (WWDC25 session 219). `DESIGN.md` has the quote.
 
 Contrast, WCAG 2.x, computed here against the flat colours:
 
@@ -28,10 +36,31 @@ Contrast, WCAG 2.x, computed here against the flat colours:
 | moss on its pill, warning on its pill | 9.0, 7.4 |
 | `text` on neutral pill | 15.9 |
 
-On glass, the prototype's subagent measured the worst case over ten viewport
-sizes (brightest backdrop under any glass): white 10.7, muted 6.7, faint 5.6,
-moss 6.1. I checked these figures only as far as reading the report, not by
-rerunning the script. Redo the measurement against the real build.
+The content surface sits on the backdrop without blur, so its worst case is the
+brightest point of the backdrop, not a blurred average. The three backdrop
+fields composited in DOM order over `ground` peak at `#30623b` (relative
+luminance 0.0968): that is the value used below.
+
+The surface is the black base at 50% over that backdrop, then the white fill at
+5%. WCAG 2.x relative luminance, computed with a small script:
+
+| Pair | Surface over brightest backdrop |
+|---|---|
+| composite colour | `#1d3522` (L 0.0292) |
+| `text` | 13.3 |
+| `muted` | 8.3 |
+| `faint` | 7.0 |
+| moss | 7.5 |
+
+That is better than the prototype's glass measurement for content: white 10.7,
+muted 6.7, faint 5.6, moss 6.1 (measured by a subagent over ten viewport sizes;
+I checked it only as far as reading the report). Those glass figures still hold
+for the chrome, where the blur and the darker fill remain.
+
+The base is load-bearing: dropping it to 40% gives muted 7.2 and faint 6.1,
+30% gives 6.2 and 5.2 (faint worse than the prototype), and removing it gives
+4.0 and 3.3, both failing AA on the brightest backdrop. Keep the base when
+changing the fill.
 
 Open:
 - `control` `#444` on `ground` is 2.2:1. Controls and focus states need 3:1 for
@@ -44,32 +73,52 @@ Open:
   tokens file, since they depend on viewport width. Decide where they belong.
 - The `data-theme` switch and a second backdrop colour mixture are backlog items.
 
-## Glass components
+## Glass for chrome, Surface for content
 
-The glass surface is a recipe, not bare glassmorphism. It is defined in
-`tokens/kow.css` and three shared components under `web/src/components/`:
+Two materials, split by layer, following Apple's Liquid Glass guidance: the
+material belongs to the navigation layer that floats above the content, and
+content (tables, panels, rows) stays off it. Both are defined in
+`tokens/kow.css` and shared components under `web/src/components/`.
 
-- **`Glass`** (`Glass.tsx`) — the base surface, variants `panel`, `tile`,
-  `pending`. `panel` is the full recipe: a dark dim layer (`--glass-dim`) under
-  the `--glass` fill, `backdrop-filter: var(--glass-blur)`, an inset 1px outline
-  (`--glass-line`) plus a brighter inset top edge (`--glass-edge`), 16px radius
-  (`--radius-panel`). `tile` is smaller (12px radius, `--radius-tile`, same
-  fill/blur/edge, dim optional). `pending` is the "Not available yet" look:
-  dashed, no blur.
-- **`Panel`** (`Panel.tsx`) — a `Glass` panel with an optional `title` (an h2) and
-  an optional `header` vignette + fading divider (`--glass-vignette`,
-  `--glass-vignette-soft`, `--glass-divider`). With a `title` it sizes the
-  vignette and divider to the h2 (titled variant); without one it frames the
-  47px table header row.
-- **`Tile`** / **`PendingTile`** (`Tile.tsx`) — a `Glass` tile / pending tile with
+**Chrome: `Glass`** (`Glass.tsx`), kept for the navigation layer only: the
+header, rail, menus, drawers and toasts. Variants `panel`, `tile`, `pending`; a
+dark dim layer (`--glass-dim`) under the `--glass` fill,
+`backdrop-filter: var(--glass-blur)`, an inset 1px outline (`--glass-line`) plus
+a brighter inset top edge (`--glass-edge`). Fallbacks for no `backdrop-filter`
+and `prefers-reduced-transparency` live in `Glass.css` once. Never put one glass
+element on another.
+
+**Content: `Surface`** (`Surface.tsx`), the quiet surface for everything on the
+page:
+
+- `panel` — 16px radius (`--radius-panel`), used by `Panel` for dashboard and
+  table panels.
+- `tile` — 12px radius (`--radius-tile`), used by `Tile` for stat tiles.
+- `pending` — the "Not available yet" look: dashed `--surface-line`, transparent,
+  no top edge.
+
+A surface is a white 5% fill (`--surface-fill`) over a black 50% base
+(`--surface-base`, kept for contrast on the brightest backdrop), a 1px
+`--surface-line` border at 12%, and a crisp 1px `--surface-edge` top edge at 26%
+that fades toward the corners. Ghost gridlines use `--surface-faint` (white 6%),
+one step quieter than a border. No blur, no vignette, no dim gradient over the
+fill: it is lit, not pillowy.
+
+Components on top:
+
+- **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,
+  also the region name). The old `header` vignette and fading divider are gone;
+  a table panel draws one plain hairline under its header row instead.
+- **`Tile`** / **`PendingTile`** (`Tile.tsx`) — a `tile` / `pending` surface with
   a label, value and optional note.
-- **`Rows`** (`Rows.tsx`) — a hairline-separated list for rows inside a glass
-  panel: children `<li>`, 1px fading separators like the Libraries table rows,
-  no opaque wells.
+- **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
+  It adds no material of its own (no surface inside a surface); the separators
+  use `--surface-line`.
 
-Fallbacks for no `backdrop-filter` and `prefers-reduced-transparency` live in
-`Glass.css` once. The older flat rules below are superseded by this recipe (see
-"Space, shape, density").
+The old vignette recipe (radial header gradient plus a divider fading at both
+ends, `--glass-vignette`, `--glass-vignette-soft`, `--glass-divider`) is
+superseded and its tokens are removed. The older flat rules below are also
+superseded (see "Space, shape, density").
 
 ---
 
@@ -149,9 +198,9 @@ Rules:
 
 ## Space, shape, density
 
-Superseded by the glass recipe above for glass surfaces: flat panels are now
-16px-radius glass with inset edges, not 8px with "no shadows". Kept here for the
-original theme only.
+Superseded by the surfaces above: content panels are now 16px-radius quiet
+surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
+"no shadows". Kept here for the original theme only.
 
 - Grid: 4px. Scale: 4, 8, 12, 16, 24, 32.
 - Radius: 6px for controls and badges, 8px for panels. Nothing rounder, no pills

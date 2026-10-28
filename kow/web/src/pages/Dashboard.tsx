@@ -89,7 +89,7 @@ const STREAM_COLUMNS = ['User', 'Watching', 'Mode', 'Client', 'Progress'] as con
     columns visible so real rows can drop in later. */
 function PlayingNow() {
   return (
-    <Panel title="Playing now" header className="wide">
+    <Panel title="Playing now" className="wide">
       <table className="streams">
         <thead>
           <tr>
@@ -115,16 +115,13 @@ function PlayingNow() {
 /** Server load moss cannot report yet (MOSS-REQUESTS.md, section 9). Ghost axes only, no data. */
 function ServerLoad() {
   return (
-    <Panel title="Server load" header className="wide">
+    <Panel title="Server load" className="wide">
       <svg className="load-graph" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
         <g className="grid" strokeWidth="1">
           <line x1="40" y1="20" x2="580" y2="20" />
           <line x1="40" y1="60" x2="580" y2="60" />
           <line x1="40" y1="100" x2="580" y2="100" />
           <line x1="40" y1="140" x2="580" y2="140" />
-          <line x1="175" y1="20" x2="175" y2="180" />
-          <line x1="310" y1="20" x2="310" y2="180" />
-          <line x1="445" y1="20" x2="445" y2="180" />
         </g>
         <g className="axis" strokeWidth="1">
           <line x1="40" y1="20" x2="40" y2="180" />
@@ -239,17 +236,17 @@ export function Dashboard() {
           <div className="panels">
             <PlayingNow />
             <ServerLoad />
-            <Panel title="Libraries" header>
+            <Panel title="Libraries">
               {data.libraries ? (
                 <Libraries items={data.libraries} counts={data.library_counts} />
               ) : (
                 <p role="alert" className="panel-error">Libraries could not be loaded.</p>
               )}
             </Panel>
-            <Panel title="Jobs" header>
+            <Panel title="Jobs">
               <Jobs items={data.jobs.recent} libraries={data.libraries ?? []} />
             </Panel>
-            <Panel title="Activity" header>
+            <Panel title="Activity">
               <Activity items={data.activity.recent} dropped={data.activity.dropped} />
             </Panel>
           </div>

@@ -1,4 +1,5 @@
-/* KOW design tokens: glass, dark. Values taken from design/library-glass/glass.css (the approved prototype).
+/* KOW design tokens: glass chrome, quiet content surfaces, dark. Values taken from
+   design/library-glass/glass.css (the approved prototype), with the content layer moved off glass.
    Tokens only: no selectors for components. Contrast numbers are in TOKENS.md. A theme is a block that
    overrides these under [data-theme="..."]; only dark exists. */
 
@@ -30,7 +31,17 @@
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
   --pill-neutral-bg: #222;     --pill-neutral-ink: #fff;
 
-  /* glass: translucent fill, bright top edge, soft outline, blur */
+  /* contents: a quiet surface, no blur. A low white fill over a dark base keeps muted and faint
+     text at their measured ratios on the brightest backdrop (see TOKENS.md), and the crisp top
+     edge is a lit hairline, not interior shading. */
+  --surface-fill: rgba(255, 255, 255, 0.05);   /* the lit fill over the backdrop */
+  --surface-base: rgba(0, 0, 0, 0.50);         /* dark base under the fill; carries contrast without blur */
+  --surface-line: rgba(255, 255, 255, 0.12);   /* hairline border and row rule */
+  --surface-faint: rgba(255, 255, 255, 0.06);  /* ghost gridlines; quieter than a border */
+  --surface-edge: rgba(255, 255, 255, 0.26);   /* crisp 1px specular top edge */
+
+  /* glass: the navigation-layer material only (header, rail, menus, drawers, toasts):
+     translucent fill, bright top edge, soft outline, blur */
   --glass: rgba(255, 255, 255, 0.09);
   --glass-edge: rgba(255, 255, 255, 0.36);
   --glass-line: rgba(255, 255, 255, 0.16);
@@ -41,13 +52,8 @@
   --glass-fallback: #111;             /* no backdrop-filter, or reduced transparency */
   --glass-bar-fallback: #0a0a0a;
 
-  /* the panel recipe (was .libs .mock-panel in LibrariesMock.css): a dark dim layer under the
-     glass fill steadies contrast on the brightest backdrop, a header vignette and a divider that
-     fades at both ends sit above table panels. Components compose the gradients from these. */
-  --glass-dim: rgba(0, 0, 0, 0.24);          /* dark layer under the glass fill */
-  --glass-vignette: rgba(255, 255, 255, 0.20);      /* header vignette, strong centre */
-  --glass-vignette-soft: rgba(255, 255, 255, 0.08); /* header vignette, mid stop */
-  --glass-divider: rgba(255, 255, 255, 0.28);       /* fading divider under the header */
+  /* the glass tile's optional dark layer (Glass only; content no longer uses it) */
+  --glass-dim: rgba(0, 0, 0, 0.24);
 
   /* backdrop fields: flat ellipses, blurred by ~40% of the short side (see glass.css for sizes) */
   --backdrop-1: rgba(110, 170, 70, 0.40);
@@ -61,9 +67,9 @@
   --lh-base: 24px;
 
   /* shape and size */
-  --radius-card: 20px;       /* panels (superseded by --radius-panel for glass) */
-  --radius-panel: 16px;      /* the glass panel recipe (panels, tables) */
-  --radius-tile: 12px;       /* smaller glass tiles */
+  --radius-card: 20px;       /* panels (superseded by --radius-panel for surfaces) */
+  --radius-panel: 16px;      /* content panels and glass panels (panels, tables) */
+  --radius-tile: 12px;       /* smaller content tiles */
   --radius-nested: 14px;     /* wells, selected row */
   --radius-chrome: 12px;     /* floating header, nav items, icon buttons */
   --radius-control: 999px;   /* pills, buttons, search */
