@@ -1,0 +1,51 @@
+/* The shared glass recipe, one definition for every surface. The reference is the Libraries table
+   panel (was .libs .mock-panel in LibrariesMock.css): a dark dim layer under the --glass fill,
+   backdrop blur, an inset 1px outline plus an inset top edge, 16px radius. */
+
+.kow-glass { position: relative; min-width: 0; color: var(--text); }
+
+/* panel — the full recipe, dim always on */
+.kow-glass--panel {
+  border-radius: var(--radius-panel);
+  background: linear-gradient(var(--glass-dim), var(--glass-dim)), var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-edge);
+  overflow: hidden;
+}
+
+/* tile — smaller radius, same fill/blur/edge, dim only when asked */
+.kow-glass--tile {
+  border-radius: var(--radius-tile);
+  background: var(--glass);
+  -webkit-backdrop-filter: var(--glass-blur);
+  backdrop-filter: var(--glass-blur);
+  box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-edge);
+}
+.kow-glass--tile.kow-glass--dim {
+  background: linear-gradient(var(--glass-dim), var(--glass-dim)), var(--glass);
+}
+
+/* pending — the "Not available yet" look: dashed, no blur */
+.kow-glass--pending {
+  border-radius: var(--radius-tile);
+  border: 1px dashed var(--glass-line);
+  box-shadow: none;
+  background: transparent;
+}
+
+/* no backdrop-filter, or reduced transparency: drop the blur and the translucent fill */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  .kow-glass--panel,
+  .kow-glass--tile,
+  .kow-glass--tile.kow-glass--dim { background: var(--glass-fallback); }
+}
+@media (prefers-reduced-transparency: reduce) {
+  .kow-glass--panel,
+  .kow-glass--tile,
+  .kow-glass--tile.kow-glass--dim {
+    background: var(--glass-fallback);
+    -webkit-backdrop-filter: none;
+    backdrop-filter: none;
+  }
+}

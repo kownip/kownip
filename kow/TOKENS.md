@@ -44,6 +44,28 @@ Open:
   tokens file, since they depend on viewport width. Decide where they belong.
 - The `data-theme` switch and a second backdrop colour mixture are backlog items.
 
+## Glass components
+
+The glass surface is a recipe, not bare glassmorphism. It is defined in
+`tokens/kow.css` and three shared components under `web/src/components/`:
+
+- **`Glass`** (`Glass.tsx`) — the base surface, variants `panel`, `tile`,
+  `pending`. `panel` is the full recipe: a dark dim layer (`--glass-dim`) under
+  the `--glass` fill, `backdrop-filter: var(--glass-blur)`, an inset 1px outline
+  (`--glass-line`) plus a brighter inset top edge (`--glass-edge`), 16px radius
+  (`--radius-panel`). `tile` is smaller (12px radius, `--radius-tile`, same
+  fill/blur/edge, dim optional). `pending` is the "Not available yet" look:
+  dashed, no blur.
+- **`Panel`** (`Panel.tsx`) — a `Glass` panel with an optional `title` (an h2) and
+  an optional `header` vignette + fading divider for table-style panels
+  (`--glass-vignette`, `--glass-vignette-soft`, `--glass-divider`).
+- **`Tile`** / **`PendingTile`** (`Tile.tsx`) — a `Glass` tile / pending tile with
+  a label, value and optional note.
+
+Fallbacks for no `backdrop-filter` and `prefers-reduced-transparency` live in
+`Glass.css` once. The older flat rules below are superseded by this recipe (see
+"Space, shape, density").
+
 ---
 
 Status: leaning, nothing agreed. Values only, no stack, no class names (F3). The
@@ -121,6 +143,10 @@ Rules:
 - Line length of running text: 65 to 75 characters.
 
 ## Space, shape, density
+
+Superseded by the glass recipe above for glass surfaces: flat panels are now
+16px-radius glass with inset edges, not 8px with "no shadows". Kept here for the
+original theme only.
 
 - Grid: 4px. Scale: 4, 8, 12, 16, 24, 32.
 - Radius: 6px for controls and badges, 8px for panels. Nothing rounder, no pills

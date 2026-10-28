@@ -15,9 +15,7 @@
   .title-row { flex-direction: column; gap: 10px; margin-bottom: 12px; }
 }
 
-.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
-.panel { background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius-card); padding: var(--pad); min-width: 0; }
-.panel h2 { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
+.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 .panel-error { color: var(--pill-negative-ink); }
 .rows { list-style: none; display: grid; gap: 8px; }
 .rows li { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; padding: 10px 14px; border-radius: var(--radius-nested); background: var(--well); overflow-wrap: anywhere; }
@@ -32,17 +30,6 @@
 }
 
 .tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
-.tile { display: flex; flex-direction: column; gap: 4px; min-width: 0; padding: 18px var(--pad); background: var(--glass); border: 1px solid var(--glass-line); border-radius: var(--radius-card); }
-.tile-label { font-size: var(--fs-xs); color: var(--muted); }
-.tile-value { font-size: var(--fs-title); font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
-.tile-note { font-size: var(--fs-xs); color: var(--muted); }
-.tile.positive .tile-value { color: var(--pill-positive-ink); }
-.tile.negative .tile-value { color: var(--pill-negative-ink); }
-.tile.pending { background: transparent; border-style: dashed; }
-.tile.pending .tile-value { color: var(--faint); }
-
-/* full-width dashboard panels: span both columns of the .panels grid */
-.panel.wide { grid-column: 1 / -1; }
 
 /* Playing now: a ghost table with visible columns and a dashed empty state */
 .streams { width: 100%; border-collapse: collapse; }
@@ -71,9 +58,13 @@
 }
 
 /* Server load: a ghost line graph (axes only) and a legend */
-.load-graph { display: block; width: 100%; height: auto; }
+.load-graph { display: block; width: 100%; height: 200px; }
 .load-graph .grid { stroke: var(--glass-line); }
 .load-graph .axis { stroke: var(--control); }
 .load-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 12px; }
 .load-key { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
 .load-swatch { width: 10px; height: 10px; border-radius: 3px; background: var(--control); flex: none; }
+
+@media (max-width: 860px) {
+  .load-graph { height: 140px; }
+}

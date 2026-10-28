@@ -25,29 +25,14 @@
 .libs .mock-section-head .mock-tag, .libs .drawer-section h3 .mock-tag { margin-left: 6px; vertical-align: 2px; }
 .libs .mock-badge { padding: 0 5px; font-size: 11.5px; line-height: 16px; color: var(--muted); }
 
-/* one glass panel per table, the dashboard recipe: fill, blur, an inner 1px line and a top edge.
-   A dark layer under the glass fill steadies the surface behind small figures, so contrast holds
-   on the brightest part of the backdrop (glass guidance: glass around data, not bare under it). */
-.libs { --mock-table-dim: rgba(0, 0, 0, 0.24); }
-.libs .mock-panel { padding: 6px 10px; border-radius: 16px; background: linear-gradient(var(--mock-table-dim), var(--mock-table-dim)), var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-edge); overflow: hidden; }
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .libs .mock-panel { background: var(--glass-fallback); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .libs .mock-panel { background: var(--glass-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-}
-/* a row menu has to leave the panel while it is open, or the rounded panel clips it. Raising the
-   panel keeps the menu above the next section, which is its own glass stacking context. */
-.libs .mock-panel:has(.menu) { overflow: visible; position: relative; z-index: 20; }
+/* One glass panel per table, now the shared Panel (components/Panel.tsx, header variant); its glass
+   recipe, vignette and divider live there. What stays here is only what the mock's table needs: a row
+   menu has to leave the panel while it is open, or the rounded panel clips it. Raising the panel keeps
+   the menu above the next section, which is its own glass stacking context. */
+.libs .kow-panel:has(.menu) { overflow: visible; position: relative; z-index: 20; }
 
 /* the table inside the panel: a quiet header band, hairline rows, no row boxes */
 .libs .mock-table { position: relative; border-collapse: separate; border-spacing: 0; }
-/* the header is a soft light that fades out downward and toward the sides, not a band: a vignette
-   at the top of the panel, behind the table */
-.libs .mock-panel { position: relative; }
-.libs .mock-panel::before { content: ''; position: absolute; inset: 0 0 auto 0; height: 68px; border-radius: 16px 16px 0 0; background: radial-gradient(90% 100% at 50% 0%, rgba(255, 255, 255, 0.20), rgba(255, 255, 255, 0.08) 55%, transparent 100%); pointer-events: none; }
-/* a divider under the header that fades out at both ends, so it belongs to the vignette */
-.libs .mock-panel::after { content: ''; position: absolute; left: 10px; right: 10px; top: 48px; height: 1px; background: linear-gradient(90deg, transparent, rgba(255, 255, 255, 0.28) 18%, rgba(255, 255, 255, 0.28) 82%, transparent); pointer-events: none; }
 .libs .mock-table th, .libs .mock-table td { padding-left: 8px; padding-right: 8px; }
 .libs .mock-table thead th { height: 47px; padding-top: 0; padding-bottom: 11px; background: none; border-bottom: 0; color: var(--faint); font-size: 12px; font-weight: 400; white-space: nowrap; vertical-align: middle; }
 .libs .mock-table thead th:first-child { border-radius: 10px 0 0 0; }
@@ -147,7 +132,7 @@
 
 /* Below the desktop table width the columns become the two-line card list, inside the same panel */
 @media (max-width: 1279px) {
-  .libs .mock-panel::after { display: none; }
+  .libs .kow-panel::after { display: none; }
   .libs .mock-table { display: block; }
   .libs .mock-table thead { display: none; }
   .libs .mock-table tbody, .libs .mock-table tr, .libs .mock-table td { display: block; }
@@ -171,7 +156,7 @@
 @media (max-width: 860px) {
   .libs.mock-page .title-row h1 { font-size: 24px; line-height: 30px; }
   .libs .mock-toolbar { flex-wrap: wrap; }
-  .libs .mock-panel { padding: 4px 6px; }
+  .libs .kow-panel { padding: 4px 6px; }
   .libs .mock-section-head h2 { font-size: var(--fs-lg); }
   .libs .facts div { grid-template-columns: 104px minmax(0, 1fr); }
   .libs .mock-banner { align-items: flex-start; }
