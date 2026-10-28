@@ -167,6 +167,27 @@ func (f *fixture) invalidatedSince(n int) []string {
 	return append([]string(nil), f.engine.invalidated[n:]...)
 }
 
+func TestClassifyOutcome(t *testing.T) {
+	tests := []struct {
+		name      string
+		succeeded int
+		failed    int
+		want      Outcome
+	}{
+		{name: "ok", succeeded: 3, failed: 0, want: OutcomeOK},
+		{name: "zero files", succeeded: 0, failed: 0, want: OutcomeOK},
+		{name: "partial", succeeded: 2, failed: 1, want: OutcomePartial},
+		{name: "all failed", succeeded: 0, failed: 3, want: OutcomeAllFailed},
+	}
+	for _, tc := range tests {
+		t.Run(tc.name, func(t *testing.T) {
+			if got := classifyOutcome(tc.succeeded, tc.failed); got != tc.want {
+				t.Errorf("classifyOutcome(%d, %d) = %q, want %q", tc.succeeded, tc.failed, got, tc.want)
+			}
+		})
+	}
+}
+
 func expect(t *testing.T, name string, got, want Result) {
 	t.Helper()
 	if len(got.Failed) != len(want.Failed) {
@@ -188,7 +209,7 @@ func TestScanLifecycle(t *testing.T) {
 	f.write(".hidden/Secret (2000).mkv", "hidden")
 
 	// First scan: three videos, two movies (the Dune files are versions of one).
-	expect(t, "first", f.scan(), Result{Found: 3, Added: 3})
+	expect(t, "first", f.scan(), Result{Outcome: OutcomeOK, Found: 3, Added: 3})
 	if got := f.probes(); got != 3 {
 		t.Errorf("probes = %d, want 3", got)
 	}
@@ -222,7 +243,7 @@ func TestScanLifecycle(t *testing.T) {
 
 	// Nothing changed: no probes, no invalidations.
 	invalidatedBefore := f.invalidations()
-	expect(t, "unchanged", f.scan(), Result{Found: 3, Unchanged: 3})
+	expect(t, "unchanged", f.scan(), Result{Outcome: OutcomeOK, Found: 3, Unchanged: 3})
 	if got := f.invalidatedSince(invalidatedBefore); len(got) != 0 {
 		t.Errorf("unchanged scan invalidated %v", got)
 	}
@@ -235,7 +256,7 @@ func TestScanLifecycle(t *testing.T) {
 	f.write("Arrival (2016).mp4", "a longer replacement")
 	oldVersion := f.file("Arrival (2016).mp4").Version
 	arrival := f.file("Arrival (2016).mp4")
-	expect(t, "changed", f.scan(), Result{Found: 3, Updated: 1, Unchanged: 2})
+	expect(t, "changed", f.scan(), Result{Outcome: OutcomeOK, Found: 3, Updated: 1, Unchanged: 2})
 	after := f.file("Arrival (2016).mp4")
 	if after.ID != arrival.ID || after.Version == oldVersion || after.ProbedAt.IsZero() {
 		t.Errorf("changed file = %+v (before %+v)", after, arrival)
@@ -251,7 +272,7 @@ func TestScanLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalidatedBefore = f.invalidations()
-	expect(t, "removed", f.scan(), Result{Found: 2, Unchanged: 2, Removed: 1})
+	expect(t, "removed", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Unchanged: 2, Removed: 1})
 	if !f.file("Arrival (2016).mp4").Removed() {
 		t.Error("missing file not flagged as removed")
 	}
@@ -270,7 +291,7 @@ func TestScanLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	probesBefore := f.probes()
-	expect(t, "restored", f.scan(), Result{Found: 3, Unchanged: 2, Restored: 1})
+	expect(t, "restored", f.scan(), Result{Outcome: OutcomeOK, Found: 3, Unchanged: 2, Restored: 1})
 	if f.probes() != probesBefore || f.file("Arrival (2016).mp4").Removed() {
 		t.Error("restored file was re-probed or is still flagged")
 	}
@@ -286,7 +307,7 @@ func TestScanProbeFailureIsRetried(t *testing.T) {
 	f.engine.failPaths["Broken (2000).mkv"] = true
 
 	res := f.scan()
-	expect(t, "first", res, Result{Found: 2, Added: 2, Failed: []FileError{{}}, FailedTotal: 1})
+	expect(t, "first", res, Result{Outcome: OutcomePartial, Found: 2, Added: 2, Failed: []FileError{{}}, FailedTotal: 1})
 	if res.Failed[0].RelPath != "Broken (2000).mkv" {
 		t.Errorf("failed path = %q", res.Failed[0].RelPath)
 	}
@@ -297,18 +318,18 @@ func TestScanProbeFailureIsRetried(t *testing.T) {
 	// Still broken: retried, still reported, the good file untouched.
 	probes := f.probes()
 	res = f.scan()
-	expect(t, "retry", res, Result{Found: 2, Updated: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
+	expect(t, "retry", res, Result{Outcome: OutcomePartial, Found: 2, Updated: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
 	if f.probes() != probes+1 {
 		t.Errorf("probes = %d, want %d", f.probes(), probes+1)
 	}
 
 	// Fixed: the next scan succeeds and stops retrying.
 	delete(f.engine.failPaths, "Broken (2000).mkv")
-	expect(t, "fixed", f.scan(), Result{Found: 2, Updated: 1, Unchanged: 1})
+	expect(t, "fixed", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Updated: 1, Unchanged: 1})
 	if f.file("Broken (2000).mkv").ProbedAt.IsZero() {
 		t.Error("file still unprobed after a successful retry")
 	}
-	expect(t, "settled", f.scan(), Result{Found: 2, Unchanged: 2})
+	expect(t, "settled", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Unchanged: 2})
 }
 
 func TestScanUnreadableDirectoryKeepsItsFiles(t *testing.T) {
@@ -318,7 +339,7 @@ func TestScanUnreadableDirectoryKeepsItsFiles(t *testing.T) {
 	f := newFixture(t)
 	f.write("Locked/Vault (1999).mkv", "zz")
 	f.write("Open (2000).mkv", "oo")
-	expect(t, "first", f.scan(), Result{Found: 2, Added: 2})
+	expect(t, "first", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Added: 2})
 
 	locked := filepath.Join(f.root, "Locked")
 	if err := os.Chmod(locked, 0o000); err != nil {
@@ -327,7 +348,7 @@ func TestScanUnreadableDirectoryKeepsItsFiles(t *testing.T) {
 	t.Cleanup(func() { os.Chmod(locked, 0o755) })
 
 	res := f.scan()
-	expect(t, "locked", res, Result{Found: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
+	expect(t, "locked", res, Result{Outcome: OutcomePartial, Found: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
 	if f.file("Locked/Vault (1999).mkv").Removed() {
 		t.Error("files in an unreadable directory were flagged as removed")
 	}
@@ -362,16 +383,16 @@ func TestScanPurgesAfterGracePeriod(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.root, "Dune (2021).mkv")); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, "removed", f.scan(), Result{Found: 1, Unchanged: 1, Removed: 1})
+	expect(t, "removed", f.scan(), Result{Outcome: OutcomeOK, Found: 1, Unchanged: 1, Removed: 1})
 
 	f.clock = f.clock.Add(23 * time.Hour)
-	expect(t, "within grace", f.scan(), Result{Found: 1, Unchanged: 1})
+	expect(t, "within grace", f.scan(), Result{Outcome: OutcomeOK, Found: 1, Unchanged: 1})
 	if _, err := f.store.FindMovie(ctx, f.lib.ID, "Dune", 2021); err != nil {
 		t.Errorf("movie purged inside the grace period: %v", err)
 	}
 
 	f.clock = f.clock.Add(2 * time.Hour)
-	expect(t, "after grace", f.scan(), Result{Found: 1, Unchanged: 1, Purged: 1})
+	expect(t, "after grace", f.scan(), Result{Outcome: OutcomeOK, Found: 1, Unchanged: 1, Purged: 1})
 	if _, err := f.store.FindMovie(ctx, f.lib.ID, "Dune", 2021); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("movie survived the purge: %v", err)
 	}
@@ -524,6 +545,9 @@ func TestScanFailedListIsCapped(t *testing.T) {
 	if res.FailedTotal != files {
 		t.Errorf("FailedTotal = %d, want %d", res.FailedTotal, files)
 	}
+	if res.Outcome != OutcomeAllFailed {
+		t.Errorf("Outcome = %q, want %q", res.Outcome, OutcomeAllFailed)
+	}
 	b, err := json.Marshal(res)
 	if err != nil {
 		t.Fatal(err)
@@ -537,7 +561,7 @@ func TestScanAcceptsShowsLibraries(t *testing.T) {
 	ctx := context.Background()
 	f := newShowFixture(t)
 	f.write("Show (2020)/Season 1/Show - S01E01.mkv", "aa")
-	expect(t, "shows", f.scan(), Result{Found: 1, Added: 1})
+	expect(t, "shows", f.scan(), Result{Outcome: OutcomeOK, Found: 1, Added: 1})
 	if _, err := f.scanner.Scan(ctx, "nope"); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("unknown library err = %v, want ErrNotFound", err)
 	}

@@ -1,6 +1,7 @@
 package server_test
 
 import (
+	"context"
 	"encoding/json"
 	"fmt"
 	"mime"
@@ -33,9 +34,12 @@ func loadContractSpec(t *testing.T) *openapi3.T {
 	if err != nil {
 		t.Fatalf("load %s: %v", contractSpecPath, err)
 	}
-	// The hand-written spec is validated by internal/server's tests; a full
-	// openapi3 validate here would also reject its prose-only description
-	// quirks and hide the contract checks this test is about.
+	// The hand-written spec is validated by internal/server's tests; running a
+	// full openapi3 validation here as well catches flow-mapping and schema
+	// mistakes the contract checks would otherwise mask.
+	if err := doc.Validate(context.Background()); err != nil {
+		t.Fatalf("validate %s: %v", contractSpecPath, err)
+	}
 	return doc
 }
 

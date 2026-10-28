@@ -38,7 +38,7 @@ func TestScanShowLifecycle(t *testing.T) {
 	f.write(".hidden/Secret - S01E01.mkv", "hidden")
 
 	// First scan: one series with two seasons plus another series.
-	expect(t, "first", f.scan(), Result{Found: 4, Added: 4})
+	expect(t, "first", f.scan(), Result{Outcome: OutcomeOK, Found: 4, Added: 4})
 	if got := f.probes(); got != 4 {
 		t.Errorf("probes = %d, want 4", got)
 	}
@@ -86,7 +86,7 @@ func TestScanShowLifecycle(t *testing.T) {
 
 	// Nothing changed: no probes, no new records, no invalidations.
 	invalidatedBefore := f.invalidations()
-	expect(t, "unchanged", f.scan(), Result{Found: 4, Unchanged: 4})
+	expect(t, "unchanged", f.scan(), Result{Outcome: OutcomeOK, Found: 4, Unchanged: 4})
 	if got := f.invalidatedSince(invalidatedBefore); len(got) != 0 {
 		t.Errorf("unchanged scan invalidated %v", got)
 	}
@@ -102,7 +102,7 @@ func TestScanShowLifecycle(t *testing.T) {
 	oldVersion := f.file(wireE2).Version
 	before := f.file(wireE2)
 	f.write(wireE2, "a longer replacement")
-	expect(t, "changed", f.scan(), Result{Found: 4, Updated: 1, Unchanged: 3})
+	expect(t, "changed", f.scan(), Result{Outcome: OutcomeOK, Found: 4, Updated: 1, Unchanged: 3})
 	after := f.file(wireE2)
 	if after.ID != before.ID || after.OwnerID != before.OwnerID || after.Version == oldVersion || after.ProbedAt.IsZero() {
 		t.Errorf("changed file = %+v (before %+v)", after, before)
@@ -119,7 +119,7 @@ func TestScanShowLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	invalidatedBefore = f.invalidations()
-	expect(t, "removed", f.scan(), Result{Found: 3, Unchanged: 3, Removed: 1})
+	expect(t, "removed", f.scan(), Result{Outcome: OutcomeOK, Found: 3, Unchanged: 3, Removed: 1})
 	if !f.file(wireS2).Removed() {
 		t.Error("missing file not flagged as removed")
 	}
@@ -141,7 +141,7 @@ func TestScanShowLifecycle(t *testing.T) {
 		t.Fatal(err)
 	}
 	probesBefore := f.probes()
-	expect(t, "restored", f.scan(), Result{Found: 4, Unchanged: 3, Restored: 1})
+	expect(t, "restored", f.scan(), Result{Outcome: OutcomeOK, Found: 4, Unchanged: 3, Restored: 1})
 	if f.probes() != probesBefore || f.file(wireS2).Removed() {
 		t.Error("restored file was re-probed or is still flagged")
 	}
@@ -166,7 +166,7 @@ func TestScanShowMultiEpisodeAndSkippedFiles(t *testing.T) {
 
 	// The two multi-episode files are indexed; the extra without an episode
 	// marker and the episode without a discernible series title are skipped.
-	expect(t, "first", f.scan(), Result{Found: 4, Added: 2})
+	expect(t, "first", f.scan(), Result{Outcome: OutcomeOK, Found: 4, Added: 2})
 	if got := f.probes(); got != 2 {
 		t.Errorf("probes = %d, want 2", got)
 	}
@@ -209,7 +209,7 @@ func TestScanShowMultiEpisodeAndSkippedFiles(t *testing.T) {
 
 	// Skipped files are still on disk and are still seen, but nothing is
 	// created for them on later scans either.
-	expect(t, "settled", f.scan(), Result{Found: 4, Unchanged: 2})
+	expect(t, "settled", f.scan(), Result{Outcome: OutcomeOK, Found: 4, Unchanged: 2})
 	if got, _ := f.store.ListSeries(ctx, f.lib.ID); len(got) != 1 {
 		t.Errorf("series = %+v, want only Show", got)
 	}
@@ -230,16 +230,16 @@ func TestScanShowPurgesAfterGracePeriod(t *testing.T) {
 	if err := os.Remove(filepath.Join(f.root, filepath.FromSlash(rel))); err != nil {
 		t.Fatal(err)
 	}
-	expect(t, "removed", f.scan(), Result{Found: 0, Removed: 1})
+	expect(t, "removed", f.scan(), Result{Outcome: OutcomeOK, Found: 0, Removed: 1})
 
 	f.clock = f.clock.Add(23 * time.Hour)
-	expect(t, "within grace", f.scan(), Result{})
+	expect(t, "within grace", f.scan(), Result{Outcome: OutcomeOK})
 	if _, err := f.store.GetVideoFile(context.Background(), file.ID); err != nil {
 		t.Errorf("file purged inside the grace period: %v", err)
 	}
 
 	f.clock = f.clock.Add(2 * time.Hour)
-	expect(t, "after grace", f.scan(), Result{Purged: 1})
+	expect(t, "after grace", f.scan(), Result{Outcome: OutcomeOK, Purged: 1})
 	if _, err := f.store.GetVideoFile(context.Background(), file.ID); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("file survived the purge: %v", err)
 	}
