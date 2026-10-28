@@ -8,6 +8,7 @@
 package httpx
 
 import (
+	"log/slog"
 	"sync/atomic"
 	"time"
 
@@ -47,6 +48,19 @@ type LoadEvent struct {
 // SetLoadHook installs the load callback. It must be called before serving
 // begins; nil disables it. The hook runs outside every engine lock.
 func (e *Engine) SetLoadHook(f func(LoadEvent)) { e.loadHook = f }
+
+// SetLogger installs the logger for the engine's own problem lines (an index
+// read, encode or write failure; a subtitle track dropped). It must be called
+// before serving begins; nil means slog.Default().
+func (e *Engine) SetLogger(l *slog.Logger) { e.logger = l }
+
+// slogger returns the logger for those lines; it is never nil.
+func (e *Engine) slogger() *slog.Logger {
+	if e.logger == nil {
+		return slog.Default()
+	}
+	return e.logger
+}
 
 // fireLoad invokes the hook if set. Callers must not hold an engine lock.
 func (e *Engine) fireLoad(ev LoadEvent) {

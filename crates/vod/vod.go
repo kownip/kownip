@@ -570,6 +570,7 @@ func New(opts Options) (*Engine, error) {
 	if logger == nil {
 		logger = slog.Default()
 	}
+	engine.SetLogger(logger)
 	sink := &hookSink{hooks: opts.Hooks, logger: logger}
 
 	var (

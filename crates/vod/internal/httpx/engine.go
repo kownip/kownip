@@ -31,7 +31,7 @@ import (
 	"context"
 	"errors"
 	"io"
-	"log"
+	"log/slog"
 	"net/http"
 	"sort"
 	"sync"
@@ -117,6 +117,9 @@ type Engine struct {
 	// loadHook reports a metadata load that missed the memory cache (stage 6
 	// Part D). Set before serving; invoked without any engine lock held.
 	loadHook func(LoadEvent)
+	// logger receives the lines the engine writes itself: index and subtitle
+	// problems. Set by SetLogger; nil means slog.Default().
+	logger *slog.Logger
 }
 
 // defaultRevalidateAfter is the staleness window when no option is given: a
@@ -1057,8 +1060,8 @@ func (e *Engine) extractSubtitleDocs(f io.ReaderAt, id string, tracks []media.Tr
 			continue
 		}
 		if t.SubtitleTruncated || len(blocks) > subtitleDocMaxCues {
-			log.Printf("vod: subtitle track %d of %q dropped: over the %d-cue cap",
-				t.MediaInfo.TrackID, id, subtitleDocMaxCues)
+			e.slogger().Warn("vod: subtitle track dropped", "id", id,
+				"track", t.MediaInfo.TrackID, "reason", "over the cue cap", "limit", subtitleDocMaxCues)
 			continue
 		}
 		var total uint64
@@ -1069,14 +1072,14 @@ func (e *Engine) extractSubtitleDocs(f io.ReaderAt, id string, tracks []media.Tr
 			}
 		}
 		if total > subtitleDocMaxBytes {
-			log.Printf("vod: subtitle track %d of %q dropped: over the %d-byte cap",
-				t.MediaInfo.TrackID, id, subtitleDocMaxBytes)
+			e.slogger().Warn("vod: subtitle track dropped", "id", id,
+				"track", t.MediaInfo.TrackID, "reason", "over the byte cap", "limit", subtitleDocMaxBytes)
 			continue
 		}
 		payloads, ok := e.subtitleBlockData(f, t)
 		if !ok {
-			log.Printf("vod: subtitle track %d of %q dropped: reading its cue payloads failed",
-				t.MediaInfo.TrackID, id)
+			e.slogger().Warn("vod: subtitle track dropped", "id", id,
+				"track", t.MediaInfo.TrackID, "reason", "cue payloads unreadable")
 			continue
 		}
 		out := make([]subtitles.Block, 0, len(blocks))
