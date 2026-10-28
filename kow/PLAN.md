@@ -128,6 +128,12 @@ dashboard leaves that item out.
 - Metadata provider state: configured, last success, last error.
 - Active streams: a count and list of open playback sessions, or a statement that
   moss cannot know.
+- Queued job state: add `queued` to `Job.state`, so a scan or refresh that waits
+  for a free runner can show as Queued instead of being missing from the list.
+- Progress as x of y: report a total for every phase, so the screen can show
+  "x of y" and a bar. Today `ScanProgress` has no total while files are being
+  walked (only `found`), so the screen shows "Walking files · N found" with no bar
+  until probing starts (`to_probe`, `probed`).
 - Spec fixes: declare `ActivityEvent.time` as `date-time`; say whether `ops` is a
   surface and whether `/healthz` stays unauthenticated; add `license` and a
   non-localhost `servers` entry; persist jobs across restarts or expose moss's
@@ -136,7 +142,23 @@ dashboard leaves that item out.
 Done when: each request is sent to moss, and the pinned spec is refreshed
 (`api/PIN.md`) as items land.
 
-### 8. Decisions that wait for the user
+### 8. Libraries redesign (mock, on branch `libraries-redesign`)
 
-- Whether the first slice may start a scan or a metadata refresh (write calls).
+- Built: `/libraries?mock` serves a mock of the redesign; plain `/libraries` stays
+  the live page. Movies and Shows get their own tables (stacked, or as tabs, to
+  compare), with counts, size, Last scan, a Progress column, State at the far
+  right, a `⋯` row menu, a right-side row drawer (details, counts, failed files,
+  jobs, edit, remove) and a library settings drawer of placeholder settings, each
+  marked "Not supported by moss yet".
+- All data in the mock is local to the browser. Nothing is sent to moss. Counts,
+  size, the Queued state and the settings are invented because moss has none of
+  them (see step 7 and `BACKLOG.md`).
+- Next: the user picks Stacked or Tabs, then the chosen layout replaces the live
+  page, with the mock data swapped for real fields as moss adds them.
+
+### 9. Decisions that wait for the user
+
+- Decided: write actions (scan, refresh metadata, edit, remove) are in scope.
+  They are mocked first. Calls to moss follow once the user agrees which
+  operations to wire up.
 - The first-version scope in `SPEC.md`.

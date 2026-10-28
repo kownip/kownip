@@ -23,7 +23,10 @@ dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
 
 ## Rules for the first slice
 
-- Read-only. KOW makes only `GET` calls.
+- Read-only for now. The live pages make only `GET` calls. The user has decided
+  that write actions (scan, refresh metadata, edit, remove a library) are in
+  scope, so `POST`, `PATCH` and `DELETE` calls will be added, but today they exist
+  only in the mock at `/libraries?mock` and send nothing to moss.
 - No auth. Moss has none (every request is the user `local`). Run it on
   localhost or a trusted network only. The `adminToken` and `userToken` schemes
   in the spec are placeholders and nothing enforces them.
@@ -69,6 +72,9 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
    with no metadata match. Why: the first thing an admin looks at is "is my
    library there". The moss agent said the store has no count queries; they
    need adding.
+   Also a **size aggregate** per library (total bytes), a **`queued` value for
+   `Job.state`**, and a **total for every scan phase** (`found` is the only count
+   while walking files), so the screen can show size, Queued and "x of y".
 2. **Version and uptime.** `GET /api/v1/system` (or a `server` section of the
    dashboard) with the moss version, the spec version it serves and uptime.
    Why: KOW can show which moss it talks to and warn when the pinned spec is
@@ -120,5 +126,4 @@ health, libraries, jobs and activity.
   waits for the dashboard endpoint. Recommendation: build from the existing
   endpoints behind one small function, and switch to the dashboard endpoint when
   moss ships it. The screens do not change.
-- Whether the first slice may start a scan or a metadata refresh (write calls).
-  The plan says read-only.
+- Which write operations to wire up first, now that write actions are in scope.
