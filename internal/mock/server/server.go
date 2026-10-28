@@ -15,6 +15,8 @@ import (
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/config"
+	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this mock
@@ -28,17 +30,59 @@ type Server struct {
 	mu        sync.RWMutex
 	startedAt time.Time
 	handler   http.Handler
+
+	// Jobs run on the real runner with fake functions, so queueing, pausing
+	// and streaming behave exactly as in moss.
+	runner  *jobs.Runner
+	history []fixtures.Job // seeded completed jobs; never modified
+	jobMu   sync.RWMutex   // guards speed and scripts
+	speed   float64
+	scripts map[string]Script
 }
 
 // New builds a mock server over state. state must already be generated. log
 // may be nil, which suppresses internal-error logging.
 func New(state *fixtures.State, log *slog.Logger) *Server {
-	s := &Server{state: state, log: log, startedAt: time.Now()}
+	s := &Server{
+		state:     state,
+		log:       log,
+		startedAt: time.Now(),
+		history:   append([]fixtures.Job(nil), state.Jobs...),
+		speed:     state.Config.Speed,
+		scripts:   map[string]Script{},
+	}
+	if s.speed <= 0 {
+		s.speed = 1
+	}
+	jobLog := log
+	if jobLog == nil {
+		jobLog = slog.New(slog.DiscardHandler)
+	}
+	s.runner = jobs.NewRunner()
+	s.runner.MaxRunningPerKind = config.DefaultJobConcurrency
+	s.runner.MaxLogEntries = config.DefaultJobLogEntries
+	s.runner.Logger = jobLog
+	// A finished scan moves the library's last_scan_at, like a real one.
+	s.runner.OnFinish = func(job jobs.Job) {
+		if job.Kind != "scan" || job.State != jobs.StateCompleted {
+			return
+		}
+		s.mu.Lock()
+		defer s.mu.Unlock()
+		if lib := s.state.LibraryByID[job.Key]; lib != nil && !job.FinishedAt.IsZero() {
+			finished := job.FinishedAt
+			lib.LastScanAt = &finished
+		}
+	}
 	mux := api.NewMux()
 	s.Routes(mux)
 	s.handler = mux
 	return s
 }
+
+// Close stops every queued and running job. It is safe to call more than
+// once but not concurrently with itself.
+func (s *Server) Close() { s.runner.Close() }
 
 // Routes registers every mock route on r. Features share one router so a test
 // can pin the whole surface.
@@ -57,12 +101,16 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("POST /api/v1/libraries/{id}/metadata/refresh", api.Handle(s.startMetadataRefresh, s.log))
 	r.Handle("GET /api/v1/libraries/{id}/metadata/refresh", api.Handle(s.latestMetadataRefresh, s.log))
 
+	// The real runner serves job logs (JSON and SSE) and control; listing and
+	// lookup merge in the seeded completed history.
+	jobRoutes := api.NewMux()
+	s.runner.Routes(jobRoutes)
 	r.Handle("GET /api/v1/jobs", api.Handle(s.listJobs, s.log))
 	r.Handle("GET /api/v1/jobs/{id}", api.Handle(s.getJob, s.log))
-	r.Handle("POST /api/v1/jobs/{id}/cancel", api.Handle(s.cancelJob, s.log))
-	r.Handle("POST /api/v1/jobs/{id}/pause", api.Handle(s.pauseJob, s.log))
-	r.Handle("POST /api/v1/jobs/{id}/resume", api.Handle(s.resumeJob, s.log))
-	r.Handle("GET /api/v1/jobs/{id}/logs", api.Handle(s.getJobLogs, s.log))
+	r.Handle("GET /api/v1/jobs/{id}/logs", jobRoutes)
+	r.Handle("POST /api/v1/jobs/{id}/cancel", jobRoutes)
+	r.Handle("POST /api/v1/jobs/{id}/pause", jobRoutes)
+	r.Handle("POST /api/v1/jobs/{id}/resume", jobRoutes)
 	r.Handle("GET /api/v1/activity", api.Handle(s.listActivity, s.log))
 
 	r.Handle("GET /api/v1/libraries/{id}/movies", api.Handle(s.listMovies, s.log))

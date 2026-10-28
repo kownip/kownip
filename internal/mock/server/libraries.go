@@ -1,6 +1,8 @@
 package server
 
 import (
+	"errors"
+	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -9,6 +11,7 @@ import (
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 const (
@@ -140,7 +143,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 	if lib == nil {
 		return api.NotFound("library not found")
 	}
-	if s.activeJobLocked(id, "scan") != nil || s.activeJobLocked(id, "metadata") != nil {
+	if s.activeJob("scan", id) != nil || s.activeJob("metadata", id) != nil {
 		return api.Conflict("library_busy", "a scan or metadata refresh is queued or running")
 	}
 	// Drop the library's catalog entries; files on disk are irrelevant here.
@@ -174,14 +177,6 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 	for movieID, movie := range s.state.MovieByID {
 		if movie.LibraryID == id {
 			delete(s.state.Progress, movieID)
-		}
-	}
-	now := time.Now().UTC()
-	for i := range s.state.Jobs {
-		job := &s.state.Jobs[i]
-		if job.Key == id && isActive(job.State) {
-			job.State = fixtures.StateCanceled
-			job.FinishedAt = &now
 		}
 	}
 	s.state.Rebuild()
@@ -219,32 +214,45 @@ func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind string) e
 	if kind == "metadata" && lib.Kind != "movies" && lib.Kind != "shows" {
 		return api.BadRequest("unsupported_library", "metadata refresh supports movies and shows libraries only")
 	}
-	if running := s.activeJobLocked(id, kind); running != nil {
-		return api.Conflict("already_running", "a %s is already queued, running or paused for this library", kind).
-			WithDetails(running)
-	}
-	now := time.Now().UTC()
-	job := fixtures.Job{
-		ID:        fixtures.NewID(),
-		Kind:      kind,
-		Key:       id,
-		State:     fixtures.StateRunning,
-		CreatedAt: now,
-		StartedAt: &now,
-	}
+	items := s.libraryItemsLocked(*lib)
+	script := s.script(kind)
+	var fn jobs.Func
 	if kind == "scan" {
-		job.Progress = map[string]any{"phase": "walking", "found": 0, "to_probe": 0, "probed": 0}
+		fn = s.newScanJob(*lib, items, script)
 	} else {
-		job.Progress = map[string]any{"done": 0, "total": 0}
+		fn = s.newMetadataJob(*lib, items, script)
 	}
-	s.state.Jobs = append(s.state.Jobs, job)
+	job, err := s.runner.Start(kind, id, fn)
+	if errors.Is(err, jobs.ErrAlreadyRunning) {
+		return api.Conflict("already_running", "a %s is already queued, running or paused for this library", kind).
+			WithDetails(jobSnapshot(job))
+	}
+	if err != nil {
+		return fmt.Errorf("mock: start %s job: %w", kind, err)
+	}
 	path := "/api/v1/libraries/" + id + "/scan"
 	if kind == "metadata" {
 		path = "/api/v1/libraries/" + id + "/metadata/refresh"
 	}
 	w.Header().Set("Location", path)
-	api.WriteJSON(w, http.StatusAccepted, job)
+	api.WriteJSON(w, http.StatusAccepted, jobSnapshot(job))
 	return nil
+}
+
+// libraryItemsLocked returns how many movies or series a library holds. The
+// fake jobs use it to scale their duration and item counts. Callers hold mu.
+func (s *Server) libraryItemsLocked(lib fixtures.Library) int {
+	counts := s.state.CountsFor(lib.ID)
+	if lib.Kind == "shows" {
+		if counts.Series != nil {
+			return *counts.Series
+		}
+		return 0
+	}
+	if counts.Movies != nil {
+		return *counts.Movies
+	}
+	return 0
 }
 
 func (s *Server) latestScan(w http.ResponseWriter, r *http.Request) error {
@@ -262,32 +270,10 @@ func (s *Server) latestJob(w http.ResponseWriter, r *http.Request, kind string) 
 	if s.state.LibraryByID[id] == nil {
 		return api.NotFound("library not found")
 	}
-	var newest *fixtures.Job
-	for i := range s.state.Jobs {
-		job := &s.state.Jobs[i]
-		if job.Key != id || job.Kind != kind {
-			continue
-		}
-		if newest == nil || job.CreatedAt.After(newest.CreatedAt) {
-			newest = job
-		}
-	}
-	if newest == nil {
+	job, ok := s.latestJobFor(kind, id)
+	if !ok {
 		return api.NotFound("no %s has run for this library", kind)
 	}
-	api.WriteJSON(w, http.StatusOK, *newest)
-	return nil
-}
-
-func (s *Server) activeJobLocked(libraryID, kind string) *fixtures.Job {
-	for i := range s.state.Jobs {
-		job := &s.state.Jobs[i]
-		if job.Key != libraryID || job.Kind != kind {
-			continue
-		}
-		if job.State == fixtures.StateQueued || job.State == fixtures.StateRunning || job.State == fixtures.StatePaused {
-			return job
-		}
-	}
+	api.WriteJSON(w, http.StatusOK, job)
 	return nil
 }

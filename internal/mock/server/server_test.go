@@ -16,7 +16,9 @@ import (
 func newServer(t *testing.T) (*server.Server, *fixtures.State) {
 	t.Helper()
 	state := fixtures.Generate(fixtures.Config{Seed: 7, Libraries: 3, ItemsPerLibrary: 6, Speed: 1})
-	return server.New(state, nil), state
+	srv := server.New(state, nil)
+	t.Cleanup(srv.Close)
+	return srv, state
 }
 
 func do(t *testing.T, srv http.Handler, method, path, body string) (*httptest.ResponseRecorder, map[string]any) {
@@ -268,6 +270,7 @@ func TestLibraryWritesAndJobConflicts(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("cancel = %d", rec.Code)
 	}
+	waitJobState(t, srv, jobID, "canceled")
 	rec, logs := do(t, srv, "GET", "/api/v1/jobs/"+jobID+"/logs", "")
 	if rec.Code != http.StatusOK || len(logs["items"].([]any)) == 0 {
 		t.Fatalf("logs = %d %v", rec.Code, logs)
@@ -289,6 +292,7 @@ func TestJobPauseResume(t *testing.T) {
 	if rec.Code != http.StatusAccepted {
 		t.Fatalf("pause = %d", rec.Code)
 	}
+	waitJobState(t, srv, id, "paused")
 	rec, _ = do(t, srv, "POST", "/api/v1/jobs/"+id+"/pause", "")
 	if rec.Code != http.StatusConflict {
 		t.Fatalf("pause twice = %d", rec.Code)
