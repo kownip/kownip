@@ -24,6 +24,8 @@ info:
     are `{"items": [...]}` and are `[]`, never `null`. Pagination is cursor
     based. Ids are opaque UUID strings. Within v1 only additive changes are
     made.
+  # The license is undecided; this placeholder only completes the info object.
+  license: { name: "Unlicensed (placeholder)" }
 servers:
   - url: http://localhost:8080
     description: Default local address; set by moss config.
@@ -917,6 +919,10 @@ components:
         scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
     LibraryPatch:
       type: object
+      description: |
+        Fields that can be changed after a library is created. `kind` and
+        `root_path` are intentionally not patchable: to change either, delete
+        the library and create a new one.
       additionalProperties: false
       minProperties: 1
       properties:
