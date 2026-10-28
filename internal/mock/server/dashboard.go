@@ -59,12 +59,9 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 		roots = append(roots, map[string]any{"library_id": lib.ID, "readable": true})
 	}
 
-	jobs := append([]fixtures.Job(nil), s.state.Jobs...)
-	for i, j := 0, len(jobs)-1; i < j; i, j = i+1, j-1 {
-		jobs[i], jobs[j] = jobs[j], jobs[i]
-	}
+	jobs := s.allJobs()
 	running, paused, queued := 0, 0, 0
-	for _, job := range s.state.Jobs {
+	for _, job := range jobs {
 		switch job.State {
 		case fixtures.StateRunning:
 			running++
