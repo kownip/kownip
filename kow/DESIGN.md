@@ -14,7 +14,9 @@ so it should be dense, scannable and honest about state.
 Signs to avoid:
 - Default component-library look with no choices made (stock shadows, radii,
   blue buttons).
-- Purple or blue gradients, glassy cards, decorative blobs.
+- Purple or blue gradients, decorative blobs. Glass only as the decided recipe
+  (dark dim layer under the fill, backdrop blur, inset 1px edge, fallbacks); bare
+  glassmorphism without that recipe is slop.
 - Card inside card inside card, with the same padding everywhere.
 - A centred hero and a marketing tone ("Unlock the power of your library").
 - Emoji as icons, or a mix of icon sets.
@@ -157,18 +159,14 @@ new patterns after a partial rewrite.
   indigo accent `#5e6ad2`, fast 150 ms opacity hovers). Other references (Sonarr,
   Grafana, Proxmox, Tailscale) were not picked.
 
-- Trying (preview only, not decided): Apple-style glass. Translucent panels with
-  background blur, a bright 1px top edge, larger radii, and a soft glow behind
-  them. See `design/preview/index.html`.
-  - Conflicts with the slop list ("glassy cards, decorative blobs"), with the
-    Linear kit ("no glassmorphism as the default surface", no shadows, `lg`
-    radius at most) and with `TOKENS.md` (radius, shadow, flat surfaces).
-  - Costs: text sits on a moving backdrop, so contrast must be checked against
-    the worst backdrop, not a flat colour; blur costs GPU on big tables; it
-    needs a fallback for browsers without `backdrop-filter` and for
-    `prefers-reduced-transparency`. The preview has both fallbacks.
-  - If it stays, `TOKENS.md` needs glass roles and the slop list needs a
-    deliberate exception.
+- Glass, decided: the Apple-style glass from `design/preview/index.html`, as a
+  recipe rather than bare glassmorphism. Translucent panels with a dark dim layer
+  under the fill (so small figures keep contrast on the brightest part of the
+  backdrop), backdrop blur, a bright 1px top edge plus an inset 1px outline, 16px
+  radius, and a header vignette over table panels. Fallbacks cover browsers
+  without `backdrop-filter` and `prefers-reduced-transparency`. The slop-list ban
+  on "glassy cards" is now "no glass without this recipe" (see "Glass components"
+  in `TOKENS.md`).
 
 ### Where the Linear kit and this plan disagree
 
