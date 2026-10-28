@@ -1,10 +1,8 @@
 package vod_test
 
 // Backlog C7: the embedder's logger receives vod's lines at levels, and the
-// global log package stays silent during requests and transcodes. The
-// index-read and subtitle-cap assertions depend on internal/httpx files that
-// are still calling the global log.Printf, so those two tests skip until that
-// conversion lands.
+// global log package stays silent during requests, index failures and
+// transcodes.
 
 import (
 	"bytes"
@@ -282,19 +280,50 @@ func TestGlobalLogSilentDuringPlayback(t *testing.T) {
 	})
 }
 
-// TestGlobalLogSilentDuringIndexRead is written but skipped: the index read
-// error path still calls the global log.Printf in internal/httpx/indexwire.go,
-// which is fenced behind the b2-index-followups branch. Unskip with that
-// conversion.
+// TestGlobalLogSilentDuringIndexRead closes the index database before the
+// first request, so the index read fails and the queued save fails too. Both
+// must reach the embedder's logger at Warn and nothing may reach the global
+// log.
 func TestGlobalLogSilentDuringIndexRead(t *testing.T) {
-	t.Skip("internal/httpx/indexwire.go still logs index read errors through the global log; fenced until b2-index-followups merges")
-	// The assertion the conversion must satisfy: an index read that fails
-	// (a closed database) falls back to a cold parse and writes nothing to the
-	// global log; the error goes to Options.Logger instead.
 	var buf bytes.Buffer
 	old := log.Writer()
 	log.SetOutput(&buf)
-	defer log.SetOutput(old)
+	t.Cleanup(func() { log.SetOutput(old) })
 
-	_ = snapshotCorpusDir(t)
+	cap := newCaptureLog(slog.LevelDebug)
+	db := indexTestDB(t)
+	e, err := vod.New(vod.Options{
+		Root:         indexCorpusDir(t),
+		Logger:       slog.New(cap),
+		IndexDB:      db,
+		IndexDialect: vod.IndexSQLite,
+	})
+	if err != nil {
+		t.Fatalf("vod.New: %v", err)
+	}
+	if err := db.Close(); err != nil {
+		t.Fatalf("close index db: %v", err)
+	}
+	if rec := get(t, e.Handler(), "/hls/media.mkv/master.m3u8"); rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, want 200 despite the failing index", rec.Code)
+	}
+	// The index write runs in the background; wait for its failure line.
+	deadline := time.Now().Add(10 * time.Second)
+	for len(cap.matching("vod: index write failed")) == 0 && time.Now().Before(deadline) {
+		time.Sleep(5 * time.Millisecond)
+	}
+
+	if buf.Len() != 0 {
+		t.Fatalf("the global log received %d bytes during an index failure:\n%s", buf.Len(), buf.String())
+	}
+	for _, msg := range []string{"vod: index read failed", "vod: index write failed"} {
+		recs := cap.matching(msg)
+		if len(recs) != 1 {
+			t.Errorf("%q records = %d, want 1", msg, len(recs))
+			continue
+		}
+		if recs[0].Level != slog.LevelWarn {
+			t.Errorf("%q level = %v, want warn", msg, recs[0].Level)
+		}
+	}
 }
