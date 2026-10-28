@@ -321,6 +321,24 @@ storage (WebDAV), where the cold cluster scan is expensive (test-plan #12).
   episode (987 MB, 79,255 frames) 227 KB; 26 min REMUX (7.7 GB, 83,654 frames)
   389 KB. Tracks frame count, not file size. A 10,000-episode library is roughly
   2-4 GB. Load/decode time not measured.
+- **Decode cost (measured 2026-10-28)**: `go test -run '^$' -bench Index -benchmem
+  ./internal/httpx`, one run, Apple M1 Pro. Real `blob_bytes` from the encoder. `Warm`
+  is a fresh engine's `ProbeAsset` that hits the store: open, head read, decode. Single-run
+  warm numbers swing by 2-3x between runs; the decode column is the stable one.
+  `real_world_1min.mkv` is not in `tests/corpus/files`, so it was not measured.
+
+  | fixture | blob | Encode ns/op, B/op | Decode ns/op, B/op | Warm ns/op, B/op |
+  |---|---|---|---|---|
+  | avc_aac.mkv | 3694 B | 517,856, 850,792 | 76,483, 82,528 | 642,488, 150,446 |
+  | avc_aac_meta.mkv | 3720 B | 448,309, 849,435 | 77,785, 82,448 | 452,116, 150,417 |
+  | avc_aac_nocues.mkv | 3705 B | 455,278, 849,435 | 78,010, 82,536 | 380,266, 150,473 |
+  | avc_aac_pgs.mkv | 4467 B | 595,326, 869,218 | 88,609, 90,480 | 361,427, 158,826 |
+  | avc_aac_subs.mkv | 4464 B | 441,589, 867,867 | 93,657, 86,960 | 197,855, 156,355 |
+  | avc_flac.mkv | 1987 B | 253,759, 832,355 | 166,593, 63,729 | 174,883, 131,662 |
+  | vp9_opus.mkv | 2172 B | 404,633, 848,994 | 268,087, 85,402 | 144,650, 153,383 |
+
+  Decode is 76-268 µs per fixture. Encode runs only on the cold path, off the response
+  path. The cold-parse cost was not benchmarked here.
 - **Gate**: see stage 4b tests (identical bodies cold vs index, zero cluster bytes
   warm, bad blobs are misses, one parse and one write under concurrency).
 - **Postgres contract test (added 2026-10-22)**: `internal/indexstore/store_postgres_test.go`
