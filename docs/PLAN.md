@@ -28,7 +28,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 6.2 `Invalidate` on change
 - [x] 6.3 Postgres contract tests
 - [x] 6.4 Metrics (only if wanted)
-- [ ] 7.1 PGS subtitles for client-side rendering (blocked on a vod route; see Phase 7)
+- [x] 7.1 PGS subtitles for client-side rendering (vod serves the raw `.sup` route)
 - [x] 8.0 Wire the vod transcode engine (vod B6 merged 2026-10-27; see Phase 8)
 - [x] 8.1 Transcode in the playback request (after 8.0)
 - [x] 8.2 Transcode admission limit and metrics (after 8.1)
@@ -49,30 +49,24 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 11.1 Mock server skeleton: serves every spec route from fixtures (see Phase 11)
 - [x] 11.2 Scripted jobs: fake scan and metadata progress, queue, pause, failure, SSE logs
 - [x] 11.3 Scenario control and contract test against the spec
-- [ ] 12.1 Users, credentials and auth sessions: store, migration 0005 (see Phase 12)
-- [ ] 12.2 Login, logout, me and identity context (after 12.1)
+- [x] 12.1 Users, credentials and auth sessions: store, migration 0005 (see Phase 12)
+- [x] 12.2 Login, logout, me and identity context (after 12.1)
 - [x] 12.3 First-run setup (after 12.2)
 - [x] 12.4 Protect the API; `requireAdmin` checks `is_admin` (after 12.3)
 - [x] 12.5 Per-user progress, playback and streams (after 12.4)
 - [x] 12.6 User admin endpoints and password change (after 12.5)
 - [x] 12.7 Roles and access grants: store, migration 0006, admin endpoints (after 12.6)
 - [x] 12.8 Enforce access on browse, search, detail, playback and progress (after 12.7)
-- [ ] V.1 Verify TMDB fixtures against the live API
+- [x] V.1 Verify TMDB fixtures against the live API (verified 2026-10-29; no parser changes needed)
 
 ## Where things stand
 
-Phases 0-4, 6, 8 and 9 are merged on `main`: config, SQLite/Postgres layer (migrations 0001-0003), local storage,
-scanner for movies and shows (rescan, soft-delete, purge, periodic scans), job runner, TMDB metadata for
-movies and series, `app` composition root, real vod engine, and an HTTP server with libraries (create,
-patch, delete), scan, jobs, movie and show browse, artwork, signed playback links, the playback endpoint
-(movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
-links (no authentication). Also merged: periodic rescans, hooks consumer and `/api/v1/activity`, `/metrics`,
-Postgres contract tests, transcode (quality presets, admission limit, subtitle burn-in), per-job logs with
-polling and SSE, and most of the KOW requests (counts, progress totals, job queue with pause and resume,
-dashboard resources and metadata providers).
+Everything except the web UI is merged: Phases 0-4 and 6-9, the Phase 10 KOW requests, the mock server (Phase 11)
+and Phase 12 (local accounts: first-run setup, sign-in, per-user progress, user admin, roles and library access).
+The API and `/video/` require sign-in, admin routes require an administrator (migrations 0001-0006), and PGS is
+delivered raw to client-side renderers.
 
-Not built: web UI (deferred), accounts (Phase 12, planned), the rest of Phase 10, PGS delivery (blocked on
-vod). The mock server (Phase 11) is merged.
+Not built: web UI (Phase 5, deferred).
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -145,25 +139,11 @@ are never answered by the fallback, and `/assets` misses stay 404.
 3. Player route: playback POST, progress PUT on pause/close, continue-watching strip.
 4. Embed `web/dist` under `/assets`, fallback + collision test, then `go build ./... && go vet ./... && go test ./...`.
 
-## Phase 7: image-based subtitles (PGS), blocked on vod
+## Phase 7: image-based subtitles (PGS), merged
 
 Decided 2026-10-23: deliver PGS as the raw stream for a client-side renderer (native players such as mpv,
-VLC and ExoPlayer; a browser needs a JS renderer). Burn-in is the later path (see Backlog).
-
-### 7.1 PGS in the playback response
-
-Blocked until vod serves the raw PGS stream (a route like `sub-t<N>.sup`, the image-based counterpart of
-the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it. Once it exists:
-
-- `internal/playback/selection`: stop skipping PGS in `chooseSubtitle`; keep other image formats (VobSub)
-  in `unavailable` until vod serves them.
-- `internal/playback/start`: the `subtitle` object gains `format` (`ass`, `pgs`); the URL is built the same
-  way as the ASS one (same token, `sub-t<N>.<ext>` beside the main location). Clients that cannot render
-  a format must be able to ignore it, so `subtitle` stays `null` when the chosen track's format is not one
-  moss serves.
-- Tests: selection prefers a text track over PGS in the same language unless the preferences say otherwise;
-  PGS chosen and URL shape; unavailable list unchanged for VobSub.
-- Needs from vod: the route, its caps and 404 rules, and the `SubtitleFormat` value for PGS (`pgs`).
+VLC and ExoPlayer; a browser needs a JS renderer). Merged as 7.1 once vod served the raw `.sup` route; the
+brief is in git history. Other image formats (VobSub) stay unavailable. Burn-in is Phase 8.3.
 
 ## Phase 10: KOW requests (dashboard and libraries)
 
@@ -632,11 +612,7 @@ fixture user.
 
 ## Verification debt
 
-- TMDB fixtures in `internal/catalog/metadata/tmdb/testdata` were written from memory. Run the skipped live
-  test with `MOSS_TEST_TMDB_KEY` and diff real responses against the fixtures.
 - vod has no tags; `go.mod` uses `replace ... => ../vod`.
-- Purging a removed movie leaves its `watch_progress` rows behind (episodes are cleaned up). Harmless until
-  continue-watching is checked against missing movie ids; decide whether movie purge should match episodes.
 
 ## Backlog (decided, do not build)
 
