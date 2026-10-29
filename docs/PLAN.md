@@ -44,7 +44,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [ ] 10.8 Playback sessions and active streams (KOW item 8; after 10.6; 8a then 8b)
 - [ ] 10.9 Directory browser `GET /api/v1/admin/fs` (KOW item 10; blocked on question 3)
 - [x] 10.10 Runtime settings API: `GET`/`PATCH /api/v1/admin/config` (decided 2026-10-28; auth seam, loopback-only writes)
-- [ ] 10.11 Make `MOSS_TRANSCODE_WORK_DIR` a writable setting (KOW item 11; after 10.10)
+- [x] 10.11 Make `MOSS_TRANSCODE_WORK_DIR` a writable setting (KOW item 11; after 10.10) (spec 0.19.0)
 - [x] 11.1 Mock server skeleton: serves every spec route from fixtures (see Phase 11)
 - [x] 11.2 Scripted jobs: fake scan and metadata progress, queue, pause, failure, SSE logs
 - [x] 11.3 Scenario control and contract test against the spec
