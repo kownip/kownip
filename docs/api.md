@@ -36,6 +36,20 @@ starts, and a job canceled before it started has a single cancellation line.
 A pause appends a `paused` line and a later resume appends a `resumed` line to
 the same log.
 
+## Settings
+
+`GET /api/v1/admin/config` lists every setting as `{key, type, value, source,
+writable, restart_required, description}` (plus `minimum`, `options`, `default`,
+`set` where they apply), so KOW builds its settings screen from the response
+instead of a hard-coded list. `PATCH /api/v1/admin/config` takes a partial
+object of the writable keys (`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`,
+`MOSS_LOG_LEVEL`, `MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`,
+`MOSS_PLAYBACK_LINK_TTL`); `null` resets a key. A stored value beats the
+environment, which beats the default; `source` says which won. Secrets are
+never returned. Writes are accepted only from a loopback address (`403
+loopback_only`) until accounts exist. Both operations are `x-status: proposed`
+until they are built; the schemas are final enough to generate a client from.
+
 ## Validate
 
 ```sh

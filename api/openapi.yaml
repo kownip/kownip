@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.15.0
+  version: 0.16.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -111,6 +111,79 @@ paths:
               schema: { $ref: "#/components/schemas/Dashboard" }
         "400":
           $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/config:
+    get:
+      operationId: getConfig
+      x-status: proposed
+      summary: Read the server settings
+      description: |
+        Every setting moss reads from its environment, with the value in effect,
+        where that value came from, and whether it can be changed over the API.
+        KOW renders its settings screen from this list, so a setting added to
+        moss shows up here without a KOW release.
+
+        `source` says which layer won: `stored` (set through `patchConfig`),
+        `env` (a `MOSS_*` variable) or `default`. A stored value beats the
+        environment, and the environment beats the default.
+
+        Secrets (`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`, and their `_FILE`
+        forms) are never returned: their rows have `type: secret`, no `value`,
+        and `set` says whether one is configured. Settings the API cannot change
+        (paths, the database, the listen address, `MOSS_FFMPEG_PATH`, secrets)
+        are listed with `writable: false`.
+      tags: [admin]
+      security:
+        - adminToken: []
+      responses:
+        "200":
+          description: The settings.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Config" }
+    patch:
+      operationId: patchConfig
+      x-status: proposed
+      summary: Change runtime settings
+      description: |
+        Sets, or with `null` resets, one or more writable settings and returns
+        the whole `Config` as `getConfig` would. The request is all-or-nothing:
+        if any key or value is rejected, nothing changes.
+
+        Only the keys in `ConfigPatch` are accepted. A key that exists but is
+        not writable, and an unknown key, are both `400 invalid_setting` with
+        the key in `details`. A value of the wrong type or outside its range
+        (`MOSS_JOB_CONCURRENCY` below 1, an unknown log level, a bad duration)
+        is `400 invalid_value`, with the key and the reason in `details`. `null`
+        removes the stored value, so the setting falls back to the environment
+        or the default.
+
+        A change applies at once, without a restart, unless the setting's
+        `restart_required` is true. It never interrupts work already running:
+        jobs and streams that started under the old limit keep going, and the
+        new limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only
+        affects links issued after the change.
+
+        Until accounts exist, this operation is accepted only from a loopback
+        address; any other peer gets `403 loopback_only`. The restriction goes
+        away when `adminToken` is enforced.
+      tags: [admin]
+      security:
+        - adminToken: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/ConfigPatch" }
+      responses:
+        "200":
+          description: The settings after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Config" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -962,6 +1035,13 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    Forbidden:
+      description: |
+        The caller is not allowed to do this. Codes seen: `loopback_only` (a
+        write from a non-loopback address, until accounts exist).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     ShuttingDown:
       description: The server is shutting down (`shutting_down`).
       content:
@@ -1214,6 +1294,98 @@ components:
           description: |
             Files the current phase has to handle. Omitted when unknown, and
             always omitted while walking.
+    Config:
+      type: object
+      description: |
+        The server settings, ordered as moss lists them. The set of keys can
+        grow; read the list, do not hard-code it.
+      required: [items]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/ConfigSetting" }
+    ConfigSetting:
+      type: object
+      description: One setting.
+      required: [key, type, source, writable, restart_required, description]
+      properties:
+        key:
+          type: string
+          description: The environment variable name, for example `MOSS_JOB_CONCURRENCY`. It is also the key in `ConfigPatch`.
+          examples: [MOSS_JOB_CONCURRENCY]
+        type:
+          type: string
+          enum: [integer, string, duration, enum, path, secret]
+          description: |
+            How to read and edit `value`. `duration` is a Go-style string such
+            as `6h` or `30m`. `enum` values are listed in `options`. `secret`
+            rows never carry a `value`.
+        value:
+          description: |
+            The value in effect: an integer for `integer`, a string for the
+            rest. Absent for `secret`. Empty string means unset, for example no
+            ffmpeg path.
+          oneOf:
+            - { type: integer }
+            - { type: string }
+        set:
+          type: boolean
+          description: Only on `secret` rows. Whether a secret is configured.
+        source:
+          type: string
+          enum: [stored, env, default]
+          description: Which layer supplied the value in effect.
+        default:
+          description: The value used when neither `stored` nor `env` supplies one. Absent when the default is computed.
+          oneOf:
+            - { type: integer }
+            - { type: string }
+        writable:
+          type: boolean
+          description: Whether `patchConfig` accepts this key.
+        restart_required:
+          type: boolean
+          description: A change to this setting takes effect only after a restart. Never true for a writable setting today.
+        minimum:
+          type: integer
+          description: Only on `integer` rows. The smallest accepted value.
+        options:
+          type: array
+          items: { type: string }
+          description: Only on `enum` rows. The accepted values.
+        description:
+          type: string
+          description: One sentence for a settings screen.
+    ConfigPatch:
+      type: object
+      description: |
+        A partial set of writable settings. Send only the keys to change. `null`
+        resets a key to its environment value or default.
+      additionalProperties: false
+      minProperties: 1
+      properties:
+        MOSS_JOB_CONCURRENCY:
+          type: [integer, "null"]
+          minimum: 1
+          description: Jobs of one kind (scan, metadata) that run at once.
+        MOSS_JOB_LOG_ENTRIES:
+          type: [integer, "null"]
+          minimum: 1
+          description: Log entries kept per job; the oldest are dropped.
+        MOSS_LOG_LEVEL:
+          type: [string, "null"]
+          enum: [debug, info, warn, error, null]
+        MOSS_TRANSCODE_MAX_STREAMS:
+          type: [integer, "null"]
+          minimum: 0
+          description: Playback viewers admitted to transcoding. 0 means unlimited.
+        MOSS_TRANSCODE_MAX_CONCURRENT:
+          type: [integer, "null"]
+          minimum: 0
+          description: Running ffmpeg processes. 0 means unlimited.
+        MOSS_PLAYBACK_LINK_TTL:
+          type: [string, "null"]
+          description: How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change.
     ScanResult:
       type: object
       description: |
