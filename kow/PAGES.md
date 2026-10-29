@@ -110,6 +110,8 @@ title, version, servers, the pinned-contract note), then the reference itself.
   first operation; back/forward works. An unknown `op` shows an honest not-found state.
 - Phone (≤860px): the list is full width; choosing an operation shows the detail with a back control
   to the list. Long paths and schemas wrap inside their own box; there is no horizontal page scroll.
+- The back control is the shared `.btn`. The parameters table is a read-only spec table, not a
+  `DataTable`: it has no sort, selection or row actions, so it scrolls inside its own box instead.
 
 ## Rail, tab bar and the magnifier
 

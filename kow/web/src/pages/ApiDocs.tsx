@@ -322,7 +322,7 @@ export function ApiDocs({ spec = openapiDoc }: { spec?: OpenApiDoc }) {
           {showDetail && (
             <div className="api-pane">
               {phone && (
-                <button type="button" className="api-back" onClick={backToList}>
+                <button type="button" className="btn api-back" onClick={backToList}>
                   <BackIcon />
                   All operations
                 </button>
