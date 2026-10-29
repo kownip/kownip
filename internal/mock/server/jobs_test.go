@@ -230,6 +230,11 @@ func TestScriptedFailureShapes(t *testing.T) {
 			script:      server.Script{Outcome: server.OutcomePartial},
 			wantOutcome: "partial", wantFailed: 3, wantErrors: 3,
 		},
+		{
+			name: "metadata all failed capped", kind: "metadata", items: 250,
+			script:      server.Script{Outcome: server.OutcomeAllFailed},
+			wantOutcome: "all_failed", wantFailed: 250, wantErrors: 100,
+		},
 	}
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
@@ -249,6 +254,9 @@ func TestScriptedFailureShapes(t *testing.T) {
 				}
 				if got := len(result["errors"].([]any)); got != tt.wantErrors {
 					t.Errorf("errors = %d, want %d (%v)", got, tt.wantErrors, result)
+				}
+				if got := number(result, "errors_total"); got != tt.wantFailed {
+					t.Errorf("errors_total = %d, want %d", got, tt.wantFailed)
 				}
 				return
 			}

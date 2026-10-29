@@ -82,7 +82,7 @@ func toJSON(resolved []config.Resolved) configJSON {
 			Type:            r.Type,
 			Source:          r.Source,
 			Writable:        r.Writable,
-			RestartRequired: false,
+			RestartRequired: r.RestartRequired,
 			Description:     r.Description,
 		}
 		if r.Type == config.TypeSecret {

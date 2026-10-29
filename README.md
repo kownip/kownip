@@ -110,9 +110,10 @@ Flags (env `MOSS_MOCK_ADDR`, `_SEED`, `_SPEED`, `_SCENARIO` give the defaults): 
 durations), `--scenario`, `--libraries` (25, alternating movies and shows), `--items-per-library`
 (300, so a list takes several pages).
 
-The mock serves `GET` and `PATCH /api/v1/admin/config` from fake settings state, and the six
+The mock serves `GET` and `PATCH /api/v1/admin/config` from fake settings state, and the seven
 runtime-writable settings (`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`, `MOSS_LOG_LEVEL`,
-`MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`, `MOSS_PLAYBACK_LINK_TTL`) can
+`MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`, `MOSS_PLAYBACK_LINK_TTL`, and
+`MOSS_TRANSCODE_WORK_DIR`, which applies at the next restart) can
 be changed with `PATCH /api/v1/admin/config` from a loopback address; `POST /__mock/reset`
 restores them.
 

@@ -179,6 +179,8 @@ func TestPatchConfigRejectsAndChangesNothing(t *testing.T) {
 		{"wrong type", `{"MOSS_JOB_CONCURRENCY":"two"}`, "invalid_value", "reason"},
 		{"below minimum", `{"MOSS_JOB_CONCURRENCY":0}`, "invalid_value", "reason"},
 		{"bad duration", `{"MOSS_PLAYBACK_LINK_TTL":"soon"}`, "invalid_value", "reason"},
+		{"relative work dir", `{"MOSS_TRANSCODE_WORK_DIR":"cache"}`, "invalid_value", "reason"},
+		{"empty work dir", `{"MOSS_TRANSCODE_WORK_DIR":""}`, "invalid_value", "reason"},
 	}
 	for _, tc := range tests {
 		t.Run(tc.name, func(t *testing.T) {
@@ -222,5 +224,45 @@ func TestResetControlRestoresConfig(t *testing.T) {
 	}
 	if item := settingByKey(t, srv, "MOSS_JOB_CONCURRENCY"); item["value"] != float64(2) {
 		t.Errorf("after reset MOSS_JOB_CONCURRENCY = %v, want 2", item["value"])
+	}
+}
+
+func TestPatchWorkDirValidatesLikeTheService(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, _ := do(t, srv, "POST", "/api/v1/libraries",
+		`{"name":"Films","kind":"movies","root_path":"/mock/films","scan_interval_s":0}`)
+	if rec.Code != http.StatusCreated {
+		t.Fatalf("create library = %d: %s", rec.Code, rec.Body.String())
+	}
+
+	rejected := []string{"/mock/films", "/mock/films/cache", "/mock/films/../films/cache"}
+	for _, path := range rejected {
+		rec, body := do(t, srv, "PATCH", "/api/v1/admin/config",
+			`{"MOSS_TRANSCODE_WORK_DIR":"`+path+`"}`)
+		if rec.Code != http.StatusBadRequest {
+			t.Fatalf("PATCH %s = %d: %s", path, rec.Code, rec.Body.String())
+		}
+		errBody, _ := body["error"].(map[string]any)
+		if errBody["code"] != "invalid_value" {
+			t.Errorf("PATCH %s: code = %v, want invalid_value", path, errBody["code"])
+		}
+	}
+
+	rec, _ = do(t, srv, "PATCH", "/api/v1/admin/config", `{"MOSS_TRANSCODE_WORK_DIR":"/mock/cache/../transcode"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH valid dir = %d: %s", rec.Code, rec.Body.String())
+	}
+	item := settingByKey(t, srv, "MOSS_TRANSCODE_WORK_DIR")
+	if item["value"] != "/mock/transcode" || item["source"] != "stored" {
+		t.Errorf("work dir = %v (source %v), want the cleaned path stored", item["value"], item["source"])
+	}
+	if item["restart_required"] != true {
+		t.Errorf("restart_required = %v, want true", item["restart_required"])
+	}
+
+	do(t, srv, "PATCH", "/api/v1/admin/config", `{"MOSS_TRANSCODE_WORK_DIR":null}`)
+	item = settingByKey(t, srv, "MOSS_TRANSCODE_WORK_DIR")
+	if item["source"] != "default" || item["restart_required"] != false {
+		t.Errorf("after reset: source = %v, restart_required = %v", item["source"], item["restart_required"])
 	}
 }

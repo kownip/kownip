@@ -260,7 +260,7 @@ func (s *Service) RefreshSeriesLibrary(ctx context.Context, libraryID string, re
 			return res, ctx.Err()
 		case err != nil:
 			res.Failed++
-			res.Errors = append(res.Errors, fmt.Sprintf("%s (%s): %v", ser.Title, ser.ID, err))
+			res.addError(fmt.Sprintf("%s (%s): %v", ser.Title, ser.ID, err))
 			if jobs.Sample(i) {
 				log.Warn("metadata: refresh failed", "title", ser.Title, "id", ser.ID, "error", err)
 			}

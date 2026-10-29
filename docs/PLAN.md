@@ -36,7 +36,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 9.2 SSE stream on `GET /api/v1/jobs/{id}/logs` (`Accept: text/event-stream`)
 - [x] 10.1 Library counts and size on `Library` (KOW item 1)
 - [x] 10.2 Progress totals for every phase (KOW item 3)
-- [ ] 10.3 Result caps, scan outcome, and spec fixes (KOW items 4, 5 part, 6; license and `failed` cap landed, rest unchecked)
+- [x] 10.3 Result caps, scan outcome, and spec fixes (KOW items 4, 5 part, 6; spec 0.18.0)
 - [x] 10.4 Job queue and the `queued` state (KOW item 2; pause and resume landed with it)
 - [x] 10.5 Dashboard `resources` and `metadata_providers` (KOW item 5)
 - [x] 10.6 Media bytes-served counter on `/video/` (shared by 10.7 and 10.8)
@@ -44,7 +44,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [ ] 10.8 Playback sessions and active streams (KOW item 8; after 10.6; 8a then 8b)
 - [ ] 10.9 Directory browser `GET /api/v1/admin/fs` (KOW item 10; blocked on question 3)
 - [x] 10.10 Runtime settings API: `GET`/`PATCH /api/v1/admin/config` (decided 2026-10-28; auth seam, loopback-only writes)
-- [ ] 10.11 Make `MOSS_TRANSCODE_WORK_DIR` a writable setting (KOW item 11; after 10.10)
+- [x] 10.11 Make `MOSS_TRANSCODE_WORK_DIR` a writable setting (KOW item 11; after 10.10) (spec 0.19.0)
 - [x] 11.1 Mock server skeleton: serves every spec route from fixtures (see Phase 11)
 - [x] 11.2 Scripted jobs: fake scan and metadata progress, queue, pause, failure, SSE logs
 - [x] 11.3 Scenario control and contract test against the spec

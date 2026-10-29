@@ -48,6 +48,8 @@ const (
 	scanSteps = 20
 	// maxFailed caps a scan result's failure list like the real scan does.
 	maxFailed = 100
+	// maxErrors caps a metadata result's error list like the real refresh does.
+	maxErrors = 100
 )
 
 // SetJobScript replaces the script for a job kind ("scan" or "metadata").
@@ -287,6 +289,8 @@ type metadataResult struct {
 	Skipped   int      `json:"skipped"`
 	Failed    int      `json:"failed"`
 	Errors    []string `json:"errors"`
+	// ErrorsTotal counts every error, including those beyond the cap in Errors.
+	ErrorsTotal int `json:"errors_total"`
 }
 
 // --- fake job functions ------------------------------------------------
@@ -384,11 +388,12 @@ func (s *Server) newMetadataJob(lib fixtures.Library, items int, script Script) 
 		}
 		failures := metadataFailureCount(script, total)
 		res := metadataResult{
-			Matched: total - failures,
-			Failed:  failures,
-			Errors:  make([]string, 0, failures),
+			Matched:     total - failures,
+			Failed:      failures,
+			Errors:      make([]string, 0, min(failures, maxErrors)),
+			ErrorsTotal: failures,
 		}
-		for i := 0; i < failures; i++ {
+		for i := 0; i < min(failures, maxErrors); i++ {
 			res.Errors = append(res.Errors, fmt.Sprintf("%s (%04d): provider error", lib.Name, i))
 		}
 		report(metadataProgress{Total: total})
