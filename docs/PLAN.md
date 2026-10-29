@@ -436,8 +436,9 @@ the first brief is launched.
   most 1024 bytes, no composition rules. (proposed)
 - Hashing: argon2id via `golang.org/x/crypto/argon2`, a new dependency (12.1 says so in its report). Parameters
   at or above the OWASP minimum; the report states them.
-- Sessions: opaque 256-bit random token; only its SHA-256 hash is stored. Lifetime `MOSS_SESSION_TTL` (default
-  720h). Logout, password change and disabling a user revoke. The table is `auth_sessions`, not `sessions`:
+- Sessions: opaque 256-bit random token; only its SHA-256 hash is stored. Sliding lifetime
+  (decided 2026-10-29): `MOSS_SESSION_TTL` (default 720h) is renewed by activity, and `MOSS_SESSION_MAX_AGE`
+  (default 2160h, measured from `created_at`) is the hard cap after which the user signs in again. Logout, password change and disabling a user revoke. The table is `auth_sessions`, not `sessions`:
   `internal/playback/sessions` and `internal/server/sessions.go` already mean playback sessions.
 - Transports: `Authorization: Bearer <token>` for native clients; cookie `moss_session` (HttpOnly,
   SameSite=Lax, Path=/) for the web. `Secure` is set when `MOSS_COOKIE_SECURE=true` (default false). Moss does
@@ -465,7 +466,7 @@ the first brief is launched.
   `SpecVersion` at merge after re-reading the spec.
 - Phase 11's mock serves every new route from fixtures (fixed token, no real check); the mock contract test turns
   red otherwise.
-- New env settings (`MOSS_SESSION_TTL`, `MOSS_COOKIE_SECURE`) get read-only rows in the settings registry.
+- New env settings (`MOSS_SESSION_TTL`, `MOSS_SESSION_MAX_AGE`, `MOSS_COOKIE_SECURE`) get read-only rows in the settings registry.
 - Out of scope: vod's own authorizer (the signed link is only issued after the access check), OIDC, TV pairing,
   tag-based permissions, separate profiles.
 
@@ -497,7 +498,9 @@ identity to `internal/platform/identity` (`WithUser`, `UserFrom`) so `playback.U
 
 - Middleware `Authenticate`: resolves the bearer token or the cookie to an enabled user and puts it in the
   context. Unknown, expired, revoked or disabled gives no identity (the caller decides; 12.4 enforces). Updates
-  `last_seen_at` at most once a minute per session.
+  `last_seen_at` at most once a minute per session. Sliding renewal: when less than half of `MOSS_SESSION_TTL`
+  remains, set `expires_at` to now + TTL, never past `created_at + MOSS_SESSION_MAX_AGE`, and re-send the
+  cookie with the new expiry (bearer clients need nothing).
 - `POST /api/v1/auth/login` `{username, password}` returns 200 `{token, expires_at, user}` and sets the cookie.
   Any failure, including a disabled user, is 401 `invalid_credentials` with one message.
 - `POST /api/v1/auth/logout` returns 204, revokes the presented session, clears the cookie.
@@ -509,7 +512,8 @@ identity to `internal/platform/identity` (`WithUser`, `UserFrom`) so `playback.U
   username; 429 `too_many_attempts` (new stable code) with `Retry-After` in seconds; the wait applies even to a
   correct password; state is lost on restart. Spec: the 429 response on login.
 - Mock serves the three routes. Tests: login ok, wrong password, unknown user and disabled user answer
-  identically; logout revokes; expired and revoked rejected; cookie and bearer both work; the raw token is never
+  identically; logout revokes; expired and revoked rejected; activity renews a session past half its TTL but never beyond the
+  max age; cookie and bearer both work; the raw token is never
   in the database; 10 failures then 429 with a growing `Retry-After` (inject a fake clock), a success resets,
   unknown usernames are limited too; route snapshot updated.
 
