@@ -69,8 +69,11 @@ which won. Secrets are never returned.
 created with mode 0700 if missing, empty unless it is the directory in use,
 writable by moss, and outside every library root. The stored path has symlinks
 and `..` resolved. It takes effect at the next restart (`restart_required`
-stays true until then). Moss never deletes files in the old directory; vod
-owns its contents, and cached finished segments stay where they are. Writes are accepted only from a loopback address (`403
+stays true until then). At startup, a stored value that fails these checks is
+ignored for that run (the environment or default applies, the stored row is
+kept), and a non-empty directory carrying vod's `.vod-transcode` marker is
+accepted. Moss never deletes files in the old directory; vod owns its contents,
+and cached finished segments stay where they are. Writes are accepted only from a loopback address (`403
 loopback_only`) until accounts exist.
 
 ## Metrics history

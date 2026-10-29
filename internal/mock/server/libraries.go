@@ -144,7 +144,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 		return api.NotFound("library not found")
 	}
 	if s.activeJob("scan", id) != nil || s.activeJob("metadata", id) != nil {
-		return api.Conflict("library_busy", "a scan or metadata refresh is queued or running")
+		return api.Conflict("library_busy", "a scan or metadata refresh is queued, running or paused")
 	}
 	// Drop the library's catalog entries; files on disk are irrelevant here.
 	keptLibraries := s.state.Libraries[:0]

@@ -136,6 +136,11 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, err
 	}
 	envCfg := cfg
+	ignoredWorkDir, err := ignoreUnusableWorkDir(ctx, deps.Logger, store, stored)
+	if err != nil {
+		_ = database.Close()
+		return nil, err
+	}
 	cfg, err = config.ApplyStored(cfg, stored)
 	if err != nil {
 		_ = database.Close()
@@ -270,6 +275,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		ttl:     &a.playbackTTL,
 	}, settings.Options{
 		RunningWorkDir: cfg.TranscodeWorkDir,
+		IgnoredWorkDir: ignoredWorkDir,
 		Libraries:      libraryRoots{store: store},
 	})
 	return a, nil
@@ -319,6 +325,32 @@ func (l libraryRoots) RootPaths(ctx context.Context) ([]string, error) {
 		roots = append(roots, library.RootPath)
 	}
 	return roots, nil
+}
+
+// ignoreUnusableWorkDir checks the stored transcode work dir against the
+// libraries and the disk. An unusable one is removed from stored, so the
+// environment or default applies for this run, and returned so the settings
+// report it. The row stays in the database.
+func ignoreUnusableWorkDir(ctx context.Context, logger *slog.Logger, store *catalog.Store, stored map[string]string) (string, error) {
+	const key = "MOSS_TRANSCODE_WORK_DIR"
+	raw, ok := stored[key]
+	if !ok {
+		return "", nil
+	}
+	roots, err := libraryRoots{store: store}.RootPaths(ctx)
+	if err != nil {
+		return "", fmt.Errorf("app: library roots: %w", err)
+	}
+	if err := settings.CheckStoredWorkDir(raw, roots); err != nil {
+		if logger == nil {
+			logger = slog.Default()
+		}
+		logger.Warn("stored setting ignored; using the environment or default for this run",
+			"key", key, "stored", raw, "reason", err.Error())
+		delete(stored, key)
+		return raw, nil
+	}
+	return "", nil
 }
 
 // PlaybackLinkTTL is how long a link issued now stays valid. It is read for

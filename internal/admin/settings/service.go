@@ -40,6 +40,10 @@ type Options struct {
 	// RunningWorkDir is the transcode work dir the process started with, after
 	// stored values. A different value in effect means a restart is required.
 	RunningWorkDir string
+	// IgnoredWorkDir is the stored work dir that boot found unusable and
+	// ignored. Until it is changed, the settings report the environment or
+	// default value in its place.
+	IgnoredWorkDir string
 	// Libraries lists the library roots the work dir must stay out of. Nil means
 	// there are no libraries to check against.
 	Libraries LibraryRoots
@@ -54,6 +58,7 @@ type Service struct {
 	lookupEnv func(string) (string, bool)
 
 	runningWorkDir string
+	ignoredWorkDir string
 	libraries      LibraryRoots
 
 	mu sync.Mutex // serializes patches so a later one sees the earlier one
@@ -68,6 +73,7 @@ func NewService(cfg config.Config, store Stored, applier Applier, opts Options) 
 		applier:        applier,
 		lookupEnv:      os.LookupEnv,
 		runningWorkDir: opts.RunningWorkDir,
+		ignoredWorkDir: opts.IgnoredWorkDir,
 		libraries:      opts.Libraries,
 	}
 }
@@ -91,6 +97,9 @@ func (s *Service) get(ctx context.Context) ([]config.Resolved, error) {
 	stored, err := s.store.All(ctx)
 	if err != nil {
 		return nil, err
+	}
+	if raw, ok := stored[workDirKey]; ok && raw == s.ignoredWorkDir {
+		delete(stored, workDirKey)
 	}
 	resolved, err := config.Resolve(s.cfg, stored, s.lookupEnv)
 	if err != nil {

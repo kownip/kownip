@@ -12,7 +12,7 @@ import (
 	"github.com/kownip/moss/internal/platform/api"
 )
 
-// Busy reports whether a scan or metadata refresh is queued or running for the
+// Busy reports whether a scan or metadata refresh is queued, running or paused for the
 // library.
 type Busy interface {
 	Busy(libraryID string) bool
@@ -51,7 +51,7 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 		return err
 	}
 	if cfg.busy != nil && cfg.busy.Busy(id) {
-		return api.Conflict("library_busy", "a scan or metadata refresh is queued or running")
+		return api.Conflict("library_busy", "a scan or metadata refresh is queued, running or paused")
 	}
 
 	deleted, err := h.store.DeleteLibrary(r.Context(), id)
