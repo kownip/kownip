@@ -19,10 +19,8 @@ KOW admin requests (spec 0.6.0 to 0.13.0).
 
 ## Filesystem browsing
 
-- **Scope of the library-root browser (KOW item 10, task 10.9).** `GET
-  /api/v1/admin/fs?path=` lets KOW's Add library drawer pick a directory. Decide
-  whether it may browse the whole filesystem or only directories under
-  configured roots. On a localhost-only moss the difference is small (browsing is
-  already equivalent to shell access), but an allowlist is the safer default
-  before the portal can be reached from other machines. Decide the env var name
-  and default if an allowlist wins.
+- **Scope of the library-root browser (KOW item 10, task 10.9): decided 2026-10-29.** `GET
+  /api/v1/admin/fs?path=` browses the whole filesystem, with no allowlist. In
+  Docker the container's mounts are the allowlist. The endpoint is loopback-only
+  until auth exists. Revisit (for example `MOSS_MEDIA_ROOTS`) only if moss is
+  exposed off-host without a container boundary.
