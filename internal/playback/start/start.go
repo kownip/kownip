@@ -279,12 +279,14 @@ type trackSelection struct {
 	Subtitle int `json:"subtitle"`
 }
 
-// subtitleRef names the chosen subtitle track as a complete .ass document that
-// a client can render with libass. Only ASS and SSA tracks in Matroska or WebM
-// get one: vod serves the .ass route for those alone, and every other format
-// (WebVTT, SRT, ...) stays null, because its styling is not preserved.
+// subtitleRef names the chosen subtitle track as a file a client renders
+// itself: a complete .ass document (format ass, for libass) or a raw .sup
+// stream (format pgs). Only ASS and SSA tracks in Matroska or WebM and PGS
+// tracks vod serves raw get one; every other format (WebVTT, SRT, VobSub, ...)
+// stays null, because its styling is not preserved or vod has no route.
 type subtitleRef struct {
 	Number   int    `json:"number"`
+	Format   string `json:"format"`
 	Codec    string `json:"codec"`
 	Language string `json:"language,omitempty"`
 	URL      string `json:"url"`
@@ -534,8 +536,9 @@ func probed(f catalog.VideoFile) bool {
 	return len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
 }
 
-// assSubtitle returns the .ass reference for the chosen subtitle track, or nil
-// when there is none to serve. vod writes sub-t<N>.ass next to the manifest,
+// assSubtitle returns the .ass or .sup reference for the chosen subtitle track,
+// or nil when there is none to serve. vod writes sub-t<N>.ass or sub-t<N>.sup
+// next to the manifest,
 // so the URL is the manifest's directory joined with that name; rel is the
 // engine location without its leading slash. number 0 means no track was
 // chosen.
@@ -548,12 +551,16 @@ func assSubtitle(info *vodengine.MediaInfo, number int, rel, token string) *subt
 		if t.Type != vodengine.TrackSubtitle || t.Number != number {
 			continue
 		}
-		if t.SubtitleFormat != "ass" && t.SubtitleFormat != "ssa" {
+		format, ext := "ass", "ass"
+		if selection.IsRawPGS(*t) {
+			format, ext = "pgs", "sup"
+		} else if t.SubtitleFormat != "ass" && t.SubtitleFormat != "ssa" {
 			return nil
 		}
-		name := fmt.Sprintf("sub-t%d.ass", t.Number)
+		name := fmt.Sprintf("sub-t%d.%s", t.Number, ext)
 		return &subtitleRef{
 			Number:   t.Number,
+			Format:   format,
 			Codec:    t.SubtitleFormat,
 			Language: t.Language,
 			URL:      "/video/" + token + "/" + path.Join(path.Dir(rel), name),
