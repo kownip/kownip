@@ -447,3 +447,111 @@ func writeFile(t *testing.T, path string) {
 		t.Fatal(err)
 	}
 }
+
+func TestCheckStoredWorkDir(t *testing.T) {
+	tests := []struct {
+		name   string
+		setup  func(t *testing.T, base string) (path string, roots []string)
+		reason string // substring of the refusal; empty means accepted
+	}{
+		{
+			name: "empty directory",
+			setup: func(t *testing.T, base string) (string, []string) {
+				dir := filepath.Join(base, "empty")
+				mkdir(t, dir)
+				return dir, nil
+			},
+		},
+		{
+			name: "missing directory",
+			setup: func(t *testing.T, base string) (string, []string) {
+				return filepath.Join(base, "new", "segments"), nil
+			},
+		},
+		{
+			name: "relative path",
+			setup: func(t *testing.T, base string) (string, []string) {
+				return "transcode", nil
+			},
+			reason: "absolute path",
+		},
+		{
+			name: "file",
+			setup: func(t *testing.T, base string) (string, []string) {
+				file := filepath.Join(base, "file")
+				writeFile(t, file)
+				return file, nil
+			},
+			reason: "is not a directory",
+		},
+		{
+			name: "non-empty directory vod did not create",
+			setup: func(t *testing.T, base string) (string, []string) {
+				dir := filepath.Join(base, "other")
+				mkdir(t, dir)
+				writeFile(t, filepath.Join(dir, "notes.txt"))
+				return dir, nil
+			},
+			reason: "not empty",
+		},
+		{
+			name: "non-empty directory carrying the vod marker",
+			setup: func(t *testing.T, base string) (string, []string) {
+				dir := filepath.Join(base, "used")
+				mkdir(t, dir)
+				writeFile(t, filepath.Join(dir, ".vod-transcode"))
+				writeFile(t, filepath.Join(dir, "segment"))
+				return dir, nil
+			},
+		},
+		{
+			name: "inside a library root",
+			setup: func(t *testing.T, base string) (string, []string) {
+				root := filepath.Join(base, "films")
+				return filepath.Join(root, "cache"), []string{root}
+			},
+			reason: "inside a library root",
+		},
+		{
+			name: "containing a library root",
+			setup: func(t *testing.T, base string) (string, []string) {
+				return base, []string{filepath.Join(base, "films")}
+			},
+			reason: "contain a library root",
+		},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			base := realPath(t, t.TempDir())
+			path, roots := tt.setup(t, base)
+			err := CheckStoredWorkDir(path, roots)
+			if tt.reason == "" {
+				if err != nil {
+					t.Fatalf("refused: %v", err)
+				}
+				return
+			}
+			if err == nil || !strings.Contains(err.Error(), tt.reason) {
+				t.Fatalf("err = %v, want one containing %q", err, tt.reason)
+			}
+		})
+	}
+}
+
+func TestCheckStoredWorkDirLeavesNothingBehind(t *testing.T) {
+	base := realPath(t, t.TempDir())
+	dir := filepath.Join(base, "new", "segments")
+	if err := CheckStoredWorkDir(dir, nil); err != nil {
+		t.Fatalf("refused: %v", err)
+	}
+	if _, err := os.Stat(filepath.Join(base, "new")); !os.IsNotExist(err) {
+		t.Errorf("check left %s behind: %v", filepath.Join(base, "new"), err)
+	}
+}
+
+func mkdir(t *testing.T, path string) {
+	t.Helper()
+	if err := os.MkdirAll(path, 0o700); err != nil {
+		t.Fatal(err)
+	}
+}
