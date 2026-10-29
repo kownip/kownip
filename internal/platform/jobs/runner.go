@@ -145,6 +145,38 @@ func (r *Runner) limit() int {
 	return r.MaxRunningPerKind
 }
 
+// SetMaxRunningPerKind changes how many jobs of one kind may run at once.
+// Jobs already running keep going; raising the limit starts queued jobs at
+// once, lowering it lets running jobs finish. It is safe to call while jobs
+// run.
+func (r *Runner) SetMaxRunningPerKind(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.MaxRunningPerKind = n
+	if r.closed {
+		return
+	}
+	// A higher limit may leave queued jobs waiting for a slot that is now
+	// free.
+	for kind := range r.queues {
+		for r.counts[kind] < r.limit() {
+			before := r.counts[kind]
+			r.startNextLocked(kind)
+			if r.counts[kind] == before {
+				break
+			}
+		}
+	}
+}
+
+// SetMaxLogEntries changes the log ring size of jobs started afterwards. The
+// rings of running jobs keep their size, so their history is not cut.
+func (r *Runner) SetMaxLogEntries(n int) {
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	r.MaxLogEntries = n
+}
+
 // Start accepts a job and returns at once. If a job with the same kind and key
 // is queued or running it returns that job and ErrAlreadyRunning instead. When
 // the kind already has its limit of running jobs, the job is returned in state

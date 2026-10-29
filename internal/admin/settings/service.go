@@ -1,0 +1,223 @@
+package settings
+
+import (
+	"context"
+	"encoding/json"
+	"fmt"
+	"log/slog"
+	"os"
+	"sort"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/config"
+)
+
+// Stored is the persistence the service needs. Store implements it.
+type Stored interface {
+	All(ctx context.Context) (map[string]string, error)
+	Apply(ctx context.Context, set map[string]string, remove []string) error
+}
+
+// Applier receives a change that has already been validated and stored. Each
+// method applies the new value without interrupting work started under the old
+// one. internal/app implements it over the job runner, the admission limiter,
+// the log level and the playback link TTL.
+type Applier interface {
+	SetJobConcurrency(int)
+	SetJobLogEntries(int)
+	SetLogLevel(slog.Level)
+	SetTranscodeMaxStreams(int)
+	SetTranscodeMaxConcurrent(int)
+	SetPlaybackLinkTTL(time.Duration)
+}
+
+// Service merges stored values, the environment and defaults, and applies
+// changes live.
+type Service struct {
+	cfg       config.Config
+	store     Stored
+	applier   Applier
+	lookupEnv func(string) (string, bool)
+
+	mu sync.Mutex // serializes patches so a later one sees the earlier one
+}
+
+// NewService builds the service over cfg, the configuration Load built from
+// the environment and defaults (before any stored values), and store.
+func NewService(cfg config.Config, store Stored, applier Applier) *Service {
+	return &Service{cfg: cfg, store: store, applier: applier, lookupEnv: os.LookupEnv}
+}
+
+// withEnvLookup replaces the environment lookup; tests use it to pin a layer
+// without touching the process environment.
+func (s *Service) withEnvLookup(fn func(string) (string, bool)) {
+	if fn != nil {
+		s.lookupEnv = fn
+	}
+}
+
+// Get returns every setting with the value in effect and its source.
+func (s *Service) Get(ctx context.Context) ([]config.Resolved, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	return s.get(ctx)
+}
+
+func (s *Service) get(ctx context.Context) ([]config.Resolved, error) {
+	stored, err := s.store.All(ctx)
+	if err != nil {
+		return nil, err
+	}
+	resolved, err := config.Resolve(s.cfg, stored, s.lookupEnv)
+	if err != nil {
+		return nil, fmt.Errorf("settings: resolve: %w", err)
+	}
+	return resolved, nil
+}
+
+// Patch validates every key and value, stores the whole patch in one
+// transaction, then applies each changed setting live. Nothing is stored or
+// applied when any part is rejected.
+func (s *Service) Patch(ctx context.Context, patch map[string]json.RawMessage) ([]config.Resolved, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+
+	if len(patch) == 0 {
+		return nil, api.BadRequest("invalid_setting", "at least one setting is required").
+			WithDetails(map[string]any{"keys": []string{}})
+	}
+
+	keys := make([]string, 0, len(patch))
+	for key := range patch {
+		keys = append(keys, key)
+	}
+	sort.Strings(keys)
+
+	changes := make([]change, 0, len(keys))
+	for _, key := range keys {
+		setting, ok := config.LookupSetting(key)
+		if !ok || !setting.Writable {
+			return nil, api.BadRequest("invalid_setting", "%s is not a writable setting", key).
+				WithDetails(map[string]any{"key": key})
+		}
+		c, err := parseChange(setting, patch[key])
+		if err != nil {
+			return nil, err
+		}
+		changes = append(changes, c)
+	}
+
+	set := map[string]string{}
+	var remove []string
+	for _, c := range changes {
+		if c.remove {
+			remove = append(remove, c.key)
+			continue
+		}
+		set[c.key] = c.setting.Format(c.value)
+	}
+	if err := s.store.Apply(ctx, set, remove); err != nil {
+		return nil, fmt.Errorf("settings: patch: %w", err)
+	}
+
+	// Read the result back so a reset reports the environment or default it
+	// fell back to, and each change applies the value in effect.
+	resolved, err := s.get(ctx)
+	if err != nil {
+		return nil, err
+	}
+	byKey := make(map[string]config.Resolved, len(resolved))
+	for _, r := range resolved {
+		byKey[r.Key] = r
+	}
+	for _, c := range changes {
+		if r, ok := byKey[c.key]; ok {
+			s.apply(r)
+		}
+	}
+	return resolved, nil
+}
+
+type change struct {
+	key     string
+	setting config.Setting
+	value   config.SettingValue
+	remove  bool
+}
+
+// parseChange validates one patch entry. A JSON null resets the key.
+func parseChange(s config.Setting, raw json.RawMessage) (change, error) {
+	if string(raw) == "null" {
+		return change{key: s.Key, setting: s, remove: true}, nil
+	}
+
+	var (
+		value config.SettingValue
+		err   error
+	)
+	switch s.Type {
+	case config.TypeInteger:
+		var n int
+		if jsonErr := json.Unmarshal(raw, &n); jsonErr != nil {
+			return change{}, invalidValue(s.Key, "must be an integer")
+		}
+		value, err = s.Parse(strconv.Itoa(n))
+	default:
+		var text string
+		if jsonErr := json.Unmarshal(raw, &text); jsonErr != nil {
+			return change{}, invalidValue(s.Key, "must be a string")
+		}
+		value, err = s.Parse(text)
+	}
+	if err != nil {
+		return change{}, invalidValue(s.Key, err.Error())
+	}
+	return change{key: s.Key, setting: s, value: value}, nil
+}
+
+func invalidValue(key, reason string) *api.Error {
+	return api.BadRequest("invalid_value", "%s: %s", key, reason).
+		WithDetails(map[string]any{"key": key, "reason": reason})
+}
+
+// apply sends one effective value to the live components. It runs after the
+// store committed, so the API and the process agree.
+func (s *Service) apply(r config.Resolved) {
+	if s.applier == nil {
+		return
+	}
+	switch r.Key {
+	case "MOSS_JOB_CONCURRENCY":
+		s.applier.SetJobConcurrency(r.Value.Integer)
+	case "MOSS_JOB_LOG_ENTRIES":
+		s.applier.SetJobLogEntries(r.Value.Integer)
+	case "MOSS_LOG_LEVEL":
+		s.applier.SetLogLevel(slogLevel(r.Value.String))
+	case "MOSS_TRANSCODE_MAX_STREAMS":
+		s.applier.SetTranscodeMaxStreams(r.Value.Integer)
+	case "MOSS_TRANSCODE_MAX_CONCURRENT":
+		s.applier.SetTranscodeMaxConcurrent(r.Value.Integer)
+	case "MOSS_PLAYBACK_LINK_TTL":
+		d, err := time.ParseDuration(r.Value.String)
+		if err == nil {
+			s.applier.SetPlaybackLinkTTL(d)
+		}
+	}
+}
+
+func slogLevel(level string) slog.Level {
+	switch strings.ToLower(level) {
+	case "debug":
+		return slog.LevelDebug
+	case "warn":
+		return slog.LevelWarn
+	case "error":
+		return slog.LevelError
+	default:
+		return slog.LevelInfo
+	}
+}

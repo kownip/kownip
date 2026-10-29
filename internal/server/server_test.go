@@ -193,6 +193,7 @@ func TestRoutes(t *testing.T) {
 		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
 		"GET /api/v1/continue-watching",
 		"GET /api/v1/activity", "GET /api/v1/admin/dashboard",
+		"GET /api/v1/admin/config", "PATCH /api/v1/admin/config",
 		"DELETE /api/v1/libraries/{id}", "PATCH /api/v1/libraries/{id}",
 		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /images/series/{id}/poster", "GET /images/series/{id}/backdrop",
@@ -869,4 +870,46 @@ func TestFinishedScanIsCountedInMetrics(t *testing.T) {
 		`moss_scan_files_total{outcome="failed"} 0`,
 		`moss_job_duration_seconds_count{kind="scan"} 1`,
 	)
+}
+
+func TestConfigEndpoint(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+
+	status, body, _ := e.call("GET", "/api/v1/admin/config", nil)
+	if status != http.StatusOK {
+		t.Fatalf("GET config = %d %v", status, body)
+	}
+	items, ok := body["items"].([]any)
+	if !ok || len(items) == 0 {
+		t.Fatalf("config items = %v", body["items"])
+	}
+
+	status, body, _ = e.call("PATCH", "/api/v1/admin/config", map[string]any{
+		"MOSS_JOB_CONCURRENCY":   4,
+		"MOSS_PLAYBACK_LINK_TTL": "1h",
+	})
+	if status != http.StatusOK {
+		t.Fatalf("PATCH config = %d %v", status, body)
+	}
+	if got := e.app.Jobs.MaxRunningPerKind; got != 4 {
+		t.Errorf("runner concurrency = %d, want 4 (live apply)", got)
+	}
+	if got := e.app.PlaybackLinkTTL(); got != time.Hour {
+		t.Errorf("playback ttl = %v, want 1h (live apply)", got)
+	}
+
+	// null resets to the environment or default.
+	status, body, _ = e.call("PATCH", "/api/v1/admin/config", map[string]any{
+		"MOSS_JOB_CONCURRENCY":   nil,
+		"MOSS_PLAYBACK_LINK_TTL": nil,
+	})
+	if status != http.StatusOK {
+		t.Fatalf("PATCH reset = %d %v", status, body)
+	}
+	if got := e.app.Jobs.MaxRunningPerKind; got != config.DefaultJobConcurrency {
+		t.Errorf("concurrency after reset = %d, want %d", got, config.DefaultJobConcurrency)
+	}
+	if got := e.app.PlaybackLinkTTL(); got != config.DefaultPlaybackLinkTTL {
+		t.Errorf("ttl after reset = %v, want %v", got, config.DefaultPlaybackLinkTTL)
+	}
 }

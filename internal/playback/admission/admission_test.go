@@ -183,3 +183,21 @@ func TestActiveCountsLiveViewers(t *testing.T) {
 		t.Errorf("Active after the links expired = %d, want 0", got)
 	}
 }
+
+func TestCapsCanChangeLive(t *testing.T) {
+	l := New(1, 0, time.Hour)
+	if _, ok := l.Admit("a", nil); !ok {
+		t.Fatal("first viewer refused")
+	}
+	if _, ok := l.Admit("b", nil); ok {
+		t.Fatal("second viewer admitted over a cap of 1")
+	}
+	l.SetMaxStreams(2)
+	if _, ok := l.Admit("b", nil); !ok {
+		t.Fatal("second viewer refused after the cap was raised")
+	}
+	l.SetMaxStreams(0)
+	if _, ok := l.Admit("c", nil); !ok {
+		t.Fatal("viewer refused with no cap")
+	}
+}

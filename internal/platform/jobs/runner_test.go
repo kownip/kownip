@@ -590,3 +590,44 @@ func TestRunnerCloseCancelsQueuedWithoutStartingThem(t *testing.T) {
 		t.Errorf("Start after Close err = %v, want ErrClosed", err)
 	}
 }
+
+func TestSetMaxRunningPerKindStartsQueuedJobs(t *testing.T) {
+	r := NewRunner()
+	t.Cleanup(r.Close)
+	r.MaxRunningPerKind = 1
+	block := make(chan struct{})
+
+	first, err := r.Start("scan", "a", func(context.Context, func(any)) (any, error) {
+		<-block
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	second, err := r.Start("scan", "b", func(context.Context, func(any)) (any, error) {
+		return nil, nil
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got, _ := r.Get(second.ID); got.State != StateQueued {
+		t.Fatalf("second job state = %s, want queued", got.State)
+	}
+
+	r.SetMaxRunningPerKind(2)
+	deadline := time.Now().Add(2 * time.Second)
+	for {
+		got, _ := r.Get(second.ID)
+		if got.State != StateQueued {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatal("queued job did not start after the cap was raised")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	close(block)
+	if got, _ := r.Get(first.ID); got.ID != first.ID {
+		t.Errorf("first job = %+v", got)
+	}
+}

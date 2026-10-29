@@ -1448,3 +1448,30 @@ func mediaInfoWithoutSubtitles(t *testing.T, container string) json.RawMessage {
 	}
 	return raw
 }
+
+func TestTTLProviderAppliesToNewLinks(t *testing.T) {
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	ttl := 10 * time.Minute
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, fakeEngine{}, nil,
+		WithClock(func() time.Time { return fixed }),
+		WithTTLProvider(func() time.Duration { return ttl }))
+
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if got, want := decodeResponse(t, raw).ExpiresAt, fixed.Add(10*time.Minute).Format(time.RFC3339); got != want {
+		t.Errorf("expires_at = %q, want %q", got, want)
+	}
+
+	ttl = time.Hour
+	status, raw = post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if got, want := decodeResponse(t, raw).ExpiresAt, fixed.Add(time.Hour).Format(time.RFC3339); got != want {
+		t.Errorf("expires_at after change = %q, want %q", got, want)
+	}
+}

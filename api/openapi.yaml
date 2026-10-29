@@ -114,7 +114,6 @@ paths:
   /api/v1/admin/config:
     get:
       operationId: getConfig
-      x-status: proposed
       summary: Read the server settings
       description: |
         Every setting moss reads from its environment, with the value in effect,
@@ -142,7 +141,6 @@ paths:
               schema: { $ref: "#/components/schemas/Config" }
     patch:
       operationId: patchConfig
-      x-status: proposed
       summary: Change runtime settings
       description: |
         Sets, or with `null` resets, one or more writable settings and returns

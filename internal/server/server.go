@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/admin/dashboard"
+	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
@@ -44,11 +45,13 @@ func New(a *app.App) *Server {
 	a.Scans.Routes(mux)
 	a.Metadata.Routes(mux)
 	a.Jobs.Routes(mux)
-	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackTTL, log,
+	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackLinkTTL(), log,
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log)),
-		start.WithAdmission(a.TranscodeLimit)).Routes(mux)
+		start.WithAdmission(a.TranscodeLimit),
+		start.WithTTLProvider(a.PlaybackLinkTTL)).Routes(mux)
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 	a.Activity.Routes(mux)
+	settings.New(a.Settings, log).Routes(adminRouter{mux})
 	dashboard.New(dashboard.Sources{
 		Ping:          a.DB.PingContext,
 		Libraries:     a.Store.ListLibraries,
@@ -97,6 +100,19 @@ func New(a *app.App) *Server {
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
+
+// requireAdmin is the seam for admin authentication. Until accounts exist it
+// lets every request through; PATCH /api/v1/admin/config keeps its own
+// loopback gate, and the read endpoints stay open like the rest of the API.
+func requireAdmin(next http.Handler) http.Handler { return next }
+
+// adminRouter wraps every route a feature registers with requireAdmin, so a
+// feature does not need to know about authentication.
+type adminRouter struct{ api.Router }
+
+func (r adminRouter) Handle(pattern string, h http.Handler) {
+	r.Router.Handle(pattern, requireAdmin(h))
+}
 
 // Routes returns every registered route pattern, sorted.
 func (s *Server) Routes() []string { return s.mux.Routes() }
