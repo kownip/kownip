@@ -307,7 +307,10 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 		Subtitle:     subtitle,
 		OnlySelected: true,
 	}
-	if burn > 0 {
+	if burn > 0 || subtitleIsRawPGS(info.Tracks, subtitle) {
+		// A burned track rides in Transcode.BurnSubtitle, and a raw PGS track
+		// is fetched beside the manifest; CanServe refuses either as a
+		// selected track, so neither goes into the Target.
 		target.Subtitle = 0
 	}
 
@@ -489,6 +492,15 @@ func transcodeHeight(height int) int {
 	return height
 }
 
+func subtitleIsRawPGS(tracks []vodengine.Track, number int) bool {
+	for i := range tracks {
+		if tracks[i].Type == vodengine.TrackSubtitle && tracks[i].Number == number {
+			return IsRawPGS(tracks[i])
+		}
+	}
+	return false
+}
+
 // withoutTrack returns list without the entry for one track. It is used for a
 // burned-in subtitle, which imageSubtitles would otherwise report unavailable.
 func withoutTrack(list []UnavailableTrack, typ string, number int) []UnavailableTrack {
@@ -595,8 +607,9 @@ func chooseAudio(tracks []vodengine.Track, languages []string) int {
 	return first
 }
 
-// chooseSubtitle applies the three modes. Image-based tracks are never
-// returned; Select reports them as unavailable.
+// chooseSubtitle applies the three modes. Within one match a text track wins
+// over a PGS track that vod serves raw; other image-based tracks are never
+// returned and Select reports them as unavailable.
 func chooseSubtitle(tracks []vodengine.Track, audio int, prefs Preferences) int {
 	mode := prefs.SubtitleMode
 	if mode == "" {
@@ -608,41 +621,59 @@ func chooseSubtitle(tracks []vodengine.Track, audio int, prefs Preferences) int 
 	audioLanguage := languageOf(tracks, vodengine.TrackAudio, audio)
 
 	if mode == "forced" {
-		for i := range tracks {
-			t := &tracks[i]
-			if t.Type != vodengine.TrackSubtitle || !t.Forced || isImageSubtitle(*t) {
-				continue
-			}
-			if normalizeLanguage(t.Language) == audioLanguage {
-				return t.Number
-			}
-		}
-		return 0
+		return firstSubtitle(tracks, func(t *vodengine.Track) bool {
+			return t.Forced && normalizeLanguage(t.Language) == audioLanguage
+		})
 	}
 
 	// On: first preferred language in preference order, then track order.
 	for _, want := range prefs.SubtitleLanguages {
 		want = normalizeLanguage(want)
-		for i := range tracks {
-			t := &tracks[i]
-			if t.Type != vodengine.TrackSubtitle || isImageSubtitle(*t) {
-				continue
-			}
-			if normalizeLanguage(t.Language) == want {
-				return t.Number
-			}
+		if n := firstSubtitle(tracks, func(t *vodengine.Track) bool {
+			return normalizeLanguage(t.Language) == want
+		}); n != 0 {
+			return n
 		}
 	}
 	// An explicit "on" with no language list means "any subtitle".
 	if len(prefs.SubtitleLanguages) == 0 {
-		for i := range tracks {
-			t := &tracks[i]
-			if t.Type == vodengine.TrackSubtitle && !isImageSubtitle(*t) {
-				return t.Number
-			}
-		}
+		return firstSubtitle(tracks, func(*vodengine.Track) bool { return true })
 	}
 	return 0
+}
+
+// firstSubtitle returns the first servable subtitle track matching match,
+// trying text tracks before raw PGS ones. Zero means none.
+func firstSubtitle(tracks []vodengine.Track, match func(*vodengine.Track) bool) int {
+	pgs := 0
+	for i := range tracks {
+		t := &tracks[i]
+		if t.Type != vodengine.TrackSubtitle || !match(t) {
+			continue
+		}
+		if !isImageSubtitle(*t) {
+			return t.Number
+		}
+		if pgs == 0 && IsRawPGS(*t) {
+			pgs = t.Number
+		}
+	}
+	return pgs
+}
+
+// IsRawPGS reports whether vod serves t as a raw .sup stream: a PGS track
+// whose probe names the route. MP4 PGS has none and stays unavailable.
+func IsRawPGS(t vodengine.Track) bool {
+	if t.RawSubtitle == "" {
+		return false
+	}
+	for _, name := range []string{t.SubtitleFormat, t.CodecName} {
+		switch strings.ToLower(strings.TrimSpace(name)) {
+		case "pgs", "hdmv_pgs_subtitle", "pgssub":
+			return true
+		}
+	}
+	return false
 }
 
 func languageOf(tracks []vodengine.Track, typ vodengine.TrackType, number int) string {

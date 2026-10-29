@@ -802,6 +802,7 @@ func TestSubtitleASS(t *testing.T) {
 	}
 	want := subtitleRef{
 		Number:   1,
+		Format:   "ass",
 		Codec:    "ass",
 		Language: "eng",
 		URL:      "/video/" + testToken + "/hlsfmp4/f1/sub-t1.ass",
@@ -811,6 +812,67 @@ func TestSubtitleASS(t *testing.T) {
 	}
 	if want := fixed.Add(10 * time.Minute).Format(time.RFC3339); got.ExpiresAt != want {
 		t.Errorf("expires_at = %q, want %q", got.ExpiresAt, want)
+	}
+}
+
+func pgsTrack(raw string) vodengine.Track {
+	tr := subtitleTrack("pgs", "eng")
+	tr.RawSubtitle = raw
+	return tr
+}
+
+func TestSubtitlePGS(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = subtitleMediaInfo(t, "matroska", pgsTrack("sub-t1.sup"))
+	var served vodengine.Target
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+		fakeEngine{locate: func(id string, target vodengine.Target) (string, error) {
+			served = target
+			return "hlsfmp4/" + id + "/master-v1-a1-t1.m3u8", nil
+		}}, nil)
+
+	status, raw := post(t, ts, "m1", subtitleBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := decodeResponse(t, raw)
+	if got.Tracks.Subtitle != 1 {
+		t.Errorf("tracks.subtitle = %d, want 1", got.Tracks.Subtitle)
+	}
+	if served.Subtitle != 0 {
+		t.Errorf("engine target subtitle = %d, want 0: the raw route is not part of the manifest", served.Subtitle)
+	}
+	want := subtitleRef{
+		Number:   1,
+		Format:   "pgs",
+		Codec:    "pgs",
+		Language: "eng",
+		URL:      "/video/" + testToken + "/hlsfmp4/f1/sub-t1.sup",
+	}
+	if got.Subtitle == nil || *got.Subtitle != want {
+		t.Errorf("subtitle = %+v, want %+v", got.Subtitle, want)
+	}
+}
+
+// TestSubtitlePGSWithoutRawRouteIsNull covers PGS that vod refuses (MP4):
+// Track.RawSubtitle is empty, so there is nothing to hand the client.
+func TestSubtitlePGSWithoutRawRouteIsNull(t *testing.T) {
+	f := probedFile("f1", "", "a.mp4")
+	f.MediaInfo = subtitleMediaInfo(t, "mp4", pgsTrack(""))
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}},
+		fakeEngine{locate: func(id string, _ vodengine.Target) (string, error) {
+			return "hlsfmp4/" + id + "/master-v1-a1-t1.m3u8", nil
+		}}, nil)
+
+	status, raw := post(t, ts, "m1", subtitleBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if !bytes.Contains(raw, []byte(`"subtitle":null`)) {
+		t.Errorf("subtitle must be null, body = %s", raw)
+	}
+	if got := decodeResponse(t, raw); got.Tracks.Subtitle != 0 {
+		t.Errorf("tracks.subtitle = %d, want 0", got.Tracks.Subtitle)
 	}
 }
 
