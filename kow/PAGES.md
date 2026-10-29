@@ -234,8 +234,8 @@ a plain click or tap is untouched. Do not navigate while scrubbing.
 **The rail.** On a wide screen the current page is one capsule that slides down the rail and its width comes
 from layout (the rail minus its margins), so it follows the rail as it widens. The rail is wide by default and does not react to the pointer. The
 icon-only double-chevron toggle at the bottom collapses it to icons and expands it again: the chevrons point
-left while it is wide and turn half a turn to point right when it is narrow, and its tooltip names the action
-(persisted as `kow.rail`).
+left while it is wide and turn half a turn to point right when it is narrow, and hovering it names the action: "Collapse" fades in beside the icon while the rail is wide, an "Expand sidebar"
+tooltip shows while it is narrow (persisted as `kow.rail`).
 
 ## Reuse, do not rebuild
 
