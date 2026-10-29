@@ -21,14 +21,12 @@ interface DrawerProps {
   title: string
   onClose: () => void
   children: ReactNode
-  /** A layer rendered over the panel, outside the scrolling body (the remove confirmation). */
-  overlay?: ReactNode
   className?: string
 }
 
 /** A glass panel on the right. Escape and the backdrop close it; focus goes in on open and back
     to whatever opened it on close. */
-export function Drawer({ title, onClose, children, overlay, className }: DrawerProps) {
+export function Drawer({ title, onClose, children, className }: DrawerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
   const close = useRef(onClose)
@@ -92,7 +90,6 @@ export function Drawer({ title, onClose, children, overlay, className }: DrawerP
           </button>
         </header>
         <div className="drawer-body">{children}</div>
-        {overlay}
       </div>
     </>,
     document.body,

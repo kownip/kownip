@@ -215,6 +215,45 @@ test('Unlimited that never ends hits the cap, says so, and offers a paged list',
   await waitFor(() => expect(screen.getByRole('button', { name: '200 per page' })).toBeInTheDocument())
 })
 
+test('while Unlimited walks, the header keeps the total, not the stale page count', async () => {
+  const movies = Array.from({ length: 30 }, (_, n) => movie(n + 1))
+  let resolveWalk: (value: Response) => void = () => {}
+  const gate = new Promise<Response>((resolve) => { resolveWalk = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    requested.push(url)
+    if (url.includes('/api/v1/libraries/a/titles')) {
+      const params = new URLSearchParams(url.split('?')[1] ?? '')
+      const limit = Number(params.get('limit') ?? '25')
+      if (limit === 200) return gate // the Unlimited walk hangs until we let it finish
+      const start = Number(params.get('cursor') ?? '0')
+      const slice = movies.slice(start, start + limit)
+      const next = start + limit < movies.length ? String(start + limit) : null
+      return json({ items: slice, next_cursor: next })
+    }
+    if (url.endsWith('/api/v1/libraries')) return json({ items: [lib('a', 'Films', 'movies')] })
+    if (url.includes('/api/v1/admin/dashboard')) return json({ library_counts: [{ library_id: 'a', movies: 30, files: 30, unprobed: 0, unmatched: 0 }] })
+    return json({ items: [] })
+  }))
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  expect(screen.getByText('30 movies')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: '25 per page' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Unlimited' }))
+
+  // The walk is in flight (the placeholder page of 25 stays), but the count is truthful, not stale.
+  await waitFor(() => expect(requested.some((u) => u.includes('limit=200'))).toBe(true))
+  expect(document.querySelectorAll('.poster-card')).toHaveLength(25)
+  expect(screen.getByText('30 movies')).toBeInTheDocument()
+  expect(screen.queryByText('25 movies')).toBeNull()
+
+  // Once the walk finishes it settles to the accumulated count.
+  resolveWalk(json({ items: movies, next_cursor: null }))
+  await waitFor(() => expect(document.querySelectorAll('.poster-card')).toHaveLength(30))
+  expect(screen.getByText('30 movies')).toBeInTheDocument()
+})
+
 test('the pager row holds both the pager and the size menu', async () => {
   serveWith(Array.from({ length: 30 }, (_, n) => movie(n + 1)))
   renderAt('/libraries/a')

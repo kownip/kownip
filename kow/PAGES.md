@@ -61,7 +61,8 @@ confirmation dialog.
 - Titles per page is a single-choice `Menu` beside the pager (default 25; options 25, 50, 100, 200 and Unlimited). The
   choice is session state, not stored, and changing it resets to page 1 and refetches. Unlimited walks moss's cursor pages
   until `next_cursor` is null (defensive cap at 200 pages / 40,000 items), hides the pager and page count, and on the cap
-  shows an honest note with a way back to a paged list.
+  shows an honest note with a way back to a paged list. While a new size loads, the header shows the library's total
+  (never the count of the page still on screen).
 - Cards are not links yet: moss items have no page in KOW. Add that when a movie or series page exists.
 
 ## Job pages

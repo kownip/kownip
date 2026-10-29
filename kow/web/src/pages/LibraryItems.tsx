@@ -81,12 +81,15 @@ export function LibraryItems() {
   const noun = library?.kind === 'movies' ? 'movies' : 'series'
   const counts = dashQ.data?.library_counts?.find((c) => c.library_id === id)
   const total = library?.kind === 'movies' ? counts?.movies : counts?.series
+  // keepPreviousData holds the page we left while a new size (or the Unlimited walk) loads, so the
+  // header must not present that stale page's count as the library's total.
+  const stale = itemsQ.isPlaceholderData
   const count = loading || failed
     ? ''
     : search
-      ? `${items.length}${pager.hasNext ? '+' : ''} matching ${noun}`
+      ? stale ? `matching ${noun}…` : `${items.length}${pager.hasNext ? '+' : ''} matching ${noun}`
       : pager.unlimited
-        ? `${items.length} ${noun}`
+        ? stale ? (total !== undefined ? `${total} ${noun}` : `${noun}…`) : `${items.length} ${noun}`
         : `${total ?? items.length} ${noun}`
 
   const sizeItems: MenuEntry[] = TITLE_PAGE_SIZES.map((size) => ({

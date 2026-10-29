@@ -1,5 +1,5 @@
-/* A right-side glass panel and the small confirmation used inside it. Component styles like
-   Menu.css: tokens only, no page scope. Content styles live with the page that fills the panel. */
+/* A right-side glass panel. Component styles like Menu.css: tokens only, no page scope. Content
+   styles live with the page that fills the panel. */
 .drawer-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim); animation: drawer-fade 160ms ease-out; }
 /* Chrome, so heavy glass (the menu's material): a near-opaque frosted panel that floats inset from the
    window edge like the header, with the page dimmed behind it. It sits on the body (a portal), above the
