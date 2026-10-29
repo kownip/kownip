@@ -279,7 +279,7 @@ test('the remainder follows the wrapper when it resizes', () => {
   expect(table().style.width).toBe('800px')
 })
 
-test('widening a right-hand column changes only it, then stops the remainder at its minimum', () => {
+test('widening a right-hand column moves the columns after it and keeps the auto column where it was', () => {
   container(640)
   render(<Toy />)
   const handle = screen.getByRole('separator', { name: 'Resize Score column' })
@@ -288,22 +288,17 @@ test('widening a right-hand column changes only it, then stops the remainder at 
   fireEvent.pointerDown(handle, { button: 0, pointerId: 1, clientX: 200 })
   fireEvent.pointerMove(handle, { pointerId: 1, clientX: 300 })
   expect(colWidth('score')).toBe('200px')
-  expect(colWidth('name')).toBe('396px')
+  expect(colWidth('name')).toBe('496px')
   expect(colWidth('act')).toBe(actionsWidth)
-  expect(table().style.width).toBe('640px')
+  expect(table().style.width).toBe('740px')
+  expect(savedWidths()?.score).toBeUndefined() // the drag in progress is not persisted
   fireEvent.pointerUp(handle, { pointerId: 1, clientX: 300 })
 
-  // Far past the wrapper: Library stops at 140 and the table grows, which the wrapper scrolls.
-  fireEvent.pointerDown(handle, { button: 0, pointerId: 2, clientX: 200 })
-  fireEvent.pointerMove(handle, { pointerId: 2, clientX: 1200 })
-  expect(colWidth('score')).toBe('1200px')
-  expect(colWidth('name')).toBe('140px')
-  expect(colWidth('act')).toBe(actionsWidth)
-  expect(table().style.width).toBe('1384px')
-  expect(savedWidths()?.score).toBe(200) // the drag in progress is not persisted
-
-  fireEvent.pointerUp(handle, { pointerId: 2, clientX: 1200 })
-  expect(savedWidths()?.score).toBe(1200)
+  // Released: both widths are kept, so nothing snaps back and the wrapper scrolls the overflow.
+  expect(savedWidths()?.score).toBe(200)
+  expect(savedWidths()?.name).toBe(496)
+  expect(colWidth('name')).toBe('496px')
+  expect(table().style.width).toBe('740px')
 })
 
 test('a resized auto column keeps its stored width instead of the remainder', () => {

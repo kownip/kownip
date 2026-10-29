@@ -99,6 +99,8 @@ interface DragState {
   startX: number
   startWidth: number
   width: number
+  /** The width each auto column had when the drag began: it keeps it, so the edge follows the pointer. */
+  frozen: Record<string, number>
 }
 
 export function DataTable<Row, Id extends string = string>({
@@ -221,7 +223,7 @@ export function DataTable<Row, Id extends string = string>({
   let fixedSum = 0
   const autos: DataTableColumn<Row, Id>[] = []
   for (const column of visible) {
-    const width = drag?.id === column.id ? drag.width : prefs.widthOf(column.id) ?? column.defaultWidth
+    const width = drag?.id === column.id ? drag.width : drag?.frozen[column.id] ?? prefs.widthOf(column.id) ?? column.defaultWidth
     if (width === undefined) {
       autos.push(column)
     } else {
@@ -264,7 +266,11 @@ export function DataTable<Row, Id extends string = string>({
     // browser is the only one that knows what it currently takes.
     const rendered = Math.round(event.currentTarget.parentElement?.getBoundingClientRect().width ?? 0)
     const startWidth = rendered > 0 ? rendered : measure(event.currentTarget, column)
-    const next: DragState = { id: column.id, startX: event.clientX, startWidth, width: startWidth }
+    // An auto column would take whatever the drag frees or needs, so the edge would stay put while the
+    // pointer moved on. Freeze it for the drag; the columns to the right slide instead.
+    const frozen: Record<string, number> = {}
+    for (const auto of autos) if (auto.id !== column.id) frozen[auto.id] = widths.get(auto.id) ?? auto.minWidth ?? MIN_RESIZE
+    const next: DragState = { id: column.id, startX: event.clientX, startWidth, width: startWidth, frozen }
     dragRef.current = next
     setDrag(next)
     event.currentTarget.setPointerCapture?.(event.pointerId)
@@ -285,7 +291,11 @@ export function DataTable<Row, Id extends string = string>({
     if (!current || current.id !== column.id) return
     event.preventDefault()
     // A plain click on the handle is not a resize: do not pin an auto-width column to a number.
-    if (current.width !== current.startWidth) prefs.setWidth(column.id, current.width)
+    if (current.width !== current.startWidth) {
+      prefs.setWidth(column.id, current.width)
+      // The frozen auto columns keep the width they had, or they would take the remainder back on release.
+      for (const [id, width] of Object.entries(current.frozen)) prefs.setWidth(id, width)
+    }
     dragRef.current = null
     setDrag(null)
     event.currentTarget.releasePointerCapture?.(event.pointerId)
