@@ -15,22 +15,29 @@ const movie = (n: number) => ({
 
 const requested: string[] = []
 
-function serve(movies: unknown[]) {
-  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+type PostHandler = () => Response | Promise<Response>
+
+/** Stubs moss with a limit-aware titles endpoint for library `a` (numeric cursors), plus optional POST handlers. */
+function serveWith(movies: unknown[], posts: Record<string, PostHandler> = {}) {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL, init?: RequestInit) => {
     const url = String(input)
+    const method = init?.method ?? 'GET'
     requested.push(url)
+    const post = posts[`${method} ${url}`]
+    if (post) return post()
     if (url.includes('/api/v1/libraries/a/titles')) {
-      // Two pages when the test gives more than 3 movies: the first three, then the rest.
-      const second = url.includes('cursor=c2')
-      return json(movies.length > 3
-        ? { items: second ? movies.slice(3) : movies.slice(0, 3), next_cursor: second ? null : 'c2' }
-        : { items: movies, next_cursor: null })
+      const params = new URLSearchParams(url.split('?')[1] ?? '')
+      const limit = Number(params.get('limit') ?? '25')
+      const start = Number(params.get('cursor') ?? '0')
+      const slice = movies.slice(start, start + limit)
+      const next = start + limit < movies.length ? String(start + limit) : null
+      return json({ items: slice, next_cursor: next })
     }
     if (url.includes('/api/v1/libraries/b/titles')) {
       return json({ items: [{ kind: 'series', id: 's1', title: 'Show 1', year: 2013, content_rating: 'TV-PG', genres: [], playable: false, added_at: '2024-01-01T00:00:00Z' }], next_cursor: null })
     }
     if (url.endsWith('/api/v1/libraries')) return json({ items: [lib('a', 'Films', 'movies'), lib('b', 'Series', 'shows')] })
-    if (url.endsWith('/api/v1/admin/dashboard')) return json({ library_counts: [{ library_id: 'a', movies: 3, files: 3, unprobed: 0, unmatched: 0 }] })
+    if (url.includes('/api/v1/admin/dashboard')) return json({ library_counts: [{ library_id: 'a', movies: movies.length, files: movies.length, unprobed: 0, unmatched: 0 }] })
     return json({ items: [] })
   }))
 }
@@ -50,7 +57,7 @@ beforeEach(() => { requested.length = 0; localStorage.clear() })
 afterEach(() => { cleanup(); vi.unstubAllGlobals() })
 
 test('a movies library shows every movie as a poster with year, runtime and rating', async () => {
-  serve([movie(1), movie(2), movie(3)])
+  serveWith([movie(1), movie(2), movie(3)])
   renderAt('/libraries/a')
 
   expect(await screen.findByRole('heading', { name: 'Films', level: 1 })).toBeInTheDocument()
@@ -65,7 +72,7 @@ test('a movies library shows every movie as a poster with year, runtime and rati
 })
 
 test('a show library lists series and marks those that cannot play yet', async () => {
-  serve([])
+  serveWith([])
   renderAt('/libraries/b')
   const grid = await screen.findByRole('list', { name: 'Series series' })
   expect(within(grid).getByText('Show 1')).toBeInTheDocument()
@@ -74,7 +81,7 @@ test('a show library lists series and marks those that cannot play yet', async (
 })
 
 test('a poster that fails to load falls back to the first letter', async () => {
-  serve([movie(1)])
+  serveWith([movie(1)])
   renderAt('/libraries/a')
   const grid = await screen.findByRole('list', { name: 'Films movies' })
   fireEvent.error(grid.querySelector('img') as HTMLImageElement)
@@ -83,7 +90,7 @@ test('a poster that fails to load falls back to the first letter', async () => {
 })
 
 test('an empty library says so, and an unknown id says it is not found', async () => {
-  serve([])
+  serveWith([])
   renderAt('/libraries/a')
   expect(await screen.findByText('This library has no movies yet. Scan it to find some.')).toBeInTheDocument()
   cleanup()
@@ -92,7 +99,7 @@ test('an empty library says so, and an unknown id says it is not found', async (
 })
 
 test('the header search is sent to moss as q', async () => {
-  serve([movie(1)])
+  serveWith([movie(1)])
   renderAt('/libraries/a')
   await screen.findByRole('list', { name: 'Films movies' })
   const search = within(screen.getByRole('search')).getByRole('searchbox')
@@ -101,20 +108,21 @@ test('the header search is sent to moss as q', async () => {
 })
 
 test('a library with more than a page has Previous and Next that follow the cursor', async () => {
-  serve([movie(1), movie(2), movie(3), movie(4), movie(5)])
+  serveWith(Array.from({ length: 30 }, (_, n) => movie(n + 1)))
   renderAt('/libraries/a')
   const grid = await screen.findByRole('list', { name: 'Films movies' })
-  expect(within(grid).getAllByRole('listitem')).toHaveLength(3)
+  expect(within(grid).getAllByRole('listitem')).toHaveLength(25)
+  await screen.findByText('30 movies')
   const pager = screen.getByRole('navigation', { name: 'Films pages' })
   expect(within(pager).getByRole('button', { name: 'Previous' })).toBeDisabled()
-  expect(within(pager).getByText(/^Page 1/)).toBeInTheDocument()
+  expect(within(pager).getByText(/^Page 1 of 2/)).toBeInTheDocument()
 
   fireEvent.click(within(pager).getByRole('button', { name: 'Next' }))
-  await waitFor(() => expect(within(grid).getByText('Movie 4')).toBeInTheDocument())
-  expect(within(grid).getAllByRole('listitem')).toHaveLength(2)
-  expect(requested.some((u) => u.includes('cursor=c2'))).toBe(true)
+  await waitFor(() => expect(within(grid).getByText('Movie 26')).toBeInTheDocument())
+  expect(within(grid).getAllByRole('listitem')).toHaveLength(5)
+  expect(requested.some((u) => u.includes('cursor=25'))).toBe(true)
   expect(within(pager).getByRole('button', { name: 'Next' })).toBeDisabled()
-  expect(within(pager).getByText(/^Page 2/)).toBeInTheDocument()
+  expect(within(pager).getByText(/^Page 2 of 2/)).toBeInTheDocument()
 
   fireEvent.click(within(pager).getByRole('button', { name: 'Previous' }))
   await waitFor(() => expect(within(grid).getByText('Movie 1')).toBeInTheDocument())
@@ -122,8 +130,240 @@ test('a library with more than a page has Previous and Next that follow the curs
 })
 
 test('a library that fits one page has no pager', async () => {
-  serve([movie(1), movie(2)])
+  serveWith([movie(1), movie(2)])
   renderAt('/libraries/a')
   await screen.findByRole('list', { name: 'Films movies' })
   expect(screen.queryByRole('navigation', { name: 'Films pages' })).toBeNull()
+})
+
+test('titles load 25 per page by default, and the size menu reads 25 per page', async () => {
+  serveWith([movie(1)])
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  expect(requested.some((u) => u.includes('/titles') && u.includes('limit=25'))).toBe(true)
+  expect(screen.getByRole('button', { name: '25 per page' })).toBeInTheDocument()
+})
+
+test('the page-size menu offers the five sizes and selects the current one', async () => {
+  serveWith([movie(1), movie(2)])
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  fireEvent.click(screen.getByRole('button', { name: '25 per page' }))
+  const menu = screen.getByRole('menu', { name: 'Titles per page' })
+  const labels = within(menu).getAllByRole('menuitemradio').map((item) => item.textContent)
+  expect(labels).toEqual(['25 per page', '50 per page', '100 per page', '200 per page', 'Unlimited'])
+  expect(within(menu).getByRole('menuitemradio', { name: '25 per page' })).toHaveClass('selected')
+})
+
+test('choosing 50 per page resets to page 1 and sends limit 50', async () => {
+  serveWith(Array.from({ length: 60 }, (_, n) => movie(n + 1)))
+  renderAt('/libraries/a')
+  const grid = await screen.findByRole('list', { name: 'Films movies' })
+  expect(within(grid).getAllByRole('listitem')).toHaveLength(25)
+  fireEvent.click(screen.getByRole('button', { name: 'Next' }))
+  await waitFor(() => expect(within(grid).getByText('Movie 26')).toBeInTheDocument())
+
+  fireEvent.click(screen.getByRole('button', { name: '25 per page' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '50 per page' }))
+
+  await waitFor(() => expect(within(grid).getByText('Movie 1')).toBeInTheDocument())
+  expect(within(grid).getAllByRole('listitem')).toHaveLength(50)
+  expect(requested.some((u) => u.includes('/titles') && u.includes('limit=50'))).toBe(true)
+  expect(screen.getByRole('button', { name: '50 per page' })).toBeInTheDocument()
+  await screen.findByText('60 movies')
+  const pager = screen.getByRole('navigation', { name: 'Films pages' })
+  expect(within(pager).getByRole('button', { name: 'Previous' })).toBeDisabled()
+  expect(within(pager).getByText(/^Page 1 of 2/)).toBeInTheDocument()
+})
+
+test('Unlimited accumulates every cursor page and hides the pager', async () => {
+  serveWith(Array.from({ length: 250 }, (_, n) => movie(n + 1)))
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  fireEvent.click(screen.getByRole('button', { name: '25 per page' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Unlimited' }))
+
+  const grid = screen.getByRole('list', { name: 'Films movies' })
+  await waitFor(() => expect(grid.querySelectorAll('li')).toHaveLength(250))
+  expect(screen.getByText('250 movies')).toBeInTheDocument()
+  expect(screen.queryByRole('navigation', { name: 'Films pages' })).toBeNull()
+  expect(screen.getByRole('button', { name: 'Unlimited' })).toBeInTheDocument()
+  expect(requested.filter((u) => u.includes('/titles') && u.includes('limit=200')).length).toBeGreaterThanOrEqual(2)
+})
+
+test('Unlimited that never ends hits the cap, says so, and offers a paged list', async () => {
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    requested.push(url)
+    if (url.includes('/api/v1/libraries/a/titles')) {
+      const params = new URLSearchParams(url.split('?')[1] ?? '')
+      const cursor = Number(params.get('cursor') ?? '0')
+      return json({ items: [movie(cursor + 1)], next_cursor: String(cursor + 1) })
+    }
+    if (url.endsWith('/api/v1/libraries')) return json({ items: [lib('a', 'Films', 'movies')] })
+    if (url.includes('/api/v1/admin/dashboard')) return json({ library_counts: [{ library_id: 'a', movies: 1, files: 1, unprobed: 0, unmatched: 0 }] })
+    return json({ items: [] })
+  }))
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  fireEvent.click(screen.getByRole('button', { name: '25 per page' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Unlimited' }))
+
+  const note = await screen.findByRole('status')
+  expect(note).toHaveTextContent(/40,000 items/)
+  fireEvent.click(within(note).getByRole('button', { name: 'Use a paged list' }))
+  await waitFor(() => expect(screen.getByRole('button', { name: '200 per page' })).toBeInTheDocument())
+})
+
+test('while Unlimited walks, the header keeps the total, not the stale page count', async () => {
+  const movies = Array.from({ length: 30 }, (_, n) => movie(n + 1))
+  let resolveWalk: (value: Response) => void = () => {}
+  const gate = new Promise<Response>((resolve) => { resolveWalk = resolve })
+  vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
+    const url = String(input)
+    requested.push(url)
+    if (url.includes('/api/v1/libraries/a/titles')) {
+      const params = new URLSearchParams(url.split('?')[1] ?? '')
+      const limit = Number(params.get('limit') ?? '25')
+      if (limit === 200) return gate // the Unlimited walk hangs until we let it finish
+      const start = Number(params.get('cursor') ?? '0')
+      const slice = movies.slice(start, start + limit)
+      const next = start + limit < movies.length ? String(start + limit) : null
+      return json({ items: slice, next_cursor: next })
+    }
+    if (url.endsWith('/api/v1/libraries')) return json({ items: [lib('a', 'Films', 'movies')] })
+    if (url.includes('/api/v1/admin/dashboard')) return json({ library_counts: [{ library_id: 'a', movies: 30, files: 30, unprobed: 0, unmatched: 0 }] })
+    return json({ items: [] })
+  }))
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  expect(screen.getByText('30 movies')).toBeInTheDocument()
+
+  fireEvent.click(screen.getByRole('button', { name: '25 per page' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Unlimited' }))
+
+  // The walk is in flight (the placeholder page of 25 stays), but the count is truthful, not stale.
+  await waitFor(() => expect(requested.some((u) => u.includes('limit=200'))).toBe(true))
+  expect(document.querySelectorAll('.poster-card')).toHaveLength(25)
+  expect(screen.getByText('30 movies')).toBeInTheDocument()
+  expect(screen.queryByText('25 movies')).toBeNull()
+
+  // Once the walk finishes it settles to the accumulated count.
+  resolveWalk(json({ items: movies, next_cursor: null }))
+  await waitFor(() => expect(document.querySelectorAll('.poster-card')).toHaveLength(30))
+  expect(screen.getByText('30 movies')).toBeInTheDocument()
+})
+
+test('the pager row holds both the pager and the size menu', async () => {
+  serveWith(Array.from({ length: 30 }, (_, n) => movie(n + 1)))
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  const row = document.querySelector('.pager-row')
+  expect(row).toBeInTheDocument()
+  expect(row?.querySelector('.pager')).toBeInTheDocument()
+  expect(row?.querySelector('.pager-size')).toBeInTheDocument()
+})
+
+test('the scan button opens a confirmation and posts only on confirm', async () => {
+  const posted: string[] = []
+  serveWith([movie(1)], {
+    'POST /api/v1/libraries/a/scan': () => {
+      posted.push('scan')
+      return json({ id: 'j1', state: 'running' }, 202)
+    },
+  })
+  renderAt('/libraries/a')
+  await screen.findByRole('heading', { name: 'Films', level: 1 })
+
+  fireEvent.click(screen.getByRole('button', { name: 'Scan library' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Scan Films?' })
+  expect(within(dialog).getByText(/Walks the library's folder/)).toBeInTheDocument()
+  expect(posted).toEqual([])
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Scan' }))
+  await waitFor(() => expect(posted).toEqual(['scan']))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+})
+
+test('cancelling the scan confirmation sends nothing', async () => {
+  const posted: string[] = []
+  serveWith([movie(1)], {
+    'POST /api/v1/libraries/a/scan': () => {
+      posted.push('scan')
+      return json({ id: 'j1' }, 202)
+    },
+  })
+  renderAt('/libraries/a')
+  await screen.findByRole('heading', { name: 'Films', level: 1 })
+  fireEvent.click(screen.getByRole('button', { name: 'Scan library' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Scan Films?' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(posted).toEqual([])
+})
+
+test('a refused scan shows the reason and keeps the dialog open', async () => {
+  serveWith([movie(1)], {
+    'POST /api/v1/libraries/a/scan': () => json({ error: { code: 'already_running', message: 'scanning' } }, 409),
+  })
+  renderAt('/libraries/a')
+  await screen.findByRole('heading', { name: 'Films', level: 1 })
+  fireEvent.click(screen.getByRole('button', { name: 'Scan library' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Scan Films?' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Scan' }))
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('A scan is already running for this library.')
+  expect(screen.getByRole('alertdialog', { name: 'Scan Films?' })).toBeInTheDocument()
+})
+
+test('a refused refresh shows its reason and keeps the dialog open', async () => {
+  serveWith([movie(1)], {
+    'POST /api/v1/libraries/a/metadata/refresh': () => json({ error: { code: 'already_running', message: 'refreshing' } }, 409),
+  })
+  renderAt('/libraries/a')
+  await screen.findByRole('heading', { name: 'Films', level: 1 })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh metadata' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Refresh metadata for Films?' })
+  expect(within(dialog).getByText(/Matches every item against the metadata providers/)).toBeInTheDocument()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh metadata' }))
+
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('A metadata refresh is already running for this library.')
+  expect(screen.getByRole('alertdialog', { name: 'Refresh metadata for Films?' })).toBeInTheDocument()
+})
+
+test('confirming a scan disables both buttons while it runs, then closes on success', async () => {
+  let resolvePost: (value: Response) => void = () => {}
+  const gate = new Promise<Response>((resolve) => { resolvePost = resolve })
+  serveWith([movie(1)], {
+    'POST /api/v1/libraries/a/scan': () => gate,
+  })
+  renderAt('/libraries/a')
+  await screen.findByRole('heading', { name: 'Films', level: 1 })
+  fireEvent.click(screen.getByRole('button', { name: 'Scan library' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Scan Films?' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Scan' }))
+
+  await waitFor(() => expect(screen.getByRole('button', { name: 'Scanning…' })).toBeDisabled())
+  expect(screen.getByRole('button', { name: 'Cancel' })).toBeDisabled()
+
+  resolvePost(json({ id: 'j1', state: 'running' }, 202))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+})
+
+test('confirming a refresh posts exactly one request and closes on success', async () => {
+  const posted: string[] = []
+  serveWith([movie(1)], {
+    'POST /api/v1/libraries/a/metadata/refresh': () => {
+      posted.push('refresh')
+      return json({ id: 'j2', state: 'running' }, 202)
+    },
+  })
+  renderAt('/libraries/a')
+  await screen.findByRole('heading', { name: 'Films', level: 1 })
+  fireEvent.click(screen.getByRole('button', { name: 'Refresh metadata' }))
+  const dialog = await screen.findByRole('alertdialog', { name: 'Refresh metadata for Films?' })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh metadata' }))
+
+  await waitFor(() => expect(posted).toEqual(['refresh']))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
 })

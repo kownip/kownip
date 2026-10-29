@@ -1,5 +1,5 @@
-/* A right-side glass panel and the small confirmation used inside it. Component styles like
-   Menu.css: tokens only, no page scope. Content styles live with the page that fills the panel. */
+/* A right-side glass panel. Component styles like Menu.css: tokens only, no page scope. Content
+   styles live with the page that fills the panel. */
 .drawer-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim); animation: drawer-fade 160ms ease-out; }
 /* Chrome, so heavy glass (the menu's material): a near-opaque frosted panel that floats inset from the
    window edge like the header, with the page dimmed behind it. It sits on the body (a portal), above the
@@ -20,28 +20,6 @@
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
 @keyframes drawer-fade { from { opacity: 0; } }
 
-/* confirmation over the panel: the drawer is the containing block, so this never covers the page */
-.confirm-layer { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 20px; }
-/* A page-level confirmation (a bulk remove with no drawer open) portals to the body and covers the
-   viewport, above the header and any rails. */
-.confirm-layer.page { position: fixed; z-index: 60; }
-.confirm-backdrop { position: absolute; inset: 0; background: var(--scrim); }
-.confirm { position: relative; width: min(380px, 100%); padding: 20px; border-radius: var(--radius-card); background: linear-gradient(var(--glass-menu-base), var(--glass-menu-base)), var(--glass-menu); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), var(--shadow-float); }
-.confirm:focus { outline: 0; }
-.confirm h2 { margin: 0 0 8px; font-size: var(--fs-lg); font-weight: 600; }
-.confirm-body { color: var(--muted); font-size: var(--fs-md); overflow-wrap: anywhere; }
-.confirm-body p { margin: 0; }
-.confirm-names { list-style: none; max-height: 232px; overflow-y: auto; margin: 10px 0 12px; padding: 0; border-top: 1px solid var(--glass-line); border-bottom: 1px solid var(--glass-line); }
-.confirm-names li { padding: 6px 2px; color: var(--text); font-size: var(--fs-md); line-height: 20px; overflow-wrap: anywhere; }
-.confirm-names li + li { border-top: 1px solid color-mix(in srgb, var(--glass-line) 60%, transparent); }
-.confirm-error { margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-item); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: var(--fs-sm); }
-.confirm-error p { margin: 0 0 4px; font-weight: 500; }
-.confirm-error ul { list-style: none; margin: 0; padding: 0; }
-.confirm-error li { overflow-wrap: anywhere; }
-.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
-.btn.danger { background: var(--negative); border-color: transparent; color: #fff; }
-.btn.danger:hover { background: #f05a5f; }
-
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
   .drawer { background: var(--glass-fallback); }
 }
@@ -50,5 +28,4 @@
 }
 @media (prefers-reduced-transparency: reduce) {
   .drawer { background: var(--glass-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  .confirm { background: var(--glass-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
