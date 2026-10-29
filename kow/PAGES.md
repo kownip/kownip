@@ -85,6 +85,32 @@ The Jobs page uses the same one-button select mode as Libraries: the button ente
 selected, then selects every visible job or clears that selection, and the close/× or Escape leaves
 the mode.
 
+## API docs
+
+`web/src/pages/ApiDocs.tsx` (route `/api-docs`) is a dense two-pane reference for the pinned moss
+contract. It is not a form or a table page, so it has no toolbar: a title, a short header band (spec
+title, version, servers, the pinned-contract note), then the reference itself.
+
+- Data comes from `web/src/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
+  `npm run gen:docs` (`web/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
+  hand-maintains an endpoint list; a changed spec only needs regenerating, and the JSON is committed
+  like `schema.d.ts`. `resolveJsonModule` is on in `tsconfig.app.json` for that import.
+- The pure logic lives in `pages/apiDocsModel.ts` (collect, group, search, `$ref` resolution with
+  cycle protection and a depth cap, schema flattening) and is unit-tested. The page renders from it.
+- Shape: a searchable, grouped operation list on the left — grouped by the last resource noun in the
+  path (Health, Metrics, Dashboard, Libraries, Jobs, Activity, Movies, Series, Episodes, Items,
+  Continue watching, Images, Media) — and the selected operation on the right. Method and path in
+  mono, plus `admin`/`user`/`ops` and `x-status` badges. The list is a sticky, independently-scrolling
+  column on a wide screen; its rows are real buttons with `aria-pressed` for the selection.
+- Detail: method badge, mono path, operationId, summary, plain-text paragraphs (no markdown renderer),
+  a parameters table, request body, responses (status + description + schema), and auth. Schemas expand
+  `$ref` inline, indented, with required marks (ink vs muted), arrays, enums, formats, defaults and
+  examples.
+- Deep link: the selected operation lives in the query (`#/api-docs?op=getJob`), defaulting to the
+  first operation; back/forward works. An unknown `op` shows an honest not-found state.
+- Phone (≤860px): the list is full width; choosing an operation shows the detail with a back control
+  to the list. Long paths and schemas wrap inside their own box; there is no horizontal page scroll.
+
 ## Rail, tab bar and the magnifier
 
 Any bar of navigation items (the rail, the phone tab bar, a page's tabs) uses the magnifier, so it behaves the

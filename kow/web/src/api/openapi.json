@@ -1,0 +1,3392 @@
+{
+  "openapi": "3.1.0",
+  "info": {
+    "title": "moss API",
+    "version": "0.6.0",
+    "summary": "HTTP API of the moss media server.",
+    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth is not implemented.** Today every request is the user `local`, and\nthe security schemes below only describe the intended model. Do not rely\non them yet.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade.\n"
+  },
+  "servers": [
+    {
+      "url": "http://localhost:8080",
+      "description": "Default local address; set by moss config."
+    }
+  ],
+  "tags": [
+    {
+      "name": "admin",
+      "description": "Server administration. For KOW."
+    },
+    {
+      "name": "user",
+      "description": "Browsing and playback. For `nip-*` clients."
+    },
+    {
+      "name": "ops",
+      "description": "Health and metrics for monitoring."
+    }
+  ],
+  "security": [],
+  "paths": {
+    "/healthz": {
+      "get": {
+        "operationId": "getHealth",
+        "summary": "Health check",
+        "description": "Pings the database. Needs no credentials.",
+        "tags": [
+          "admin",
+          "ops"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "Healthy.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "status"
+                  ],
+                  "properties": {
+                    "status": {
+                      "type": "string",
+                      "const": "ok"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "503": {
+            "$ref": "#/components/responses/Unhealthy"
+          }
+        }
+      }
+    },
+    "/metrics": {
+      "get": {
+        "operationId": "getMetrics",
+        "summary": "Prometheus metrics",
+        "tags": [
+          "admin",
+          "ops"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Metrics in the Prometheus text exposition format.",
+            "content": {
+              "text/plain": {
+                "schema": {
+                  "type": "string"
+                },
+                "example": "# HELP moss_http_requests_in_flight HTTP requests being served.\n# TYPE moss_http_requests_in_flight gauge\nmoss_http_requests_in_flight 1\n"
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/dashboard": {
+      "get": {
+        "operationId": "getDashboard",
+        "summary": "Aggregated dashboard",
+        "description": "One call that gives KOW everything its\nfirst screen needs, so the browser does not stitch several calls\ntogether. Every field is built from data moss already has: the database\nping from `/healthz`, the job list, the activity ring, the library\nlist, per-library item counts, and the build and start time of the\nrunning server.\n\nA section that cannot be built is reported in `unavailable` and left\nout of the body, so one failing part does not hide the rest. Today\n`libraries` and `library_counts` can fail this way. A database that\ndoes not answer shows as `health.status: unhealthy` and the response is\nstill 200.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "jobs",
+            "in": "query",
+            "description": "How many recent jobs to include.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50,
+              "default": 10
+            }
+          },
+          {
+            "name": "activity",
+            "in": "query",
+            "description": "How many recent activity events to include.",
+            "schema": {
+              "type": "integer",
+              "minimum": 0,
+              "maximum": 50,
+              "default": 10
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The dashboard.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Dashboard"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/libraries": {
+      "get": {
+        "operationId": "listLibraries",
+        "summary": "List libraries",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All libraries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Library"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "createLibrary",
+        "summary": "Create a library",
+        "description": "`root_path` must be an absolute path to an existing directory that no\nother library uses.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryCreate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "headers": {
+              "Location": {
+                "description": "URL of the new library.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "409": {
+            "description": "Another library already uses this `root_path` (`library_exists`,\nwith `details.library_id`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getLibrary",
+        "summary": "Get a library",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The library.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateLibrary",
+        "summary": "Rename a library or change its scan interval",
+        "description": "At least one of `name` and `scan_interval_s` is required.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryPatch"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated library.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Library"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteLibrary",
+        "summary": "Delete a library",
+        "description": "Removes the library's catalog entries and artwork. Files on disk are\nnot touched. Refused with 409 `library_busy` while a scan or metadata\nrefresh runs for it.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "A scan or metadata refresh is running (`library_busy`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}/scan": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "startScan",
+        "summary": "Start a scan",
+        "description": "Starts a scan job and returns at once.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Scan started.",
+            "headers": {
+              "Location": {
+                "description": "URL of the latest-scan resource.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AlreadyRunning"
+          },
+          "503": {
+            "$ref": "#/components/responses/ShuttingDown"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getLatestScan",
+        "summary": "Latest scan job for a library",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The most recent scan job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Library unknown, or no scan has run (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}/metadata/refresh": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "startMetadataRefresh",
+        "summary": "Start a metadata refresh",
+        "description": "Movies and shows libraries only.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Refresh started.",
+            "headers": {
+              "Location": {
+                "description": "URL of the latest-refresh resource.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The library kind is not supported (`unsupported_library`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/AlreadyRunning"
+          },
+          "503": {
+            "$ref": "#/components/responses/ShuttingDown"
+          }
+        }
+      },
+      "get": {
+        "operationId": "getLatestMetadataRefresh",
+        "summary": "Latest metadata refresh job for a library",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The most recent refresh job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "No refresh has run for this library (`not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs": {
+      "get": {
+        "operationId": "listJobs",
+        "summary": "List jobs",
+        "description": "Running jobs and recent finished ones, newest first. Kept in memory only.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Jobs.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Job"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getJob",
+        "summary": "Get a job",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The job.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/cancel": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "cancelJob",
+        "summary": "Cancel a running job",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Cancellation requested. The body is the job as it was.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The job is not running (`not_running`, with the job in `details`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/logs": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getJobLogs",
+        "summary": "Poll a job's log",
+        "description": "Lines the job wrote to its in-memory log ring, oldest first. The ring\nis bounded (500 entries by default) and is discarded with the job;\n`dropped` counts entries that fell out of it. Poll with `after` set to\nthe previous response's `next` to read new lines. An `after` older than\nthe oldest retained entry returns from the oldest.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Return only entries with a greater `seq`.",
+            "schema": {
+              "type": "integer",
+              "format": "int64",
+              "minimum": 0,
+              "default": 0
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Maximum entries to return.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of log entries.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobLogs"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/activity": {
+      "get": {
+        "operationId": "listActivity",
+        "summary": "Recent media-engine activity",
+        "description": "The latest requests and loads vod served, from an in-memory ring of 256\nevents. `dropped` counts events that fell out of the ring.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 256,
+              "default": 50
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Events.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "dropped"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ActivityEvent"
+                      }
+                    },
+                    "dropped": {
+                      "type": "integer",
+                      "format": "int64"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}/movies": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listMovies",
+        "summary": "List movies in a library",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, ordered by sort title.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/MovieListItem"
+                      }
+                    },
+                    "next_cursor": {
+                      "$ref": "#/components/schemas/NextCursor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/movies/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getMovie",
+        "summary": "Get a movie",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The movie with its files and tracks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Movie"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}/series": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listSeries",
+        "summary": "List series in a library",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/Search"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, ordered by sort title.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SeriesListItem"
+                      }
+                    },
+                    "next_cursor": {
+                      "$ref": "#/components/schemas/NextCursor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/series/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeries",
+        "summary": "Get a series with its seasons",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The series.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Series"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/seasons/{id}/episodes": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listEpisodes",
+        "summary": "List the episodes of a season",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "All episodes of the season, in order.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/EpisodeListItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/episodes/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getEpisode",
+        "summary": "Get an episode",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The episode with its files and tracks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Episode"
+                }
+              }
+            }
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/movies/{id}/poster": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getMoviePoster",
+        "summary": "Movie poster",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/movies/{id}/backdrop": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getMovieBackdrop",
+        "summary": "Movie backdrop",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/series/{id}/poster": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesPoster",
+        "summary": "Series poster",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/series/{id}/backdrop": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesBackdrop",
+        "summary": "Series backdrop",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/seasons/{id}/poster": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeasonPoster",
+        "summary": "Season poster",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/images/episodes/{id}/thumb": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getEpisodeThumb",
+        "summary": "Episode thumbnail",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "$ref": "#/components/responses/Image"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/playback": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "startPlayback",
+        "summary": "Start playback of a movie or episode",
+        "description": "Picks a file and a delivery target for the client profile and returns a\nsigned media URL. Clients must use the returned URLs as they are and\nnever build `/video` URLs themselves.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "adminToken": []
+          },
+          {
+            "userToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PlaybackRequest"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "Where and how to play.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/PlaybackResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "Unknown item (`not_found`) or file (`file_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "The item has no files (`no_playable_file`) or the file has not been\nprobed (`not_probed`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "422": {
+            "description": "Nothing the client can play (`cannot_play`). `details.reasons` is a\nlist of `UnavailableTrack`. A requested `burn_subtitle` that cannot\nbe served (transcoding disabled, or the engine cannot burn that\ntrack) is refused here with the burned track's reason; there is no\nfallback to playback without it.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "Transcoding is at capacity (`transcode_busy`). This is the only\nretryable playback answer; a remux is never refused. The suggested\nwait is in `details.retry_after_s`, in seconds, and is also sent as\nthe `Retry-After` header.\n",
+            "headers": {
+              "Retry-After": {
+                "description": "Suggested wait before retrying, in seconds.",
+                "schema": {
+                  "type": "integer",
+                  "minimum": 1
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/items/{id}/progress": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getProgress",
+        "summary": "Get stored watch progress",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Stored progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "Unknown item (`not_found`) or none stored (`no_progress`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putProgress",
+        "summary": "Save watch progress",
+        "description": "Idempotent heartbeat. Unless `watched` is given, reaching 90% of the\nduration marks the item watched.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/ProgressUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Progress"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "404": {
+            "description": "Unknown item (`not_found`) or file (`file_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteProgress",
+        "summary": "Clear watch progress",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cleared, or nothing was stored."
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/continue-watching": {
+      "get": {
+        "operationId": "listContinueWatching",
+        "summary": "Items the user can resume",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "userToken": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 100,
+              "default": 20
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Most recently watched first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ContinueItem"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          }
+        }
+      }
+    },
+    "/video/{token}/{path}": {
+      "get": {
+        "operationId": "getMedia",
+        "summary": "Media (HLS or DASH) served by vod",
+        "description": "Not a JSON endpoint. Registered as the prefix `/video/` and handled by\nthe vod engine. The `token` is the signed link segment from the\nplayback response, and `path` is the manifest or segment path.\nClients must use the URL returned by `startPlayback` as it is; the\nexact paths under `path` belong to vod, not to this contract. The\ntoken is the only credential, so the operation sets no security\nscheme.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [],
+        "parameters": [
+          {
+            "name": "token",
+            "in": "path",
+            "required": true,
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "path",
+            "in": "path",
+            "required": true,
+            "allowReserved": true,
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A manifest, segment or subtitle file. The type varies.",
+            "content": {
+              "*/*": {
+                "schema": {
+                  "type": "string",
+                  "format": "binary"
+                }
+              }
+            }
+          },
+          "401": {
+            "description": "Missing, invalid or expired token."
+          },
+          "404": {
+            "description": "Not found."
+          }
+        }
+      }
+    }
+  },
+  "components": {
+    "securitySchemes": {
+      "adminToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Placeholder, not enforced. Intended: an admin credential that opens the\nadmin surface.\n"
+      },
+      "userToken": {
+        "type": "http",
+        "scheme": "bearer",
+        "description": "Placeholder, not enforced. Intended: a viewer credential. It must\nnever be accepted by an operation tagged only `admin`.\n"
+      }
+    },
+    "parameters": {
+      "Id": {
+        "name": "id",
+        "in": "path",
+        "required": true,
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Limit": {
+        "name": "limit",
+        "in": "query",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 200,
+          "default": 50
+        }
+      },
+      "Cursor": {
+        "name": "cursor",
+        "in": "query",
+        "description": "The opaque `next_cursor` of the previous page.",
+        "schema": {
+          "type": "string"
+        }
+      },
+      "Search": {
+        "name": "q",
+        "in": "query",
+        "description": "Title search, at most 200 characters.",
+        "schema": {
+          "type": "string",
+          "maxLength": 200
+        }
+      }
+    },
+    "responses": {
+      "BadRequest": {
+        "description": "The request is invalid. Codes seen: `invalid_json`, `invalid_limit`,\n`invalid_cursor`, `invalid_query`, `invalid_query_string`, and the\nfield codes of the operation (`invalid_name`, `invalid_kind`, ...).\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "NotFound": {
+        "description": "The resource does not exist (`not_found`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "AlreadyRunning": {
+        "description": "A job of this kind already runs for the library (`already_running`).\n`details` is that job.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "ShuttingDown": {
+        "description": "The server is shutting down (`shutting_down`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Unhealthy": {
+        "description": "The database is unreachable (`unhealthy`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "Image": {
+        "description": "The image. The type follows the stored file.",
+        "headers": {
+          "ETag": {
+            "schema": {
+              "type": "string"
+            }
+          },
+          "Cache-Control": {
+            "schema": {
+              "type": "string"
+            }
+          }
+        },
+        "content": {
+          "image/jpeg": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/png": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          },
+          "image/webp": {
+            "schema": {
+              "type": "string",
+              "format": "binary"
+            }
+          }
+        }
+      }
+    },
+    "schemas": {
+      "Error": {
+        "description": "Every non-2xx JSON response. Internal errors are `internal` with a\ngeneric message; details stay in the server log.\n",
+        "type": "object",
+        "required": [
+          "error"
+        ],
+        "properties": {
+          "error": {
+            "type": "object",
+            "required": [
+              "code",
+              "message"
+            ],
+            "properties": {
+              "code": {
+                "type": "string",
+                "description": "Stable and machine-readable. Branch on this."
+              },
+              "message": {
+                "type": "string",
+                "description": "For people. Not stable."
+              },
+              "details": {
+                "description": "Extra body for some codes, such as the running job."
+              }
+            }
+          }
+        }
+      },
+      "NextCursor": {
+        "type": [
+          "string",
+          "null"
+        ],
+        "description": "Pass as `cursor` for the next page; null on the last page."
+      },
+      "Library": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "kind",
+          "storage_type",
+          "root_path",
+          "scan_interval_s",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movies",
+              "shows"
+            ]
+          },
+          "storage_type": {
+            "type": "string",
+            "examples": [
+              "local"
+            ]
+          },
+          "root_path": {
+            "type": "string"
+          },
+          "scan_interval_s": {
+            "type": "integer",
+            "description": "Seconds between periodic scans; 0 means manual only."
+          },
+          "last_scan_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Omitted until a scan has finished."
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "LibraryCreate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "root_path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movies",
+              "shows"
+            ]
+          },
+          "root_path": {
+            "type": "string",
+            "description": "Absolute path to an existing directory."
+          },
+          "scan_interval_s": {
+            "$ref": "#/components/schemas/ScanInterval"
+          }
+        }
+      },
+      "LibraryPatch": {
+        "type": "object",
+        "additionalProperties": false,
+        "minProperties": 1,
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "scan_interval_s": {
+            "$ref": "#/components/schemas/ScanInterval"
+          }
+        }
+      },
+      "ScanInterval": {
+        "type": "integer",
+        "description": "0 for manual scans only, otherwise 60 to 31536000 seconds.",
+        "anyOf": [
+          {
+            "const": 0
+          },
+          {
+            "minimum": 60,
+            "maximum": 31536000
+          }
+        ],
+        "default": 0
+      },
+      "Job": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "key",
+          "state",
+          "started_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "description": "`scan` and `metadata` today. `progress` and `result` follow the kind.\n",
+            "enum": [
+              "scan",
+              "metadata"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "What the job runs on, the library id for both kinds."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "running",
+              "succeeded",
+              "failed",
+              "canceled"
+            ]
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Omitted while running."
+          },
+          "progress": {
+            "description": "Latest snapshot. Omitted until the job reports.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScanProgress"
+              },
+              {
+                "$ref": "#/components/schemas/MetadataProgress"
+              }
+            ]
+          },
+          "result": {
+            "description": "Kept even when the job failed.",
+            "oneOf": [
+              {
+                "$ref": "#/components/schemas/ScanResult"
+              },
+              {
+                "$ref": "#/components/schemas/MetadataResult"
+              }
+            ]
+          },
+          "error": {
+            "type": "string",
+            "description": "Set when `state` is `failed`."
+          }
+        }
+      },
+      "JobLogs": {
+        "type": "object",
+        "required": [
+          "items",
+          "next",
+          "dropped"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/JobLogEntry"
+            }
+          },
+          "next": {
+            "type": "integer",
+            "format": "int64",
+            "description": "The `seq` of the last entry returned, or `after` when the page is empty."
+          },
+          "dropped": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Entries that fell out of the ring, oldest first."
+          }
+        }
+      },
+      "JobLogEntry": {
+        "type": "object",
+        "required": [
+          "seq",
+          "time",
+          "level",
+          "message"
+        ],
+        "properties": {
+          "seq": {
+            "type": "integer",
+            "format": "int64",
+            "description": "Monotonic within one job."
+          },
+          "time": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "level": {
+            "type": "string",
+            "enum": [
+              "debug",
+              "info",
+              "warn",
+              "error"
+            ]
+          },
+          "message": {
+            "type": "string"
+          },
+          "fields": {
+            "type": "object",
+            "additionalProperties": true,
+            "description": "Structured key/value pairs. Omitted when empty."
+          }
+        }
+      },
+      "ScanProgress": {
+        "type": "object",
+        "required": [
+          "phase",
+          "found",
+          "to_probe",
+          "probed"
+        ],
+        "properties": {
+          "phase": {
+            "type": "string",
+            "enum": [
+              "walking",
+              "indexing",
+              "probing",
+              "cleaning"
+            ]
+          },
+          "found": {
+            "type": "integer"
+          },
+          "to_probe": {
+            "type": "integer"
+          },
+          "probed": {
+            "type": "integer"
+          }
+        }
+      },
+      "ScanResult": {
+        "type": "object",
+        "required": [
+          "found",
+          "added",
+          "updated",
+          "unchanged",
+          "restored",
+          "removed",
+          "purged",
+          "failed"
+        ],
+        "properties": {
+          "found": {
+            "type": "integer"
+          },
+          "added": {
+            "type": "integer"
+          },
+          "updated": {
+            "type": "integer"
+          },
+          "unchanged": {
+            "type": "integer"
+          },
+          "restored": {
+            "type": "integer"
+          },
+          "removed": {
+            "type": "integer"
+          },
+          "purged": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "path",
+                "message"
+              ],
+              "properties": {
+                "path": {
+                  "type": "string"
+                },
+                "message": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "MetadataProgress": {
+        "type": "object",
+        "required": [
+          "done",
+          "total"
+        ],
+        "properties": {
+          "done": {
+            "type": "integer"
+          },
+          "total": {
+            "type": "integer"
+          }
+        }
+      },
+      "MetadataResult": {
+        "type": "object",
+        "required": [
+          "matched",
+          "unmatched",
+          "skipped",
+          "failed",
+          "errors"
+        ],
+        "properties": {
+          "matched": {
+            "type": "integer"
+          },
+          "unmatched": {
+            "type": "integer"
+          },
+          "skipped": {
+            "type": "integer"
+          },
+          "failed": {
+            "type": "integer"
+          },
+          "errors": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "ActivityEvent": {
+        "type": "object",
+        "description": "A request, a load or a transcode. Fields that do not apply to the event\ntype are omitted. `type` is `request`, `load` or `transcode`; a\ntranscode event uses `transcode_kind` rather than `kind`, which belongs\nto a media request.\n",
+        "required": [
+          "time",
+          "type",
+          "file_id",
+          "duration_ms"
+        ],
+        "properties": {
+          "time": {
+            "type": "string"
+          },
+          "type": {
+            "type": "string"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string"
+          },
+          "segment": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "integer"
+          },
+          "bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "range": {
+            "type": "boolean"
+          },
+          "source": {
+            "type": "string"
+          },
+          "bytes_read": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "transcode_kind": {
+            "type": "string",
+            "enum": [
+              "start",
+              "end",
+              "reject"
+            ],
+            "description": "vod's transcode lifecycle kind."
+          },
+          "stream": {
+            "type": "string"
+          },
+          "run_id": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "reason": {
+            "type": "string"
+          },
+          "start_segment": {
+            "type": "integer"
+          },
+          "segments": {
+            "type": "integer"
+          },
+          "running": {
+            "type": "integer"
+          },
+          "codec": {
+            "type": "string"
+          },
+          "max_height": {
+            "type": "integer"
+          },
+          "max_bitrate_bps": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "burn_subtitle": {
+            "type": "integer"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "error": {
+            "type": "string"
+          }
+        }
+      },
+      "Rating": {
+        "type": "object",
+        "required": [
+          "source",
+          "value",
+          "votes"
+        ],
+        "properties": {
+          "source": {
+            "type": "string"
+          },
+          "value": {
+            "type": "number"
+          },
+          "votes": {
+            "type": "integer"
+          }
+        }
+      },
+      "Track": {
+        "type": "object",
+        "required": [
+          "type",
+          "number",
+          "default",
+          "forced"
+        ],
+        "properties": {
+          "type": {
+            "type": "string",
+            "examples": [
+              "video",
+              "audio",
+              "subtitle"
+            ]
+          },
+          "number": {
+            "type": "integer",
+            "description": "Per-type track number."
+          },
+          "codec": {
+            "type": "string"
+          },
+          "language": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "default": {
+            "type": "boolean"
+          },
+          "forced": {
+            "type": "boolean"
+          },
+          "channels": {
+            "type": "integer"
+          },
+          "width": {
+            "type": "integer"
+          },
+          "height": {
+            "type": "integer"
+          }
+        }
+      },
+      "VideoFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "playable",
+          "tracks"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "edition": {
+            "type": "string"
+          },
+          "container": {
+            "type": "string"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "size": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "playable": {
+            "type": "boolean",
+            "description": "True once the file has been probed."
+          },
+          "tracks": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Track"
+            }
+          }
+        }
+      },
+      "ExternalIds": {
+        "type": "object",
+        "description": "Provider name to id, for example `tmdb`.",
+        "additionalProperties": {
+          "type": "string"
+        }
+      },
+      "MovieListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "genres",
+          "playable",
+          "added_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "runtime_s": {
+            "type": "integer"
+          },
+          "content_rating": {
+            "type": "string"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "playable": {
+            "type": "boolean"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Movie": {
+        "type": "object",
+        "required": [
+          "id",
+          "library_id",
+          "title",
+          "original_title",
+          "original_language",
+          "year",
+          "release_date",
+          "runtime_s",
+          "status",
+          "overview",
+          "tagline",
+          "homepage",
+          "content_rating",
+          "adult",
+          "ratings",
+          "genres",
+          "keywords",
+          "production_companies",
+          "production_countries",
+          "spoken_languages",
+          "collection_name",
+          "match_status",
+          "external_ids",
+          "added_at",
+          "files"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "original_title": {
+            "type": "string"
+          },
+          "original_language": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "release_date": {
+            "type": "string"
+          },
+          "runtime_s": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "content_rating": {
+            "type": "string"
+          },
+          "adult": {
+            "type": "boolean"
+          },
+          "ratings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rating"
+            }
+          },
+          "genres": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "keywords": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "production_companies": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "production_countries": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "spoken_languages": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "collection_name": {
+            "type": "string"
+          },
+          "match_status": {
+            "type": "string",
+            "description": "How the metadata match was made."
+          },
+          "external_ids": {
+            "$ref": "#/components/schemas/ExternalIds"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "backdrop_url": {
+            "type": "string"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "metadata_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Omitted until metadata has been fetched."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoFile"
+            }
+          }
+        }
+      },
+      "StringList": {
+        "type": "array",
+        "items": {
+          "type": "string"
+        }
+      },
+      "SeriesListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "genres",
+          "playable",
+          "added_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "content_rating": {
+            "type": "string"
+          },
+          "genres": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "playable": {
+            "type": "boolean"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Season": {
+        "type": "object",
+        "required": [
+          "id",
+          "series_id",
+          "number",
+          "title",
+          "overview",
+          "air_date",
+          "added_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "air_date": {
+            "type": "string"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Series": {
+        "type": "object",
+        "required": [
+          "id",
+          "library_id",
+          "title",
+          "original_title",
+          "original_language",
+          "year",
+          "first_air_date",
+          "status",
+          "overview",
+          "tagline",
+          "homepage",
+          "content_rating",
+          "adult",
+          "ratings",
+          "genres",
+          "keywords",
+          "production_companies",
+          "production_countries",
+          "spoken_languages",
+          "networks",
+          "match_status",
+          "external_ids",
+          "added_at",
+          "seasons"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "original_title": {
+            "type": "string"
+          },
+          "original_language": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "first_air_date": {
+            "type": "string"
+          },
+          "status": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "homepage": {
+            "type": "string"
+          },
+          "content_rating": {
+            "type": "string"
+          },
+          "adult": {
+            "type": "boolean"
+          },
+          "ratings": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Rating"
+            }
+          },
+          "genres": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "keywords": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "production_companies": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "production_countries": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "spoken_languages": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "networks": {
+            "$ref": "#/components/schemas/StringList"
+          },
+          "match_status": {
+            "type": "string"
+          },
+          "external_ids": {
+            "$ref": "#/components/schemas/ExternalIds"
+          },
+          "poster_url": {
+            "type": "string"
+          },
+          "backdrop_url": {
+            "type": "string"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "metadata_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Omitted until metadata has been fetched."
+          },
+          "seasons": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Season"
+            }
+          }
+        }
+      },
+      "EpisodeListItem": {
+        "type": "object",
+        "required": [
+          "id",
+          "season_id",
+          "series_id",
+          "number",
+          "title",
+          "match_status",
+          "playable",
+          "added_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "season_id": {
+            "type": "string"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "absolute_number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "air_date": {
+            "type": "string"
+          },
+          "runtime_s": {
+            "type": "integer"
+          },
+          "match_status": {
+            "type": "string"
+          },
+          "thumb_url": {
+            "type": "string"
+          },
+          "playable": {
+            "type": "boolean"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Episode": {
+        "type": "object",
+        "required": [
+          "id",
+          "library_id",
+          "season_id",
+          "series_id",
+          "number",
+          "absolute_number",
+          "title",
+          "overview",
+          "air_date",
+          "runtime_s",
+          "match_status",
+          "external_ids",
+          "added_at",
+          "files"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "season_id": {
+            "type": "string"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "absolute_number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "air_date": {
+            "type": "string"
+          },
+          "runtime_s": {
+            "type": "integer"
+          },
+          "match_status": {
+            "type": "string"
+          },
+          "external_ids": {
+            "$ref": "#/components/schemas/ExternalIds"
+          },
+          "thumb_url": {
+            "type": "string"
+          },
+          "added_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "metadata_updated_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Omitted until metadata has been fetched."
+          },
+          "files": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/VideoFile"
+            }
+          }
+        }
+      },
+      "ClientProfile": {
+        "type": "object",
+        "description": "What the client can decode and display.",
+        "required": [
+          "protocols",
+          "packagers",
+          "video_codecs",
+          "audio_codecs"
+        ],
+        "properties": {
+          "protocols": {
+            "type": "array",
+            "minItems": 1,
+            "items": {
+              "type": "string",
+              "enum": [
+                "hls",
+                "dash"
+              ]
+            }
+          },
+          "packagers": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "mpegts",
+                "fmp4",
+                "webm"
+              ]
+            }
+          },
+          "video_codecs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "audio_codecs": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "max_width": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16384
+          },
+          "max_height": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 16384
+          },
+          "subtitle_formats": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "Preferences": {
+        "type": "object",
+        "properties": {
+          "audio_languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subtitle_languages": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "subtitle_mode": {
+            "type": "string",
+            "enum": [
+              "",
+              "off",
+              "forced",
+              "on"
+            ],
+            "description": "Empty means off."
+          }
+        }
+      },
+      "PlaybackRequest": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "profile"
+        ],
+        "properties": {
+          "profile": {
+            "$ref": "#/components/schemas/ClientProfile"
+          },
+          "preferences": {
+            "$ref": "#/components/schemas/Preferences"
+          },
+          "file_id": {
+            "type": "string",
+            "description": "A specific file of the item. Omit to let moss choose."
+          },
+          "quality": {
+            "type": "string",
+            "enum": [
+              "original",
+              "1080p",
+              "720p",
+              "480p"
+            ],
+            "default": "original",
+            "description": "`original` plays the file as it is (remux) and transcodes only when\nthe client cannot play it. A preset forces a transcode capped at\nthat height and a matching bitrate. Unknown values, including\n`auto`, are rejected with `invalid_quality`. When the server has\ntranscoding disabled, selection behaves as it did before this\nfield existed.\n"
+          },
+          "burn_subtitle": {
+            "type": "integer",
+            "minimum": 1,
+            "description": "The `number` of a subtitle track (as in `Track.number`) to draw\ninto the picture, for image-based tracks such as PGS or VobSub\nthat the client cannot render itself. The stream is transcoded with\nthe subtitle burned in (`mode: transcode`,\n`transcode_reason: burn_subtitle`) and the `subtitle` object is\nnull. It combines with `quality`: the transcode uses that preset's\ncaps. Burn-in cannot be toggled: a client that wants another track,\nor none, sends a new request. It costs server CPU. An unknown track\nor one that is not a subtitle is rejected with `invalid_subtitle`;\nunavailable transcoding, or a track the engine cannot burn, is\n`cannot_play` with the reason in `details.reasons`. Omit the field\nto burn nothing.\n"
+          }
+        }
+      },
+      "UnavailableTrack": {
+        "type": "object",
+        "required": [
+          "type",
+          "number",
+          "reason"
+        ],
+        "properties": {
+          "type": {
+            "type": "string"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "reason": {
+            "type": "string"
+          }
+        }
+      },
+      "NextEpisode": {
+        "type": "object",
+        "required": [
+          "id",
+          "series_id",
+          "season_id",
+          "season_number",
+          "number",
+          "title"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "series_id": {
+            "type": "string"
+          },
+          "season_id": {
+            "type": "string"
+          },
+          "season_number": {
+            "type": "integer"
+          },
+          "number": {
+            "type": "integer"
+          },
+          "title": {
+            "type": "string"
+          }
+        }
+      },
+      "PlaybackResponse": {
+        "type": "object",
+        "required": [
+          "url",
+          "expires_at",
+          "file_id",
+          "protocol",
+          "packager",
+          "tracks",
+          "subtitle",
+          "unavailable",
+          "resume_position_ms",
+          "next_episode",
+          "mode"
+        ],
+        "properties": {
+          "mode": {
+            "type": "string",
+            "enum": [
+              "remux",
+              "transcode"
+            ],
+            "description": "How the stream is produced."
+          },
+          "transcode_reason": {
+            "type": "string",
+            "enum": [
+              "codec_unsupported",
+              "quality",
+              "burn_subtitle"
+            ],
+            "description": "Why moss chose to transcode. Present only when `mode` is\n`transcode`. `burn_subtitle` wins over `quality` when both are\nrequested.\n"
+          },
+          "url": {
+            "type": "string",
+            "description": "Signed, relative to the server origin. Open it as it is."
+          },
+          "expires_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "protocol": {
+            "type": "string",
+            "enum": [
+              "hls",
+              "dash"
+            ]
+          },
+          "packager": {
+            "type": "string",
+            "enum": [
+              "mpegts",
+              "fmp4",
+              "webm"
+            ]
+          },
+          "tracks": {
+            "type": "object",
+            "description": "Chosen per-type track numbers; 0 means none.",
+            "required": [
+              "video",
+              "audio",
+              "subtitle"
+            ],
+            "properties": {
+              "video": {
+                "type": "integer"
+              },
+              "audio": {
+                "type": "integer"
+              },
+              "subtitle": {
+                "type": "integer"
+              }
+            }
+          },
+          "subtitle": {
+            "description": "A complete .ass document for libass. Only ASS and SSA tracks in\nMatroska or WebM get one; otherwise null. It is also null for a\ntrack burned into the picture (`transcode_reason: burn_subtitle`).\nA transcoded stream with a selected text track keeps its document:\nit is served from the source file, next to the manifest.\n",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "type": "object",
+                "required": [
+                  "number",
+                  "codec",
+                  "url"
+                ],
+                "properties": {
+                  "number": {
+                    "type": "integer"
+                  },
+                  "codec": {
+                    "type": "string"
+                  },
+                  "language": {
+                    "type": "string"
+                  },
+                  "url": {
+                    "type": "string"
+                  }
+                }
+              }
+            ]
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/UnavailableTrack"
+            }
+          },
+          "resume_position_ms": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "format": "int64"
+          },
+          "next_episode": {
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NextEpisode"
+              }
+            ]
+          }
+        }
+      },
+      "Progress": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "position_ms",
+          "duration_ms",
+          "watched",
+          "updated_at"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "position_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "watched": {
+            "type": "boolean"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "ProgressUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "position_ms",
+          "duration_ms"
+        ],
+        "properties": {
+          "position_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 0
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64",
+            "minimum": 1,
+            "description": "Must be at least `position_ms`."
+          },
+          "file_id": {
+            "type": "string"
+          },
+          "watched": {
+            "type": "boolean",
+            "description": "Overrides the 90% rule."
+          }
+        }
+      },
+      "ContinueItem": {
+        "type": "object",
+        "required": [
+          "item_id",
+          "title",
+          "year",
+          "position_ms",
+          "duration_ms",
+          "updated_at",
+          "next_episode"
+        ],
+        "properties": {
+          "item_id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "position_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "duration_ms": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "next_episode": {
+            "description": "Null for movies and for the last episode.",
+            "oneOf": [
+              {
+                "type": "null"
+              },
+              {
+                "$ref": "#/components/schemas/NextEpisode"
+              }
+            ]
+          }
+        }
+      },
+      "Dashboard": {
+        "description": "Body of `getDashboard`. `unavailable` names the sections that could not\nbe built (`libraries` or `library_counts`); each is then absent.\n",
+        "type": "object",
+        "required": [
+          "generated_at",
+          "unavailable",
+          "health",
+          "server",
+          "jobs",
+          "activity"
+        ],
+        "properties": {
+          "generated_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "unavailable": {
+            "type": "array",
+            "items": {
+              "type": "string",
+              "enum": [
+                "libraries",
+                "library_counts"
+              ]
+            }
+          },
+          "health": {
+            "type": "object",
+            "required": [
+              "status"
+            ],
+            "properties": {
+              "status": {
+                "type": "string",
+                "enum": [
+                  "ok",
+                  "unhealthy"
+                ]
+              }
+            }
+          },
+          "server": {
+            "type": "object",
+            "description": "The running binary. Always present.",
+            "required": [
+              "version",
+              "spec_version",
+              "uptime_s",
+              "started_at"
+            ],
+            "properties": {
+              "version": {
+                "type": "string",
+                "description": "Build version",
+                "or `dev`.": null
+              },
+              "spec_version": {
+                "type": "string",
+                "description": "`info.version` of the OpenAPI spec this build serves."
+              },
+              "uptime_s": {
+                "type": "integer",
+                "format": "int64",
+                "minimum": 0,
+                "description": "Whole seconds since the server was built."
+              },
+              "started_at": {
+                "type": "string",
+                "format": "date-time"
+              }
+            }
+          },
+          "libraries": {
+            "type": "array",
+            "description": "Same shape as `listLibraries` items.",
+            "items": {
+              "$ref": "#/components/schemas/Library"
+            }
+          },
+          "library_counts": {
+            "type": "array",
+            "description": "One entry per library, including libraries with no items.",
+            "items": {
+              "type": "object",
+              "required": [
+                "library_id",
+                "movies",
+                "series",
+                "episodes",
+                "files",
+                "unprobed",
+                "unmatched"
+              ],
+              "properties": {
+                "library_id": {
+                  "type": "string"
+                },
+                "movies": {
+                  "type": "integer",
+                  "description": "Movies in a movie library",
+                  "0 otherwise.": null
+                },
+                "series": {
+                  "type": "integer"
+                },
+                "episodes": {
+                  "type": "integer"
+                },
+                "files": {
+                  "type": "integer",
+                  "description": "Live video files."
+                },
+                "unprobed": {
+                  "type": "integer",
+                  "description": "Live files not probed yet."
+                },
+                "unmatched": {
+                  "type": "integer",
+                  "description": "Movies plus series with match_status unmatched."
+                }
+              }
+            }
+          },
+          "jobs": {
+            "type": "object",
+            "required": [
+              "running",
+              "recent"
+            ],
+            "properties": {
+              "running": {
+                "type": "integer",
+                "description": "Jobs in the `running` state."
+              },
+              "recent": {
+                "type": "array",
+                "description": "Newest first, at most the `jobs` query value.",
+                "items": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "activity": {
+            "type": "object",
+            "required": [
+              "dropped",
+              "recent"
+            ],
+            "properties": {
+              "dropped": {
+                "type": "integer",
+                "format": "int64"
+              },
+              "recent": {
+                "type": "array",
+                "items": {
+                  "$ref": "#/components/schemas/ActivityEvent"
+                }
+              }
+            }
+          }
+        }
+      }
+    }
+  }
+}
