@@ -86,6 +86,7 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
       className="rail"
       id="main-nav"
       aria-label="Main"
+      data-material="rail"
       ref={nav}
       {...magnifier}
       onPointerEnter={(event) => { if (event.pointerType === 'mouse') hover(true) }}
@@ -103,7 +104,7 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
                 <NavLink to={item.to} data-to={item.to} aria-label={item.label}>
                   <NavIcon name={item.icon} />
                   <span className="lbl">{item.label}</span>
-                  <span className="tip" aria-hidden="true">
+                  <span className="tip" aria-hidden="true" data-material="tip">
                     {item.label}
                   </span>
                 </NavLink>
@@ -129,7 +130,7 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
         onClick={onToggleLock}
       >
         <LockIcon />
-        <span className="tip" aria-hidden="true">{locked ? 'Unlock sidebar' : 'Lock sidebar open'}</span>
+        <span className="tip" aria-hidden="true" data-material="tip">{locked ? 'Unlock sidebar' : 'Lock sidebar open'}</span>
       </button>
     </nav>
   )

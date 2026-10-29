@@ -3,22 +3,18 @@
     the look. Chrome (glass) floats above the content; content roles sit on the backdrop. See
     MATERIALS.md. */
 
+/** The chrome roles: the floating layer that sits over the content. Glass selects one of these. */
+export const GLASS_ROLES = ['bar', 'rail', 'menu', 'sheet', 'toast', 'tip', 'control'] as const
+
+/** The content roles: the quiet surface on the page. Surface selects one of these. */
+export const CONTENT_ROLES = ['panel', 'tile', 'pending', 'well'] as const
+
 /** The roles, in the order MATERIALS.md lists them: chrome first, content after. */
-export const MATERIAL_ROLES = [
-  // chrome: the floating navigation layer
-  'bar',
-  'rail',
-  'menu',
-  'sheet',
-  'toast',
-  'tip',
-  'control',
-  // content: the quiet surface on the page
-  'panel',
-  'tile',
-  'pending',
-  'well',
-] as const
+export const MATERIAL_ROLES = [...GLASS_ROLES, ...CONTENT_ROLES] as const
+
+export type GlassRole = (typeof GLASS_ROLES)[number]
+
+export type ContentRole = (typeof CONTENT_ROLES)[number]
 
 export type MaterialRole = (typeof MATERIAL_ROLES)[number]
 

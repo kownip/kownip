@@ -1,8 +1,9 @@
 # Materials
 
 Every translucent surface in KOW is one material role. A component names a role; it carries no look
-of its own (no fill, blur, border or shadow). The roles, their properties and the token helper live
-in `web/src/materials/materials.ts`; a theme implements them once in `tokens/themes/<name>.css`.
+of its own (no fill, blur, border or shadow). The roles and their properties are typed in
+`web/src/materials/materials.ts`; the recipe that paints them is `web/src/materials/materials.css`;
+a theme supplies the values once in `tokens/themes/<name>.css`.
 
 Glass is for the floating chrome layer only. Content is a quiet surface. Never glass on glass.
 
@@ -10,28 +11,35 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 
 | Role | Layer | Used by |
 |---|---|---|
-| `bar` | glass | `Header` (`Header.css .topbar`) |
-| `rail` | glass | `Sidebar` (`.rail`, its items, `.rail-pill`, `.rail-toggle`) |
+| `bar` | glass | `Header` (`.topbar`, painted on its `::before`) |
+| `rail` | glass | `Sidebar` (`.rail`: the phone tab bar; the wide rail is boxless and resets it) |
 | `menu` | glass | `Menu`; the confirmation dialog (`ConfirmDialog`) |
 | `sheet` | glass | `Drawer` |
-| `toast` | glass | `Toast`; the phone's floating toolbar group |
-| `tip` | glass | Tooltips in `Toolbar` and `Sidebar` |
-| `control` | glass | `Tabs` (capsule and pill); lit icon buttons in `Header`, `Toolbar` and `Menu`; the header search field and avatar; the rail pill |
-| `panel` | content | `Surface` panel, `Panel`; the list pages' section panels |
-| `tile` | content | `Surface` tile, `Tile`; `PosterGrid` posters |
-| `pending` | content | `Surface` pending, `PendingTile`; the list pages' empty state |
-| `well` | content | Nested rows: list-page stats, failed-file, job and `.nest` lists |
+| `toast` | glass | `Toast` |
+| `tip` | glass | Tooltips in `Toolbar`, `Menu` and `Sidebar` |
+| `control` | glass | `Tabs` (the capsule). Its lit states — the tab and rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
+| `panel` | content | `Surface` panel, `Panel` |
+| `tile` | content | `Surface` tile, `Tile` |
+| `pending` | content | `Surface` pending, `PendingTile` |
+| `well` | content | Nested rows: list-page stats, failed-file and job lists, `.nest` lists |
 
 `well` is in the contract because it is a distinct darker content material used in several places,
 not a variation of `panel`.
 
-**ConfirmDialog.** The confirmation dialog maps to `menu`. When it migrates, it takes the menu's
-heavy glass, `blur(56px) saturate(1.6)` and `--radius-chrome`, replacing today's lighter menu glass
-with no blur and `--radius-card`. That visual change is accepted.
+**States stay with the component.** MATERIALS.md's contract covers the resting look. A hover or a
+selection is stronger than the role: a lit icon button, the rail and tab capsules, the header search
+field and avatar, and the list pages' empty state each keep their own fill and their own `:hover`
+rule. Those rules read the role's tokens (`--mat-control-fill`, `--mat-control-blur`) instead of
+copying a fill, and the `control` role's lit state is the one place a component still declares a
+`backdrop-filter` — it says so with a `material-allow:` comment, which the test recognises.
 
-**Tips.** The rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill. The toolbar tip
-uses the menu fill over the menu base instead (and no blur); it will take the rail tooltip's
-material when migrated.
+**ConfirmDialog.** The confirmation dialog maps to `menu`, so it takes the menu's heavy glass,
+`blur(56px) saturate(1.6)` and `--radius-chrome` instead of its former lighter menu glass with no
+blur and `--radius-card`. That visual change is accepted.
+
+**Tips.** The rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill, and every tip now
+uses it: the toolbar tip and the menu triggers gave up their menu glass over a menu dim (and their
+blur) for it. Those two fills are opaque enough that the change is a tone, not a shape.
 
 ## Properties
 
@@ -48,6 +56,13 @@ Every role defines all eight. Content roles set `blur` to `none`, so the contrac
 | `radius` | the role's canonical corner radius |
 | `fallback` | the opaque fill used without `backdrop-filter` or with reduced transparency |
 
+The eight properties are colours and lengths, not a box model, so the recipe paints them in three
+shapes, one per layer: chrome draws a real 1px border and an inset top hairline over its drop
+shadow; `panel` and `tile` draw the line as an inset ring and the edge as the `::before` hairline
+that fades at the corners (a border would take 2px of layout); `pending` is dashed and `well` has no
+line. A role whose `base` is `transparent` paints the fill alone, and one whose `edge` or `shadow`
+is `transparent`/`none` does not paint that layer.
+
 ## Token naming
 
 `--mat-<role>-<property>`, for example `--mat-sheet-blur`. `materialToken(role, prop)` returns the
@@ -56,6 +71,37 @@ name, and the role and property lists are typed, so a typo fails at compile time
 ```ts
 materialToken('sheet', 'blur') // '--mat-sheet-blur'
 ```
+
+## How a component selects a role
+
+A React component selects a role; a plain element gets the same attribute. No component CSS paints
+the recipe.
+
+```tsx
+<Glass role="sheet">…</Glass>          // data-material="sheet", chrome only
+<Surface variant="panel">…</Surface>   // data-material="panel", content only
+<nav className="rail" data-material="rail">…</nav>
+```
+
+`Glass` takes a `role` (`GLASS_ROLES`); `Surface` takes a `variant` (`CONTENT_ROLES`: `panel`,
+`tile`, `pending`, `well`) so its existing call sites keep their props. Both keep their
+`kow-glass`/`kow-surface` class names for the box and the ink. `GLASS_ROLES` and `CONTENT_ROLES`
+together are `MATERIAL_ROLES`, in this file's order; a test checks the split.
+
+The component keeps its layout (position, size, spacing) and any shape a breakpoint changes: the
+phone bar's 34px/30px corners, the tab capsule's 999px, the drawer's frameless phone state. The
+phone's floating selection group is toast-like glass but not the toast recipe (its radius and
+tucked shadow differ), so it keeps its own recipe with a `material-allow:` comment until the
+contract grows a role for it.
+
+## Where the recipe lives, and the fallbacks
+
+`web/src/materials/materials.css`, imported from `web/src/styles/index.css`. It paints every role
+from the tokens and is the single place for `@supports not (backdrop-filter: …)` and
+`prefers-reduced-transparency: reduce`. The chrome roles fall back to their opaque token when the
+browser has no `backdrop-filter`; every role does under reduced transparency. A test fails if any
+other CSS under `web/src` declares a `backdrop-filter`, unless the line is `none` or carries a
+`material-allow:` comment (the two scrub lenses, and `control`'s lit state).
 
 ## Adding a theme
 

@@ -61,7 +61,7 @@ function JobRow({ job, name, now, state = false }: { job: Job; name: string; now
       )
     }
     return (
-      <div className="nest jrow">
+      <div className="nest jrow" data-material="well">
         <div>
           <div className="t">{name}</div>
           <div className="s">{phase} · started {hm(new Date(jobStart(job)))}</div>
@@ -80,7 +80,7 @@ function JobRow({ job, name, now, state = false }: { job: Job; name: string; now
   else if (isScanResult(r)) figures = <><div className="r">{r.added} added · {r.removed} removed</div><div className="r2">{r.failed.length} failed</div></>
   else if (isMetadataResult(r)) figures = <><div className="r">{r.matched} matched · {r.unmatched} unmatched</div><div className="r2">{r.failed} failed</div></>
   return (
-    <div className="nest jrow">
+    <div className="nest jrow" data-material="well">
       <div>
         <div className="t">{name}</div>
         <div className="s">{sub}</div>
@@ -121,7 +121,7 @@ export function ActivityPanel({
       <section className="panel activity" aria-labelledby="activity-h">
         <PanelHead id="activity-h" title="Activity" />
         {[0, 1, 2].map((i) => (
-          <div className="nest jrow" key={i}>
+          <div className="nest jrow" key={i} data-material="well">
             <SkeletonBar width="60%" />
             <SkeletonBar width={50} />
           </div>
@@ -191,7 +191,7 @@ export function ActivityPanel({
             {failed.length ? (
               <>
                 {failed.map((f) => (
-                  <div className="nest frow" key={f.path}>
+                  <div className="nest frow" key={f.path} data-material="well">
                     <span className="p mono" title={f.path}>{f.path}</span>
                     <span className="m">{f.message}</span>
                   </div>
@@ -259,7 +259,7 @@ export function JobsPanel({
       <section className="panel jobs" aria-labelledby="jobs-h">
         <PanelHead id="jobs-h" title="Jobs" />
         {[0, 1, 2].map((i) => (
-          <div className="nest jrow" key={i}>
+          <div className="nest jrow" key={i} data-material="well">
             <SkeletonBar width="60%" />
             <SkeletonBar width={50} />
           </div>

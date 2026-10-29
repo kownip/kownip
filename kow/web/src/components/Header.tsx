@@ -53,7 +53,7 @@ export function Header() {
   const mock = (action: string) => ({ label: action, onSelect: () => toast(mockMessage(action)) })
 
   return (
-    <header className={`topbar${searching ? ' searching' : ''}`}>
+    <header className={`topbar${searching ? ' searching' : ''}`} data-material="bar">
       {/* The nip-client is not built yet, so home is the dashboard for now. */}
       <a className="icon-btn home-btn" href="#/dashboard" aria-label="Home">
         <HomeIcon />

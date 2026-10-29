@@ -76,7 +76,9 @@ components), and open `web/src/pages/Libraries.tsx` as the reference.
   `Panel`, `Surface`, `Drawer`, the icons in `icons.tsx`). Do not write a one-off version of
   something that exists. If a page needs a variation, extend the shared component.
 - Style with the tokens in `tokens/kow.css` only: no raw colours, radii or font sizes. A new
-  value becomes a token, documented in `TOKENS.md`.
+  value becomes a token, documented in `TOKENS.md`. A fill, blur, border or shadow on a surface
+  is a material role (`MATERIALS.md`), never a rule in a component: `Glass` for chrome,
+  `Surface` for content, or `data-material="<role>"` on a plain element.
 - Page CSS styles the page's own content. A pattern that a second page will need (a toolbar,
   a pill, a table treatment) belongs in `components/` next to its component, not in a page
   file. Do not copy rules out of `Libraries.css`.

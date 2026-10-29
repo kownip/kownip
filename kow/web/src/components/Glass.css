@@ -1,52 +1,5 @@
-/* Glass for the navigation layer only: the chrome that floats above the content (header, rail,
-   menus, drawers, toasts). The shared --material-base under the --glass fill, backdrop blur, an
-   inset 1px outline plus an inset top edge. Content panels and tiles use Surface.css: same fill
-   and base, no blur. Never stack one glass element on another. */
+/* Glass is only the chrome layer: the element's box and ink, nothing else. The look (fill, base,
+   blur, line, edge, shadow, radius and the fallbacks) comes from its material role in
+   materials/materials.css. Content panels and tiles use Surface instead. */
 
 .kow-glass { position: relative; min-width: 0; color: var(--text); }
-
-/* panel — the full recipe, dim always on */
-.kow-glass--panel {
-  border-radius: var(--radius-panel);
-  background: linear-gradient(var(--glass-dim), var(--glass-dim)), var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-edge);
-  overflow: hidden;
-}
-
-/* tile — smaller radius, same fill/blur/edge, dim only when asked */
-.kow-glass--tile {
-  border-radius: var(--radius-tile);
-  background: var(--glass);
-  -webkit-backdrop-filter: var(--glass-blur);
-  backdrop-filter: var(--glass-blur);
-  box-shadow: inset 0 0 0 1px var(--glass-line), inset 0 1px 0 var(--glass-edge);
-}
-.kow-glass--tile.kow-glass--dim {
-  background: linear-gradient(var(--glass-dim), var(--glass-dim)), var(--glass);
-}
-
-/* pending — the "Not available yet" look: dashed, no blur */
-.kow-glass--pending {
-  border-radius: var(--radius-tile);
-  border: 1px dashed var(--glass-line);
-  box-shadow: none;
-  background: transparent;
-}
-
-/* no backdrop-filter, or reduced transparency: drop the blur and the translucent fill */
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .kow-glass--panel,
-  .kow-glass--tile,
-  .kow-glass--tile.kow-glass--dim { background: var(--glass-fallback); }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .kow-glass--panel,
-  .kow-glass--tile,
-  .kow-glass--tile.kow-glass--dim {
-    background: var(--glass-fallback);
-    -webkit-backdrop-filter: none;
-    backdrop-filter: none;
-  }
-}

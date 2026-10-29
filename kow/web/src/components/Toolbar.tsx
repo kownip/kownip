@@ -31,7 +31,7 @@ export function ToolDivider() {
 /** The rail's quiet tooltip, placed below the icon: visible on hover and keyboard focus only. */
 export function Tip({ children, end = false }: { children: ReactNode; end?: boolean }) {
   return (
-    <span className={`tip${end ? ' tip-end' : ''}`} aria-hidden="true">
+    <span className={`tip${end ? ' tip-end' : ''}`} aria-hidden="true" data-material="tip">
       {children}
     </span>
   )

@@ -1,6 +1,5 @@
 /* The libraries screen, ported from design/library-glass/glass.css and scoped under .list-page so it
    cannot touch the dashboard. Shell pieces (header, rail, menus, toast) live in components/. */
-.list-page .glass { background: linear-gradient(var(--material-base), var(--material-base)), var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), 0 20px 48px -24px rgba(159, 211, 92, 0.08); }
 .list-page .btn.text { border: 0; background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; height: auto; }
 .list-page .btn.text:hover { background: none; }
 .list-page .panel h2 { margin: 0; }
@@ -50,7 +49,7 @@
 .list-page .panel h2 { font-size: 18.5px; font-weight: 600; line-height: 24px; }
 .list-page .panel .meta { color: var(--faint); font-size: 15.5px; }
 /* nested rows: a darker well inside the glass, so the text keeps its ratio */
-.list-page .nest { background: var(--well); border-radius: 14px; padding: 14px 16px; }
+.list-page .nest { padding: 14px 16px; }
 .list-page .nest + .nest { margin-top: 10px; }
 .list-page .frow { display: grid; gap: 3px; }
 .list-page .frow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -115,12 +114,6 @@
   .list-page .lower { margin-top: 16px; }
   .list-page .panel { padding: 14px 0 0; border-radius: 0; }
   .list-page .panel.activity, .list-page .panel.jobs { grid-column: 1 / -1; }
-}
-@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .list-page .glass { background: #111; }
-}
-@media (prefers-reduced-transparency: reduce) {
-  .list-page .glass { background: #111; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 /* Live libraries: one flat table for every kind, fed by moss. The table sits on the page ground

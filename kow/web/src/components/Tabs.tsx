@@ -59,7 +59,7 @@ export function Tabs({ label, tabs, value, onChange }: { label: string; tabs: Ta
   }
 
   return (
-    <div className="kow-tabs" role="tablist" aria-label={label} ref={list}
+    <div className="kow-tabs" role="tablist" aria-label={label} ref={list} data-material="control"
       {...magnifier}
     >
       <span className="kow-tab-pill" aria-hidden="true" />

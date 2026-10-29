@@ -1,11 +1,15 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join } from 'node:path'
+import { dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
-import { MATERIAL_PROPERTIES, MATERIAL_ROLES, materialToken } from './materials'
+import { CONTENT_ROLES, GLASS_ROLES, MATERIAL_PROPERTIES, MATERIAL_ROLES, materialToken } from './materials'
 
 // Every theme is a CSS file next to glass.css. A new one is checked without touching this file.
 const THEMES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../tokens/themes')
+
+// The recipe, and the only file allowed to paint a blur: a component selects a role instead.
+const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
+const RECIPE = join(SRC_DIR, 'materials', 'materials.css')
 
 const DECLARATION = /(--mat-[a-z0-9-]+)\s*:/g
 
@@ -48,4 +52,52 @@ test('a theme missing one required token is reported', () => {
 test('a --mat token outside the contract is reported', () => {
   const css = `${materialToken('panel', 'fill')}: x;\n--mat-panel-glow: x;`
   expect(checkTheme(css)).toEqual({ missing: expect.any(Array), unknown: ['--mat-panel-glow'] })
+})
+
+// A declaration, not a feature query: the `@supports not (backdrop-filter: ...)` preludes are fine.
+const BLUR_DECLARATION = /(^|[;{])\s*(?:-webkit-)?backdrop-filter\s*:/
+
+function cssFiles(dir: string): string[] {
+  const out: string[] = []
+  for (const entry of readdirSync(dir, { withFileTypes: true })) {
+    const path = join(dir, entry.name)
+    if (entry.isDirectory()) out.push(...cssFiles(path))
+    else if (entry.name.endsWith('.css')) out.push(path)
+  }
+  return out
+}
+
+test('the two layers are the whole contract, chrome first', () => {
+  expect([...GLASS_ROLES, ...CONTENT_ROLES]).toEqual([...MATERIAL_ROLES])
+})
+
+test('the recipe selects every role and reads its fill, blur, radius and fallback', () => {
+  const css = readFileSync(RECIPE, 'utf8')
+  for (const role of MATERIAL_ROLES) {
+    expect(css, `materials.css has no rule for ${role}`).toContain(`[data-material="${role}"]`)
+    for (const prop of ['fill', 'blur', 'radius', 'fallback'] as const) {
+      expect(css, `materials.css does not read ${materialToken(role, prop)}`).toContain(materialToken(role, prop))
+    }
+  }
+})
+
+test('only the recipe declares a backdrop-filter (or a state marked material-allow)', () => {
+  // Backdrop blur is the recipe's job: a component selects a role, and a state that paints the same
+  // blur itself says so with a `material-allow: <why>` comment on the declaration's line. Two kinds
+  // are allowed: the magnifier lenses (they warp what is under them, they are not a material) and the
+  // control role's lit state, which MATERIALS.md keeps with its component.
+  const offenders: string[] = []
+  for (const file of cssFiles(SRC_DIR)) {
+    if (file === RECIPE) continue
+    const lines = readFileSync(file, 'utf8').split('\n')
+    lines.forEach((line, index) => {
+      const code = line.replace(/\/\*.*?\*\//g, '')
+      const match = BLUR_DECLARATION.exec(code)
+      if (!match) return
+      const value = (code.slice(match.index + match[0].length).split(/[;}]/)[0] ?? '').trim()
+      const allowed = line.includes('material-allow:') || value.startsWith('none')
+      if (!allowed) offenders.push(`${relative(SRC_DIR, file)}:${index + 1}  ${line.trim()}`)
+    })
+  }
+  expect(offenders, 'select a material role instead of copying a backdrop-filter').toEqual([])
 })

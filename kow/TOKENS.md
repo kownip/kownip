@@ -11,10 +11,11 @@ Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, text `#fff` / muted
 `#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
 warning `#e5a93b`. The navigation layer is glass: white 9% over the backdrop, a
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header
-is a darker glass (black 55%). Toasts and tooltips are their own glass: an `18,18,18`
-fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`). Menus are
+is a darker glass (black 55%). Toasts are their own glass: an `18,18,18`
+fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`); tooltips
+are opaque `17,17,17` at 94% (`tip`). Menus are
 heavier: an `18,18,18` fill at 80% over a 72% black dim with `blur(56px)
-saturate(1.6)` (set in `Menu.css`), so the backdrop only tints them and the
+saturate(1.6)` (the `menu` role in `tokens/themes/glass.css`), so the backdrop only tints them and the
 labels never sit on a bright patch; a menu over the glass header does not become
 glass on glass. This was a user request: menus are less see-through than toasts. Nested wells are black 40%.
 
@@ -101,28 +102,37 @@ content (tables, panels, rows) stays off it. Both are defined in
 `tokens/kow.css` and shared components under `web/src/components/`.
 
 **Chrome: `Glass`** (`Glass.tsx`), kept for the navigation layer only: the
-header, rail, menus, drawers and toasts. Variants `panel`, `tile`, `pending`; the
-shared material base (`--glass-dim`, an alias of `--material-base`) under the
-`--glass` fill, `backdrop-filter: var(--glass-blur)`, an inset 1px outline
-(`--glass-line`) plus a brighter inset top edge (`--glass-edge`). Fallbacks for
-no `backdrop-filter` and `prefers-reduced-transparency` live in `Glass.css` once.
-Never put one glass element on another.
+header, rail, menus, drawers, toasts, tooltips and the small lit controls inside
+them. It takes a `role` prop — `bar`, `rail`, `menu`, `sheet`, `toast`, `tip` or
+`control` — and renders `data-material="<role>"`; the look comes from that role's
+recipe in `web/src/materials/materials.css`, and the values from the theme. Never
+put one glass element on another.
 
 **Content: `Surface`** (`Surface.tsx`), the quiet surface for everything on the
-page:
+page. Its `variant` is the content role:
 
 - `panel` — 16px radius (`--radius-panel`), used by `Panel` for dashboard and
   table panels.
 - `tile` — 12px radius (`--radius-tile`), used by `Tile` for stat tiles.
 - `pending` — the "Not available yet" look: dashed `--surface-line`, transparent,
   no top edge.
+- `well` — a nested row one step darker than its parent; the list pages' stats
+  cells, failed-file and job lists use it.
 
 A surface is a white 9% fill (`--surface-fill`) with a black 25% base
-(`--surface-base`, an alias of `--material-base`), a 1px `--surface-line` border
+(`--surface-base`, an alias of `--material-base`), a 1px `--surface-line` line
 at 12%, and a crisp 1px `--surface-edge` top edge at 26% that fades toward the
 corners. Ghost gridlines use `--surface-faint` (white 6%), one step quieter than
 a border. No blur, no vignette, no dim gradient over the fill: it is lit, not
 pillowy.
+
+**Where the recipe lives.** `web/src/materials/materials.css` paints every role
+once from the `--mat-<role>-<property>` tokens (`tokens/themes/<name>.css`), and
+is the only place the fallbacks for no `backdrop-filter` and reduced transparency
+live. A component names a role and owns only its layout, its hover and selected
+states, and the shapes a breakpoint changes (the phone bar's 34px/30px corners,
+the tab capsule's 999px). `Glass.css` and `Surface.css` are the box and ink only.
+See `MATERIALS.md`.
 
 **The material base (one standard).** Every component that uses the 9% white
 fill gets the same base under it: `--material-base`, black 25%, defined once in
@@ -132,17 +142,14 @@ that base; it does not add a base token. The AA floor pairs this base with
 `--faint` at `#c1c1c1`; changing one means re-measuring the other.
 
 - `Surface` panel/tile: fill + base, no blur.
-- `Glass` panel/tile/dim: fill + base + `--glass-blur`.
-- The Libraries content panels that still use the prototype `.glass` recipe get
-  the same base through `--material-base`; they keep their blur until they move
-  to `Surface`.
-- Exception, darker chrome: the header (`--glass-bar`, 55% black), menus and
-  toasts (the `--glass-menu` fill at 58% over `--glass-menu-base`) keep their own
-  darker recipes for legibility. Menus and drawers share the heavy glass:
-  `--glass-heavy` (18,18,18 at 80%) over `--glass-heavy-base` (black 72%) with
-  `--glass-heavy-blur`. A menu is the one place a
-  dim layer sits under another translucent fill on purpose: that is what the user
-  asked for, not glass decorating glass.
+- `Glass` chrome roles: their own fill, base and blur from the theme; the
+  header, menus, drawers and toasts stay darker than the rail for legibility.
+  Menus and drawers share the heavy glass: `--glass-heavy` (18,18,18 at 80%) over
+  `--glass-heavy-base` (black 72%) with `--glass-heavy-blur`. A menu is the one
+  place a dim layer sits under another translucent fill on purpose: that is what
+  the user asked for, not glass decorating glass.
+- The list pages' lower Activity and Jobs sections are not a panel material: they
+  sit on the page ground with a `--rule` hairline, by design.
 
 **Drawer** (`Drawer.tsx`) — heavy-glass chrome that floats `--drawer-inset` (10px) from the window edge
 like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-float`, one `--surface-line`
@@ -167,8 +174,9 @@ Components on top:
 - **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
   It adds no material of its own (no surface inside a surface); the separators
   use `--surface-line`.
-- **`Menu`** (`Menu.tsx`) — chrome at menu scale: a near-opaque frosted panel (see
-  above), a `--radius-chrome` panel and 40px rows at `--radius-item` (8px), a
+- **`Menu`** (`Menu.tsx`) — chrome at menu scale: the `menu` role (a near-opaque
+  frosted panel, see above), a `--radius-chrome` panel and 40px rows at
+  `--radius-item` (8px), a
   token of its own because a menu row is denser than a nav item and must not
   borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
   can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink

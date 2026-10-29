@@ -32,7 +32,7 @@ export function LibraryInfoDrawer({ library, jobs, scan, counts, now, onClose }:
   const running = jobs.find((j) => j.key === library.id && j.state === 'running')
 
   const stat = (label: string, value: number | undefined, text = value === undefined ? '' : num(value)) => (
-    <div key={label}>
+    <div key={label} data-material="well">
       <span className="s-label">{label}</span>
       <span className="s-value">
         {value === undefined ? <Dash title={NO_COUNTS} /> : text}

@@ -110,6 +110,7 @@ export function ConfirmDialog({
         aria-labelledby={titleId}
         aria-describedby={bodyId}
         tabIndex={-1}
+        data-material="menu"
         onKeyDown={onKeyDown}
       >
         <h2 id={titleId}>{title}</h2>

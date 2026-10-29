@@ -1,8 +1,9 @@
-/* The tab bar is the phone nav bar's material: a glass capsule, with one lit capsule that slides under the
-   chosen tab. Tabs share the width when they fit and scroll sideways when they do not. */
-.kow-tabs { position: relative; display: flex; gap: 2px; max-width: 100%; width: max-content; margin: 0 0 12px; padding: 5px; border: 1px solid var(--glass-line); border-radius: 999px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); box-shadow: inset 0 1px 0 var(--glass-edge); overflow-x: auto; scrollbar-width: none; }
+/* The tab bar is the phone nav bar's material (role `control`): a glass capsule, with one lit capsule
+   that slides under the chosen tab. Tabs share the width when they fit and scroll sideways when they
+   do not. Only the capsule's 999px radius and the parts that move with a tab live here. */
+.kow-tabs { position: relative; display: flex; gap: 2px; max-width: 100%; width: max-content; margin: 0 0 12px; padding: 5px; border-radius: 999px; overflow-x: auto; scrollbar-width: none; }
 .kow-tabs::-webkit-scrollbar { display: none; }
-.kow-tab-pill { position: absolute; top: 5px; bottom: 5px; left: 0; width: var(--tab-w, 0); border: 1px solid var(--glass-edge); border-radius: 999px; background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 var(--glass-edge); translate: var(--tab-x, 0) 0; pointer-events: none; }
+.kow-tab-pill { position: absolute; top: 5px; bottom: 5px; left: 0; width: var(--tab-w, 0); border: 1px solid var(--mat-control-edge); border-radius: 999px; background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 var(--mat-control-edge); translate: var(--tab-x, 0) 0; pointer-events: none; }
 .kow-tabs[data-ready] .kow-tab-pill { transition: translate 380ms cubic-bezier(0.32, 0.72, 0, 1), width 380ms cubic-bezier(0.32, 0.72, 0, 1); }
 .kow-tabs [role='tab'] { position: relative; flex: none; height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 500; cursor: pointer; transition: color 260ms ease; }
 .kow-tabs [role='tab']:hover, .kow-tabs [role='tab'][aria-selected='true'] { color: var(--text); }
@@ -10,7 +11,7 @@
 
 /* Dragging with a mouse: the capsule is a lens (see Tabs.tsx). It is placed per frame, so it does not ease. */
 .kow-tabs { user-select: none; -webkit-user-select: none; }
-.kow-tabs[data-scrub] .kow-tab-pill { transition: none; transform: scale(var(--tab-sx, 1), var(--tab-sy, 1)); scale: 1.1 1.18; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); }
+.kow-tabs[data-scrub] .kow-tab-pill { transition: none; transform: scale(var(--tab-sx, 1), var(--tab-sy, 1)); scale: 1.1 1.18; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); } /* material-allow: the scrub lens, a lens over the bar, not a material role */
 .kow-tabs[data-scrub] [role='tab'] { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); scale: calc(1 + var(--mag, 0) * 0.16); transition: none; cursor: grabbing; }
 .kow-tabs [role='tab'] { transition: color 260ms ease, scale 320ms cubic-bezier(0.32, 1.4, 0.5, 1); }
 /* The lens rises past the bar, so a bar that fits does not clip it. */

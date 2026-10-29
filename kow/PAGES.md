@@ -216,8 +216,9 @@ open, open means free to collapse, and its tooltip names the action (persisted a
 ## Tokens, not values
 
 Colours, radii, font sizes, glass recipes and the control height come from
-`tokens/kow.css`. No raw hex colours, no new radii, no new font sizes. If a page needs a
-value that is not a token, add the token and document it in `TOKENS.md`.
+`tokens/kow.css` and the material roles in `MATERIALS.md`. No raw hex colours, no new radii, no
+new font sizes, and no fill or blur of your own: name a material role and let the recipe paint it.
+If a page needs a value that is not a token, add the token and document it in `TOKENS.md`.
 
 ## Behaviour that must match
 

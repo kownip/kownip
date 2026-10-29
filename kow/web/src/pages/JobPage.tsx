@@ -24,7 +24,7 @@ const fieldText = (v: unknown): string => (typeof v === 'string' ? v : JSON.stri
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
-    <div>
+    <div data-material="well">
       <span className="s-label">{label}</span>
       <span className="s-value">{num(value)}</span>
     </div>
@@ -198,7 +198,7 @@ export function JobPage() {
             <Panel title="Failed files">
               <ul className="failed-list">
                 {job.result.failed.map((file) => (
-                  <li key={file.path}>
+                  <li key={file.path} data-material="well">
                     <span className="mono">{file.path}</span>
                     <span className="m">{file.message}</span>
                   </li>
@@ -211,7 +211,7 @@ export function JobPage() {
             <Panel title="Errors">
               <ul className="failed-list">
                 {job.result.errors.map((message, index) => (
-                  <li key={`${index}-${message}`}><span className="m">{message}</span></li>
+                  <li key={`${index}-${message}`} data-material="well"><span className="m">{message}</span></li>
                 ))}
               </ul>
             </Panel>

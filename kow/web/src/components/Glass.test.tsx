@@ -1,16 +1,28 @@
 import { expect, test } from 'vitest'
 import { render, screen } from '@testing-library/react'
+import { GLASS_ROLES } from '../materials/materials'
 import { Glass } from './Glass'
 
-test('Glass carries a class per variant', () => {
+test('Glass renders data-material for every chrome role it accepts', () => {
   render(
     <>
-      <Glass variant="panel" data-testid="panel" />
-      <Glass variant="tile" data-testid="tile" />
-      <Glass variant="pending" data-testid="pending" />
+      {GLASS_ROLES.map((role) => (
+        <Glass key={role} role={role} data-testid={role} />
+      ))}
     </>,
   )
-  expect(screen.getByTestId('panel')).toHaveClass('kow-glass', 'kow-glass--panel')
-  expect(screen.getByTestId('tile')).toHaveClass('kow-glass', 'kow-glass--tile')
-  expect(screen.getByTestId('pending')).toHaveClass('kow-glass', 'kow-glass--pending')
+  for (const role of GLASS_ROLES) {
+    const el = screen.getByTestId(role)
+    expect(el).toHaveAttribute('data-material', role)
+    expect(el).toHaveClass('kow-glass', `kow-glass--${role}`)
+  }
+})
+
+test('Glass defaults to the menu role and keeps the element and props it is given', () => {
+  render(<Glass as="section" aria-label="Account" data-testid="account" />)
+  const el = screen.getByTestId('account')
+  expect(el.tagName).toBe('SECTION')
+  expect(el).toHaveAttribute('data-material', 'menu')
+  expect(el).toHaveAttribute('aria-label', 'Account')
+  expect(el).toHaveClass('kow-glass', 'kow-glass--menu')
 })
