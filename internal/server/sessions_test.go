@@ -71,3 +71,42 @@ func TestStartFactsReachTheRegistry(t *testing.T) {
 		t.Errorf("unknown bitrate cap must stay 0, got %d", got[0].Output.BitrateBPS)
 	}
 }
+
+// TestClientNameFlowsToStreamItem follows a start's client name from the
+// opened session, through the registry, to the streams item. A blank name
+// leaves the item without a client.
+func TestClientNameFlowsToStreamItem(t *testing.T) {
+	reg := sessions.New(time.Minute, time.Hour)
+	now := time.Unix(100, 0)
+	for _, name := range []string{"Living room TV", ""} {
+		_, err := startSessions{reg}.Open(start.OpenedSession{
+			UserID:     "local",
+			Kind:       "movie",
+			ItemID:     "m1",
+			Mode:       "remux",
+			ExpiresAt:  now.Add(time.Hour),
+			ClientName: name,
+		}, now)
+		if err != nil {
+			t.Fatalf("Open: %v", err)
+		}
+	}
+	got := sessionViews{reg}.Sessions(now)
+	if len(got) != 2 {
+		t.Fatalf("sessions = %d, want 2", len(got))
+	}
+	named, bare := 0, 0
+	for _, s := range got {
+		if s.Client == nil {
+			bare++
+			continue
+		}
+		named++
+		if s.Client.Name != "Living room TV" {
+			t.Errorf("client name = %q, want Living room TV", s.Client.Name)
+		}
+	}
+	if named != 1 || bare != 1 {
+		t.Errorf("named, bare = %d, %d; want 1, 1", named, bare)
+	}
+}

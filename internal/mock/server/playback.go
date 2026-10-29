@@ -5,7 +5,9 @@ import (
 	"net/url"
 	"sort"
 	"strconv"
+	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
@@ -33,7 +35,11 @@ type playbackRequest struct {
 	FileID       string         `json:"file_id"`
 	Quality      string         `json:"quality"`
 	BurnSubtitle *int           `json:"burn_subtitle"`
+	ClientName   string         `json:"client_name"`
 }
+
+// maxClientName matches the server: 64 runes after trimming.
+const maxClientName = 64
 
 type playbackTracks struct {
 	Video    int `json:"video"`
@@ -76,6 +82,9 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) error {
 	}
 	if req.Profile == nil || len(req.Profile.Protocols) == 0 {
 		return api.BadRequest("invalid_profile", "profile.protocols is required and must not be empty")
+	}
+	if utf8.RuneCountInString(strings.TrimSpace(req.ClientName)) > maxClientName {
+		return api.BadRequest("invalid_client_name", "client_name must be at most %d characters", maxClientName)
 	}
 	quality := req.Quality
 	if quality == "" {

@@ -40,6 +40,7 @@ func (s startSessions) Open(o start.OpenedSession, now time.Time) (string, error
 		Protocol:        o.Protocol,
 		Packager:        o.Packager,
 		DurationMS:      o.DurationMS,
+		ClientName:      o.ClientName,
 		Video:           sessionVideo(o.Video),
 		Audio:           sessionAudio(o.Audio),
 		Output:          sessionOutput(o.Output),
@@ -99,9 +100,14 @@ func streamSession(v sessions.View) streams.Session {
 		year := v.Item.Year
 		item.Year = &year
 	}
+	var client *streams.Client
+	if v.ClientName != "" {
+		client = &streams.Client{Name: v.ClientName}
+	}
 	return streams.Session{
 		ID:              v.ID,
 		User:            streams.User{ID: v.User.ID, Name: v.User.Name},
+		Client:          client,
 		Item:            item,
 		StartedAt:       v.StartedAt,
 		LastSeenAt:      v.LastSeenAt,

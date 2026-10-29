@@ -265,3 +265,33 @@ func TestBitrateZeroIsSentWhenActive(t *testing.T) {
 }
 
 func ptr[T any](v T) *T { return &v }
+
+func TestClientOmittedWhenAbsent(t *testing.T) {
+	named := session("a", "remux")
+	named.Client = &Client{Name: "Living room TV"}
+	bare := session("b", "remux")
+
+	mux := api.NewMux()
+	New(fakeSource{named, bare}, nil).Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/admin/streams")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	var got struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if _, ok := got.Items[1]["client"]; ok {
+		t.Errorf("session without a client sends client: %v", got.Items[1]["client"])
+	}
+	client, _ := got.Items[0]["client"].(map[string]any)
+	if len(client) != 1 || client["name"] != "Living room TV" {
+		t.Errorf("client = %v, want only name", client)
+	}
+}

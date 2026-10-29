@@ -1964,6 +1964,14 @@ components:
             unavailable transcoding, or a track the engine cannot burn, is
             `cannot_play` with the reason in `details.reasons`. Omit the field
             to burn nothing.
+        client_name:
+          type: string
+          description: |
+            The name of the device or app that plays, shown as `client.name` in
+            the streams. Surrounding whitespace is trimmed, and a blank name
+            means none. More than 64 characters (after trimming) is rejected
+            with `invalid_client_name`; the name is not truncated. Only the name
+            is sent: a client address waits for accounts and auth.
     UnavailableTrack:
       type: object
       required: [type, number, reason]
@@ -2139,6 +2147,7 @@ components:
           type: string
           description: The session id. It is not the link token and opens nothing.
         user: { $ref: "#/components/schemas/StreamUser" }
+        client: { $ref: "#/components/schemas/StreamClient" }
         item: { $ref: "#/components/schemas/StreamItem" }
         started_at: { type: string, format: date-time }
         last_seen_at:
@@ -2209,6 +2218,15 @@ components:
       properties:
         id: { type: string }
         name: { type: string, description: "The id until accounts exist." }
+    StreamClient:
+      type: object
+      description: |
+        The device or app that plays, as the playback request named it. Omitted
+        when the request named none. Only the name is sent: a client address
+        waits for accounts and auth.
+      required: [name]
+      properties:
+        name: { type: string, description: "The `client_name` of the playback request." }
     StreamItem:
       type: object
       required: [id, kind, title]
