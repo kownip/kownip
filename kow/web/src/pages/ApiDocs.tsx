@@ -139,31 +139,33 @@ function Detail({ op }: { op: ResolvedOperation }) {
       {op.parameters.length > 0 && (
         <section className="api-section">
           <h3>Parameters</h3>
-          <table className="api-table">
-            <thead>
-              <tr>
-                <th>Name</th>
-                <th>In</th>
-                <th>Type</th>
-                <th>Description</th>
-              </tr>
-            </thead>
-            <tbody>
-              {op.parameters.map((param) => (
-                <tr key={`${param.in}-${param.name}`}>
-                  <td>
-                    <code className={`sp-name${param.required ? ' req' : ''}`}>
-                      {param.name}
-                      {param.required && <span className="sr">, required</span>}
-                    </code>
-                  </td>
-                  <td><code className="mono-cell">{param.in}</code></td>
-                  <td><span className="sp-type">{schemaTypeLine(param.node)}</span></td>
-                  <td className="api-table-desc">{param.description}</td>
+          <div className="api-table-wrap">
+            <table className="api-table">
+              <thead>
+                <tr>
+                  <th>Name</th>
+                  <th>In</th>
+                  <th>Type</th>
+                  <th>Description</th>
                 </tr>
-              ))}
-            </tbody>
-          </table>
+              </thead>
+              <tbody>
+                {op.parameters.map((param) => (
+                  <tr key={`${param.in}-${param.name}`}>
+                    <td>
+                      <code className={`sp-name${param.required ? ' req' : ''}`}>
+                        {param.name}
+                        {param.required && <span className="sr">, required</span>}
+                      </code>
+                    </td>
+                    <td><code className="mono-cell">{param.in}</code></td>
+                    <td><span className="sp-type">{schemaTypeLine(param.node)}</span></td>
+                    <td className="api-table-desc">{param.description}</td>
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          </div>
         </section>
       )}
 
