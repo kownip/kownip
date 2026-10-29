@@ -155,6 +155,13 @@ export function Settings() {
   )
   const openIndex = Math.max(0, sections.findIndex((g) => g.id === params.get('area')))
   const open = sections.find((g) => g.id === params.get('area')) ?? sections[0]
+  // Switching Advanced off hides the tab you were on and shows the first one. The address follows, or
+  // switching it on again would jump back to the tab that was hidden. Not before the settings have loaded:
+  // until then only General exists, and a link to another tab must survive.
+  const wanted = params.get('area')
+  useEffect(() => {
+    if (items && wanted && open && open.id !== wanted) setParams({ area: open.id }, { replace: true })
+  }, [items, wanted, open, setParams])
   // Which way the tab moved decides which side the panel slides in from. Nothing animates on first load.
   const [last, setLast] = useState({ index: openIndex, dir: undefined as 'fwd' | 'back' | undefined })
   if (last.index !== openIndex) setLast({ index: openIndex, dir: openIndex > last.index ? 'fwd' : 'back' })
