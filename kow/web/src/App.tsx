@@ -9,6 +9,7 @@ import { Libraries } from './pages/Libraries'
 import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
 import { Settings } from './pages/Settings'
+import { Users } from './pages/Users'
 import { ApiDocs } from './pages/ApiDocs'
 import { Placeholder } from './pages/Placeholder'
 
@@ -16,7 +17,6 @@ const PLACEHOLDERS: [path: string, title: string][] = [
   ['inspector', 'Inspector'],
   ['policy', 'Policy'],
   ['acquisition', 'Acquisition'],
-  ['users', 'Users'],
   ['logs', 'Logs'],
 ]
 
@@ -31,6 +31,7 @@ export function AppRoutes() {
         <Route path="jobs" element={<Jobs />} />
         <Route path="jobs/:id" element={<JobPage />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="users" element={<Users />} />
         <Route path="api-docs" element={<ApiDocs />} />
         <Route path="more" element={<More />} />
         {PLACEHOLDERS.map(([path, title]) => (

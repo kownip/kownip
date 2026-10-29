@@ -1,0 +1,110 @@
+import { ApiError } from '../api/client'
+import type { Role, User } from '../api/users'
+
+/** What a person can see: everything, some roles, or (moss denies by default) nothing yet. */
+export type Access =
+  | { kind: 'admin' }
+  | { kind: 'roles'; names: string[] }
+  | { kind: 'none' }
+
+export function accessOf(user: User, roles: Role[]): Access {
+  if (user.is_admin) return { kind: 'admin' }
+  const names = roles.filter((r) => user.role_ids.includes(r.id)).map((r) => r.name)
+  if (names.length > 0) return { kind: 'roles', names }
+  // A direct library grant is still access, so the person is not "no access".
+  return user.library_ids.length > 0 ? { kind: 'roles', names: [] } : { kind: 'none' }
+}
+
+export type FilterId = 'all' | 'admins' | 'disabled' | 'none'
+
+export const FILTER_LABEL: Record<FilterId, string> = {
+  all: 'All users',
+  admins: 'Admins',
+  disabled: 'Disabled',
+  none: 'No access',
+}
+export const FILTER_ORDER: FilterId[] = ['all', 'admins', 'disabled', 'none']
+
+export interface UserRow {
+  user: User
+  access: Access
+}
+
+/** A disabled person cannot sign in, so they count as having no access only while enabled. */
+export function matchesFilter(row: UserRow, filter: FilterId): boolean {
+  switch (filter) {
+    case 'all': return true
+    case 'admins': return row.user.is_admin
+    case 'disabled': return row.user.disabled
+    case 'none': return row.access.kind === 'none' && !row.user.disabled
+  }
+}
+
+const plural = (n: number, one: string, many = `${one}s`) => `${n} ${n === 1 ? one : many}`
+
+/** The lead line: the count, then the one finding, which is who signs in to an empty server. */
+export function leadLine(rows: UserRow[]): string {
+  const admins = rows.filter((r) => r.user.is_admin).length
+  const empty = rows.filter((r) => r.access.kind === 'none' && !r.user.disabled).length
+  const parts = [plural(rows.length, 'user'), plural(admins, 'admin')]
+  if (empty > 0) parts.push(`${empty} ${empty === 1 ? 'sees' : 'see'} nothing yet`)
+  return parts.join(' · ')
+}
+
+export type SortKey = 'name' | 'access' | 'status' | 'created' | 'last'
+
+const ACCESS_RANK = { admin: 0, roles: 1, none: 2 } as const
+
+export function userSortValue(row: UserRow, key: SortKey): number | string | undefined {
+  switch (key) {
+    case 'name': return row.user.display_name.toLowerCase()
+    case 'access': return ACCESS_RANK[row.access.kind]
+    case 'status': return row.user.disabled ? 1 : 0
+    case 'created': return row.user.created_at
+    // A user who never signed in sorts last in both directions.
+    case 'last': return row.user.last_seen_at ?? undefined
+  }
+}
+
+export const DEFAULT_SORT = { key: 'name' as SortKey, dir: 'asc' as const }
+
+/** A fixed ISO day, as the other tables show dates. */
+export const day = (iso: string) => iso.slice(0, 10)
+
+export type FieldName = 'username' | 'display_name' | 'password'
+
+/** moss's `invalid_user` can name the field it refused; branch on codes, never on messages. */
+export function fieldOf(details: unknown): FieldName | undefined {
+  if (typeof details !== 'object' || details === null) return undefined
+  const field = (details as { field?: unknown }).field
+  return field === 'username' || field === 'display_name' || field === 'password' ? field : undefined
+}
+
+export const USERNAME_HINT = '3 to 32 characters: a to z, 0 to 9, dot, underscore or dash.'
+export const PASSWORD_HINT = 'At least 12 characters. No other rules.'
+
+export interface Refusal { field?: FieldName; text: string }
+
+/** Branch on `error.code`, never on the message (API.md). Unknown codes still say what happened. */
+export function refusalFor(error: unknown): Refusal {
+  if (!(error instanceof ApiError)) return { text: "Couldn't reach moss. Is it running?" }
+  switch (error.code) {
+    case 'username_taken':
+      return { field: 'username', text: 'That username is taken.' }
+    case 'invalid_user': {
+      const field = fieldOf(error.details)
+      if (field === 'username') return { field, text: USERNAME_HINT }
+      if (field === 'display_name') return { field, text: 'Give a display name under 200 characters.' }
+      if (field === 'password') return { field, text: PASSWORD_HINT }
+      return { text: 'moss refused those details.' }
+    }
+    case 'last_admin':
+      return { text: 'This is the only enabled admin. Make someone else an admin first.' }
+    case 'forbidden':
+      return { text: 'Only admins can change users.' }
+    case 'unauthenticated':
+      return { text: 'Your session ended. Sign in again.' }
+    default:
+      return { text: `moss refused the change (${error.code}).` }
+  }
+}

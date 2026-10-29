@@ -73,15 +73,6 @@
 .list-page .act-files .note { margin-top: 10px; }
 
 
-.list-page .edit-form { display: grid; gap: 12px; }
-.list-page .edit-form label { display: grid; gap: 6px; color: var(--faint); font-size: var(--fs-md); }
-.list-page .field { display: grid; gap: 6px; }
-.list-page .edit-form input, .list-page .edit-form select { height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
-.list-page .edit-form input:focus-visible, .list-page .edit-form select:focus-visible { border-color: var(--glass-edge); }
-.list-page .edit-actions { display: flex; align-items: center; gap: 12px; }
-.list-page .saved { color: var(--positive); font-size: var(--fs-md); }
-.list-page .field-hint { color: var(--faint); font-size: var(--fs-sm); }
-.list-page .form-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
 
 
 /* tablet */

@@ -146,6 +146,33 @@ pinned-contract note), then the reference itself.
 - The parameters table is a read-only spec table, not a
   `DataTable`: it has no sort, selection or row actions, so it scrolls inside its own box instead.
 
+## Users
+
+`web/src/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
+who can sign in and what can they see, and states one finding in the toolbar's lead line: moss denies by
+default, so a new user sees nothing until given a role ("6 users · 2 admins · 1 sees nothing yet"). The same
+people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
+
+- **Toolbar:** add (+), then filter (All, Admins, Disabled, No access) and table settings. There is no select
+  mode: no bulk action is defined yet, and a select mode with nothing to do is noise. Add it with the first one.
+- **Columns:** User (display name over `@username` in mono; "You" marks the signed-in row), Access (Admin, up
+  to two role names then +n, or No access), Status (a Disabled pill, nothing when active), Last seen,
+  Created (ISO day), then the pinned row menu. Disabled rows stay but read as switched off (muted name).
+- **Row menu:** Edit, Reset password (opens the drawer in the password field), Make or Remove admin,
+  Disable or Enable. Disabling asks first and names the consequence; so does removing your own admin role.
+  Enabling and making someone admin do not ask.
+- **Drawer (`UserDrawer.tsx`):** one form for add and edit. Rules sit beside their field and are tied with
+  `aria-describedby`; moss's refusals (`username_taken`, `invalid_user`, `last_admin`) show beside the field
+  they name via `refusalFor` in `usersModel.ts`, which branches on `error.code`. An edit ends with a Disable
+  section that says what it does.
+- **Phone:** the shared card layout, four lines: name and menu, username, last seen, access and status.
+  Created leaves the card and stays in table settings.
+- **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
+  query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
+- **Data:** moss's spec 0.25.0 has no user admin routes (moss 12.6 and 12.7; `MOSS-REQUESTS.md` item 15), so
+  `web/src/api/users.ts` answers from an in-memory fixture with moss's planned error codes. Swapping in
+  `request` calls there is the whole change.
+
 ## Dashboard
 
 `web/src/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no

@@ -33,6 +33,7 @@
 .list-page .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
 .list-page .pill svg { width: 10px; height: 10px; flex: none; }
 .list-page .pill.neg { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+.list-page .pill.warn { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
 /* A persisted narrow column truncates the label, never the pinned action column. */
 .live-table .pill { max-width: 100%; }
 .list-page .pill .pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -53,3 +54,13 @@
 .list-page .job-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; }
 .list-page .job-list .s { display: block; color: var(--muted); font-size: var(--fs-md); }
 .list-page .job-list .e { display: block; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+/* drawer forms, shared by every page whose drawer edits something */
+.list-page .edit-form { display: grid; gap: 12px; }
+.list-page .edit-form label { display: grid; gap: 6px; color: var(--faint); font-size: var(--fs-md); }
+.list-page .field { display: grid; gap: 6px; }
+.list-page .edit-form input, .list-page .edit-form select { height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
+.list-page .edit-form input:focus-visible, .list-page .edit-form select:focus-visible { border-color: var(--glass-edge); }
+.list-page .edit-actions { display: flex; align-items: center; gap: 12px; }
+.list-page .saved { color: var(--positive); font-size: var(--fs-md); }
+.list-page .field-hint { color: var(--faint); font-size: var(--fs-sm); }
+.list-page .form-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }

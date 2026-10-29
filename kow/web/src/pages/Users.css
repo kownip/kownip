@@ -1,0 +1,26 @@
+/* The Users page's own content: the person cell, the access pills and the phone card. The table, the
+   toolbar, the drawer form and the pills come from components/ and ListPage.css. */
+.users-table td.name .sub { display: block; margin-top: 1px; overflow: hidden; text-overflow: ellipsis; color: var(--faint); font-size: var(--fs-sm); }
+.users-table td.name .you { margin-left: 8px; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
+.users-table td.dim { color: var(--muted); }
+.users-table .never { color: var(--faint); }
+.users-table .user-pills { display: inline-flex; flex-wrap: wrap; gap: 4px; }
+/* A disabled person stays in the list but reads as switched off. */
+.users-table tr.is-disabled td.name .nm { color: var(--muted); }
+.users-table tr.is-disabled td.access .pill { color: var(--faint); }
+
+/* Add and edit: access is one group, so the Admin switch and the role switches read together. */
+.user-access { display: grid; gap: 10px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); }
+.user-access legend { padding: 0; margin-bottom: 2px; color: var(--faint); font-size: var(--fs-md); }
+
+/* Phone and tablet: the card layout. Name and menu on the first lines, the last time seen under the username,
+   access and status last. Created stays in the table settings menu only. */
+@media (max-width: 1320px) {
+  .users-table td.name { grid-column: 1; grid-row: 1 / span 2; }
+  .users-table td.act { grid-column: 2; grid-row: 1; justify-self: end; }
+  .users-table td.seen { grid-column: 1 / -1; grid-row: 3; font-size: var(--fs-sm); color: var(--faint); }
+  .users-table td.seen::before { content: attr(data-label) ' '; }
+  .users-table td.access { grid-column: 1; grid-row: 4; }
+  .users-table td.status { grid-column: 2; grid-row: 4; justify-self: end; }
+  .users-table td.created { display: none; }
+}
