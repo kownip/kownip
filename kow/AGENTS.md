@@ -72,6 +72,11 @@ The Libraries page defines how KOW pages look and behave. Before building or cha
 page, read `PAGES.md` (the page recipe) and `TOKENS.md` (the design tokens and
 components), and open `web/src/pages/Libraries.tsx` as the reference.
 
+- Animation: read `MOTION.md` before writing any `transition`, `animation` or `@keyframes`.
+  Timing functions and durations are the `--ease-*` and `--dur-*` tokens, never `ease`,
+  `linear`, a raw `cubic-bezier()` or a raw ms value. Every new animation should feel smooth
+  and slightly elastic; pick the curve from the table in `MOTION.md`. New curves are designed at
+  easingwizard.com and added as tokens.
 - Reuse the shared components in `web/src/components/` (`Toolbar`, `Menu`, `DataTable`,
   `Panel`, `Surface`, `Drawer`, the icons in `web/src/icons/`). Do not write a one-off version of
   something that exists. If a page needs a variation, extend the shared component.

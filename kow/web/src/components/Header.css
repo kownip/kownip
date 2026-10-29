@@ -1,7 +1,7 @@
 /* sticky floating header. The bar's glass sits on ::before (materials/materials.css, role `bar`) so
    the menus inside it get their own backdrop blur. */
 .topbar { grid-column: 1 / -1; position: sticky; top: 8px; z-index: 10; margin: 8px 8px 0; height: var(--header-h); display: flex; align-items: center; gap: 8px; padding: 0 16px 0 8px; }
-.icon-btn { display: grid; place-items: center; width: 42px; height: 42px; margin: 0 3px; flex: none; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+.icon-btn { display: grid; place-items: center; width: 42px; height: 42px; margin: 0 3px; flex: none; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
 .icon-btn:hover, .icon-btn[aria-expanded="true"] { background: var(--mat-control-fill); box-shadow: inset 0 0 0 1px var(--mat-control-line), inset 0 1px 0 var(--mat-control-edge); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); color: var(--text); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
 .icon-btn svg { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0 8px; border-radius: 10px; color: var(--text); flex: none; }
@@ -18,7 +18,7 @@
 .hs-close { display: none; }
 .h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 .search-toggle { display: none; }
-.avatar { width: 40px; height: 40px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 15.5px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease; }
+.avatar { width: 40px; height: 40px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 15.5px; font-weight: 600; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft); }
 .avatar:hover, .avatar[aria-expanded="true"] { background: rgba(255, 255, 255, 0.18); box-shadow: inset 0 0 0 1px var(--mat-control-line), inset 0 1px 0 var(--mat-control-edge); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
 
 /* phone: mark, search button, account; the search opens over the whole row */
@@ -33,13 +33,13 @@
   .topbar { overflow: hidden; }
   /* The bar floats over the body, which carries matching top padding, so tucking it away moves
      nothing else. It stays down while the search or the account menu has focus. */
-  .topbar { position: fixed; top: 0; left: 0; right: 0; transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; }
+  .topbar { position: fixed; top: 0; left: 0; right: 0; transition: transform var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
   .app[data-header="hidden"] .topbar:not(:focus-within) { transform: translateY(calc(-100% - 16px)); opacity: 0; pointer-events: none; }
   .hsearch { position: absolute; top: 0; bottom: 0; left: 12px; right: 63px; display: flex; justify-content: flex-end; align-items: center; padding: 0; pointer-events: none; }
-  .hs-field { width: 42px; max-width: none; opacity: 0; visibility: hidden; transition: width 340ms cubic-bezier(0.32, 0.72, 0, 1), opacity 120ms ease, visibility 0s 340ms; }
+  .hs-field { width: 42px; max-width: none; opacity: 0; visibility: hidden; transition: width var(--dur-slow) var(--ease-in-out), opacity var(--dur-fast) var(--ease-soft), visibility 0s var(--dur-slow); }
   .topbar.searching .hsearch { pointer-events: auto; }
   .topbar.searching .hs-field { width: 100%; opacity: 1; visibility: visible; transition-delay: 0s; }
-  .search-toggle, .brand { transition: opacity 160ms ease; }
+  .search-toggle, .brand { transition: opacity var(--dur-fast) var(--ease-soft); }
   .topbar.searching .search-toggle, .topbar.searching .brand { opacity: 0; pointer-events: none; }
   /* On a touch screen :hover sticks to wherever the last tap landed. The X folds away right over the
      toggle, so the toggle would stay lit; it only lights while pressed. The focus it gets back is for
@@ -52,7 +52,7 @@
   .hs-field svg { top: 13px; }
   .hs-field kbd { display: none; }
   /* The X sits at the field's far right and closes it. It is part of the field, so it is hidden with it. */
-  .hs-close { display: grid; place-items: center; position: absolute; right: 5px; top: 5px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+  .hs-close { display: grid; place-items: center; position: absolute; right: 5px; top: 5px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
   .hs-close:hover, .hs-close:active { background: var(--glass); color: var(--text); }
   .hs-close svg { position: static; width: 16px; height: 16px; stroke: currentColor; }
   .hs-field input { padding-right: 44px; }

@@ -232,12 +232,10 @@ a plain click or tap is untouched. Do not navigate while scrubbing.
 - Examples: `components/Sidebar.tsx` (vertical on a wide screen, horizontal on a phone) and `components/Tabs.tsx`.
 
 **The rail.** On a wide screen the current page is one capsule that slides down the rail and its width comes
-from layout (the rail minus its margins), so it follows the rail as it widens. The rail widens by itself under
-the mouse, or on keyboard focus, and narrows when the pointer leaves; it looks the same as when locked. The page
-reflows to make room either way, but a table must keep its first column's width while the rail only peeks wide:
-`DataTable` reads `useRailPeek()` and sizes from the width it had, so the last columns are pushed out into the
-table's own scroll. The icon-only padlock at the bottom locks the rail open: closed means pinned
-open, open means free to collapse, and its tooltip names the action (persisted as `kow.rail`).
+from layout (the rail minus its margins), so it follows the rail as it widens. The rail is wide by default and does not react to the pointer. The
+icon-only double-chevron toggle at the bottom collapses it to icons and expands it again: the chevrons point
+left while it is wide and turn half a turn to point right when it is narrow, and its tooltip names the action
+(persisted as `kow.rail`).
 
 ## Reuse, do not rebuild
 

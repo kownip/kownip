@@ -25,49 +25,36 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('the rail lock pins the sidebar open, shows the pressed padlock, and persists the choice', () => {
+test('the rail starts expanded; the toggle collapses it, expands it again, and persists the choice', () => {
   renderAt('/libraries')
   const app = document.querySelector('.app') as HTMLElement
-  const lock = screen.getByRole('button', { name: 'Lock sidebar' })
-  expect(lock).toHaveAttribute('aria-pressed', 'false')
-  expect(within(lock).getByText('Lock sidebar open')).toHaveClass('tip')
-  expect(lock.querySelector('.shackle')).not.toBeNull()
-  expect(lock.querySelector('.lbl')).toBeNull()
-  fireEvent.click(lock)
+  const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
+  expect(app).toHaveAttribute('data-rail', 'open')
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(within(toggle).getByText('Collapse sidebar')).toHaveClass('tip')
+  expect(toggle.querySelector('.lbl')).toBeNull()
+  fireEvent.click(toggle)
+  expect(localStorage.getItem('kow.rail')).toBe('closed')
+  expect(app).toHaveAttribute('data-rail', 'closed')
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  expect(within(toggle).getByText('Expand sidebar')).toHaveClass('tip')
+  fireEvent.click(toggle)
   expect(localStorage.getItem('kow.rail')).toBe('open')
   expect(app).toHaveAttribute('data-rail', 'open')
-  const unlock = screen.getByRole('button', { name: 'Lock sidebar' })
-  expect(unlock).toHaveAttribute('aria-pressed', 'true')
-  expect(within(unlock).getByText('Unlock sidebar')).toHaveClass('tip')
-  expect(unlock.querySelector('.shackle')).not.toBeNull()
-  fireEvent.click(unlock)
-  expect(localStorage.getItem('kow.rail')).toBe('closed')
-  expect(screen.getByRole('button', { name: 'Lock sidebar' })).toHaveAttribute('aria-pressed', 'false')
 })
 
-test('sidebar starts expanded when the saved choice is open', () => {
-  localStorage.setItem('kow.rail', 'open')
+test('sidebar starts collapsed when the saved choice is closed', () => {
+  localStorage.setItem('kow.rail', 'closed')
   renderAt('/libraries')
-  expect(screen.getByRole('button', { name: 'Lock sidebar' })).toHaveAttribute('aria-pressed', 'true')
+  expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('hovering the rail widens it without locking it, and leaving narrows it again', () => {
-  vi.useFakeTimers()
-  try {
-    renderAt('/libraries')
-    const app = document.querySelector('.app') as HTMLElement
-    const rail = screen.getByRole('navigation', { name: 'Main' })
-    expect(app).toHaveAttribute('data-rail', 'closed')
-    fireEvent.pointerEnter(rail, { pointerType: 'mouse' })
-    act(() => { vi.advanceTimersByTime(100) })
-    expect(app).toHaveAttribute('data-rail', 'open')
-    expect(screen.getByRole('button', { name: 'Lock sidebar' })).toHaveAttribute('aria-pressed', 'false')
-    fireEvent.pointerLeave(rail, { pointerType: 'mouse' })
-    act(() => { vi.advanceTimersByTime(200) })
-    expect(app).toHaveAttribute('data-rail', 'closed')
-  } finally {
-    vi.useRealTimers()
-  }
+test('hovering the rail does not widen it', () => {
+  localStorage.setItem('kow.rail', 'closed')
+  renderAt('/libraries')
+  const app = document.querySelector('.app') as HTMLElement
+  fireEvent.pointerEnter(screen.getByRole('navigation', { name: 'Main' }), { pointerType: 'mouse' })
+  expect(app).toHaveAttribute('data-rail', 'closed')
 })
 
 test('Actions menu: ArrowDown opens and focuses, arrows move, Escape returns focus', () => {

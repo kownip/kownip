@@ -6,7 +6,7 @@
 
 /* tabs: a 2px white line as wide as the label, on a 1px rule */
 .list-page .tabs { display: flex; gap: 24px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
-.list-page .tabs button { position: relative; padding: 10px 0; border: 0; background: none; color: var(--muted); font-weight: 500; cursor: pointer; transition: color 150ms ease; }
+.list-page .tabs button { position: relative; padding: 10px 0; border: 0; background: none; color: var(--muted); font-weight: 500; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft); }
 .list-page .tabs button:hover, .list-page .tabs button[aria-selected="true"] { color: #fff; }
 .list-page .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #fff; }
 .list-page .tabs .n { margin-left: 6px; color: var(--faint); font-size: 15.5px; }

@@ -89,6 +89,17 @@
   --radius-chrome: 12px;     /* floating header, nav items, icon buttons */
   --radius-item: 8px;        /* menu rows: chrome, but denser than a nav item */
   --radius-control: 999px;   /* pills, buttons, search */
+
+  /* Motion. Curves are in the easingwizard.com families; see MOTION.md for which to use when. */
+  --ease-out: cubic-bezier(0.22, 1, 0.36, 1);        /* default: things arriving, fades, panels in */
+  --ease-in-out: cubic-bezier(0.32, 0.72, 0, 1);     /* things travelling between two places */
+  --ease-soft: cubic-bezier(0.33, 1, 0.68, 1);       /* gentle settle, small hover and exit changes */
+  --ease-overshoot: cubic-bezier(0.34, 1.56, 0.64, 1); /* a little pop past the target, then back */
+  --ease-elastic: cubic-bezier(0.32, 1.4, 0.5, 1);   /* lively scale and lens effects */
+  --ease-spring: linear(0, 0.009, 0.035 2.1%, 0.141 4.4%, 0.723 12.9%, 0.938 16.7%, 1.017 19.9%, 1.077 22.7%, 1.121 25.5%, 1.149 28.5%, 1.159 31.8%, 1.15 35.2%, 1.043 49%, 1.002 56.7%, 0.992 64.6%, 0.998 80%, 1); /* true spring with several settles; sparing use */
+  --dur-fast: 150ms;   /* colour, opacity, hover */
+  --dur-base: 220ms;   /* small movement, tips, toggles */
+  --dur-slow: 380ms;   /* travelling pills, layout shifts */
   --control-height: 36px;
   --drawer-w: 460px;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */

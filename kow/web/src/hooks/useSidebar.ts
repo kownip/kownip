@@ -4,17 +4,15 @@ const KEY = 'kow.rail'
 
 function readSaved(): boolean {
   try {
-    return localStorage.getItem(KEY) === 'open'
+    return localStorage.getItem(KEY) !== 'closed' // expanded unless the user collapsed it
   } catch {
-    return false // storage blocked: the choice lasts for this visit
+    return true // storage blocked: the choice lasts for this visit
   }
 }
 
-/** Sidebar state. `open` is the lock (persisted): a locked rail is wide and pushes the page. `hover` is the pointer
-    or keyboard focus being on the rail, which widens it over the page for as long as it stays. `expanded` is either. `animate` turns on after first paint so the saved width does not animate in. */
+/** Sidebar state: `open` is the wide rail (persisted). `animate` turns on after first paint so the saved width does not animate in. */
 export function useSidebar() {
   const [open, setOpen] = useState(readSaved)
-  const [hover, setHover] = useState(false)
   const [animate, setAnimate] = useState(false)
 
   useEffect(() => {
@@ -40,5 +38,5 @@ export function useSidebar() {
     })
   }, [])
 
-  return { open, hover, expanded: open || hover, setHover, animate, toggle }
+  return { open, animate, toggle }
 }

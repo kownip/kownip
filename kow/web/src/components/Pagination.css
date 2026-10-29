@@ -23,7 +23,7 @@
   font-weight: 500;
   font-variant-numeric: tabular-nums;
   cursor: pointer;
-  transition: background-color 150ms ease, color 150ms ease;
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
 .pager-size:hover, .pager-size[aria-expanded="true"] { background: var(--raised); color: var(--text); }
 

@@ -57,7 +57,7 @@
    canvas (which scrolls) wider for a moment and flash a horizontal scrollbar, so the page clips sideways;
    the margin keeps shadows at the edges. */
 .settings-page { overflow-x: clip; overflow-clip-margin: 24px; }
-.settings-page .set-section[data-dir] { animation: set-in 360ms cubic-bezier(0.32, 0.72, 0, 1) both; }
+.settings-page .set-section[data-dir] { animation: set-in var(--dur-slow) var(--ease-in-out) both; }
 .settings-page .set-section[data-dir='back'] { --from: -28px; }
 .settings-page .set-section[data-dir='fwd'] { --from: 28px; }
 @keyframes set-in { from { opacity: 0; transform: translateX(var(--from, 0)); } to { opacity: 1; transform: none; } }
