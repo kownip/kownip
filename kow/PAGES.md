@@ -106,9 +106,10 @@ the mode.
 
 ## API docs
 
-`web/src/pages/ApiDocs.tsx` (route `/api-docs`) is a dense two-pane reference for the pinned moss
-contract. It is not a form or a table page, so it has no toolbar: a title, a short header band (spec
-title, version, servers, the pinned-contract note), then the reference itself.
+`web/src/pages/ApiDocs.tsx` (route `/api-docs`) is a long reading page for the pinned moss
+contract: one scrolling column of sections with a sticky outline beside it. It is not a form or a
+table page, so it has no toolbar: a title, a short header band (spec title, version, servers, the
+pinned-contract note), then the reference itself.
 
 - Data comes from `web/src/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
   `npm run gen:docs` (`web/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
@@ -116,20 +117,25 @@ title, version, servers, the pinned-contract note), then the reference itself.
   like `schema.d.ts`. `resolveJsonModule` is on in `tsconfig.app.json` for that import.
 - The pure logic lives in `pages/apiDocsModel.ts` (collect, group, search, `$ref` resolution with
   cycle protection and a depth cap, schema flattening) and is unit-tested. The page renders from it.
-- Shape: a searchable, grouped operation list on the left — grouped by the last resource noun in the
-  path (Health, Metrics, Dashboard, Libraries, Jobs, Activity, Movies, Series, Episodes, Items,
-  Continue watching, Images, Media) — and the selected operation on the right. Method and path in
-  mono, plus `admin`/`user`/`ops` and `x-status` badges. The list is a sticky, independently-scrolling
-  column on a wide screen; its rows are real buttons with `aria-pressed` for the selection.
+- Shape: the right column is every operation in turn, grouped by the last resource noun in the path
+  (Health, Metrics, Dashboard, Libraries, Jobs, Activity, Movies, Series, Episodes, Items, Continue
+  watching, Images, Media), each group under an `h2` and each operation an `article` titled by the spec's
+  `summary`. Methods are not merged: each operation keeps its own section, with its method badge and mono
+  path above the title, plus `admin`/`user`/`ops` and `x-status` badges.
+- Outline: the shared `components/Outline` (`Outline`, two levels: group, then one button per operation,
+  labelled by summary with a mono method badge). It sits in a sticky, independently-scrolling column with the
+  filter box above it. `hooks/useScrollSpy` marks the section under the header (`aria-current="location"`),
+  and a click scrolls to it. The filter hides sections and outline items together.
 - Detail: method badge, mono path, operationId, summary, plain-text paragraphs (no markdown renderer),
   a parameters table, request body, responses (status + description + schema), and auth. Schemas expand
   `$ref` inline, indented, with required marks (ink vs muted), arrays, enums, formats, defaults and
   examples.
-- Deep link: the selected operation lives in the query (`#/api-docs?op=getJob`), defaulting to the
-  first operation; back/forward works. An unknown `op` shows an honest not-found state.
-- Phone (≤860px): the list is full width; choosing an operation shows the detail with a back control
-  to the list. Long paths and schemas wrap inside their own box; there is no horizontal page scroll.
-- The back control is the shared `.btn`. The parameters table is a read-only spec table, not a
+- Deep link: the operation being read lives in the query (`#/api-docs?op=getJob`) and follows the scroll
+  (replace, so back does not walk through every section). Opening a link scrolls to that section. An
+  unknown `op` shows an honest not-found note above the sections.
+- Phone (≤860px): one column; the filter and outline fold into a "Jump to" disclosure above the sections.
+  Long paths and schemas wrap inside their own box; there is no horizontal page scroll.
+- The parameters table is a read-only spec table, not a
   `DataTable`: it has no sort, selection or row actions, so it scrolls inside its own box instead.
 
 ## Dashboard

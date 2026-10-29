@@ -1,7 +1,8 @@
-import { useMemo, useState } from 'react'
+import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { TextInput } from '../components/Fields'
-import { BackIcon } from '../icons'
+import { Outline } from '../components/Outline'
+import { useScrollSpy } from '../hooks/useScrollSpy'
 import { usePhone } from '../hooks/usePhone'
 import openapiJson from '../api/openapi.json'
 import {
@@ -118,14 +119,14 @@ function SurfaceBadges({ tags }: { tags: string[] }) {
 }
 
 function Detail({ op }: { op: ResolvedOperation }) {
-  const titleId = `op-${op.operationId}`
+  const titleId = `title-${op.operationId}`
   return (
-    <div className="api-detail" role="region" aria-labelledby={titleId}>
+    <article className="api-detail" id={`op-${op.operationId}`} role="region" aria-labelledby={titleId}>
       <div className="api-op-head">
         <span className="api-method">{op.method.toUpperCase()}</span>
         <code className="api-path">{op.path}</code>
       </div>
-      <h2 className="api-op-title" id={titleId}>{op.summary || op.operationId}</h2>
+      <h3 className="api-op-title" id={titleId}>{op.summary || op.operationId}</h3>
       <div className="api-op-meta">
         <code className="api-op-id">{op.operationId}</code>
         <SurfaceBadges tags={op.tags} />
@@ -138,7 +139,7 @@ function Detail({ op }: { op: ResolvedOperation }) {
 
       {op.parameters.length > 0 && (
         <section className="api-section">
-          <h3>Parameters</h3>
+          <h4>Parameters</h4>
           <div className="api-table-wrap">
             <table className="api-table">
               <thead>
@@ -171,7 +172,7 @@ function Detail({ op }: { op: ResolvedOperation }) {
 
       {op.requestBody && (
         <section className="api-section">
-          <h3>Request body</h3>
+          <h4>Request body</h4>
           {op.requestBody.required && <span className="sp-meta">required</span>}
           {op.requestBody.contentType && <code className="mono-cell api-content">{op.requestBody.contentType}</code>}
           {op.requestBody.description && <p className="api-desc">{op.requestBody.description}</p>}
@@ -181,7 +182,7 @@ function Detail({ op }: { op: ResolvedOperation }) {
 
       {op.responses.length > 0 && (
         <section className="api-section">
-          <h3>Responses</h3>
+          <h4>Responses</h4>
           <ul className="api-responses">
             {op.responses.map((response) => (
               <li key={response.status} className="api-response">
@@ -198,7 +199,7 @@ function Detail({ op }: { op: ResolvedOperation }) {
       )}
 
       <section className="api-section">
-        <h3>Auth</h3>
+        <h4>Auth</h4>
         {op.security.length === 0 ? (
           <p className="api-auth-none">No credentials needed.</p>
         ) : (
@@ -209,7 +210,7 @@ function Detail({ op }: { op: ResolvedOperation }) {
           </p>
         )}
       </section>
-    </div>
+    </article>
   )
 }
 
@@ -223,6 +224,9 @@ function statusClass(status: string): string {
 
 /* ------------------------------- the page ------------------------------- */
 
+/** The fixed header (68px) plus the gap the sections stop below it; the spy's band starts here. */
+const SPY_OFFSET = 96
+
 export function ApiDocs({ spec = openapiDoc }: { spec?: OpenApiDoc }) {
   const [params, setParams] = useSearchParams()
   const phone = usePhone()
@@ -230,21 +234,75 @@ export function ApiDocs({ spec = openapiDoc }: { spec?: OpenApiDoc }) {
 
   const operations = useMemo(() => collectOperations(spec), [spec])
   const requestedId = params.get('op')
-  const selectedOp = requestedId
-    ? resolveOperation(spec, requestedId)
-    : operations[0] ? resolveOperation(spec, operations[0].operationId) : null
-  const missing = requestedId !== null && selectedOp === null
+  const missing = requestedId !== null && resolveOperation(spec, requestedId) === null
 
   const filtered = useMemo(() => filterOperations(operations, query), [operations, query])
   const groups = useMemo(() => groupOperations(filtered), [filtered])
+  const sections = useMemo(
+    () =>
+      groups.map((group) => ({
+        ...group,
+        resolved: group.operations.flatMap((op) => {
+          const resolved = resolveOperation(spec, op.operationId)
+          return resolved ? [resolved] : []
+        }),
+      })),
+    [groups, spec],
+  )
+  const outline = useMemo(
+    () =>
+      groups.map((group) => ({
+        id: group.id,
+        label: group.label,
+        items: group.operations.map((op) => ({
+          id: `op-${op.operationId}`,
+          label: op.summary || op.operationId,
+          badge: op.method.toUpperCase(),
+        })),
+      })),
+    [groups],
+  )
 
-  const showDetail = phone ? requestedId !== null : true
-  const activeId = selectedOp?.operationId ?? null
+  const [activeId, setActiveId] = useScrollSpy(
+    useMemo(() => outline.flatMap((group) => group.items.map((item) => item.id)), [outline]),
+    SPY_OFFSET,
+  )
 
-  const select = (operationId: string) => setParams({ op: operationId })
-  const backToList = () => setParams({}, { replace: true })
+  // A deep link scrolls to its section once, when the page opens.
+  useEffect(() => {
+    if (requestedId) document.getElementById(`op-${requestedId}`)?.scrollIntoView?.()
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [])
+
+  // The address follows the section being read, so a reload or a shared link lands there.
+  useEffect(() => {
+    if (activeId && activeId !== `op-${requestedId}`) setParams({ op: activeId.slice(3) }, { replace: true })
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [activeId])
+
+  const jump = (id: string) => {
+    setActiveId(id)
+    document.getElementById(id)?.scrollIntoView?.({ behavior: 'smooth', block: 'start' })
+    setParams({ op: id.slice(3) }, { replace: true })
+  }
 
   const servers = (spec.servers ?? []).filter((s) => s.url)
+
+  const filter = (
+    <div className="api-search" role="search" aria-label="Filter operations">
+      <TextInput
+        type="search"
+        value={query}
+        onChange={(event) => setQuery(event.target.value)}
+        placeholder="Filter by path, id or summary"
+        aria-label="Filter operations"
+      />
+      <span className="api-count" aria-live="polite">
+        {filtered.length} of {operations.length}
+      </span>
+    </div>
+  )
+  const nav = <Outline groups={outline} activeId={activeId} onSelect={jump} label="API outline" />
 
   return (
     <div className="api-docs">
@@ -270,73 +328,36 @@ export function ApiDocs({ spec = openapiDoc }: { spec?: OpenApiDoc }) {
         <p className="api-empty">This spec has no operations.</p>
       ) : (
         <div className="api-layout">
-          {(!phone || !showDetail) && (
-            <div className="api-list">
-              <div className="api-search" role="search" aria-label="Filter operations">
-                <TextInput
-                  type="search"
-                  value={query}
-                  onChange={(event) => setQuery(event.target.value)}
-                  placeholder="Filter by path, id or summary"
-                  aria-label="Filter operations"
-                />
-                <span className="api-count" aria-live="polite">
-                  {filtered.length} of {operations.length}
-                </span>
-              </div>
-              <div className="api-groups">
-                {groups.map((group) => (
-                  <section key={group.id} className="api-group" aria-label={group.label}>
-                    <h2 className="api-group-title">{group.label}</h2>
-                    <ul className="api-ops">
-                      {group.operations.map((op) => (
-                        <li key={op.operationId}>
-                          <button
-                            type="button"
-                            className="api-op"
-                            aria-label={`${op.method.toUpperCase()} ${op.path}${op.tags.length ? `, ${op.tags.join(', ')}` : ''}${op.status ? `, ${op.status}` : ''}`}
-                            aria-pressed={op.operationId === activeId}
-                            onClick={() => select(op.operationId)}
-                          >
-                            <span className="api-op-main">
-                              <span className="api-method">{op.method.toUpperCase()}</span>
-                              <code className="api-op-path">{op.path}</code>
-                            </span>
-                            <span className="api-op-tags">
-                              <SurfaceBadges tags={op.tags} />
-                              {op.status && <span className="pill warning">{op.status}</span>}
-                            </span>
-                          </button>
-                        </li>
-                      ))}
-                    </ul>
-                  </section>
-                ))}
-                {filtered.length === 0 && (
-                  <p className="api-empty">No operations match “{query}”.</p>
-                )}
-              </div>
-            </div>
+          {phone ? (
+            <details className="api-jump">
+              <summary>Jump to</summary>
+              {filter}
+              {nav}
+            </details>
+          ) : (
+            <aside className="api-list">
+              {filter}
+              {nav}
+            </aside>
           )}
 
-          {showDetail && (
-            <div className="api-pane">
-              {phone && (
-                <button type="button" className="btn api-back" onClick={backToList}>
-                  <BackIcon />
-                  All operations
-                </button>
-              )}
-              {missing ? (
-                <div className="api-missing">
-                  <p>No operation with id <code>{requestedId}</code> in this spec.</p>
-                  <button type="button" className="btn" onClick={backToList}>Show all operations</button>
-                </div>
-              ) : selectedOp ? (
-                <Detail op={selectedOp} />
-              ) : null}
-            </div>
-          )}
+          <div className="api-pane">
+            {missing && (
+              <div className="api-missing">
+                <p>No operation with id <code>{requestedId}</code> in this spec.</p>
+                <button type="button" className="btn" onClick={() => setParams({}, { replace: true })}>Dismiss</button>
+              </div>
+            )}
+            {sections.map((group) => (
+              <section key={group.id} className="api-group" aria-label={group.label}>
+                <h2 className="api-group-title">{group.label}</h2>
+                {group.resolved.map((op) => (
+                  <Detail key={op.operationId} op={op} />
+                ))}
+              </section>
+            ))}
+            {filtered.length === 0 && <p className="api-empty">No operations match “{query}”.</p>}
+          </div>
         </div>
       )}
     </div>
