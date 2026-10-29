@@ -240,7 +240,8 @@ paths:
 
         A bucket in which the sampler took no sample, because it was not
         running or the reading failed, is `null` in `samples`. `streams` and
-        `transcodes` are omitted until playback counts are recorded.
+        `transcodes` count the open playback sessions at the time of the
+        sample; see `getStreams`.
       tags: [admin]
       security:
         - adminToken: []
@@ -265,6 +266,39 @@ paths:
               schema: { $ref: "#/components/schemas/MetricsHistory" }
         "400":
           $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/streams:
+    get:
+      operationId: getStreams
+      summary: Playback streams
+      description: |
+        The open playback sessions: who is watching what, and whether each one
+        is a direct play (`remux`) or a transcode. The dashboard's `streams`
+        section holds the same body.
+
+        A session opens when a playback is started (`POST /api/v1/items/{id}/playback`)
+        and lasts as long as its signed link is in use. There is no stop call.
+        A session is `idle` after 30 seconds without a request for its media
+        (`MOSS_SESSION_IDLE`), is no longer listed after 5 minutes without one
+        (`MOSS_SESSION_DROP`), and is removed when its link expires, whichever
+        comes first. A request on a still-valid link lists it again. Both gaps
+        are read from the environment when the server starts.
+
+        `active` counts every listed session, idle ones included, and
+        `transcodes` counts those that transcode. `items` is capped at 50,
+        newest first. Sessions are kept in memory, so a restart forgets them.
+
+        Not reported yet: the playback position, the protocol and packager, the
+        source and output streams, and the bitrate. A client address is never
+        sent.
+      tags: [admin]
+      security:
+        - adminToken: []
+      responses:
+        "200":
+          description: The open sessions.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Streams" }
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -2073,8 +2107,67 @@ components:
                 required: [out_bytes_per_s]
                 properties:
                   out_bytes_per_s: { type: number, minimum: 0, description: "Media bytes sent on /video/ per second." }
-              streams: { type: integer, minimum: 0, description: "Viewers admitted. Omitted until recorded." }
-              transcodes: { type: integer, minimum: 0, description: "Transcodes running. Omitted until recorded." }
+              streams: { type: integer, minimum: 0, description: "Open playback sessions, idle ones included. See getStreams." }
+              transcodes: { type: integer, minimum: 0, description: "Open playback sessions that transcode." }
+    Streams:
+      description: |
+        Body of `getStreams`, and the dashboard's `streams` section. `items` is
+        capped at 50; `active` and `transcodes` count every open session.
+      type: object
+      required: [active, transcodes, items]
+      properties:
+        active: { type: integer, minimum: 0, description: "Open sessions, idle ones included." }
+        transcodes: { type: integer, minimum: 0, description: "Open sessions that transcode." }
+        items:
+          type: array
+          maxItems: 50
+          description: Newest first. Empty when no session is open.
+          items: { $ref: "#/components/schemas/StreamSession" }
+    StreamSession:
+      type: object
+      required: [id, user, item, started_at, last_seen_at, idle, mode]
+      properties:
+        id:
+          type: string
+          description: The session id. It is not the link token and opens nothing.
+        user: { $ref: "#/components/schemas/StreamUser" }
+        item: { $ref: "#/components/schemas/StreamItem" }
+        started_at: { type: string, format: date-time }
+        last_seen_at:
+          type: string
+          format: date-time
+          description: The last request for media on the session's link.
+        idle:
+          type: boolean
+          description: No request for the idle gap; see getStreams.
+        mode:
+          type: string
+          enum: [remux, transcode]
+          description: "`remux` is shown as direct play."
+        transcode_reason:
+          type: string
+          enum: [codec_unsupported, quality, burn_subtitle]
+          description: Present only when `mode` is `transcode`.
+    StreamUser:
+      type: object
+      required: [id, name]
+      properties:
+        id: { type: string }
+        name: { type: string, description: "The id until accounts exist." }
+    StreamItem:
+      type: object
+      required: [id, kind, title]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [movie, episode] }
+        title: { type: string, description: "The movie's title, or the episode's." }
+        series_title: { type: string, description: "Episodes only." }
+        season: { type: integer, minimum: 0, description: "Episodes only. 0 is specials." }
+        episode: { type: integer, minimum: 0, description: "Episodes only." }
+        year:
+          type: integer
+          minimum: 1
+          description: "Omitted when unknown. For an episode, the series' year."
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
@@ -2241,13 +2334,4 @@ components:
                 type: string
                 description: Not reported yet, for the same reason as `last_success_at`.
         streams:
-          type: object
-          description: |
-            Playback activity. `active` is the number of viewers currently
-            holding an admission slot for transcoding; a direct-play or remux
-            start is not admitted and not counted. moss keeps no list of
-            sessions. `streams` is listed in `unavailable` when the admission
-            limiter cannot report its count.
-          required: [active]
-          properties:
-            active: { type: integer, minimum: 0 }
+          $ref: "#/components/schemas/Streams"

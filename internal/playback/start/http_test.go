@@ -4,11 +4,13 @@ import (
 	"bytes"
 	"context"
 	"encoding/json"
+	"errors"
 	"fmt"
 	"io"
 	"log/slog"
 	"net/http"
 	"net/http/httptest"
+	"reflect"
 	"strings"
 	"testing"
 	"time"
@@ -26,20 +28,47 @@ const testToken = "SECRETTOKEN"
 
 type fakeSigner struct{}
 
-func (fakeSigner) Issue(string, time.Duration, time.Time) string { return testToken }
+func (fakeSigner) IssueSession(string, string, time.Duration, time.Time) string { return testToken }
+
+// recordingSigner remembers the session claim each link was issued with.
+type recordingSigner struct{ sessionIDs *[]string }
+
+func (s recordingSigner) IssueSession(_, sessionID string, _ time.Duration, _ time.Time) string {
+	*s.sessionIDs = append(*s.sessionIDs, sessionID)
+	return testToken
+}
+
+// fakeSessions records each opened session and returns id, or "sess-1".
+type fakeSessions struct {
+	opened []OpenedSession
+	id     string
+	err    error
+}
+
+func (f *fakeSessions) Open(s OpenedSession, _ time.Time) (string, error) {
+	f.opened = append(f.opened, s)
+	if f.err != nil {
+		return "", f.err
+	}
+	if f.id == "" {
+		return "sess-1", nil
+	}
+	return f.id, nil
+}
 
 type fakeItems struct {
 	files    map[string][]catalog.VideoFile // movie id -> live files
 	episodes map[string][]catalog.VideoFile // episode id -> live files
 	next     map[string]playback.NextEpisode
+	info     map[string]ItemInfo // item id -> display data
 }
 
 func (f fakeItems) ItemFiles(_ context.Context, id string) (ItemFiles, error) {
 	if files, ok := f.files[id]; ok {
-		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files}, nil
+		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files, Info: f.info[id]}, nil
 	}
 	if files, ok := f.episodes[id]; ok {
-		return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files}, nil
+		return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files, Info: f.info[id]}, nil
 	}
 	return ItemFiles{}, catalog.ErrNotFound
 }
@@ -167,11 +196,16 @@ const validBody = `{
 
 func newServer(t *testing.T, items Items, engine Engine, log *slog.Logger, opts ...Option) *httptest.Server {
 	t.Helper()
+	return newServerWith(t, items, engine, log, fakeSigner{}, opts...)
+}
+
+func newServerWith(t *testing.T, items Items, engine Engine, log *slog.Logger, signer Signer, opts ...Option) *httptest.Server {
+	t.Helper()
 	if log == nil {
 		log = slog.New(slog.NewTextHandler(io.Discard, nil))
 	}
 	mux := api.NewMux()
-	New(items, engine, fakeSigner{}, 10*time.Minute, log, opts...).Routes(mux)
+	New(items, engine, signer, 10*time.Minute, log, opts...).Routes(mux)
 	ts := httptest.NewServer(mux)
 	t.Cleanup(ts.Close)
 	return ts
@@ -1473,5 +1507,120 @@ func TestTTLProviderAppliesToNewLinks(t *testing.T) {
 	}
 	if got, want := decodeResponse(t, raw).ExpiresAt, fixed.Add(time.Hour).Format(time.RFC3339); got != want {
 		t.Errorf("expires_at after change = %q, want %q", got, want)
+	}
+}
+
+func TestSessionOpenedForRemux(t *testing.T) {
+	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)
+	sessions := &fakeSessions{}
+	var claims []string
+	ts := newServerWith(t, fakeItems{
+		files: map[string][]catalog.VideoFile{"m1": {probedFile("f1", "", "a.mp4")}},
+		info:  map[string]ItemInfo{"m1": {Title: "Alien", Year: 1979}},
+	}, fakeEngine{}, nil, recordingSigner{sessionIDs: &claims},
+		WithClock(func() time.Time { return fixed }),
+		WithSessions(sessions))
+
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if len(sessions.opened) != 1 {
+		t.Fatalf("opened %d sessions, want 1", len(sessions.opened))
+	}
+	got := sessions.opened[0]
+	want := OpenedSession{
+		UserID:    playback.LocalUser,
+		Kind:      "movie",
+		ItemID:    "m1",
+		Item:      ItemInfo{Title: "Alien", Year: 1979},
+		FileID:    "f1",
+		Mode:      string(vodengine.ModeRemux),
+		ExpiresAt: fixed.Add(10 * time.Minute),
+	}
+	if !reflect.DeepEqual(got, want) {
+		t.Errorf("opened = %+v\nwant %+v", got, want)
+	}
+	if len(claims) != 1 || claims[0] != "sess-1" {
+		t.Errorf("link session claims = %q, want [sess-1]", claims)
+	}
+}
+
+func TestSessionOpenedForTranscodeCarriesReason(t *testing.T) {
+	sessions := &fakeSessions{}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engineWithTranscode(modeAware), nil, WithSessions(sessions))
+
+	status, raw := post(t, ts, "m1", qualityBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	resp := decodeResponse(t, raw)
+	if len(sessions.opened) != 1 {
+		t.Fatalf("opened %d sessions, want 1", len(sessions.opened))
+	}
+	got := sessions.opened[0]
+	if got.Mode != string(vodengine.ModeTranscode) || got.Mode != string(resp.Mode) {
+		t.Errorf("session mode = %q, response mode = %q, want transcode", got.Mode, resp.Mode)
+	}
+	if got.TranscodeReason == "" || got.TranscodeReason != string(resp.TranscodeReason) {
+		t.Errorf("session reason = %q, response reason = %q", got.TranscodeReason, resp.TranscodeReason)
+	}
+}
+
+func TestSessionOpenedForEpisode(t *testing.T) {
+	sessions := &fakeSessions{}
+	ts := newServer(t, fakeItems{
+		episodes: map[string][]catalog.VideoFile{"e1": {probedFile("f1", "", "s01e02.mp4")}},
+		info: map[string]ItemInfo{"e1": {
+			Title: "Pilot", SeriesTitle: "The Show", Season: 1, Episode: 2, Year: 2008,
+		}},
+	}, fakeEngine{}, nil, WithSessions(sessions))
+
+	status, raw := post(t, ts, "e1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if len(sessions.opened) != 1 {
+		t.Fatalf("opened %d sessions, want 1", len(sessions.opened))
+	}
+	got := sessions.opened[0]
+	if got.Kind != "episode" || got.ItemID != "e1" {
+		t.Errorf("kind/item = %q/%q, want episode/e1", got.Kind, got.ItemID)
+	}
+	want := ItemInfo{Title: "Pilot", SeriesTitle: "The Show", Season: 1, Episode: 2, Year: 2008}
+	if got.Item != want {
+		t.Errorf("item = %+v, want %+v", got.Item, want)
+	}
+}
+
+func TestRefusedStartOpensNoSession(t *testing.T) {
+	sessions := &fakeSessions{}
+	admission := &fakeAdmission{admit: func(string, *vodengine.TranscodeSpec) (time.Duration, bool) {
+		return time.Second, false
+	}}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, engineWithTranscode(modeAware), nil, WithAdmission(admission), WithSessions(sessions))
+
+	status, raw := post(t, ts, "m1", qualityBody)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if len(sessions.opened) != 0 {
+		t.Errorf("refused start opened %d sessions, want 0", len(sessions.opened))
+	}
+}
+
+func TestSessionOpenFailureIsServerError(t *testing.T) {
+	sessions := &fakeSessions{err: errors.New("no randomness")}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mp4")},
+	}}, fakeEngine{}, nil, WithSessions(sessions))
+
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusInternalServerError {
+		t.Fatalf("status = %d, body = %s", status, raw)
 	}
 }

@@ -1,0 +1,179 @@
+package streams
+
+import (
+	"encoding/json"
+	"fmt"
+	"io"
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+	"time"
+
+	"github.com/kownip/moss/internal/platform/api"
+)
+
+var now = time.Date(2026, 10, 29, 12, 0, 0, 0, time.UTC)
+
+// fakeSource returns a fixed list of sessions.
+type fakeSource []Session
+
+func (f fakeSource) Sessions(time.Time) []Session { return f }
+
+func session(id, mode string) Session {
+	return Session{
+		ID:         id,
+		User:       User{ID: "local", Name: "local"},
+		Item:       Item{ID: "m-" + id, Kind: "movie", Title: "Alien"},
+		StartedAt:  now,
+		LastSeenAt: now,
+		Mode:       mode,
+	}
+}
+
+func TestBodyCountsAndItems(t *testing.T) {
+	idle := session("c", "transcode")
+	idle.Idle = true
+	idle.TranscodeReason = "quality"
+	src := fakeSource{session("a", "remux"), session("b", "transcode"), idle}
+
+	body := New(src, nil).Body(now)
+	if body.Active != 3 || body.Transcodes != 2 {
+		t.Errorf("active/transcodes = %d/%d, want 3/2", body.Active, body.Transcodes)
+	}
+	if len(body.Items) != 3 || body.Items[0].ID != "a" {
+		t.Fatalf("items = %+v, want the three sessions in source order", body.Items)
+	}
+	if !body.Items[2].Idle || body.Items[2].TranscodeReason != "quality" {
+		t.Errorf("idle transcode item lost its flags: %+v", body.Items[2])
+	}
+}
+
+func TestBodyCapsItemsButCountsAll(t *testing.T) {
+	var src fakeSource
+	for i := 0; i < maxItems+7; i++ {
+		src = append(src, session(fmt.Sprint(i), "transcode"))
+	}
+	body := New(src, nil).Body(now)
+	if body.Active != maxItems+7 || body.Transcodes != maxItems+7 {
+		t.Errorf("active/transcodes = %d/%d, want %d", body.Active, body.Transcodes, maxItems+7)
+	}
+	if len(body.Items) != maxItems {
+		t.Errorf("items = %d, want %d", len(body.Items), maxItems)
+	}
+}
+
+func TestBodyEmptyIsNotNil(t *testing.T) {
+	body := New(fakeSource(nil), nil).Body(now)
+	if body.Items == nil || len(body.Items) != 0 || body.Active != 0 {
+		t.Errorf("empty body = %+v, want no items and a non-nil slice", body)
+	}
+}
+
+func TestEndpointJSON(t *testing.T) {
+	season, episode, year := 1, 0, 2008
+	ep := Session{
+		ID:              "ep",
+		User:            User{ID: "local", Name: "local"},
+		Item:            Item{ID: "e1", Kind: "episode", Title: "Pilot", SeriesTitle: "The Show", Season: &season, Episode: &episode, Year: &year},
+		StartedAt:       now,
+		LastSeenAt:      now,
+		Idle:            true,
+		Mode:            "transcode",
+		TranscodeReason: "burn_subtitle",
+	}
+	mux := api.NewMux()
+	New(fakeSource{ep}, nil).Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/admin/streams")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status = %d", resp.StatusCode)
+	}
+
+	var got struct {
+		Active     int `json:"active"`
+		Transcodes int `json:"transcodes"`
+		Items      []struct {
+			ID   string `json:"id"`
+			Item struct {
+				Kind        string `json:"kind"`
+				SeriesTitle string `json:"series_title"`
+				Season      *int   `json:"season"`
+				Episode     *int   `json:"episode"`
+				Year        *int   `json:"year"`
+			} `json:"item"`
+			Idle            bool   `json:"idle"`
+			Mode            string `json:"mode"`
+			TranscodeReason string `json:"transcode_reason"`
+		} `json:"items"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	if got.Active != 1 || got.Transcodes != 1 || len(got.Items) != 1 {
+		t.Fatalf("body = %+v", got)
+	}
+	item := got.Items[0]
+	if item.Item.Kind != "episode" || item.Item.SeriesTitle != "The Show" || !item.Idle {
+		t.Errorf("item = %+v", item)
+	}
+	if item.Item.Season == nil || *item.Item.Season != 1 || item.Item.Episode == nil || *item.Item.Episode != 0 {
+		t.Errorf("season/episode 1/0 must be sent even when zero: %+v", item.Item)
+	}
+	if item.TranscodeReason != "burn_subtitle" || item.Mode != "transcode" {
+		t.Errorf("mode/reason = %q/%q", item.Mode, item.TranscodeReason)
+	}
+}
+
+func TestEndpointOmitsUnknownFields(t *testing.T) {
+	mux := api.NewMux()
+	New(fakeSource{session("a", "remux")}, nil).Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/admin/streams")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	raw := string(body)
+	for _, key := range []string{`"season"`, `"episode"`, `"year"`, `"transcode_reason"`, `"series_title"`} {
+		if strings.Contains(raw, key) {
+			t.Errorf("movie without %s still sends it: %s", key, raw)
+		}
+	}
+	if strings.Contains(raw, `"address"`) {
+		t.Error("streams must not carry a client address")
+	}
+}
+
+func TestEmptyEndpointListsNothing(t *testing.T) {
+	mux := api.NewMux()
+	New(fakeSource(nil), nil).Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/admin/streams")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	body, err := io.ReadAll(resp.Body)
+	if err != nil {
+		t.Fatalf("read: %v", err)
+	}
+	raw := string(body)
+	if !strings.Contains(raw, `"items":[]`) {
+		t.Errorf("empty items must be [], got %s", raw)
+	}
+}

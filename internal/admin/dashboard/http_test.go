@@ -60,7 +60,7 @@ func sources() Sources {
 		MetadataProviders: func() ([]MetadataProvider, error) {
 			return []MetadataProvider{{Name: "tmdb", Configured: true}}, nil
 		},
-		Streams: func() (Streams, error) { return Streams{Active: 2}, nil },
+		Streams: func() (any, error) { return map[string]any{"active": 2}, nil },
 	}
 }
 
@@ -290,7 +290,7 @@ func TestDashboardNewSectionsFail(t *testing.T) {
 	src.MetadataProviders = func() ([]MetadataProvider, error) {
 		return nil, errors.New("boom")
 	}
-	src.Streams = func() (Streams, error) { return Streams{}, errors.New("boom") }
+	src.Streams = func() (any, error) { return nil, errors.New("boom") }
 
 	status, body := get(t, src, "")
 	if status != 200 {

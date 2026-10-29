@@ -30,6 +30,19 @@ import (
 type ItemFiles struct {
 	OwnerKind string // catalog.OwnerMovie or catalog.OwnerEpisode
 	Files     []catalog.VideoFile
+	// Info is what the playback sessions show about the item. Only the
+	// catalog adapter fills it; a zero value leaves those fields empty.
+	Info ItemInfo
+}
+
+// ItemInfo is the display data of a movie or an episode. For an episode, Year
+// is the series' year.
+type ItemInfo struct {
+	Title       string
+	SeriesTitle string
+	Season      int
+	Episode     int
+	Year        int
 }
 
 // Items supplies the live files of a movie or an episode and, for episodes,
@@ -49,7 +62,25 @@ type Engine interface {
 
 // Signer issues one signed URL path segment per playback.
 type Signer interface {
-	Issue(fileID string, ttl time.Duration, now time.Time) string
+	IssueSession(fileID, sessionID string, ttl time.Duration, now time.Time) string
+}
+
+// Sessions records each playback the start answers, so the streams can list
+// it while the signed link is in use. Open returns the id the link carries.
+type Sessions interface {
+	Open(s OpenedSession, now time.Time) (string, error)
+}
+
+// OpenedSession describes a playback the start has answered.
+type OpenedSession struct {
+	UserID          string
+	Kind            string // "movie" or "episode"
+	ItemID          string
+	Item            ItemInfo
+	FileID          string
+	Mode            string // "remux" or "transcode"
+	TranscodeReason string // set for transcodes only
+	ExpiresAt       time.Time
 }
 
 // Progress is optional saved-position lookup. A nil Progress leaves
@@ -76,6 +107,7 @@ type Handler struct {
 	log       *slog.Logger
 	progress  Progress
 	admission Admission
+	sessions  Sessions
 	ttlFn     func() time.Duration
 	now       func() time.Time
 }
@@ -92,6 +124,12 @@ func WithProgress(p Progress) Option {
 // transcode answers; a remux is never refused.
 func WithAdmission(a Admission) Option {
 	return func(h *Handler) { h.admission = a }
+}
+
+// WithSessions adds the playback session registry. A nil Sessions opens no
+// session, and the link then carries an empty session claim.
+func WithSessions(s Sessions) Option {
+	return func(h *Handler) { h.sessions = s }
 }
 
 // WithTTLProvider makes the link lifetime read at issue time, so a change
@@ -149,24 +187,41 @@ type catalogItems struct {
 }
 
 func (c catalogItems) ItemFiles(ctx context.Context, itemID string) (ItemFiles, error) {
-	if _, err := c.store.GetMovie(ctx, itemID); err == nil {
+	if movie, err := c.store.GetMovie(ctx, itemID); err == nil {
 		files, err := c.store.ListMovieFiles(ctx, itemID)
 		if err != nil {
 			return ItemFiles{}, err
 		}
-		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files}, nil
+		info := ItemInfo{Title: movie.Title, Year: movie.Year}
+		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files, Info: info}, nil
 	} else if !errors.Is(err, catalog.ErrNotFound) {
 		return ItemFiles{}, err
 	}
 
-	if _, err := c.store.GetEpisode(ctx, itemID); err != nil {
+	ep, err := c.store.GetEpisode(ctx, itemID)
+	if err != nil {
 		return ItemFiles{}, err
+	}
+	season, err := c.store.GetSeason(ctx, ep.SeasonID)
+	if err != nil {
+		return ItemFiles{}, fmt.Errorf("start: season of episode %s: %w", itemID, err)
+	}
+	series, err := c.store.GetSeries(ctx, ep.SeriesID)
+	if err != nil {
+		return ItemFiles{}, fmt.Errorf("start: series of episode %s: %w", itemID, err)
 	}
 	files, err := c.store.ListEpisodeFiles(ctx, itemID)
 	if err != nil {
 		return ItemFiles{}, err
 	}
-	return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files}, nil
+	info := ItemInfo{
+		Title:       ep.Title,
+		SeriesTitle: series.Title,
+		Season:      season.Number,
+		Episode:     ep.Number,
+		Year:        series.Year,
+	}
+	return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files, Info: info}, nil
 }
 
 func (c catalogItems) NextEpisode(ctx context.Context, episodeID string) (playback.NextEpisode, bool, error) {
@@ -302,9 +357,50 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	if unavailable == nil {
 		unavailable = []selection.UnavailableTrack{}
 	}
+	var resumeMS *int64
+	if h.progress != nil {
+		if ms, ok := h.progress.ResumePosition(r.Context(), item.OwnerKind, itemID); ok {
+			resumeMS = &ms
+		}
+	}
+	var next *playback.NextEpisode
+	if item.OwnerKind == catalog.OwnerEpisode {
+		n, ok, err := h.items.NextEpisode(r.Context(), itemID)
+		if err != nil {
+			return fmt.Errorf("start: next episode after %s: %w", itemID, err)
+		}
+		if ok {
+			next = &n
+		}
+	}
+	// Admission runs last, once every other answer is ready, so a refusal
+	// leaves no slot behind. A remux is never refused.
+	if sel.Mode == vodengine.ModeTranscode && h.admission != nil {
+		if retryAfter, ok := h.admission.Admit(file.ID, sel.Target.Transcode); !ok {
+			return transcodeBusy(w, retryAfter)
+		}
+	}
+	// The session opens only now, for the same reason: a refused start must
+	// not leave a session behind. Its id is the claim the link carries.
+	var sessionID string
+	if h.sessions != nil {
+		sessionID, err = h.sessions.Open(OpenedSession{
+			UserID:          playback.UserID(r.Context()),
+			Kind:            kindName(item.OwnerKind),
+			ItemID:          itemID,
+			Item:            item.Info,
+			FileID:          file.ID,
+			Mode:            string(sel.Mode),
+			TranscodeReason: string(sel.TranscodeReason),
+			ExpiresAt:       expires,
+		}, now)
+		if err != nil {
+			return fmt.Errorf("start: open session for file %s: %w", file.ID, err)
+		}
+	}
 	// One token serves both URLs, so the signed-link middleware accepts either
 	// and they share the single expires_at.
-	token := h.signer.Issue(file.ID, ttl, now)
+	token := h.signer.IssueSession(file.ID, sessionID, ttl, now)
 	rel := strings.TrimPrefix(location, "/")
 	// A burned-in track is part of the picture, so there is no .ass document
 	// for it. The .ass route is keyed by the item and track, not by the
@@ -314,37 +410,18 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		subtitle = assSubtitle(&info, sel.Subtitle, rel, token)
 	}
 	resp := startResponse{
-		URL:             "/video/" + token + "/" + rel,
-		ExpiresAt:       expires.UTC().Format(time.RFC3339),
-		FileID:          file.ID,
-		Protocol:        sel.Target.Protocol,
-		Packager:        sel.Target.Packager,
-		Mode:            sel.Mode,
-		TranscodeReason: sel.TranscodeReason,
-		Tracks:          trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
-		Subtitle:        subtitle,
-		Unavailable:     unavailable,
-	}
-	if h.progress != nil {
-		if ms, ok := h.progress.ResumePosition(r.Context(), item.OwnerKind, itemID); ok {
-			resp.ResumePositionMS = &ms
-		}
-	}
-	if item.OwnerKind == catalog.OwnerEpisode {
-		next, ok, err := h.items.NextEpisode(r.Context(), itemID)
-		if err != nil {
-			return fmt.Errorf("start: next episode after %s: %w", itemID, err)
-		}
-		if ok {
-			resp.NextEpisode = &next
-		}
-	}
-	// Admission runs last, once every other answer is ready, so a refusal
-	// leaves no slot behind. A remux is never refused.
-	if sel.Mode == vodengine.ModeTranscode && h.admission != nil {
-		if retryAfter, ok := h.admission.Admit(file.ID, sel.Target.Transcode); !ok {
-			return transcodeBusy(w, retryAfter)
-		}
+		URL:              "/video/" + token + "/" + rel,
+		ExpiresAt:        expires.UTC().Format(time.RFC3339),
+		FileID:           file.ID,
+		Protocol:         sel.Target.Protocol,
+		Packager:         sel.Target.Packager,
+		Mode:             sel.Mode,
+		TranscodeReason:  sel.TranscodeReason,
+		Tracks:           trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
+		Subtitle:         subtitle,
+		Unavailable:      unavailable,
+		ResumePositionMS: resumeMS,
+		NextEpisode:      next,
 	}
 	api.WriteJSON(w, http.StatusOK, resp)
 	return nil

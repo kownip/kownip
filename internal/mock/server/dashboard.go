@@ -158,7 +158,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 		body["metadata_providers"] = providerList
 	}
 	if !omitted("streams") {
-		body["streams"] = map[string]any{"active": view.streams}
+		body["streams"] = mockStreams(view.streams, time.Now().UTC())
 	}
 	api.WriteJSON(w, http.StatusOK, body)
 	return nil

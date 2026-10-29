@@ -49,6 +49,7 @@ var scenarios = []scenario{
 	{
 		name:        "healthy",
 		description: "A fresh server with healthy scans and metadata refreshes.",
+		streams:     3,
 	},
 	{
 		name:        "slow-scan",

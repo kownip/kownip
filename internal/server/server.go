@@ -17,6 +17,7 @@ import (
 	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
+	"github.com/kownip/moss/internal/admin/streams"
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
@@ -49,11 +50,14 @@ func New(a *app.App) *Server {
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackLinkTTL(), log,
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log)),
 		start.WithAdmission(a.TranscodeLimit),
-		start.WithTTLProvider(a.PlaybackLinkTTL)).Routes(mux)
+		start.WithTTLProvider(a.PlaybackLinkTTL),
+		start.WithSessions(startSessions{a.Sessions})).Routes(mux)
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 	a.Activity.Routes(mux)
 	settings.New(a.Settings, log).Routes(adminRouter{mux})
 	metricshistory.New(a.History, log).Routes(adminRouter{mux})
+	streamsSection := streams.New(sessionViews{a.Sessions}, log)
+	streamsSection.Routes(adminRouter{mux})
 	dashboard.New(dashboard.Sources{
 		Ping:          a.DB.PingContext,
 		Libraries:     a.Store.ListLibraries,
@@ -82,8 +86,8 @@ func New(a *app.App) *Server {
 			}
 			return providers, nil
 		},
-		Streams: func() (dashboard.Streams, error) {
-			return dashboard.Streams{Active: a.TranscodeLimit.Active()}, nil
+		Streams: func() (any, error) {
+			return streamsSection.Body(time.Now()), nil
 		},
 	}, log).Routes(mux)
 
@@ -91,8 +95,9 @@ func New(a *app.App) *Server {
 	// valid signed token as its first segment; the middleware checks it and
 	// strips it. vod's own Authorizer stays allow-all until accounts exist.
 	// The byte counter sits inside the signer, so only media answered by vod is
-	// counted, not the 401s the signer writes.
-	mux.Handle("/video/", http.StripPrefix("/video", a.Signer.Middleware(a.MediaBytes.Wrap(a.Engine.Handler()))))
+	// counted, not the 401s the signer writes. The session tracker sits between
+	// them: it needs the verified claim and sets the per-session byte sink.
+	mux.Handle("/video/", http.StripPrefix("/video", a.Signer.Middleware(trackSessions(a.Sessions, a.MediaBytes.Wrap(a.Engine.Handler())))))
 	// Anything else under /api/ is a JSON 404, never an HTML page.
 	mux.Handle("/api/", api.Handle(func(http.ResponseWriter, *http.Request) error {
 		return api.NotFound("no such endpoint")
