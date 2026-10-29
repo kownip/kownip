@@ -15,6 +15,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 )
 
 const maxNameLen = 200
@@ -23,6 +24,15 @@ type Handler struct {
 	store *catalog.Store
 	log   *slog.Logger
 	del   *deleteConfig
+	// access limits list and get to the libraries the user may see; nil
+	// shows every library.
+	access identity.Access
+}
+
+// WithAccess limits the library list and detail to what a lets the user see.
+func (h *Handler) WithAccess(a identity.Access) *Handler {
+	h.access = a
+	return h
 }
 
 func New(store *catalog.Store, log *slog.Logger) *Handler {
@@ -99,8 +109,15 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	for _, c := range counts {
 		byID[c.LibraryID] = c
 	}
+	visible, err := identity.Visible(r.Context(), h.access)
+	if err != nil {
+		return err
+	}
 	items := make([]LibraryJSON, 0, len(libs))
 	for _, l := range libs {
+		if !visible(l.ID) {
+			continue
+		}
 		c, ok := byID[l.ID]
 		if !ok {
 			c = catalog.LibraryCounts{LibraryID: l.ID}
@@ -118,6 +135,11 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	}
 	if err != nil {
 		return err
+	}
+	if ok, err := identity.CanSee(r.Context(), h.access, l.ID); err != nil {
+		return err
+	} else if !ok {
+		return api.NotFound("library not found")
 	}
 	counts, err := h.store.LibraryCountsFor(r.Context(), l.ID)
 	if err != nil {

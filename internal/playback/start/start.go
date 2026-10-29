@@ -21,6 +21,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 	"github.com/kownip/moss/internal/playback"
 	"github.com/kownip/moss/internal/playback/selection"
 	"github.com/kownip/moss/internal/vodengine"
@@ -138,6 +139,8 @@ type Handler struct {
 	progress  Progress
 	admission Admission
 	sessions  Sessions
+	access    identity.Access
+	owners    OwnerLibraries
 	ttlFn     func() time.Duration
 	now       func() time.Time
 }
@@ -148,6 +151,18 @@ type Option func(*Handler)
 // WithProgress adds saved-position lookup.
 func WithProgress(p Progress) Option {
 	return func(h *Handler) { h.progress = p }
+}
+
+// OwnerLibraries maps an item to the library that holds it. *catalog.Store
+// implements it.
+type OwnerLibraries interface {
+	OwnerLibraryID(ctx context.Context, ownerKind, ownerID string) (string, error)
+}
+
+// WithAccess makes the endpoint answer 404 for an item in a library the user
+// may not see, before any link is issued.
+func WithAccess(a identity.Access, owners OwnerLibraries) Option {
+	return func(h *Handler) { h.access, h.owners = a, owners }
 }
 
 // WithAdmission adds the transcode admission limiter. It applies only to
@@ -347,6 +362,21 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 			return api.NotFound("item not found")
 		}
 		return fmt.Errorf("start: resolve item %s: %w", itemID, err)
+	}
+	if h.access != nil {
+		libraryID, err := h.owners.OwnerLibraryID(r.Context(), item.OwnerKind, itemID)
+		if err != nil && !errors.Is(err, catalog.ErrNotFound) {
+			return fmt.Errorf("start: library of item %s: %w", itemID, err)
+		}
+		ok := false
+		if err == nil {
+			if ok, err = identity.CanSee(r.Context(), h.access, libraryID); err != nil {
+				return err
+			}
+		}
+		if !ok {
+			return api.NotFound("item not found")
+		}
 	}
 	if len(item.Files) == 0 {
 		return api.Conflict("no_playable_file", "%s has no files", kindName(item.OwnerKind))

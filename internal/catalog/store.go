@@ -288,3 +288,30 @@ func (s *Store) FindMovie(ctx context.Context, libraryID, title string, year int
 	}
 	return m, nil
 }
+
+// OwnerLibraryID returns the library that holds the movie, series, season or
+// episode ownerID. A missing owner, or an unknown kind, reports ErrNotFound.
+func (s *Store) OwnerLibraryID(ctx context.Context, ownerKind, ownerID string) (string, error) {
+	var query string
+	switch ownerKind {
+	case OwnerMovie:
+		query = "SELECT library_id FROM movies WHERE id = ?"
+	case OwnerSeries:
+		query = "SELECT library_id FROM series WHERE id = ?"
+	case OwnerSeason:
+		query = "SELECT s.library_id FROM seasons n JOIN series s ON s.id = n.series_id WHERE n.id = ?"
+	case OwnerEpisode:
+		query = "SELECT s.library_id FROM episodes e JOIN series s ON s.id = e.series_id WHERE e.id = ?"
+	default:
+		return "", ErrNotFound
+	}
+	var id string
+	err := s.conn.QueryRowContext(ctx, s.q(query), ownerID).Scan(&id)
+	if errors.Is(err, sql.ErrNoRows) {
+		return "", ErrNotFound
+	}
+	if err != nil {
+		return "", fmt.Errorf("catalog: owner library: %w", err)
+	}
+	return id, nil
+}

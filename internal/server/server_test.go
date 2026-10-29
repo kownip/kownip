@@ -746,6 +746,7 @@ func TestServesARealFileEndToEnd(t *testing.T) {
 	e := &env{t: t, app: a, logs: &bytes.Buffer{}}
 	e.ts = httptest.NewServer(New(a))
 	t.Cleanup(e.ts.Close)
+	e.token = e.signIn("admin", true)
 
 	status, lib, _ := e.call("POST", "/api/v1/libraries", obj{"name": "Films", "kind": "movies", "root_path": root})
 	if status != 201 {

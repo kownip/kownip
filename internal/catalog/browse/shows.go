@@ -95,6 +95,9 @@ func (h *Handler) getSeries(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := h.guardLibrary(ctx, ser.LibraryID, "series not found"); err != nil {
+		return err
+	}
 	ratings, err := decodeRatings(ser.Ratings)
 	if err != nil {
 		return err
@@ -196,6 +199,9 @@ func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) error {
 		}
 		return err
 	}
+	if err := h.guardOwner(ctx, catalog.OwnerSeason, seasonID, "season not found"); err != nil {
+		return err
+	}
 	episodes, err := h.store.ListEpisodes(ctx, seasonID)
 	if err != nil {
 		return err
@@ -257,6 +263,9 @@ func (h *Handler) getEpisode(w http.ResponseWriter, r *http.Request) error {
 		return api.NotFound("episode not found")
 	}
 	if err != nil {
+		return err
+	}
+	if err := h.guardOwner(ctx, catalog.OwnerEpisode, id, "episode not found"); err != nil {
 		return err
 	}
 	series, err := h.store.GetSeries(ctx, ep.SeriesID)

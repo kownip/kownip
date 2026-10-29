@@ -1,6 +1,7 @@
 package progress
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -10,12 +11,16 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 	"github.com/kownip/moss/internal/playback"
 )
 
 const (
 	defaultLimit = 20
 	maxLimit     = 100
+	// maxContinueScan bounds how many entries continue-watching reads while
+	// skipping those in libraries the user cannot see.
+	maxContinueScan = 500
 )
 
 // Handler serves the watch-progress and continue-watching endpoints.
@@ -23,6 +28,55 @@ type Handler struct {
 	store *Store
 	items Items
 	log   *slog.Logger
+
+	access identity.Access
+	owners OwnerLibraries
+}
+
+// OwnerLibraries maps an item to the library that holds it. *catalog.Store
+// implements it.
+type OwnerLibraries interface {
+	OwnerLibraryID(ctx context.Context, ownerKind, ownerID string) (string, error)
+}
+
+// WithAccess hides the progress of items in libraries the user may not see:
+// those routes answer 404 as for a missing item, and continue-watching leaves
+// such items out.
+func (h *Handler) WithAccess(a identity.Access, owners OwnerLibraries) *Handler {
+	h.access, h.owners = a, owners
+	return h
+}
+
+// canSeeItem reports whether the user may see the item of the given kind.
+func (h *Handler) canSeeItem(ctx context.Context, visible func(string) bool, kind, id string) (bool, error) {
+	libraryID, err := h.owners.OwnerLibraryID(ctx, kind, id)
+	if errors.Is(err, catalog.ErrNotFound) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	return visible(libraryID), nil
+}
+
+// guardItem answers the not-found error of a missing item when the user may
+// not see it.
+func (h *Handler) guardItem(ctx context.Context, kind, id string) error {
+	if h.access == nil {
+		return nil
+	}
+	visible, err := identity.Visible(ctx, h.access)
+	if err != nil {
+		return err
+	}
+	ok, err := h.canSeeItem(ctx, visible, kind, id)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return api.NotFound("item %q not found", id)
+	}
+	return nil
 }
 
 // New builds a progress handler. log may be nil, which suppresses logging.
@@ -84,6 +138,9 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 	if !exists {
 		return api.NotFound("item %q not found", id)
 	}
+	if err := h.guardItem(ctx, kind, id); err != nil {
+		return err
+	}
 	if body.FileID != "" {
 		ok, err := h.items.FileExists(ctx, kind, id, body.FileID)
 		if err != nil {
@@ -131,6 +188,9 @@ func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
 	if !exists {
 		return api.NotFound("item %q not found", id)
 	}
+	if err := h.guardItem(ctx, kind, id); err != nil {
+		return err
+	}
 	if err := h.store.Delete(ctx, playback.UserID(ctx), kind, id); err != nil {
 		return err
 	}
@@ -147,6 +207,9 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	}
 	if !exists {
 		return api.NotFound("item %q not found", id)
+	}
+	if err := h.guardItem(ctx, kind, id); err != nil {
+		return err
 	}
 	stored, err := h.store.Get(ctx, playback.UserID(ctx), kind, id)
 	if errors.Is(err, ErrNotFound) {
@@ -188,14 +251,36 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 	}
 
 	ctx := r.Context()
-	entries, err := h.store.ListContinue(ctx, playback.UserID(ctx), limit)
+	// Entries in libraries the user cannot see are dropped after the query, so
+	// read further than limit and stop once limit items are kept.
+	fetch := limit
+	if h.access != nil {
+		fetch = maxContinueScan
+	}
+	visible, err := identity.Visible(ctx, h.access)
 	if err != nil {
 		return err
 	}
-	items := make([]continueItem, 0, len(entries))
+	entries, err := h.store.ListContinue(ctx, playback.UserID(ctx), fetch)
+	if err != nil {
+		return err
+	}
+	items := make([]continueItem, 0, limit)
 	for _, e := range entries {
+		if len(items) == limit {
+			break
+		}
 		if e.OwnerKind != KindMovie && e.OwnerKind != KindEpisode {
 			continue
+		}
+		if h.access != nil {
+			ok, err := h.canSeeItem(ctx, visible, e.OwnerKind, e.OwnerID)
+			if err != nil {
+				return err
+			}
+			if !ok {
+				continue
+			}
 		}
 		summary, err := h.items.Summary(ctx, e.OwnerKind, e.OwnerID)
 		if errors.Is(err, catalog.ErrNotFound) {

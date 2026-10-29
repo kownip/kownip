@@ -22,6 +22,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 )
 
 const (
@@ -34,6 +35,43 @@ type Handler struct {
 	store   *catalog.Store
 	dataDir string
 	log     *slog.Logger
+	access  identity.Access
+}
+
+// WithAccess limits what the handler shows to the libraries a is willing to
+// show the signed-in user. Everything outside them answers as if it did not
+// exist. A nil a shows everything.
+func (h *Handler) WithAccess(a identity.Access) *Handler {
+	h.access = a
+	return h
+}
+
+// guardLibrary answers 404 with msg when the user may not see libraryID.
+func (h *Handler) guardLibrary(ctx context.Context, libraryID, msg string) error {
+	ok, err := identity.CanSee(ctx, h.access, libraryID)
+	if err != nil {
+		return err
+	}
+	if !ok {
+		return api.NotFound("%s", msg)
+	}
+	return nil
+}
+
+// guardOwner is guardLibrary for the library that holds an item. The message
+// is the one a missing item gets, so the two cases look alike.
+func (h *Handler) guardOwner(ctx context.Context, ownerKind, ownerID, msg string) error {
+	if h.access == nil {
+		return nil
+	}
+	libraryID, err := h.store.OwnerLibraryID(ctx, ownerKind, ownerID)
+	if errors.Is(err, catalog.ErrNotFound) {
+		return api.NotFound("%s", msg)
+	}
+	if err != nil {
+		return err
+	}
+	return h.guardLibrary(ctx, libraryID, msg)
 }
 
 func New(store *catalog.Store, dataDir string, log *slog.Logger) *Handler {
@@ -114,6 +152,9 @@ func (h *Handler) listTitles(w http.ResponseWriter, r *http.Request) error {
 		if errors.Is(err, catalog.ErrNotFound) {
 			return api.NotFound("library not found")
 		}
+		return err
+	}
+	if err := h.guardLibrary(r.Context(), libraryID, "library not found"); err != nil {
 		return err
 	}
 
@@ -288,6 +329,9 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	if err := h.guardLibrary(ctx, m.LibraryID, "movie not found"); err != nil {
+		return err
+	}
 	ratings, err := decodeRatings(m.Ratings)
 	if err != nil {
 		return err
@@ -427,6 +471,9 @@ var imageTypes = map[string]string{
 func (h *Handler) serveImage(ownerKind, kind string) api.HandlerFunc {
 	return func(w http.ResponseWriter, r *http.Request) error {
 		id := r.PathValue("id")
+		if err := h.guardOwner(r.Context(), ownerKind, id, "image not found"); err != nil {
+			return err
+		}
 		images, err := h.store.ListImages(r.Context(), ownerKind, id)
 		if err != nil {
 			return err

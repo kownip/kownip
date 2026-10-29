@@ -48,17 +48,18 @@ func New(a *app.App) *Server {
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
 	mux.Handle("GET /metrics", a.Metrics.Handler())
-	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).Routes(gated)
-	browse.New(a.Store, a.Config.DataDir, log).Routes(gated)
+	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).WithAccess(a.Access).Routes(gated)
+	browse.New(a.Store, a.Config.DataDir, log).WithAccess(a.Access).Routes(gated)
 	a.Scans.Routes(gated)
 	a.Metadata.Routes(gated)
 	a.Jobs.Routes(gated)
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackLinkTTL(), log,
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log)),
+		start.WithAccess(a.Access, a.Store),
 		start.WithAdmission(a.TranscodeLimit),
 		start.WithTTLProvider(a.PlaybackLinkTTL),
 		start.WithSessions(startSessions{a.Sessions})).Routes(gated)
-	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(gated)
+	progress.New(a.Progress, progress.CatalogItems(a.Store), log).WithAccess(a.Access, a.Store).Routes(gated)
 	a.Activity.Routes(gated)
 	settings.New(a.Settings, log).Routes(gated)
 	metricshistory.New(a.History, log).Routes(gated)
