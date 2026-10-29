@@ -119,6 +119,7 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /metrics", http.HandlerFunc(s.metrics))
 	r.Handle("GET /api/v1/admin/dashboard", api.Handle(s.dashboard, s.log))
 	r.Handle("GET /api/v1/admin/config", api.Handle(s.getConfig, s.log))
+	r.Handle("GET /api/v1/admin/metrics", api.Handle(s.metricsHistory, s.log))
 	r.Handle("PATCH /api/v1/admin/config", api.Handle(s.patchConfig, s.log))
 
 	r.Handle("GET /api/v1/libraries", api.Handle(s.listLibraries, s.log))

@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/catalog/metadata"
@@ -68,6 +69,10 @@ type App struct {
 	// MediaBytes counts the media bytes the /video/ handler writes. The
 	// metrics endpoint reports the same total as moss_media_bytes_sent_total.
 	MediaBytes *mediabytes.Counter
+	// History holds the samples the metrics history endpoint serves. The
+	// sampler writes one every 10 s from New until Close; history is lost on
+	// restart.
+	History *metricshistory.Ring
 	// TranscodeLimit is the transcode admission limiter the playback endpoint
 	// consults. It counts viewers and tracks vod's running processes.
 	TranscodeLimit *admission.Limiter
@@ -83,6 +88,7 @@ type App struct {
 
 	ownsEngine    bool
 	stopScheduler func()
+	stopSampler   func()
 	playbackTTL   atomic.Int64 // nanoseconds; read at link issue time
 }
 
@@ -166,6 +172,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	registry := metrics.New()
 	transcodeHook, transcodeRejected := recordTranscodes(registry)
 	mediaBytes := recordMediaBytes(registry)
+	history := metricshistory.NewRing()
+	sampler := metricshistory.NewSampler(history, metricshistory.NewCPU(), mediaBytes, logger)
+	sampler.OnSample = recordProcessCPU(registry)
 	limit := admission.New(cfg.TranscodeMaxStreams, cfg.TranscodeMaxConcurrent, ttl,
 		admission.WithOnReject(transcodeRejected))
 
@@ -226,6 +235,8 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	// Periodic rescans only start scans; a metadata refresh stays manual.
 	stopScheduler := scan.NewScheduler(store, scans, logger).Start(context.Background())
 
+	stopSampler := sampler.Start(context.Background())
+
 	a := &App{
 		Config:   cfg,
 		Logger:   logger,
@@ -241,6 +252,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Activity:   recorder,
 		Metrics:    registry,
 		MediaBytes: mediaBytes,
+		History:    history,
 
 		TranscodeLimit:    limit,
 		MetadataProviders: providerInfos,
@@ -248,6 +260,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,
+		stopSampler:   stopSampler,
 	}
 	a.playbackTTL.Store(int64(ttl))
 	a.Settings = settings.NewService(envCfg, settingsStore, settingsApplier{
@@ -349,6 +362,7 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 // then the activity recorder and the database. The recorder goes first after
 // the engine so hooks fired during engine shutdown still land.
 func (a *App) Close() error {
+	a.stopSampler()
 	a.stopScheduler()
 	a.Jobs.Close()
 	var engineErr error

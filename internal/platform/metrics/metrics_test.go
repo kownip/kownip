@@ -100,6 +100,18 @@ func TestLabelCountMismatchPanics(t *testing.T) {
 	c.WithLabelValues("only-one")
 }
 
+func TestFloatCounterWritesFraction(t *testing.T) {
+	r := newTestRegistry()
+	cpu := r.NewFloatCounter("app_cpu_seconds_total", "CPU.")
+	cpu.Set(12.5)
+	cpu.Set(13.25)
+
+	want := "# HELP app_cpu_seconds_total CPU.\n# TYPE app_cpu_seconds_total counter\napp_cpu_seconds_total 13.25\n"
+	if got := expose(t, r); got != want {
+		t.Errorf("exposition =\n%s\nwant\n%s", got, want)
+	}
+}
+
 func TestDuplicateNamePanics(t *testing.T) {
 	r := newTestRegistry()
 	r.NewGauge("app_x", "x")
