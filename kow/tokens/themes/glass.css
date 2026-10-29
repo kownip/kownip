@@ -25,7 +25,8 @@
   --mat-rail-radius: var(--radius-chrome);
   --mat-rail-fallback: var(--glass-fallback);
 
-  /* menu: dropdowns and the confirmation dialog. Heavy glass, so the backdrop only tints it. */
+  /* menu: dropdowns and the confirmation dialog. Heavy glass, so the backdrop only tints it. The
+     dialog migrates from its lighter glass (no blur, card radius) to this recipe. */
   --mat-menu-fill: var(--glass-heavy);
   --mat-menu-base: var(--glass-heavy-base);
   --mat-menu-blur: var(--glass-heavy-blur);
@@ -45,7 +46,7 @@
   --mat-sheet-radius: var(--radius-panel);
   --mat-sheet-fallback: var(--glass-fallback);
 
-  /* toast: toasts, tooltips and the phone's floating toolbar group. The lighter menu glass. */
+  /* toast: toasts and the phone's floating toolbar group. The lighter menu glass. */
   --mat-toast-fill: var(--glass-menu);
   --mat-toast-base: var(--glass-menu-base);
   --mat-toast-blur: var(--glass-blur);
@@ -54,6 +55,17 @@
   --mat-toast-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
   --mat-toast-radius: var(--radius-nested);
   --mat-toast-fallback: var(--glass-fallback);
+
+  /* tip: tooltips in the rail and the toolbar. The rail's opaque 17,17,17 is canonical; the toolbar
+     tip uses the menu fill instead and has no blur. */
+  --mat-tip-fill: rgba(17, 17, 17, 0.94);
+  --mat-tip-base: transparent;
+  --mat-tip-blur: none;
+  --mat-tip-line: var(--glass-line);
+  --mat-tip-edge: transparent;
+  --mat-tip-shadow: none;
+  --mat-tip-radius: var(--radius-item);
+  --mat-tip-fallback: var(--surface);
 
   /* control: the lit small surfaces inside chrome: tab and rail capsules, icon buttons, the search
      field, the avatar. The role is the base fill; hover and selection are stronger states. */

@@ -14,7 +14,8 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 | `rail` | glass | `Sidebar` (`.rail`, its items, `.rail-pill`, `.rail-toggle`) |
 | `menu` | glass | `Menu`; the confirmation dialog (`ConfirmDialog`) |
 | `sheet` | glass | `Drawer` |
-| `toast` | glass | `Toast`; tooltips in `Toolbar` and `Sidebar`; the phone's floating toolbar group |
+| `toast` | glass | `Toast`; the phone's floating toolbar group |
+| `tip` | glass | Tooltips in `Toolbar` and `Sidebar` |
 | `control` | glass | `Tabs` (capsule and pill); lit icon buttons in `Header`, `Toolbar` and `Menu`; the header search field and avatar; the rail pill |
 | `panel` | content | `Surface` panel, `Panel`; the list pages' section panels |
 | `tile` | content | `Surface` tile, `Tile`; `PosterGrid` posters |
@@ -23,6 +24,14 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 
 `well` is in the contract because it is a distinct darker content material used in several places,
 not a variation of `panel`.
+
+**ConfirmDialog.** The confirmation dialog maps to `menu`. When it migrates, it takes the menu's
+heavy glass, `blur(56px) saturate(1.6)` and `--radius-chrome`, replacing today's lighter menu glass
+with no blur and `--radius-card`. That visual change is accepted.
+
+**Tips.** The rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill. The toolbar tip
+uses the menu fill over the menu base instead (and no blur); it will take the rail tooltip's
+material when migrated.
 
 ## Properties
 

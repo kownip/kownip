@@ -11,6 +11,7 @@ export const MATERIAL_ROLES = [
   'menu',
   'sheet',
   'toast',
+  'tip',
   'control',
   // content: the quiet surface on the page
   'panel',
