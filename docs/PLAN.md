@@ -636,14 +636,18 @@ fixture user.
   the capability matrix. A priority once software transcode works.
 - vod-dependent: transcode (B6), thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
-## Open questions for the user
+## Decisions
 
-0. Transcode (merged as Phase 8): which packager does selection try first, `hls+fmp4` (proposed) or `hls+mpegts`? And
-   does moss count viewers for the admission cap (proposed), or only vod's ffmpeg-process cap?
+Decided 2026-10-29, all matching what shipped:
 
-1. Playback link TTL: 6h default shipped (`MOSS_PLAYBACK_LINK_TTL`). Still open: should links be refreshable?
-2. Playback session idle time (10.8, shipped with the proposal as MOSS_SESSION_IDLE/MOSS_SESSION_DROP; confirm; proposed 30 s idle, 5 min drop; this is about a viewer who stopped
-   fetching segments, not about job length). Job concurrency is settled: per kind, no job timeout, one
-   `MOSS_JOB_CONCURRENCY` for now.
-3. Directory browsing (10.9): decided 2026-10-29: the whole filesystem, no allowlist (in Docker the mounts are the
-   allowlist); loopback-only until auth.
+- Transcode tries `hls+fmp4` first and falls back to `hls+mpegts` (`transcodeOrder` in `internal/playback/selection`).
+- moss counts viewers for the admission cap (`MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`), on top
+  of vod's own ffmpeg cap.
+- Playback links are not refreshable: the TTL stays 6h (`MOSS_PLAYBACK_LINK_TTL`) and a client that needs a new
+  link starts playback again.
+- Playback session idle 30 s and drop 5 min stay (`MOSS_SESSION_IDLE`, `MOSS_SESSION_DROP`). Job concurrency is
+  per kind with no job timeout (`MOSS_JOB_CONCURRENCY`).
+- Directory browsing (10.9): the whole filesystem, no allowlist (in Docker the mounts are the allowlist);
+  loopback-only until auth.
+
+No open questions remain.
