@@ -243,6 +243,12 @@ func TestPurgeRemoved(t *testing.T) {
 	if err := s.SaveProviderData(ctx, gone.ID, "tmdb", time.UnixMilli(1), []byte(`{}`)); err != nil {
 		t.Fatal(err)
 	}
+	for _, id := range []string{gone.ID, shared.ID} {
+		if _, err := s.conn.ExecContext(ctx, s.q(
+			"INSERT INTO watch_progress (user_id, owner_kind, owner_id, position_ms, duration_ms, updated_at) VALUES ('u', 'movie', ?, 1, 2, 3)"), id); err != nil {
+			t.Fatal(err)
+		}
+	}
 	goneFile := mustFile(t, s, lib, gone, "gone.mkv", []Track{{Type: "audio", Number: 1}})
 	sharedOld := mustFile(t, s, lib, shared, "shared-1080p.mkv", nil)
 	mustFile(t, s, lib, shared, "shared-4k.mkv", nil)
@@ -271,6 +277,12 @@ func TestPurgeRemoved(t *testing.T) {
 	}
 	if got := count("SELECT COUNT(*) FROM movie_provider_data WHERE movie_id = ?", gone.ID); got != 0 {
 		t.Errorf("provider data of purged movie = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM watch_progress WHERE owner_id = ?", gone.ID); got != 0 {
+		t.Errorf("progress of purged movie = %d, want 0", got)
+	}
+	if got := count("SELECT COUNT(*) FROM watch_progress WHERE owner_id = ?", shared.ID); got != 1 {
+		t.Errorf("progress of surviving movie = %d, want 1", got)
 	}
 	if got := count("SELECT COUNT(*) FROM tracks"); got != 0 {
 		t.Errorf("tracks of purged file = %d, want 0", got)

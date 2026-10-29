@@ -256,6 +256,7 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 		for _, stmt := range []string{
 			"DELETE FROM external_ids WHERE owner_kind = ? AND owner_id = ?",
 			"DELETE FROM images WHERE owner_kind = ? AND owner_id = ?",
+			"DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id = ?",
 		} {
 			if _, err := tx.ExecContext(ctx, s.q(stmt), o.kind, o.id); err != nil {
 				return 0, fmt.Errorf("catalog: purge: %w", err)
