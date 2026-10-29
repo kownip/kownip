@@ -1707,3 +1707,87 @@ func TestSessionOpenFailureIsServerError(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", status, raw)
 	}
 }
+
+// clientNameBody starts playback with the given client_name, JSON-quoted so
+// that any text, including spaces and non-ASCII, is sent as the client sent it.
+func clientNameBody(t *testing.T, name string) string {
+	t.Helper()
+	quoted, err := json.Marshal(name)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return `{"client_name":` + string(quoted) + `,` + validBody[1:]
+}
+
+func TestClientNameTrimmedIntoSession(t *testing.T) {
+	sessions := &fakeSessions{}
+	ts := newServer(t, fakeItems{
+		files: map[string][]catalog.VideoFile{"m1": {probedFile("f1", "", "a.mp4")}},
+	}, fakeEngine{}, nil, WithSessions(sessions))
+
+	status, raw := post(t, ts, "m1", clientNameBody(t, "  Living room TV \t"))
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if len(sessions.opened) != 1 {
+		t.Fatalf("opened %d sessions, want 1", len(sessions.opened))
+	}
+	if got := sessions.opened[0].ClientName; got != "Living room TV" {
+		t.Errorf("ClientName = %q, want %q", got, "Living room TV")
+	}
+}
+
+func TestClientNameBlankIsAbsent(t *testing.T) {
+	for _, body := range []string{validBody, clientNameBody(t, ""), clientNameBody(t, " \t ")} {
+		sessions := &fakeSessions{}
+		ts := newServer(t, fakeItems{
+			files: map[string][]catalog.VideoFile{"m1": {probedFile("f1", "", "a.mp4")}},
+		}, fakeEngine{}, nil, WithSessions(sessions))
+
+		status, raw := post(t, ts, "m1", body)
+		if status != http.StatusOK {
+			t.Fatalf("status = %d, body = %s", status, raw)
+		}
+		if len(sessions.opened) != 1 {
+			t.Fatalf("opened %d sessions, want 1", len(sessions.opened))
+		}
+		if got := sessions.opened[0].ClientName; got != "" {
+			t.Errorf("ClientName = %q, want empty", got)
+		}
+	}
+}
+
+func TestClientNameLengthIsCountedInRunes(t *testing.T) {
+	ts := newServer(t, fakeItems{
+		files: map[string][]catalog.VideoFile{"m1": {probedFile("f1", "", "a.mp4")}},
+	}, fakeEngine{}, nil)
+
+	// A name of 64 runes is accepted even though its bytes are more than 64.
+	accepted := strings.Repeat("é", maxClientName)
+	if status, raw := post(t, ts, "m1", clientNameBody(t, accepted)); status != http.StatusOK {
+		t.Fatalf("64 runes: status = %d, body = %s", status, raw)
+	}
+	// Whitespace around the name does not count against the limit.
+	padded := "  " + strings.Repeat("x", maxClientName) + "  "
+	if status, raw := post(t, ts, "m1", clientNameBody(t, padded)); status != http.StatusOK {
+		t.Fatalf("padded 64: status = %d, body = %s", status, raw)
+	}
+}
+
+func TestClientNameTooLong(t *testing.T) {
+	sessions := &fakeSessions{}
+	ts := newServer(t, fakeItems{
+		files: map[string][]catalog.VideoFile{"m1": {probedFile("f1", "", "a.mp4")}},
+	}, fakeEngine{}, nil, WithSessions(sessions))
+
+	status, raw := post(t, ts, "m1", clientNameBody(t, strings.Repeat("x", maxClientName+1)))
+	if status != http.StatusBadRequest {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if code := decodeError(t, raw).Error.Code; code != "invalid_client_name" {
+		t.Errorf("code = %q, want invalid_client_name", code)
+	}
+	if len(sessions.opened) != 0 {
+		t.Errorf("a refused start opened %d sessions", len(sessions.opened))
+	}
+}
