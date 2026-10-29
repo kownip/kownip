@@ -4,6 +4,7 @@ import (
 	"github.com/kownip/moss/internal/catalog/scan"
 	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/metrics"
+	"github.com/kownip/moss/internal/playback/mediabytes"
 	"github.com/kownip/moss/internal/vodengine"
 )
 
@@ -71,4 +72,12 @@ func recordTranscodes(reg *metrics.Registry) (onTranscode func(vodengine.Transco
 			failures.WithLabelValues().Inc()
 		}
 	}, countRejection
+}
+
+// recordMediaBytes registers moss_media_bytes_sent_total and returns the counter
+// the /video/ handler writes through. Every byte added to the counter is also
+// added to the metric, so the two never disagree.
+func recordMediaBytes(reg *metrics.Registry) *mediabytes.Counter {
+	sent := reg.NewCounterVec("moss_media_bytes_sent_total", "Media bytes written to clients on /video/.")
+	return mediabytes.New(sent.WithLabelValues().Add)
 }
