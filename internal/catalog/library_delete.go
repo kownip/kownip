@@ -153,6 +153,11 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM movies WHERE library_id = ?"), id); err != nil {
 		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 	}
+	// Grants belong to the accounts package but live in the same database and
+	// have no foreign key to the library.
+	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM access_grants WHERE scope_type = 'library' AND scope_id = ?"), id); err != nil {
+		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
+	}
 	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM libraries WHERE id = ?"), id); err != nil {
 		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 	}

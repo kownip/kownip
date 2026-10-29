@@ -1515,6 +1515,226 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/roles:
+    get:
+      operationId: listRoles
+      summary: Roles
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: Every role, ordered by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Role" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createRole
+      summary: Create a role
+      description: |
+        A name is 1-32 characters of `a-z`, `0-9`, dot, underscore or dash.
+        No role is built in; administrators do not need one.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "201":
+          description: The new role.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        "400":
+          $ref: "#/components/responses/InvalidRole"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/RoleNameTaken"
+  /api/v1/admin/roles/{id}:
+    patch:
+      operationId: renameRole
+      summary: Rename a role
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string }
+      responses:
+        "200":
+          description: The renamed role.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Role" }
+        "400":
+          $ref: "#/components/responses/InvalidRole"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/RoleNameTaken"
+    delete:
+      operationId: deleteRole
+      summary: Delete a role
+      description: Also removes its memberships and library grants.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/users/{id}/roles:
+    get:
+      operationId: getUserRoles
+      summary: A user's roles
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The roles the user holds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserRoles" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setUserRoles
+      summary: Replace a user's roles
+      description: |
+        Replaces the whole set. An unknown user or role answers 404 and
+        changes nothing. `role_ids` is required.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/UserRoles" }
+      responses:
+        "200":
+          description: The roles the user now holds.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/UserRoles" }
+        "400":
+          $ref: "#/components/responses/InvalidAccess"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/libraries/{id}/access:
+    get:
+      operationId: getLibraryAccess
+      summary: Who may see a library
+      description: |
+        The roles and users granted this library. Administrators see every
+        library without a grant.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The grants.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryAccess" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: setLibraryAccess
+      summary: Replace who may see a library
+      description: |
+        Replaces the whole set. An unknown library, role or user answers 404
+        and changes nothing. Both lists are required.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LibraryAccess" }
+      responses:
+        "200":
+          description: The grants now in force.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryAccess" }
+        "400":
+          $ref: "#/components/responses/InvalidAccess"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/users/{id}:
     get:
       operationId: getUser
@@ -1678,6 +1898,23 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    InvalidAccess:
+      description: |
+        A replace request omitted a list (`invalid_access`);
+        `error.details.field` names it.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidRole:
+      description: The role name is invalid (`invalid_role`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    RoleNameTaken:
+      description: Another role has that name (`role_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     InvalidUser:
       description: |
         A field is invalid (`invalid_user`); `error.details.field` names it:
@@ -1779,6 +2016,24 @@ components:
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+    Role:
+      type: object
+      required: [id, name, created_at]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        created_at: { type: string, format: date-time }
+    UserRoles:
+      type: object
+      required: [role_ids]
+      properties:
+        role_ids: { type: array, items: { type: string } }
+    LibraryAccess:
+      type: object
+      required: [role_ids, user_ids]
+      properties:
+        role_ids: { type: array, items: { type: string } }
+        user_ids: { type: array, items: { type: string } }
     LoginResponse:
       type: object
       required: [token, expires_at, user]

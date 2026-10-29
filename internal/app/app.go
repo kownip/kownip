@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kownip/moss/internal/accounts/access"
 	"github.com/kownip/moss/internal/accounts/users"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
@@ -55,7 +56,9 @@ type App struct {
 	DB     *sql.DB
 	Store  *catalog.Store
 	// Users holds accounts and sign-in sessions.
-	Users    *users.Service
+	Users *users.Service
+	// Access holds roles and library grants.
+	Access   *access.Service
 	Engine   vodengine.Engine
 	Jobs     *jobs.Runner
 	Scans    *scan.Manager
@@ -132,6 +135,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, err
 	}
 	userService := users.NewService(users.NewStore(database))
+	accessService := access.NewService(access.NewStore(database), userService)
 	store := catalog.NewStore(database)
 
 	// Stored settings are loaded after the environment and beat it. Keep the
@@ -266,6 +270,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		DB:       database,
 		Store:    store,
 		Users:    userService,
+		Access:   accessService,
 		Engine:   engine,
 		Jobs:     runner,
 		Scans:    scans,

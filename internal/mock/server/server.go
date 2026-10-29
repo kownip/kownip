@@ -25,9 +25,11 @@ const SpecVersion = "0.14.0"
 
 // Server is the mock HTTP handler.
 type Server struct {
-	state     *fixtures.State
-	log       *slog.Logger
-	mu        sync.RWMutex
+	state *fixtures.State
+	log   *slog.Logger
+	mu    sync.RWMutex
+	// access holds the roles and grants the admin endpoints edit.
+	access    mockAccess
 	startedAt time.Time
 	handler   http.Handler
 
@@ -172,6 +174,14 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("POST /api/v1/admin/users", api.Handle(s.createUser, s.log))
 	r.Handle("GET /api/v1/admin/users/{id}", api.Handle(s.getUser, s.log))
 	r.Handle("PATCH /api/v1/admin/users/{id}", api.Handle(s.patchUser, s.log))
+	r.Handle("GET /api/v1/admin/roles", api.Handle(s.listRoles, s.log))
+	r.Handle("POST /api/v1/admin/roles", api.Handle(s.createRole, s.log))
+	r.Handle("PATCH /api/v1/admin/roles/{id}", api.Handle(s.renameRole, s.log))
+	r.Handle("DELETE /api/v1/admin/roles/{id}", api.Handle(s.deleteRole, s.log))
+	r.Handle("GET /api/v1/admin/users/{id}/roles", api.Handle(s.getUserRoles, s.log))
+	r.Handle("PUT /api/v1/admin/users/{id}/roles", api.Handle(s.putUserRoles, s.log))
+	r.Handle("GET /api/v1/admin/libraries/{id}/access", api.Handle(s.getLibraryAccess, s.log))
+	r.Handle("PUT /api/v1/admin/libraries/{id}/access", api.Handle(s.putLibraryAccess, s.log))
 	r.Handle("GET /api/v1/auth/setup", api.Handle(s.setupState, s.log))
 	r.Handle("POST /api/v1/auth/setup", api.Handle(s.setup, s.log))
 

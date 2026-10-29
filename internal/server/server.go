@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/accounts/auth"
+	"github.com/kownip/moss/internal/admin/accessadmin"
 	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/admin/fs"
 	"github.com/kownip/moss/internal/admin/metricshistory"
@@ -63,6 +64,7 @@ func New(a *app.App) *Server {
 	metricshistory.New(a.History, log).Routes(gated)
 	fs.New(log).Routes(gated)
 	useradmin.New(a.Users, log).Routes(gated)
+	accessadmin.New(a.Access, log).Routes(gated)
 	streamsSection := streams.New(sessionViews{reg: a.Sessions, names: displayNames(a)}, log,
 		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
 	streamsSection.Routes(gated)
@@ -155,6 +157,14 @@ var adminRoutes = map[string]bool{
 	"POST /api/v1/admin/users":                     true,
 	"GET /api/v1/admin/users/{id}":                 true,
 	"PATCH /api/v1/admin/users/{id}":               true,
+	"GET /api/v1/admin/users/{id}/roles":           true,
+	"PUT /api/v1/admin/users/{id}/roles":           true,
+	"GET /api/v1/admin/roles":                      true,
+	"POST /api/v1/admin/roles":                     true,
+	"PATCH /api/v1/admin/roles/{id}":               true,
+	"DELETE /api/v1/admin/roles/{id}":              true,
+	"GET /api/v1/admin/libraries/{id}/access":      true,
+	"PUT /api/v1/admin/libraries/{id}/access":      true,
 	"GET /api/v1/activity":                         true,
 	"POST /api/v1/libraries":                       true,
 	"PATCH /api/v1/libraries/{id}":                 true,
