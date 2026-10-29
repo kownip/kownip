@@ -1,4 +1,5 @@
-import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useState } from 'react'
 import { useToast } from '../hooks/useToast'
 import {
   ApiError,
@@ -6,6 +7,7 @@ import {
   cancelJob,
   createLibrary,
   deleteLibrary,
+  getJob,
   getJobLogs,
   getLatestScan,
   getSettings,
@@ -25,19 +27,47 @@ export function useLibraries() {
   return useQuery({ queryKey: ['libraries'], queryFn: listLibraries, refetchInterval: REFRESH_MS })
 }
 
-/** A library's titles, loaded a page at a time. `fetchNextPage` is the page's "load more". */
+export const TITLES_PAGE_SIZE = 60
+
+/** One page of a library's titles at a time. moss's cursors are opaque, so the pager keeps the cursor of every page
+    it has been to: `next` follows the page's `next_cursor`, `prev` goes back down the stack. A new library or search
+    starts again at the first page. */
 export function useLibraryTitles(library: Library | undefined, q: string) {
-  return useInfiniteQuery({
-    queryKey: ['library-titles', library?.id, q],
+  const scope = `${library?.id ?? ''}|${q}`
+  const [state, setState] = useState<{ scope: string; cursors: (string | undefined)[] }>({ scope, cursors: [undefined] })
+  if (state.scope !== scope) setState({ scope, cursors: [undefined] })
+  const cursors = state.scope === scope ? state.cursors : [undefined]
+  const cursor = cursors[cursors.length - 1]
+  const query = useQuery({
+    queryKey: ['library-titles', library?.id, q, cursor],
     enabled: library !== undefined,
-    initialPageParam: undefined as string | undefined,
-    queryFn: ({ pageParam }) => listTitles(library as Library, { q, cursor: pageParam }),
-    getNextPageParam: (last) => last.next_cursor ?? undefined,
+    queryFn: () => listTitles(library as Library, { q, cursor, limit: TITLES_PAGE_SIZE }),
+    placeholderData: keepPreviousData,
   })
+  const nextCursor = query.data?.next_cursor ?? undefined
+  return {
+    query,
+    /** 1-based. */
+    pageNumber: cursors.length,
+    hasPrev: cursors.length > 1,
+    hasNext: nextCursor !== undefined,
+    next: () => { if (nextCursor !== undefined) setState({ scope, cursors: [...cursors, nextCursor] }) },
+    prev: () => setState({ scope, cursors: cursors.slice(0, -1) }),
+  }
 }
 
 export function useJobs() {
   return useQuery({ queryKey: ['jobs'], queryFn: listJobs, refetchInterval: REFRESH_MS })
+}
+
+/** One job by id, polled while it runs and left alone once it ends. */
+export function useJob(jobId: string | undefined) {
+  return useQuery({
+    queryKey: ['job', jobId],
+    queryFn: () => getJob(jobId ?? ''),
+    enabled: jobId !== undefined,
+    refetchInterval: (query) => (query.state.data?.state === 'running' ? REFRESH_MS : false),
+  })
 }
 
 /** One job's log. It refetches while the job runs, and once more when it stops, so the last lines land. */

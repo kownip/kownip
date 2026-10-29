@@ -8,7 +8,7 @@ import { DotsIcon } from '../components/icons'
 import { Menu, type MenuEntry } from '../components/Menu'
 import { ProgressBar } from '../components/ProgressBar'
 import type { TablePrefsController } from '../components/tablePrefs'
-import { Dash, StatusPill } from './LibraryStatus'
+import { Dash, StatusPill, statusLabel } from './LibraryStatus'
 import {
   DEFAULT_SORT,
   KIND_LABEL,
@@ -100,7 +100,7 @@ export const LIBRARY_COLUMNS: readonly LibraryColumnInfo[] = [
     cellTitle: (row) => row.lib.last_scan_at,
   },
   { id: 'progress', header: 'Progress', defaultWidth: 150, cellClassName: 'live-progress' },
-  { id: 'state', header: 'State', defaultWidth: 138, cellClassName: 'state' },
+  { id: 'state', header: 'State', defaultWidth: 188, cellClassName: 'state', cellTitle: (row) => statusLabel(row.kind, row.running) },
   {
     id: 'act',
     header: 'Actions',
@@ -117,8 +117,8 @@ export const LIBRARY_COLUMNS: readonly LibraryColumnInfo[] = [
 export interface LibraryTableActions {
   /** Open the library's page. */
   onOpen: (id: string) => void
-  /** Open the details drawer. */
-  onDetails: (id: string) => void
+  /** Open the read-only info drawer. */
+  onInfo: (id: string) => void
   onEdit: (id: string) => void
   onRemove: (id: string) => void
   onScan: (id: string) => void
@@ -228,11 +228,11 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
         { label: 'Remove selected', onSelect: bulk.onRemove },
       ] : [
         { label: 'Open library', onSelect: () => actions.onOpen(lib.id) },
-        { label: 'Library details', onSelect: () => actions.onDetails(lib.id) },
         { label: 'Scan library', onSelect: () => actions.onScan(lib.id) },
         { label: 'Refresh metadata', onSelect: () => actions.onRefreshMetadata(lib.id) },
         ...(running ? [{ label: 'Cancel job', onSelect: () => actions.onCancel(running.id) }] : []),
         'separator',
+        { label: 'Get info…', onSelect: () => actions.onInfo(lib.id) },
         { label: 'Edit library', onSelect: () => actions.onEdit(lib.id) },
         { label: 'Remove library', onSelect: () => actions.onRemove(lib.id) },
       ]
@@ -267,7 +267,7 @@ interface LiveLibraryTableProps {
   selecting: boolean
   onOrderChange: (ids: string[]) => void
   onOpen: (id: string) => void
-  onDetails: (id: string) => void
+  onInfo: (id: string) => void
   onEdit: (id: string) => void
   onRemove: (id: string) => void
   onScan: (id: string) => void
@@ -288,7 +288,7 @@ export function LiveLibraryTable({
   selecting,
   onOrderChange,
   onOpen,
-  onDetails,
+  onInfo,
   onEdit,
   onRemove,
   onScan,
@@ -296,7 +296,7 @@ export function LiveLibraryTable({
   onCancel,
   bulk,
 }: LiveLibraryTableProps) {
-  const columns = libraryColumns({ counts, now, selectedIds, bulk, actions: { onOpen, onDetails, onEdit, onRemove, onScan, onRefreshMetadata, onCancel } })
+  const columns = libraryColumns({ counts, now, selectedIds, bulk, actions: { onOpen, onInfo, onEdit, onRemove, onScan, onRefreshMetadata, onCancel } })
   return (
     <DataTable
       className="live-table dt-flat"
@@ -313,7 +313,7 @@ export function LiveLibraryTable({
       onRowDoubleClick={onEdit}
       onRowLongPress={onRowLongPress}
       selecting={selecting}
-      tapOpensOnPhone
+      plainClickOpens
       loading={loading}
     />
   )

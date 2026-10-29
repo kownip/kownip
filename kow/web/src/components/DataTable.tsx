@@ -70,8 +70,11 @@ export interface DataTableProps<Row, Id extends string = string> {
   onRowLongPress?: (id: string) => void
   /** The page is in select mode, even with nothing selected. */
   selecting?: boolean
-  /** Phone only: a tap opens the row (`onRowOpen`) unless select mode is on, when it toggles. */
-  tapOpensOnPhone?: boolean
+  /**
+   * A plain click opens the row (`onRowOpen`) instead of selecting it, at every width, unless select
+   * mode is on: then a click selects and a shift-click ranges. Enter always opens.
+   */
+  plainClickOpens?: boolean
   /** Reports the visible row keys in the order shown, after sorting. Used for shift ranges. */
   onOrderChange?: (ids: string[]) => void
   loading?: boolean
@@ -110,7 +113,7 @@ export function DataTable<Row, Id extends string = string>({
   onRowDoubleClick,
   onRowLongPress,
   selecting = false,
-  tapOpensOnPhone = false,
+  plainClickOpens = false,
   onOrderChange,
   loading = false,
   loadingRows = 3,
@@ -484,20 +487,18 @@ export function DataTable<Row, Id extends string = string>({
                   // The first click of a double-click toggles; the second must not undo it.
                   if (event.detail > 1) return
                   if ((event.target as Element).closest('td.act')) return
-                  const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey
-                  if (
-                    tapOpensOnPhone && onRowOpen && plain && !selecting && (selectedIds?.size ?? 0) === 0 &&
-                    window.matchMedia?.('(max-width: 860px)').matches
-                  ) {
-                    onRowOpen(id)
+                  // Outside select mode a click opens the row, at any width. Shift, meta and ctrl
+                  // do the same: a selection never starts while the mode is off.
+                  if (plainClickOpens && !selecting) {
+                    onRowOpen?.(id)
                     return
                   }
                   onRowSelect?.(id, modifiers(event))
                 }}
                 onDoubleClick={(event) => {
                   if ((event.target as Element).closest('td.act')) return
-                  // A phone in select mode: a quick second tap must not open the row.
-                  if (tapOpensOnPhone && selecting && window.matchMedia?.('(max-width: 860px)').matches) return
+                  // On a phone, two quick taps in select mode are two toggles, not an edit.
+                  if (plainClickOpens && selecting && window.matchMedia?.('(max-width: 860px)').matches) return
                   onRowDoubleClick?.(id)
                 }}
                 onKeyDown={(event) => {
@@ -505,7 +506,7 @@ export function DataTable<Row, Id extends string = string>({
                   if (event.key === 'Enter' && onRowOpen) {
                     event.preventDefault()
                     onRowOpen(id)
-                  } else if (event.key === ' ' && onRowSelect) {
+                  } else if (event.key === ' ' && onRowSelect && (!plainClickOpens || selecting)) {
                     event.preventDefault()
                     onRowSelect(id, modifiers(event))
                   }

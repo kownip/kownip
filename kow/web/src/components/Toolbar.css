@@ -8,7 +8,10 @@
 .tool-group { display: flex; align-items: center; gap: 8px; min-width: 0; flex: none; }
 /* A quiet hairline between groups: 17px tall so it reads as a separator, not a border on the icons. */
 .tool-divider { width: 1px; height: 17px; flex: none; background: var(--glass-line); }
-.toolbar .icon-btn { position: relative; width: var(--control-height); height: var(--control-height); margin: 0; flex: none; }
+/* Every icon is its own stacking context once it shows its tip: the tip must paint above the page
+   content below the toolbar (a poster wall's cards are positioned), and z-index on the tip alone
+   cannot escape the button. The menu panel is fixed at z-index 40, above this. */
+.toolbar .icon-btn { position: relative; z-index: 1; width: var(--control-height); height: var(--control-height); margin: 0; flex: none; }
 /* Bulk icons share the flat fill of the menu triggers: no blur borrowed from the header. */
 .toolbar .bulk .icon-btn:hover,
 .toolbar .bulk .icon-btn[aria-pressed="true"] {

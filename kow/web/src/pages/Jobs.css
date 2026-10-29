@@ -1,4 +1,4 @@
-/* Jobs: the page-specific bits. The table, toolbar, states and drawer come from the shared pieces. */
+/* Jobs: the page-specific bits. The table, toolbar and states come from the shared pieces. */
 .list-page .jobs-table td.result { white-space: normal; }
 .list-page .jobs-table .job-error { color: var(--pill-negative-ink); }
 

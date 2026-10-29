@@ -64,10 +64,10 @@ export function useRowSelection(visibleIds: string[]) {
     })
   }
 
-  const clear = () => {
+  const clear = useCallback(() => {
     anchor.current = undefined
     setSelection(new Set<string>())
-  }
+  }, [])
 
   /** The selected ids in the order on screen. */
   const selectedIds = () => {

@@ -100,16 +100,30 @@ test('the header search is sent to moss as q', async () => {
   await waitFor(() => expect(requested.some((u) => u.includes('/titles') && u.includes('q=dune'))).toBe(true))
 })
 
-test('reaching the end of the wall loads the next page with the cursor', async () => {
-  vi.stubGlobal('IntersectionObserver', class {
-    constructor(private cb: (entries: { isIntersecting: boolean }[]) => void) {}
-    observe() { this.cb([{ isIntersecting: true }]) }
-    disconnect() {}
-    unobserve() {}
-  })
+test('a library with more than a page has Previous and Next that follow the cursor', async () => {
   serve([movie(1), movie(2), movie(3), movie(4), movie(5)])
   renderAt('/libraries/a')
   const grid = await screen.findByRole('list', { name: 'Films movies' })
-  await waitFor(() => expect(within(grid).getAllByRole('listitem')).toHaveLength(5))
+  expect(within(grid).getAllByRole('listitem')).toHaveLength(3)
+  const pager = screen.getByRole('navigation', { name: 'Films pages' })
+  expect(within(pager).getByRole('button', { name: 'Previous' })).toBeDisabled()
+  expect(within(pager).getByText(/^Page 1/)).toBeInTheDocument()
+
+  fireEvent.click(within(pager).getByRole('button', { name: 'Next' }))
+  await waitFor(() => expect(within(grid).getByText('Movie 4')).toBeInTheDocument())
+  expect(within(grid).getAllByRole('listitem')).toHaveLength(2)
   expect(requested.some((u) => u.includes('cursor=c2'))).toBe(true)
+  expect(within(pager).getByRole('button', { name: 'Next' })).toBeDisabled()
+  expect(within(pager).getByText(/^Page 2/)).toBeInTheDocument()
+
+  fireEvent.click(within(pager).getByRole('button', { name: 'Previous' }))
+  await waitFor(() => expect(within(grid).getByText('Movie 1')).toBeInTheDocument())
+  expect(within(pager).getByText(/^Page 1/)).toBeInTheDocument()
+})
+
+test('a library that fits one page has no pager', async () => {
+  serve([movie(1), movie(2)])
+  renderAt('/libraries/a')
+  await screen.findByRole('list', { name: 'Films movies' })
+  expect(screen.queryByRole('navigation', { name: 'Films pages' })).toBeNull()
 })

@@ -10,6 +10,8 @@ import {
   KIND_WORD,
   elapsedSeconds,
   formatElapsed,
+  jobStateLabel,
+  jobStateRank,
   jobTitle,
   resultSummary,
   type JobRow,
@@ -27,7 +29,7 @@ export const JOB_COLUMNS: readonly JobColumnInfo[] = [
   { id: 'elapsed', header: 'Elapsed', numeric: true, defaultWidth: 92, cellClassName: 'dim' },
   { id: 'progress', header: 'Progress', defaultWidth: 150, cellClassName: 'live-progress' },
   { id: 'result', header: 'Result', defaultWidth: 300, cellClassName: 'dim result' },
-  { id: 'state', header: 'State', defaultWidth: 128, cellClassName: 'state' },
+  { id: 'state', header: 'State', defaultWidth: 152, cellClassName: 'state', cellTitle: (row) => jobStateLabel(row.job.state) },
   {
     id: 'act',
     header: 'Actions',
@@ -59,8 +61,6 @@ interface ColumnContext {
   runningSelected: number
   bulk: JobBulkActions
 }
-
-const STATE_ORDER = { running: 0, failed: 1, canceled: 2, succeeded: 3 } as const
 
 const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render' | 'sortValue'>> = {
   job: ({ now }) => ({
@@ -105,7 +105,7 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
     },
   }),
   state: () => ({
-    sortValue: (row) => STATE_ORDER[row.job.state],
+    sortValue: (row) => jobStateRank(row.job.state),
     render: (row) => <JobPill job={row.job} />,
   }),
   act: ({ actions, selectedIds, runningSelected, bulk }) => ({
@@ -146,10 +146,13 @@ interface JobsTableProps extends ColumnContext {
   prefs: TablePrefsController
   loading?: boolean
   onRowSelect: (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => void
+  onRowLongPress: (id: string) => void
+  /** Select mode is on, even with nothing selected: a tap toggles a row instead of opening it. */
+  selecting: boolean
   onOrderChange: (ids: string[]) => void
 }
 
-export function JobsTable({ rows, prefs, loading = false, onRowSelect, onOrderChange, ...context }: JobsTableProps) {
+export function JobsTable({ rows, prefs, loading = false, onRowSelect, onRowLongPress, selecting, onOrderChange, ...context }: JobsTableProps) {
   return (
     <DataTable
       className="live-table dt-flat jobs-table"
@@ -161,6 +164,9 @@ export function JobsTable({ rows, prefs, loading = false, onRowSelect, onOrderCh
       prefs={prefs}
       selectedIds={context.selectedIds}
       onRowSelect={onRowSelect}
+      onRowLongPress={onRowLongPress}
+      selecting={selecting}
+      plainClickOpens
       onOrderChange={onOrderChange}
       onRowOpen={context.actions.onOpen}
       loading={loading}

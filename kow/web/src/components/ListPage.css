@@ -33,6 +33,9 @@
 .list-page .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
 .list-page .pill svg { width: 10px; height: 10px; flex: none; }
 .list-page .pill.neg { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+/* A persisted narrow column truncates the label, never the pinned action column. */
+.live-table .pill { max-width: 100%; }
+.list-page .pill .pill-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .list-page .bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 15.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
 .list-page .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #444; overflow: hidden; }
 .list-page .bar i { display: block; height: 100%; background: var(--scan); }

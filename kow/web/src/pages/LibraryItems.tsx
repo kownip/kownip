@@ -1,8 +1,9 @@
 import { useEffect, useRef } from 'react'
 import { Link, useParams } from 'react-router'
-import { useDashboard, useLibraries, useLibraryTitles, useRefreshLibraryMetadata, useScanLibrary } from '../api/hooks'
+import { TITLES_PAGE_SIZE, useDashboard, useLibraries, useLibraryTitles, useRefreshLibraryMetadata, useScanLibrary } from '../api/hooks'
 import type { Title } from '../api/client'
 import { BackIcon, RefreshIcon, ScanIcon } from '../components/icons'
+import { Pagination } from '../components/Pagination'
 import { PosterGrid, PosterGridSkeleton, type PosterItem } from '../components/PosterGrid'
 import { Tip, Toolbar, ToolGroup } from '../components/Toolbar'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
@@ -10,8 +11,6 @@ import { ErrorIcon } from './LibraryPanels'
 import './pages.css'
 import './Libraries.css'
 import './LibraryItems.css'
-
-const PAGE_AHEAD_PX = 600
 
 const runtime = (seconds: number) => {
   const minutes = Math.round(seconds / 60)
@@ -42,25 +41,20 @@ export function LibraryItems() {
   const dashQ = useDashboard()
   const library = libsQ.data?.items.find((l) => l.id === id)
   const search = query.trim()
-  const itemsQ = useLibraryTitles(library, search)
+  const pager = useLibraryTitles(library, search)
+  const itemsQ = pager.query
   const scan = useScanLibrary()
   const refresh = useRefreshLibraryMetadata()
-  const end = useRef<HTMLDivElement>(null)
+  const root = useRef<HTMLDivElement>(null)
 
-  const items = (itemsQ.data?.pages ?? []).flatMap((page) => page.items)
-  const { hasNextPage, isFetchingNextPage, fetchNextPage } = itemsQ
+  const items = itemsQ.data?.items ?? []
 
-  // Load the next page when the end of the wall is near, so scrolling never meets a button.
+  // A new page starts at the top of the wall, not wherever the pager was.
+  const first = useRef(true)
   useEffect(() => {
-    const target = end.current
-    if (!target || !hasNextPage || typeof IntersectionObserver === 'undefined') return
-    const observer = new IntersectionObserver(
-      (entries) => { if (entries.some((e) => e.isIntersecting) && !isFetchingNextPage) void fetchNextPage() },
-      { rootMargin: `0px 0px ${PAGE_AHEAD_PX}px 0px` },
-    )
-    observer.observe(target)
-    return () => observer.disconnect()
-  }, [hasNextPage, isFetchingNextPage, fetchNextPage, items.length])
+    if (first.current) { first.current = false; return }
+    root.current?.scrollIntoView?.({ block: 'start' })
+  }, [pager.pageNumber])
 
   const missing = libsQ.isSuccess && !library
   const failed = libsQ.isError || itemsQ.isError
@@ -71,11 +65,11 @@ export function LibraryItems() {
   const count = loading || failed
     ? ''
     : search
-      ? `${items.length}${hasNextPage ? '+' : ''} matching ${noun}`
+      ? `${items.length}${pager.hasNext ? '+' : ''} matching ${noun}`
       : `${total ?? items.length} ${noun}`
 
   return (
-    <div className="list-page page-head library-page">
+    <div className="list-page page-head library-page" ref={root}>
       <div className="title-row">
         <div className="title-stack">
           <Link className="crumb" to="/libraries"><BackIcon />Libraries</Link>
@@ -123,8 +117,18 @@ export function LibraryItems() {
             </p>
           )}
           {library && items.length > 0 && <PosterGrid label={`${library.name} ${noun}`} items={items.map(posterOf)} />}
-          <div ref={end} className="wall-end" aria-hidden="true" />
-          {isFetchingNextPage && <p className="empty" role="status">Loading more…</p>}
+          {!failed && (
+            <Pagination
+              label={`${library?.name ?? 'Library'} pages`}
+              page={pager.pageNumber}
+              pages={!search && total ? Math.ceil(total / TITLES_PAGE_SIZE) : undefined}
+              hasPrev={pager.hasPrev}
+              hasNext={pager.hasNext}
+              busy={itemsQ.isFetching}
+              onPrev={pager.prev}
+              onNext={pager.next}
+            />
+          )}
         </>
       )}
     </div>

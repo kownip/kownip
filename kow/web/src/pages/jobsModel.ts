@@ -7,21 +7,59 @@ export interface JobRow {
   library: Library | undefined
 }
 
-export type JobFilter = 'all' | Job['kind'] | Job['state']
-
 export const KIND_WORD: Record<Job['kind'], string> = { scan: 'Scan', metadata: 'Metadata' }
-export const STATE_WORD: Record<Job['state'], string> = {
+
+/** Every state a job presents as, including the ones moss 0.16 sends beyond the pinned spec. */
+export type JobStateKey = 'running' | 'queued' | 'paused' | 'succeeded' | 'failed' | 'canceled'
+export type JobFilter = 'all' | Job['kind'] | JobStateKey
+
+/**
+ * The state a job presents as. The pinned spec lags moss 0.16: moss sends `completed` where the
+ * spec says `succeeded`, and can queue or pause a job. The raw job keeps its own word.
+ * Remove with the pin move.
+ */
+export function jobStateKey(state: string): string {
+  return state === 'completed' ? 'succeeded' : state
+}
+
+const STATE_LABEL: Record<JobStateKey, string> = {
   running: 'Running',
+  queued: 'Queued',
+  paused: 'Paused',
   succeeded: 'Succeeded',
   failed: 'Failed',
   canceled: 'Canceled',
 }
+
+const titleCase = (state: string) =>
+  state.replace(/[_-]+/g, ' ').replace(/\b[a-z]/g, (letter) => letter.toUpperCase())
+
+/** A state's readable label; an unknown one is title-cased, so a state is never blank. */
+export function jobStateLabel(state: string): string {
+  const key = jobStateKey(state)
+  return STATE_LABEL[key as JobStateKey] ?? (titleCase(key) || 'Unknown')
+}
+
+/** Issues first when sorting, then the finished states; anything unknown goes last. */
+const STATE_RANK: Record<JobStateKey, number> = {
+  running: 0,
+  queued: 1,
+  paused: 2,
+  failed: 3,
+  canceled: 4,
+  succeeded: 5,
+}
+
+export const jobStateRank = (state: string): number =>
+  STATE_RANK[jobStateKey(state) as JobStateKey] ?? 6
 
 export const FILTER_LABEL: Record<JobFilter, string> = {
   all: 'All jobs',
   scan: 'Scans',
   metadata: 'Metadata',
   running: 'Running',
+  queued: 'Queued',
+  paused: 'Paused',
   failed: 'Failed',
   succeeded: 'Succeeded',
   canceled: 'Canceled',
@@ -29,11 +67,11 @@ export const FILTER_LABEL: Record<JobFilter, string> = {
 export const FILTER_GROUPS: JobFilter[][] = [
   ['all'],
   ['scan', 'metadata'],
-  ['running', 'failed', 'succeeded', 'canceled'],
+  ['running', 'queued', 'paused', 'failed', 'succeeded', 'canceled'],
 ]
 
 export const matchesFilter = (job: Job, filter: JobFilter) =>
-  filter === 'all' || job.kind === filter || job.state === filter
+  filter === 'all' || job.kind === filter || jobStateKey(job.state) === filter
 
 export const jobTitle = (row: JobRow) =>
   `${KIND_WORD[row.job.kind]} · ${row.library?.name ?? 'Removed library'}`

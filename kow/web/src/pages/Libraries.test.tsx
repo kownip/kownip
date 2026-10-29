@@ -87,6 +87,8 @@ const selectedIds = () =>
     .map((row) => row.querySelector('.nm')?.textContent)
 const bulkButton = (name: string | RegExp) =>
   within(screen.getByRole('toolbar', { name: 'Library actions' })).getByRole('button', { name })
+/** Enter select mode through the toolbar, without selecting anything. */
+const enterSelectMode = () => fireEvent.click(bulkButton('Select mode'))
 
 function standard() {
   stub({
@@ -302,25 +304,61 @@ test('a filter with no matching library shows one empty message', async () => {
   expect(screen.queryByText(/No movies libraries/)).toBeNull()
 })
 
-test('Library details opens the drawer with details, counts, failed files and jobs', async () => {
+test('Get info opens a read-only drawer with details and counts, not an edit form or remove action', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Series')
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Series' }))
-  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Series' })).getByRole('menuitem', { name: 'Library details' }))
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Series' })).getByRole('menuitem', { name: 'Get info…' }))
 
   const dialog = await screen.findByRole('dialog', { name: 'Series' })
+  expect(within(dialog).getByRole('heading', { name: 'Details' })).toBeInTheDocument()
+  expect(within(dialog).getByRole('heading', { name: 'Counts' })).toBeInTheDocument()
   expect(within(dialog).getByText('Shows')).toBeInTheDocument()
   expect(within(dialog).getByText('/media/b')).toBeInTheDocument()
-  expect(within(dialog).getByLabelText('Scan interval')).toHaveValue('21600')
-  expect(within(dialog).getAllByText('Failed files').length).toBeGreaterThan(0)
+  expect(within(dialog).getByText('6 h')).toBeInTheDocument()
+  expect(within(dialog).getByText('Created')).toBeInTheDocument()
+  expect(within(dialog).getByText('Storage type')).toBeInTheDocument()
+  expect(within(dialog).getByText('local')).toBeInTheDocument()
   expect(within(dialog).getByText('142')).toBeInTheDocument()
   expect(within(dialog).getByText('9,870')).toBeInTheDocument()
   expect(within(dialog).getByText('9,900')).toBeInTheDocument()
-  expect(within(dialog).getAllByTitle(/moss does not report library size or season counts yet/)).toHaveLength(2)
-  expect(within(dialog).getByText('Dune (2021).mkv')).toBeInTheDocument()
-  expect(within(dialog).getByText('failed to identify the file format')).toBeInTheDocument()
-  expect(within(dialog).getByText('Succeeded')).toBeInTheDocument()
+  expect(within(dialog).getByText('7')).toBeInTheDocument()
+  expect(within(dialog).getByText('5')).toBeInTheDocument()
+  expect(within(dialog).getByText('moss does not report library size or season counts yet.')).toBeInTheDocument()
+
+  // Read-only: no form controls, no edit or remove paths, and no failed-files/jobs duplication.
+  expect(within(dialog).queryByRole('textbox')).toBeNull()
+  expect(within(dialog).queryByRole('combobox')).toBeNull()
+  expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull()
+  expect(within(dialog).queryByRole('button', { name: 'Remove library' })).toBeNull()
+  expect(within(dialog).queryByRole('heading', { name: 'Failed files' })).toBeNull()
+  expect(within(dialog).queryByRole('heading', { name: 'Jobs' })).toBeNull()
+})
+
+test('the edit drawer holds only the editable form, with no details, counts, jobs or remove section', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Films' })).getByRole('menuitem', { name: 'Edit library' }))
+
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  expect(within(dialog).getByLabelText('Name')).toHaveValue('Films')
+  expect(within(dialog).getByLabelText('Scan interval')).toHaveValue('21600')
+  expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
+  expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
+  expect(within(dialog).getByText(/moss fixes the kind and root path at creation/)).toBeInTheDocument()
+  expect(within(dialog).getByRole('button', { name: 'Save' })).toBeInTheDocument()
+
+  expect(within(dialog).queryByRole('heading', { name: 'Details' })).toBeNull()
+  expect(within(dialog).queryByRole('heading', { name: 'Counts' })).toBeNull()
+  expect(within(dialog).queryByRole('heading', { name: 'Failed files' })).toBeNull()
+  expect(within(dialog).queryByRole('heading', { name: 'Jobs' })).toBeNull()
+  expect(within(dialog).queryByRole('heading', { name: 'Remove' })).toBeNull()
+  expect(within(dialog).queryByText('Last scan')).toBeNull()
+  expect(within(dialog).queryByRole('button', { name: 'Remove library' })).toBeNull()
+  expect(dialog.querySelectorAll('.drawer-section')).toHaveLength(1)
 })
 
 test('the bottom panels follow the last opened row and have no glass pane', async () => {
@@ -337,6 +375,7 @@ test('the bottom panels follow the last opened row and have no glass pane', asyn
   expect(panel).not.toHaveClass('glass')
   expect(screen.getByRole('region', { name: 'Jobs' })).not.toHaveClass('glass')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   const films = await screen.findByRole('region', { name: 'Activity' })
   expect(within(films).getByText('The last Films scan had no failed files.')).toBeInTheDocument()
@@ -364,6 +403,7 @@ test('activity lists only the selected library’s jobs, with state and result f
   })
   renderLibraries()
   await screen.findByText('Films')
+  enterSelectMode()
   fireEvent.click(nameCell('Series'))
 
   const panel = await screen.findByRole('region', { name: 'Activity' })
@@ -420,11 +460,31 @@ test('activity says it is not loaded when the jobs call failed', async () => {
   expect(await screen.findByText('Activity is not loaded.')).toBeInTheDocument()
 })
 
-test('a click selects a row, a second click deselects it, and Space toggles the focused row', async () => {
+test('outside select mode a plain row click opens the library page, and Enter opens it too', async () => {
+  standard()
+  const first = renderLibraries()
+  await screen.findByText('Films')
+
+  // A click on the row opens the library page; it does not select.
+  fireEvent.click(nameCell('Home videos'))
+  expect(await screen.findByRole('heading', { name: 'Home videos', level: 1 })).toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: 'Libraries' })).toBeNull()
+  first.unmount()
+
+  renderLibraries()
+  await screen.findByText('Films')
+  const row = rowOf('Films')
+  row.focus()
+  fireEvent.keyDown(row, { key: 'Enter' })
+  expect(await screen.findByRole('heading', { name: 'Films', level: 1 })).toBeInTheDocument()
+})
+
+test('in select mode a click toggles a row and Space toggles the focused row', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   expect(rowOf('Films')).not.toHaveAttribute('data-selected')
   fireEvent.click(nameCell('Films'))
   expect(rowOf('Films')).toHaveAttribute('data-selected')
@@ -434,12 +494,17 @@ test('a click selects a row, a second click deselects it, and Space toggles the 
   fireEvent.click(nameCell('Films'))
   expect(rowOf('Films')).not.toHaveAttribute('data-selected')
   expect(within(rowOf('Films')).queryByText('Selected')).toBeNull()
-  expect(screen.queryByText('1 selected')).toBeNull()
+  expect(screen.getByText('0 selected')).toBeInTheDocument()
+  // Deselecting the last row does not leave the mode.
+  expect(bulkButton('Select all 3 libraries')).toBeInTheDocument()
 
   const row = rowOf('Films')
   row.focus()
   fireEvent.keyDown(row, { key: ' ' })
   expect(rowOf('Films')).toHaveAttribute('data-selected')
+  // Enter is still the open action, even in select mode.
+  fireEvent.keyDown(row, { key: 'Enter' })
+  expect(await screen.findByRole('heading', { name: 'Films', level: 1 })).toBeInTheDocument()
 })
 
 test('shift-click selects the visible range from the last plain click', async () => {
@@ -447,6 +512,7 @@ test('shift-click selects the visible range from the last plain click', async ()
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   // Shift-clicking the anchor row itself keeps it selected rather than toggling it off.
   fireEvent.click(nameCell('Films'), { shiftKey: true })
@@ -468,6 +534,7 @@ test('a shift-click with no anchor starts the range for the next shift-click', a
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   // No plain click first: the shift-click toggles and becomes the anchor, so a second one extends.
   fireEvent.click(nameCell('Films'), { shiftKey: true })
   expect(selectedIds()).toEqual(['Films'])
@@ -475,34 +542,95 @@ test('a shift-click with no anchor starts the range for the next shift-click', a
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
 })
 
-test('select-all acts on the visible rows only and says so with aria-pressed', async () => {
+test('select mode is one button: it enters empty, then selects or clears the visible rows', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
-  const selectAll = () => bulkButton(/^(Select|Deselect) all/)
-  expect(selectAll()).toHaveAttribute('aria-pressed', 'false')
+  const button = () => within(screen.getByRole('toolbar', { name: 'Library actions' }))
+    .getByRole('button', { name: /^(Select mode|Select all|Deselect all)/ })
+  const shape = () => ({
+    paths: button().querySelectorAll('svg path').length,
+    rects: button().querySelectorAll('svg rect').length,
+  })
 
+  // Off: the select-mode icon (one box), not pressed.
+  expect(button()).toHaveAccessibleName('Select mode')
+  expect(button()).toHaveAttribute('aria-pressed', 'false')
+  expect(shape()).toEqual({ paths: 1, rects: 1 })
+  expect(within(button()).getByText('Select mode')).toHaveClass('tip')
+  expect(screen.queryByRole('button', { name: /^Scan/ })).toBeNull()
+
+  // Entering selects nothing; the button becomes select all and stays unpressed.
+  fireEvent.click(button())
+  expect(selectedIds()).toEqual([])
+  expect(button()).toHaveAccessibleName('Select all 3 libraries')
+  expect(button()).toHaveAttribute('aria-pressed', 'false')
+  // The select-all icon is two boxes: the back box's top and right edges plus the front box.
+  expect(shape()).toEqual({ paths: 2, rects: 1 })
+  expect(screen.getByText('0 selected')).toBeInTheDocument()
+  expect(bulkButton('Scan 0 selected libraries')).toBeDisabled()
+  expect(bulkButton('Leave select mode')).toBeInTheDocument()
+
+  // Pressing it selects every visible row and stays in the mode.
+  fireEvent.click(button())
+  expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
+  expect(button()).toHaveAccessibleName('Deselect all 3 libraries')
+  expect(button()).toHaveAttribute('aria-pressed', 'true')
+
+  // Pressing it again clears that selection but keeps the mode.
+  fireEvent.click(button())
+  expect(selectedIds()).toEqual([])
+  expect(button()).toHaveAccessibleName('Select all 3 libraries')
+  expect(button()).toHaveAttribute('aria-pressed', 'false')
+  expect(bulkButton('Leave select mode')).toBeInTheDocument()
+
+  // Visible rows only: two Movies libraries, then the widened view leaves Series alone.
   fireEvent.click(screen.getByRole('button', { name: 'Filter libraries' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^Movies \(2\)/ }))
-
-  fireEvent.click(bulkButton('Select all 2 libraries'))
-  expect(selectAll()).toHaveAttribute('aria-pressed', 'true')
+  expect(button()).toHaveAccessibleName('Select all 2 libraries')
+  fireEvent.click(button())
   expect(selectedIds()).toEqual(['Films', 'Home videos'])
+  expect(button()).toHaveAccessibleName('Deselect all 2 libraries')
 
   fireEvent.click(screen.getByRole('button', { name: 'Filter: Movies' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^All libraries/ }))
-  // Series was never selected, so the widened view has two selected rows, not three.
   expect(selectedIds()).toEqual(['Films', 'Home videos'])
-  expect(selectAll()).toHaveAttribute('aria-pressed', 'false')
+  expect(button()).toHaveAccessibleName('Select all 3 libraries')
+  expect(button()).toHaveAttribute('aria-pressed', 'false')
+})
 
-  fireEvent.click(selectAll())
-  expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
-  expect(selectAll()).toHaveAttribute('aria-pressed', 'true')
+test('the clear control leaves select mode and clears the selection, and Escape leaves it too', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
 
-  fireEvent.click(selectAll())
+  enterSelectMode()
+  fireEvent.click(nameCell('Films'))
+  expect(selectedIds()).toEqual(['Films'])
+  fireEvent.click(bulkButton('Clear selection'))
   expect(selectedIds()).toEqual([])
-  expect(selectAll()).toHaveAttribute('aria-pressed', 'false')
+  expect(screen.queryByText('1 selected')).toBeNull()
+  expect(screen.queryByRole('button', { name: /^Scan/ })).toBeNull()
+  expect(bulkButton('Select mode')).toHaveAttribute('aria-pressed', 'false')
+
+  // With nothing selected the same control says leave, and still exits.
+  enterSelectMode()
+  expect(bulkButton('Leave select mode')).toBeInTheDocument()
+  fireEvent.click(bulkButton('Leave select mode'))
+  expect(bulkButton('Select mode')).toBeInTheDocument()
+
+  // Escape leaves the mode, but a menu gets the key first and the mode stays.
+  enterSelectMode()
+  fireEvent.click(screen.getByRole('button', { name: 'Table settings' }))
+  expect(screen.getByRole('menu', { name: 'Table settings' })).toBeInTheDocument()
+  fireEvent.keyDown(screen.getByRole('menu', { name: 'Table settings' }), { key: 'Escape' })
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(bulkButton('Select all 3 libraries')).toBeInTheDocument()
+
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  expect(bulkButton('Select mode')).toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: /^Scan/ })).toBeNull()
 })
 
 test('a filter or search prunes the selection and sorting does not', async () => {
@@ -510,6 +638,7 @@ test('a filter or search prunes the selection and sorting does not', async () =>
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(bulkButton('Select all 3 libraries'))
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
 
@@ -540,7 +669,7 @@ test('the toolbar leads with the count and note, then the action groups, each di
   const toolbar = screen.getByRole('toolbar', { name: 'Library actions' })
   const count = within(toolbar).getByText('3 libraries')
   const note = within(toolbar).getByText(/^Size and Seasons/)
-  const selectAll = bulkButton(/^(Select|Deselect) all/)
+  const selectMode = bulkButton('Select mode')
   const add = within(toolbar).getByRole('button', { name: 'Add library' })
   const filter = within(toolbar).getByRole('button', { name: 'Filter libraries' })
   const settings = within(toolbar).getByRole('button', { name: 'Table settings' })
@@ -549,8 +678,8 @@ test('the toolbar leads with the count and note, then the action groups, each di
   const follows = (first: Element, second: Element) =>
     Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
   expect(follows(count, note)).toBe(true)
-  expect(follows(note, selectAll)).toBe(true)
-  expect(follows(selectAll, add)).toBe(true)
+  expect(follows(note, selectMode)).toBe(true)
+  expect(follows(selectMode, add)).toBe(true)
   expect(follows(add, filter)).toBe(true)
   expect(follows(filter, settings)).toBe(true)
   expect(follows(settings, actions)).toBe(true)
@@ -560,32 +689,46 @@ test('the toolbar leads with the count and note, then the action groups, each di
   expect(dividers()).toHaveLength(2)
   expect(dividers()[0]).toHaveAttribute('aria-hidden', 'true')
 
-  fireEvent.click(selectAll)
-  expect(follows(bulkButton('Scan 3 selected libraries'), selectAll)).toBe(true)
-  expect(follows(bulkButton('Clear selection'), selectAll)).toBe(true)
-  expect(follows(add, filter)).toBe(true)
+  // The mode's actions sit left of the same button, which now selects all.
+  fireEvent.click(selectMode)
+  expect(follows(bulkButton('Scan 0 selected libraries'), selectMode)).toBe(true)
+  expect(follows(bulkButton('Leave select mode'), selectMode)).toBe(true)
+  expect(follows(selectMode, add)).toBe(true)
   expect(dividers()).toHaveLength(3)
+
+  fireEvent.click(bulkButton('Select all 3 libraries'))
+  expect(follows(bulkButton('Scan 3 selected libraries'), selectMode)).toBe(true)
+  expect(follows(bulkButton('Clear selection'), selectMode)).toBe(true)
+  expect(follows(add, filter)).toBe(true)
 })
 
-test('the toolbar shows bulk actions only with a selection and clears it on demand', async () => {
+test('the toolbar shows bulk actions only in select mode, disabled with nothing selected', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
   const toolbar = screen.getByRole('toolbar', { name: 'Library actions' })
-  expect(within(toolbar).getByRole('button', { name: 'Select all 3 libraries' })).toBeInTheDocument()
+  expect(within(toolbar).getByRole('button', { name: 'Select mode' })).toBeInTheDocument()
   expect(within(toolbar).queryByRole('button', { name: /^Scan/ })).toBeNull()
   expect(within(toolbar).queryByRole('button', { name: /^Remove/ })).toBeNull()
 
+  fireEvent.click(within(toolbar).getByRole('button', { name: 'Select mode' }))
+  // The actions appear with the mode, even with nothing selected, and wait for a selection.
+  expect(within(toolbar).getByRole('button', { name: 'Scan 0 selected libraries' })).toBeDisabled()
+  expect(within(toolbar).getByRole('button', { name: 'Refresh metadata for 0 selected libraries' })).toBeDisabled()
+  expect(within(toolbar).getByRole('button', { name: 'Remove 0 selected libraries' })).toBeDisabled()
+  expect(within(toolbar).getByText('0 selected')).toBeInTheDocument()
+
   fireEvent.click(nameCell('Films'))
-  expect(within(toolbar).getByRole('button', { name: 'Scan 1 selected library' })).toBeInTheDocument()
-  expect(within(toolbar).getByRole('button', { name: 'Refresh metadata for 1 selected library' })).toBeInTheDocument()
-  expect(within(toolbar).getByRole('button', { name: 'Remove 1 selected library' })).toBeInTheDocument()
+  expect(within(toolbar).getByRole('button', { name: 'Scan 1 selected library' })).toBeEnabled()
+  expect(within(toolbar).getByRole('button', { name: 'Refresh metadata for 1 selected library' })).toBeEnabled()
+  expect(within(toolbar).getByRole('button', { name: 'Remove 1 selected library' })).toBeEnabled()
   expect(within(toolbar).getByText('1 selected')).toBeInTheDocument()
 
   fireEvent.click(within(toolbar).getByRole('button', { name: 'Clear selection' }))
   expect(screen.queryByText('1 selected')).toBeNull()
   expect(within(toolbar).queryByRole('button', { name: /^Scan/ })).toBeNull()
+  expect(within(toolbar).getByRole('button', { name: 'Select mode' })).toBeInTheDocument()
 })
 
 test('the toolbar has one live region for the selection and announces clearing it', async () => {
@@ -594,6 +737,7 @@ test('the toolbar has one live region for the selection and announces clearing i
   await screen.findByText('Films')
 
   const toolbar = screen.getByRole('toolbar', { name: 'Library actions' })
+  enterSelectMode()
   fireEvent.click(bulkButton('Select all 3 libraries'))
 
   const live = toolbar.querySelectorAll('[aria-live]')
@@ -623,11 +767,14 @@ test('the toolbar icons carry a quiet tip that matches their accessible name, no
     expect(tips[0]).toHaveTextContent(text)
   }
 
-  hasTip(button('Select all 3 libraries'), 'Select all 3 libraries')
+  hasTip(button('Select mode'), 'Select mode')
   hasTip(button('Add library'), 'Add library')
   hasTip(button('Filter libraries'), 'Filter libraries')
   hasTip(button('Table settings'), 'Table settings')
   hasTip(button('Actions'), 'Actions')
+
+  fireEvent.click(button('Select mode'))
+  hasTip(button('Select all 3 libraries'), 'Select all 3 libraries')
 
   fireEvent.click(button('Select all 3 libraries'))
   hasTip(button('Deselect all 3 libraries'), 'Deselect all 3 libraries')
@@ -647,20 +794,22 @@ test('the toolbar icons carry a quiet tip that matches their accessible name, no
   hasTip(button('Table settings: 5 of 10 columns hidden'), 'Table settings: 5 of 10 columns hidden')
 })
 
-test('double-click opens the drawer at Edit and never toggles the selection twice', async () => {
+test('double-click opens the edit drawer without navigating or toggling the selection twice', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   const cell = nameCell('Films')
   fireEvent.click(cell, { detail: 1 })
   fireEvent.click(cell, { detail: 2 })
   fireEvent.doubleClick(rowOf('Films'))
 
-  const dialog = await screen.findByRole('dialog', { name: 'Films' })
-  expect(within(dialog).getByLabelText('Name')).toHaveFocus()
-  expect(rowOf('Films')).toHaveAttribute('data-selected')
-  expect(screen.getByText('1 selected')).toBeInTheDocument()
+  expect(await screen.findByRole('dialog', { name: 'Edit Films' })).toBeInTheDocument()
+  expect(screen.getByRole('table', { name: 'Libraries' })).toBeInTheDocument()
+  expect(screen.queryByRole('heading', { name: 'Films', level: 1 })).toBeNull()
+  // The first click of the double-click selected the row once; the second did not undo it.
+  expect(selectedIds()).toEqual(['Films'])
 })
 
 test('bulk scan posts one request per selected library and one summary toast', async () => {
@@ -695,6 +844,7 @@ test('bulk scan posts one request per selected library and one summary toast', a
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   fireEvent.click(nameCell('Series'), { shiftKey: true })
   fireEvent.click(bulkButton('Scan 3 selected libraries'))
@@ -726,6 +876,7 @@ test('a second bulk Scan click while the batch is pending posts nothing more', a
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   const scan = bulkButton('Scan 1 selected library')
   fireEvent.click(scan)
@@ -776,6 +927,7 @@ test('bulk metadata refresh posts once per selected library', async () => {
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   fireEvent.click(nameCell('Series'), { shiftKey: true })
   fireEvent.click(bulkButton('Refresh metadata for 3 selected libraries'))
@@ -799,6 +951,7 @@ test('the remove dialog lists the selected names and Cancel deletes nothing', as
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   fireEvent.click(nameCell('Home videos'), { shiftKey: true })
   fireEvent.click(bulkButton('Remove 2 selected libraries'))
@@ -828,7 +981,8 @@ test('a row menu on a multi-selection offers only the actions that apply to all 
   renderLibraries()
   await screen.findByText('Films')
 
-  fireEvent.click(bulkButton(/^Select all/))
+  enterSelectMode()
+  fireEvent.click(bulkButton('Select all 3 libraries'))
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
   const menu = screen.getByRole('menu', { name: 'Actions for 3 selected libraries' })
   expect(within(menu).getAllByRole('menuitem').map((item) => item.textContent)).toEqual([
@@ -838,21 +992,59 @@ test('a row menu on a multi-selection offers only the actions that apply to all 
   ])
 })
 
-test('the row menu opens the library page from its first entry and the details from its second', async () => {
+test('the row menu lists its actions in order with one divider before Get info', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
   const menu = screen.getByRole('menu', { name: 'Actions for Films' })
-  const entries = within(menu).getAllByRole('menuitem')
-  expect(entries[0]).toHaveTextContent('Open library')
-  expect(entries[1]).toHaveTextContent('Library details')
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Library details' }))
+  const entries = Array.from(menu.children).map((entry) =>
+    entry.getAttribute('role') === 'separator' ? 'separator' : entry.textContent,
+  )
+  expect(entries).toEqual([
+    'Open library',
+    'Scan library',
+    'Refresh metadata',
+    'separator',
+    'Get info…',
+    'Edit library',
+    'Remove library',
+  ])
 
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Get info…' }))
   const dialog = await screen.findByRole('dialog', { name: 'Films' })
   expect(within(dialog).getByText('/media/a')).toBeInTheDocument()
   expect(screen.getByRole('table', { name: 'Libraries' }).querySelector('tr[data-selected]')).toBeNull()
+})
+
+test('a running job adds Cancel job before the divider and leaves the rest of the menu in place', async () => {
+  stub({
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(3) })] }),
+    '/api/v1/jobs': () => json({ items: [{
+      id: 'j', kind: 'scan', key: 'a', state: 'running', started_at: hoursAgo(0.1),
+      progress: { phase: 'probing', found: 40, to_probe: 10, probed: 4 },
+    }] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  const menu = screen.getByRole('menu', { name: 'Actions for Films' })
+  const entries = Array.from(menu.children).map((entry) =>
+    entry.getAttribute('role') === 'separator' ? 'separator' : entry.textContent,
+  )
+  expect(entries).toEqual([
+    'Open library',
+    'Scan library',
+    'Refresh metadata',
+    'Cancel job',
+    'separator',
+    'Get info…',
+    'Edit library',
+    'Remove library',
+  ])
 })
 
 test('Open library goes to the library page', async () => {
@@ -894,6 +1086,7 @@ test('confirming removes only the selected libraries and clears the selection', 
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   const remove = bulkButton('Remove 1 selected library')
   remove.focus()
@@ -908,8 +1101,8 @@ test('confirming removes only the selected libraries and clears the selection', 
   expect(screen.queryByText('1 selected')).toBeNull()
   await waitFor(() => expect(screen.queryByText('Films')).toBeNull())
   // The Remove button that opened the dialog unmounts with the selection, so focus goes to the
-  // select-all control instead of falling back to the body.
-  expect(bulkButton(/^(Select|Deselect) all/)).toHaveFocus()
+  // select-mode control instead of falling back to the body.
+  expect(bulkButton('Select mode')).toHaveFocus()
 })
 
 test('a busy library stays named in the dialog with its reason and only it stays selected', async () => {
@@ -943,6 +1136,7 @@ test('a busy library stays named in the dialog with its reason and only it stays
   renderLibraries()
   await screen.findByText('Films')
 
+  enterSelectMode()
   fireEvent.click(nameCell('Films'))
   fireEvent.click(nameCell('Series'))
   fireEvent.click(bulkButton('Remove 2 selected libraries'))
@@ -1026,8 +1220,8 @@ test('Scan all libraries posts one scan per library', async () => {
   expect(await screen.findByText('Scanning all libraries.')).toBeInTheDocument()
 })
 
-test('Remove asks for confirmation, DELETEs the library and closes the drawer', async () => {
-  let deleted = false
+test('Remove library opens a centred page dialog with its name and deletes only on confirm', async () => {
+  const deleted: string[] = []
   stub(
     {
       '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(3) })] }),
@@ -1036,7 +1230,7 @@ test('Remove asks for confirmation, DELETEs the library and closes the drawer', 
     },
     {
       'DELETE /api/v1/libraries/a': () => {
-        deleted = true
+        deleted.push('a')
         return new Response(null, { status: 204 })
       },
     },
@@ -1044,19 +1238,34 @@ test('Remove asks for confirmation, DELETEs the library and closes the drawer', 
   renderLibraries()
   await screen.findByText('Films')
 
-  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  const menuTrigger = screen.getByRole('button', { name: 'Actions for Films' })
+  fireEvent.click(menuTrigger)
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove library' }))
 
+  // The row menu opens the page dialog directly: no drawer behind it.
+  expect(screen.queryByRole('dialog')).toBeNull()
   const confirm = await screen.findByRole('alertdialog', { name: 'Remove Films?' })
+  expect(confirm.closest('.confirm-layer')).toHaveClass('page')
+  expect(within(confirm).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Films'])
   expect(within(confirm).getByText(/The files on disk stay where they are/)).toBeInTheDocument()
-  fireEvent.click(within(confirm).getByRole('button', { name: 'Remove library' }))
 
-  await waitFor(() => expect(deleted).toBe(true))
-  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
-  expect(await screen.findByText('Library removed.')).toBeInTheDocument()
+  fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByRole('alertdialog')).toBeNull()
+  expect(screen.queryByRole('dialog')).toBeNull()
+  expect(deleted).toEqual([])
+  expect(menuTrigger).toHaveFocus()
+
+  fireEvent.click(menuTrigger)
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove library' }))
+  fireEvent.click(within(await screen.findByRole('alertdialog', { name: 'Remove Films?' }))
+    .getByRole('button', { name: 'Remove library' }))
+
+  await waitFor(() => expect(deleted).toEqual(['a']))
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(await screen.findByText('Removed 1 library.')).toBeInTheDocument()
 })
 
-test('a busy library keeps the drawer open and explains why it cannot be removed', async () => {
+test('a busy library keeps the page confirmation open and explains why it cannot be removed', async () => {
   stub(
     {
       '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(3) })] }),
@@ -1074,11 +1283,12 @@ test('a busy library keeps the drawer open and explains why it cannot be removed
   fireEvent.click(screen.getByRole('menuitem', { name: 'Remove library' }))
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove library' }))
 
-  const dialog = screen.getByRole('dialog', { name: 'Films' })
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent(
+  const dialog = await screen.findByRole('alertdialog', { name: 'Remove Films?' })
+  expect(within(dialog).getByRole('alert')).toHaveTextContent(
     'A job is running for this library. Cancel it before removing the library.',
   )
-  expect(screen.getByRole('dialog', { name: 'Films' })).toBeInTheDocument()
+  expect(within(dialog).getAllByText('Films').length).toBeGreaterThan(0)
+  expect(screen.queryByRole('dialog')).toBeNull()
 })
 
 test('the edit form PATCHes the name and interval and leaves kind and root path read-only', async () => {
@@ -1100,7 +1310,7 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   await screen.findByText('Films')
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Films' })
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
 
   expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
   expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')

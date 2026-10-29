@@ -122,6 +122,7 @@ export function listTitles(library: Pick<Library, 'id'>, page: { q?: string; cur
 export const createLibrary = (input: LibraryCreate) =>
   request<Library>('/api/v1/libraries', { method: 'POST', body: input })
 export const listJobs = () => request<JobList>('/api/v1/jobs')
+export const getJob = (id: string) => request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`)
 export const scanLibrary = (id: string) =>
   request<Job>(`/api/v1/libraries/${encodeURIComponent(id)}/scan`, { method: 'POST' })
 export const refreshLibraryMetadata = (id: string) =>

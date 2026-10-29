@@ -1,13 +1,13 @@
-import { useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { useNavigate } from 'react-router'
 import { useCancelJob, useCancelJobs, useJobs, useLibraries } from '../api/hooks'
-import { CloseIcon, FilterIcon, GearIcon, SelectAllIcon, StopIcon } from '../components/icons'
+import { CloseIcon, FilterIcon, GearIcon, SelectAllIcon, SelectModeIcon, StopIcon } from '../components/icons'
 import { Menu, type MenuEntry } from '../components/Menu'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { useNow } from '../hooks/useNow'
 import { useRowSelection } from '../hooks/useRowSelection'
-import { JobDrawer } from './JobDrawer'
 import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
@@ -31,14 +31,13 @@ const jobWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`
 export function Jobs() {
   const { query } = useGlobalSearch()
   const now = useNow(1000)
+  const navigate = useNavigate()
   const jobsQ = useJobs()
   const libsQ = useLibraries()
   const cancel = useCancelJob()
   const cancelMany = useCancelJobs()
   const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
   const [filter, setFilter] = useState<JobFilter>('all')
-  const [openId, setOpenId] = useState<string | undefined>()
-  const selectAll = useRef<HTMLButtonElement>(null)
 
   const rows: JobRow[] = useMemo(() => {
     const libraries = new Map((libsQ.data?.items ?? []).map((lib) => [lib.id, lib]))
@@ -54,7 +53,16 @@ export function Jobs() {
   const selectedCount = select.selection.size
   const runningSelected = shown.filter((r) => select.selection.has(r.job.id) && r.job.state === 'running')
   const runningNow = rows.filter((r) => r.job.state === 'running').length
-  const openRow = rows.find((r) => r.job.id === openId)
+
+  // Select mode is its own state, exactly as on Libraries: entered by the toolbar's select-mode
+  // button or a long press, and left by the clear/× control or Escape. Deselecting the last row
+  // does not leave it, and a selection never turns the mode on behind the user's back.
+  const [selecting, setSelecting] = useState(false)
+  const allVisibleSelected = shown.length > 0 && select.allVisibleSelected
+  const longPressRow = (id: string) => {
+    setSelecting(true)
+    select.selectRow(id, { shift: false, meta: false, ctrl: false })
+  }
 
   const loading = jobsQ.isPending
   const failed = jobsQ.isError && !jobsQ.data
@@ -66,6 +74,34 @@ export function Jobs() {
     const ids = runningSelected.map((r) => r.job.id)
     if (ids.length === 0 || cancelMany.isPending) return
     cancelMany.mutate(ids, { onSuccess: () => select.clear() })
+  }
+
+  const clearRows = select.clear
+  const clearSelection = useCallback(() => {
+    setSelecting(false)
+    clearRows()
+  }, [clearRows])
+
+  // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
+  // belongs to a field such as the header search.
+  useEffect(() => {
+    if (!selecting) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      clearSelection()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selecting, clearSelection])
+
+  // The one button in the select-all slot: off, it enters select mode with nothing selected. On, it
+  // selects every visible job, or clears that selection, and stays in the mode either way.
+  const toggleSelectMode = () => {
+    if (!selecting) setSelecting(true)
+    else select.toggleAllVisible()
   }
 
   const count = (id: JobFilter) => searched.filter((r) => matchesFilter(r.job, id)).length
@@ -98,11 +134,14 @@ export function Jobs() {
     ? 'Table settings'
     : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
 
-  const selectAllLabel = shown.length === 0
-    ? 'Select all jobs'
-    : select.allVisibleSelected
-      ? `Deselect all ${jobWord(shown.length)}`
-      : `Select all ${jobWord(shown.length)}`
+  const jobsWord = jobWord(shown.length)
+  const selectButtonLabel = !selecting
+    ? 'Select mode'
+    : shown.length === 0
+      ? 'Select all jobs'
+      : allVisibleSelected
+        ? `Deselect all ${jobsWord}`
+        : `Select all ${jobsWord}`
   const cancelLabel = `Cancel ${jobWord(runningSelected.length)} running`
   const resultCount = [
     filter === 'all' ? jobWord(shown.length) : `${shown.length} of ${jobWord(searched.length)}`,
@@ -118,8 +157,10 @@ export function Jobs() {
       prefs={tablePrefs}
       loading={skeleton}
       onRowSelect={select.selectRow}
+      onRowLongPress={longPressRow}
+      selecting={selecting}
       onOrderChange={select.rememberOrder}
-      actions={{ onOpen: setOpenId, onCancel: (id) => cancel.mutate(id) }}
+      actions={{ onOpen: (id) => navigate(`/jobs/${id}`), onCancel: (id) => cancel.mutate(id) }}
       bulk={{ onCancel: cancelSelection }}
     />
   )
@@ -149,7 +190,7 @@ export function Jobs() {
           </>
         }
       >
-        {selectedCount > 0 && (
+        {selecting && (
           <>
             <ToolGroup bulk float>
               <span className="sel-count">{selectedCount} selected</span>
@@ -163,9 +204,14 @@ export function Jobs() {
                 <StopIcon />
                 <Tip>{runningSelected.length === 0 ? 'None of the selected jobs are running' : cancelLabel}</Tip>
               </button>
-              <button type="button" className="icon-btn bulk-clear" aria-label="Clear selection" onClick={select.clear}>
+              <button
+                type="button"
+                className="icon-btn bulk-clear"
+                aria-label={selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}
+                onClick={clearSelection}
+              >
                 <CloseIcon />
-                <Tip>Clear selection</Tip>
+                <Tip>{selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}</Tip>
               </button>
             </ToolGroup>
             <ToolDivider />
@@ -173,16 +219,15 @@ export function Jobs() {
         )}
         <ToolGroup bulk>
           <button
-            ref={selectAll}
             type="button"
             className="icon-btn bulk-select"
-            aria-label={selectAllLabel}
-            aria-pressed={select.allVisibleSelected}
+            aria-label={selectButtonLabel}
+            aria-pressed={selecting ? allVisibleSelected : false}
             disabled={shown.length === 0}
-            onClick={select.toggleAllVisible}
+            onClick={toggleSelectMode}
           >
-            <SelectAllIcon />
-            <Tip>{selectAllLabel}</Tip>
+            {selecting ? <SelectAllIcon /> : <SelectModeIcon />}
+            <Tip>{selectButtonLabel}</Tip>
           </button>
           <span className="sr" aria-live="polite">
             {selectedCount > 0 ? `${jobWord(selectedCount)} selected` : 'Selection cleared'}
@@ -235,16 +280,6 @@ export function Jobs() {
         <p className="live-none" role="status">No job matches this view.</p>
       ) : (
         table(shown)
-      )}
-
-      {openRow && (
-        <JobDrawer
-          row={openRow}
-          now={now}
-          canceling={cancel.isPending}
-          onCancel={(id) => cancel.mutate(id)}
-          onClose={() => setOpenId(undefined)}
-        />
       )}
     </div>
   )

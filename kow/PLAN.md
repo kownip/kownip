@@ -141,6 +141,9 @@ dashboard leaves that item out.
 - A directory browser for the library root (`GET /api/v1/admin/fs?path=`), so the
   Add library drawer can pick a server-side directory instead of typing one.
   See `MOSS-REQUESTS.md`, section 10.
+- Make the existing `MOSS_TRANSCODE_WORK_DIR` settings item writable (it is a `path`
+  row today, deliberately read-only), so an admin can move vod's scratch files
+  without editing env and restarting moss. See `MOSS-REQUESTS.md`, section 11.
 
 Done when: each request is sent to moss, and the pinned spec is refreshed
 (`api/PIN.md`) as items land.

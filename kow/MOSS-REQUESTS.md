@@ -30,6 +30,7 @@ green, and tell KOW to refresh the pin.
 | 8 | Active streams (who, what, how) | Open | Playing now |
 | 9 | Metrics history (CPU, bandwidth) | Open | CPU and bandwidth graph |
 | 10 | Directory browser for library roots | Not in spec | none (upgrade for Add library) |
+| 11 | Transcode work folder setting | Exists in the settings registry; read-only | none |
 
 ## 1. Per-library counts and size
 
@@ -315,6 +316,66 @@ needs a path on the server's filesystem. A text field plus validation is the
 fallback if moss prefers not to expose browsing; KOW has not built that because
 a wrong path is only discovered on submit.
 
+## 11. Transcode work folder
+
+What KOW needs: an editable “Transcode work folder” row on Settings → Playback, so an
+admin can move vod's scratch files to a larger, faster or separate volume without
+editing the environment and restarting moss. The Settings page already reads moss's
+own list (`GET /api/v1/admin/config`) and saves one key at a time (`PATCH`), so this
+is a moss setting, not a new endpoint; a key KOW does not know still appears under
+“Other”.
+
+What moss has today: the settings API exists (0.16) and its registry already lists
+`MOSS_TRANSCODE_WORK_DIR` as `type: path`, defaulting to `<data dir>/transcode` (computed,
+not in the table's `default`). It is **read-only**: the runtime settings decision keeps every
+path non-writable over the API, alongside `MOSS_FFMPEG_PATH` and the database/listen keys. vod
+owns the directory completely, and `MOSS_TRANSCODE_CACHE_BYTES`' default is derived from its
+filesystem (a quarter of it, capped at 4 GiB). So this request is not a new key: it is to make
+this one settings item writable, with the guardrails below.
+
+Proposal:
+
+```yaml
+key: MOSS_TRANSCODE_WORK_DIR
+type: path
+writable: true                 # the change: it is false today
+source: stored | env | default # as the settings API already reports
+default: <data dir>/transcode  # computed; expose it in the row
+restart_required: ?            # prefer false; see below
+```
+
+- Validation on `PATCH`: absolute path, an existing directory (or say moss creates
+  it), writable by the moss process. Refuse a library root or anything inside one
+  unless moss already ignores temp segments while scanning; a stray `.ts` file in a
+  scanned folder would be indexed as media. Prefer to create a hidden
+  moss-owned subdirectory under the chosen folder rather than writing loose files.
+- Running jobs: do not move segments that are already being written. Say whether a
+  change applies to new transcodes only (preferred, `restart_required: false`) or is
+  refused with 409 `transcode_busy`.
+- Cleanup: changing the folder must not delete files in the old one. Say who removes
+  orphaned segments (a job that was interrupted, a crash) and whether a change
+  happens on restart.
+- Errors in the existing settings shape (`invalid_setting` for an unknown or
+  non-writable key, `invalid_value` with the key named for a bad path), not new
+  path-specific codes: relative or NUL paths, a missing directory, a file instead
+  of a directory, a directory the moss process cannot write, and a library root or
+  a directory inside one are all `invalid_value` unless moss adds a distinct code.
+  A 409 `transcode_busy` only if you choose to refuse while transcodes run.
+- `admin`-tagged and local-only until auth exists: the path is not a secret, but it
+  exposes the host's layout.
+- Report the volume's free space once request 5 (`resources`) exists, so KOW can show
+  it beside this row; until then the row is just the path.
+- KOW UI: a typed path first (a `type: path` row reuses the Settings page); when
+  request 10 lands, the same row gets a directory picker. No new KOW page.
+- Tests: `GET` lists the key; `PATCH` round-trips and validates relative, missing,
+  non-directory, unwritable and library-root paths; env vs stored vs default
+  `source`; active-transcode behaviour; restart persistence and whether the value
+  survives a restart.
+- Open: whether moss creates the directory or requires an existing one; hot-apply
+  semantics for vod (new transcode runs vs restart); per-job/per-stream override;
+  cleanup of the old folder; whether changing the folder also re-derives the
+  `MOSS_TRANSCODE_CACHE_BYTES` default.
+
 ## Order
 
 1 (size) and 3 unblock the real Libraries table. 2 and 4 unblock the write
@@ -322,4 +383,6 @@ actions. 10 unblocks the Add library drawer and nothing else, so it can go any
 time after 4. 5 (`resources`, `metadata_providers`) and 8 fill the dashboard
 placeholders; 8 and 9 are the largest and need design on the moss side, and 8
 needs auth for the "who". 9 can ship before 8 if `streams` is left out of the
-samples. 6 and 7 can follow in any order.
+samples. 6 and 7 can follow in any order. 11 is small and independent of the
+rest; it should follow 10 (directory picker) and 5 (`resources`) so the row can
+show a picker and free space, but the typed path can ship before either.

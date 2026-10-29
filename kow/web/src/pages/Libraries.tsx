@@ -1,4 +1,4 @@
-import { useCallback, useMemo, useRef, useState } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
 import { useNavigate } from 'react-router'
 import type { Library } from '../api/client'
 import {
@@ -34,10 +34,9 @@ import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { useNow } from '../hooks/useNow'
-import { usePhone } from '../hooks/usePhone'
 import { mockMessage, useToast } from '../hooks/useToast'
 import { CreateLibraryDrawer } from './CreateLibraryDrawer'
-import { LiveLibraryDrawer } from './LiveLibraryDrawer'
+import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
 import { ActivityPanel, ErrorIcon, JobsPanel } from './LibraryPanels'
 import {
@@ -77,6 +76,9 @@ const FILTER_GROUPS: FilterId[][] = [
 
 const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
 
+/** The page opens one drawer at a time: read-only info, or the edit form. Removing is a dialog. */
+type DrawerMode = 'info' | 'edit'
+
 export function Libraries() {
   const toast = useToast()
   const { query } = useGlobalSearch()
@@ -99,9 +101,10 @@ export function Libraries() {
   const [filter, setFilter] = useState<FilterId>('all')
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
   const [picked, setPicked] = useState<string | undefined>()
-  const [open, setOpen] = useState<{ id: string; section?: 'edit' | 'remove' } | null>(null)
+  const [open, setOpen] = useState<{ id: string; mode: DrawerMode } | null>(null)
   const [adding, setAdding] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
+  const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
   const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])
   /** The row a shift range starts from, and the displayed order the table last reported. */
   const anchor = useRef<string | undefined>(undefined)
@@ -144,20 +147,19 @@ export function Libraries() {
   }
 
   const selectedCount = selection.size
-  // Select mode is its own state: entered by a long press or select all, left only with the close
-  // button. Deselecting the last row does not leave it. A click selection on desktop also shows the bar.
+  // Select mode is its own state, entered by the toolbar's select-mode button or a long press, and
+  // left only by the clear control (or Escape). Deselecting the last row does not leave it, and a
+  // selection never turns the mode on behind the user's back.
   const [selecting, setSelecting] = useState(false)
-  const selectMode = selecting || selectedCount > 0
-  const phone = usePhone()
   const allVisibleSelected = shown.length > 0 && shown.every((r) => selection.has(r.lib.id))
   const librariesWord = libraryCount(shown.length)
-  const selectAllLabel = shown.length === 0
-    ? 'Select all libraries'
-    : allVisibleSelected
-      ? `Deselect all ${librariesWord}`
-      : `Select all ${librariesWord}`
-
-  const selectModeLabel = selectMode ? 'Leave select mode' : 'Select mode'
+  const selectButtonLabel = !selecting
+    ? 'Select mode'
+    : shown.length === 0
+      ? 'Select all libraries'
+      : allVisibleSelected
+        ? `Deselect all ${librariesWord}`
+        : `Select all ${librariesWord}`
 
   const selectRow = (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => {
     setPicked(id)
@@ -192,14 +194,9 @@ export function Libraries() {
     selectRow(id, { shift: false, meta: false, ctrl: true })
   }
 
-  // On a phone the button is a select-mode switch (nothing is selected by it); wide, it is select all.
-  const toggleSelectMode = () => {
-    if (selectMode) clearSelection()
-    else setSelecting(true)
-  }
-
+  // The one button in the select-all slot: off, it enters select mode with nothing selected. On, it
+  // selects every visible row, or clears that selection, and stays in the mode either way.
   const toggleAllVisible = () => {
-    setSelecting(true)
     setSelection((previous) => {
       const next = new Set(previous)
       if (allVisibleSelected) for (const row of shown) next.delete(row.lib.id)
@@ -208,11 +205,31 @@ export function Libraries() {
     })
   }
 
-  const clearSelection = () => {
+  const toggleSelectMode = () => {
+    if (!selecting) setSelecting(true)
+    else toggleAllVisible()
+  }
+
+  const clearSelection = useCallback(() => {
     setSelecting(false)
     anchor.current = undefined
     setSelection(new Set<string>())
-  }
+  }, [])
+
+  // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
+  // belongs to a field such as the header search.
+  useEffect(() => {
+    if (!selecting) return
+    const onKey = (event: KeyboardEvent) => {
+      if (event.key !== 'Escape' || event.defaultPrevented) return
+      if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
+      const target = event.target instanceof Element ? event.target : null
+      if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      clearSelection()
+    }
+    window.addEventListener('keydown', onKey)
+    return () => window.removeEventListener('keydown', onKey)
+  }, [selecting, clearSelection])
 
   const selectedIds = () => {
     // Follow the order on screen (the table sorts), and fall back to the API order for any row the
@@ -238,9 +255,10 @@ export function Libraries() {
   const refreshSelection = () =>
     startBulk((ids, done) => refreshSelected.mutate(ids, { onSettled: done }))
 
-  const openRemove = () => {
+  const openRemove = (ids: string[], scope: 'one' | 'many') => {
     setRemoveFailures([])
-    setRemoveTargets(selectedIds())
+    setRemoveScope(scope)
+    setRemoveTargets(ids)
   }
 
   const closeRemove = () => {
@@ -253,15 +271,17 @@ export function Libraries() {
       onSuccess: (outcome) => {
         if (outcome.failed.length === 0) {
           closeRemove()
-          clearSelection()
+          if (removeScope === 'many') clearSelection()
           return
         }
         // Keep the dialog open on the libraries that failed, and keep only those selected.
         const failedIds = outcome.failed.map((failure) => failure.id)
         setRemoveFailures(outcome.failed)
         setRemoveTargets(failedIds)
-        setSelection(new Set(failedIds))
-        anchor.current = undefined
+        if (removeScope === 'many') {
+          setSelection(new Set(failedIds))
+          anchor.current = undefined
+        }
       },
     })
   }
@@ -312,9 +332,9 @@ export function Libraries() {
     : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
   const filterLabel = filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`
 
-  const pick = (id: string, section?: 'edit' | 'remove') => {
+  const pick = (id: string, mode: DrawerMode) => {
     setPicked(id)
-    setOpen({ id, section })
+    setOpen({ id, mode })
   }
 
   const selectedWord = `${selectedCount} ${selectedCount === 1 ? 'selected library' : 'selected libraries'}`
@@ -326,6 +346,9 @@ export function Libraries() {
   }))
   const removeCount = removeTargets.length
   const removeWord = libraryCount(removeCount)
+  const removeSingle = removeScope === 'one' && removeCount === 1 ? removeItems[0]?.name : undefined
+  const removeTitle = removeSingle ? `Remove ${removeSingle}?` : `Remove ${removeWord}?`
+  const removeLabel = removeSingle ? 'Remove library' : `Remove ${removeWord}`
 
   const table = (items: LibraryRow[], skeleton = false) => (
     <LiveLibraryTable
@@ -337,18 +360,18 @@ export function Libraries() {
       loading={skeleton}
       onRowSelect={selectRow}
       onRowLongPress={longPressRow}
-      selecting={selectMode}
+      selecting={selecting}
       onOrderChange={rememberOrder}
       onOpen={(id) => navigate(`/libraries/${id}`)}
-      onDetails={(id) => pick(id)}
+      onInfo={(id) => pick(id, 'info')}
       onEdit={(id) => pick(id, 'edit')}
-      onRemove={(id) => pick(id, 'remove')}
+      onRemove={(id) => openRemove([id], 'one')}
       onScan={(id) => scan.mutate(id)}
       onRefreshMetadata={(id) => refreshMetadata.mutate(id)}
       onCancel={(jobId) => cancel.mutate(jobId)}
       // These only run from the row menu's click handlers; the ref they touch is never read in render.
       // eslint-disable-next-line react-hooks/refs
-      bulk={{ onScan: scanSelection, onRefreshMetadata: refreshSelection, onRemove: openRemove }}
+      bulk={{ onScan: scanSelection, onRefreshMetadata: refreshSelection, onRemove: () => openRemove(selectedIds(), 'many') }}
     />
   )
 
@@ -377,10 +400,10 @@ export function Libraries() {
           </>
         }
       >
-        {/* The tools: item actions, select all, add, then the view tools and the page actions. A
-            divider stands between two groups that both have something in them, so an empty
-            selection never leaves one on its own. */}
-        {selectMode && (
+        {/* The tools: the selection's actions, the select-mode button, add, then the view tools and
+            the page actions. A divider stands between two groups that both have something in them,
+            so a closed select mode never leaves one on its own. */}
+        {selecting && (
           <>
             <ToolGroup bulk float>
               <span className="sel-count">{selectedCount} selected</span>
@@ -409,7 +432,7 @@ export function Libraries() {
                 className="icon-btn"
                 aria-label={bulkAction('Remove')}
                 disabled={selectedCount === 0}
-                onClick={openRemove}
+                onClick={() => openRemove(selectedIds(), 'many')}
               >
                 <TrashIcon />
                 <Tip>{bulkAction('Remove')}</Tip>
@@ -432,13 +455,13 @@ export function Libraries() {
             ref={selectAll}
             type="button"
             className="icon-btn bulk-select"
-            aria-label={phone ? selectModeLabel : selectAllLabel}
-            aria-pressed={phone ? selectMode : allVisibleSelected}
+            aria-label={selectButtonLabel}
+            aria-pressed={selecting ? allVisibleSelected : false}
             disabled={shown.length === 0}
-            onClick={phone ? toggleSelectMode : toggleAllVisible}
+            onClick={toggleSelectMode}
           >
-            {phone ? <SelectModeIcon /> : <SelectAllIcon />}
-            <Tip>{phone ? selectModeLabel : selectAllLabel}</Tip>
+            {selecting ? <SelectAllIcon /> : <SelectModeIcon />}
+            <Tip>{selectButtonLabel}</Tip>
           </button>
           <span className="sr" aria-live="polite">
             {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
@@ -546,23 +569,26 @@ export function Libraries() {
         />
       </div>
 
-      {openRow && (
-        <LiveLibraryDrawer
+      {openRow && open?.mode === 'info' && (
+        <LibraryInfoDrawer
           library={openRow.lib}
           jobs={jobs}
           scan={openRow.scan}
           counts={counts.get(openRow.lib.id)}
           now={now}
-          initialSection={open?.section}
           onClose={() => setOpen(null)}
         />
+      )}
+
+      {openRow && open?.mode === 'edit' && (
+        <LibraryEditDrawer library={openRow.lib} onClose={() => setOpen(null)} />
       )}
 
       {removeTargets.length > 0 && (
         <ConfirmDialog
           layer="page"
-          title={`Remove ${removeWord}?`}
-          confirmLabel={`Remove ${removeWord}`}
+          title={removeTitle}
+          confirmLabel={removeLabel}
           pendingLabel="Removing…"
           pending={removeSelected.isPending}
           onConfirm={confirmRemove}

@@ -7,4 +7,3 @@
 .library-page .toolbar { margin-bottom: 24px; }
 .library-page .toolbar-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .library-page .empty { margin: 24px 0; color: var(--faint); font-size: var(--fs-base); }
-.library-page .wall-end { height: 1px; }

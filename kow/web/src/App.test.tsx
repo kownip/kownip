@@ -25,21 +25,30 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('the expand button locks the rail open, reads Unexpand while it is, and persists the choice', () => {
+test('the rail lock pins the sidebar open, shows the pressed padlock, and persists the choice', () => {
   renderAt('/libraries')
-  fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
+  const app = document.querySelector('.app') as HTMLElement
+  const lock = screen.getByRole('button', { name: 'Lock sidebar' })
+  expect(lock).toHaveAttribute('aria-pressed', 'false')
+  expect(within(lock).getByText('Lock sidebar open')).toHaveClass('tip')
+  expect(lock.querySelector('.shackle')).not.toBeNull()
+  expect(lock.querySelector('.lbl')).toBeNull()
+  fireEvent.click(lock)
   expect(localStorage.getItem('kow.rail')).toBe('open')
-  const undo = screen.getByRole('button', { name: 'Unexpand sidebar' })
-  expect(undo).toHaveTextContent('Unexpand')
-  fireEvent.click(undo)
+  expect(app).toHaveAttribute('data-rail', 'open')
+  const unlock = screen.getByRole('button', { name: 'Lock sidebar' })
+  expect(unlock).toHaveAttribute('aria-pressed', 'true')
+  expect(within(unlock).getByText('Unlock sidebar')).toHaveClass('tip')
+  expect(unlock.querySelector('.shackle')).not.toBeNull()
+  fireEvent.click(unlock)
   expect(localStorage.getItem('kow.rail')).toBe('closed')
-  expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveTextContent('Expand')
+  expect(screen.getByRole('button', { name: 'Lock sidebar' })).toHaveAttribute('aria-pressed', 'false')
 })
 
 test('sidebar starts expanded when the saved choice is open', () => {
   localStorage.setItem('kow.rail', 'open')
   renderAt('/libraries')
-  expect(screen.getByRole('button', { name: 'Unexpand sidebar' })).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Lock sidebar' })).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('hovering the rail widens it without locking it, and leaving narrows it again', () => {
@@ -52,7 +61,7 @@ test('hovering the rail widens it without locking it, and leaving narrows it aga
     fireEvent.pointerEnter(rail, { pointerType: 'mouse' })
     act(() => { vi.advanceTimersByTime(100) })
     expect(app).toHaveAttribute('data-rail', 'open')
-    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument()
+    expect(screen.getByRole('button', { name: 'Lock sidebar' })).toHaveAttribute('aria-pressed', 'false')
     fireEvent.pointerLeave(rail, { pointerType: 'mouse' })
     act(() => { vi.advanceTimersByTime(200) })
     expect(app).toHaveAttribute('data-rail', 'closed')

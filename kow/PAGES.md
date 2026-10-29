@@ -10,11 +10,12 @@ built the same way, so read both. Read `web/src/pages/Libraries.tsx` and
    `page-head` so the phone layout puts the toolbar's icons beside the title.
 2. **Toolbar** (`components/Toolbar`): the count and a one-line note as the lead; icon-only
    tools at the right. Order of tool groups: actions on a selection (count first, then the
-   actions, then clear), select all, create, then view tools (filter, table settings) and
-   the page's `⋯` menu. A divider sits between two groups only when both have content.
+   actions, then clear), the select-mode/select-all button, create, then view tools (filter, table
+   settings) and the page's `⋯` menu. A divider sits between two groups only when both have content.
 3. **Table** (`components/DataTable`): the content sits on the page, not in a card.
-   Sortable and resizable columns, column visibility through `useTablePrefs`, rows select
-   with click, shift and cmd/ctrl. The last column is the pinned **action column**: a row `⋯`
+   Sortable and resizable columns, column visibility through `useTablePrefs`. Outside select mode a
+   click opens the row at any width; inside it a click selects instead, and shift and cmd/ctrl
+   extend the selection. The last column is the pinned **action column**: a row `⋯`
    menu, no fill, the other cells fade out behind it.
 4. **Panels** (`Panel`, `Surface`) for anything below the table. Content is a quiet surface,
    never glass.
@@ -38,8 +39,12 @@ key and where the value comes from on the left, and the control on the right (un
 ## Item pages (a library's contents)
 
 `web/src/pages/LibraryItems.tsx` (route `/libraries/:id`) is the reference for a page that shows what is
-inside something as a wall of art. It opens from the Libraries page: the row menu's "Open library", or Enter and
-a tap on a row. The details drawer moved to "Library details" in the same menu.
+inside something as a wall of art. It opens from the Libraries page: the row menu's "Open library", or
+Enter and a tap on a row; a double-click opens the edit drawer, which is reachable only in select
+mode because a plain click leaves the list. The same menu's "Get info…" opens a
+read-only info drawer with the library's details and counts, and "Edit library" opens only the editable
+form (no details, counts, jobs or remove). Removing is a row-menu action that opens the page-level
+confirmation dialog.
 
 - Shape: a `crumb` link back to the list above the `h1`, then a `Toolbar` (the count and the root path as the lead;
   icon tools for the library, scan and refresh metadata), then the wall.
@@ -48,9 +53,37 @@ a tap on a row. The details drawer moved to "Library details" in the same menu.
   `PosterItem`s; a new item page maps its own data and does not write another grid. A missing or failing poster
   shows the title's first letter, and a flag (e.g. "Not probed") sits on the poster.
 - Items are moss's titles (`GET /api/v1/libraries/{id}/titles`, moss 0.17, types hand-written in `api/client.ts` until
-  the pin moves) and load a page at a time (`useLibraryTitles`, moss's cursor); the next page loads as the end of the wall nears,
-  with no button. The header's search box is the filter and is sent to moss as `q`.
+  the pin moves) and load a page at a time (`useLibraryTitles`, moss's opaque cursor). `components/Pagination` sits under the wall
+  with Previous and Next and "Page N of M" (M only when not searching); a cursor cannot jump to page N. A page change
+  scrolls to the top. The header's search box is the filter and is sent to moss as `q`.
 - Cards are not links yet: moss items have no page in KOW. Add that when a movie or series page exists.
+
+## Job pages
+
+`web/src/pages/JobPage.tsx` (route `/jobs/:id`) is the page for one job, replacing the old `JobDrawer`
+side drawer. Opening a job from the Jobs page (a click on a row, Enter, or the row menu's "Open job")
+navigates here.
+
+- Shape: a `crumb` back to Jobs above the `h1` (the job's kind · library), then `Panel`/`Surface`
+  sections — quiet surfaces, never glass — for the details, the running progress, the result and the
+  log.
+- Details: the state pill, kind, library (a link to `/libraries/:id` when the library still exists),
+  root path, started, finished, the ticking elapsed / total duration and the job id in mono, plus the
+  error text when the job failed.
+- Progress (running only): the shared `ProgressBar` and phase text, polled while the job runs and left
+  alone once it ends.
+- Result: scan figures (found/added/updated/unchanged/restored/removed/purged/failed) or metadata
+  figures (matched/unmatched/skipped/failed), the failed files (path + message) for scans and the
+  provider errors for metadata; an honest "no result yet / reported none" note otherwise.
+- Log: every entry from `GET /api/v1/jobs/{id}/logs` (time, level as a word, message, structured
+  fields), a capped-height scroll that stays pinned to the newest line while running, and the
+  dropped-lines note. moss's log ring is bounded, so there is no "load older" beyond it.
+- A running job has a "Cancel job" action (no confirmation, as the drawer had it). An unknown id is an
+  empty state with a link back to Jobs, like `LibraryItems`.
+
+The Jobs page uses the same one-button select mode as Libraries: the button enters with nothing
+selected, then selects every visible job or clears that selection, and the close/× or Escape leaves
+the mode.
 
 ## Rail, tab bar and the magnifier
 
@@ -82,7 +115,8 @@ from layout (the rail minus its margins), so it follows the rail as it widens. T
 the mouse, or on keyboard focus, and narrows when the pointer leaves; it looks the same as when locked. The page
 reflows to make room either way, but a table must keep its first column's width while the rail only peeks wide:
 `DataTable` reads `useRailPeek()` and sizes from the width it had, so the last columns are pushed out into the
-table's own scroll. The button at the bottom locks the rail open (reads Expand, then Unexpand; persisted as `kow.rail`).
+table's own scroll. The icon-only padlock at the bottom locks the rail open: closed means pinned
+open, open means free to collapse, and its tooltip names the action (persisted as `kow.rail`).
 
 ## Reuse, do not rebuild
 
@@ -100,9 +134,10 @@ table's own scroll. The button at the bottom locks the rail open (reads Expand, 
 - Tables: pass `className="dt-flat"` to `DataTable` for the flat table with hairline rows and
   the card list at 1320px and below; page-specific cell rules go in the page's own CSS.
 - Phone rows: `DataTable` takes `onRowLongPress` (press and hold reports a row), `selecting` (the page is
-  in select mode) and `tapOpensOnPhone` (a tap opens the row unless select mode is on, when it toggles).
-  Select mode is page state, entered by a long press or the toolbar's select-mode button and left only by
-  the close button, so deselecting the last row does not leave it. Libraries shows one slim row per
+  in select mode) and `plainClickOpens` (a click opens the row at any width unless select mode is on,
+  when it toggles). Select mode is page state, entered by a long press or the toolbar's select-mode
+  button and left by the close/× control or Escape, so deselecting the last row does not leave it.
+  Libraries shows one slim row per
   library on a phone: name, last scan, and the `⋯` menu. On a phone the `ToolGroup float` selection
   actions are a glass pill above the bottom nav, and the table settings button is hidden.
 - Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`

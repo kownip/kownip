@@ -135,10 +135,18 @@ that base; it does not add a base token. The AA floor pairs this base with
   the same base through `--material-base`; they keep their blur until they move
   to `Surface`.
 - Exception, darker chrome: the header (`--glass-bar`, 55% black), menus and
-  toasts (the `--glass-menu` fill at 58% over `--glass-menu-base`) and the drawer
-  (72%) keep their own darker recipes for legibility. A menu is the one place a
+  toasts (the `--glass-menu` fill at 58% over `--glass-menu-base`) keep their own
+  darker recipes for legibility. Menus and drawers share the heavy glass:
+  `--glass-heavy` (18,18,18 at 80%) over `--glass-heavy-base` (black 72%) with
+  `--glass-heavy-blur`. A menu is the one place a
   dim layer sits under another translucent fill on purpose: that is what the user
   asked for, not glass decorating glass.
+
+**Drawer** (`Drawer.tsx`) — heavy-glass chrome that floats `--drawer-inset` (10px) from the window edge
+like the header, `--drawer-w` (460px) wide, `--radius-panel` corners, `--shadow-float`, one `--surface-line`
+hairline under the title (the body scrolls beneath it). The page behind it is dimmed by `--scrim` (black
+78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
+short slide and fade, off under `prefers-reduced-motion`.
 
 Components on top:
 

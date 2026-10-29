@@ -56,6 +56,13 @@
   --glass-bar: rgba(0, 0, 0, 0.55);   /* the floating header */
   --glass-menu: rgba(18, 18, 18, 0.58); /* menus and toasts: glass, not a solid panel */
   --glass-menu-base: rgba(0, 0, 0, 0.62); /* the dim under the menu fill, so a menu over glass is not glass on glass */
+  /* heavy glass: menus and drawers. A mostly opaque fill under a strong blur, so the backdrop only
+     tints it and text never sits on a bright patch. The dim goes under the fill. */
+  --glass-heavy: rgba(18, 18, 18, 0.8);
+  --glass-heavy-base: rgba(0, 0, 0, 0.72);
+  --glass-heavy-blur: blur(56px) saturate(1.6);
+  --scrim: rgba(0, 0, 0, 0.78);       /* the dim behind a drawer or a dialog: the page stays a shape, not a distraction */
+  --shadow-float: 0 24px 64px rgba(0, 0, 0, 0.6);  /* a panel floating over the scrim */
   --well: rgba(0, 0, 0, 0.4);         /* nested row inside glass */
   --glass-fallback: #111;             /* no backdrop-filter, or reduced transparency */
   --glass-bar-fallback: #0a0a0a;
@@ -83,6 +90,8 @@
   --radius-item: 8px;        /* menu rows: chrome, but denser than a nav item */
   --radius-control: 999px;   /* pills, buttons, search */
   --control-height: 36px;
+  --drawer-w: 460px;
+  --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */
   --header-h: 68px;
   --rail-w: 80px;            /* collapsed; 244px expanded */
   --rail-w-open: 244px;

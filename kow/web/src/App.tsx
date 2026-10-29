@@ -4,6 +4,7 @@ import { HashRouter, Navigate, Route, Routes } from 'react-router'
 import { AppShell } from './components/AppShell'
 import { Dashboard } from './pages/Dashboard'
 import { Jobs } from './pages/Jobs'
+import { JobPage } from './pages/JobPage'
 import { Libraries } from './pages/Libraries'
 import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
@@ -28,6 +29,7 @@ export function AppRoutes() {
         <Route path="libraries" element={<Libraries />} />
         <Route path="libraries/:id" element={<LibraryItems />} />
         <Route path="jobs" element={<Jobs />} />
+        <Route path="jobs/:id" element={<JobPage />} />
         <Route path="settings" element={<Settings />} />
         <Route path="more" element={<More />} />
         {PLACEHOLDERS.map(([path, title]) => (

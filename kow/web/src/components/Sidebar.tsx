@@ -2,7 +2,7 @@ import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, NavLink, useLocation, useNavigate, type NavigateFunction } from 'react-router'
 import { placeOn, useMagnifier } from '../hooks/useMagnifier'
 import { useNavPrimary } from '../hooks/useNavPrimary'
-import { NavIcon, SidebarIcon } from './icons'
+import { LockIcon, NavIcon } from './icons'
 import { isMorePath, MORE_PATH, NAV_GROUPS } from './navItems'
 import './Sidebar.css'
 
@@ -119,16 +119,17 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
           </Link>
         </li>
       </ul>
-      {/* Desktop only: the rail widens by itself under the pointer; this keeps it expanded. The phone's bar has no wide state. */}
+      {/* Desktop only: the rail widens by itself under the pointer; this keeps it expanded. The phone's bar has no
+          wide state. Closed padlock = pinned open, shackle lifted = free to collapse. */}
       <button
         type="button"
         className="rail-toggle"
-        aria-label={locked ? 'Unexpand sidebar' : 'Expand sidebar'}
+        aria-label="Lock sidebar"
+        aria-pressed={locked}
         onClick={onToggleLock}
       >
-        <SidebarIcon open={locked} />
-        <span className="lbl">{locked ? 'Unexpand' : 'Expand'}</span>
-        <span className="tip" aria-hidden="true">{locked ? 'Unexpand sidebar' : 'Expand sidebar'}</span>
+        <LockIcon />
+        <span className="tip" aria-hidden="true">{locked ? 'Unlock sidebar' : 'Lock sidebar open'}</span>
       </button>
     </nav>
   )

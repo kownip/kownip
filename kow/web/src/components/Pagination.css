@@ -1,0 +1,6 @@
+.pager { display: flex; align-items: center; justify-content: center; gap: 16px; margin: 32px 0 8px; }
+.pager .btn { display: inline-flex; align-items: center; gap: 4px; }
+.pager .btn svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.pager-prev svg { transform: scaleX(-1); }
+.pager-where { min-width: 110px; text-align: center; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
+.pager[aria-busy="true"] .pager-where { opacity: 0.6; }
