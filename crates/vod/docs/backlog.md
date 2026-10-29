@@ -190,7 +190,11 @@ embedded text subtitles should be servable.
   independent oracle (`ffmpeg -i f -map 0:s:N -c:s webvtt`); a track listed in
   `MediaInfo` as servable is served with 200 and one marked unservable is refused with
   the matching `Reason`; fuzz target on the new parsers.
-- **Not started.** After `Probe` (stage 4), which supplies the track list.
+- **Landed** (design: `docs/plans/embedded-subtitles-design.md`). MKV text tracks (SRT, ASS, SSA)
+  are converted to WebVTT at load (`internal/httpx/subtitles.go`, `internal/mkv/mkv.go`), MP4
+  `tx3g`/`mov_text` is converted (`internal/mp4`, fixture `avc_aac_movtext.mp4`), and `Probe`
+  reports `SubtitleFormat` (`probe.go`). Checked 2026-10-29 by reading the code only; the oracle
+  and fuzz gate above were not re-run.
 
 #### B4a. Raw ASS and font attachments for a client-side renderer (decided 2026-10-22, option A)
 
@@ -402,11 +406,7 @@ one storage location for all of them. Segments are a cache in both tiers, never 
 ## G. Findings from the 2026-10-21 audits (port behaviour, not yet triaged against the reference)
 
 Measured on the 16 corpus files (`docs/plans/audit-track-selection.md`). Resolved rows are pruned
-(history in git); G7 is the one still open.
-
-| # | Finding | Evidence | Consequence |
-|---|---|---|---|
-| G7 | MKV embedded subtitle tracks are invisible (`buildTracks` skips non-A/V) | embedded SRT in MKV: no subtitle in any manifest | B4; `Probe` reports no subtitle track |
+(history in git). No row is open: G7 (MKV embedded subtitle tracks invisible) was closed by B4.
 
 ---
 
@@ -509,7 +509,31 @@ logging channel.
   - a test table pins the status-to-level mapping above;
   - `Options.Logger` documents what it receives; `cmd/vod` takes a `-log-level` flag;
   - `make ci` and `make check-transcode` stay green.
-- **Not started.**
+- **Landed (2026-10-28)**, merged as `2bb7f44`. One structured `vod: request` line per
+  request at the mapped level (`TestRequestLevelMapping`, `TestOneRequestLineAtDebug`,
+  `TestDebugLogsOneLinePerSegment`); transcode run lines (`TestTranscodeRunLogLevels`,
+  `TestTranscodeErrorEndLogsWarn`, `TestTranscodeBusyLogsInfo`); index and subtitle
+  problems are Warn lines through the engine's logger (`SetLogger`, set from
+  `Options.Logger`); no non-test `log.Printf` is left; `cmd/vod -log-level`;
+  `docs/library.md` has a Logging section. `make ci` and `make check-transcode` green on
+  main.
+- **Deviations / open**: hook panic lines keep the old text (`TestLoggerIsSlog` pins it);
+  the request line carries `id` and `err`, and whether the item id counts as a "storage
+  identifier" is the owner's call; the redaction on the transcode stderr tail covers the
+  loopback token only, so other paths in ffmpeg output can appear.
+
+### C8. `Engine.Close` times out after a served request (found 2026-10-28; closed 2026-10-29, not a bug)
+
+Reported by the C7 Worker: after one `master` request against a media MKV, `Engine.Close`
+waited its full timeout. Reproduced 2026-10-29 and traced to the test, not the library:
+`httptest.NewRequest` (and so `httptest.NewRecorder` flows) carries a context that is never
+cancelled, so the request's lease is never released and `Close` waits out `CloseTimeout`.
+This is the documented behaviour that `TestCloseTimeoutForceCloses` (`tests/api/close_test.go`)
+relies on. With a real `httptest.NewServer`, `Close` after the same request took 62 µs and
+returned nil.
+
+- **Resolution**: no library change. Tests that call `Close` after a request must use a real
+  server or a cancellable request context.
 
 ---
 
@@ -518,7 +542,7 @@ logging channel.
 | Debt | Why it exists | Gate |
 |---|---|---|
 | AV1 has no fixture | the parser and writers handle AV1 generically; nothing exercises it, so "supports AV1" is untested | one AV1 fixture + frame goldens + a DASH WebM run |
-| The corpus is not reproducible, and `make reference` overwrites it (found 2026-10-22) | `make -C tests reference` and `reference-mkv` depend on `corpus`, which re-runs `make_corpus.sh` with the local ffmpeg. ffmpeg does not emit the same bytes twice (muxer timestamps, encoder version), so five fixtures (`avc_aac.mkv`, `avc_aac_nocues.mkv`, `avc_flac.mkv`, `vp9_opus.mkv`, `vp9_opus.mp4`) stopped matching `tests/corpus/files.sha256`. The visible symptoms were a reference container reporting stale files, four `TestHandlerSnapshots` cells (VP9/Opus DASH manifests) and `mkv TestGoldens` failing on sha drift. Building the second image regenerates the corpus again, so the first image never matches the host. Restarting the container does not help | the image builds must not regenerate the corpus: make `reference` and `reference-mkv` depend on the existing files plus a `files.sha256` check (fail if a hash differs), and keep corpus generation an explicit `make corpus`. Then either pin the ffmpeg version and strip nondeterministic metadata (`-fflags +bitexact -flags:v +bitexact`) so regeneration reproduces the hashes, or ship the pinned files. Proof: `make corpus` twice gives identical `shasum -c` results, and `make reference reference-mkv ci` passes from a clean checkout. **Root cause and decision (2026-10-28, orchestrated investigation):** (1) the three `.mkv` files differ only in muxer metadata (random SegmentUID and DateUTC; recipes 9, 10, 11b, 11c and 13 lack `-fflags +bitexact -map_metadata -1`); (2) the two VP9 files differ because libvpx with default threading is not deterministic even on one machine (`-threads 1` makes it so); decoded audio and the other streams are identical. Because the pinned MKVs embed random UIDs, no deterministic recipe can reproduce them, so determinism means changing bytes, re-pinning `files.sha256` and re-capturing every golden and snapshot that records those bytes. That is a hash change and needs the user's approval, so it is **phase 2, not started**. (3) `bunny_qt.mov` is a user-supplied file: no script generates or downloads it, so it can never be regenerated (`0d395e7` only pins it). **Phase 1 (decided, no hash changes): a verified corpus cache.** The pinned bytes are the corpus; `tests/corpus/files.sha256` is the contract. A fresh worktree gets them by `make -C tests corpus-restore`, which copies from `$VOD_CORPUS_CACHE` (default `~/.cache/kownip-vod/corpus`) and verifies every hash; `make -C tests corpus-cache` fills the cache from a checkout whose corpus verifies. `make corpus` stays an explicit, labelled "regenerates, will not match 5 pins" step. **Gate (written first, must fail before the fix):** in a fresh worktree with no `tests/corpus/files/`, (a) `make corpus-verify` exits non-zero and names each missing or mismatched file and the step that fixes it (`corpus-restore`; `bunny_qt.mov` is named as user-supplied); (b) after `make corpus-restore` it exits 0 with no file from the main checkout copied by hand; (c) `make reference` and `make reference-mkv` run `corpus-verify` and never regenerate; (d) `ci` runs `corpus-verify` first, so `make ci` goes green from the documented steps (README "Fresh checkout"). Phase 2 gate (after approval): `make corpus` twice gives identical `shasum -c`, with the new pins and re-captured goldens listed in the commit. |
+| The corpus is not reproducible, and `make reference` overwrites it (found 2026-10-22) | `make -C tests reference` and `reference-mkv` depend on `corpus`, which re-runs `make_corpus.sh` with the local ffmpeg. ffmpeg does not emit the same bytes twice (muxer timestamps, encoder version), so five fixtures (`avc_aac.mkv`, `avc_aac_nocues.mkv`, `avc_flac.mkv`, `vp9_opus.mkv`, `vp9_opus.mp4`) stopped matching `tests/corpus/files.sha256`. The visible symptoms were a reference container reporting stale files, four `TestHandlerSnapshots` cells (VP9/Opus DASH manifests) and `mkv TestGoldens` failing on sha drift. Building the second image regenerates the corpus again, so the first image never matches the host. Restarting the container does not help | the image builds must not regenerate the corpus: make `reference` and `reference-mkv` depend on the existing files plus a `files.sha256` check (fail if a hash differs), and keep corpus generation an explicit `make corpus`. Then either pin the ffmpeg version and strip nondeterministic metadata (`-fflags +bitexact -flags:v +bitexact`) so regeneration reproduces the hashes, or ship the pinned files. Proof: `make corpus` twice gives identical `shasum -c` results, and `make reference reference-mkv ci` passes from a clean checkout. **Root cause and decision (2026-10-28, orchestrated investigation):** (1) the three `.mkv` files differ only in muxer metadata (random SegmentUID and DateUTC; recipes 9, 10, 11b, 11c and 13 lack `-fflags +bitexact -map_metadata -1`); (2) the two VP9 files differ because libvpx with default threading is not deterministic even on one machine (`-threads 1` makes it so); decoded audio and the other streams are identical. Because the pinned MKVs embed random UIDs, no deterministic recipe can reproduce them, so determinism means changing bytes, re-pinning `files.sha256` and re-capturing every golden and snapshot that records those bytes. That is a hash change and needs the user's approval, so it is **phase 2, not started**. (3) `bunny_qt.mov` is a user-supplied file: no script generates or downloads it, so it can never be regenerated (`0d395e7` only pins it). **Phase 1 (decided, no hash changes): a verified corpus cache. Implemented: `corpus-verify`, `corpus-restore` and `corpus-cache` exist in `tests/Makefile` and `reference` depends on `corpus-verify` (seen 2026-10-29; the fresh-worktree gate was not re-run).** The pinned bytes are the corpus; `tests/corpus/files.sha256` is the contract. A fresh worktree gets them by `make -C tests corpus-restore`, which copies from `$VOD_CORPUS_CACHE` (default `~/.cache/kownip-vod/corpus`) and verifies every hash; `make -C tests corpus-cache` fills the cache from a checkout whose corpus verifies. `make corpus` stays an explicit, labelled "regenerates, will not match 5 pins" step. **Gate (written first, must fail before the fix):** in a fresh worktree with no `tests/corpus/files/`, (a) `make corpus-verify` exits non-zero and names each missing or mismatched file and the step that fixes it (`corpus-restore`; `bunny_qt.mov` is named as user-supplied); (b) after `make corpus-restore` it exits 0 with no file from the main checkout copied by hand; (c) `make reference` and `make reference-mkv` run `corpus-verify` and never regenerate; (d) `ci` runs `corpus-verify` first, so `make ci` goes green from the documented steps (README "Fresh checkout"). Phase 2 gate (after approval): `make corpus` twice gives identical `shasum -c`, with the new pins and re-captured goldens listed in the commit. |
 | TS byte-equality policy undecided (open since M4 landed, 2026-10-20) | the differential now compares TS at sample level as well as raw; after M4 we must decide whether raw equality is required or sample equality suffices (as we did for multi-track fMP4) | a written decision + an allow-list entry if the answer is "sample" |
 | H2's two skips (`smpte-tt`, mapped-mode master) | the corpus has no such input | fixtures + checks, or a written non-goal |
 | H5's `--allow-undecodable-webm` | exists because the *reference's* WebM is broken (D9) | revisit only if the reference is ever fixed |
@@ -527,7 +551,7 @@ logging channel.
 
 ## H. Probe (stage 4) known empty fields
 
-- H1: MP4/MKV subtitle format empty (only WebVTT reports "webvtt"); see B4.
+- H1: closed by B4; `Probe` now sets `SubtitleFormat` for embedded tracks (`probe.go`).
 - H2: MP4 Title empty (needs hdlr/udta name probe parse).
 - H3: edit-list durations not applied (MP4 pre-trim values).
 - H4: MKV per-track duration = file duration.
@@ -539,7 +563,7 @@ logging channel.
 
 | # | Finding | Severity | Fix |
 |---|---|---|---|
-| I1 | **MKV HDR reads the wrong EBML id**: `IDVideoTransferCharacteristics = 0x55B9` (that is *Range*); TransferCharacteristics is `0x55BA`. `Probe` reports `hdr:""` for every HDR MKV; the unit test encodes the same wrong constant. (Stage 4 error, from a wrong id in audit A.) | annoying (library metadata) | S |
+| I1 | **FIXED (found 2026-10-22, verified 2026-10-29)**: MKV HDR read the wrong EBML id (`0x55B9` is *Range*). `IDVideoTransferCharacteristics` is now `0x55BA` (`internal/mkv/mkv.go:51`), and `tests/api/probe_e2e_test.go` builds its fixture from ffmpeg's real muxer output instead of the code's own constant. | was annoying (library metadata) | done |
 
 ## J. Reported by the browser tests (vod-test RW10, 2026-10-22; measured in Chrome 156)
 
