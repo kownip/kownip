@@ -47,8 +47,7 @@ object of the writable keys (`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`,
 `MOSS_PLAYBACK_LINK_TTL`); `null` resets a key. A stored value beats the
 environment, which beats the default; `source` says which won. Secrets are
 never returned. Writes are accepted only from a loopback address (`403
-loopback_only`) until accounts exist. Both operations are `x-status: proposed`
-until they are built; the schemas are final enough to generate a client from.
+loopback_only`) until accounts exist.
 
 ## Validate
 
