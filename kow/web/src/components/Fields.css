@@ -14,3 +14,23 @@
 .kow-segmented input:focus-visible + span { box-shadow: 0 0 0 2px var(--text); }
 .kow-segmented input:disabled { cursor: default; }
 .kow-segmented input:disabled + span { opacity: 0.5; }
+
+.kow-switch { display: inline-flex; align-items: center; gap: 10px; height: var(--control-height); padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
+.kow-switch:hover { color: var(--text); }
+.kow-switch-track { position: relative; flex: none; width: 36px; height: 20px; border-radius: 999px; background: var(--well); box-shadow: inset 0 0 0 1px var(--control); transition: background-color 150ms ease; }
+.kow-switch-thumb { position: absolute; top: 3px; left: 3px; width: 14px; height: 14px; border-radius: 999px; background: var(--muted); transition: translate 150ms ease, background-color 150ms ease; }
+.kow-switch[aria-checked='true'] .kow-switch-track { background: var(--accent); }
+.kow-switch[aria-checked='true'] .kow-switch-thumb { translate: 16px 0; background: var(--ground); }
+.kow-switch:focus-visible { outline: 0; }
+.kow-switch:focus-visible .kow-switch-track { box-shadow: 0 0 0 2px var(--text); }
+.kow-switch:disabled { opacity: 0.5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .kow-switch-track, .kow-switch-thumb { transition: none; } }
+
+.kow-choices { display: grid; gap: 4px; }
+.kow-choice { position: relative; display: flex; align-items: center; gap: 10px; min-height: var(--control-height); padding: 0 12px; border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
+.kow-choice input { margin: 0; accent-color: var(--accent); }
+.kow-choice:hover { background: var(--active); }
+.kow-choice:has(input:focus-visible) { box-shadow: 0 0 0 2px var(--text); }
+.kow-choice[data-disabled] { color: var(--faint); cursor: default; }
+.kow-choice[data-disabled]:hover { background: none; }
+.kow-choice-hint { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }

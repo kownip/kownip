@@ -97,9 +97,15 @@ contract grows a role for it.
 ## Where the recipe lives, and the fallbacks
 
 `web/src/materials/materials.css`, imported from `web/src/styles/index.css`. It paints every role
-from the tokens and is the single place for `@supports not (backdrop-filter: …)` and
-`prefers-reduced-transparency: reduce`. The chrome roles fall back to their opaque token when the
-browser has no `backdrop-filter`; every role does under reduced transparency. A test fails if any
+from the tokens and owns the fallbacks. The opaque switch is four flags on `:root`, each a pair where
+one is `initial` and the other empty: `--mat-chrome-live`/`--mat-chrome-solid` and
+`--mat-all-live`/`--mat-all-solid`, and a declaration reads
+`var(--mat-chrome-live, A) var(--mat-chrome-solid, B)`, which is `A` normally and `B` when the pair
+flips. They flip in three places: the unsupported-backdrop query (chrome only), 
+`prefers-reduced-transparency: reduce` unless `<html data-reduce-transparency="off">`, and
+`<html data-reduce-transparency="on">` (both flags). The chrome roles fall back to their opaque token
+when the browser has no `backdrop-filter`; every role does under reduced transparency. A component
+that needs a fallback uses the same pair form and never its own media query. A test fails if any
 other CSS under `web/src` declares a `backdrop-filter`, unless the line is `none` or carries a
 `material-allow:` comment (the two scrub lenses, and `control`'s lit state).
 

@@ -2,14 +2,22 @@ import { useEffect, useId, useMemo, useRef, useState } from 'react'
 import { ApiError, type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings } from '../api/hooks'
 import { useSearchParams } from 'react-router'
-import { Segmented, TextInput } from '../components/Fields'
+import { Segmented, Switch, TextInput } from '../components/Fields'
 import { Panel } from '../components/Panel'
 import { Tabs, tabPanelId } from '../components/Tabs'
 import { Surface } from '../components/Surface'
 import { ErrorIcon } from '../icons'
-import { draftOf, GROUPS, groupOf, parseDraft, settingLabel, SOURCE_LABEL } from './settingsModel'
+import { AREAS, areaOf, draftOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL } from './settingsModel'
+import { SettingsGeneral } from './SettingsGeneral'
 import './pages.css'
 import './Settings.css'
+
+const ADVANCED_KEY = 'kow.settings.advanced'
+function useAdvanced(): [boolean, (on: boolean) => void] {
+  const [on, setOn] = useState(() => { try { return localStorage.getItem(ADVANCED_KEY) === '1' } catch { return false } })
+  const set = (next: boolean) => { setOn(next); try { localStorage.setItem(ADVANCED_KEY, next ? '1' : '0') } catch { /* blocked storage must not break the page */ } }
+  return [on, set]
+}
 
 /** What moss's refusal means, chosen by `code` and never by the message (API.md). */
 function refusal(error: unknown): { text: string; loopback: boolean } {
@@ -25,6 +33,7 @@ function refusal(error: unknown): { text: string; loopback: boolean } {
 
 interface RowProps {
   setting: ServerSetting
+  advanced: boolean
   saving: boolean
   saved: boolean
   error?: string
@@ -32,7 +41,7 @@ interface RowProps {
   onInvalid: (key: string, message: string | undefined) => void
 }
 
-function SettingRow({ setting, saving, saved, error, onSave, onInvalid }: RowProps) {
+function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid }: RowProps) {
   const labelId = useId()
   const hintId = useId()
   const [draft, setDraft] = useState(draftOf(setting))
@@ -97,9 +106,12 @@ function SettingRow({ setting, saving, saved, error, onSave, onInvalid }: RowPro
 
   const hasDefault = setting.default !== undefined && setting.default !== ''
   return (
-    <li className="set-row" data-writable={setting.writable || undefined}>
+    <li className="set-row" data-writable={setting.writable || undefined} data-advanced={advanced || undefined}>
       <div className="set-text">
-        <span className="set-name" id={labelId}>{label}</span>
+        <span className="set-namerow">
+          <span className="set-name" id={labelId}>{label}</span>
+          {advanced && <span className="set-tag">Advanced</span>}
+        </span>
         <span className="set-desc">{setting.description}</span>
         <span className="set-meta" id={hintId}>
           <code>{setting.key}</code>
@@ -133,11 +145,13 @@ export function Settings() {
   useEffect(() => () => window.clearTimeout(stamp.current), [])
 
   const items = settingsQ.data?.items
+  const [advanced, setAdvanced] = useAdvanced()
   const sections = useMemo(
-    () =>
-      GROUPS.map((group) => ({ ...group, rows: (items ?? []).filter((s) => groupOf(s) === group.id) }))
-        .filter((group) => group.rows.length > 0),
-    [items],
+    () => AREAS.map((area) => ({
+      ...area,
+      rows: area.id === 'general' ? [] : (items ?? []).filter((s) => areaOf(s) === area.id && (advanced || !isAdvanced(s))),
+    })).filter((area) => area.id === 'general' || area.rows.length > 0),
+    [items, advanced],
   )
   const openIndex = Math.max(0, sections.findIndex((g) => g.id === params.get('area')))
   const open = sections.find((g) => g.id === params.get('area')) ?? sections[0]
@@ -210,12 +224,15 @@ export function Settings() {
         </Surface>
       ) : (
         <>
-          <Tabs
-            label="Settings areas"
-            tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
-            value={open?.id ?? ''}
-            onChange={(id) => setParams({ area: id }, { replace: true })}
-          />
+          <div className="set-tabbar">
+            <Tabs
+              label="Settings areas"
+              tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
+              value={open?.id ?? ''}
+              onChange={(id) => setParams({ area: id }, { replace: true })}
+            />
+            <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />
+          </div>
           {open && (
             <section
               key={open.id}
@@ -229,21 +246,26 @@ export function Settings() {
                 <h2>{open.title}</h2>
                 <p>{open.about}</p>
               </div>
-              <Surface variant="panel" className="set-panel">
-                <ul className="set-rows">
-                  {open.rows.map((setting) => (
-                    <SettingRow
-                      key={setting.key}
-                      setting={setting}
-                      saving={savingKey === setting.key}
-                      saved={savedKey === setting.key}
-                      error={errors[setting.key]}
-                      onSave={save}
-                      onInvalid={setError}
-                    />
-                  ))}
-                </ul>
-              </Surface>
+              {open.id === 'general' ? (
+                <SettingsGeneral />
+              ) : (
+                <Surface variant="panel" className="set-panel">
+                  <ul className="set-rows">
+                    {open.rows.map((setting) => (
+                      <SettingRow
+                        key={setting.key}
+                        setting={setting}
+                        advanced={isAdvanced(setting)}
+                        saving={savingKey === setting.key}
+                        saved={savedKey === setting.key}
+                        error={errors[setting.key]}
+                        onSave={save}
+                        onInvalid={setError}
+                      />
+                    ))}
+                  </ul>
+                </Surface>
+              )}
             </section>
           )}
         </>

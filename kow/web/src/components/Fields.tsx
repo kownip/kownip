@@ -36,3 +36,31 @@ export function Segmented({
     </div>
   )
 }
+
+/** An on/off switch with its label. A button, so Space and Enter work natively. */
+export function Switch({ label, checked, disabled = false, onChange }: { label: string; checked: boolean; disabled?: boolean; onChange: (checked: boolean) => void }) {
+  return (
+    <button type="button" role="switch" aria-checked={checked} disabled={disabled} className="kow-switch" onClick={() => onChange(!checked)}>
+      <span className="kow-switch-track" aria-hidden="true"><span className="kow-switch-thumb" /></span>
+      <span className="kow-switch-label">{label}</span>
+    </button>
+  )
+}
+
+export interface Choice { value: string; label: string; hint?: string; disabled?: boolean }
+
+/** A vertical single-select list (radio group) for choices that need a hint or can be unavailable. Use Segmented for a short row. */
+export function ChoiceList({ label, choices, value, onChange }: { label: string; choices: Choice[]; value: string; onChange: (value: string) => void }) {
+  const name = useId()
+  return (
+    <div className="kow-choices" role="radiogroup" aria-label={label}>
+      {choices.map((c) => (
+        <label key={c.value} className="kow-choice" data-disabled={c.disabled || undefined}>
+          <input type="radio" name={name} value={c.value} checked={c.value === value} disabled={c.disabled} onChange={() => onChange(c.value)} />
+          <span className="kow-choice-label">{c.label}</span>
+          {c.hint && <span className="kow-choice-hint">{c.hint}</span>}
+        </label>
+      ))}
+    </div>
+  )
+}

@@ -58,6 +58,8 @@ export interface ServerSetting {
   minimum?: number
   options?: string[]
   description: string
+  /** moss's own judgement (MOSS-REQUESTS.md section 13). Absent today: settingsModel.ts decides. */
+  advanced?: boolean
 }
 export interface ServerSettings { items: ServerSetting[] }
 /** Keys to change; `null` resets a key to its environment value or default. */

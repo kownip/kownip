@@ -81,8 +81,7 @@ test('the recipe selects every role and reads its fill, blur, radius and fallbac
   }
 })
 
-test('only the recipe declares a backdrop-filter (or a state marked material-allow)', () => {
-  // Backdrop blur is the recipe's job: a component selects a role, and a state that paints the same
+test('only the recipe declares a backdrop-filter (or a state marked material-allow)', () => {  // Backdrop blur is the recipe's job: a component selects a role, and a state that paints the same
   // blur itself says so with a `material-allow: <why>` comment on the declaration's line. Two kinds
   // are allowed: the magnifier lenses (they warp what is under them, they are not a material) and the
   // control role's lit state, which MATERIALS.md keeps with its component.
@@ -100,4 +99,16 @@ test('only the recipe declares a backdrop-filter (or a state marked material-all
     })
   }
   expect(offenders, 'select a material role instead of copying a backdrop-filter').toEqual([])
+})
+
+test('the recipe flips to opaque for the attribute and respects Off', () => {
+  const css = readFileSync(RECIPE, 'utf8')
+  expect(css).toContain(':root[data-reduce-transparency="on"]')
+  expect(css).toContain(':root:not([data-reduce-transparency="off"])')
+  expect(css).not.toContain('@media (prefers-reduced-transparency: reduce) {\n  [data-material')
+  for (const name of ['Backdrop.css', 'Header.css', 'Sidebar.css']) {
+    const file = readFileSync(join(SRC_DIR, 'components', name), 'utf8')
+    expect(file, `${name} keeps its own fallback query`).not.toContain('@supports not')
+    expect(file, `${name} keeps its own fallback query`).not.toContain('prefers-reduced-transparency')
+  }
 })

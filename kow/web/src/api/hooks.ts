@@ -22,11 +22,11 @@ import {
   updateLibrary,
 } from './client'
 import { getDashboard } from './dashboard'
-
-const REFRESH_MS = 5000
+import { useRefreshInterval } from '../prefs'
 
 export function useLibraries() {
-  return useQuery({ queryKey: ['libraries'], queryFn: listLibraries, refetchInterval: REFRESH_MS })
+  const refresh = useRefreshInterval()
+  return useQuery({ queryKey: ['libraries'], queryFn: listLibraries, refetchInterval: refresh })
 }
 
 export const TITLES_PAGE_SIZE = 25
@@ -99,16 +99,18 @@ export function useLibraryTitles(library: Library | undefined, q: string, pageSi
 }
 
 export function useJobs() {
-  return useQuery({ queryKey: ['jobs'], queryFn: listJobs, refetchInterval: REFRESH_MS })
+  const refresh = useRefreshInterval()
+  return useQuery({ queryKey: ['jobs'], queryFn: listJobs, refetchInterval: refresh })
 }
 
 /** One job by id, polled while it runs and left alone once it ends. */
 export function useJob(jobId: string | undefined) {
+  const refresh = useRefreshInterval()
   return useQuery({
     queryKey: ['job', jobId],
     queryFn: () => getJob(jobId ?? ''),
     enabled: jobId !== undefined,
-    refetchInterval: (query) => (query.state.data?.state === 'running' ? REFRESH_MS : false),
+    refetchInterval: (query) => (query.state.data?.state === 'running' ? refresh : false),
   })
 }
 
@@ -124,11 +126,12 @@ export function useJobLogs(jobId: string | undefined, running: boolean) {
 
 /** The latest scan job of each library, in library order. Holds the failed-file lists. */
 export function useLatestScans(libraryIds: string[]) {
+  const refresh = useRefreshInterval()
   return useQueries({
     queries: libraryIds.map((id) => ({
       queryKey: ['scan', id],
       queryFn: () => getLatestScan(id),
-      refetchInterval: REFRESH_MS,
+      refetchInterval: refresh,
     })),
   })
 }
@@ -146,7 +149,8 @@ export function useCreateLibrary() {
 }
 
 export function useDashboard() {
-  return useQuery({ queryKey: ['dashboard'], queryFn: getDashboard, refetchInterval: REFRESH_MS })
+  const refresh = useRefreshInterval()
+  return useQuery({ queryKey: ['dashboard'], queryFn: getDashboard, refetchInterval: refresh })
 }
 
 type MutationOp = 'scan' | 'metadata' | 'cancel' | 'update' | 'delete'

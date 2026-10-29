@@ -13,6 +13,12 @@
    - pending: dashed, no edge, no shadow. well: no line at all.
    Fallbacks for a browser without backdrop-filter and for reduced transparency live here once. */
 
+/* Opaque switch. `-live` and `-solid` are a pair: one is `initial` (so `var()` takes its fallback), the other
+   is empty (so `var()` contributes nothing). `prop: var(--mat-chrome-live, A) var(--mat-chrome-solid, B)` is A
+   normally and B when the pair flips. Chrome flips without backdrop-filter and under reduced transparency;
+   `all` (content roles, tip) only under reduced transparency, as before. */
+:root { --mat-chrome-live: initial; --mat-chrome-solid: ; --mat-all-live: initial; --mat-all-solid: ; }
+
 /* ---- chrome ---- */
 
 /* bar: the header. The glass sits on ::before so a menu opening over it gets its own backdrop blur. */
@@ -23,9 +29,9 @@
   inset: 0;
   z-index: -1;
   border-radius: inherit;
-  background: var(--mat-bar-fill);
-  -webkit-backdrop-filter: var(--mat-bar-blur);
-  backdrop-filter: var(--mat-bar-blur);
+  background: var(--mat-chrome-live, var(--mat-bar-fill)) var(--mat-chrome-solid, var(--mat-bar-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-bar-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-bar-blur)) var(--mat-chrome-solid, none);
   border: 1px solid var(--mat-bar-line);
   box-shadow: inset 0 1px 0 var(--mat-bar-edge), var(--mat-bar-shadow);
 }
@@ -34,9 +40,9 @@
    resets this role there, because the rail is a column on a wide screen and a floating bar on a phone. */
 [data-material="rail"] {
   border-radius: var(--mat-rail-radius);
-  background: var(--mat-rail-fill);
-  -webkit-backdrop-filter: var(--mat-rail-blur);
-  backdrop-filter: var(--mat-rail-blur);
+  background: var(--mat-chrome-live, var(--mat-rail-fill)) var(--mat-chrome-solid, var(--mat-rail-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-rail-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-rail-blur)) var(--mat-chrome-solid, none);
   border: 1px solid var(--mat-rail-line);
   box-shadow: inset 0 1px 0 var(--mat-rail-edge);
 }
@@ -44,9 +50,9 @@
 /* menu: dropdowns and the confirmation dialog. */
 [data-material="menu"] {
   border-radius: var(--mat-menu-radius);
-  background: linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill);
-  -webkit-backdrop-filter: var(--mat-menu-blur);
-  backdrop-filter: var(--mat-menu-blur);
+  background: var(--mat-chrome-live, linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill)) var(--mat-chrome-solid, var(--mat-menu-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-menu-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-menu-blur)) var(--mat-chrome-solid, none);
   border: 1px solid var(--mat-menu-line);
   box-shadow: inset 0 1px 0 var(--mat-menu-edge), var(--mat-menu-shadow);
 }
@@ -54,9 +60,9 @@
 /* sheet: the side drawer. */
 [data-material="sheet"] {
   border-radius: var(--mat-sheet-radius);
-  background: linear-gradient(var(--mat-sheet-base), var(--mat-sheet-base)), var(--mat-sheet-fill);
-  -webkit-backdrop-filter: var(--mat-sheet-blur);
-  backdrop-filter: var(--mat-sheet-blur);
+  background: var(--mat-chrome-live, linear-gradient(var(--mat-sheet-base), var(--mat-sheet-base)), var(--mat-sheet-fill)) var(--mat-chrome-solid, var(--mat-sheet-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-sheet-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-sheet-blur)) var(--mat-chrome-solid, none);
   border: 1px solid var(--mat-sheet-line);
   box-shadow: inset 0 1px 0 var(--mat-sheet-edge), var(--mat-sheet-shadow);
 }
@@ -64,9 +70,9 @@
 /* toast: toasts, and the selection's floating group on a phone. */
 [data-material="toast"] {
   border-radius: var(--mat-toast-radius);
-  background: linear-gradient(var(--mat-toast-base), var(--mat-toast-base)), var(--mat-toast-fill);
-  -webkit-backdrop-filter: var(--mat-toast-blur);
-  backdrop-filter: var(--mat-toast-blur);
+  background: var(--mat-chrome-live, linear-gradient(var(--mat-toast-base), var(--mat-toast-base)), var(--mat-toast-fill)) var(--mat-chrome-solid, var(--mat-toast-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-toast-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-toast-blur)) var(--mat-chrome-solid, none);
   border: 1px solid var(--mat-toast-line);
   box-shadow: inset 0 1px 0 var(--mat-toast-edge), var(--mat-toast-shadow);
 }
@@ -74,18 +80,18 @@
 /* tip: the quiet label beside the rail and below a toolbar control. No blur, no edge, no shadow. */
 [data-material="tip"] {
   border-radius: var(--mat-tip-radius);
-  background: var(--mat-tip-fill);
-  -webkit-backdrop-filter: var(--mat-tip-blur);
-  backdrop-filter: var(--mat-tip-blur);
+  background: var(--mat-all-live, var(--mat-tip-fill)) var(--mat-all-solid, var(--mat-tip-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-tip-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-tip-blur)) var(--mat-all-solid, none);
   border: 1px solid var(--mat-tip-line);
 }
 
 /* control: the tab capsule. A real border, a lit top hairline, no drop shadow. */
 [data-material="control"] {
   border-radius: var(--mat-control-radius);
-  background: var(--mat-control-fill);
-  -webkit-backdrop-filter: var(--mat-control-blur);
-  backdrop-filter: var(--mat-control-blur);
+  background: var(--mat-chrome-live, var(--mat-control-fill)) var(--mat-chrome-solid, var(--mat-control-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none);
   border: 1px solid var(--mat-control-line);
   box-shadow: inset 0 1px 0 var(--mat-control-edge);
 }
@@ -95,9 +101,9 @@
 /* panel: a quiet content panel. The line is an inset ring, and the lit edge is a fading hairline. */
 [data-material="panel"] {
   border-radius: var(--mat-panel-radius);
-  background: linear-gradient(var(--mat-panel-base), var(--mat-panel-base)), var(--mat-panel-fill);
-  -webkit-backdrop-filter: var(--mat-panel-blur);
-  backdrop-filter: var(--mat-panel-blur);
+  background: var(--mat-all-live, linear-gradient(var(--mat-panel-base), var(--mat-panel-base)), var(--mat-panel-fill)) var(--mat-all-solid, var(--mat-panel-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-panel-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-panel-blur)) var(--mat-all-solid, none);
   box-shadow: inset 0 0 0 1px var(--mat-panel-line);
 }
 [data-material="panel"]::before {
@@ -114,9 +120,9 @@
 /* tile: the panel material at tile radius, with the same lit edge. */
 [data-material="tile"] {
   border-radius: var(--mat-tile-radius);
-  background: linear-gradient(var(--mat-tile-base), var(--mat-tile-base)), var(--mat-tile-fill);
-  -webkit-backdrop-filter: var(--mat-tile-blur);
-  backdrop-filter: var(--mat-tile-blur);
+  background: var(--mat-all-live, linear-gradient(var(--mat-tile-base), var(--mat-tile-base)), var(--mat-tile-fill)) var(--mat-all-solid, var(--mat-tile-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-tile-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-tile-blur)) var(--mat-all-solid, none);
   box-shadow: inset 0 0 0 1px var(--mat-tile-line);
 }
 [data-material="tile"]::before {
@@ -133,42 +139,26 @@
 /* pending: "not available yet". Dashed, transparent and deliberately unlit. */
 [data-material="pending"] {
   border-radius: var(--mat-pending-radius);
-  background: var(--mat-pending-fill);
-  -webkit-backdrop-filter: var(--mat-pending-blur);
-  backdrop-filter: var(--mat-pending-blur);
+  background: var(--mat-all-live, var(--mat-pending-fill)) var(--mat-all-solid, var(--mat-pending-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-pending-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-pending-blur)) var(--mat-all-solid, none);
   border: 1px dashed var(--mat-pending-line);
 }
 
 /* well: a nested row inside a panel or the glass, one step darker than its parent. No line. */
 [data-material="well"] {
   border-radius: var(--mat-well-radius);
-  background: var(--mat-well-fill);
-  -webkit-backdrop-filter: var(--mat-well-blur);
-  backdrop-filter: var(--mat-well-blur);
+  background: var(--mat-all-live, var(--mat-well-fill)) var(--mat-all-solid, var(--mat-well-fallback));
+  -webkit-backdrop-filter: var(--mat-all-live, var(--mat-well-blur)) var(--mat-all-solid, none);
+  backdrop-filter: var(--mat-all-live, var(--mat-well-blur)) var(--mat-all-solid, none);
 }
 
 /* Without backdrop-filter the chrome fill has nothing to blur, so it becomes its opaque fallback.
    Content roles set blur to none and do not depend on the feature, so their look stays as it is. */
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  [data-material="bar"]::before { background: var(--mat-bar-fallback); }
-  [data-material="rail"] { background: var(--mat-rail-fallback); }
-  [data-material="menu"] { background: var(--mat-menu-fallback); }
-  [data-material="sheet"] { background: var(--mat-sheet-fallback); }
-  [data-material="toast"] { background: var(--mat-toast-fallback); }
-  [data-material="control"] { background: var(--mat-control-fallback); }
+  :root { --mat-chrome-live: ; --mat-chrome-solid: initial; }
 }
-
-/* Reduced transparency: every role drops the blur and paints its opaque fallback. */
 @media (prefers-reduced-transparency: reduce) {
-  [data-material="bar"]::before { background: var(--mat-bar-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="rail"] { background: var(--mat-rail-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="menu"] { background: var(--mat-menu-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="sheet"] { background: var(--mat-sheet-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="toast"] { background: var(--mat-toast-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="tip"] { background: var(--mat-tip-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="control"] { background: var(--mat-control-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="panel"] { background: var(--mat-panel-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="tile"] { background: var(--mat-tile-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="pending"] { background: var(--mat-pending-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
-  [data-material="well"] { background: var(--mat-well-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  :root:not([data-reduce-transparency="off"]) { --mat-chrome-live: ; --mat-chrome-solid: initial; --mat-all-live: ; --mat-all-solid: initial; }
 }
+:root[data-reduce-transparency="on"] { --mat-chrome-live: ; --mat-chrome-solid: initial; --mat-all-live: ; --mat-all-solid: initial; }
