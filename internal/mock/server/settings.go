@@ -4,8 +4,10 @@ import (
 	"encoding/json"
 	"fmt"
 	"net/http"
+	"path/filepath"
 	"sort"
 	"strconv"
+	"strings"
 
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/platform/config"
@@ -19,7 +21,14 @@ type mockSettings struct {
 	cfg    config.Config
 	env    map[string]string
 	stored map[string]string
+	// running is the work dir the mock treats as in use; a different value in
+	// effect reports restart_required, as the real service does.
+	running string
 }
+
+// workDirKey is the writable path setting; the mock checks it the way the real
+// settings service does, minus the filesystem.
+const workDirKey = "MOSS_TRANSCODE_WORK_DIR"
 
 // newMockSettings builds the settings a mock server starts with. The
 // environment supplies a few values so the screen shows more than one source.
@@ -45,7 +54,7 @@ func newMockSettings() mockSettings {
 		SigningKey:             secrets.New(env["MOSS_SIGNING_KEY"]),
 		PlaybackLinkTTL:        config.DefaultPlaybackLinkTTL,
 	}
-	return mockSettings{cfg: cfg, env: env, stored: map[string]string{}}
+	return mockSettings{cfg: cfg, env: env, stored: map[string]string{}, running: cfg.TranscodeWorkDir}
 }
 
 // lookupEnv returns the mock's environment layer, never the process one.
@@ -60,6 +69,11 @@ func (m mockSettings) resolve() ([]config.Resolved, error) {
 	resolved, err := config.Resolve(m.cfg, m.stored, m.lookupEnv)
 	if err != nil {
 		return nil, fmt.Errorf("mock: resolve settings: %w", err)
+	}
+	for i := range resolved {
+		if resolved[i].Key == workDirKey {
+			resolved[i].RestartRequired = filepath.Clean(resolved[i].Value.String) != filepath.Clean(m.running)
+		}
 	}
 	return resolved, nil
 }
@@ -92,7 +106,7 @@ func toConfigJSON(resolved []config.Resolved) configJSON {
 			Type:            r.Type,
 			Source:          r.Source,
 			Writable:        r.Writable,
-			RestartRequired: false,
+			RestartRequired: r.RestartRequired,
 			Description:     r.Description,
 		}
 		if r.Type == config.TypeSecret {
@@ -183,6 +197,13 @@ func (s *Server) patchSettings(patch map[string]json.RawMessage) ([]config.Resol
 		if err != nil {
 			return nil, err
 		}
+		if key == workDirKey && !c.remove {
+			dir, err := s.mockWorkDir(c.value.String)
+			if err != nil {
+				return nil, err
+			}
+			c.value.String = dir
+		}
 		changes = append(changes, c)
 	}
 
@@ -194,6 +215,32 @@ func (s *Server) patchSettings(patch map[string]json.RawMessage) ([]config.Resol
 		s.settings.stored[c.key] = c.setting.Format(c.value)
 	}
 	return s.settings.resolve()
+}
+
+// mockWorkDir applies the work dir rules the real service enforces that need no
+// filesystem: an absolute path, cleaned, and outside every library root. The
+// mock creates nothing and probes nothing.
+func (s *Server) mockWorkDir(raw string) (string, error) {
+	if !filepath.IsAbs(raw) {
+		return "", invalidSettingValue(workDirKey, "must be an absolute path")
+	}
+	dir := filepath.Clean(raw)
+	for _, library := range s.state.Libraries {
+		root := filepath.Clean(library.RootPath)
+		if mockContains(root, dir) {
+			return "", invalidSettingValue(workDirKey, "must not be inside a library root")
+		}
+		if mockContains(dir, root) {
+			return "", invalidSettingValue(workDirKey, "must not contain a library root")
+		}
+	}
+	return dir, nil
+}
+
+// mockContains reports whether path is root or lies below it.
+func mockContains(root, path string) bool {
+	rel, err := filepath.Rel(root, path)
+	return err == nil && rel != ".." && !strings.HasPrefix(rel, ".."+string(filepath.Separator))
 }
 
 type settingChange struct {

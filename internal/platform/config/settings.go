@@ -64,6 +64,9 @@ type Resolved struct {
 	// Set reports whether a secret is configured. It is meaningless for a
 	// non-secret setting.
 	Set bool
+	// RestartRequired reports that the value in effect differs from the one the
+	// running process uses, so the change applies only after a restart.
+	RestartRequired bool
 }
 
 var settingsRegistry = []Setting{
@@ -102,8 +105,8 @@ var settingsRegistry = []Setting{
 		Description: "The ffmpeg binary; empty disables transcoding.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_WORK_DIR", Type: TypePath,
-		Description: "Where transcoded segments are kept; defaults to <data dir>/transcode.",
+		Key: "MOSS_TRANSCODE_WORK_DIR", Type: TypePath, Writable: true,
+		Description: "Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart.",
 	},
 	{
 		Key: "MOSS_TRANSCODE_CACHE_BYTES", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
@@ -273,6 +276,8 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 			cfg.TranscodeMaxStreams = v.Integer
 		case "MOSS_TRANSCODE_MAX_CONCURRENT":
 			cfg.TranscodeMaxConcurrent = v.Integer
+		case "MOSS_TRANSCODE_WORK_DIR":
+			cfg.TranscodeWorkDir = v.String
 		case "MOSS_PLAYBACK_LINK_TTL":
 			d, _ := time.ParseDuration(v.String) // Parse already checked it
 			if d == 0 {

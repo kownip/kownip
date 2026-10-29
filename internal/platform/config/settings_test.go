@@ -169,6 +169,7 @@ func TestApplyStored(t *testing.T) {
 		"MOSS_TRANSCODE_MAX_STREAMS":    "7",
 		"MOSS_TRANSCODE_MAX_CONCURRENT": "9",
 		"MOSS_PLAYBACK_LINK_TTL":        "30m",
+		"MOSS_TRANSCODE_WORK_DIR":       "/srv/moss/transcode",
 		"MOSS_HTTP_ADDR":                "ignored:1234",
 	})
 	if err != nil {
@@ -182,6 +183,9 @@ func TestApplyStored(t *testing.T) {
 	}
 	if got.PlaybackLinkTTL != 30*time.Minute {
 		t.Errorf("ttl = %v, want 30m", got.PlaybackLinkTTL)
+	}
+	if got.TranscodeWorkDir != "/srv/moss/transcode" {
+		t.Errorf("work dir = %q, want the stored value", got.TranscodeWorkDir)
 	}
 	if got.HTTPAddr != cfg.HTTPAddr {
 		t.Errorf("read-only setting changed: %q", got.HTTPAddr)
