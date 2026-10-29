@@ -1,8 +1,8 @@
-import { useId, type InputHTMLAttributes } from 'react'
+import { useId, type ComponentProps } from 'react'
 import './Fields.css'
 
 /** A text or number field at the control height. Label it with `aria-label` or an outer label. */
-export function TextInput({ className, ...rest }: InputHTMLAttributes<HTMLInputElement>) {
+export function TextInput({ className, ...rest }: ComponentProps<'input'>) {
   return <input className={['kow-input', className].filter(Boolean).join(' ')} {...rest} />
 }
 

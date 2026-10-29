@@ -1,11 +1,14 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
+import { AuthProvider } from './api/auth'
 import { AppShell } from './components/AppShell'
+import { RequireAuth } from './components/RequireAuth'
 import { Dashboard } from './pages/Dashboard'
 import { Jobs } from './pages/Jobs'
 import { JobPage } from './pages/JobPage'
 import { Libraries } from './pages/Libraries'
+import { Login } from './pages/Login'
 import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
 import { Settings } from './pages/Settings'
@@ -43,13 +46,25 @@ export function AppRoutes() {
   )
 }
 
+/** The login page sits outside the shell; everything else is behind the gate. */
+export function AuthRoutes() {
+  return (
+    <Routes>
+      <Route path="login" element={<Login />} />
+      <Route path="*" element={<RequireAuth><AppRoutes /></RequireAuth>} />
+    </Routes>
+  )
+}
+
 export function App() {
   const [client] = useState(() => new QueryClient())
   return (
     <QueryClientProvider client={client}>
-      <HashRouter>
-        <AppRoutes />
-      </HashRouter>
+      <AuthProvider>
+        <HashRouter>
+          <AuthRoutes />
+        </HashRouter>
+      </AuthProvider>
     </QueryClientProvider>
   )
 }

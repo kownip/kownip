@@ -70,16 +70,26 @@ export class ApiError extends Error {
   readonly status: number
   readonly code: string
   readonly details: unknown
-  constructor(status: number, code: string, message: string, details?: unknown) {
+  /** Seconds to wait, from the `Retry-After` header (a 429 carries it). */
+  readonly retryAfter?: number
+  constructor(status: number, code: string, message: string, details?: unknown, retryAfter?: number) {
     super(message)
     this.name = 'ApiError'
     this.status = status
     this.code = code
     this.details = details
+    this.retryAfter = retryAfter
   }
 }
 
-async function request<T>(
+/* Called when any request is answered `unauthenticated`: the session is gone or was never there. The auth
+   provider registers it so the app drops back to the login page; `login` itself answers `invalid_credentials`. */
+let onUnauthenticated: (() => void) | undefined
+export function setUnauthenticatedHandler(handler: (() => void) | undefined) {
+  onUnauthenticated = handler
+}
+
+export async function request<T>(
   path: string,
   init?: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown },
 ): Promise<T> {
@@ -101,11 +111,15 @@ async function request<T>(
   }
   if (!res.ok) {
     const err = (payload as components['schemas']['Error'] | undefined)?.error
+    const code = err?.code ?? 'unknown'
+    if (res.status === 401 && code === 'unauthenticated') onUnauthenticated?.()
+    const wait = Number(res.headers.get('Retry-After'))
     throw new ApiError(
       res.status,
-      err?.code ?? 'unknown',
+      code,
       err?.message ?? res.statusText,
       err?.details,
+      Number.isFinite(wait) && wait > 0 ? wait : undefined,
     )
   }
   return payload as T

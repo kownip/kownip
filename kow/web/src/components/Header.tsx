@@ -1,4 +1,5 @@
 import { useEffect, useRef, useState } from 'react'
+import { useAuth } from '../api/auth'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { mockMessage, useToast } from '../hooks/useToast'
 import { CloseIcon, HomeIcon, KowMark, SearchIcon } from '../icons'
@@ -16,6 +17,10 @@ function isTyping(t: EventTarget | null) {
 export function Header() {
   const { query, setQuery } = useGlobalSearch()
   const toast = useToast()
+  const { state, signOut } = useAuth()
+  const user = state.status === 'signedIn' ? state.user : null
+  const name = user ? user.display_name || user.username : 'Account'
+  const initials = user ? name.split(/\s+/).map((w) => w[0]).slice(0, 2).join('').toUpperCase() : '?'
   const input = useRef<HTMLInputElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const [searching, setSearching] = useState(false)
@@ -107,15 +112,15 @@ export function Header() {
           header={
             <>
               <div className="who">
-                <span>Quoc Vu</span>
+                <span>{name}</span>
                 <span className="mono">{MOSS_ADDRESS}</span>
               </div>
               <div className="sep" role="separator" />
             </>
           }
-          items={[mock('Profile'), mock('Change password'), 'separator', mock('Sign out')]}
+          items={[mock('Profile'), mock('Change password'), 'separator', { label: 'Sign out', onSelect: () => void signOut() }]}
         >
-          QV
+          {initials}
         </Menu>
       </div>
     </header>

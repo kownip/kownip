@@ -173,6 +173,14 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   `web/src/api/users.ts` answers from an in-memory fixture with moss's planned error codes. Swapping in
   `request` calls there is the whole change.
 
+## Pre-app screens (Login, Admins only)
+
+Screens shown before there is a signed-in person are not pages in the recipe above: no header, rail, toolbar
+or title row. `AuthCard` (`components/AuthCard.tsx`) draws them: the `Backdrop`, the KOW mark and one
+`Surface` card (max 380px, centred, 16px side gutter). Fields are `TextInput` under a visible label; the one
+error is a single `role="alert"` line; the action is a full-width `.btn.primary`. The behaviour contract
+(gate, `next`, 401 handling) is in `AUTH.md`.
+
 ## Dashboard
 
 `web/src/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no

@@ -181,6 +181,7 @@ Components on top:
   borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
   can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink
   (never a check mark); hover is neutral white 7%. Menus never nest.
+- **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
 - **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
   line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
   on `--accent` with `--ground` ink), `Switch` (a `role="switch"` button; the track

@@ -1,0 +1,76 @@
+/* Sign-in (`login`, `logout`, `getMe` in moss 0.25). The web UI uses the `moss_session` cookie moss sets, so the
+   token in the login response is ignored and nothing is kept in JS storage. AUTH.md has the contract for nip. */
+import { useQueryClient } from '@tanstack/react-query'
+import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
+import { request, setUnauthenticatedHandler } from './client'
+import type { components } from './schema'
+
+export type AuthUser = components['schemas']['User']
+
+export const getMe = () => request<AuthUser>('/api/v1/auth/me')
+export const login = (username: string, password: string) =>
+  request<components['schemas']['LoginResponse']>('/api/v1/auth/login', { method: 'POST', body: { username, password } })
+export const logout = () => request<void>('/api/v1/auth/logout', { method: 'POST' })
+
+export type AuthState =
+  | { status: 'loading' }
+  | { status: 'signedOut' }
+  | { status: 'signedIn'; user: AuthUser }
+
+export interface Auth {
+  state: AuthState
+  /** Resolves when signed in; rejects with the `ApiError` (`invalid_credentials`, `too_many_attempts`). */
+  signIn: (username: string, password: string) => Promise<AuthUser>
+  signOut: () => Promise<void>
+}
+
+/* Outside a provider (a component test) nobody is signed in and nothing can be done. */
+const AuthContext = createContext<Auth>({
+  state: { status: 'signedOut' },
+  signIn: () => Promise.reject(new Error('useAuth needs an AuthProvider')),
+  signOut: () => Promise.resolve(),
+})
+
+export function AuthProvider({ children }: { children: ReactNode }) {
+  const queries = useQueryClient()
+  const [state, setState] = useState<AuthState>({ status: 'loading' })
+
+  /* Whatever was cached belongs to the previous session. */
+  const drop = useCallback(() => {
+    queries.clear()
+    setState({ status: 'signedOut' })
+  }, [queries])
+
+  useEffect(() => {
+    let live = true
+    getMe().then(
+      (user) => { if (live) setState({ status: 'signedIn', user }) },
+      () => { if (live) setState({ status: 'signedOut' }) },
+    )
+    setUnauthenticatedHandler(drop)
+    return () => {
+      live = false
+      setUnauthenticatedHandler(undefined)
+    }
+  }, [drop])
+
+  const signIn = useCallback(async (username: string, password: string) => {
+    const { user } = await login(username, password)
+    setState({ status: 'signedIn', user })
+    return user
+  }, [])
+
+  const signOut = useCallback(async () => {
+    try {
+      await logout()
+    } finally {
+      // The cookie is cleared server-side; even if the call failed the person asked to leave.
+      drop()
+    }
+  }, [drop])
+
+  const value = useMemo(() => ({ state, signIn, signOut }), [state, signIn, signOut])
+  return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
+}
+
+export const useAuth = () => useContext(AuthContext)
