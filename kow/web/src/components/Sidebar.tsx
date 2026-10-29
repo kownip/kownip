@@ -26,6 +26,20 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
   }
   useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
 
+  // Picking a tab under the pointer: its hover box clears first (CSS fades it), then the capsule moves to it.
+  // The link stays "picked" until the pointer leaves, so the hover box does not come back under the capsule.
+  const pickTimer = useRef(0)
+  const picked = (link: HTMLElement, wait: boolean) => {
+    const bar = nav.current
+    link.setAttribute('data-picked', '')
+    link.addEventListener('pointerleave', () => link.removeAttribute('data-picked'), { once: true })
+    if (!bar || !wait) return
+    bar.setAttribute('data-picked', '')
+    window.clearTimeout(pickTimer.current)
+    pickTimer.current = window.setTimeout(() => bar.removeAttribute('data-picked'), 700)
+  }
+  useEffect(() => () => window.clearTimeout(pickTimer.current), [])
+
   // The magnifier (see useMagnifier): a phone scrubs after a press and hold, or a sideways drag, along the
   // bottom bar; a wide screen has a mouse, and a drag down the rail from any tab scrubs, with no hold.
   const tabs = (bar: HTMLElement) =>
@@ -44,7 +58,11 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
     onPick: (tab) => {
       const to = tab.dataset.to
       if (!to || to === pathname) place.current()
-      else navigate(to)
+      else {
+        // Released from a scrub: the lens is already there, so the hover box clears but the capsule does not wait.
+        picked(tab, false)
+        navigate(to)
+      }
     },
     onCancel: () => place.current(),
   })
@@ -101,7 +119,12 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
             {n > 0 && <li className="gap" aria-hidden="true" />}
             {group.map((item) => (
               <li key={item.to} className={`${item.icon}${primary.has(item.to) ? '' : ' secondary'}`}>
-                <NavLink to={item.to} data-to={item.to} aria-label={item.label}>
+                <NavLink
+                  to={item.to}
+                  data-to={item.to}
+                  aria-label={item.label}
+                  onClick={(event) => { if (item.to !== pathname) picked(event.currentTarget, true) }}
+                >
                   <NavIcon name={item.icon} />
                   <span className="lbl">{item.label}</span>
                   <span className="tip" aria-hidden="true" data-material="tip">
