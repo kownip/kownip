@@ -4,6 +4,7 @@ import { mutationMessage, useUpdateLibrary } from '../api/hooks'
 import { Drawer } from '../components/Drawer'
 import { Dash, StatusPill } from './LibraryStatus'
 import {
+  formatBytes,
   formatInterval,
   INTERVAL_OPTIONS,
   KIND_LABEL,
@@ -12,8 +13,6 @@ import {
 } from './librariesModel'
 
 const num = (n: number) => n.toLocaleString('en-GB')
-const SIZE_NOTE = 'moss does not report library size yet'
-const SHOW_NOTE = 'moss does not report library size or season counts yet'
 const NO_COUNTS = 'Counts are unavailable right now.'
 
 interface LibraryInfoDrawerProps {
@@ -31,13 +30,12 @@ interface LibraryInfoDrawerProps {
 export function LibraryInfoDrawer({ library, jobs, scan, counts, now, onClose }: LibraryInfoDrawerProps) {
   const state = statusOf(library, jobs, scan)
   const running = jobs.find((j) => j.key === library.id && j.state === 'running')
-  const note = library.kind === 'movies' ? SIZE_NOTE : SHOW_NOTE
 
-  const stat = (label: string, value: number | undefined) => (
+  const stat = (label: string, value: number | undefined, text = value === undefined ? '' : num(value)) => (
     <div key={label}>
       <span className="s-label">{label}</span>
       <span className="s-value">
-        {value === undefined ? <Dash title={counts ? note : NO_COUNTS} /> : num(value)}
+        {value === undefined ? <Dash title={NO_COUNTS} /> : text}
       </span>
     </div>
   )
@@ -45,13 +43,16 @@ export function LibraryInfoDrawer({ library, jobs, scan, counts, now, onClose }:
     ? [
         stat('Movies', counts?.movies),
         stat('Files', counts?.files),
+        stat('Size', counts?.size_bytes, counts?.size_bytes === undefined ? '' : formatBytes(counts.size_bytes)),
         stat('Unmatched', counts?.unmatched),
         stat('Not probed', counts?.unprobed),
       ]
     : [
         stat('Series', counts?.series),
+        stat('Seasons', counts?.seasons),
         stat('Episodes', counts?.episodes),
         stat('Files', counts?.files),
+        stat('Size', counts?.size_bytes, counts?.size_bytes === undefined ? '' : formatBytes(counts.size_bytes)),
         stat('Unmatched', counts?.unmatched),
         stat('Not probed', counts?.unprobed),
       ]
@@ -74,7 +75,7 @@ export function LibraryInfoDrawer({ library, jobs, scan, counts, now, onClose }:
       <section className="drawer-section">
         <h3>Counts</h3>
         <div className="stats">{stats}</div>
-        <p className="drawer-note">{counts ? `${note}.` : NO_COUNTS}</p>
+        {!counts && <p className="drawer-note">{NO_COUNTS}</p>}
       </section>
     </Drawer>
   )

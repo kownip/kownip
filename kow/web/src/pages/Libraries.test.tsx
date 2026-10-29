@@ -29,7 +29,7 @@ const scanJob = (key: string, result: object, extra: object = {}) => ({
 })
 const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [] }
 
-const countOf = (libraryId: string, values: { movies?: number; series?: number; episodes?: number; files?: number; unprobed?: number; unmatched?: number } = {}) => ({
+const countOf = (libraryId: string, values: { movies?: number; series?: number; seasons?: number; episodes?: number; size_bytes?: number; files?: number; unprobed?: number; unmatched?: number } = {}) => ({
   library_id: libraryId, movies: 0, series: 0, episodes: 0, files: 0, unprobed: 0, unmatched: 0, ...values,
 })
 
@@ -104,14 +104,14 @@ function standard() {
     '/api/v1/libraries/b/scan': () => json(failedScan),
     '/api/v1/libraries/c/scan': notFound,
     '/api/v1/admin/dashboard': () => json(dashboard([
-      countOf('a', { movies: 1284, files: 1400, unprobed: 12, unmatched: 3 }),
-      countOf('b', { series: 142, episodes: 9870, files: 9900, unprobed: 5, unmatched: 7 }),
+      countOf('a', { movies: 1284, files: 1400, size_bytes: 4831838208, unprobed: 12, unmatched: 3 }),
+      countOf('b', { series: 142, seasons: 11, size_bytes: 1649267441664, episodes: 9870, files: 9900, unprobed: 5, unmatched: 7 }),
       countOf('c'),
     ])),
   })
 }
 
-test('one table holds Movies and Shows with live counts and dashes for what moss lacks', async () => {
+test('one table holds Movies and Shows with live counts, sizes and dashes for what does not apply', async () => {
   standard()
   renderLibraries()
 
@@ -135,8 +135,8 @@ test('one table holds Movies and Shows with live counts and dashes for what moss
   expect(within(films).queryByText('1,400')).toBeNull()
   expect(within(films).getByText('12')).toBeInTheDocument()
   expect(within(films).getByText('3')).toBeInTheDocument()
-  expect(within(films).getByTitle('moss does not report library size yet')).toBeInTheDocument()
-  expect(within(films).getByTitle('moss does not report seasons yet')).toBeInTheDocument()
+  expect(within(films).getByText('4.5 GB')).toBeInTheDocument()
+  expect(within(films).getByTitle('moss counts seasons only for show libraries')).toBeInTheDocument()
   expect(within(films).getByTitle('moss counts episodes only for show libraries')).toBeInTheDocument()
 
   const series = rowOf('Series')
@@ -144,14 +144,13 @@ test('one table holds Movies and Shows with live counts and dashes for what moss
   expect(within(series).getByText('142')).toBeInTheDocument()
   expect(within(series).getByText('9,870')).toBeInTheDocument()
   expect(within(series).getByText('7')).toBeInTheDocument()
-  expect(within(series).getByTitle('moss does not report seasons yet')).toBeInTheDocument()
-  expect(within(series).getByTitle('moss does not report library size yet')).toBeInTheDocument()
+  expect(within(series).getByText('11')).toBeInTheDocument()
+  expect(within(series).getByText('1.5 TB')).toBeInTheDocument()
 
   const home = rowOf('Home videos')
   expect(within(home).getByText('Not scanned yet')).toBeInTheDocument()
   expect(within(home).getByText('Movies')).toBeInTheDocument()
 
-  expect(screen.getByText('Size and Seasons are not reported by moss yet.')).toBeInTheDocument()
   expect(screen.getByText('3 libraries')).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Filter libraries' })).toBeInTheDocument()
 })
@@ -325,7 +324,8 @@ test('Get info opens a read-only drawer with details and counts, not an edit for
   expect(within(dialog).getByText('9,900')).toBeInTheDocument()
   expect(within(dialog).getByText('7')).toBeInTheDocument()
   expect(within(dialog).getByText('5')).toBeInTheDocument()
-  expect(within(dialog).getByText('moss does not report library size or season counts yet.')).toBeInTheDocument()
+  expect(within(dialog).getByText('11')).toBeInTheDocument()
+  expect(within(dialog).getByText('1.5 TB')).toBeInTheDocument()
 
   // Read-only: no form controls, no edit or remove paths, and no failed-files/jobs duplication.
   expect(within(dialog).queryByRole('textbox')).toBeNull()
@@ -661,14 +661,13 @@ test('a filter or search prunes the selection and sorting does not', async () =>
   expect(screen.queryByRole('button', { name: /^Scan \d/ })).toBeNull()
 })
 
-test('the toolbar leads with the count and note, then the action groups, each divided once', async () => {
+test('the toolbar leads with the count, then the action groups, each divided once', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
   const toolbar = screen.getByRole('toolbar', { name: 'Library actions' })
   const count = within(toolbar).getByText('3 libraries')
-  const note = within(toolbar).getByText(/^Size and Seasons/)
   const selectMode = bulkButton('Select mode')
   const add = within(toolbar).getByRole('button', { name: 'Add library' })
   const filter = within(toolbar).getByRole('button', { name: 'Filter libraries' })
@@ -677,8 +676,7 @@ test('the toolbar leads with the count and note, then the action groups, each di
 
   const follows = (first: Element, second: Element) =>
     Boolean(first.compareDocumentPosition(second) & Node.DOCUMENT_POSITION_FOLLOWING)
-  expect(follows(count, note)).toBe(true)
-  expect(follows(note, selectMode)).toBe(true)
+  expect(follows(count, selectMode)).toBe(true)
   expect(follows(selectMode, add)).toBe(true)
   expect(follows(add, filter)).toBe(true)
   expect(follows(filter, settings)).toBe(true)

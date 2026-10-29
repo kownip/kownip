@@ -51,7 +51,6 @@ import './pages.css'
 import './Libraries.css'
 
 const SHORTCUTS = 'Press / to search. Press Escape to close a menu or leave the search field.'
-const NOTE = 'Size and Seasons are not reported by moss yet.'
 
 /** One prefs key per table; the page owns the instance so the gear menu and the table agree. */
 const TABLE_STORE = localStorageTablePrefs('kow.libraries.table')
@@ -394,10 +393,7 @@ export function Libraries() {
       <Toolbar
         label="Library actions"
         lead={
-          <>
-            <span className="count">{loading || failed ? '' : resultCount}</span>
-            <span className="toolbar-note">{NOTE}</span>
-          </>
+          <span className="count">{loading || failed ? '' : resultCount}</span>
         }
       >
         {/* The tools: the selection's actions, the select-mode button, add, then the view tools and

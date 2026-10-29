@@ -64,8 +64,9 @@ export function librarySortValue(row: LibraryRow, counts: Map<string, LibraryCou
     case 'unprobed':
       return c?.unprobed
     case 'seasons':
+      return row.lib.kind === 'shows' ? c?.seasons : undefined
     case 'size':
-      return undefined
+      return c?.size_bytes
     case 'last': {
       if (!row.lib.last_scan_at) return undefined
       const t = Date.parse(row.lib.last_scan_at)
@@ -97,6 +98,18 @@ export function formatInterval(seconds: number): string {
   if (seconds % 3600 === 0) return `${seconds / 3600} h`
   if (seconds % 60 === 0) return `${seconds / 60} min`
   return `${seconds} s`
+}
+
+/** Bytes in binary units with one decimal: "812 B", "4.3 GB", "1.2 TB". */
+export function formatBytes(bytes: number): string {
+  const units = ['B', 'KB', 'MB', 'GB', 'TB', 'PB']
+  let value = Math.max(0, bytes)
+  let i = 0
+  while (value >= 1024 && i < units.length - 1) {
+    value /= 1024
+    i++
+  }
+  return i === 0 ? `${value} B` : `${value.toFixed(1)} ${units[i]}`
 }
 
 const pad = (n: number) => String(n).padStart(2, '0')

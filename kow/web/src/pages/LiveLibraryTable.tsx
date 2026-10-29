@@ -12,6 +12,7 @@ import { Dash, StatusPill, statusLabel } from './LibraryStatus'
 import {
   DEFAULT_SORT,
   KIND_LABEL,
+  formatBytes,
   librarySortValue,
   type LibraryRow,
   type SortKey,
@@ -20,9 +21,9 @@ import {
 
 const num = (n: number) => n.toLocaleString('en-GB')
 const figure = (n: number | undefined) => (n === undefined ? '—' : num(n))
+const size = (c: LibraryCounts | undefined) => (c?.size_bytes === undefined ? '— size' : formatBytes(c.size_bytes))
 
-const SIZE_NOTE = 'moss does not report library size yet'
-const SEASONS_NOTE = 'moss does not report seasons yet'
+const SEASONS_NOTE = 'moss counts seasons only for show libraries'
 const EPISODES_NOTE = 'moss counts episodes only for show libraries'
 const ITEMS_NOTE = 'Movies for a movie library, series for a show library'
 const COUNTS_NOTE = 'Counts are unavailable right now.'
@@ -154,8 +155,8 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
       const kindLabel = KIND_LABEL[lib.kind]
       const summary =
         lib.kind === 'movies'
-          ? `${kindLabel} · ${figure(c?.movies)} items · — size · ${figure(c?.unmatched)} unmatched · ${figure(c?.unprobed)} not probed`
-          : `${kindLabel} · ${figure(c?.series)} series · — seasons · ${figure(c?.episodes)} episodes · ${figure(c?.unmatched)} unmatched`
+          ? `${kindLabel} · ${figure(c?.movies)} items · ${size(c)} · ${figure(c?.unmatched)} unmatched · ${figure(c?.unprobed)} not probed`
+          : `${kindLabel} · ${figure(c?.series)} series · ${figure(c?.seasons)} seasons · ${figure(c?.episodes)} episodes · ${figure(c?.unmatched)} unmatched`
       return (
         <>
           <span className="nm">{lib.name}</span>
@@ -182,7 +183,11 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
   }),
   seasons: ({ counts }) => ({
     sortValue: by(counts, 'seasons'),
-    render: () => <Dash title={SEASONS_NOTE} />,
+    render: (row) => (
+      row.lib.kind === 'shows'
+        ? <CountCell value={counts.get(row.lib.id)?.seasons} />
+        : <Dash title={SEASONS_NOTE} />
+    ),
   }),
   episodes: ({ counts }) => ({
     sortValue: by(counts, 'episodes'),
@@ -194,7 +199,10 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
   }),
   size: ({ counts }) => ({
     sortValue: by(counts, 'size'),
-    render: () => <Dash title={SIZE_NOTE} />,
+    render: (row) => {
+      const bytes = counts.get(row.lib.id)?.size_bytes
+      return bytes === undefined ? <Dash title={COUNTS_NOTE} /> : <>{formatBytes(bytes)}</>
+    },
   }),
   unmatched: ({ counts }) => ({
     sortValue: by(counts, 'unmatched'),

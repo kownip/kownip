@@ -164,7 +164,7 @@ Done when: each request is sent to moss, and the pinned spec is refreshed
   Failed files, Not scanned, Scanned, each with a count. Saved or combined
   filters are future work. Counts are joined from the dashboard; Items is movies
   for a movie library and series for a show library, Episodes is shows only, and
-  Size and Seasons stay "—" because moss has neither. The row menu and side
+  Size and Seasons come from the dashboard counts (`size_bytes`, `seasons`) since the pin moved to 0.23.0; Seasons is shows only. The row menu and side
   drawer are live: scan, refresh metadata, cancel, edit name/scan interval,
   remove (kind and root path are read-only, per moss). The bottom Failed files
   and Jobs sections lost their glass cards and sit flat on the page.
@@ -172,8 +172,7 @@ Done when: each request is sent to moss, and the pinned spec is refreshed
   (`go run ./cmd/moss-mock` in `../moss`) and `npm run dev:mock` in `web/`.
 - The Add library drawer is live (`POST /api/v1/libraries`), with a typed root
   path until moss's directory browser (step 7) lands.
-- Still from moss: library size, season counts, a queued job state and the
-  directory browser (step 7). Sorting is header-only, so the mobile card list
+- Still from moss: the directory browser (step 7). Sorting is header-only, so the mobile card list
   has no sort control yet.
 
 ### 9. Decisions that wait for the user
