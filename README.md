@@ -65,6 +65,7 @@ curl -s localhost:8080/api/v1/activity                                  # recent
 curl -s localhost:8080/metrics                                          # Prometheus text: requests, jobs, scan outcomes, media bytes sent, CPU seconds
 curl -s "localhost:8080/api/v1/admin/metrics?window=1h&step=1m"         # CPU and media bytes sent over time; a sample every 10 s, 24 h kept in memory
 curl -s localhost:8080/api/v1/admin/streams                             # open playback sessions: who, what, direct play or transcode, bitrate; idle after 30 s
+curl -s "localhost:8080/api/v1/admin/fs?path=/srv/media"                # subdirectories of a host directory, for the library picker; loopback only
 curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
@@ -128,7 +129,9 @@ with `POST /__mock/speed`, `POST /__mock/reset`, start a scripted job with `POST
 `GET /__mock/` lists them with curl examples. The mock answers `GET /api/v1/admin/metrics` with a
 synthetic series that follows the same `window` and `step` rules, whatever the scenario. It answers
 `GET /api/v1/admin/streams` with as many fixture sessions as the scenario counts, cycling through a
-direct play, a transcode and an idle episode. Point KOW at it with
+direct play, a transcode and an idle episode. It answers `GET /api/v1/admin/fs` from a fixed fake
+tree (`/srv/media` and friends), with the error cases (`/srv/notes.txt`, `/srv/private`, a missing
+path). Point KOW at it with
 `MOSS_URL=http://127.0.0.1:8081`. A contract test (`internal/mock/server`) fails when the mock
 does not serve a spec route or a response does not validate against the spec.
 

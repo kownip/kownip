@@ -307,6 +307,66 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Streams" }
+  /api/v1/admin/fs:
+    get:
+      operationId: listDirectories
+      summary: List the subdirectories of a host directory
+      description: |
+        One directory of the host's filesystem, for the admin surface's
+        directory picker (KOW's Add library drawer). The answer is `path` (cleaned,
+        with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
+        the directories inside it sorted by name, each as `{name, path}` where
+        `path` is absolute and resolved: the value to send back as a library's
+        `root_path`.
+
+        `path` is omitted to mean `/`. It must be absolute and free of NUL bytes.
+        Files, sizes, contents and timestamps are never returned, and nothing is
+        written. A symlink to a directory is listed under its link name with its
+        resolved path; a broken link, or a link to a file, is skipped.
+
+        One directory is read per request, with no recursion. At most 1000
+        entries are returned. `truncated` is true when a directory beyond the
+        cap exists in the listing; the total is not counted. To narrow the
+        listing, request a child's `path`. There is no name filter yet.
+
+        The operation exposes the host's directory names, so it is
+        loopback-only (`403 loopback_only`) until accounts exist, like
+        `patchConfig`, but unlike `patchConfig` the read is gated too: GET is
+        refused from a remote address as well.
+      tags: [admin]
+      security:
+        - adminToken: []
+      parameters:
+        - name: path
+          in: query
+          required: false
+          description: Absolute path to list. Omitted means `/`.
+          schema: { type: string, maxLength: 4096 }
+      responses:
+        "200":
+          description: The directory and its subdirectories.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DirectoryListing" }
+        "400":
+          description: |
+            The path is invalid (`invalid_path`: relative, empty or containing a NUL
+            byte), or it is not a directory (`not_a_directory`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: |
+            `permission_denied` when the directory cannot be read, or
+            `loopback_only` when the request comes from a non-loopback address.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: The path does not exist (`path_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -2117,6 +2177,30 @@ components:
                   out_bytes_per_s: { type: number, minimum: 0, description: "Media bytes sent on /video/ per second." }
               streams: { type: integer, minimum: 0, description: "Open playback sessions, idle ones included. See getStreams." }
               transcodes: { type: integer, minimum: 0, description: "Open playback sessions that transcode." }
+    DirectoryListing:
+      type: object
+      description: |
+        One directory and its subdirectories, from `listDirectories`. `entries`
+        is always an array, empty when the directory has no subdirectories.
+      required: [path, parent, entries, truncated]
+      properties:
+        path: { type: string, description: "Absolute, cleaned and symlink-resolved." }
+        parent: { type: [string, "null"], description: "Null at /." }
+        entries:
+          type: array
+          items: { $ref: "#/components/schemas/DirectoryEntry" }
+        truncated:
+          type: boolean
+          description: |
+            True when a subdirectory beyond the 1000-entry cap exists. Not a
+            count: the total is not reported.
+    DirectoryEntry:
+      type: object
+      description: One subdirectory.
+      required: [name, path]
+      properties:
+        name: { type: string }
+        path: { type: string, description: "Absolute and symlink-resolved; send it back as root_path." }
     Streams:
       description: |
         Body of `getStreams`, and the dashboard's `streams` section. `items` is
