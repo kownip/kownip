@@ -1,4 +1,5 @@
-import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
+import { useCallback, useMemo, useRef, useState } from 'react'
+import { useNavigate } from 'react-router'
 import type { Library } from '../api/client'
 import {
   mutationMessage,
@@ -25,12 +26,15 @@ import {
   RefreshIcon,
   ScanIcon,
   SelectAllIcon,
+  SelectModeIcon,
   TrashIcon,
 } from '../components/icons'
 import { Menu, type MenuEntry } from '../components/Menu'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
+import { useNow } from '../hooks/useNow'
+import { usePhone } from '../hooks/usePhone'
 import { mockMessage, useToast } from '../hooks/useToast'
 import { CreateLibraryDrawer } from './CreateLibraryDrawer'
 import { LiveLibraryDrawer } from './LiveLibraryDrawer'
@@ -73,15 +77,6 @@ const FILTER_GROUPS: FilterId[][] = [
 
 const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
 
-function useNow(everyMs = 30000) {
-  const [now, setNow] = useState(() => new Date())
-  useEffect(() => {
-    const t = setInterval(() => setNow(new Date()), everyMs)
-    return () => clearInterval(t)
-  }, [everyMs])
-  return now
-}
-
 export function Libraries() {
   const toast = useToast()
   const { query } = useGlobalSearch()
@@ -89,6 +84,7 @@ export function Libraries() {
   const libsQ = useLibraries()
   const jobsQ = useJobs()
   const dashQ = useDashboard()
+  const navigate = useNavigate()
   const libs = useMemo(() => libsQ.data?.items ?? [], [libsQ.data])
   const jobs = useMemo(() => jobsQ.data?.items ?? [], [jobsQ.data])
   const scansQ = useLatestScans(libs.map((l) => l.id))
@@ -148,6 +144,11 @@ export function Libraries() {
   }
 
   const selectedCount = selection.size
+  // Select mode is its own state: entered by a long press or select all, left only with the close
+  // button. Deselecting the last row does not leave it. A click selection on desktop also shows the bar.
+  const [selecting, setSelecting] = useState(false)
+  const selectMode = selecting || selectedCount > 0
+  const phone = usePhone()
   const allVisibleSelected = shown.length > 0 && shown.every((r) => selection.has(r.lib.id))
   const librariesWord = libraryCount(shown.length)
   const selectAllLabel = shown.length === 0
@@ -155,6 +156,8 @@ export function Libraries() {
     : allVisibleSelected
       ? `Deselect all ${librariesWord}`
       : `Select all ${librariesWord}`
+
+  const selectModeLabel = selectMode ? 'Leave select mode' : 'Select mode'
 
   const selectRow = (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => {
     setPicked(id)
@@ -184,7 +187,19 @@ export function Libraries() {
     if (!ranged) anchor.current = id
   }
 
+  const longPressRow = (id: string) => {
+    setSelecting(true)
+    selectRow(id, { shift: false, meta: false, ctrl: true })
+  }
+
+  // On a phone the button is a select-mode switch (nothing is selected by it); wide, it is select all.
+  const toggleSelectMode = () => {
+    if (selectMode) clearSelection()
+    else setSelecting(true)
+  }
+
   const toggleAllVisible = () => {
+    setSelecting(true)
     setSelection((previous) => {
       const next = new Set(previous)
       if (allVisibleSelected) for (const row of shown) next.delete(row.lib.id)
@@ -194,6 +209,7 @@ export function Libraries() {
   }
 
   const clearSelection = () => {
+    setSelecting(false)
     anchor.current = undefined
     setSelection(new Set<string>())
   }
@@ -289,7 +305,9 @@ export function Libraries() {
     'separator',
     { label: 'Show all columns', onSelect: tablePrefs.showAll },
   ]
-  const settingsLabel = hiddenColumns === 0
+  // The marker is for a table that differs from its defaults, not for one that starts with columns hidden.
+  const customised = columnChoices.some((column) => tablePrefs.isHidden(column.id) !== DEFAULT_HIDDEN.includes(column.id))
+  const settingsLabel = !customised
     ? 'Table settings'
     : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
   const filterLabel = filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`
@@ -318,8 +336,11 @@ export function Libraries() {
       prefs={tablePrefs}
       loading={skeleton}
       onRowSelect={selectRow}
+      onRowLongPress={longPressRow}
+      selecting={selectMode}
       onOrderChange={rememberOrder}
-      onOpen={(id) => pick(id)}
+      onOpen={(id) => navigate(`/libraries/${id}`)}
+      onDetails={(id) => pick(id)}
       onEdit={(id) => pick(id, 'edit')}
       onRemove={(id) => pick(id, 'remove')}
       onScan={(id) => scan.mutate(id)}
@@ -332,7 +353,7 @@ export function Libraries() {
   )
 
   return (
-    <div className="libs page-head">
+    <div className="list-page page-head">
       <div className="title-row">
         <h1>Libraries</h1>
       </div>
@@ -359,15 +380,15 @@ export function Libraries() {
         {/* The tools: item actions, select all, add, then the view tools and the page actions. A
             divider stands between two groups that both have something in them, so an empty
             selection never leaves one on its own. */}
-        {selectedCount > 0 && (
+        {selectMode && (
           <>
-            <ToolGroup bulk>
+            <ToolGroup bulk float>
               <span className="sel-count">{selectedCount} selected</span>
               <button
                 type="button"
                 className="icon-btn"
                 aria-label={bulkAction('Scan')}
-                disabled={bulkPending}
+                disabled={bulkPending || selectedCount === 0}
                 onClick={scanSelection}
               >
                 <ScanIcon />
@@ -377,7 +398,7 @@ export function Libraries() {
                 type="button"
                 className="icon-btn"
                 aria-label={`Refresh metadata for ${selectedWord}`}
-                disabled={bulkPending}
+                disabled={bulkPending || selectedCount === 0}
                 onClick={refreshSelection}
               >
                 <RefreshIcon />
@@ -387,6 +408,7 @@ export function Libraries() {
                 type="button"
                 className="icon-btn"
                 aria-label={bulkAction('Remove')}
+                disabled={selectedCount === 0}
                 onClick={openRemove}
               >
                 <TrashIcon />
@@ -395,11 +417,11 @@ export function Libraries() {
               <button
                 type="button"
                 className="icon-btn bulk-clear"
-                aria-label="Clear selection"
+                aria-label={selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}
                 onClick={clearSelection}
               >
                 <CloseIcon />
-                <Tip>Clear selection</Tip>
+                <Tip>{selectedCount > 0 ? 'Clear selection' : 'Leave select mode'}</Tip>
               </button>
             </ToolGroup>
             <ToolDivider />
@@ -410,13 +432,13 @@ export function Libraries() {
             ref={selectAll}
             type="button"
             className="icon-btn bulk-select"
-            aria-label={selectAllLabel}
-            aria-pressed={allVisibleSelected}
+            aria-label={phone ? selectModeLabel : selectAllLabel}
+            aria-pressed={phone ? selectMode : allVisibleSelected}
             disabled={shown.length === 0}
-            onClick={toggleAllVisible}
+            onClick={phone ? toggleSelectMode : toggleAllVisible}
           >
-            <SelectAllIcon />
-            <Tip>{selectAllLabel}</Tip>
+            {phone ? <SelectModeIcon /> : <SelectAllIcon />}
+            <Tip>{phone ? selectModeLabel : selectAllLabel}</Tip>
           </button>
           <span className="sr" aria-live="polite">
             {selectedCount > 0 ? `${libraryCount(selectedCount)} selected` : 'Selection cleared'}
@@ -448,7 +470,7 @@ export function Libraries() {
           </Menu>
           <Menu
             label="Table settings"
-            triggerClassName={`icon-btn table-settings-btn${hiddenColumns === 0 ? '' : ' on'}`}
+            triggerClassName={`icon-btn table-settings-btn${customised ? ' on' : ''}`}
             triggerLabel={settingsLabel}
             triggerTip={settingsLabel}
             triggerTipEnd

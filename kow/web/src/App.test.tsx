@@ -25,22 +25,40 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('sidebar toggle flips aria-expanded and persists the choice', () => {
+test('the expand button locks the rail open, reads Unexpand while it is, and persists the choice', () => {
   renderAt('/libraries')
-  const toggle = screen.getByRole('button', { name: 'Expand navigation' })
-  expect(toggle).toHaveAttribute('aria-expanded', 'false')
-  fireEvent.click(toggle)
-  const open = screen.getByRole('button', { name: 'Collapse navigation' })
-  expect(open).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.click(screen.getByRole('button', { name: 'Expand sidebar' }))
   expect(localStorage.getItem('kow.rail')).toBe('open')
-  fireEvent.click(open)
+  const undo = screen.getByRole('button', { name: 'Unexpand sidebar' })
+  expect(undo).toHaveTextContent('Unexpand')
+  fireEvent.click(undo)
   expect(localStorage.getItem('kow.rail')).toBe('closed')
+  expect(screen.getByRole('button', { name: 'Expand sidebar' })).toHaveTextContent('Expand')
 })
 
-test('sidebar starts open when the saved choice is open', () => {
+test('sidebar starts expanded when the saved choice is open', () => {
   localStorage.setItem('kow.rail', 'open')
   renderAt('/libraries')
-  expect(screen.getByRole('button', { name: 'Collapse navigation' })).toHaveAttribute('aria-expanded', 'true')
+  expect(screen.getByRole('button', { name: 'Unexpand sidebar' })).toBeInTheDocument()
+})
+
+test('hovering the rail widens it without locking it, and leaving narrows it again', () => {
+  vi.useFakeTimers()
+  try {
+    renderAt('/libraries')
+    const app = document.querySelector('.app') as HTMLElement
+    const rail = screen.getByRole('navigation', { name: 'Main' })
+    expect(app).toHaveAttribute('data-rail', 'closed')
+    fireEvent.pointerEnter(rail, { pointerType: 'mouse' })
+    act(() => { vi.advanceTimersByTime(100) })
+    expect(app).toHaveAttribute('data-rail', 'open')
+    expect(screen.getByRole('button', { name: 'Expand sidebar' })).toBeInTheDocument()
+    fireEvent.pointerLeave(rail, { pointerType: 'mouse' })
+    act(() => { vi.advanceTimersByTime(200) })
+    expect(app).toHaveAttribute('data-rail', 'closed')
+  } finally {
+    vi.useRealTimers()
+  }
 })
 
 test('Actions menu: ArrowDown opens and focuses, arrows move, Escape returns focus', () => {
@@ -95,12 +113,12 @@ test('"/" focuses the search unless typing in a field; Escape blurs', () => {
   expect(search).not.toHaveFocus()
 })
 
-test('redirects / to Libraries and marks the current link', () => {
+test('redirects / to the dashboard and marks the current link', () => {
   renderAt('/')
-  expect(screen.getByRole('heading', { name: 'Libraries' })).toBeInTheDocument()
+  expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeInTheDocument()
   const nav = screen.getByRole('navigation', { name: 'Main' })
-  expect(within(nav).getByRole('link', { name: 'Libraries' })).toHaveAttribute('aria-current', 'page')
-  expect(within(nav).getByRole('link', { name: 'Dashboard' })).not.toHaveAttribute('aria-current')
+  expect(within(nav).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
+  expect(within(nav).getByRole('link', { name: 'Libraries' })).not.toHaveAttribute('aria-current')
 })
 
 test('a placeholder route renders its title and an honest line', () => {
@@ -116,20 +134,11 @@ test('the libraries route serves the live page by default', () => {
   expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
 })
 
-test('?mock renders the same live libraries page and adds no second screen', async () => {
-  renderAt('/libraries?mock')
-  // The route is shared; mock mode only swaps the HTTP layer outside React (mock/install.ts).
-  expect(screen.getByRole('heading', { name: 'Libraries' })).toBeInTheDocument()
-  expect(await screen.findByText(/No libraries yet/)).toBeInTheDocument()
-  expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
-  expect(screen.queryByRole('button', { name: 'Library settings' })).toBeNull()
-})
-
 test('the More screen lists every destination and More is current there', () => {
   renderAt('/more')
   expect(screen.getByRole('heading', { name: 'More' })).toBeInTheDocument()
   const all = within(screen.getByRole('navigation', { name: 'All pages' }))
-  for (const name of ['Dashboard', 'Libraries', 'Inspector', 'Acquisition', 'Policy', 'Users', 'Logs', 'API docs']) {
+  for (const name of ['Dashboard', 'Libraries', 'Jobs', 'Inspector', 'Acquisition', 'Policy', 'Users', 'Logs', 'API docs']) {
     expect(all.getByRole('link', { name })).toBeInTheDocument()
   }
   const nav = screen.getByRole('navigation', { name: 'Main' })

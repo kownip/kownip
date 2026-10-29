@@ -9,6 +9,7 @@ import {
 import { createPortal } from 'react-dom'
 import { CloseIcon } from './icons'
 import './Drawer.css'
+import './ListPage.css'
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'
@@ -78,7 +79,7 @@ export function Drawer({ title, onClose, children, overlay, className }: DrawerP
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div
         ref={panel}
-        className={`drawer libs${className ? ` ${className}` : ''}`}
+        className={`drawer list-page${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}

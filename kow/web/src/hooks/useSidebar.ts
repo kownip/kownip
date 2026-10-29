@@ -10,9 +10,11 @@ function readSaved(): boolean {
   }
 }
 
-/** Sidebar open state, persisted. `animate` turns on after first paint so the saved width does not animate in. */
+/** Sidebar state. `open` is the lock (persisted): a locked rail is wide and pushes the page. `hover` is the pointer
+    or keyboard focus being on the rail, which widens it over the page for as long as it stays. `expanded` is either. `animate` turns on after first paint so the saved width does not animate in. */
 export function useSidebar() {
   const [open, setOpen] = useState(readSaved)
+  const [hover, setHover] = useState(false)
   const [animate, setAnimate] = useState(false)
 
   useEffect(() => {
@@ -38,5 +40,5 @@ export function useSidebar() {
     })
   }, [])
 
-  return { open, animate, toggle }
+  return { open, hover, expanded: open || hover, setHover, animate, toggle }
 }

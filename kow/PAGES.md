@@ -1,6 +1,7 @@
 # Building a page in KOW
 
-The Libraries page is the reference. Read it (`web/src/pages/Libraries.tsx`) and
+The Libraries page is the reference, and Jobs (`web/src/pages/Jobs.tsx`) is the second page
+built the same way, so read both. Read `web/src/pages/Libraries.tsx` and
 `TOKENS.md` before starting a page. The rules below are what carried over from it.
 
 ## Shape of a page
@@ -18,6 +19,71 @@ The Libraries page is the reference. Read it (`web/src/pages/Libraries.tsx`) and
 4. **Panels** (`Panel`, `Surface`) for anything below the table. Content is a quiet surface,
    never glass.
 
+## Form pages (Settings)
+
+`web/src/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
+is not a table page, so it has no toolbar: a title, one lead line, then `Tabs` (`components/Tabs`) drawn like the phone tab bar (a glass capsule with one lit capsule sliding under the chosen tab), one
+tab per area, kept in the `?area=` query so a reload keeps it. The open area is a label column (title and a short description, sticky on desktop) beside a `Surface` panel of
+rows; at 1100px and below the label stacks above the panel. A row is the name, moss's description, the
+key and where the value comes from on the left, and the control on the right (under the text on a phone).
+
+- The page reads moss's list and only decides where a key is shown (`settingsModel.ts`), so a new
+  setting appears without a release; an unknown key lands in "Other" with a label made from its name.
+- One save model: every control saves itself (a text field on blur or Enter, a `Segmented` choice on
+  pick), the row shows a quiet "Saved", and "Reset" sends `null` for a value set in KOW. moss's refusal
+  reason shows under the row; a `loopback_only` refusal becomes a banner.
+- Controls come from `components/Fields` (`TextInput`, `Segmented`). Read-only and secret rows show the
+  value or "Configured" and have no control.
+
+## Item pages (a library's contents)
+
+`web/src/pages/LibraryItems.tsx` (route `/libraries/:id`) is the reference for a page that shows what is
+inside something as a wall of art. It opens from the Libraries page: the row menu's "Open library", or Enter and
+a tap on a row. The details drawer moved to "Library details" in the same menu.
+
+- Shape: a `crumb` link back to the list above the `h1`, then a `Toolbar` (the count and the root path as the lead;
+  icon tools for the library, scan and refresh metadata), then the wall.
+- The wall is `components/PosterGrid` (`PosterGrid`, `PosterGridSkeleton`): 2:3 posters filling the width at a 150px
+  minimum, two across on a phone, the title (two lines at most) and one quiet detail line under each. Feed it
+  `PosterItem`s; a new item page maps its own data and does not write another grid. A missing or failing poster
+  shows the title's first letter, and a flag (e.g. "Not probed") sits on the poster.
+- Items are moss's titles (`GET /api/v1/libraries/{id}/titles`, moss 0.17, types hand-written in `api/client.ts` until
+  the pin moves) and load a page at a time (`useLibraryTitles`, moss's cursor); the next page loads as the end of the wall nears,
+  with no button. The header's search box is the filter and is sent to moss as `q`.
+- Cards are not links yet: moss items have no page in KOW. Add that when a movie or series page exists.
+
+## Rail, tab bar and the magnifier
+
+Any bar of navigation items (the rail, the phone tab bar, a page's tabs) uses the magnifier, so it behaves the
+same everywhere. Do not write another one: call `hooks/useMagnifier.ts`.
+
+**The effect.** Press and drag across the bar (a phone also takes a press and hold) and the current-item
+capsule becomes a lens, centred on the pointer. It follows on an underdamped spring, so a quick drag
+overshoots and stretches along its motion. Each item is magnified and tinted with `--accent` by how close the
+lens is (`--mag`, continuous, so the size never snaps between items). Letting go picks the item under the lens;
+a plain click or tap is untouched. Do not navigate while scrubbing.
+
+**Using it.**
+
+- `useMagnifier(ref, { items, current, gesture, prefix, stretchMax, onPick, onCancel })` returns the pointer
+  handlers to spread on the bar. `gesture` says how a pointer scrubs (axis, slop, optional hold) or `null` to ignore
+  it. `onPick` receives the item to open; the page decides what that means (navigate, change tab).
+- It writes `--p-x --p-y --p-w --p-h` (the capsule's box), `--p-sx --p-sy` (stretch, only while scrubbing), `--p-on`,
+  `data-scrub` on the bar, `data-pick` on the item under the lens and `--mag` on every item, with `p` the prefix.
+  `placeOn(bar, prefix, el)` rests the capsule on an item.
+- The bar's CSS owns the look. Position the capsule with the `translate` property, never `transform: translate`:
+  the scrub rule scales the capsule with `transform`, and `scale` runs after `translate`, so a translating
+  transform would multiply the offset and make the lens drift from the pointer. Measure items by
+  `offsetLeft`/`offsetWidth`, never `getBoundingClientRect`, because a magnified item is scaled.
+- Examples: `components/Sidebar.tsx` (vertical on a wide screen, horizontal on a phone) and `components/Tabs.tsx`.
+
+**The rail.** On a wide screen the current page is one capsule that slides down the rail and its width comes
+from layout (the rail minus its margins), so it follows the rail as it widens. The rail widens by itself under
+the mouse, or on keyboard focus, and narrows when the pointer leaves; it looks the same as when locked. The page
+reflows to make room either way, but a table must keep its first column's width while the rail only peeks wide:
+`DataTable` reads `useRailPeek()` and sizes from the width it had, so the last columns are pushed out into the
+table's own scroll. The button at the bottom locks the rail open (reads Expand, then Unexpand; persisted as `kow.rail`).
+
 ## Reuse, do not rebuild
 
 - Menus: `Menu`. The row menu on a multi-selection offers only what applies to every
@@ -28,6 +94,19 @@ The Libraries page is the reference. Read it (`web/src/pages/Libraries.tsx`) and
   look like it was drawn by the same hand (same corner radius, same weight).
 - Pills, progress, rows, tiles: the components in `components/`.
 - Drawers and confirmations: `Drawer`, `ConfirmDialog`.
+- A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
+  stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
+  nothing from `Libraries.css`.
+- Tables: pass `className="dt-flat"` to `DataTable` for the flat table with hairline rows and
+  the card list at 1320px and below; page-specific cell rules go in the page's own CSS.
+- Phone rows: `DataTable` takes `onRowLongPress` (press and hold reports a row), `selecting` (the page is
+  in select mode) and `tapOpensOnPhone` (a tap opens the row unless select mode is on, when it toggles).
+  Select mode is page state, entered by a long press or the toolbar's select-mode button and left only by
+  the close button, so deselecting the last row does not leave it. Libraries shows one slim row per
+  library on a phone: name, last scan, and the `⋯` menu. On a phone the `ToolGroup float` selection
+  actions are a glass pill above the bottom nav, and the table settings button is hidden.
+- Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`
+  (the scrub lens for any bar of items, see above).
 
 ## Tokens, not values
 

@@ -115,12 +115,17 @@ export function Menu({
       focusAt(pending.current)
       pending.current = null
     }
+    // A click outside only closes the menu. It is caught in the capture phase and stopped, so the row
+    // or button under the finger does not also act on it.
     const onDocClick = (event: MouseEvent) => {
       const target = event.target as Node
-      if (!wrap.current?.contains(target) && !panel.current?.contains(target)) setOpen(false)
+      if (wrap.current?.contains(target) || panel.current?.contains(target)) return
+      setOpen(false)
+      event.stopPropagation()
+      event.preventDefault()
     }
-    document.addEventListener('click', onDocClick)
-    return () => document.removeEventListener('click', onDocClick)
+    document.addEventListener('click', onDocClick, true)
+    return () => document.removeEventListener('click', onDocClick, true)
   }, [open, focusAt])
 
   // Open upward when a trigger near the bottom edge (the last row's ⋯) has more room above. This

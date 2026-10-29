@@ -35,7 +35,7 @@ const PHASE: Record<string, string> = {
 }
 
 /** The running job's own progress: a scan phase, a metadata match, or nothing yet. */
-function Progress({ job, library }: { job: Job | undefined; library: string }) {
+export function Progress({ job, library }: { job: Job | undefined; library: string }) {
   if (!job) return <Dash />
   const p = job.progress
   if (!p) return <Dash />
@@ -79,18 +79,19 @@ type LibraryColumn = DataTableColumn<LibraryRow, LiveColumnId>
 /** Everything a column is except how it paints a row. The settings menu reads this list too. */
 type LibraryColumnInfo = Omit<LibraryColumn, 'render' | 'sortValue'>
 
-/** The table's columns in order. Library and Actions cannot be hidden. */
+/** The table's columns in order. Library and Actions cannot be hidden; the counts that most libraries do not need
+    start hidden and come back from the table settings menu. */
 export const LIBRARY_COLUMNS: readonly LibraryColumnInfo[] = [
   // Library has no default width: it takes whatever the fixed columns leave (at least 140) until
   // someone resizes it, after which it is an ordinary set width.
   { id: 'name', header: 'Library', hideable: false, label: false, cellClassName: 'name', minWidth: 140 },
   { id: 'kind', header: 'Kind', defaultWidth: 76, cellClassName: 'kind' },
   { id: 'items', header: 'Items', headerTitle: ITEMS_NOTE, numeric: true, defaultWidth: 70 },
-  { id: 'seasons', header: 'Seasons', numeric: true, defaultWidth: 74, cellClassName: 'dim' },
-  { id: 'episodes', header: 'Episodes', headerTitle: EPISODES_NOTE, numeric: true, defaultWidth: 82 },
+  { id: 'seasons', header: 'Seasons', defaultHidden: true, numeric: true, defaultWidth: 74, cellClassName: 'dim' },
+  { id: 'episodes', header: 'Episodes', defaultHidden: true, headerTitle: EPISODES_NOTE, numeric: true, defaultWidth: 82 },
   { id: 'size', header: 'Size', numeric: true, defaultWidth: 74, cellClassName: 'dim' },
-  { id: 'unmatched', header: 'Unmatched', numeric: true, defaultWidth: 88, cellClassName: 'dim' },
-  { id: 'unprobed', header: 'Not probed', numeric: true, defaultWidth: 88, cellClassName: 'dim' },
+  { id: 'unmatched', header: 'Unmatched', defaultHidden: true, numeric: true, defaultWidth: 88, cellClassName: 'dim' },
+  { id: 'unprobed', header: 'Not probed', defaultHidden: true, numeric: true, defaultWidth: 88, cellClassName: 'dim' },
   {
     id: 'last',
     header: 'Last scan',
@@ -114,7 +115,10 @@ export const LIBRARY_COLUMNS: readonly LibraryColumnInfo[] = [
 ]
 
 export interface LibraryTableActions {
+  /** Open the library's page. */
   onOpen: (id: string) => void
+  /** Open the details drawer. */
+  onDetails: (id: string) => void
   onEdit: (id: string) => void
   onRemove: (id: string) => void
   onScan: (id: string) => void
@@ -157,7 +161,7 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
           <span className="nm">{lib.name}</span>
           <span className="p mono" title={lib.root_path}>{lib.root_path}</span>
           <span className="meta2">
-            {summary}
+            <span className="meta2-sum">{summary}</span>
             <span className="meta2-scan">
               {lib.last_scan_at ? `Last scan ${when(lib.last_scan_at, now)}` : 'Never scanned'}
             </span>
@@ -224,6 +228,7 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
         { label: 'Remove selected', onSelect: bulk.onRemove },
       ] : [
         { label: 'Open library', onSelect: () => actions.onOpen(lib.id) },
+        { label: 'Library details', onSelect: () => actions.onDetails(lib.id) },
         { label: 'Scan library', onSelect: () => actions.onScan(lib.id) },
         { label: 'Refresh metadata', onSelect: () => actions.onRefreshMetadata(lib.id) },
         ...(running ? [{ label: 'Cancel job', onSelect: () => actions.onCancel(running.id) }] : []),
@@ -257,8 +262,12 @@ interface LiveLibraryTableProps {
   prefs: TablePrefsController
   loading?: boolean
   onRowSelect: (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => void
+  onRowLongPress: (id: string) => void
+  /** Select mode is on, even with nothing selected: a tap toggles a row instead of opening it. */
+  selecting: boolean
   onOrderChange: (ids: string[]) => void
   onOpen: (id: string) => void
+  onDetails: (id: string) => void
   onEdit: (id: string) => void
   onRemove: (id: string) => void
   onScan: (id: string) => void
@@ -275,8 +284,11 @@ export function LiveLibraryTable({
   prefs,
   loading = false,
   onRowSelect,
+  onRowLongPress,
+  selecting,
   onOrderChange,
   onOpen,
+  onDetails,
   onEdit,
   onRemove,
   onScan,
@@ -284,10 +296,10 @@ export function LiveLibraryTable({
   onCancel,
   bulk,
 }: LiveLibraryTableProps) {
-  const columns = libraryColumns({ counts, now, selectedIds, bulk, actions: { onOpen, onEdit, onRemove, onScan, onRefreshMetadata, onCancel } })
+  const columns = libraryColumns({ counts, now, selectedIds, bulk, actions: { onOpen, onDetails, onEdit, onRemove, onScan, onRefreshMetadata, onCancel } })
   return (
     <DataTable
-      className="live-table"
+      className="live-table dt-flat"
       label="Libraries"
       rows={rows}
       columns={columns}
@@ -299,6 +311,9 @@ export function LiveLibraryTable({
       onOrderChange={onOrderChange}
       onRowOpen={onOpen}
       onRowDoubleClick={onEdit}
+      onRowLongPress={onRowLongPress}
+      selecting={selecting}
+      tapOpensOnPhone
       loading={loading}
     />
   )

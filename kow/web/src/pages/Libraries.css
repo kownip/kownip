@@ -1,280 +1,171 @@
-/* The libraries screen, ported from design/library-glass/glass.css and scoped under .libs so it
+/* The libraries screen, ported from design/library-glass/glass.css and scoped under .list-page so it
    cannot touch the dashboard. Shell pieces (header, rail, menus, toast) live in components/. */
-.libs .glass { background: linear-gradient(var(--material-base), var(--material-base)), var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), 0 20px 48px -24px rgba(159, 211, 92, 0.08); }
-.libs .btn.text { border: 0; background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; height: auto; }
-.libs .btn.text:hover { background: none; }
-.libs .panel h2 { margin: 0; }
+.list-page .glass { background: linear-gradient(var(--material-base), var(--material-base)), var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge), 0 20px 48px -24px rgba(159, 211, 92, 0.08); }
+.list-page .btn.text { border: 0; background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; height: auto; }
+.list-page .btn.text:hover { background: none; }
+.list-page .panel h2 { margin: 0; }
 
 /* tabs: a 2px white line as wide as the label, on a 1px rule */
-.libs .tabs { display: flex; gap: 24px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
-.libs .tabs button { position: relative; padding: 10px 0; border: 0; background: none; color: var(--muted); font-weight: 500; cursor: pointer; transition: color 150ms ease; }
-.libs .tabs button:hover, .libs .tabs button[aria-selected="true"] { color: #fff; }
-.libs .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #fff; }
-.libs .tabs .n { margin-left: 6px; color: var(--faint); font-size: 15.5px; }
+.list-page .tabs { display: flex; gap: 24px; margin-bottom: 14px; border-bottom: 1px solid var(--border); }
+.list-page .tabs button { position: relative; padding: 10px 0; border: 0; background: none; color: var(--muted); font-weight: 500; cursor: pointer; transition: color 150ms ease; }
+.list-page .tabs button:hover, .list-page .tabs button[aria-selected="true"] { color: #fff; }
+.list-page .tabs button[aria-selected="true"]::after { content: ""; position: absolute; left: 0; right: 0; bottom: -1px; height: 2px; background: #fff; }
+.list-page .tabs .n { margin-left: 6px; color: var(--faint); font-size: 15.5px; }
 
 /* table: on the ground, no card; 56px pitch; identity column widest */
-.libs table { table-layout: fixed; width: 100%; border-collapse: collapse; }
-.libs th { height: 48px; padding: 0 12px; color: var(--faint); font-weight: 400; font-size: 15.5px; text-align: left; border: 0; }
-.libs th.n { text-align: right; }
-.libs td { padding: 0 12px; height: 64px; border-bottom: 1px solid var(--rule); vertical-align: middle; font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.libs tbody tr:last-child td { border-bottom: 0; }
-.libs th:first-child, .libs td:first-child { padding-left: 16px; }
-.libs th:last-child, .libs td:last-child { padding-right: 16px; }
-.libs td.n { font-variant-numeric: tabular-nums; text-align: right; }
-.libs td.dim { color: var(--muted); }
-.libs td.key { color: #fff; font-weight: 500; }
-.libs td .dash { color: var(--faint); }
-.libs td.name .nm { display: block; font-weight: 500; color: #fff; }
-.libs td.name .p { display: block; color: var(--faint); overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
-.libs td .sub2 { display: block; font-size: 15.5px; color: var(--faint); }
-.libs tbody tr[data-selected] td { background: var(--active); }
-.libs tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
-.libs tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
-.libs td.act { text-align: right; }
-.libs td.act { overflow: visible; }
-.libs .meta2 { display: none; }
-.libs td.name .p { font-size: 14.5px; }
-.libs col.c-name { width: 15%; } .libs col.c-every { width: 9%; } .libs col.c-last { width: 12%; } .libs col.c-add { width: 6%; } .libs col.c-rem { width: 8%; }
-.libs col.c-fail { width: 6%; } .libs col.c-strip { width: 16%; } .libs col.c-state { width: 15%; } .libs col.c-act { width: 14%; }
-.libs td.state { overflow: visible; }
+.list-page table { table-layout: fixed; width: 100%; border-collapse: collapse; }
+.list-page th { height: 48px; padding: 0 12px; color: var(--faint); font-weight: 400; font-size: 15.5px; text-align: left; border: 0; }
+.list-page th.n { text-align: right; }
+.list-page td { padding: 0 12px; height: 64px; border-bottom: 1px solid var(--rule); vertical-align: middle; font-size: 16.5px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.list-page tbody tr:last-child td { border-bottom: 0; }
+.list-page th:first-child, .list-page td:first-child { padding-left: 16px; }
+.list-page th:last-child, .list-page td:last-child { padding-right: 16px; }
+.list-page td.n { font-variant-numeric: tabular-nums; text-align: right; }
+.list-page td.dim { color: var(--muted); }
+.list-page td.key { color: #fff; font-weight: 500; }
+.list-page td .dash { color: var(--faint); }
+.list-page td.name .nm { display: block; font-weight: 500; color: #fff; }
+.list-page td.name .p { display: block; color: var(--faint); overflow: hidden; text-overflow: ellipsis; margin-top: 1px; }
+.list-page td .sub2 { display: block; font-size: 15.5px; color: var(--faint); }
+.list-page tbody tr[data-selected] td { background: var(--active); }
+.list-page tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
+.list-page tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
+.list-page td.act { text-align: right; }
+.list-page td.act { overflow: visible; }
+.list-page .meta2 { display: none; }
+.list-page td.name .p { font-size: 14.5px; }
+.list-page col.c-name { width: 15%; } .list-page col.c-every { width: 9%; } .list-page col.c-last { width: 12%; } .list-page col.c-add { width: 6%; } .list-page col.c-rem { width: 8%; }
+.list-page col.c-fail { width: 6%; } .list-page col.c-strip { width: 16%; } .list-page col.c-state { width: 15%; } .list-page col.c-act { width: 14%; }
+.list-page td.state { overflow: visible; }
 
 /* status: a neutral pill with a shape per state; colour only on the failing state */
-.libs .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
-.libs .pill svg { width: 10px; height: 10px; flex: none; }
-.libs .pill.neg { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
 
 /* the lower row: Activity (7 of 12) and Jobs (5 of 12), on the page, both stretched to the taller one */
-.libs .lower { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); margin-top: 20px; align-items: stretch; }
+.list-page .lower { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); margin-top: 20px; align-items: stretch; }
 /* The two bottom panels sit on the page, not in a card: a hairline and padding are the separation. */
-.libs .panel { padding: 18px 0 0; border-top: 1px solid var(--rule); border-radius: 0; background: none; box-shadow: none; min-width: 0; color: #fff; }
-.libs .lower.ragged { align-items: start; }
-.libs .panel.activity { grid-column: 1 / span 7; } .libs .panel.jobs { grid-column: 8 / span 5; }
-.libs .panel header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
-.libs .panel h2 { font-size: 18.5px; font-weight: 600; line-height: 24px; }
-.libs .panel .meta { color: var(--faint); font-size: 15.5px; }
+.list-page .panel { padding: 18px 0 0; border-top: 1px solid var(--rule); border-radius: 0; background: none; box-shadow: none; min-width: 0; color: #fff; }
+.list-page .lower.ragged { align-items: start; }
+.list-page .panel.activity { grid-column: 1 / span 7; } .list-page .panel.jobs { grid-column: 8 / span 5; }
+.list-page .panel header { display: flex; justify-content: space-between; align-items: baseline; gap: 12px; margin-bottom: 12px; }
+.list-page .panel h2 { font-size: 18.5px; font-weight: 600; line-height: 24px; }
+.list-page .panel .meta { color: var(--faint); font-size: 15.5px; }
 /* nested rows: a darker well inside the glass, so the text keeps its ratio */
-.libs .nest { background: var(--well); border-radius: 14px; padding: 14px 16px; }
-.libs .nest + .nest { margin-top: 10px; }
-.libs .frow { display: grid; gap: 3px; }
-.libs .frow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-.libs .frow .m { color: var(--muted); font-size: 15.5px; }
-.libs .jrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; }
-.libs .jrow .t { font-weight: 500; }
-.libs .jrow .s { color: var(--muted); font-size: 15.5px; }
-.libs .jrow .r { text-align: right; font-variant-numeric: tabular-nums; }
-.libs .jrow .r2 { text-align: right; color: var(--muted); font-size: 15.5px; font-variant-numeric: tabular-nums; }
-.libs .jrow .live-bar { grid-column: 1 / -1; }
-.libs .bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 15.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
-.libs .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #444; overflow: hidden; }
-.libs .bar i { display: block; height: 100%; background: var(--scan); }
-.libs .muted { color: var(--muted); }
-.libs .note { margin-top: 12px; color: var(--faint); font-size: 15.5px; }
-.libs .panel .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; }
+.list-page .nest { background: var(--well); border-radius: 14px; padding: 14px 16px; }
+.list-page .nest + .nest { margin-top: 10px; }
+.list-page .frow { display: grid; gap: 3px; }
+.list-page .frow .p { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.list-page .frow .m { color: var(--muted); font-size: 15.5px; }
+.list-page .jrow { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 2px 16px; align-items: center; }
+.list-page .jrow .t { font-weight: 500; }
+.list-page .jrow .s { color: var(--muted); font-size: 15.5px; }
+.list-page .jrow .r { text-align: right; font-variant-numeric: tabular-nums; }
+.list-page .jrow .r2 { text-align: right; color: var(--muted); font-size: 15.5px; font-variant-numeric: tabular-nums; }
+.list-page .jrow .live-bar { grid-column: 1 / -1; }
+.list-page .muted { color: var(--muted); }
+.list-page .note { margin-top: 12px; color: var(--faint); font-size: 15.5px; }
+.list-page .panel .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; }
 
 /* activity: the selected library's jobs, then the failed files from its latest scan. The job rows
    reuse .jrow; the right column stacks the state pill over the result figures. */
-.libs .act-list { display: grid; gap: 8px; }
-.libs .act-res { display: grid; justify-items: end; gap: 4px; }
-.libs .act-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 18px 0 10px; color: var(--faint); font-size: var(--fs-sm); font-weight: 500; }
-.libs .act-count { color: var(--muted); font-variant-numeric: tabular-nums; }
-.libs .act-files .note { margin-top: 10px; }
+.list-page .act-list { display: grid; gap: 8px; }
+.list-page .act-res { display: grid; justify-items: end; gap: 4px; }
+.list-page .act-sub { display: flex; align-items: baseline; justify-content: space-between; gap: 12px; margin: 18px 0 10px; color: var(--faint); font-size: var(--fs-sm); font-weight: 500; }
+.list-page .act-count { color: var(--muted); font-variant-numeric: tabular-nums; }
+.list-page .act-files .note { margin-top: 10px; }
 
-/* states */
-.libs .err { display: flex; align-items: center; gap: 12px; padding: 14px 16px; color: var(--muted); }
-.libs .err svg, .libs .banner svg { width: 14px; height: 14px; flex: none; }
-.libs .err svg { color: var(--negative); }
-.libs .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; flex-wrap: wrap; }
-.libs .empty .btn { flex: none; }
-.libs .banner { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 16px; border-radius: 14px; background: rgba(229, 169, 59, 0.10); color: #fff; font-size: 15.5px; }
-.libs .banner svg { color: var(--warning); }
-.libs .banner .btn { margin-left: auto; height: 28px; }
-.libs .sk { display: inline-block; height: 12px; border-radius: 6px; background: var(--raised); vertical-align: middle; }
-.libs .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 
-/* drawer sections and forms, shared by the mock library drawer and the live add drawer */
-.libs .drawer-section { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--rule); }
-.libs .drawer-section:first-child { border-top: 0; padding-top: 4px; }
-.libs .drawer-section h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; line-height: 22px; }
-.libs .edit-form { display: grid; gap: 12px; }
-.libs .edit-form label { display: grid; gap: 6px; color: var(--faint); font-size: var(--fs-md); }
-.libs .field { display: grid; gap: 6px; }
-.libs .edit-form input, .libs .edit-form select { height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
-.libs .edit-form input:focus-visible, .libs .edit-form select:focus-visible { border-color: var(--glass-edge); }
-.libs .edit-actions { display: flex; align-items: center; gap: 12px; }
-.libs .saved { color: var(--positive); font-size: var(--fs-md); }
-.libs .field-hint { color: var(--faint); font-size: var(--fs-sm); }
-.libs .form-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
-.libs .btn[disabled] { opacity: 0.6; cursor: progress; }
+.list-page .edit-form { display: grid; gap: 12px; }
+.list-page .edit-form label { display: grid; gap: 6px; color: var(--faint); font-size: var(--fs-md); }
+.list-page .field { display: grid; gap: 6px; }
+.list-page .edit-form input, .list-page .edit-form select { height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
+.list-page .edit-form input:focus-visible, .list-page .edit-form select:focus-visible { border-color: var(--glass-edge); }
+.list-page .edit-actions { display: flex; align-items: center; gap: 12px; }
+.list-page .saved { color: var(--positive); font-size: var(--fs-md); }
+.list-page .field-hint { color: var(--faint); font-size: var(--fs-sm); }
+.list-page .form-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
 
 
 /* tablet */
 @media (max-width: 1100px) {
-  .libs .lower .panel.activity, .libs .lower .panel.jobs { grid-column: 1 / -1; }
-  .libs col.c-every, .libs col.c-rem, .libs th.c-every, .libs th.c-rem, .libs td.every, .libs td.rem { display: none; }
-  .libs col.c-name { width: 19%; } .libs col.c-last { width: 14%; } .libs col.c-add { width: 8%; } .libs col.c-fail { width: 7%; }
-  .libs col.c-strip { width: 21%; } .libs col.c-state { width: 14%; } .libs col.c-act { width: 17%; }
+  .list-page .lower .panel.activity, .list-page .lower .panel.jobs { grid-column: 1 / -1; }
+  .list-page col.c-every, .list-page col.c-rem, .list-page th.c-every, .list-page th.c-rem, .list-page td.every, .list-page td.rem { display: none; }
+  .list-page col.c-name { width: 19%; } .list-page col.c-last { width: 14%; } .list-page col.c-add { width: 8%; } .list-page col.c-fail { width: 7%; }
+  .list-page col.c-strip { width: 21%; } .list-page col.c-state { width: 14%; } .list-page col.c-act { width: 17%; }
 }
 
 
 @media (max-width: 860px) {
-  .libs .tabs { overflow-x: auto; gap: 20px; scrollbar-width: none; }
-  .libs .tabs button { white-space: nowrap; }
-  .libs .legend { margin-left: 0; flex-wrap: wrap; gap: 4px 14px; }
-  .libs table, .libs tbody, .libs tr, .libs td { display: block; }
-  .libs thead { display: none; }
-  .libs tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 14px; }
-  .libs tbody tr[data-selected] { background: var(--active); }
-  .libs tbody tr[data-selected] td { background: none; border-radius: 0; }
-  .libs td { height: auto; border: 0; padding: 0 !important; white-space: normal; overflow: visible; }
-  .libs td.every, .libs td.last, .libs td.add, .libs td.rem, .libs td.c-fail-n { display: none; }
-  .libs td.name { grid-column: 1; grid-row: 1 / span 2; }
-  .libs td.name .p { display: none; }
-  .libs td.state { grid-column: 2; grid-row: 1; justify-self: end; }
-  .libs td.act { grid-column: 2; grid-row: 2; justify-self: end; }
-  .libs td.strip-c { grid-column: 1 / -1; grid-row: 3; }
-  .libs .meta2 { display: block; font-size: 15.5px; color: var(--muted); }
-  .libs .meta2 .mono { display: block; margin-top: 2px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .libs .lower { margin-top: 16px; }
-  .libs .panel { padding: 14px 0 0; border-radius: 0; }
-  .libs .panel.activity, .libs .panel.jobs { grid-column: 1 / -1; }
+  .list-page .tabs { overflow-x: auto; gap: 20px; scrollbar-width: none; }
+  .list-page .tabs button { white-space: nowrap; }
+  .list-page .legend { margin-left: 0; flex-wrap: wrap; gap: 4px 14px; }
+  .list-page table, .list-page tbody, .list-page tr, .list-page td { display: block; }
+  .list-page thead { display: none; }
+  .list-page tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 14px; }
+  .list-page tbody tr[data-selected] { background: var(--active); }
+  .list-page tbody tr[data-selected] td { background: none; border-radius: 0; }
+  .list-page td { height: auto; border: 0; padding: 0 !important; white-space: normal; overflow: visible; }
+  .list-page td.every, .list-page td.last, .list-page td.add, .list-page td.rem, .list-page td.c-fail-n { display: none; }
+  .list-page td.name { grid-column: 1; grid-row: 1 / span 2; }
+  .list-page td.name .p { display: none; }
+  .list-page td.state { grid-column: 2; grid-row: 1; justify-self: end; }
+  .list-page td.act { grid-column: 2; grid-row: 2; justify-self: end; }
+  .list-page td.strip-c { grid-column: 1 / -1; grid-row: 3; }
+  .list-page .meta2 { display: block; font-size: 15.5px; color: var(--muted); }
+  .list-page .meta2 .mono { display: block; margin-top: 2px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .list-page .lower { margin-top: 16px; }
+  .list-page .panel { padding: 14px 0 0; border-radius: 0; }
+  .list-page .panel.activity, .list-page .panel.jobs { grid-column: 1 / -1; }
 }
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
-  .libs .glass { background: #111; }
+  .list-page .glass { background: #111; }
 }
 @media (prefers-reduced-transparency: reduce) {
-  .libs .glass { background: #111; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .list-page .glass { background: #111; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
 
 /* Live libraries: one flat table for every kind, fed by moss. The table sits on the page ground
    with no card, the header band is closed by one hairline, and the rows are hairlines too. The
    two bottom panels have no glass of their own. */
-.libs .live-none { margin: 0; padding: 18px 16px; border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); color: var(--muted); font-size: var(--fs-md); }
 
-.libs .live-table { position: relative; border-collapse: separate; border-spacing: 0; }
-.libs .live-table th, .libs .live-table td { padding-left: 8px; padding-right: 8px; }
-.libs .live-table thead th { height: 47px; padding-top: 0; padding-bottom: 11px; background: none; border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: 12px; font-weight: 400; white-space: nowrap; vertical-align: middle; }
-.libs .live-table thead th:first-child { border-radius: 10px 0 0 0; }
-.libs .live-table thead th:last-child { border-radius: 0 10px 0 0; }
-.libs .live-table tbody td { height: 60px; font-size: var(--fs-md); border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); transition: background-color 150ms ease; }
-.libs .live-table tbody tr:last-child td { border-bottom: 0; }
-.libs .live-table th:first-child, .libs .live-table td:first-child { padding-left: 16px; }
-.libs .live-table th:last-child, .libs .live-table td:last-child { padding-right: 16px; }
-.libs .live-table td.name .nm { font-size: var(--fs-base); }
-.libs .live-table tbody tr:hover td { background: rgba(255, 255, 255, 0.05); }
-.libs .live-table tbody tr:hover td:first-child { border-radius: 10px 0 0 10px; }
-.libs .live-table tbody tr:hover td:last-child { border-radius: 0 10px 10px 0; }
-/* Selection is a step above hover, so a selected row still reads while the pointer is over it. */
-.libs .live-table tbody tr[data-selected] td { background: rgba(255, 255, 255, 0.09); }
-.libs .live-table tbody tr[data-selected]:hover td { background: rgba(255, 255, 255, 0.12); }
-.libs .live-table tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
-.libs .live-table tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
-/* The action column keeps the row's ground and states opaque: each state is a white wash over the
-   pinned base, never a translucent cell the scrolled columns can show through. Only while the table
-   overflows; when it fits, the column is an ordinary transparent cell. */
-.libs .dt-scroll[data-overflow] .live-table tbody tr:hover td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05)), var(--pinned-base); }
-.libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected] td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09)), var(--pinned-base); }
-.libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected]:hover td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)), var(--pinned-base); }
-.libs .live-table td.dim, .libs .live-table td.last { color: var(--muted); }
-.libs .live-table td.kind { color: var(--muted); }
-.libs .live-table td.act { overflow: visible; text-align: right; }
-.libs .live-table .meta2-scan { display: block; color: var(--faint); }
-.libs .row-menu { width: 32px; height: 32px; margin-left: auto; }
-.libs .row-menu svg { width: 18px; height: 18px; }
+.list-page .live-table td.dim, .list-page .live-table td.last { color: var(--muted); }
+.list-page .live-table td.kind { color: var(--muted); }
+.list-page .live-table .meta2-scan { display: block; color: var(--faint); }
 
 /* Column widths now live on the DataTable column definitions (one source of truth). */
 
 /* progress: a line of text while walking, a real x of y bar while probing or matching */
-.libs .live-walk { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: 18px; white-space: normal; }
-.libs .live-bar { min-width: 0; }
-.libs .live-table .bar-l { margin-top: 0; gap: 8px; font-size: var(--fs-sm); }
-.libs .live-table .bar { height: 6px; margin-top: 6px; border-radius: 3px; }
-.libs .live-table .bar i { border-radius: 3px; }
 
-/* drawer content: shared with the mock drawer's order and wells */
-.libs .facts { display: grid; gap: 8px; margin: 0; }
-.libs .facts div { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 10px; align-items: center; }
-.libs .facts dt { color: var(--faint); font-size: var(--fs-md); }
-.libs .facts dd { margin: 0; overflow-wrap: anywhere; }
-.libs .facts dd .pill { vertical-align: middle; }
-.libs .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-radius: var(--radius-nested); background: var(--glass-line); overflow: hidden; }
-.libs .stats > div { display: grid; gap: 2px; padding: 10px 12px; background: var(--well); }
-.libs .stats > div:last-child:nth-child(odd) { grid-column: span 2; }
-.libs .stats .s-label { color: var(--faint); font-size: var(--fs-sm); }
-.libs .stats .s-value { font-weight: 500; font-variant-numeric: tabular-nums; }
-.libs .failed-list, .libs .job-list { list-style: none; display: grid; gap: 8px; }
-.libs .failed-list li { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--radius-nested); background: var(--well); overflow-wrap: anywhere; }
-.libs .failed-list .m { color: var(--muted); font-size: var(--fs-md); }
-.libs .job-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-nested); background: var(--well); }
-.libs .job-list .s { display: block; color: var(--muted); font-size: var(--fs-md); }
-.libs .job-list .e { display: block; color: var(--pill-negative-ink); font-size: var(--fs-sm); }
-.libs .drawer-empty, .libs .drawer-note { color: var(--muted); font-size: var(--fs-md); }
-.libs .drawer-section > .btn { justify-self: start; }
 
 /* The twelve-column table becomes the two-line card list before the Library column gets squeezed. */
 @media (max-width: 1320px) {
-  .libs .live-table { display: block; }
-  .libs .live-table thead { display: none; }
-  .libs .live-table tbody, .libs .live-table tr, .libs .live-table td { display: block; }
-  .libs .live-table tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 10px; }
-  .libs .live-table tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
-  .libs .live-table tbody td { height: auto; border-bottom: 0; white-space: normal; }
-  .libs .live-table tbody tr:hover td { background: none; }
-  .libs .live-table tbody tr[data-selected] { background: rgba(255, 255, 255, 0.09); }
-  .libs .live-table tbody tr[data-selected]:hover { background: rgba(255, 255, 255, 0.12); }
-  .libs .live-table tbody tr[data-selected] td { background: none; border-radius: 0; }
-  /* No horizontal scroll here: the pinned cell is a normal card cell, with no edge or ground. */
-  .libs .dt-scroll[data-overflow] .live-table th.pinned,
-  .libs .dt-scroll[data-overflow] .live-table td.pinned,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr:hover td.pinned,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected] td.pinned,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected]:hover td.pinned { position: static; background: none; box-shadow: none; }
-  .libs .live-table tbody tr:hover td:first-child,
-  .libs .live-table tbody tr:hover td:last-child { border-radius: 0; }
-  .libs .live-table td[data-label]:not(.state):not(.live-progress) { display: none; }
-  .libs .live-table td.live-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; grid-column: 1 / -1; grid-row: 3; }
-  .libs .live-table td.live-progress:has(.dash) { display: none; }
-  .libs .live-table td.live-progress::before { content: attr(data-label); margin: 0; color: var(--faint); font-size: var(--fs-sm); }
-  .libs .live-table td.live-progress .bar-l { flex: 1; }
-  .libs .live-table td.live-progress .live-bar { flex: 1; }
-  .libs .live-table td.name { grid-column: 1; grid-row: 1; }
-  .libs .live-table td.state { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; }
-  .libs .live-table td.act { grid-column: 2; grid-row: 2; justify-self: end; }
-  .libs .live-table .meta2 { display: block; margin-top: 4px; color: var(--muted); font-size: var(--fs-sm); }
+  .list-page .live-table td[data-label]:not(.state):not(.live-progress) { display: none; }
+  .list-page .live-table td.live-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; grid-column: 1 / -1; grid-row: 3; }
+  .list-page .live-table td.live-progress:has(.dash) { display: none; }
+  .list-page .live-table td.live-progress::before { content: attr(data-label); margin: 0; color: var(--faint); font-size: var(--fs-sm); }
+  .list-page .live-table td.live-progress .bar-l { flex: 1; }
+  .list-page .live-table td.live-progress .live-bar { flex: 1; }
+  .list-page .live-table td.name { grid-column: 1; grid-row: 1; }
+  .list-page .live-table td.state { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; }
+  .list-page .live-table td.act { grid-column: 2; grid-row: 2; justify-self: end; }
+  .list-page .live-table .meta2 { display: block; margin-top: 4px; color: var(--muted); font-size: var(--fs-sm); }
 }
 
-/* Phone: Activity and Jobs are top-level sections here, so they carry the page title's size instead of a
-   second, smaller heading level, and the three sections are one --section apart. */
+/* Phone: a library is one slim row: its name, the last scan under it, and the ⋯ menu at the right.
+   Everything else (path, counts, state, progress) is in the drawer and the wide table. Pressing and
+   holding a row selects it (DataTable's longPressSelect), so the card must not start a text
+   selection or the system callout. */
 @media (max-width: 860px) {
-  .libs { --section: 28px; }
-  .libs .lower { margin-top: var(--section); gap: var(--section); }
-  .libs .panel { padding-top: 20px; }
-  .libs .panel header { margin-bottom: 14px; }
-  .libs .panel h2 { font-size: 32px; line-height: 38px; letter-spacing: -0.01em; }
+  .list-page .dt-scroll { margin: 0 -8px; }
+  .list-page .live-table tbody tr { align-items: center; gap: 0 8px; padding: 10px 2px 10px 12px; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
+  .list-page .live-table td.name { grid-row: 1; }
+  .list-page .live-table td.name .nm { font-size: var(--fs-lg); line-height: 24px; }
+  .list-page .live-table td.name .p, .list-page .live-table .meta2-sum { display: none; }
+  .list-page .live-table .meta2 { margin-top: 0; font-size: var(--fs-md); line-height: 20px; }
+  .list-page .live-table td.state, .list-page .live-table td.live-progress { display: none; }
+  .list-page .live-table td.act { grid-row: 1; align-self: center; }
 }
 
-/* Wide, scrolling table: the row's hover and selected wash is one strip drawn from the action
-   column's side across the whole row, not a wash per cell. A per-cell wash would be faded by the
-   edge mask next to the action column while the action column painted its own, leaving a seam. The
-   strip sits behind the action column's buttons and over the (masked) cells, so it is the same
-   colour from end to end. */
-@media (min-width: 1321px) {
-  .libs .dt-scroll[data-overflow] .live-table tbody tr:hover td,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected] td,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected]:hover td,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr:hover td.pinned,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected] td.pinned,
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected]:hover td.pinned { background: none; }
-  .libs .dt-scroll[data-overflow] .live-table td.pinned::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; right: 0; width: 4000px; border-radius: 10px; background: var(--row-wash, transparent); pointer-events: none; }
-  .libs .dt-scroll[data-overflow] .live-table tbody tr:hover td.pinned { --row-wash: rgba(255, 255, 255, 0.05); }
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected] td.pinned { --row-wash: rgba(255, 255, 255, 0.09); border-radius: 0; }
-  .libs .dt-scroll[data-overflow] .live-table tbody tr[data-selected]:hover td.pinned { --row-wash: rgba(255, 255, 255, 0.12); }
-  /* The row rules belong to the row, not its cells: a cell's edge mask would fade them out next to
-     the action column. On the row they stay solid from the first column to the last. */
-  /* A row border is only drawn when the borders collapse. */
-  .libs .dt-scroll[data-overflow] .live-table { border-collapse: collapse; }
-  .libs .dt-scroll[data-overflow] .live-table thead th,
-  .libs .dt-scroll[data-overflow] .live-table tbody td { border-bottom: 0; }
-  .libs .dt-scroll[data-overflow] .live-table thead tr { border-bottom: 1px solid var(--surface-line); }
-  .libs .dt-scroll[data-overflow] .live-table tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
-  .libs .dt-scroll[data-overflow] .live-table tbody tr:last-child { border-bottom: 0; }
+/* Phone: a library's activity and jobs live in its drawer, so the page ends with the list. */
+@media (max-width: 860px) {
+  .list-page .lower { display: none; }
 }

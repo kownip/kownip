@@ -159,9 +159,8 @@ Done when: each request is sent to moss, and the pinned spec is refreshed
   drawer are live: scan, refresh metadata, cancel, edit name/scan interval,
   remove (kind and root path are read-only, per moss). The bottom Failed files
   and Jobs sections lost their glass cards and sit flat on the page.
-- `/libraries?mock` renders the same live page against an in-browser mock moss
-  server (`web/src/mock/server.ts`, enabled by `?mock`), so the page can be seen
-  without a moss instance. It is not a separate prototype.
+- The page can be seen without a real library by running moss's mock server
+  (`go run ./cmd/moss-mock` in `../moss`) and `npm run dev:mock` in `web/`.
 - The Add library drawer is live (`POST /api/v1/libraries`), with a typed root
   path until moss's directory browser (step 7) lands.
 - Still from moss: library size, season counts, a queued job state and the

@@ -3,7 +3,7 @@
 Status: draft, for the moss side. Checked against moss spec 0.6.0 (pinned in
 `api/moss-openapi.yaml`, see `api/PIN.md`) on 2026-10-28. Each item says what is
 done and what is still open. KOW shows "Not available yet" placeholders on the
-dashboard for the open dashboard items, and mock data on `/libraries?mock` for
+dashboard for the open dashboard items, and a dash on the Libraries page for
 the open Libraries items (step 8 in `PLAN.md`). Reasons and the longer list are
 in `API.md`, "Requests to moss".
 

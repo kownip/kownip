@@ -9,6 +9,12 @@ const NAV_ICONS = {
       <path d="M10.5 2.5V7H15" />
     </>
   ),
+  jobs: (
+    <>
+      <path d="M3.5 5h13M3.5 10h7M3.5 15h5" />
+      <path d="m13.4 12.6 3.4 2.4-3.4 2.4z" />
+    </>
+  ),
   policy: (
     <>
       <path d="M4 6h12M4 14h12" />
@@ -29,6 +35,12 @@ const NAV_ICONS = {
       <circle cx="4.5" cy="10" r="1.1" />
       <circle cx="10" cy="10" r="1.1" />
       <circle cx="15.5" cy="10" r="1.1" />
+    </>
+  ),
+  settings: (
+    <>
+      <circle cx="10" cy="10" r="2.6" />
+      <path d="M9.08 4.17L9.23 2.44L10.77 2.44L10.92 4.17L13.47 5.23L14.80 4.11L15.89 5.20L14.77 6.53L15.83 9.08L17.56 9.23L17.56 10.77L15.83 10.92L14.77 13.47L15.89 14.80L14.80 15.89L13.47 14.77L10.92 15.83L10.77 17.56L9.23 17.56L9.08 15.83L6.53 14.77L5.20 15.89L4.11 14.80L5.23 13.47L4.17 10.92L2.44 10.77L2.44 9.23L4.17 9.08L5.23 6.53L4.11 5.20L5.20 4.11L6.53 5.23z" />
     </>
   ),
   users: (
@@ -53,6 +65,33 @@ export function ChevronIcon() {
   return (
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path d="m8 5 5 5-5 5" />
+    </svg>
+  )
+}
+
+export function BackIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="m12 5-5 5 5 5" />
+    </svg>
+  )
+}
+
+export function HomeIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <path d="M3.5 9 10 3.5 16.5 9v7a1 1 0 0 1-1 1h-3.5v-4.5h-4V17H4.5a1 1 0 0 1-1-1z" />
+    </svg>
+  )
+}
+
+/** The sidebar as a panel with its edge drawn; the chevron points the way it will move. */
+export function SidebarIcon({ open }: { open: boolean }) {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <rect x="3" y="4" width="14" height="12" rx="2.5" />
+      <path d="M8 4v12" />
+      <path d={open ? 'm13.5 8-2 2 2 2' : 'm11.5 8 2 2-2 2'} />
     </svg>
   )
 }
@@ -133,6 +172,17 @@ export function SelectAllIcon() {
   )
 }
 
+/** Select mode: one rounded square with a check, the front box of the select-all icon on its own, so the
+ *  two read as a family and as different things (one box: choose rows; two boxes: choose them all). */
+export function SelectModeIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <rect x="3.5" y="3.5" width="13" height="13" rx="1.8" />
+      <path d="m7 10.2 2.2 2.3 3.9-5" />
+    </svg>
+  )
+}
+
 /** Scan: corner brackets around a scan line. Never a magnifier, which the search already uses. */
 export function ScanIcon() {
   return (
@@ -149,6 +199,15 @@ export function RefreshIcon() {
     <svg viewBox="0 0 20 20" aria-hidden="true">
       <path d="M16 10a6 6 0 1 1-1.9-4.4" />
       <path d="M16 4v3.4h-3.4" />
+    </svg>
+  )
+}
+
+/** Cancel a running job: a stop square. */
+export function StopIcon() {
+  return (
+    <svg viewBox="0 0 20 20" aria-hidden="true">
+      <rect x="5" y="5" width="10" height="10" rx="1.8" />
     </svg>
   )
 }

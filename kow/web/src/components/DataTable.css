@@ -70,3 +70,89 @@ body.dt-resizing * { cursor: col-resize !important; }
   .dt-scroll[data-overflow] .dt tbody tr[data-selected] td.pinned { position: static; right: auto; z-index: auto; background: none; box-shadow: none; }
   .dt tbody tr[data-selected] td.pinned { background: var(--active); }
 }
+
+/* Flat table: the table sits on the page ground with no card, the header band is closed by one hairline,
+   and the rows are hairlines too. Opt in with the dt-flat class on a DataTable. Page CSS adds only its own
+   cells and, for the narrow card layout, which cell goes where. */
+.dt.dt-flat { position: relative; border-collapse: separate; border-spacing: 0; }
+.dt.dt-flat th, .dt.dt-flat td { padding-left: 8px; padding-right: 8px; }
+.dt.dt-flat thead th { height: 47px; padding-top: 0; padding-bottom: 11px; background: none; border-bottom: 1px solid var(--surface-line); color: var(--faint); font-size: 12px; font-weight: 400; white-space: nowrap; vertical-align: middle; }
+.dt.dt-flat thead th:first-child { border-radius: 10px 0 0 0; }
+.dt.dt-flat thead th:last-child { border-radius: 0 10px 0 0; }
+.dt.dt-flat tbody td { height: 60px; font-size: var(--fs-md); border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); transition: background-color 150ms ease; }
+.dt.dt-flat tbody tr:last-child td { border-bottom: 0; }
+.dt.dt-flat th:first-child, .dt.dt-flat td:first-child { padding-left: 16px; }
+.dt.dt-flat th:last-child, .dt.dt-flat td:last-child { padding-right: 16px; }
+.dt.dt-flat td.name .nm { font-size: var(--fs-base); }
+.dt.dt-flat tbody tr:hover td { background: rgba(255, 255, 255, 0.05); }
+.dt.dt-flat tbody tr:hover td:first-child { border-radius: 10px 0 0 10px; }
+.dt.dt-flat tbody tr:hover td:last-child { border-radius: 0 10px 10px 0; }
+/* Selection is a step above hover, so a selected row still reads while the pointer is over it. */
+.dt.dt-flat tbody tr[data-selected] td { background: rgba(255, 255, 255, 0.09); }
+.dt.dt-flat tbody tr[data-selected]:hover td { background: rgba(255, 255, 255, 0.12); }
+.dt.dt-flat tbody tr[data-selected] td:first-child { border-radius: 14px 0 0 14px; }
+.dt.dt-flat tbody tr[data-selected] td:last-child { border-radius: 0 14px 14px 0; }
+/* The action column keeps the row's ground and states opaque: each state is a white wash over the
+   pinned base, never a translucent cell the scrolled columns can show through. Only while the table
+   overflows; when it fits, the column is an ordinary transparent cell. */
+.dt-scroll[data-overflow] .dt.dt-flat tbody tr:hover td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.05), rgba(255, 255, 255, 0.05)), var(--pinned-base); }
+.dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected] td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.09), rgba(255, 255, 255, 0.09)), var(--pinned-base); }
+.dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td.pinned { background: linear-gradient(rgba(255, 255, 255, 0.12), rgba(255, 255, 255, 0.12)), var(--pinned-base); }
+.dt.dt-flat td.act { overflow: visible; text-align: right; }
+
+/* The wide table becomes a card list before its first column gets squeezed. */
+@media (max-width: 1320px) {
+  /* Cards never scroll sideways, so the wrapper must not be a scroll container at all: overflow-x:auto
+     makes it one in both directions, and a vertical swipe that starts on a row is then taken by this
+     inner box instead of the page (it stalls at its edges). Rows pan vertically only. */
+  .dt-scroll:has(.dt-flat) { overflow: visible; overscroll-behavior: auto; }
+  .dt.dt-flat tbody tr { touch-action: pan-y; }
+  .dt.dt-flat { display: block; }
+  .dt.dt-flat thead { display: none; }
+  .dt.dt-flat tbody, .dt.dt-flat tr, .dt.dt-flat td { display: block; }
+  /* The first line of a card is the row's name, so it is set a size up from the rest. */
+  .dt.dt-flat tbody td.name .nm { font-size: var(--fs-lg); line-height: 26px; }
+  .dt.dt-flat tbody tr { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 4px 12px; padding: 12px 14px; border-radius: 10px; }
+  .dt.dt-flat tbody tr + tr { border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
+  .dt.dt-flat tbody td { height: auto; border-bottom: 0; white-space: normal; }
+  .dt.dt-flat tbody tr:hover td { background: none; }
+  .dt.dt-flat tbody tr[data-selected] { background: rgba(255, 255, 255, 0.09); }
+  .dt.dt-flat tbody tr[data-selected]:hover { background: rgba(255, 255, 255, 0.12); }
+  .dt.dt-flat tbody tr[data-selected] td,
+  .dt.dt-flat tbody tr[data-selected]:hover td { background: none; border-radius: 0; }
+  /* No horizontal scroll here: the pinned cell is a normal card cell, with no edge or ground. */
+  .dt-scroll[data-overflow] .dt.dt-flat th.pinned,
+  .dt-scroll[data-overflow] .dt.dt-flat td.pinned,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr:hover td.pinned,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected] td.pinned,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td.pinned { position: static; background: none; box-shadow: none; }
+  .dt.dt-flat tbody tr:hover td:first-child,
+  .dt.dt-flat tbody tr:hover td:last-child { border-radius: 0; }
+}
+
+/* Wide, scrolling table: the row's hover and selected wash is one strip drawn from the action
+   column's side across the whole row, not a wash per cell. A per-cell wash would be faded by the
+   edge mask next to the action column while the action column painted its own, leaving a seam. The
+   strip sits behind the action column's buttons and over the (masked) cells, so it is the same
+   colour from end to end. */
+@media (min-width: 1321px) {
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr:hover td,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected] td,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr:hover td.pinned,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected] td.pinned,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td.pinned { background: none; }
+  .dt-scroll[data-overflow] .dt.dt-flat td.pinned::before { content: ""; position: absolute; z-index: -1; top: 0; bottom: 0; right: 0; width: 4000px; border-radius: 10px; background: var(--row-wash, transparent); pointer-events: none; }
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr:hover td.pinned { --row-wash: rgba(255, 255, 255, 0.05); }
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected] td.pinned { --row-wash: rgba(255, 255, 255, 0.09); border-radius: 0; }
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr[data-selected]:hover td.pinned { --row-wash: rgba(255, 255, 255, 0.12); }
+  /* The row rules belong to the row, not its cells: a cell's edge mask would fade them out next to
+     the action column. On the row they stay solid from the first column to the last. */
+  /* A row border is only drawn when the borders collapse. */
+  .dt-scroll[data-overflow] .dt.dt-flat { border-collapse: collapse; }
+  .dt-scroll[data-overflow] .dt.dt-flat thead th,
+  .dt-scroll[data-overflow] .dt.dt-flat tbody td { border-bottom: 0; }
+  .dt-scroll[data-overflow] .dt.dt-flat thead tr { border-bottom: 1px solid var(--surface-line); }
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr { border-bottom: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); }
+  .dt-scroll[data-overflow] .dt.dt-flat tbody tr:last-child { border-bottom: 0; }
+}

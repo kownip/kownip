@@ -1,16 +1,11 @@
 import { useEffect, useRef, useState } from 'react'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { mockMessage, useToast } from '../hooks/useToast'
-import { KowMark, MenuIcon, SearchIcon } from './icons'
+import { CloseIcon, HomeIcon, KowMark, SearchIcon } from './icons'
 import { Menu } from './Menu'
 import './Header.css'
 
 const MOSS_ADDRESS = 'localhost:8080'
-
-interface HeaderProps {
-  navOpen: boolean
-  onToggleNav: () => void
-}
 
 function isTyping(t: EventTarget | null) {
   const el = t as HTMLElement | null
@@ -18,10 +13,11 @@ function isTyping(t: EventTarget | null) {
   return el.tagName === 'INPUT' || el.tagName === 'TEXTAREA' || el.tagName === 'SELECT' || el.isContentEditable
 }
 
-export function Header({ navOpen, onToggleNav }: HeaderProps) {
+export function Header() {
   const { query, setQuery } = useGlobalSearch()
   const toast = useToast()
   const input = useRef<HTMLInputElement>(null)
+  const toggle = useRef<HTMLButtonElement>(null)
   const [searching, setSearching] = useState(false)
   const focusRef = useRef<() => void>(() => {})
 
@@ -30,6 +26,13 @@ export function Header({ navOpen, onToggleNav }: HeaderProps) {
     if (window.matchMedia?.('(max-width: 860px)').matches) setSearching(true)
     input.current?.focus()
     requestAnimationFrame(() => input.current?.focus())
+  }
+
+  /** The phone's X: empty the search, fold the field back into its button and hand focus to it. */
+  const closeSearch = () => {
+    setQuery('')
+    setSearching(false)
+    toggle.current?.focus()
   }
 
   useEffect(() => {
@@ -51,18 +54,11 @@ export function Header({ navOpen, onToggleNav }: HeaderProps) {
 
   return (
     <header className={`topbar${searching ? ' searching' : ''}`}>
-      <button
-        className="icon-btn nav-toggle"
-        type="button"
-        aria-controls="main-nav"
-        aria-expanded={navOpen}
-        aria-label={navOpen ? 'Collapse navigation' : 'Expand navigation'}
-        title={navOpen ? 'Collapse navigation' : 'Expand navigation'}
-        onClick={onToggleNav}
-      >
-        <MenuIcon />
-      </button>
-      <a className="brand" href="#/" aria-label="KOW home">
+      {/* The nip-client is not built yet, so home is the dashboard for now. */}
+      <a className="icon-btn home-btn" href="#/dashboard" aria-label="Home">
+        <HomeIcon />
+      </a>
+      <a className="brand" href="#/dashboard" aria-label="KOW home">
         <KowMark />
         <span className="wm">KOW</span>
       </a>
@@ -86,10 +82,22 @@ export function Header({ navOpen, onToggleNav }: HeaderProps) {
             }}
           />
           <kbd aria-hidden="true">/</kbd>
+          <button
+            type="button"
+            className="hs-close"
+            aria-label="Close search"
+            onClick={(e) => {
+              // Inside the label, a click would otherwise hand focus straight back to the field.
+              e.preventDefault()
+              closeSearch()
+            }}
+          >
+            <CloseIcon />
+          </button>
         </label>
       </div>
       <div className="h-actions">
-        <button className="icon-btn search-toggle" type="button" aria-label="Search KOW" onClick={focusSearch}>
+        <button ref={toggle} className="icon-btn search-toggle" type="button" aria-label="Search KOW" onClick={focusSearch}>
           <SearchIcon />
         </button>
         <Menu

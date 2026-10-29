@@ -1,0 +1,16 @@
+/* Form controls: one height (--control-height), tokens only. */
+.kow-input { height: var(--control-height); min-width: 0; padding: 0 14px; border-radius: var(--radius-control); border: 1px solid var(--control); background: var(--well); color: var(--text); font: inherit; font-size: var(--fs-md); font-variant-numeric: tabular-nums; transition: border-color 120ms ease; }
+.kow-input:hover { border-color: var(--faint); }
+.kow-input:focus-visible { outline: 0; border-color: var(--text); }
+.kow-input[aria-invalid='true'] { border-color: var(--negative); }
+.kow-input:disabled { color: var(--faint); border-style: dashed; }
+
+.kow-segmented { display: inline-flex; padding: 3px; border-radius: var(--radius-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control); }
+.kow-segmented label { position: relative; display: block; }
+.kow-segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
+.kow-segmented span { display: flex; align-items: center; height: calc(var(--control-height) - 8px); padding: 0 14px; border-radius: var(--radius-control); color: var(--muted); font-size: var(--fs-sm); font-weight: 500; transition: background-color 150ms ease, color 150ms ease; }
+.kow-segmented input:hover + span { color: var(--text); }
+.kow-segmented input:checked + span { background: var(--accent); color: var(--ground); }
+.kow-segmented input:focus-visible + span { box-shadow: 0 0 0 2px var(--text); }
+.kow-segmented input:disabled { cursor: default; }
+.kow-segmented input:disabled + span { opacity: 0.5; }

@@ -1,0 +1,52 @@
+/* Shared by every list page (.list-page): states, banners, and the drawer's sections, facts and stats. */
+/* states */
+.list-page .err { display: flex; align-items: center; gap: 12px; padding: 14px 16px; color: var(--muted); }
+.list-page .err svg, .list-page .banner svg { width: 14px; height: 14px; flex: none; }
+.list-page .err svg { color: var(--negative); }
+.list-page .empty { display: flex; align-items: center; justify-content: center; gap: 12px; min-height: 56px; border: 1px dashed var(--control); border-radius: 14px; color: var(--muted); font-size: 15.5px; text-align: center; padding: 12px; flex-wrap: wrap; }
+.list-page .empty .btn { flex: none; }
+.list-page .banner { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 16px; border-radius: 14px; background: rgba(229, 169, 59, 0.10); color: #fff; font-size: 15.5px; }
+.list-page .banner svg { color: var(--warning); }
+.list-page .banner .btn { margin-left: auto; height: 28px; }
+.list-page .sk { display: inline-block; height: 12px; border-radius: 6px; background: var(--raised); vertical-align: middle; }
+.list-page .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* drawer sections and forms, shared by the mock library drawer and the live add drawer */
+.list-page .drawer-section { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--rule); }
+.list-page .drawer-section:first-child { border-top: 0; padding-top: 4px; }
+.list-page .drawer-section h3 { margin: 0; font-size: var(--fs-base); font-weight: 600; line-height: 22px; }
+.list-page .live-none { margin: 0; padding: 18px 16px; border-top: 1px solid color-mix(in srgb, var(--surface-line) 60%, transparent); color: var(--muted); font-size: var(--fs-md); }
+/* drawer content: shared with the mock drawer's order and wells */
+.list-page .facts { display: grid; gap: 8px; margin: 0; }
+.list-page .facts div { display: grid; grid-template-columns: 108px minmax(0, 1fr); gap: 10px; align-items: center; }
+.list-page .facts dt { color: var(--faint); font-size: var(--fs-md); }
+.list-page .facts dd { margin: 0; overflow-wrap: anywhere; }
+.list-page .facts dd .pill { vertical-align: middle; }
+.list-page .stats { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 1px; border-radius: var(--radius-nested); background: var(--glass-line); overflow: hidden; }
+.list-page .stats > div { display: grid; gap: 2px; padding: 10px 12px; background: var(--well); }
+.list-page .stats > div:last-child:nth-child(odd) { grid-column: span 2; }
+.list-page .stats .s-label { color: var(--faint); font-size: var(--fs-sm); }
+.list-page .stats .s-value { font-weight: 500; font-variant-numeric: tabular-nums; }
+.list-page .drawer-empty, .list-page .drawer-note { color: var(--muted); font-size: var(--fs-md); }
+.list-page .drawer-section > .btn { justify-self: start; }
+
+/* Status pills, the row menu button, progress cells, job and failed-file lists. */
+.list-page .pill { display: inline-flex; align-items: center; gap: 6px; height: 28px; padding: 0 10px 0 8px; border-radius: 999px; font-size: 14.5px; font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); white-space: nowrap; }
+.list-page .pill svg { width: 10px; height: 10px; flex: none; }
+.list-page .pill.neg { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
+.list-page .bar-l { grid-column: 1 / -1; display: flex; justify-content: space-between; color: var(--muted); font-size: 15.5px; margin-top: 4px; font-variant-numeric: tabular-nums; }
+.list-page .bar { grid-column: 1 / -1; height: 4px; border-radius: 2px; background: #444; overflow: hidden; }
+.list-page .bar i { display: block; height: 100%; background: var(--scan); }
+.list-page .btn[disabled] { opacity: 0.6; cursor: progress; }
+.list-page .row-menu { width: 32px; height: 32px; margin-left: auto; }
+.list-page .row-menu svg { width: 18px; height: 18px; }
+.list-page .live-walk { display: block; color: var(--muted); font-size: var(--fs-sm); line-height: 18px; white-space: normal; }
+.list-page .live-bar { min-width: 0; }
+.list-page .dt-flat .bar-l { margin-top: 0; gap: 8px; font-size: var(--fs-sm); }
+.list-page .dt-flat .bar { height: 6px; margin-top: 6px; border-radius: 3px; }
+.list-page .dt-flat .bar i { border-radius: 3px; }
+.list-page .failed-list, .list-page .job-list { list-style: none; display: grid; gap: 8px; }
+.list-page .failed-list li { display: grid; gap: 2px; padding: 10px 12px; border-radius: var(--radius-nested); background: var(--well); overflow-wrap: anywhere; }
+.list-page .failed-list .m { color: var(--muted); font-size: var(--fs-md); }
+.list-page .job-list li { display: flex; align-items: center; justify-content: space-between; gap: 12px; padding: 10px 12px; border-radius: var(--radius-nested); background: var(--well); }
+.list-page .job-list .s { display: block; color: var(--muted); font-size: var(--fs-md); }
+.list-page .job-list .e { display: block; color: var(--pill-negative-ink); font-size: var(--fs-sm); }

@@ -118,9 +118,14 @@ test('one table holds Movies and Shows with live counts and dashes for what moss
   const table = screen.getByRole('table', { name: 'Libraries' })
   expect(within(table).getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument()
   expect(within(table).getByRole('columnheader', { name: 'Items' })).toBeInTheDocument()
-  expect(within(table).getByRole('columnheader', { name: 'Episodes' })).toBeInTheDocument()
+  expect(within(table).getByRole('columnheader', { name: 'Progress' })).toBeInTheDocument()
   expect(screen.queryByRole('button', { name: /Stacked/ })).toBeNull()
   expect(screen.queryByRole('tab')).toBeNull()
+
+  // Seasons, Episodes, Unmatched and Not probed start hidden; this test is about their values.
+  fireEvent.click(screen.getByRole('button', { name: 'Table settings' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Show all columns' }))
+  fireEvent.click(document.body)
 
   const films = rowOf('Films')
   expect(within(films).getByText('Movies')).toBeInTheDocument()
@@ -211,10 +216,10 @@ test('Table settings keeps the checklist open, applies several toggles and remem
   expect(items).toHaveAttribute('aria-checked', 'false')
 
   // The trigger reads the changed state out loud, not only the panel.
-  const busy = screen.getByRole('button', { name: /^Table settings: 2 of 10 columns hidden/ })
+  const busy = screen.getByRole('button', { name: /^Table settings: 6 of 10 columns hidden/ })
   expect(busy).toHaveClass('on')
   expect(busy).not.toHaveAttribute('title')
-  expect(busy.querySelector('.tip')).toHaveTextContent('Table settings: 2 of 10 columns hidden')
+  expect(busy.querySelector('.tip')).toHaveTextContent('Table settings: 6 of 10 columns hidden')
 
   fireEvent.click(document.body)
   expect(screen.queryByRole('menu')).toBeNull()
@@ -229,7 +234,8 @@ test('Table settings keeps the checklist open, applies several toggles and remem
   fireEvent.click(screen.getByRole('menuitem', { name: 'Show all columns' }))
   expect(header('Kind')).toBeInTheDocument()
   expect(header('Items')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Table settings' })).not.toHaveClass('on')
+  // Every column on is a change from the defaults (four start hidden), so the marker stays.
+  expect(screen.getByRole('button', { name: 'Table settings: 0 of 10 columns hidden' })).toHaveClass('on')
 })
 
 test('the filter icon narrows by kind or state and shows the active filter', async () => {
@@ -296,13 +302,12 @@ test('a filter with no matching library shows one empty message', async () => {
   expect(screen.queryByText(/No movies libraries/)).toBeNull()
 })
 
-test('a row opens the drawer with details, counts, failed files and jobs', async () => {
+test('Library details opens the drawer with details, counts, failed files and jobs', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Series')
-  const seriesRow = rowOf('Series')
-  seriesRow.focus()
-  fireEvent.keyDown(seriesRow, { key: 'Enter' })
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Series' }))
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Series' })).getByRole('menuitem', { name: 'Library details' }))
 
   const dialog = await screen.findByRole('dialog', { name: 'Series' })
   expect(within(dialog).getByText('Shows')).toBeInTheDocument()
@@ -519,7 +524,11 @@ test('a filter or search prunes the selection and sorting does not', async () =>
   fireEvent.click(screen.getByRole('button', { name: 'Filter: Failed files' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^All libraries/ }))
   fireEvent.change(within(screen.getByRole('search')).getByRole('searchbox'), { target: { value: '/media/a' } })
-  expect(screen.queryByText('1 selected')).toBeNull()
+  // Select mode was entered with select all, so pruning the last row does not leave it.
+  expect(screen.getByText('0 selected')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: /^Scan 0 selected/ })).toBeDisabled()
+  fireEvent.click(screen.getByRole('button', { name: 'Leave select mode' }))
+  expect(screen.queryByText('0 selected')).toBeNull()
   expect(screen.queryByRole('button', { name: /^Scan \d/ })).toBeNull()
 })
 
@@ -635,7 +644,7 @@ test('the toolbar icons carry a quiet tip that matches their accessible name, no
   fireEvent.click(button('Table settings'))
   fireEvent.click(within(screen.getByRole('menu', { name: 'Table settings' })).getByRole('menuitemcheckbox', { name: 'Kind' }))
   fireEvent.click(document.body)
-  hasTip(button('Table settings: 1 of 10 columns hidden'), 'Table settings: 1 of 10 columns hidden')
+  hasTip(button('Table settings: 5 of 10 columns hidden'), 'Table settings: 5 of 10 columns hidden')
 })
 
 test('double-click opens the drawer at Edit and never toggles the selection twice', async () => {
@@ -829,19 +838,32 @@ test('a row menu on a multi-selection offers only the actions that apply to all 
   ])
 })
 
-test('the row menu opens the details from its first entry', async () => {
+test('the row menu opens the library page from its first entry and the details from its second', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
 
   fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
   const menu = screen.getByRole('menu', { name: 'Actions for Films' })
-  expect(within(menu).getAllByRole('menuitem')[0]).toHaveTextContent('Open library')
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Open library' }))
+  const entries = within(menu).getAllByRole('menuitem')
+  expect(entries[0]).toHaveTextContent('Open library')
+  expect(entries[1]).toHaveTextContent('Library details')
+  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Library details' }))
 
   const dialog = await screen.findByRole('dialog', { name: 'Films' })
   expect(within(dialog).getByText('/media/a')).toBeInTheDocument()
   expect(screen.getByRole('table', { name: 'Libraries' }).querySelector('tr[data-selected]')).toBeNull()
+})
+
+test('Open library goes to the library page', async () => {
+  standard()
+  renderLibraries()
+  await screen.findByText('Films')
+
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Films' })).getByRole('menuitem', { name: 'Open library' }))
+  expect(await screen.findByRole('heading', { name: 'Films', level: 1 })).toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: 'Libraries' })).toBeNull()
 })
 
 test('confirming removes only the selected libraries and clears the selection', async () => {

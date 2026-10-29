@@ -16,6 +16,7 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
+import { useRailPeek } from '../hooks/useRailPeek'
 import './DataTable.css'
 import type { TablePrefsController } from './tablePrefs'
 
@@ -65,6 +66,12 @@ export interface DataTableProps<Row, Id extends string = string> {
   onRowSelect?: (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => void
   onRowOpen?: (id: string) => void
   onRowDoubleClick?: (id: string) => void
+  /** Touch: pressing and holding a row reports it here; the page enters select mode (taps then toggle). */
+  onRowLongPress?: (id: string) => void
+  /** The page is in select mode, even with nothing selected. */
+  selecting?: boolean
+  /** Phone only: a tap opens the row (`onRowOpen`) unless select mode is on, when it toggles. */
+  tapOpensOnPhone?: boolean
   /** Reports the visible row keys in the order shown, after sorting. Used for shift ranges. */
   onOrderChange?: (ids: string[]) => void
   loading?: boolean
@@ -74,6 +81,8 @@ export interface DataTableProps<Row, Id extends string = string> {
   className?: string
 }
 
+const HOLD_MS = 450
+const HOLD_SLOP = 8
 const MIN_RESIZE = 48
 const MAX_RESIZE = 2000
 /** How far before the pinned column the scrolling cells start to fade out. */
@@ -99,6 +108,9 @@ export function DataTable<Row, Id extends string = string>({
   onRowSelect,
   onRowOpen,
   onRowDoubleClick,
+  onRowLongPress,
+  selecting = false,
+  tapOpensOnPhone = false,
   onOrderChange,
   loading = false,
   loadingRows = 3,
@@ -113,6 +125,12 @@ export function DataTable<Row, Id extends string = string>({
   const dragRef = useRef<DragState | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
+  // While the rail is only peeking wide the container shrinks; columns are sized from the width it had, so the
+  // table overflows into its own scroll (last columns first) and the first column keeps its width.
+  const peeking = useRailPeek()
+  const [restWidth, setRestWidth] = useState(0)
+  if (!peeking && restWidth !== containerWidth) setRestWidth(containerWidth)
+  const layoutWidth = peeking && restWidth > 0 ? restWidth : containerWidth
 
   // The table only needs a horizontal scrollbar when the columns outgrow their wrapper, so the
   // wrapper's own width is the one measurement this component needs. The observer's first callback
@@ -207,13 +225,25 @@ export function DataTable<Row, Id extends string = string>({
       fixedSum += width
     }
   }
-  const spare = Math.max(0, containerWidth - fixedSum)
+  const spare = Math.max(0, layoutWidth - fixedSum)
   const share = autos.length > 0 ? Math.floor(spare / autos.length) : 0
   let tableWidth = fixedSum
   for (const column of autos) {
     const width = Math.max(column.minWidth ?? MIN_RESIZE, share)
     widths.set(column.id, width)
     tableWidth += width
+  }
+
+  // With every column sized (the first was resized, or all have defaults) a wide screen leaves room over: the
+  // last scrolling column takes it, so the table always fills its container and the pinned column sits at the
+  // far right instead of trailing the data.
+  if (autos.length === 0 && layoutWidth > tableWidth) {
+    const grows = visible.filter((column) => !column.pinned).at(-1)
+    const had = grows && widths.get(grows.id)
+    if (grows && had !== undefined) {
+      widths.set(grows.id, had + layoutWidth - tableWidth)
+      tableWidth = layoutWidth
+    }
   }
 
   const widthFor = (column: DataTableColumn<Row, Id>): number | undefined => widths.get(column.id)
@@ -270,6 +300,39 @@ export function DataTable<Row, Id extends string = string>({
     const step = event.shiftKey ? 32 : 8
     const next = current + (event.key === 'ArrowRight' ? step : -step)
     prefs.setWidth(column.id, Math.max(column.minWidth ?? MIN_RESIZE, next))
+  }
+
+  // Long press (touch, or mouse at phone width): after HOLD_MS without moving more than HOLD_SLOP, report the row, so the
+  // page can enter select mode. The click that follows the release is swallowed.
+  const hold = useRef<{ timer: number; x: number; y: number } | null>(null)
+  const swallowClick = useRef(false)
+  const cancelHold = () => {
+    if (hold.current) window.clearTimeout(hold.current.timer)
+    hold.current = null
+  }
+  const startHold = (event: ReactPointerEvent<HTMLTableRowElement>, id: string) => {
+    if (!onRowLongPress) return
+    // A press while a menu is open is the tap that closes it, not the start of a selection.
+    if (document.querySelector('[role="menu"]')) return
+    // Touch anywhere; a mouse only at phone width, so responsive-design modes that send mouse
+    // events can try it, while a desktop drag never selects a row.
+    if (event.pointerType !== 'touch' && !(event.button === 0 && window.matchMedia?.('(max-width: 860px)').matches)) return
+    if ((event.target as Element).closest('td.act')) return
+    cancelHold()
+    hold.current = {
+      x: event.clientX,
+      y: event.clientY,
+      timer: window.setTimeout(() => {
+        hold.current = null
+        swallowClick.current = true
+        navigator.vibrate?.(10)
+        onRowLongPress(id)
+      }, HOLD_MS),
+    }
+  }
+  const moveHold = (event: ReactPointerEvent<HTMLTableRowElement>) => {
+    const h = hold.current
+    if (h && Math.hypot(event.clientX - h.x, event.clientY - h.y) > HOLD_SLOP) cancelHold()
   }
 
   const interactive = onRowSelect !== undefined || onRowOpen !== undefined || onRowDoubleClick !== undefined
@@ -406,14 +469,35 @@ export function DataTable<Row, Id extends string = string>({
                 data-selected={isSelected ? '' : undefined}
                 data-interactive={interactive ? '' : undefined}
                 tabIndex={interactive ? 0 : undefined}
+                onPointerDown={(event) => startHold(event, id)}
+                onPointerMove={moveHold}
+                onPointerUp={cancelHold}
+                onPointerCancel={cancelHold}
+                onContextMenu={onRowLongPress ? (event) => { if (hold.current || swallowClick.current) event.preventDefault() } : undefined}
+                onClickCapture={(event) => {
+                  if (!swallowClick.current) return
+                  swallowClick.current = false
+                  event.stopPropagation()
+                  event.preventDefault()
+                }}
                 onClick={(event) => {
                   // The first click of a double-click toggles; the second must not undo it.
                   if (event.detail > 1) return
                   if ((event.target as Element).closest('td.act')) return
+                  const plain = !event.shiftKey && !event.metaKey && !event.ctrlKey
+                  if (
+                    tapOpensOnPhone && onRowOpen && plain && !selecting && (selectedIds?.size ?? 0) === 0 &&
+                    window.matchMedia?.('(max-width: 860px)').matches
+                  ) {
+                    onRowOpen(id)
+                    return
+                  }
                   onRowSelect?.(id, modifiers(event))
                 }}
                 onDoubleClick={(event) => {
                   if ((event.target as Element).closest('td.act')) return
+                  // A phone in select mode: a quick second tap must not open the row.
+                  if (tapOpensOnPhone && selecting && window.matchMedia?.('(max-width: 860px)').matches) return
                   onRowDoubleClick?.(id)
                 }}
                 onKeyDown={(event) => {

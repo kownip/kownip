@@ -14,6 +14,15 @@
 @media (max-width: 600px) {
   .backdrop i { opacity: 0.7; }
 }
+/* Phones: a 190px blur on three large layers is what makes iOS Safari stall while the glass over it
+   resamples the backdrop on every scrolled frame. A radial fade of the same colour gives the same soft
+   glow with no filter to compute, so the layers are painted once. */
+@media (max-width: 860px) {
+  .backdrop i { filter: none; will-change: auto; background: none; }
+  .backdrop i:nth-child(1) { background: radial-gradient(closest-side, var(--backdrop-1), transparent); }
+  .backdrop i:nth-child(2) { background: radial-gradient(closest-side, var(--backdrop-2), transparent); }
+  .backdrop i:nth-child(3) { background: radial-gradient(closest-side, var(--backdrop-3), transparent); }
+}
 /* vignette: darker toward the left edge, so the boxless sidebar sits on a quieter ground */
 .backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.35) 160px, rgba(0, 0, 0, 0) 420px); } /* taste-skill-ignore: approved vignette, DESIGN.md */
 

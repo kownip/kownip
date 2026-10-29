@@ -82,9 +82,62 @@
   .page-head { display: grid; grid-template-columns: auto minmax(0, 1fr); align-items: center; column-gap: 12px; }
   .page-head > * { grid-column: 1 / -1; }
   .page-head > .title-row { grid-column: 1; grid-row: 1; margin-bottom: 0; padding-top: 0; }
-  .page-head > .title-row h1 { white-space: nowrap; }
+  .page-head > .title-row h1 { white-space: nowrap; font-size: 28px; line-height: 34px; }
   .page-head .toolbar { display: contents; }
   .page-head .toolbar-tools { grid-column: 2; grid-row: 1; justify-self: end; margin-left: 0; column-gap: 2px; row-gap: 2px; }
-  .page-head .toolbar-lead { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 12px; }
+  .page-head .toolbar-lead { grid-column: 1 / -1; grid-row: 2; flex-wrap: wrap; gap: 2px 16px; margin: 4px 0 12px; font-size: var(--fs-sm); }
+  .page-head .toolbar .count, .page-head .toolbar-lead > * { font-size: var(--fs-sm); }
   .page-head .toolbar .icon-btn { width: 34px; height: 34px; }
+  /* One gap between every pair of icons, inside a group or across two, so the selection's actions
+     sit as tight as the permanent tools. */
+  .page-head .tool-group { gap: 2px; }
+  /* The table is a card list on a phone, so there are no columns to choose. */
+  .page-head .menu-wrap:has(.table-settings-btn) { display: none; }
+}
+
+/* Narrow phones: the title steps down to the token's title size and the tools shrink a little, so
+   the title and all five tools stay on one row instead of wrapping. */
+@media (max-width: 360px) {
+  .page-head { column-gap: 8px; }
+  .page-head > .title-row h1 { font-size: var(--fs-title); line-height: 32px; }
+  .page-head .toolbar .icon-btn { width: 32px; height: 32px; }
+}
+@media (max-width: 340px) {
+  .page-head .toolbar .icon-btn { width: 30px; height: 30px; }
+}
+
+/* Floating selection actions: on a phone the group marked `float` (the selection's actions, which only
+   exist while something is selected) is never part of the title row. It is a glass pill centred above the bottom
+   nav, dropping to the screen's bottom edge once the nav has faded away. Its icons are a size up, since they are the thing being reached for. */
+@media (max-width: 860px) {
+  .page-head .toolbar .tool-group.float {
+    position: fixed;
+    z-index: 9;
+    bottom: calc(92px + env(safe-area-inset-bottom, 0px));
+    left: 50%;
+    translate: -50% 0;
+    max-width: calc(100vw - 32px);
+    padding: 5px 8px;
+    border: 1px solid var(--glass-line);
+    border-radius: var(--radius-chrome);
+    background:
+      linear-gradient(var(--glass-menu-base, rgba(0, 0, 0, 0.62)), var(--glass-menu-base, rgba(0, 0, 0, 0.62))),
+      var(--glass-menu, rgba(18, 18, 18, 0.58));
+    -webkit-backdrop-filter: var(--glass-blur);
+    backdrop-filter: var(--glass-blur);
+    box-shadow: inset 0 1px 0 var(--glass-edge), 0 16px 40px -20px rgba(0, 0, 0, 0.6);
+    animation: tools-float 220ms ease-out;
+    transition: bottom 300ms cubic-bezier(0.32, 0.72, 0, 1);
+  }
+  .app[data-header="hidden"] .page-head .toolbar .tool-group.float { bottom: calc(20px + env(safe-area-inset-bottom, 0px)); }
+  .page-head .toolbar .tool-group.float .icon-btn { width: 38px; height: 44px; }
+  .page-head .toolbar .tool-group.float .icon-btn svg { width: 24px; height: 24px; }
+  .page-head .toolbar .tool-group.float .sel-count { display: inline; padding: 0 6px 0 4px; font-size: var(--fs-md); color: var(--text); }
+  @keyframes tools-float { from { opacity: 0; } to { opacity: 1; } }
+}
+@media (max-width: 860px) and (prefers-reduced-motion: reduce) {
+  .page-head .toolbar .tool-group.float { animation: none; transition: none; }
+}
+@media (max-width: 860px) and (prefers-reduced-transparency: reduce) {
+  .page-head .toolbar .tool-group.float { background: var(--glass-bar-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
 }

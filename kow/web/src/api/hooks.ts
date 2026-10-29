@@ -1,13 +1,18 @@
-import { useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
+import { useInfiniteQuery, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useToast } from '../hooks/useToast'
 import {
   ApiError,
+  type Library,
   cancelJob,
   createLibrary,
   deleteLibrary,
+  getJobLogs,
   getLatestScan,
+  getSettings,
   listJobs,
+  listTitles,
   listLibraries,
+  patchSettings,
   refreshLibraryMetadata,
   scanLibrary,
   updateLibrary,
@@ -20,8 +25,29 @@ export function useLibraries() {
   return useQuery({ queryKey: ['libraries'], queryFn: listLibraries, refetchInterval: REFRESH_MS })
 }
 
+/** A library's titles, loaded a page at a time. `fetchNextPage` is the page's "load more". */
+export function useLibraryTitles(library: Library | undefined, q: string) {
+  return useInfiniteQuery({
+    queryKey: ['library-titles', library?.id, q],
+    enabled: library !== undefined,
+    initialPageParam: undefined as string | undefined,
+    queryFn: ({ pageParam }) => listTitles(library as Library, { q, cursor: pageParam }),
+    getNextPageParam: (last) => last.next_cursor ?? undefined,
+  })
+}
+
 export function useJobs() {
   return useQuery({ queryKey: ['jobs'], queryFn: listJobs, refetchInterval: REFRESH_MS })
+}
+
+/** One job's log. It refetches while the job runs, and once more when it stops, so the last lines land. */
+export function useJobLogs(jobId: string | undefined, running: boolean) {
+  return useQuery({
+    queryKey: ['job-logs', jobId, running],
+    queryFn: () => getJobLogs(jobId ?? ''),
+    enabled: jobId !== undefined,
+    refetchInterval: running ? 2000 : false,
+  })
 }
 
 /** The latest scan job of each library, in library order. Holds the failed-file lists. */
@@ -144,6 +170,25 @@ export function useCancelJob() {
   })
 }
 
+/** Cancel every job in the list that is still running; one that already stopped does not stop the rest. */
+export function useCancelJobs() {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (ids: string[]) => bulkAll(ids, cancelJob),
+    onSuccess: (outcome) => {
+      const jobs = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`
+      toast(
+        outcome.failed.length
+          ? `Canceled ${jobs(outcome.ok.length)}. ${jobs(outcome.failed.length)} had already stopped.`
+          : `Canceled ${jobs(outcome.ok.length)}.`,
+      )
+      invalidateBatch(queryClient, [])
+    },
+    onError: (error) => toast(mutationMessage(error, 'cancel')),
+  })
+}
+
 export function useUpdateLibrary() {
   const queryClient = useQueryClient()
   const toast = useToast()
@@ -261,5 +306,18 @@ export function useDeleteLibraries() {
       toast(batchToast(outcome, 'delete'))
       invalidateBatch(queryClient, ids)
     },
+  })
+}
+
+export function useSettings() {
+  return useQuery({ queryKey: ['settings'], queryFn: getSettings, refetchInterval: 15000 })
+}
+
+/** Change settings. moss answers with the whole list, which replaces the cache so every row is current. */
+export function usePatchSettings() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: patchSettings,
+    onSuccess: (settings) => queryClient.setQueryData(['settings'], settings),
   })
 }

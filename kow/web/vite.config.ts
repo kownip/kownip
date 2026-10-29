@@ -1,16 +1,22 @@
 import { defineConfig } from 'vitest/config'
 import react from '@vitejs/plugin-react'
+import basicSsl from '@vitejs/plugin-basic-ssl'
 
 // base "./" keeps asset URLs relative so dist/ works under any path (embedded in moss or in a
 // static container). The router is a hash router for the same reason.
 // Dev only: KOW_API_TARGET=http://127.0.0.1:8080 forwards API calls to a running moss, so the
 // page and the API share an origin as they do in production (D2).
 const target = process.env.KOW_API_TARGET
+// KOW_HTTPS=1 serves dev and preview over HTTPS with a self-signed certificate, for a phone whose
+// browser refuses plain HTTP. The browser asks once to trust it.
+const https = process.env.KOW_HTTPS === '1'
 
 export default defineConfig({
   base: './',
-  plugins: [react()],
+  plugins: [react(), ...(https ? [basicSsl()] : [])],
   server: {
+    // Listen on every interface so a phone on the same network can open the dev server.
+    host: '0.0.0.0',
     // tokens/kow.css lives one level above web/
     fs: { allow: ['..'] },
     proxy: target

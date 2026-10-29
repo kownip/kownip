@@ -12,12 +12,14 @@ export const NAV_GROUPS: NavItem[][] = [
   [
     { icon: 'dashboard', label: 'Dashboard', to: '/dashboard' },
     { icon: 'libraries', label: 'Libraries', to: '/libraries' },
+    { icon: 'jobs', label: 'Jobs', to: '/jobs' },
     { icon: 'inspector', label: 'Inspector', to: '/inspector' },
   ],
   [
     { icon: 'policy', label: 'Policy', to: '/policy' },
     { icon: 'acquisition', label: 'Acquisition', to: '/acquisition' },
     { icon: 'users', label: 'Users', to: '/users' },
+    { icon: 'settings', label: 'Settings', to: '/settings' },
   ],
   [
     { icon: 'logs', label: 'Logs', to: '/logs' },

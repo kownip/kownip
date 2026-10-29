@@ -1,5 +1,6 @@
 import type { ReactNode } from 'react'
 import './Toolbar.css'
+import './ListPage.css'
 
 /**
  * The page toolbar every list page shares: a lead at the left (the count and a note) and icon-only
@@ -16,9 +17,10 @@ export function Toolbar({ label, lead, children }: { label: string; lead?: React
   )
 }
 
-/** Icons that belong together. `bulk` is for actions on a selection: a flat hover fill. */
-export function ToolGroup({ bulk = false, children }: { bulk?: boolean; children: ReactNode }) {
-  return <div className={`tool-group${bulk ? ' bulk' : ''}`}>{children}</div>
+/** Icons that belong together. `bulk` is for actions on a selection: a flat hover fill. `float` marks
+    the group that floats above the bottom nav on a phone (the selection's actions). */
+export function ToolGroup({ bulk = false, float = false, children }: { bulk?: boolean; float?: boolean; children: ReactNode }) {
+  return <div className={`tool-group${bulk ? ' bulk' : ''}${float ? ' float' : ''}`}>{children}</div>
 }
 
 /** A hairline between two groups that both have something in them; never leave one on its own. */

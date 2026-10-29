@@ -1,0 +1,169 @@
+/* The jobs table: one flat table, newest first. Columns and the settings menu read one list. */
+import { DataTable, type DataTableColumn } from '../components/DataTable'
+import { DotsIcon } from '../components/icons'
+import { Menu, type MenuEntry } from '../components/Menu'
+import type { TablePrefsController } from '../components/tablePrefs'
+import { Dash, JobPill } from './LibraryStatus'
+import { duration, when } from './librariesModel'
+import { Progress } from './LiveLibraryTable'
+import {
+  KIND_WORD,
+  elapsedSeconds,
+  formatElapsed,
+  jobTitle,
+  resultSummary,
+  type JobRow,
+  type JobSortKey,
+} from './jobsModel'
+
+export type JobColumnId = JobSortKey | 'progress' | 'result' | 'act'
+type JobColumn = DataTableColumn<JobRow, JobColumnId>
+type JobColumnInfo = Omit<JobColumn, 'render' | 'sortValue'>
+
+export const JOB_COLUMNS: readonly JobColumnInfo[] = [
+  { id: 'job', header: 'Job', hideable: false, label: false, cellClassName: 'name', minWidth: 140 },
+  { id: 'kind', header: 'Kind', defaultWidth: 96, cellClassName: 'kind' },
+  { id: 'started', header: 'Started', defaultWidth: 158, cellClassName: 'last dim', cellTitle: (row) => row.job.started_at },
+  { id: 'elapsed', header: 'Elapsed', numeric: true, defaultWidth: 92, cellClassName: 'dim' },
+  { id: 'progress', header: 'Progress', defaultWidth: 150, cellClassName: 'live-progress' },
+  { id: 'result', header: 'Result', defaultWidth: 300, cellClassName: 'dim result' },
+  { id: 'state', header: 'State', defaultWidth: 128, cellClassName: 'state' },
+  {
+    id: 'act',
+    header: 'Actions',
+    defaultWidth: 44,
+    hideable: false,
+    resizable: false,
+    headerHidden: true,
+    label: false,
+    cellClassName: 'act',
+    pinned: 'right',
+  },
+]
+
+export interface JobTableActions {
+  onOpen: (id: string) => void
+  onCancel: (jobId: string) => void
+}
+
+/** What a row's menu offers when its row is one of several selected. */
+export interface JobBulkActions {
+  onCancel: () => void
+}
+
+interface ColumnContext {
+  now: Date
+  actions: JobTableActions
+  selectedIds: ReadonlySet<string>
+  /** How many of the selected jobs are still running. */
+  runningSelected: number
+  bulk: JobBulkActions
+}
+
+const STATE_ORDER = { running: 0, failed: 1, canceled: 2, succeeded: 3 } as const
+
+const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render' | 'sortValue'>> = {
+  job: ({ now }) => ({
+    sortValue: (row) => jobTitle(row).toLowerCase(),
+    render: (row) => (
+      <>
+        <span className="nm">{jobTitle(row)}</span>
+        <span className="p mono" title={row.library?.root_path}>{row.library?.root_path ?? row.job.key}</span>
+        <span className="meta2">
+          Started {when(row.job.started_at, now)}
+          <span className="meta2-scan">{resultSummary(row.job) ?? row.job.error ?? 'No result yet'}</span>
+        </span>
+      </>
+    ),
+  }),
+  kind: () => ({
+    sortValue: (row) => row.job.kind,
+    render: (row) => KIND_WORD[row.job.kind],
+  }),
+  started: ({ now }) => ({
+    sortValue: (row) => row.job.started_at,
+    render: (row) => when(row.job.started_at, now),
+  }),
+  elapsed: ({ now }) => ({
+    sortValue: (row) => elapsedSeconds(row.job, now),
+    render: (row) =>
+      row.job.finished_at
+        ? duration(row.job.started_at, row.job.finished_at)
+        : formatElapsed(elapsedSeconds(row.job, now)),
+  }),
+  progress: () => ({
+    render: (row) =>
+      row.job.state === 'running'
+        ? <Progress job={row.job} library={row.library?.name ?? 'Library'} />
+        : <Dash />,
+  }),
+  result: () => ({
+    render: (row) => {
+      const text = resultSummary(row.job)
+      if (row.job.state === 'failed' && row.job.error) return <span className="job-error">{row.job.error}</span>
+      return text ?? <Dash />
+    },
+  }),
+  state: () => ({
+    sortValue: (row) => STATE_ORDER[row.job.state],
+    render: (row) => <JobPill job={row.job} />,
+  }),
+  act: ({ actions, selectedIds, runningSelected, bulk }) => ({
+    render: (row) => {
+      const { job } = row
+      const many = selectedIds.size > 1 && selectedIds.has(job.id)
+      const items: MenuEntry[] = many
+        ? [
+            { group: `${selectedIds.size} jobs selected` },
+            runningSelected > 0
+              ? { label: `Cancel ${runningSelected} running ${runningSelected === 1 ? 'job' : 'jobs'}`, onSelect: bulk.onCancel }
+              : { label: 'None of these are running', onSelect: () => {} },
+          ]
+        : [
+            { label: 'Open job', onSelect: () => actions.onOpen(job.id) },
+            ...(job.state === 'running' ? [{ label: 'Cancel job', onSelect: () => actions.onCancel(job.id) }] : []),
+          ]
+      return (
+        <Menu
+          label={many ? `Actions for ${selectedIds.size} selected jobs` : `Actions for ${jobTitle(row)}`}
+          triggerClassName="icon-btn row-menu"
+          triggerLabel={`Actions for ${jobTitle(row)}`}
+          items={items}
+        >
+          <DotsIcon />
+        </Menu>
+      )
+    },
+  }),
+}
+
+export function jobColumns(context: ColumnContext): JobColumn[] {
+  return JOB_COLUMNS.map((info) => ({ ...info, ...CELLS[info.id](context) }))
+}
+
+interface JobsTableProps extends ColumnContext {
+  rows: JobRow[]
+  prefs: TablePrefsController
+  loading?: boolean
+  onRowSelect: (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => void
+  onOrderChange: (ids: string[]) => void
+}
+
+export function JobsTable({ rows, prefs, loading = false, onRowSelect, onOrderChange, ...context }: JobsTableProps) {
+  return (
+    <DataTable
+      className="live-table dt-flat jobs-table"
+      label="Jobs"
+      rows={rows}
+      columns={jobColumns(context)}
+      rowKey={(row) => row.job.id}
+      initialSort={{ id: 'started', dir: 'desc' }}
+      prefs={prefs}
+      selectedIds={context.selectedIds}
+      onRowSelect={onRowSelect}
+      onOrderChange={onOrderChange}
+      onRowOpen={context.actions.onOpen}
+      loading={loading}
+    />
+  )
+}

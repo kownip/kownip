@@ -15,6 +15,7 @@
 .hs-field input:focus-visible { border-color: var(--glass-edge); background: rgba(255, 255, 255, 0.14); }
 .hs-field kbd { position: absolute; right: 12px; top: 11px; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--glass-edge); border-radius: 6px; font: 500 12px/1 var(--font); color: var(--muted); pointer-events: none; }
 .hs-field input:focus ~ kbd { display: none; }
+.hs-close { display: none; }
 .h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
 .search-toggle { display: none; }
 .avatar { width: 40px; height: 40px; margin-left: 4px; border-radius: 50%; border: 1px solid var(--glass-edge); background: rgba(255, 255, 255, 0.12); color: #fff; font-size: 15.5px; font-weight: 600; cursor: pointer; transition: background-color 150ms ease; }
@@ -22,16 +23,43 @@
 
 /* phone: mark, search button, account; the search opens over the whole row */
 @media (max-width: 860px) {
-  .nav-toggle { display: none; }
+  .home-btn { display: none; }
   .topbar { padding: 0 12px; gap: 4px; }
   .brand { padding: 0 4px; }
-  .hsearch { display: none; }
   .search-toggle { display: grid; }
-  .topbar.searching .hsearch { display: flex; flex: 1; padding: 0; }
-  .topbar.searching .brand, .topbar.searching .h-actions { display: none; }
-  .hs-field input { height: 40px; font-size: 18.5px; }
-  .hs-field svg { top: 12px; }
+  /* The field opens from the search button: it sits where the button is, the same glass and the same
+     size, and widens to the left up to the bar's edge. The account button stays where it is. The field
+     is not focusable or readable until it is open. */
+  .topbar { overflow: hidden; }
+  /* The bar floats over the body, which carries matching top padding, so tucking it away moves
+     nothing else. It stays down while the search or the account menu has focus. */
+  .topbar { position: fixed; top: 0; left: 0; right: 0; transition: transform 300ms cubic-bezier(0.32, 0.72, 0, 1), opacity 220ms ease; }
+  .app[data-header="hidden"] .topbar:not(:focus-within) { transform: translateY(calc(-100% - 16px)); opacity: 0; pointer-events: none; }
+  .hsearch { position: absolute; top: 0; bottom: 0; left: 12px; right: 63px; display: flex; justify-content: flex-end; align-items: center; padding: 0; pointer-events: none; }
+  .hs-field { width: 42px; max-width: none; opacity: 0; visibility: hidden; transition: width 340ms cubic-bezier(0.32, 0.72, 0, 1), opacity 120ms ease, visibility 0s 340ms; }
+  .topbar.searching .hsearch { pointer-events: auto; }
+  .topbar.searching .hs-field { width: 100%; opacity: 1; visibility: visible; transition-delay: 0s; }
+  .search-toggle, .brand { transition: opacity 160ms ease; }
+  .topbar.searching .search-toggle, .topbar.searching .brand { opacity: 0; pointer-events: none; }
+  /* On a touch screen :hover sticks to wherever the last tap landed. The X folds away right over the
+     toggle, so the toggle would stay lit; it only lights while pressed. The focus it gets back is for
+     assistive tech, not a ring. */
+  @media (hover: none) {
+    .search-toggle:hover:not(:active) { background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; color: inherit; }
+    .search-toggle:focus-visible { outline: none; }
+  }
+  .hs-field input { height: 42px; font-size: 16px; }
+  .hs-field svg { top: 13px; }
   .hs-field kbd { display: none; }
+  /* The X sits at the field's far right and closes it. It is part of the field, so it is hidden with it. */
+  .hs-close { display: grid; place-items: center; position: absolute; right: 5px; top: 5px; width: 32px; height: 32px; padding: 0; border: 0; border-radius: var(--radius-chrome); background: none; color: var(--muted); cursor: pointer; transition: background-color 150ms ease, color 150ms ease; }
+  .hs-close:hover, .hs-close:active { background: var(--glass); color: var(--text); }
+  .hs-close svg { position: static; width: 16px; height: 16px; stroke: currentColor; }
+  .hs-field input { padding-right: 44px; }
+}
+
+@media (max-width: 860px) and (prefers-reduced-motion: reduce) {
+  .hs-field, .brand, .search-toggle, .topbar { transition: none; }
 }
 
 @supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {

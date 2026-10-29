@@ -29,8 +29,8 @@ Relates to "Adding multiple themes". Same blockers.
 ## Library size from moss
 
 moss needs to support a per-library size aggregate (total bytes of the files in a
-library), so the Libraries screen can show a Size column. Today the redesign mock
-(`/libraries?mock`) shows invented sizes. Blocked on: moss adding the field to
+library), so the Libraries screen can show a Size column. Today the Size column
+shows a dash. Blocked on: moss adding the field to
 `Library` or to the counts object. See "Requests to moss" in `API.md`.
 
 ## Search in moss
