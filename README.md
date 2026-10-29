@@ -30,6 +30,10 @@ downloaded images) lives in `MOSS_DATA_DIR` (default `./data`).
 `MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT` and `MOSS_PLAYBACK_LINK_TTL`
 are changeable at runtime via `PATCH /api/v1/admin/config` from a loopback address.
 
+`MOSS_SESSION_IDLE` (default `30s`) and `MOSS_SESSION_DROP` (default `5m`) set when a playback
+session counts as idle and when the streams stop listing it. A session also ends when its signed
+link expires. Both are read at start only. A session is kept in memory, so a restart forgets them.
+
 `MOSS_JOB_CONCURRENCY` (default 2, minimum 1) bounds how many jobs of one kind run at
 once. Scan and metadata jobs are counted separately; extra jobs are accepted in state
 `queued` and start in FIFO order as slots free. A job can be paused, resumed or canceled
@@ -60,6 +64,7 @@ curl -s localhost:8080/api/v1/continue-watching                         # unwatc
 curl -s localhost:8080/api/v1/activity                                  # recent vod requests and loads, newest first
 curl -s localhost:8080/metrics                                          # Prometheus text: requests, jobs, scan outcomes, media bytes sent, CPU seconds
 curl -s "localhost:8080/api/v1/admin/metrics?window=1h&step=1m"         # CPU and media bytes sent over time; a sample every 10 s, 24 h kept in memory
+curl -s localhost:8080/api/v1/admin/streams                             # open playback sessions: who, what, direct play or transcode; idle after 30 s
 curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
@@ -121,7 +126,9 @@ Scenarios: `healthy`, `slow-scan`, `scan-fails`, `metadata-provider-down`, `disk
 `many-streams`, `empty-server`. Switch at runtime with `POST /__mock/scenario`, change speed
 with `POST /__mock/speed`, `POST /__mock/reset`, start a scripted job with `POST /__mock/jobs`;
 `GET /__mock/` lists them with curl examples. The mock answers `GET /api/v1/admin/metrics` with a
-synthetic series that follows the same `window` and `step` rules, whatever the scenario. Point KOW at it with
+synthetic series that follows the same `window` and `step` rules, whatever the scenario. It answers
+`GET /api/v1/admin/streams` with as many fixture sessions as the scenario counts, cycling through a
+direct play, a transcode and an idle episode. Point KOW at it with
 `MOSS_URL=http://127.0.0.1:8081`. A contract test (`internal/mock/server`) fails when the mock
 does not serve a spec route or a response does not validate against the spec.
 

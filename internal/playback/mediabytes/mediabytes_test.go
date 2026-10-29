@@ -175,3 +175,34 @@ func (r *readFromRecorder) ReadFrom(src io.Reader) (int64, error) {
 	r.onReadFrom()
 	return io.Copy(r.ResponseRecorder, src)
 }
+
+func TestWrapReportsBytesToRequestSink(t *testing.T) {
+	c := New(nil)
+	var sunk uint64
+	r := httptest.NewRequest(http.MethodGet, "/", nil)
+	r = r.WithContext(WithSink(r.Context(), func(n uint64) { sunk += n }))
+
+	rec := serve(t, c, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "hello")
+		io.WriteString(w, "")
+		io.WriteString(w, " world")
+	}, r)
+
+	if got := rec.Body.String(); got != "hello world" {
+		t.Fatalf("body = %q", got)
+	}
+	if sunk != 11 || c.Total() != 11 {
+		t.Errorf("sink = %d, total = %d; want 11 and 11", sunk, c.Total())
+	}
+}
+
+func TestWrapWithoutSinkStillCounts(t *testing.T) {
+	c := New(nil)
+	rec := serve(t, c, func(w http.ResponseWriter, _ *http.Request) {
+		io.WriteString(w, "abc")
+	}, httptest.NewRequest(http.MethodGet, "/", nil))
+
+	if rec.Body.String() != "abc" || c.Total() != 3 {
+		t.Errorf("body = %q, total = %d; want abc and 3", rec.Body.String(), c.Total())
+	}
+}

@@ -197,3 +197,47 @@ func FuzzVerify(f *testing.F) {
 		_, _ = s.Verify(token, baseTime)
 	})
 }
+
+func TestSessionClaimRoundTrip(t *testing.T) {
+	s := newSigner(t)
+	tests := []struct {
+		name      string
+		fileID    string
+		sessionID string
+	}{
+		{"with session", "file-42", "0123456789abcdef0123456789abcdef"},
+		{"without session", "file-42", ""},
+		{"file id with colons", "a:12:b", "fedcba98"},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			token := s.IssueSession(tt.fileID, tt.sessionID, time.Minute, baseTime)
+			claims, err := s.Verify(token, baseTime)
+			if err != nil {
+				t.Fatalf("Verify: %v", err)
+			}
+			if claims.FileID != tt.fileID || claims.SessionID != tt.sessionID {
+				t.Errorf("claims = %+v, want file %q session %q", claims, tt.fileID, tt.sessionID)
+			}
+		})
+	}
+}
+
+func TestMiddlewareExposesSessionID(t *testing.T) {
+	s := newSigner(t)
+	token := s.IssueSession("file-1", "sess-9", time.Minute, time.Now())
+	var got string
+	next := http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		got = SessionID(r.Context())
+		w.WriteHeader(http.StatusOK)
+	})
+
+	req := httptest.NewRequest(http.MethodGet, "http://example.test/"+token+"/hls/file-1/master.m3u8", nil)
+	s.Middleware(next).ServeHTTP(httptest.NewRecorder(), req)
+	if got != "sess-9" {
+		t.Errorf("SessionID in next = %q, want sess-9", got)
+	}
+	if SessionID(req.Context()) != "" {
+		t.Error("SessionID leaked into the caller's context")
+	}
+}

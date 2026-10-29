@@ -52,12 +52,6 @@ type MetadataProvider struct {
 	Configured bool
 }
 
-// Streams is the playback part of the dashboard.
-type Streams struct {
-	// Active is the number of viewers currently holding an admission slot.
-	Active int
-}
-
 // Sources is everything the dashboard reads.
 type Sources struct {
 	// Ping reports whether the database answers.
@@ -80,9 +74,9 @@ type Sources struct {
 	// MetadataProviders lists the metadata sources this build knows. Nil
 	// leaves the section out.
 	MetadataProviders func() ([]MetadataProvider, error)
-	// Streams reports the playback viewers currently admitted. Nil leaves the
-	// section out.
-	Streams func() (Streams, error)
+	// Streams returns the streams section, the body GET /api/v1/admin/streams
+	// serves. Each value is marshalled as is. Nil leaves the section out.
+	Streams func() (any, error)
 }
 
 // Handler serves GET /api/v1/admin/dashboard.
@@ -170,10 +164,6 @@ type metadataProviderJSON struct {
 	Configured bool   `json:"configured"`
 }
 
-type streamsJSON struct {
-	Active int `json:"active"`
-}
-
 // response leaves out a section that could not be built; its name is then in
 // Unavailable.
 type response struct {
@@ -187,7 +177,7 @@ type response struct {
 	Activity          *activityJSON           `json:"activity,omitempty"`
 	Resources         *resourcesJSON          `json:"resources,omitempty"`
 	MetadataProviders *[]metadataProviderJSON `json:"metadata_providers,omitempty"`
-	Streams           *streamsJSON            `json:"streams,omitempty"`
+	Streams           any                     `json:"streams,omitempty"`
 }
 
 func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
@@ -317,7 +307,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 			h.warn("dashboard: streams", "error", err)
 			resp.Unavailable = append(resp.Unavailable, sectionStreams)
 		} else {
-			resp.Streams = &streamsJSON{Active: s.Active}
+			resp.Streams = s
 		}
 	}
 

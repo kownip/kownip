@@ -27,6 +27,7 @@ import (
 	"github.com/kownip/moss/internal/playback/admission"
 	"github.com/kownip/moss/internal/playback/mediabytes"
 	"github.com/kownip/moss/internal/playback/progress"
+	"github.com/kownip/moss/internal/playback/sessions"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
 	"github.com/kownip/moss/internal/vodengine"
@@ -73,6 +74,9 @@ type App struct {
 	// sampler writes one every 10 s from New until Close; history is lost on
 	// restart.
 	History *metricshistory.Ring
+	// Sessions holds the open playback sessions the streams report. It is in
+	// memory, so it starts empty and is lost on restart.
+	Sessions *sessions.Registry
 	// TranscodeLimit is the transcode admission limiter the playback endpoint
 	// consults. It counts viewers and tracks vod's running processes.
 	TranscodeLimit *admission.Limiter
@@ -172,9 +176,19 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	registry := metrics.New()
 	transcodeHook, transcodeRejected := recordTranscodes(registry)
 	mediaBytes := recordMediaBytes(registry)
+	sessionIdle, sessionDrop := cfg.SessionIdle, cfg.SessionDrop
+	if sessionIdle == 0 {
+		sessionIdle = config.DefaultSessionIdle
+	}
+	if sessionDrop == 0 {
+		sessionDrop = config.DefaultSessionDrop
+	}
+	sessionReg := sessions.New(sessionIdle, sessionDrop)
+
 	history := metricshistory.NewRing()
 	sampler := metricshistory.NewSampler(history, metricshistory.NewCPU(), mediaBytes, logger)
 	sampler.OnSample = recordProcessCPU(registry)
+	sampler.Streams = func() (int, int) { return sessionReg.Counts(time.Now()) }
 	limit := admission.New(cfg.TranscodeMaxStreams, cfg.TranscodeMaxConcurrent, ttl,
 		admission.WithOnReject(transcodeRejected))
 
@@ -253,6 +267,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Metrics:    registry,
 		MediaBytes: mediaBytes,
 		History:    history,
+		Sessions:   sessionReg,
 
 		TranscodeLimit:    limit,
 		MetadataProviders: providerInfos,

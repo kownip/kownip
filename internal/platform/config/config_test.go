@@ -19,6 +19,8 @@ var allEnv = []string{
 	"MOSS_DB_DSN",
 	"MOSS_LOG_LEVEL",
 	"MOSS_PLAYBACK_LINK_TTL",
+	"MOSS_SESSION_IDLE",
+	"MOSS_SESSION_DROP",
 	"MOSS_SEGMENT_DURATION_MS",
 	"MOSS_FFMPEG_PATH",
 	"MOSS_TRANSCODE_WORK_DIR",
@@ -62,6 +64,8 @@ func TestLoad(t *testing.T) {
 				SigningKey: secrets.New("secret"),
 
 				PlaybackLinkTTL:  DefaultPlaybackLinkTTL,
+				SessionIdle:      DefaultSessionIdle,
+				SessionDrop:      DefaultSessionDrop,
 				TranscodeWorkDir: filepath.Join("data", "transcode"),
 				JobConcurrency:   DefaultJobConcurrency,
 				JobLogEntries:    DefaultJobLogEntries,
@@ -77,6 +81,8 @@ func TestLoad(t *testing.T) {
 				"MOSS_LOG_LEVEL":                "DEBUG",
 				"MOSS_SEGMENT_DURATION_MS":      "6000",
 				"MOSS_PLAYBACK_LINK_TTL":        "90m",
+				"MOSS_SESSION_IDLE":             "45s",
+				"MOSS_SESSION_DROP":             "10m",
 				"MOSS_FFMPEG_PATH":              "/usr/bin/ffmpeg",
 				"MOSS_TRANSCODE_WORK_DIR":       "/var/cache/moss/transcode",
 				"MOSS_TRANSCODE_CACHE_BYTES":    "4294967296",
@@ -94,6 +100,8 @@ func TestLoad(t *testing.T) {
 				LogLevel:               "debug",
 				SegmentDurationMS:      6000,
 				PlaybackLinkTTL:        90 * time.Minute,
+				SessionIdle:            45 * time.Second,
+				SessionDrop:            10 * time.Minute,
 				FFmpegPath:             "/usr/bin/ffmpeg",
 				TranscodeWorkDir:       "/var/cache/moss/transcode",
 				TranscodeCacheBytes:    4294967296,
@@ -138,6 +146,16 @@ func TestLoad(t *testing.T) {
 			name:    "negative playback link ttl",
 			env:     map[string]string{"MOSS_PLAYBACK_LINK_TTL": "-1h", "MOSS_SIGNING_KEY": "secret"},
 			wantErr: "MOSS_PLAYBACK_LINK_TTL",
+		},
+		{
+			name:    "unparsable session idle",
+			env:     map[string]string{"MOSS_SESSION_IDLE": "soon", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_SESSION_IDLE",
+		},
+		{
+			name:    "unparsable session drop",
+			env:     map[string]string{"MOSS_SESSION_DROP": "later", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_SESSION_DROP",
 		},
 		{
 			name:    "unparsable segment duration",
@@ -237,6 +255,11 @@ func TestValidate(t *testing.T) {
 		wantErr string
 	}{
 		{name: "empty listen address", mutate: func(c *Config) { c.HTTPAddr = "" }, wantErr: "MOSS_HTTP_ADDR"},
+		{name: "negative session idle", mutate: func(c *Config) { c.SessionIdle = -time.Second }, wantErr: "MOSS_SESSION_IDLE"},
+		{name: "negative session drop", mutate: func(c *Config) { c.SessionDrop = -time.Second }, wantErr: "MOSS_SESSION_DROP"},
+		{name: "session drop shorter than idle", mutate: func(c *Config) {
+			c.SessionIdle, c.SessionDrop = time.Minute, 30*time.Second
+		}, wantErr: "MOSS_SESSION_DROP must not be shorter"},
 		{name: "listen address without port", mutate: func(c *Config) { c.HTTPAddr = "localhost" }, wantErr: "host:port"},
 		{name: "empty data dir", mutate: func(c *Config) { c.DataDir = "" }, wantErr: "MOSS_DATA_DIR"},
 		{name: "empty driver", mutate: func(c *Config) { c.DBDriver = "" }, wantErr: "MOSS_DB_DRIVER"},

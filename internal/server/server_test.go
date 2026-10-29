@@ -195,6 +195,7 @@ func TestRoutes(t *testing.T) {
 		"GET /api/v1/activity", "GET /api/v1/admin/dashboard",
 		"GET /api/v1/admin/config", "PATCH /api/v1/admin/config",
 		"GET /api/v1/admin/metrics",
+		"GET /api/v1/admin/streams",
 		"DELETE /api/v1/libraries/{id}", "PATCH /api/v1/libraries/{id}",
 		"GET /images/movies/{id}/poster", "GET /images/movies/{id}/backdrop",
 		"GET /images/series/{id}/poster", "GET /images/series/{id}/backdrop",
@@ -743,6 +744,23 @@ func TestServesARealFileEndToEnd(t *testing.T) {
 	bare.Body.Close()
 	if bare.StatusCode != 401 {
 		t.Errorf("tokenless /video request = %d, want 401", bare.StatusCode)
+	}
+	// The playback is listed as a direct play, and the manifest bytes are
+	// counted against its session.
+	status, streams, _ := e.call("GET", "/api/v1/admin/streams", nil)
+	if status != 200 || num(streams, "active") != 1 || num(streams, "transcodes") != 0 {
+		t.Fatalf("streams = %d %v", status, streams)
+	}
+	first := streams["items"].([]any)[0].(obj)
+	if str(first, "mode") != "remux" || str(first, "item", "kind") != "movie" || str(first, "item", "title") != "Tiny Film" {
+		t.Errorf("first stream = %v", first)
+	}
+	if first["idle"] != false || str(first, "user", "id") != "local" {
+		t.Errorf("first stream idle/user = %v", first)
+	}
+	views := a.Sessions.Snapshot(time.Now())
+	if len(views) != 1 || views[0].Bytes < uint64(len(manifest)) || views[0].LastSeenAt.IsZero() {
+		t.Errorf("session views = %+v, want one session with at least %d bytes", views, len(manifest))
 	}
 	// The path of the file on disk never appears in what a client can see.
 	if strings.Contains(string(manifest), root) {

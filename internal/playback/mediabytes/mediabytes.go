@@ -3,6 +3,7 @@
 package mediabytes
 
 import (
+	"context"
 	"io"
 	"net/http"
 	"sync/atomic"
@@ -36,10 +37,22 @@ func (c *Counter) Add(n uint64) {
 // Total returns the bytes counted so far.
 func (c *Counter) Total() uint64 { return c.total.Load() }
 
+// sinkKey carries the per-request sink in a context.
+type sinkKey struct{}
+
+// WithSink returns a context whose responses, once wrapped by Counter.Wrap,
+// also report each positive write to fn. The session registry uses it to count
+// bytes per playback session on top of the process-wide total.
+func WithSink(ctx context.Context, fn func(uint64)) context.Context {
+	return context.WithValue(ctx, sinkKey{}, fn)
+}
+
 // Wrap returns a handler that counts the bytes next writes to its response.
+// A sink set with WithSink on the request context sees the same bytes.
 func (c *Counter) Wrap(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
-		next.ServeHTTP(&writer{ResponseWriter: w, c: c}, r)
+		sink, _ := r.Context().Value(sinkKey{}).(func(uint64))
+		next.ServeHTTP(&writer{ResponseWriter: w, c: c, sink: sink}, r)
 	})
 }
 
@@ -48,13 +61,22 @@ func (c *Counter) Wrap(next http.Handler) http.Handler {
 // Unwrap lets http.ResponseController reach the original writer.
 type writer struct {
 	http.ResponseWriter
-	c *Counter
+	c    *Counter
+	sink func(uint64)
 }
 
 func (w *writer) Write(b []byte) (int, error) {
 	n, err := w.ResponseWriter.Write(b)
-	w.c.Add(uint64(n))
+	w.count(uint64(n))
 	return n, err
+}
+
+// count adds n to the process total and to the request's sink, if any.
+func (w *writer) count(n uint64) {
+	w.c.Add(n)
+	if w.sink != nil && n > 0 {
+		w.sink(n)
+	}
 }
 
 // ReadFrom copies through the underlying writer's ReadFrom when it has one, so
@@ -63,7 +85,7 @@ func (w *writer) Write(b []byte) (int, error) {
 func (w *writer) ReadFrom(src io.Reader) (int64, error) {
 	if rf, ok := w.ResponseWriter.(io.ReaderFrom); ok {
 		n, err := rf.ReadFrom(src)
-		w.c.Add(uint64(n))
+		w.count(uint64(n))
 		return n, err
 	}
 	return io.Copy(writeOnly{w}, src)

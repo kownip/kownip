@@ -5,6 +5,7 @@ package signedlink
 
 import (
 	"bytes"
+	"context"
 	"crypto/hmac"
 	"crypto/sha256"
 	"encoding/base64"
@@ -28,6 +29,9 @@ var (
 type Claims struct {
 	FileID  string
 	Expires time.Time
+	// SessionID names the playback session the link was issued for. It is
+	// empty for a token issued without one.
+	SessionID string
 }
 
 // Signer signs and verifies tokens with one shared key.
@@ -44,13 +48,20 @@ func New(key secrets.Secret) (*Signer, error) {
 	return &Signer{key: []byte(key.Reveal())}, nil
 }
 
-// Issue returns one URL-safe path segment for fileID, valid until now+ttl.
-//
-// Payload is length-prefixed text "<len>:<fileID>:<unix-expiry>" so file IDs
-// containing ':' or digits still parse unambiguously.
+// Issue returns one URL-safe path segment for fileID, valid until now+ttl,
+// with no session claim.
 func (s *Signer) Issue(fileID string, ttl time.Duration, now time.Time) string {
+	return s.IssueSession(fileID, "", ttl, now)
+}
+
+// IssueSession is Issue with a session claim. sessionID must not contain ':';
+// playback session ids are hex.
+//
+// Payload is length-prefixed text "<len>:<fileID>:<unix-expiry>:<sessionID>" so
+// file IDs containing ':' or digits still parse unambiguously.
+func (s *Signer) IssueSession(fileID, sessionID string, ttl time.Duration, now time.Time) string {
 	expires := now.Add(ttl).Unix()
-	payload := strconv.Itoa(len(fileID)) + ":" + fileID + ":" + strconv.FormatInt(expires, 10)
+	payload := strconv.Itoa(len(fileID)) + ":" + fileID + ":" + strconv.FormatInt(expires, 10) + ":" + sessionID
 	mac := s.mac([]byte(payload))
 	raw := append([]byte(payload), mac...)
 	return base64.RawURLEncoding.EncodeToString(raw)
@@ -101,16 +112,31 @@ func parsePayload(payload []byte) (Claims, error) {
 	if len(rest) < 2 || rest[0] != ':' {
 		return Claims{}, ErrMalformed
 	}
-	secs, err := strconv.ParseInt(string(rest[1:]), 10, 64)
+	expiry, sessionID, ok := strings.Cut(string(rest[1:]), ":")
+	if !ok {
+		return Claims{}, ErrMalformed
+	}
+	secs, err := strconv.ParseInt(expiry, 10, 64)
 	if err != nil {
 		return Claims{}, ErrMalformed
 	}
-	return Claims{FileID: fileID, Expires: time.Unix(secs, 0)}, nil
+	return Claims{FileID: fileID, Expires: time.Unix(secs, 0), SessionID: sessionID}, nil
+}
+
+// sessionKey carries the verified session id in a request context.
+type sessionKey struct{}
+
+// SessionID returns the session id the verified token in ctx claims, or "" when
+// the request did not pass through Middleware or its token had no session.
+func SessionID(ctx context.Context) string {
+	id, _ := ctx.Value(sessionKey{}).(string)
+	return id
 }
 
 // Middleware expects to run behind http.StripPrefix("/video", ...), so the
-// path starts with the token. It removes that segment and passes the rest on;
-// the status code alone tells a client what went wrong.
+// path starts with the token. It removes that segment and passes the rest on,
+// with the token's session claim readable through SessionID; the status code
+// alone tells a client what went wrong.
 func (s *Signer) Middleware(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		segments, ok := splitPath(r.URL.Path)
@@ -132,7 +158,7 @@ func (s *Signer) Middleware(next http.Handler) http.Handler {
 		}
 
 		rest := strings.Join(segments[1:], "/")
-		clone := r.Clone(r.Context())
+		clone := r.Clone(context.WithValue(r.Context(), sessionKey{}, claims.SessionID))
 		clone.URL.Path = "/" + rest
 		clone.URL.RawPath = rawPrefix(r.URL.RawPath, len(segments)-1)
 		next.ServeHTTP(w, clone)

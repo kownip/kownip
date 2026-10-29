@@ -88,6 +88,30 @@ omitted when the host reading fails. `net.out_bytes_per_s` counts only media byt
 sent on `/video/`, not the network card. A bucket with no sample is `null`. The same
 process CPU total is exposed on `/metrics` as `moss_process_cpu_seconds_total`.
 
+## Playback streams
+
+`GET /api/v1/admin/streams` lists the open playback sessions: who is watching what, and
+whether each one is a direct play (`remux`) or a transcode, with its `transcode_reason`. The
+dashboard's `streams` section carries the same body, built by the same code.
+
+A session opens when `POST /api/v1/items/{id}/playback` answers, and its id is claimed inside
+the signed link. There is no stop call, so the rule is by time:
+
+- `idle` is true once no request for the session's media has arrived for `MOSS_SESSION_IDLE`
+  (default 30 s).
+- The session is no longer listed once no request has arrived for `MOSS_SESSION_DROP`
+  (default 5 min). A later request on a still-valid link lists it again.
+- The session is removed when its signed link expires (`MOSS_PLAYBACK_LINK_TTL`), whichever
+  of these comes first.
+
+Both gaps are read from the environment at start. `active` counts every listed session, idle
+ones included; `transcodes` counts those that transcode. `items` holds at most 50 sessions,
+newest first. The session `id` is not the link token and opens nothing. A client address is
+never sent, and every session shows the user `local` until accounts exist.
+
+Not yet reported: the playback position, protocol, packager, source and output streams, and
+bitrate. The sessions are in memory, so a restart forgets them.
+
 ## Validate
 
 ```sh

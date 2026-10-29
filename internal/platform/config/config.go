@@ -55,10 +55,27 @@ type Config struct {
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
 	PlaybackLinkTTL time.Duration
+	// SessionIdle is how long a playback session may go without a request
+	// before the streams report it idle, MOSS_SESSION_IDLE ("30s"). Zero means
+	// DefaultSessionIdle.
+	SessionIdle time.Duration
+	// SessionDrop is how long a playback session may go without a request
+	// before the streams stop listing it, MOSS_SESSION_DROP ("5m"). A later
+	// request lists it again while its link is valid. Zero means
+	// DefaultSessionDrop.
+	SessionDrop time.Duration
 }
 
 // DefaultPlaybackLinkTTL covers a long film plus pauses.
 const DefaultPlaybackLinkTTL = 6 * time.Hour
+
+// DefaultSessionIdle is the gap after which a playback session is idle. Players
+// fetch a segment every few seconds, so 30 s without one means a stall.
+const DefaultSessionIdle = 30 * time.Second
+
+// DefaultSessionDrop is the gap after which a playback session is no longer
+// listed. A paused player fetches nothing, so this must outlast a pause.
+const DefaultSessionDrop = 5 * time.Minute
 
 // DefaultJobConcurrency is how many scan jobs (and, separately, metadata
 // refresh jobs) may run at once.
@@ -97,6 +114,22 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("config: MOSS_PLAYBACK_LINK_TTL %q: %w", raw, err)
 		}
 		cfg.PlaybackLinkTTL = ttl
+	}
+	cfg.SessionIdle = DefaultSessionIdle
+	if raw := env("MOSS_SESSION_IDLE", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SESSION_IDLE %q: %w", raw, err)
+		}
+		cfg.SessionIdle = d
+	}
+	cfg.SessionDrop = DefaultSessionDrop
+	if raw := env("MOSS_SESSION_DROP", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SESSION_DROP %q: %w", raw, err)
+		}
+		cfg.SessionDrop = d
 	}
 	if raw := env("MOSS_SEGMENT_DURATION_MS", ""); raw != "" {
 		ms, err := strconv.ParseUint(raw, 10, 64)
@@ -149,6 +182,15 @@ func (c Config) Validate() error {
 	var errs []error
 	if c.PlaybackLinkTTL < 0 {
 		errs = append(errs, errors.New("config: MOSS_PLAYBACK_LINK_TTL must not be negative"))
+	}
+	if c.SessionIdle < 0 {
+		errs = append(errs, errors.New("config: MOSS_SESSION_IDLE must not be negative"))
+	}
+	if c.SessionDrop < 0 {
+		errs = append(errs, errors.New("config: MOSS_SESSION_DROP must not be negative"))
+	}
+	if c.SessionIdle > 0 && c.SessionDrop > 0 && c.SessionDrop < c.SessionIdle {
+		errs = append(errs, errors.New("config: MOSS_SESSION_DROP must not be shorter than MOSS_SESSION_IDLE"))
 	}
 	if c.TranscodeCacheBytes < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_CACHE_BYTES must not be negative"))
