@@ -2,7 +2,6 @@ import { useLayoutEffect, useRef } from 'react'
 import { Outlet, useLocation } from 'react-router'
 import { GlobalSearchProvider } from '../hooks/useGlobalSearch'
 import { useHideOnScroll } from '../hooks/useHideOnScroll'
-import { RailPeekContext } from '../hooks/useRailPeek'
 import { useSidebar } from '../hooks/useSidebar'
 import { ToastProvider } from '../hooks/useToast'
 import { Backdrop } from './Backdrop'
@@ -26,15 +25,13 @@ export function AppShell() {
     <GlobalSearchProvider>
       <ToastProvider>
         <Backdrop />
-        <div className={`app${sidebar.animate ? ' anim' : ''}`} data-rail={sidebar.expanded ? 'open' : 'closed'} data-header={headerHidden ? 'hidden' : 'shown'}>
+        <div className={`app${sidebar.animate ? ' anim' : ''}`} data-rail={sidebar.open ? 'open' : 'closed'} data-header={headerHidden ? 'hidden' : 'shown'}>
           <Header />
-          <Sidebar locked={sidebar.open} onToggleLock={sidebar.toggle} onHover={sidebar.setHover} />
+          <Sidebar open={sidebar.open} onToggle={sidebar.toggle} />
           <main className="canvas" ref={canvas}>
             {/* keyed by route so each page fades in instead of switching abruptly */}
             <div className="page" key={pathname}>
-              <RailPeekContext.Provider value={sidebar.hover && !sidebar.open}>
-                <Outlet />
-              </RailPeekContext.Provider>
+              <Outlet />
             </div>
           </main>
         </div>

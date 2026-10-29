@@ -1,8 +1,8 @@
-import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
+import { Fragment, useLayoutEffect, useRef } from 'react'
 import { Link, NavLink, useLocation, useNavigate, type NavigateFunction } from 'react-router'
 import { placeOn, useMagnifier } from '../hooks/useMagnifier'
 import { useNavPrimary } from '../hooks/useNavPrimary'
-import { LockIcon, NavIcon } from '../icons'
+import { CollapseIcon, NavIcon } from '../icons'
 import { isMorePath, MORE_PATH, NAV_GROUPS } from './navItems'
 import './Sidebar.css'
 
@@ -10,21 +10,11 @@ import './Sidebar.css'
 const HOLD_MS = 200
 const SLOP = 8
 
-/** Wait this long before the rail follows the pointer in or out, so passing over it does not flicker it. */
-const HOVER_IN_MS = 80
-const HOVER_OUT_MS = 160
-
-export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; onToggleLock: () => void; onHover: (hover: boolean) => void }) {
+export function Sidebar({ open, onToggle }: { open: boolean; onToggle: () => void }) {
   const { pathname } = useLocation()
   const primary = useNavPrimary()
   const navigate: NavigateFunction = useNavigate()
   const place = useRef<() => void>(() => undefined)
-  const hoverTimer = useRef(0)
-  const hover = (on: boolean) => {
-    window.clearTimeout(hoverTimer.current)
-    hoverTimer.current = window.setTimeout(() => onHover(on), on ? HOVER_IN_MS : HOVER_OUT_MS)
-  }
-  useEffect(() => () => window.clearTimeout(hoverTimer.current), [])
 
   // The magnifier (see useMagnifier): a phone scrubs after a press and hold, or a sideways drag, along the
   // bottom bar; a wide screen has a mouse, and a drag down the rail from any tab scrubs, with no hold.
@@ -89,10 +79,6 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
       data-material="rail"
       ref={nav}
       {...magnifier}
-      onPointerEnter={(event) => { if (event.pointerType === 'mouse') hover(true) }}
-      onPointerLeave={(event) => { if (event.pointerType === 'mouse') hover(false) }}
-      onFocus={(event) => { if (event.target.matches(':focus-visible')) hover(true) }}
-      onBlur={(event) => { if (!event.currentTarget.contains(event.relatedTarget)) hover(false) }}
     >
       <span className="rail-pill" aria-hidden="true" />
       <ul className="rail-list">
@@ -120,17 +106,17 @@ export function Sidebar({ locked, onToggleLock, onHover }: { locked: boolean; on
           </Link>
         </li>
       </ul>
-      {/* Desktop only: the rail widens by itself under the pointer; this keeps it expanded. The phone's bar has no
-          wide state. Closed padlock = pinned open, shackle lifted = free to collapse. */}
+      {/* Desktop only: collapses the rail to icons or expands it again. The phone's bar has no wide state. */}
       <button
         type="button"
         className="rail-toggle"
-        aria-label="Lock sidebar"
-        aria-pressed={locked}
-        onClick={onToggleLock}
+        aria-label="Collapse sidebar"
+        aria-expanded={open}
+        aria-controls="main-nav"
+        onClick={onToggle}
       >
-        <LockIcon />
-        <span className="tip" aria-hidden="true" data-material="tip">{locked ? 'Unlock sidebar' : 'Lock sidebar open'}</span>
+        <CollapseIcon />
+        <span className="tip" aria-hidden="true" data-material="tip">{open ? 'Collapse sidebar' : 'Expand sidebar'}</span>
       </button>
     </nav>
   )

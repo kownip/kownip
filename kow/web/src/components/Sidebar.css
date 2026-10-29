@@ -30,7 +30,7 @@
   .rail-list svg { transition: scale var(--dur-base) var(--ease-elastic); }
 }
 
-/* The lock sits at the foot of the rail, in the same box as a destination. */
+/* The toggle sits at the foot of the rail, in the same box as a destination. */
 @media (min-width: 861px) {
   .rail { display: flex; flex-direction: column; }
   /* The wide rail is a boxless column, not a floating bar: only the phone bar paints the rail role. */
@@ -38,18 +38,15 @@
 }
 .rail-toggle { position: relative; display: grid; place-items: center; height: 44px; margin: auto 16px 16px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-chrome); background: none; color: var(--muted); font: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft); }
 .rail-toggle:hover { color: var(--text); background: var(--mat-control-fill); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); border-color: var(--mat-control-line); box-shadow: inset 0 1px 0 var(--mat-control-edge); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
-/* Locked: the padlock is shut and wears the accent; the hover fill above stays, the ink stays accent. */
-.rail-toggle[aria-pressed="true"] { color: var(--accent); }
 .rail-toggle:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--text); }
 .rail-toggle svg { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
-/* The shackle is the only part that moves: it lifts and tilts away from the body when the rail is free to
-   collapse, and drops back with a small overshoot when it is pinned open. transform-box/explicit origin keep
-   the pivot on the shackle's left base in the icon's own 20-unit space. */
-.rail-toggle .shackle { transform-box: view-box; transform-origin: 7.5px 9px; transform: translateY(-1.8px) rotate(-14deg); transition: transform var(--dur-base) var(--ease-soft); }
-.rail-toggle[aria-pressed="true"] .shackle { transform: none; transition: transform var(--dur-base) var(--ease-overshoot); }
+/* The chevrons point left while the rail is wide ("collapse") and turn half a turn to point right when it is
+   narrow ("expand"), with a small overshoot so the turn lands softly. */
+.rail-toggle svg { transition: rotate var(--dur-slow) var(--ease-overshoot); }
+.rail-toggle[aria-expanded="false"] svg { rotate: 180deg; }
 .rail-toggle .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); }
 .rail-toggle:hover .tip, .rail-toggle:focus-visible .tip { opacity: 1; visibility: visible; }
-/* Wide rail: the same 13px inset as a destination, so the padlock lines up under the nav icons. No label, so
+/* Wide rail: the same 13px inset as a destination, so the toggle lines up under the nav icons. No label, so
    unlike a destination it keeps its tooltip in the wide state: that is the only visible wording it has. */
 .app[data-rail="open"] .rail-toggle { display: flex; align-items: center; justify-content: flex-start; padding: 0 13px; }
 
@@ -127,7 +124,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rail-pill { transition: none !important; }
-  .rail-toggle .shackle { transition: none !important; }
+  .rail-toggle svg { transition: none !important; }
 }
 
 /* While scrubbing, the page you are on gives up its green: only the tab under the lens is lit (--mag). */

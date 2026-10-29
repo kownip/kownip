@@ -17,7 +17,6 @@ import {
   type PointerEvent as ReactPointerEvent,
   type ReactNode,
 } from 'react'
-import { useRailPeek } from '../hooks/useRailPeek'
 import './DataTable.css'
 import type { TablePrefsController } from './tablePrefs'
 
@@ -129,12 +128,6 @@ export function DataTable<Row, Id extends string = string>({
   const dragRef = useRef<DragState | null>(null)
   const scroll = useRef<HTMLDivElement>(null)
   const [containerWidth, setContainerWidth] = useState(0)
-  // While the rail is only peeking wide the container shrinks; columns are sized from the width it had, so the
-  // table overflows into its own scroll (last columns first) and the first column keeps its width.
-  const peeking = useRailPeek()
-  const [restWidth, setRestWidth] = useState(0)
-  if (!peeking && restWidth !== containerWidth) setRestWidth(containerWidth)
-  const layoutWidth = peeking && restWidth > 0 ? restWidth : containerWidth
 
   // The table only needs a horizontal scrollbar when the columns outgrow their wrapper, so the
   // wrapper's own width is the one measurement this component needs. The observer's first callback
@@ -229,7 +222,7 @@ export function DataTable<Row, Id extends string = string>({
       fixedSum += width
     }
   }
-  const spare = Math.max(0, layoutWidth - fixedSum)
+  const spare = Math.max(0, containerWidth - fixedSum)
   const share = autos.length > 0 ? Math.floor(spare / autos.length) : 0
   let tableWidth = fixedSum
   for (const column of autos) {
@@ -241,12 +234,12 @@ export function DataTable<Row, Id extends string = string>({
   // With every column sized (the first was resized, or all have defaults) a wide screen leaves room over: the
   // last scrolling column takes it, so the table always fills its container and the pinned column sits at the
   // far right instead of trailing the data.
-  if (autos.length === 0 && layoutWidth > tableWidth) {
+  if (autos.length === 0 && containerWidth > tableWidth) {
     const grows = visible.filter((column) => !column.pinned).at(-1)
     const had = grows && widths.get(grows.id)
     if (grows && had !== undefined) {
-      widths.set(grows.id, had + layoutWidth - tableWidth)
-      tableWidth = layoutWidth
+      widths.set(grows.id, had + containerWidth - tableWidth)
+      tableWidth = containerWidth
     }
   }
 
