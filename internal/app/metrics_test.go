@@ -34,3 +34,22 @@ func TestRecordTranscodes(t *testing.T) {
 		}
 	}
 }
+
+func TestRecordMediaBytes(t *testing.T) {
+	reg := metrics.New()
+	media := recordMediaBytes(reg)
+
+	media.Add(1024)
+	media.Add(0)
+	media.Add(512)
+	if got := media.Total(); got != 1536 {
+		t.Errorf("Total() = %d, want 1536", got)
+	}
+
+	rec := httptest.NewRecorder()
+	reg.Handler().ServeHTTP(rec, httptest.NewRequest(http.MethodGet, "/metrics", nil))
+	out := rec.Body.String()
+	if !strings.Contains(out, "moss_media_bytes_sent_total 1536\n") {
+		t.Errorf("metrics lack the media byte total:\n%s", out)
+	}
+}
