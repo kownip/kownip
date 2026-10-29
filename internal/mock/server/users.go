@@ -1,49 +1,97 @@
 package server
 
 import (
+	"encoding/base64"
 	"net/http"
+	"net/url"
+	"regexp"
+	"sort"
+	"strconv"
 	"time"
+	"unicode/utf8"
 
+	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
 )
 
-// mockAdminUser is the shape of /api/v1/admin/users items.
-type mockAdminUser struct {
-	ID          string    `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	IsAdmin     bool      `json:"is_admin"`
-	Disabled    bool      `json:"disabled"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
-}
-
-var mockUsersEpoch = time.Date(2026, 1, 1, 0, 0, 0, 0, time.UTC)
-
-// mockUsers are the fixed accounts. Writes are echoed, never stored.
-func mockUsers() []mockAdminUser {
-	return []mockAdminUser{
-		{ID: "mock-user", Username: "alice", DisplayName: "Alice", IsAdmin: true, CreatedAt: mockUsersEpoch, UpdatedAt: mockUsersEpoch},
-		{ID: "mock-user-2", Username: "bob", DisplayName: "Bob", CreatedAt: mockUsersEpoch, UpdatedAt: mockUsersEpoch},
-	}
-}
-
-func mockUserByID(id string) (mockAdminUser, bool) {
-	for _, u := range mockUsers() {
-		if u.ID == id {
-			return u, true
-		}
-	}
-	return mockAdminUser{}, false
-}
+var mockUsername = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
 
 func invalidUser(field, message string) error {
 	return api.BadRequest("invalid_user", "%s", message).WithDetails(map[string]string{"field": field})
 }
 
-func (s *Server) listUsers(w http.ResponseWriter, _ *http.Request) error {
-	api.WriteJSON(w, http.StatusOK, map[string]any{"items": mockUsers(), "next_cursor": nil})
+func checkPassword(p string) error {
+	if utf8.RuneCountInString(p) < 12 {
+		return invalidUser("password", "password must be at least 12 characters")
+	}
 	return nil
+}
+
+func checkDisplayName(n string) error {
+	if utf8.RuneCountInString(n) < 1 || utf8.RuneCountInString(n) > 100 {
+		return invalidUser("display_name", "display name must be 1-100 characters")
+	}
+	return nil
+}
+
+// enabledAdmins counts the administrators that can sign in. Callers hold s.mu.
+func (s *Server) enabledAdmins() int {
+	n := 0
+	for _, u := range s.state.Users {
+		if u.IsAdmin && !u.Disabled {
+			n++
+		}
+	}
+	return n
+}
+
+func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return api.BadRequest("invalid_query_string", "the query string is malformed")
+	}
+	limit := 50
+	if raw := query.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 200 {
+			return api.BadRequest("invalid_limit", "limit must be between 1 and 200")
+		}
+		limit = n
+	}
+	after := ""
+	if raw := query.Get("cursor"); raw != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil {
+			return api.BadRequest("invalid_cursor", "cursor is malformed")
+		}
+		after = string(decoded)
+	}
+
+	s.mu.RLock()
+	users := append([]fixtures.User(nil), s.state.Users...)
+	s.mu.RUnlock()
+	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
+	page := users[:0:0]
+	for _, u := range users {
+		if u.Username > after {
+			page = append(page, u)
+		}
+	}
+	var next *string
+	if len(page) > limit {
+		page = page[:limit]
+		c := base64.RawURLEncoding.EncodeToString([]byte(page[limit-1].Username))
+		next = &c
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]any{"items": nonNilUsers(page), "next_cursor": next})
+	return nil
+}
+
+func nonNilUsers(u []fixtures.User) []fixtures.User {
+	if u == nil {
+		return []fixtures.User{}
+	}
+	return u
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
@@ -56,39 +104,46 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if len(req.Username) < 3 {
-		return invalidUser("username", "username must be at least 3 characters")
+	if !mockUsername.MatchString(req.Username) {
+		return invalidUser("username", "username must be 3-32 characters of a-z, 0-9, dot, underscore or dash")
 	}
-	if len(req.Password) < 12 {
-		return invalidUser("password", "password must be at least 12 characters")
-	}
-	for _, u := range mockUsers() {
-		if u.Username == req.Username {
-			return api.Conflict("username_taken", "that username is already in use")
-		}
+	if err := checkPassword(req.Password); err != nil {
+		return err
 	}
 	if req.DisplayName == "" {
 		req.DisplayName = req.Username
 	}
+	if err := checkDisplayName(req.DisplayName); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, taken := s.state.UserByName(req.Username); taken {
+		return api.Conflict("username_taken", "that username is already in use")
+	}
 	now := time.Now().UTC()
-	api.WriteJSON(w, http.StatusCreated, mockAdminUser{
-		ID: "mock-user-new", Username: req.Username, DisplayName: req.DisplayName,
+	u := fixtures.User{
+		ID: fixtures.NewID(), Username: req.Username, DisplayName: req.DisplayName,
 		IsAdmin: req.IsAdmin, CreatedAt: now, UpdatedAt: now,
-	})
+	}
+	s.state.Users = append(s.state.Users, u)
+	api.WriteJSON(w, http.StatusCreated, u)
 	return nil
 }
 
 func (s *Server) getUser(w http.ResponseWriter, r *http.Request) error {
-	u, ok := mockUserByID(r.PathValue("id"))
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	u, ok := s.state.UserByID(r.PathValue("id"))
 	if !ok {
 		return api.NotFound("no such user")
 	}
-	api.WriteJSON(w, http.StatusOK, u)
+	api.WriteJSON(w, http.StatusOK, *u)
 	return nil
 }
 
-// patchUser echoes the merged user. Demoting or disabling alice, the only
-// administrator, answers last_admin so a client can exercise that path.
+// patchUser applies the change to the stored user. Like the real server it
+// refuses to leave no enabled administrator.
 func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) error {
 	var req struct {
 		DisplayName *string `json:"display_name"`
@@ -99,30 +154,39 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	u, ok := mockUserByID(r.PathValue("id"))
+	if req.DisplayName != nil {
+		if err := checkDisplayName(*req.DisplayName); err != nil {
+			return err
+		}
+	}
+	if req.Password != nil {
+		if err := checkPassword(*req.Password); err != nil {
+			return err
+		}
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	u, ok := s.state.UserByID(r.PathValue("id"))
 	if !ok {
 		return api.NotFound("no such user")
 	}
+	next := *u
 	if req.DisplayName != nil {
-		if *req.DisplayName == "" {
-			return invalidUser("display_name", "display name must not be empty")
-		}
-		u.DisplayName = *req.DisplayName
-	}
-	if req.Password != nil && len(*req.Password) < 12 {
-		return invalidUser("password", "password must be at least 12 characters")
+		next.DisplayName = *req.DisplayName
 	}
 	if req.IsAdmin != nil {
-		u.IsAdmin = *req.IsAdmin
+		next.IsAdmin = *req.IsAdmin
 	}
 	if req.Disabled != nil {
-		u.Disabled = *req.Disabled
+		next.Disabled = *req.Disabled
 	}
-	if r.PathValue("id") == "mock-user" && (!u.IsAdmin || u.Disabled) {
+	wasAdmin, willBeAdmin := u.IsAdmin && !u.Disabled, next.IsAdmin && !next.Disabled
+	if wasAdmin && !willBeAdmin && s.enabledAdmins() == 1 {
 		return api.Conflict("last_admin", "this would leave no enabled administrator")
 	}
-	u.UpdatedAt = time.Now().UTC()
-	api.WriteJSON(w, http.StatusOK, u)
+	next.UpdatedAt = time.Now().UTC()
+	*u = next
+	api.WriteJSON(w, http.StatusOK, next)
 	return nil
 }
 
@@ -134,13 +198,13 @@ func (s *Server) changePassword(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if !mockSignedIn(r) {
+	if _, ok := s.viewer(r); !ok {
 		return api.Errorf(http.StatusUnauthorized, "unauthenticated", "sign in required")
 	}
 	if req.CurrentPassword == "" {
 		return api.Errorf(http.StatusUnauthorized, "invalid_credentials", "the current password is wrong")
 	}
-	if len(req.NewPassword) < 12 {
+	if utf8.RuneCountInString(req.NewPassword) < 12 {
 		return api.BadRequest("invalid_password", "password must be at least 12 characters")
 	}
 	w.WriteHeader(http.StatusNoContent)

@@ -4,48 +4,13 @@ import (
 	"net/http"
 	"regexp"
 	"sort"
-	"strconv"
-	"sync"
 	"time"
 
+	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
 )
 
 var mockRoleName = regexp.MustCompile(`^[a-z0-9._-]{1,32}$`)
-
-type mockRole struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
-}
-
-// mockAccess is the in-memory roles and grants. The zero value is empty.
-type mockAccess struct {
-	mu        sync.Mutex
-	next      int
-	roles     map[string]mockRole
-	userRoles map[string][]string
-	libRoles  map[string][]string
-	libUsers  map[string][]string
-}
-
-func (a *mockAccess) init() {
-	if a.roles == nil {
-		a.roles = map[string]mockRole{}
-		a.userRoles = map[string][]string{}
-		a.libRoles = map[string][]string{}
-		a.libUsers = map[string][]string{}
-	}
-}
-
-func (a *mockAccess) nameTaken(name, except string) bool {
-	for _, r := range a.roles {
-		if r.Name == name && r.ID != except {
-			return true
-		}
-	}
-	return false
-}
 
 func checkRoleName(name string) error {
 	if !mockRoleName.MatchString(name) {
@@ -68,15 +33,34 @@ func sortedUnique(in []string) []string {
 	return out
 }
 
-func (s *Server) listRoles(w http.ResponseWriter, _ *http.Request) error {
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	items := make([]mockRole, 0, len(a.roles))
-	for _, r := range a.roles {
-		items = append(items, r)
+func remove(in []string, id string) []string {
+	out := in[:0:0]
+	for _, v := range in {
+		if v != id {
+			out = append(out, v)
+		}
 	}
+	return out
+}
+
+func missingList(field string) error {
+	return api.BadRequest("invalid_access", "%s is required", field).WithDetails(map[string]string{"field": field})
+}
+
+// nameTakenLocked reports whether a role other than except has that name.
+func (s *Server) nameTakenLocked(name, except string) bool {
+	for _, r := range s.state.Roles {
+		if r.Name == name && r.ID != except {
+			return true
+		}
+	}
+	return false
+}
+
+func (s *Server) listRoles(w http.ResponseWriter, _ *http.Request) error {
+	s.mu.RLock()
+	items := append([]fixtures.Role{}, s.state.Roles...)
+	s.mu.RUnlock()
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
@@ -92,16 +76,13 @@ func (s *Server) createRole(w http.ResponseWriter, r *http.Request) error {
 	if err := checkRoleName(req.Name); err != nil {
 		return err
 	}
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	if a.nameTaken(req.Name, "") {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.nameTakenLocked(req.Name, "") {
 		return api.Conflict("role_name_taken", "that role name is already in use")
 	}
-	a.next++
-	role := mockRole{ID: "mock-role-" + strconv.Itoa(a.next), Name: req.Name, CreatedAt: time.Now().UTC()}
-	a.roles[role.ID] = role
+	role := fixtures.Role{ID: fixtures.NewID(), Name: req.Name, CreatedAt: time.Now().UTC()}
+	s.state.Roles = append(s.state.Roles, role)
 	api.WriteJSON(w, http.StatusCreated, role)
 	return nil
 }
@@ -116,77 +97,63 @@ func (s *Server) renameRole(w http.ResponseWriter, r *http.Request) error {
 	if err := checkRoleName(req.Name); err != nil {
 		return err
 	}
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	role, ok := a.roles[r.PathValue("id")]
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	role, ok := s.state.RoleByID(r.PathValue("id"))
 	if !ok {
 		return api.NotFound("not found")
 	}
-	if a.nameTaken(req.Name, role.ID) {
+	if s.nameTakenLocked(req.Name, role.ID) {
 		return api.Conflict("role_name_taken", "that role name is already in use")
 	}
 	role.Name = req.Name
-	a.roles[role.ID] = role
-	api.WriteJSON(w, http.StatusOK, role)
+	api.WriteJSON(w, http.StatusOK, *role)
 	return nil
 }
 
-func remove(in []string, id string) []string {
-	out := in[:0:0]
-	for _, v := range in {
-		if v != id {
-			out = append(out, v)
-		}
-	}
-	return out
-}
-
 func (s *Server) deleteRole(w http.ResponseWriter, r *http.Request) error {
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
 	id := r.PathValue("id")
-	if _, ok := a.roles[id]; !ok {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.state.RoleByID(id); !ok {
 		return api.NotFound("not found")
 	}
-	delete(a.roles, id)
-	for k, v := range a.userRoles {
-		a.userRoles[k] = remove(v, id)
+	kept := s.state.Roles[:0]
+	for _, role := range s.state.Roles {
+		if role.ID != id {
+			kept = append(kept, role)
+		}
 	}
-	for k, v := range a.libRoles {
-		a.libRoles[k] = remove(v, id)
+	s.state.Roles = kept
+	for k, v := range s.state.UserRoles {
+		s.state.UserRoles[k] = remove(v, id)
+	}
+	for k, v := range s.state.LibraryRoles {
+		s.state.LibraryRoles[k] = remove(v, id)
 	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }
 
 func (s *Server) getUserRoles(w http.ResponseWriter, r *http.Request) error {
-	if _, ok := mockUserByID(r.PathValue("id")); !ok {
+	id := r.PathValue("id")
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	if _, ok := s.state.UserByID(id); !ok {
 		return api.NotFound("not found")
 	}
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": sortedUnique(a.userRoles[r.PathValue("id")])})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": sortedUnique(s.state.UserRoles[id])})
 	return nil
 }
 
-// knownRoles reports whether every id is a role. Callers hold a.mu.
-func (a *mockAccess) knownRoles(ids []string) bool {
+// knownRolesLocked reports whether every id is a role.
+func (s *Server) knownRolesLocked(ids []string) bool {
 	for _, id := range ids {
-		if _, ok := a.roles[id]; !ok {
+		if _, ok := s.state.RoleByID(id); !ok {
 			return false
 		}
 	}
 	return true
-}
-
-func missingList(field string) error {
-	return api.BadRequest("invalid_access", "%s is required", field).WithDetails(map[string]string{"field": field})
 }
 
 func (s *Server) putUserRoles(w http.ResponseWriter, r *http.Request) error {
@@ -200,34 +167,26 @@ func (s *Server) putUserRoles(w http.ResponseWriter, r *http.Request) error {
 		return missingList("role_ids")
 	}
 	id := r.PathValue("id")
-	if _, ok := mockUserByID(id); !ok {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if _, ok := s.state.UserByID(id); !ok || !s.knownRolesLocked(req.RoleIDs) {
 		return api.NotFound("not found")
 	}
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	if !a.knownRoles(req.RoleIDs) {
-		return api.NotFound("not found")
-	}
-	a.userRoles[id] = sortedUnique(req.RoleIDs)
-	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": a.userRoles[id]})
+	s.state.UserRoles[id] = sortedUnique(req.RoleIDs)
+	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": s.state.UserRoles[id]})
 	return nil
 }
 
 func (s *Server) getLibraryAccess(w http.ResponseWriter, r *http.Request) error {
+	id := r.PathValue("id")
 	s.mu.RLock()
-	lib := s.state.LibraryByID[r.PathValue("id")]
-	s.mu.RUnlock()
-	if lib == nil {
+	defer s.mu.RUnlock()
+	if s.state.LibraryByID[id] == nil {
 		return api.NotFound("not found")
 	}
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	id := r.PathValue("id")
-	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": sortedUnique(a.libRoles[id]), "user_ids": sortedUnique(a.libUsers[id])})
+	api.WriteJSON(w, http.StatusOK, map[string]any{
+		"role_ids": sortedUnique(s.state.LibraryRoles[id]), "user_ids": sortedUnique(s.state.LibraryUsers[id]),
+	})
 	return nil
 }
 
@@ -246,26 +205,58 @@ func (s *Server) putLibraryAccess(w http.ResponseWriter, r *http.Request) error 
 		return missingList("user_ids")
 	}
 	id := r.PathValue("id")
-	s.mu.RLock()
-	lib := s.state.LibraryByID[id]
-	s.mu.RUnlock()
-	if lib == nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.state.LibraryByID[id] == nil || !s.knownRolesLocked(req.RoleIDs) {
 		return api.NotFound("not found")
 	}
 	for _, u := range req.UserIDs {
-		if _, ok := mockUserByID(u); !ok {
+		if _, ok := s.state.UserByID(u); !ok {
 			return api.NotFound("not found")
 		}
 	}
-	a := &s.access
-	a.mu.Lock()
-	defer a.mu.Unlock()
-	a.init()
-	if !a.knownRoles(req.RoleIDs) {
-		return api.NotFound("not found")
-	}
-	a.libRoles[id] = sortedUnique(req.RoleIDs)
-	a.libUsers[id] = sortedUnique(req.UserIDs)
-	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": a.libRoles[id], "user_ids": a.libUsers[id]})
+	s.state.LibraryRoles[id] = sortedUnique(req.RoleIDs)
+	s.state.LibraryUsers[id] = sortedUnique(req.UserIDs)
+	api.WriteJSON(w, http.StatusOK, map[string]any{"role_ids": s.state.LibraryRoles[id], "user_ids": s.state.LibraryUsers[id]})
 	return nil
+}
+
+// viewer is the signed-in user of the request, when it carries a mock token of
+// an enabled user. The mock does not require sign-in, so a request without
+// one has no viewer and is not filtered.
+func (s *Server) viewer(r *http.Request) (fixtures.User, bool) {
+	token := mockRequestToken(r)
+	if token == "" {
+		return fixtures.User{}, false
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, u := range s.state.Users {
+		if mockTokenFor(u) == token && !u.Disabled {
+			return u, true
+		}
+	}
+	return fixtures.User{}, false
+}
+
+// canSeeLocked reports whether the request may see libraryID: anyone without a
+// viewer does; otherwise the viewer's grants decide. Callers hold s.mu.
+func (s *Server) canSeeLocked(r *http.Request, libraryID string) bool {
+	token := mockRequestToken(r)
+	if token == "" {
+		return true
+	}
+	for _, u := range s.state.Users {
+		if mockTokenFor(u) == token && !u.Disabled {
+			return s.state.CanSee(u.ID, libraryID)
+		}
+	}
+	return true
+}
+
+// hiddenLocked reports whether the item exists but is in a library the
+// request may not see, so the caller can answer as if it did not exist.
+func (s *Server) hiddenLocked(r *http.Request, itemID string) bool {
+	lib, ok := s.state.LibraryOfItem(itemID)
+	return ok && !s.canSeeLocked(r, lib)
 }

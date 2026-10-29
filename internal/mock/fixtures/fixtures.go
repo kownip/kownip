@@ -35,6 +35,9 @@ type State struct {
 	Movies    []Movie
 	Series    []Series
 
+	// Accounts holds the fake users, roles and library grants.
+	Accounts
+
 	Progress map[string]Progress
 	Jobs     []Job
 	Activity []ActivityEvent
@@ -393,6 +396,7 @@ func Generate(cfg Config) *State {
 		s.Jobs = nil
 		s.Activity = nil
 	}
+	s.seedAccounts()
 	s.Rebuild()
 	s.RefreshCounts()
 	return s

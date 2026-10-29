@@ -101,7 +101,7 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) error {
 	defer s.mu.RUnlock()
 	movie := s.state.MovieByID[itemID]
 	episode := s.state.EpisodeByID[itemID]
-	if movie == nil && episode == nil {
+	if (movie == nil && episode == nil) || s.hiddenLocked(r, itemID) {
 		return api.NotFound("item %q not found", itemID)
 	}
 	var file *fixtures.VideoFile
@@ -189,7 +189,7 @@ func (s *Server) getProgress(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if !s.itemExistsLocked(id) {
+	if !s.itemVisibleLocked(r, id) {
 		return api.NotFound("item %q not found", id)
 	}
 	progress, ok := s.state.Progress[id]
@@ -222,7 +222,7 @@ func (s *Server) putProgress(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.itemExistsLocked(id) {
+	if !s.itemVisibleLocked(r, id) {
 		return api.NotFound("item %q not found", id)
 	}
 	if body.FileID != "" {
@@ -251,7 +251,7 @@ func (s *Server) deleteProgress(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if !s.itemExistsLocked(id) {
+	if !s.itemVisibleLocked(r, id) {
 		return api.NotFound("item %q not found", id)
 	}
 	delete(s.state.Progress, id)
@@ -280,7 +280,7 @@ func (s *Server) listContinueWatching(w http.ResponseWriter, r *http.Request) er
 	items := make([]fixtures.ContinueItem, 0, len(entries))
 	for _, progress := range entries {
 		title, year, ok := s.state.ItemTitle(progress.ItemID)
-		if !ok {
+		if !ok || s.hiddenLocked(r, progress.ItemID) {
 			continue
 		}
 		item := fixtures.ContinueItem{
@@ -300,8 +300,11 @@ func (s *Server) listContinueWatching(w http.ResponseWriter, r *http.Request) er
 	return nil
 }
 
-func (s *Server) itemExistsLocked(id string) bool {
-	return s.state.MovieByID[id] != nil || s.state.EpisodeByID[id] != nil
+// itemVisibleLocked reports whether the item exists and the request may see
+// its library.
+func (s *Server) itemVisibleLocked(r *http.Request, id string) bool {
+	exists := s.state.MovieByID[id] != nil || s.state.EpisodeByID[id] != nil
+	return exists && !s.hiddenLocked(r, id)
 }
 
 // parseContinueLimit reads the continue-watching limit: 1 to 100, default 20.

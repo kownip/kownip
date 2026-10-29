@@ -32,11 +32,15 @@ type patchLibraryRequest struct {
 	ScanIntervalS *int    `json:"scan_interval_s"`
 }
 
-func (s *Server) listLibraries(w http.ResponseWriter, _ *http.Request) error {
+func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	items := make([]fixtures.Library, 0, len(s.state.Libraries))
-	items = append(items, s.state.Libraries...)
+	for _, lib := range s.state.Libraries {
+		if s.canSeeLocked(r, lib.ID) {
+			items = append(items, lib)
+		}
+	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
 }
@@ -45,7 +49,7 @@ func (s *Server) getLibrary(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	lib := s.state.LibraryByID[r.PathValue("id")]
-	if lib == nil {
+	if lib == nil || !s.canSeeLocked(r, lib.ID) {
 		return api.NotFound("library not found")
 	}
 	api.WriteJSON(w, http.StatusOK, *lib)
@@ -154,6 +158,8 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	s.state.Libraries = keptLibraries
+	delete(s.state.LibraryRoles, id)
+	delete(s.state.LibraryUsers, id)
 	keptMovies := s.state.Movies[:0]
 	for _, m := range s.state.Movies {
 		if m.LibraryID != id {

@@ -25,11 +25,9 @@ const SpecVersion = "0.14.0"
 
 // Server is the mock HTTP handler.
 type Server struct {
-	state *fixtures.State
-	log   *slog.Logger
-	mu    sync.RWMutex
-	// access holds the roles and grants the admin endpoints edit.
-	access    mockAccess
+	state     *fixtures.State
+	log       *slog.Logger
+	mu        sync.RWMutex
 	startedAt time.Time
 	handler   http.Handler
 

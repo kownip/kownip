@@ -18,6 +18,7 @@ func (s *Server) movieImage(kind string) api.HandlerFunc {
 		id := r.PathValue("id")
 		s.mu.RLock()
 		_, ok := s.state.MovieByID[id]
+		ok = ok && !s.hiddenLocked(r, id)
 		s.mu.RUnlock()
 		if !ok {
 			return api.NotFound("image not found")
@@ -31,6 +32,7 @@ func (s *Server) seriesImage(kind string) api.HandlerFunc {
 		id := r.PathValue("id")
 		s.mu.RLock()
 		_, ok := s.state.SeriesByID[id]
+		ok = ok && !s.hiddenLocked(r, id)
 		s.mu.RUnlock()
 		if !ok {
 			return api.NotFound("image not found")
@@ -44,6 +46,7 @@ func (s *Server) seasonImage(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	s.mu.RLock()
 	_, ok := s.state.SeasonByID[id]
+	ok = ok && !s.hiddenLocked(r, id)
 	s.mu.RUnlock()
 	if !ok {
 		return api.NotFound("image not found")
@@ -55,6 +58,7 @@ func (s *Server) episodeImage(w http.ResponseWriter, r *http.Request) error {
 	id := r.PathValue("id")
 	s.mu.RLock()
 	_, ok := s.state.EpisodeByID[id]
+	ok = ok && !s.hiddenLocked(r, id)
 	s.mu.RUnlock()
 	if !ok {
 		return api.NotFound("image not found")

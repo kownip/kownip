@@ -5,11 +5,25 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
 )
 
-// mockToken is the fixed session token the mock accepts.
+// mockToken is the session token of the default administrator, alice. Every
+// other fixture user signs in with "mock-token-<username>".
 const mockToken = "mock-token"
+
+// mockTokenFor returns the session token the mock issues to u.
+func mockTokenFor(u fixtures.User) string {
+	if u.ID == fixtures.AdminUserID {
+		return mockToken
+	}
+	return mockToken + "-" + u.Username
+}
+
+func toMockUser(u fixtures.User) mockUser {
+	return mockUser{ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, IsAdmin: u.IsAdmin}
+}
 
 // mockSessionCookie is the cookie name the real server uses.
 const mockSessionCookie = "moss_session"
@@ -44,22 +58,30 @@ func (s *Server) login(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if req.Username == "" || req.Password == "" {
+	s.mu.RLock()
+	u, found := s.state.UserByName(req.Username)
+	var user fixtures.User
+	if found {
+		user = *u
+	}
+	s.mu.RUnlock()
+	if !found || user.Disabled || req.Password == "" {
 		return api.Errorf(http.StatusUnauthorized, "invalid_credentials", "invalid username or password")
 	}
+	token := mockTokenFor(user)
 	expiresAt := time.Now().UTC().Add(720 * time.Hour)
 	http.SetCookie(w, &http.Cookie{
 		Name:     mockSessionCookie,
-		Value:    mockToken,
+		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Expires:  expiresAt,
 	})
 	api.WriteJSON(w, http.StatusOK, mockLoginResponse{
-		Token:     mockToken,
+		Token:     token,
 		ExpiresAt: expiresAt,
-		User:      mockUserBody,
+		User:      toMockUser(user),
 	})
 	return nil
 }
@@ -78,24 +100,27 @@ func (s *Server) logout(w http.ResponseWriter, _ *http.Request) error {
 }
 
 func (s *Server) me(w http.ResponseWriter, r *http.Request) error {
-	if !mockSignedIn(r) {
+	u, ok := s.viewer(r)
+	if !ok {
 		return api.Errorf(http.StatusUnauthorized, "unauthenticated", "sign in required")
 	}
-	api.WriteJSON(w, http.StatusOK, mockUserBody)
+	api.WriteJSON(w, http.StatusOK, toMockUser(u))
 	return nil
 }
 
-// mockSignedIn reports whether the request carries the fixed mock token as a
-// bearer token or as the session cookie.
-func mockSignedIn(r *http.Request) bool {
+// mockRequestToken returns the bearer token or session cookie of the request,
+// or "".
+func mockRequestToken(r *http.Request) string {
 	if header := r.Header.Get("Authorization"); header != "" {
 		scheme, rest, _ := strings.Cut(header, " ")
 		if strings.EqualFold(scheme, "Bearer") {
-			return strings.TrimSpace(rest) == mockToken
+			return strings.TrimSpace(rest)
 		}
 	}
-	cookie, err := r.Cookie(mockSessionCookie)
-	return err == nil && cookie.Value == mockToken
+	if cookie, err := r.Cookie(mockSessionCookie); err == nil {
+		return cookie.Value
+	}
+	return ""
 }
 
 // mockSetupCode is the fixed setup code the mock accepts.

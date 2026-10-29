@@ -76,9 +76,10 @@ func parsePage(r *http.Request) (limit int, offset int, search string, err error
 func (s *Server) listTitles(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	lib := s.state.LibraryByID[r.PathValue("id")]
+	hidden := lib != nil && !s.canSeeLocked(r, lib.ID)
 	s.mu.RUnlock()
 	switch {
-	case lib == nil:
+	case lib == nil || hidden:
 		return api.NotFound("library not found")
 	case lib.Kind == "shows":
 		return s.listSeriesTitles(w, r)
@@ -95,7 +96,7 @@ func (s *Server) listMovieTitles(w http.ResponseWriter, r *http.Request) error {
 	libraryID := r.PathValue("id")
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.state.LibraryByID[libraryID] == nil {
+	if s.state.LibraryByID[libraryID] == nil || !s.canSeeLocked(r, libraryID) {
 		return api.NotFound("library not found")
 	}
 	rows := make([]fixtures.Movie, 0, len(s.state.Movies))
@@ -134,7 +135,7 @@ func (s *Server) listSeriesTitles(w http.ResponseWriter, r *http.Request) error 
 	libraryID := r.PathValue("id")
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.state.LibraryByID[libraryID] == nil {
+	if s.state.LibraryByID[libraryID] == nil || !s.canSeeLocked(r, libraryID) {
 		return api.NotFound("library not found")
 	}
 	rows := make([]fixtures.Series, 0, len(s.state.Series))
@@ -168,7 +169,7 @@ func (s *Server) getMovie(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	m := s.state.MovieByID[r.PathValue("id")]
-	if m == nil {
+	if m == nil || !s.canSeeLocked(r, m.LibraryID) {
 		return api.NotFound("movie not found")
 	}
 	out := *m
@@ -191,7 +192,7 @@ func (s *Server) getSeries(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ser := s.state.SeriesByID[r.PathValue("id")]
-	if ser == nil {
+	if ser == nil || !s.canSeeLocked(r, ser.LibraryID) {
 		return api.NotFound("series not found")
 	}
 	out := *ser
@@ -218,7 +219,7 @@ func (s *Server) listEpisodes(w http.ResponseWriter, r *http.Request) error {
 	seasonID := r.PathValue("id")
 	s.mu.RLock()
 	defer s.mu.RUnlock()
-	if s.state.SeasonByID[seasonID] == nil {
+	if s.state.SeasonByID[seasonID] == nil || s.hiddenLocked(r, seasonID) {
 		return api.NotFound("season not found")
 	}
 	episodes := s.state.EpisodesOfSeason(seasonID)
@@ -248,7 +249,7 @@ func (s *Server) getEpisode(w http.ResponseWriter, r *http.Request) error {
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	ep := s.state.EpisodeByID[r.PathValue("id")]
-	if ep == nil {
+	if ep == nil || !s.canSeeLocked(r, ep.LibraryID) {
 		return api.NotFound("episode not found")
 	}
 	out := *ep
