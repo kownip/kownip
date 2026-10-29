@@ -13,54 +13,9 @@
   .title-row { flex-direction: column; gap: 10px; margin-bottom: 12px; }
 }
 
-.panels { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); align-items: start; }
 .panel-error { color: var(--pill-negative-ink); }
 .pill { display: inline-block; padding: 0 10px; border-radius: var(--radius-control); font-size: var(--fs-xs); font-weight: 500; }
 .pill.positive { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
 .pill.negative { background: var(--pill-negative-bg); color: var(--pill-negative-ink); }
 .pill.warning { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
 .pill.neutral { background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); }
-
-@media (max-width: 860px) {
-  .panels { grid-template-columns: minmax(0, 1fr); }
-}
-
-.tiles { display: grid; grid-template-columns: repeat(auto-fill, minmax(190px, 1fr)); gap: var(--gap); margin-bottom: var(--gap); }
-
-/* Playing now: a ghost table with visible columns and a dashed empty state */
-.streams { width: 100%; border-collapse: collapse; }
-.streams th {
-  padding: 0 12px 10px;
-  text-align: left;
-  font-weight: 400;
-  font-size: var(--fs-xs);
-  color: var(--faint);
-  border-bottom: 1px solid var(--surface-line);
-}
-.streams th:first-child { padding-left: 0; }
-.streams th:last-child { padding-right: 0; }
-.streams td { padding: 12px 0 0; border: 0; }
-.streams-empty {
-  display: flex;
-  align-items: center;
-  justify-content: center;
-  min-height: 52px;
-  padding: 14px 16px;
-  text-align: center;
-  border: 1px dashed var(--surface-line);
-  border-radius: var(--radius-nested);
-  color: var(--muted);
-  font-size: var(--fs-sm);
-}
-
-/* Server load: a ghost line graph (axes only) and a legend */
-.load-graph { display: block; width: 100%; height: 200px; }
-.load-graph .grid { stroke: var(--surface-faint); }
-.load-graph .axis { stroke: var(--surface-line); }
-.load-legend { display: flex; flex-wrap: wrap; gap: 8px 20px; margin: 14px 0 12px; }
-.load-key { display: inline-flex; align-items: center; gap: 8px; color: var(--muted); font-size: var(--fs-xs); }
-.load-swatch { width: 10px; height: 10px; border-radius: 3px; border: 1px solid var(--muted); flex: none; }
-
-@media (max-width: 860px) {
-  .load-graph { height: 140px; }
-}

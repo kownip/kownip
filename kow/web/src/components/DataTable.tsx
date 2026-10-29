@@ -6,6 +6,7 @@
    a focusable role="separator" is an ARIA window splitter, and a selectable table row is a standard
    grid affordance; both need keys and focus even though the elements are not natively interactive. */
 
+import { SkeletonBar } from './Skeleton'
 import {
   useEffect,
   useLayoutEffect,
@@ -458,7 +459,7 @@ export function DataTable<Row, Id extends string = string>({
             Array.from({ length: loadingRows }, (_, index) => (
               <tr key={`skeleton-${index}`}>
                 <td colSpan={Math.max(1, visible.length)}>
-                  <span className="sk" style={{ width: '60%' }} />
+                  <SkeletonBar width="60%" />
                 </td>
               </tr>
             ))}

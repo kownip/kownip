@@ -120,6 +120,39 @@ title, version, servers, the pinned-contract note), then the reference itself.
 - The back control is the shared `.btn`. The parameters table is a read-only spec table, not a
   `DataTable`: it has no sort, selection or row actions, so it scrolls inside its own box instead.
 
+## Dashboard
+
+`web/src/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
+toolbar and no table: a title with the age of the data, one status band, then two columns. Its
+shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every figure is moss's.
+
+- Title: `h1` "Dashboard" with "Updated <time>" at the right, the age in words ("3 min ago",
+  ticking through `useNow`), the full date in the tooltip. Two days old or more, the date.
+- Status band (`Surface`, full width): the database as a `pill` (positive or negative, never colour
+  alone), then moss's version, API spec and uptime as a short definition list.
+- Wide column (left, 1fr): **Needs attention** first, then **Running jobs** (the shared `ProgressBar`
+  per job, linking to `/jobs/:id`), **Libraries** (name, counts, last scan and the warning pills, each
+  name linking to `/libraries/:id`, six rows then "All N libraries"), and **Recent jobs** (five rows,
+  then "All jobs"). Rows link to where a thing is fixed.
+- Narrow column (340px, right): **Totals** (four `Tile`s: video files, not probed, not matched, running
+  jobs), **Recent activity** (eight events, then "N more events not shown here"; moss's dropped count
+  still shows below), and **Not available from moss yet**.
+- Attention rows come from the data only. A failed job, failed scan files, failed metadata lookups,
+  unprobed and unmatched items (each linking to its job or library), and an unhealthy database. A
+  section moss could not build is an attention row too, so "Nothing needs attention." is never said
+  about data KOW does not have. With nothing to attend to, it says so in one line.
+- Not available: one dashed `Surface` (`pending`) that names each gap and the MOSS-REQUESTS.md section
+  it waits on. No ghost chart or table.
+- States: a skeleton of the real shape while the first response comes (`role="status"`, not a bare
+  "Loading…"); a full error inside the page; partial failures in place (libraries missing, counts
+  missing, each named in attention and in its own panel); empty lists keep their panel and say what
+  is missing. An empty jobs list after a moss restart is "since moss last started", never "nothing ever ran".
+- Phone (860px and under): one column in this order: status, attention, totals, running jobs,
+  libraries, recent jobs, activity, not available. The side and main columns are `display: contents`
+  there, so the order is set on each section.
+- Page CSS: `Dashboard.css` (layout, status band, skeleton). The pills and the title row stay in
+  `pages.css`, which other pages share.
+
 ## Rail, tab bar and the magnifier
 
 Any bar of navigation items (the rail, the phone tab bar, a page's tabs) uses the magnifier, so it behaves the
@@ -162,6 +195,8 @@ open, open means free to collapse, and its tooltip names the action (persisted a
   Add new icons there, in that style; a new icon next to the select-all or scan icons should
   look like it was drawn by the same hand (same corner radius, same weight).
 - Pills, progress, rows, tiles: the components in `components/`.
+- Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading
+  state keeps its real layout and puts one `SkeletonBar` per value or line; it does not add its own grey bar.
 - Drawers and confirmations: `Drawer`, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
