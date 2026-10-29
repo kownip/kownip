@@ -20,7 +20,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     return (
       <AuthCard
         title="Admins only"
-        lead={`${state.user.display_name || state.user.username} can't manage this server. KOW is for the person running moss; use a playback app to watch.`}
+        lead={`${state.user.display_name || state.user.username} can't manage this server. KOW is for the person running the server; use a playback app to watch.`}
       >
         <div className="auth-form">
           <button type="button" className="btn" onClick={() => void signOut()}>Sign out</button>

@@ -54,7 +54,7 @@ test('safeNext keeps in-app paths and sends everything else home', () => {
 test('loginError never says which part was wrong and reads Retry-After', () => {
   expect(loginError(new ApiError(401, 'invalid_credentials', 'x'))).toBe('Wrong username or password.')
   expect(loginError(new ApiError(429, 'too_many_attempts', 'x', undefined, 30))).toContain('30 seconds')
-  expect(loginError(new TypeError('network'))).toContain('moss is reachable')
+  expect(loginError(new TypeError('network'))).toContain('server is reachable')
 })
 
 test('a signed-out visit to a page lands on the login page', async () => {

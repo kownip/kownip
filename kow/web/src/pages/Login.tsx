@@ -22,7 +22,7 @@ export function loginError(err: unknown): string {
       return err.retryAfter ? `Too many attempts. Try again in ${err.retryAfter} seconds.` : 'Too many attempts. Try again in a while.'
     }
   }
-  return 'Could not sign in. Check that moss is reachable and try again.'
+  return 'Could not sign in. Check that the server is reachable and try again.'
 }
 
 export function Login() {
@@ -53,7 +53,7 @@ export function Login() {
   }
 
   return (
-    <AuthCard title="Sign in" lead="Use your moss account.">
+    <AuthCard title="Sign in" lead="Use your account to continue.">
       <form className="auth-form" onSubmit={submit}>
         <div className="auth-field">
           <label htmlFor={`${id}-username`}>Username</label>
