@@ -287,7 +287,9 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 
 ## Motion
 
-- 150ms, opacity and background colour only. No scale, no bounce.
+- Smooth and slightly springy. Curves are `--ease-*` tokens and durations `--dur-*` tokens in
+  `tokens/kow.css`; the full rules, the table of which to use when, and the checklist are in
+  `MOTION.md`. No raw `ease`, `cubic-bezier()` or millisecond values in components.
 - Motion marks change: a value updating, a job moving state. Nothing animates at
   rest.
 - `prefers-reduced-motion`: no transitions except instant colour change.

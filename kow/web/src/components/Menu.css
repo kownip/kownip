@@ -21,7 +21,7 @@
   display: grid;
   gap: 2px;
   align-content: start;
-  animation: menu-pop 140ms cubic-bezier(0.22, 1, 0.36, 1);
+  animation: menu-pop var(--dur-fast) var(--ease-out);
   transform-origin: top right;
   scrollbar-width: thin;
   scrollbar-color: var(--control) transparent;
@@ -52,7 +52,7 @@
   overflow: hidden;
   text-overflow: ellipsis;
   cursor: pointer;
-  transition: background-color 120ms ease, color 120ms ease;
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
 
 .menu [role="menuitem"]:hover,

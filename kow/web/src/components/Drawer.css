@@ -1,10 +1,10 @@
 /* A right-side glass panel. Component styles like Menu.css: tokens only, no page scope. Content
    styles live with the page that fills the panel. */
-.drawer-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim); animation: drawer-fade 160ms ease-out; }
+.drawer-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim); animation: drawer-fade var(--dur-fast) var(--ease-out); }
 /* Chrome, so heavy glass (the sheet role): a near-opaque frosted panel that floats inset from the
    window edge like the header, with the page dimmed behind it. It sits on the body (a portal), above the
    header. One hairline under the title; the body scrolls beneath it. */
-.drawer { position: fixed; z-index: 51; top: var(--drawer-inset); right: var(--drawer-inset); bottom: var(--drawer-inset); width: min(var(--drawer-w), calc(100vw - 2 * var(--drawer-inset))); display: flex; flex-direction: column; overflow: hidden; animation: drawer-in 200ms cubic-bezier(0.22, 1, 0.36, 1); }
+.drawer { position: fixed; z-index: 51; top: var(--drawer-inset); right: var(--drawer-inset); bottom: var(--drawer-inset); width: min(var(--drawer-w), calc(100vw - 2 * var(--drawer-inset))); display: flex; flex-direction: column; overflow: hidden; animation: drawer-in var(--dur-base) var(--ease-out); }
 .drawer:focus { outline: 0; }
 .drawer:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
 .drawer-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 12px 12px 24px; flex: none; border-bottom: 1px solid var(--surface-line); }

@@ -1,0 +1,71 @@
+# KOW motion
+
+Every animation in KOW should feel smooth and slightly springy, never linear and never
+the browser default. Curves come from [easingwizard.com](https://easingwizard.com) (Bézier,
+Spring, Overshoot families), stored as tokens in `tokens/kow.css`.
+
+## The rule
+
+1. **Never write `ease`, `ease-in`, `ease-out`, `ease-in-out` or `linear`** as a timing function,
+   and never write a raw `cubic-bezier(...)` or `linear(...)` in a component. Use an `--ease-*`
+   token.
+2. **Never write a raw duration** in a transition or animation. Use a `--dur-*` token.
+3. **Every motion-affecting rule is covered by `prefers-reduced-motion`.** `base.css` already
+   disables all transitions and animations globally; don't undo that.
+4. **Animate `transform`, `translate`, `scale`, `opacity` and colours.** Not `width`, `height`,
+   `top`, `left`, except where a component already does (grid columns in `AppShell`, pill width in
+   `Tabs`).
+5. Motion marks change: something arriving, leaving, moving or being toggled. Nothing animates at
+   rest. Hover must not restyle, only expand (see `Magnifier`).
+
+## Tokens
+
+| Token | Curve | Use for |
+|---|---|---|
+| `--ease-out` | `0.22, 1, 0.36, 1` | **Default.** Things arriving: drawers, pages, menus, fades in |
+| `--ease-in-out` | `0.32, 0.72, 0, 1` | Things travelling between two places: sliding pills, header hide/show, layout shifts |
+| `--ease-soft` | `0.33, 1, 0.68, 1` | Quiet changes: tooltips, hover colour, exits |
+| `--ease-overshoot` | `0.34, 1.56, 0.64, 1` | A small pop: toggles snapping on, a lock closing, badges appearing |
+| `--ease-elastic` | `0.32, 1.4, 0.5, 1` | Lively scale: magnifier lens, icon growth, press release |
+| `--ease-spring` | `linear()` spring | Rare hero moments that should visibly wobble. Max one per screen |
+
+| Token | Value | Use for |
+|---|---|---|
+| `--dur-fast` | 150ms | Colour, opacity, hover |
+| `--dur-base` | 220ms | Small movement, tooltips, toggles |
+| `--dur-slow` | 380ms | Pills and layout shifts that travel a distance |
+
+`--ease-spring` is a hand-approximated spring (replace it with an easingwizard.com export if it looks off) written as a `linear()` easing, so it needs a longer duration than the Béziers
+(`--dur-slow` or more) to show its settles. Browsers without `linear()` drop the declaration;
+put a Bézier fallback on the line before it.
+
+## Choosing
+
+- Entering → `--ease-out`. Leaving → `--ease-soft`, shorter than the entrance.
+- Moving a thing from A to B → `--ease-in-out`.
+- Toggling or confirming something small → `--ease-overshoot`.
+- Scaling in response to the pointer → `--ease-elastic`.
+- Colour and opacity only → `--ease-soft` at `--dur-fast`. No overshoot on colour: it can't
+  overshoot visibly and looks like a flicker.
+- Keep overshoot to roughly 10% past the target (scale 1 → 1.1 at most for UI). More reads as a toy.
+- Pointer-tracking motion (scrub, drag) has no transition while the pointer is down; the
+  transition returns on release.
+
+## Adding a new curve
+
+Design it at easingwizard.com, then add it to `tokens/kow.css` as `--ease-<name>` with a comment
+saying what it is for, and add a row to the table above. Do not paste a one-off curve into a
+component. If the existing tokens fit, use them.
+
+## Checklist before calling an animation done
+
+- [ ] Timing function is an `--ease-*` token, duration a `--dur-*` token.
+- [ ] Looks right at 390px and desktop width, watched in a browser, not just read in CSS.
+- [ ] Reduced motion leaves the final state reachable with no animation.
+- [ ] Interrupting it (hover out mid-way, toggling twice quickly) doesn't jump.
+
+## Existing code to migrate
+
+Older rules use raw values (`150ms ease`, `cubic-bezier(0.32, 0.72, 0, 1)` and so on). When you
+touch one, swap it for the matching token; don't do a drive-by rewrite of files you aren't
+otherwise changing.

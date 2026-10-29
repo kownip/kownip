@@ -1,5 +1,5 @@
 .app { position: relative; z-index: 1; display: grid; grid-template-columns: var(--rail, var(--rail-w)) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100svh; }
-.app.anim { transition: grid-template-columns 220ms cubic-bezier(0.22, 1, 0.36, 1); }
+.app.anim { transition: grid-template-columns var(--dur-base) var(--ease-out); }
 .app[data-rail="open"] { --rail: var(--rail-w-open); }
 
 /* the page scrolls inside the canvas; the top 28px fades out so no text reaches the header */
@@ -18,5 +18,5 @@
   .canvas { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
 }
 
-.page { animation: page-in 180ms ease-out; }
+.page { animation: page-in var(--dur-base) var(--ease-out); }
 @keyframes page-in { from { opacity: 0; } to { opacity: 1; } }

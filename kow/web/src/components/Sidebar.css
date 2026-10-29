@@ -2,16 +2,16 @@
 .rail { grid-row: 2; grid-column: 1; position: relative; z-index: 2; min-width: 0; margin: 8px 0 0; padding: 12px 0 0; border-right: 1px solid var(--mat-rail-line); }
 .rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; }
 .rail-list li.gap { height: 1px; width: 20px; margin: 10px auto; background: var(--glass-line); }
-.rail-list a { position: relative; display: grid; place-items: center; height: 44px; margin: 0 16px; border: 1px solid transparent; border-radius: var(--radius-chrome); color: var(--muted); transition: color 150ms ease, background-color 150ms ease, scale 320ms cubic-bezier(0.32, 1.4, 0.5, 1); }
+.rail-list a { position: relative; display: grid; place-items: center; height: 44px; margin: 0 16px; border: 1px solid transparent; border-radius: var(--radius-chrome); color: var(--muted); transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
 .rail-list a:hover { color: var(--text); background: var(--mat-chrome-live, var(--mat-control-fill)) var(--mat-chrome-solid, var(--mat-control-fallback)); -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none); backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none); border-color: var(--mat-control-line); box-shadow: inset 0 1px 0 var(--mat-control-edge); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
 .rail-list a[aria-current="page"] { color: var(--accent); }
 /* The current page is one capsule that slides down the rail to the chosen tab, as the phone bar's slides across. */
 .rail-pill { display: block; position: absolute; top: 0; left: 0; width: calc(100% - 32px); height: var(--pill-h, 0); border: 1px solid var(--mat-rail-line); border-radius: var(--mat-rail-radius); background: var(--mat-chrome-live, rgba(255, 255, 255, 0.14)) var(--mat-chrome-solid, var(--mat-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-rail-edge); translate: 16px var(--pill-y, 0); opacity: var(--pill-on, 0); scale: 1; pointer-events: none; }
-.rail[data-ready] .rail-pill { transition: translate 380ms cubic-bezier(0.32, 0.72, 0, 1), height 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms ease, scale 200ms ease-out, background-color 200ms ease, box-shadow 200ms ease; }
+.rail[data-ready] .rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), height var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
 .rail-list svg { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 .rail-list .lbl { display: none; }
 .rail-list li.more { display: none; }
-.rail-list .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms ease, visibility 0s 150ms; z-index: 30; }
+.rail-list .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft), visibility 0s var(--dur-fast); z-index: 30; }
 .rail-list a:hover .tip, .rail-list a:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
 
 .app[data-rail="open"] .rail-list a { display: flex; justify-content: flex-start; gap: 12px; padding: 0 13px; }
@@ -24,10 +24,10 @@
 @media (min-width: 861px) {
   .rail { -webkit-user-select: none; user-select: none; }
   .rail[data-scrub] { cursor: grabbing; }
-  .rail[data-scrub] .rail-pill { scale: 1.1 1.14; transform: scale(var(--pill-sx, 1), var(--pill-sy, 1)); transition: scale 320ms cubic-bezier(0.32, 1.4, 0.5, 1), background-color 200ms ease, box-shadow 200ms ease; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); } /* material-allow: the scrub lens, a lens over the rail, not a material role */
+  .rail[data-scrub] .rail-pill { scale: 1.1 1.14; transform: scale(var(--pill-sx, 1), var(--pill-sy, 1)); transition: scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); } /* material-allow: the scrub lens, a lens over the rail, not a material role */
   .rail[data-scrub] .rail-list a { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); scale: calc(1 + var(--mag, 0) * 0.14); transition: none; background: none; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
   .rail[data-scrub] .rail-list svg { scale: calc(1 + var(--mag, 0) * 0.16); }
-  .rail-list svg { transition: scale 260ms cubic-bezier(0.32, 1.4, 0.5, 1); }
+  .rail-list svg { transition: scale var(--dur-base) var(--ease-elastic); }
 }
 
 /* The lock sits at the foot of the rail, in the same box as a destination. */
@@ -36,7 +36,7 @@
   /* The wide rail is a boxless column, not a floating bar: only the phone bar paints the rail role. */
   .rail[data-material="rail"] { border: 0; border-right: 1px solid var(--mat-rail-line); border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
 }
-.rail-toggle { position: relative; display: grid; place-items: center; height: 44px; margin: auto 16px 16px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-chrome); background: none; color: var(--muted); font: inherit; cursor: pointer; transition: color 150ms ease, background-color 150ms ease; }
+.rail-toggle { position: relative; display: grid; place-items: center; height: 44px; margin: auto 16px 16px; padding: 0; border: 1px solid transparent; border-radius: var(--radius-chrome); background: none; color: var(--muted); font: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft); }
 .rail-toggle:hover { color: var(--text); background: var(--mat-control-fill); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); border-color: var(--mat-control-line); box-shadow: inset 0 1px 0 var(--mat-control-edge); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
 /* Locked: the padlock is shut and wears the accent; the hover fill above stays, the ink stays accent. */
 .rail-toggle[aria-pressed="true"] { color: var(--accent); }
@@ -45,9 +45,9 @@
 /* The shackle is the only part that moves: it lifts and tilts away from the body when the rail is free to
    collapse, and drops back with a small overshoot when it is pinned open. transform-box/explicit origin keep
    the pivot on the shackle's left base in the icon's own 20-unit space. */
-.rail-toggle .shackle { transform-box: view-box; transform-origin: 7.5px 9px; transform: translateY(-1.8px) rotate(-14deg); transition: transform 220ms cubic-bezier(0.33, 1, 0.68, 1); }
-.rail-toggle[aria-pressed="true"] .shackle { transform: none; transition: transform 240ms cubic-bezier(0.34, 1.56, 0.64, 1); }
-.rail-toggle .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 150ms ease; }
+.rail-toggle .shackle { transform-box: view-box; transform-origin: 7.5px 9px; transform: translateY(-1.8px) rotate(-14deg); transition: transform var(--dur-base) var(--ease-soft); }
+.rail-toggle[aria-pressed="true"] .shackle { transform: none; transition: transform var(--dur-base) var(--ease-overshoot); }
+.rail-toggle .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); }
 .rail-toggle:hover .tip, .rail-toggle:focus-visible .tip { opacity: 1; visibility: visible; }
 /* Wide rail: the same 13px inset as a destination, so the padlock lines up under the nav icons. No label, so
    unlike a destination it keeps its tooltip in the wide state: that is the only visible wording it has. */
@@ -68,26 +68,26 @@
      brightens. */
   .app .rail-list a[aria-current="page"], .app[data-rail="open"] .rail-list a[aria-current="page"] { color: var(--accent); }
   .rail-pill { display: block; position: absolute; top: 6px; left: 0; width: var(--pill-w, 0); height: 54px; border: 1px solid var(--mat-control-edge); border-radius: 27px; background: var(--mat-chrome-live, rgba(255, 255, 255, 0.16)) var(--mat-chrome-solid, var(--mat-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-control-edge); translate: var(--pill-x, 0) 0; opacity: var(--pill-on, 0); pointer-events: none; }
-  .rail[data-ready] .rail-pill { transition: translate 380ms cubic-bezier(0.32, 0.72, 0, 1), width 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms ease; }
-  .rail-list a { transition: color 260ms ease; }
+  .rail[data-ready] .rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
+  .rail-list a { transition: color var(--dur-base) var(--ease-soft); }
   /* Scrubbing: the capsule becomes a lens. It rises out of the bar, follows the finger without easing
      (only its size is animated), and the tab under it is magnified and the rest quiet down. */
   .rail { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
   .rail-list a { -webkit-touch-callout: none; -webkit-user-drag: none; }
   .rail-pill { scale: 1; }
-  .rail[data-ready] .rail-pill { transition: translate 380ms cubic-bezier(0.32, 0.72, 0, 1), width 380ms cubic-bezier(0.32, 0.72, 0, 1), opacity 200ms ease, scale 200ms ease-out, background-color 200ms ease, box-shadow 200ms ease; }
+  .rail[data-ready] .rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
   .rail[data-scrub] .rail-pill {
     scale: 1.32 1.5;
     transform: scale(var(--pill-sx, 1), var(--pill-sy, 1));
-    transition: scale 320ms cubic-bezier(0.32, 1.4, 0.5, 1), background-color 200ms ease, box-shadow 200ms ease;
+    transition: scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft);
     background: rgba(255, 255, 255, 0.1);
     border-color: rgba(255, 255, 255, 0.4);
     -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); /* material-allow: the scrub lens, a lens over the bar, not a material role */
     backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); /* material-allow: the scrub lens, a lens over the bar, not a material role */
     box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 14px 32px -10px rgba(0, 0, 0, 0.65);
   }
-  .rail-list svg { transition: scale 260ms cubic-bezier(0.32, 1.4, 0.5, 1); }
-  .rail-list a { transition: color 260ms ease, scale 320ms cubic-bezier(0.32, 1.4, 0.5, 1); }
+  .rail-list svg { transition: scale var(--dur-base) var(--ease-elastic); }
+  .rail-list a { transition: color var(--dur-base) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
   /* While scrubbing, each tab is magnified and tinted by --mag (0 to 1, set per frame from how near the lens
      is), so the size follows the lens smoothly instead of switching tab by tab. Letting go eases it back
      with the same bounce. */
@@ -101,8 +101,8 @@
 /* Scrolling down fades the tab bar out with the header; scrolling up brings both back. It stays while
    one of its tabs has focus. Hidden, it cannot be tapped. */
 @media (max-width: 860px) {
-  .rail { transition: opacity 260ms ease, visibility 0s; }
-  .app[data-header="hidden"] .rail:not(:focus-within) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity 260ms ease, visibility 0s 260ms; }
+  .rail { transition: opacity var(--dur-base) var(--ease-soft), visibility 0s; }
+  .app[data-header="hidden"] .rail:not(:focus-within) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-base) var(--ease-soft), visibility 0s var(--dur-base); }
 }
 @media (max-width: 860px) and (prefers-reduced-motion: reduce) { .rail { transition: none !important; } }
 
