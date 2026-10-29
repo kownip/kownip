@@ -96,6 +96,21 @@ func (e *env) signIn(username string, admin bool) string {
 	return session.Token
 }
 
+// signIn2 opens another session for an existing user.
+func (e *env) signIn2(username string) string {
+	e.t.Helper()
+	ctx := context.Background()
+	user, err := e.app.Users.ByUsername(ctx, username)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	session, err := e.app.Users.CreateSession(ctx, user.ID, time.Hour)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return session.Token
+}
+
 type obj = map[string]any
 
 // call sends a request and decodes the JSON response (nil body for no payload).
@@ -220,7 +235,9 @@ func TestRoutes(t *testing.T) {
 		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
 		"GET /api/v1/continue-watching",
 		"POST /api/v1/auth/login", "POST /api/v1/auth/logout", "GET /api/v1/auth/me",
-		"GET /api/v1/auth/setup", "POST /api/v1/auth/setup",
+		"GET /api/v1/auth/setup", "POST /api/v1/auth/setup", "POST /api/v1/auth/password",
+		"GET /api/v1/admin/users", "POST /api/v1/admin/users",
+		"GET /api/v1/admin/users/{id}", "PATCH /api/v1/admin/users/{id}",
 		"GET /api/v1/activity", "GET /api/v1/admin/dashboard",
 		"GET /api/v1/admin/config", "PATCH /api/v1/admin/config",
 		"GET /api/v1/admin/metrics",

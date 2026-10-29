@@ -1414,6 +1414,173 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/auth/password:
+    post:
+      operationId: changePassword
+      summary: Change your own password
+      description: |
+        Needs the current password. Ends every other session of the caller
+        and keeps the one that made the request. A wrong current password
+        counts toward the same limiter as `login` (429 `too_many_attempts`).
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [current_password, new_password]
+              properties:
+                current_password: { type: string, format: password }
+                new_password: { type: string, format: password, description: "At least 12 characters." }
+      responses:
+        "204":
+          description: Changed.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          description: Not signed in (`unauthenticated`), or the current password is wrong (`invalid_credentials`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/admin/users:
+    get:
+      operationId: listUsers
+      summary: List users
+      description: Ordered by username.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "200":
+          description: A page of users.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminUser" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+    post:
+      operationId: createUser
+      summary: Create a user
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string, description: "3-32 characters of a-z, 0-9, dot, underscore, dash." }
+                display_name: { type: string, description: "1-100 characters; defaults to the username." }
+                password: { type: string, format: password, description: "At least 12 characters." }
+                is_admin: { type: boolean, default: false }
+      responses:
+        "201":
+          description: Created.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400":
+          $ref: "#/components/responses/InvalidUser"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          description: The username is taken (`username_taken`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/users/{id}:
+    get:
+      operationId: getUser
+      summary: A user
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      responses:
+        "200":
+          description: The user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: updateUser
+      summary: Update a user
+      description: |
+        Any subset of the fields. Disabling a user or resetting the password
+        ends all of that user's sessions. A change that would leave no
+        enabled administrator (demoting or disabling the last one, yourself
+        included) answers 409 `last_admin`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Id"
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              properties:
+                display_name: { type: string }
+                is_admin: { type: boolean }
+                disabled: { type: boolean }
+                password: { type: string, format: password, description: "Resets the password." }
+      responses:
+        "200":
+          description: The updated user.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/AdminUser" }
+        "400":
+          $ref: "#/components/responses/InvalidUser"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The change would leave no enabled administrator (`last_admin`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -1511,6 +1678,14 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    InvalidUser:
+      description: |
+        A field is invalid (`invalid_user`); `error.details.field` names it:
+        `username`, `password` or `display_name`. Malformed JSON is
+        `invalid_json`.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     Unauthenticated:
       description: No valid session was presented (`unauthenticated`).
       content:
@@ -1592,6 +1767,18 @@ components:
         username: { type: string }
         display_name: { type: string }
         is_admin: { type: boolean }
+    AdminUser:
+      type: object
+      description: A user as an administrator sees it. Never carries credentials.
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        display_name: { type: string }
+        is_admin: { type: boolean }
+        disabled: { type: boolean }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
     LoginResponse:
       type: object
       required: [token, expires_at, user]

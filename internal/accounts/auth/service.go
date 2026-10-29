@@ -150,6 +150,27 @@ func (s *Service) Authenticate(ctx context.Context, token string) (Authenticated
 	return Authenticated{User: user, Session: session}, nil
 }
 
+// ChangePassword replaces the password of the user token belongs to, after
+// checking current. It revokes the user's other sessions and keeps this one.
+// A wrong current password counts toward the same limiter as login.
+func (s *Service) ChangePassword(ctx context.Context, token, current, password string) error {
+	session, user, err := s.users.LookupSession(ctx, token)
+	if err != nil {
+		return err
+	}
+	if retryAfter, blocked := s.limiter.Blocked(user.Username); blocked {
+		return &TooManyAttemptsError{RetryAfter: retryAfter}
+	}
+	if _, err := s.users.Verify(ctx, user.Username, current); err != nil {
+		if errors.Is(err, users.ErrInvalidCredentials) {
+			s.limiter.Fail(user.Username)
+		}
+		return err
+	}
+	s.limiter.Reset(user.Username)
+	return s.users.ChangePassword(ctx, user.ID, password, session.ID)
+}
+
 // Logout revokes the session token belongs to. An unknown or invalid token is
 // not an error.
 func (s *Service) Logout(ctx context.Context, token string) error {

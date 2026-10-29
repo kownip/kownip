@@ -20,6 +20,7 @@ import (
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/admin/streams"
+	"github.com/kownip/moss/internal/admin/useradmin"
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
@@ -61,6 +62,7 @@ func New(a *app.App) *Server {
 	settings.New(a.Settings, log).Routes(gated)
 	metricshistory.New(a.History, log).Routes(gated)
 	fs.New(log).Routes(gated)
+	useradmin.New(a.Users, log).Routes(gated)
 	streamsSection := streams.New(sessionViews{reg: a.Sessions, names: displayNames(a)}, log,
 		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
 	streamsSection.Routes(gated)
@@ -149,6 +151,10 @@ var adminRoutes = map[string]bool{
 	"GET /api/v1/admin/metrics":                    true,
 	"GET /api/v1/admin/streams":                    true,
 	"GET /api/v1/admin/fs":                         true,
+	"GET /api/v1/admin/users":                      true,
+	"POST /api/v1/admin/users":                     true,
+	"GET /api/v1/admin/users/{id}":                 true,
+	"PATCH /api/v1/admin/users/{id}":               true,
 	"GET /api/v1/activity":                         true,
 	"POST /api/v1/libraries":                       true,
 	"PATCH /api/v1/libraries/{id}":                 true,

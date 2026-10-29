@@ -34,6 +34,7 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("POST /api/v1/auth/login", api.Handle(h.login, h.log))
 	r.Handle("POST /api/v1/auth/logout", api.Handle(h.logout, h.log))
 	r.Handle("GET /api/v1/auth/me", api.Handle(h.me, h.log))
+	r.Handle("POST /api/v1/auth/password", api.Handle(h.password, h.log))
 	r.Handle("GET /api/v1/auth/setup", api.Handle(h.setupState, h.log))
 	r.Handle("POST /api/v1/auth/setup", api.Handle(h.setup, h.log))
 }
@@ -43,6 +44,38 @@ type setupRequest struct {
 	Username    string `json:"username"`
 	DisplayName string `json:"display_name"`
 	Password    string `json:"password"`
+}
+
+type passwordRequest struct {
+	CurrentPassword string `json:"current_password"`
+	NewPassword     string `json:"new_password"`
+}
+
+// password changes the caller's own password. Other sessions end; this one
+// stays.
+func (h *Handler) password(w http.ResponseWriter, r *http.Request) error {
+	var req passwordRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	token, _ := tokenFrom(r)
+	err := h.svc.ChangePassword(r.Context(), token, req.CurrentPassword, req.NewPassword)
+	var tooMany *TooManyAttemptsError
+	switch {
+	case errors.As(err, &tooMany):
+		w.Header().Set("Retry-After", strconv.Itoa(int(math.Ceil(tooMany.RetryAfter.Seconds()))))
+		return api.Errorf(http.StatusTooManyRequests, "too_many_attempts", "too many failed attempts; try again later")
+	case errors.Is(err, users.ErrNotFound):
+		return api.Errorf(http.StatusUnauthorized, "unauthenticated", "sign in required")
+	case errors.Is(err, users.ErrInvalidCredentials):
+		return api.Errorf(http.StatusUnauthorized, "invalid_credentials", "the current password is wrong")
+	case errors.Is(err, users.ErrInvalidPassword):
+		return api.BadRequest("invalid_password", "%s", err.Error())
+	case err != nil:
+		return err
+	}
+	w.WriteHeader(http.StatusNoContent)
+	return nil
 }
 
 func (h *Handler) setupState(w http.ResponseWriter, r *http.Request) error {

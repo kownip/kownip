@@ -54,7 +54,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 12.3 First-run setup (after 12.2)
 - [x] 12.4 Protect the API; `requireAdmin` checks `is_admin` (after 12.3)
 - [x] 12.5 Per-user progress, playback and streams (after 12.4)
-- [ ] 12.6 User admin endpoints and password change (after 12.5)
+- [x] 12.6 User admin endpoints and password change (after 12.5)
 - [ ] 12.7 Roles and access grants: store, migration 0006, admin endpoints (after 12.6)
 - [ ] 12.8 Enforce access on browse, search, detail, playback and progress (after 12.7)
 - [ ] V.1 Verify TMDB fixtures against the live API

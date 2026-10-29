@@ -8,6 +8,7 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"strings"
 	"sync"
 	"time"
 )
@@ -31,6 +32,10 @@ type Service struct {
 	// dummyHash is verified against when there is no real hash to check, so an
 	// unknown user costs the same time as a wrong password.
 	dummyHash string
+
+	// adminMu serialises changes that can remove an administrator, so the
+	// last-admin check and the write cannot interleave.
+	adminMu sync.Mutex
 
 	cacheMu sync.Mutex
 	cache   map[string]cachedSession // by token hash
@@ -66,6 +71,11 @@ func (s *Service) Create(ctx context.Context, username, displayName, password st
 	}
 	if err := ValidatePassword(password); err != nil {
 		return User{}, err
+	}
+	if displayName != "" {
+		if err := ValidateDisplayName(displayName); err != nil {
+			return User{}, err
+		}
 	}
 	hash, err := hashPassword(password)
 	if err != nil {
@@ -108,6 +118,118 @@ func (s *Service) List(ctx context.Context) ([]User, error) { return s.store.Lis
 
 // Count returns how many users exist.
 func (s *Service) Count(ctx context.Context) (int, error) { return s.store.CountUsers(ctx) }
+
+// ListPage returns up to limit users after afterUsername ("" for the first
+// page), ordered by username.
+func (s *Service) ListPage(ctx context.Context, afterUsername string, limit int) ([]User, error) {
+	return s.store.ListUsersPage(ctx, afterUsername, limit)
+}
+
+// Update is a partial change to a user; nil fields are left alone.
+type Update struct {
+	DisplayName *string
+	IsAdmin     *bool
+	Disabled    *bool
+	// Password resets the password.
+	Password *string
+}
+
+// Update validates and applies u to user id and returns the result. Input is
+// validated before anything is written. Disabling the user or resetting the
+// password revokes all of the user's sessions. A change that would leave no
+// enabled administrator reports ErrLastAdmin.
+func (s *Service) Update(ctx context.Context, id string, u Update) (User, error) {
+	if u.DisplayName != nil {
+		if err := ValidateDisplayName(*u.DisplayName); err != nil {
+			return User{}, err
+		}
+	}
+	if u.Password != nil {
+		if err := ValidatePassword(*u.Password); err != nil {
+			return User{}, err
+		}
+	}
+	s.adminMu.Lock()
+	defer s.adminMu.Unlock()
+
+	user, err := s.store.UserByID(ctx, id)
+	if err != nil {
+		return User{}, err
+	}
+	wasEnabledAdmin := user.IsAdmin && !user.Disabled
+	willBeEnabledAdmin := wasEnabledAdmin
+	if u.IsAdmin != nil || u.Disabled != nil {
+		isAdmin, disabled := user.IsAdmin, user.Disabled
+		if u.IsAdmin != nil {
+			isAdmin = *u.IsAdmin
+		}
+		if u.Disabled != nil {
+			disabled = *u.Disabled
+		}
+		willBeEnabledAdmin = isAdmin && !disabled
+	}
+	if wasEnabledAdmin && !willBeEnabledAdmin {
+		n, err := s.store.CountEnabledAdmins(ctx)
+		if err != nil {
+			return User{}, err
+		}
+		if n <= 1 {
+			return User{}, ErrLastAdmin
+		}
+	}
+
+	if u.DisplayName != nil {
+		if err := s.store.SetDisplayName(ctx, id, strings.TrimSpace(*u.DisplayName)); err != nil {
+			return User{}, err
+		}
+	}
+	if u.IsAdmin != nil {
+		if err := s.store.SetAdmin(ctx, id, *u.IsAdmin); err != nil {
+			return User{}, err
+		}
+	}
+	if u.Disabled != nil {
+		if err := s.store.SetDisabled(ctx, id, *u.Disabled); err != nil {
+			return User{}, err
+		}
+	}
+	revoke := u.Disabled != nil && *u.Disabled
+	if u.Password != nil {
+		hash, err := hashPassword(*u.Password)
+		if err != nil {
+			return User{}, err
+		}
+		if err := s.store.SetPasswordHash(ctx, id, hash); err != nil {
+			return User{}, err
+		}
+		revoke = true
+	}
+	if revoke {
+		if err := s.store.RevokeUserSessions(ctx, id, s.now()); err != nil {
+			return User{}, err
+		}
+	}
+	s.evictUser(id)
+	return s.store.UserByID(ctx, id)
+}
+
+// ChangePassword replaces the password of user id and revokes every session
+// except keepSessionID. The caller has already checked the old password.
+func (s *Service) ChangePassword(ctx context.Context, id, password, keepSessionID string) error {
+	if err := ValidatePassword(password); err != nil {
+		return err
+	}
+	hash, err := hashPassword(password)
+	if err != nil {
+		return err
+	}
+	if err := s.store.SetPasswordHash(ctx, id, hash); err != nil {
+		return err
+	}
+	err = s.store.RevokeOtherSessions(ctx, id, keepSessionID, s.now())
+	s.evictUser(id)
+	return err
+}
 
 // SetPassword validates password and replaces the stored hash of user id.
 func (s *Service) SetPassword(ctx context.Context, id, password string) error {

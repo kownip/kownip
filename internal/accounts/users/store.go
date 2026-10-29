@@ -121,6 +121,56 @@ func (s *Store) ListUsers(ctx context.Context) ([]User, error) {
 	return out, nil
 }
 
+// ListUsersPage returns up to limit users whose username sorts after
+// afterUsername ("" for the first page), ordered by username.
+func (s *Store) ListUsersPage(ctx context.Context, afterUsername string, limit int) ([]User, error) {
+	query := db.Rebind(s.db, "SELECT "+userColumns+" FROM users WHERE username > ? ORDER BY username LIMIT ?")
+	rows, err := s.db.QueryContext(ctx, query, afterUsername, limit)
+	if err != nil {
+		return nil, fmt.Errorf("users: list users page: %w", err)
+	}
+	defer rows.Close()
+
+	var out []User
+	for rows.Next() {
+		u, err := scanUser(rows)
+		if err != nil {
+			return nil, fmt.Errorf("users: scan user: %w", err)
+		}
+		out = append(out, u)
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("users: list users page: %w", err)
+	}
+	return out, nil
+}
+
+// CountEnabledAdmins returns how many users are administrators and not disabled.
+func (s *Store) CountEnabledAdmins(ctx context.Context) (int, error) {
+	var n int
+	query := db.Rebind(s.db, "SELECT COUNT(*) FROM users WHERE is_admin = ? AND disabled = ?")
+	if err := s.db.QueryRowContext(ctx, query, true, false).Scan(&n); err != nil {
+		return 0, fmt.Errorf("users: count admins: %w", err)
+	}
+	return n, nil
+}
+
+// SetDisplayName sets the display name of user id and bumps updated_at. A
+// missing user reports ErrNotFound.
+func (s *Store) SetDisplayName(ctx context.Context, id, name string) error {
+	query := db.Rebind(s.db, "UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?")
+	result, err := s.db.ExecContext(ctx, query, name, time.Now().UnixMilli(), id)
+	if err != nil {
+		return fmt.Errorf("users: set display name: %w", err)
+	}
+	if n, err := result.RowsAffected(); err != nil {
+		return fmt.Errorf("users: set display name: %w", err)
+	} else if n == 0 {
+		return ErrNotFound
+	}
+	return nil
+}
+
 // CountUsers returns how many users exist.
 func (s *Store) CountUsers(ctx context.Context) (int, error) {
 	var n int
@@ -269,6 +319,15 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID string, at time.T
 	query := db.Rebind(s.db, "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL")
 	if _, err := s.db.ExecContext(ctx, query, at.UnixMilli(), userID); err != nil {
 		return fmt.Errorf("users: revoke user sessions: %w", err)
+	}
+	return nil
+}
+
+// RevokeOtherSessions marks every open session of userID except keepID revoked.
+func (s *Store) RevokeOtherSessions(ctx context.Context, userID, keepID string, at time.Time) error {
+	query := db.Rebind(s.db, "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL")
+	if _, err := s.db.ExecContext(ctx, query, at.UnixMilli(), userID, keepID); err != nil {
+		return fmt.Errorf("users: revoke other sessions: %w", err)
 	}
 	return nil
 }
