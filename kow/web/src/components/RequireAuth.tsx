@@ -1,8 +1,7 @@
 import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router'
 import { useAuth } from '../api/auth'
-import { AuthCard } from './AuthCard'
-import { Backdrop } from './Backdrop'
+import { AuthCard, AuthPending } from './AuthCard'
 import '../pages/pages.css'
 
 /** The gate: the app renders only for a signed-in admin. KOW manages the server, so a viewer account gets a
@@ -11,7 +10,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
   const { state, signOut } = useAuth()
   const { pathname, search } = useLocation()
 
-  if (state.status === 'loading') return <><Backdrop /><div aria-busy="true" /></>
+  if (state.status === 'loading') return <AuthPending />
   if (state.status === 'signedOut') {
     const next = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname + search)}`
     return <Navigate to={`/login${next}`} replace />

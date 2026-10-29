@@ -1,6 +1,7 @@
-import type { ReactNode } from 'react'
+import { useId, type ComponentProps, type ReactNode } from 'react'
 import { KowMark } from '../icons'
 import { Backdrop } from './Backdrop'
+import { TextInput } from './Fields'
 import { Surface } from './Surface'
 import './AuthCard.css'
 
@@ -23,4 +24,21 @@ export function AuthCard({ title, lead, children }: { title: string; lead?: stri
       </main>
     </>
   )
+}
+
+/** A labelled field for the pre-app forms. `hint` is one quiet line under the input. */
+export function AuthField({ label, hint, ...input }: { label: string; hint?: string } & ComponentProps<'input'>) {
+  const id = useId()
+  return (
+    <div className="auth-field">
+      <label htmlFor={id}>{label}</label>
+      <TextInput id={id} aria-describedby={hint ? `${id}-hint` : undefined} {...input} />
+      {hint && <span id={`${id}-hint`} className="auth-hint">{hint}</span>}
+    </div>
+  )
+}
+
+/** What shows while the first question (who is signed in, is setup needed) is still out. */
+export function AuthPending() {
+  return <><Backdrop /><div aria-busy="true" /></>
 }

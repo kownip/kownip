@@ -12,6 +12,7 @@ import { Login } from './pages/Login'
 import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
 import { Settings } from './pages/Settings'
+import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { ApiDocs } from './pages/ApiDocs'
 import { Placeholder } from './pages/Placeholder'
@@ -51,6 +52,7 @@ export function AuthRoutes() {
   return (
     <Routes>
       <Route path="login" element={<Login />} />
+      <Route path="setup" element={<Setup />} />
       <Route path="*" element={<RequireAuth><AppRoutes /></RequireAuth>} />
     </Routes>
   )

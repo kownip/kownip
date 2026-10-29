@@ -5,6 +5,7 @@ import { MemoryRouter } from 'react-router'
 import { AuthRoutes } from '../App'
 import { AuthProvider } from '../api/auth'
 import { loginError, safeNext } from './Login'
+import { setupProblem } from './Setup'
 import { ApiError } from '../api/client'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
@@ -128,4 +129,65 @@ test('a session that ends mid-use drops back to the login page', async () => {
   })
   renderAt('/jobs')
   expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+})
+
+const setupNeeded = () => json(200, { needs_setup: true })
+const fillSetup = async (over: Partial<Record<string, string>> = {}) => {
+  const v = { 'Setup code': 'abc123', Username: 'ada', 'Display name': 'Ada Lovelace', Password: 'correct horse battery', 'Confirm password': 'correct horse battery', ...over }
+  for (const [label, value] of Object.entries(v)) fireEvent.change(await screen.findByLabelText(label), { target: { value } })
+}
+
+test('a server with no accounts sends the login page to setup', async () => {
+  moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': setupNeeded })
+  renderAt('/login')
+  expect(await screen.findByRole('heading', { name: 'Set up KOW' })).toBeInTheDocument()
+})
+
+test('setup is closed once an account exists', async () => {
+  moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': () => json(200, { needs_setup: false }) })
+  renderAt('/setup')
+  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+})
+
+test('setupProblem names the first broken rule', () => {
+  const ok = { username: 'ada', password: 'correct horse battery', confirm: 'correct horse battery' }
+  expect(setupProblem(ok)).toBeNull()
+  expect(setupProblem({ ...ok, username: 'Ada!' })).toContain('Username')
+  expect(setupProblem({ ...ok, password: 'short', confirm: 'short' })).toContain('at least 12')
+  expect(setupProblem({ ...ok, confirm: 'different' })).toContain('do not match')
+})
+
+test('setup checks the rules before sending anything', async () => {
+  const fetchMock = moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': setupNeeded })
+  renderAt('/setup')
+  await fillSetup({ Password: 'short', 'Confirm password': 'short' })
+  fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('at least 12')
+  expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/v1/auth/setup' && init?.method === 'POST')).toBe(false)
+})
+
+test('a wrong setup code says so', async () => {
+  moss({
+    'GET /api/v1/auth/me': unauthenticated,
+    'GET /api/v1/auth/setup': setupNeeded,
+    'POST /api/v1/auth/setup': () => json(403, { error: { code: 'invalid_setup_code', message: 'no' } }),
+  })
+  renderAt('/setup')
+  await fillSetup()
+  fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
+  expect(await screen.findByRole('alert')).toHaveTextContent('setup code is wrong')
+})
+
+test('creating the first administrator signs them in', async () => {
+  const fetchMock = moss({
+    'GET /api/v1/auth/me': unauthenticated,
+    'GET /api/v1/auth/setup': setupNeeded,
+    'POST /api/v1/auth/setup': () => json(200, { token: 't', expires_at: '2030-01-01T00:00:00Z', user: admin }),
+  })
+  renderAt('/setup')
+  await fillSetup()
+  fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
+  expect(await screen.findByRole('button', { name: 'Account menu' })).toHaveTextContent('AL')
+  const post = fetchMock.mock.calls.find(([url, init]) => url === '/api/v1/auth/setup' && init?.method === 'POST')
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({ setup_code: 'abc123', username: 'ada', display_name: 'Ada Lovelace', password: 'correct horse battery' })
 })

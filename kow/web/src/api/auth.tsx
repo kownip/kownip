@@ -1,6 +1,6 @@
 /* Sign-in (`login`, `logout`, `getMe` in moss 0.25). The web UI uses the `moss_session` cookie moss sets, so the
    token in the login response is ignored and nothing is kept in JS storage. AUTH.md has the contract for nip. */
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
 import { request, setUnauthenticatedHandler } from './client'
 import type { components } from './schema'
@@ -10,6 +10,15 @@ export type AuthUser = components['schemas']['User']
 export const getMe = () => request<AuthUser>('/api/v1/auth/me')
 export const login = (username: string, password: string) =>
   request<components['schemas']['LoginResponse']>('/api/v1/auth/login', { method: 'POST', body: { username, password } })
+export const getSetup = () => request<{ needs_setup: boolean }>('/api/v1/auth/setup')
+export interface SetupBody {
+  setup_code: string
+  username: string
+  display_name: string
+  password: string
+}
+export const setup = (body: SetupBody) =>
+  request<components['schemas']['LoginResponse']>('/api/v1/auth/setup', { method: 'POST', body })
 export const logout = () => request<void>('/api/v1/auth/logout', { method: 'POST' })
 
 export type AuthState =
@@ -21,6 +30,8 @@ export interface Auth {
   state: AuthState
   /** Resolves when signed in; rejects with the `ApiError` (`invalid_credentials`, `too_many_attempts`). */
   signIn: (username: string, password: string) => Promise<AuthUser>
+  /** First run only: creates the first administrator and signs them in. */
+  createAdmin: (body: SetupBody) => Promise<AuthUser>
   signOut: () => Promise<void>
 }
 
@@ -28,6 +39,7 @@ export interface Auth {
 const AuthContext = createContext<Auth>({
   state: { status: 'signedOut' },
   signIn: () => Promise.reject(new Error('useAuth needs an AuthProvider')),
+  createAdmin: () => Promise.reject(new Error('useAuth needs an AuthProvider')),
   signOut: () => Promise.resolve(),
 })
 
@@ -60,6 +72,12 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     return user
   }, [])
 
+  const createAdmin = useCallback(async (body: SetupBody) => {
+    const { user } = await setup(body)
+    setState({ status: 'signedIn', user })
+    return user
+  }, [])
+
   const signOut = useCallback(async () => {
     try {
       await logout()
@@ -69,8 +87,14 @@ export function AuthProvider({ children }: { children: ReactNode }) {
     }
   }, [drop])
 
-  const value = useMemo(() => ({ state, signIn, signOut }), [state, signIn, signOut])
+  const value = useMemo(() => ({ state, signIn, createAdmin, signOut }), [state, signIn, createAdmin, signOut])
   return <AuthContext.Provider value={value}>{children}</AuthContext.Provider>
 }
 
 export const useAuth = () => useContext(AuthContext)
+
+/** Whether the server has no accounts yet. Settles false on any error, so a broken check never traps the login page. */
+export function useNeedsSetup(): { loading: boolean; needsSetup: boolean } {
+  const query = useQuery({ queryKey: ['auth', 'setup'], queryFn: getSetup, retry: false, staleTime: 0, gcTime: 0 })
+  return { loading: query.isPending, needsSetup: query.data?.needs_setup === true }
+}

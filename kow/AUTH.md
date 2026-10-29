@@ -23,11 +23,22 @@ no auth code. They ship on one origin, so they share the `moss_session` cookie.
 - Admins only. `is_admin: false` shows "Admins only" with a sign-out button instead of the app.
 - KOW has no signup, forgot-password or invite flow. An admin creates and resets accounts on the Users page.
 - Code: `web/src/api/auth.tsx` (client and `AuthProvider`), `components/RequireAuth.tsx` (the gate),
-  `components/AuthCard.tsx` and `pages/Login.tsx` (the screens), `App.tsx` (`AuthRoutes`).
+  `components/AuthCard.tsx`, `pages/Login.tsx` and `pages/Setup.tsx` (the screens), `App.tsx` (`AuthRoutes`).
 - The cookie is `SameSite=Lax`, so it is not sent if `apiBase` in `config.json` points at another site.
 
-## Open with moss
+## First run
 
-- moss does not enforce auth yet (requests with no session are the user `local`). Until it does, `me` may
-  answer 401 on a server with no accounts, and KOW then shows the login page.
-- First-run: how the first admin is created is not in the spec. Assumed to be seeded by moss config.
+A server with no accounts has nobody to sign in. `GET /api/v1/auth/setup` answers `{needs_setup}`; while it is
+true the login page sends the visitor to `/setup`. The setup page takes the one-time setup code from the
+server's startup log (or the code the operator configured), a username, a display name and a password, and
+`POST /api/v1/auth/setup` creates the first administrator and signs them in. 403 `invalid_setup_code` is a wrong
+code; 409 `already_set_up` means someone finished first, so the page goes to `/login`. The page checks the
+username and password rules before sending anything. `/setup` and `/login` each send the visitor to the other
+when it does not apply.
+
+## Notes
+
+- The server enforces auth: every `/api/v1/*` route answers 401 `unauthenticated` without a session, and admin
+  routes answer 403 `forbidden` to a non-admin.
+- Not built yet: change password (`POST /api/v1/auth/password` is in the pinned spec) and the Profile page; the
+  header account menu still mocks both.
