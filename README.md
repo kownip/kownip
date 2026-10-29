@@ -26,6 +26,10 @@ Settings come from `MOSS_*` environment variables (`internal/platform/config`). 
 suffix, for example `MOSS_TMDB_API_KEY_FILE=/run/secrets/tmdb`. Data (the SQLite database,
 downloaded images) lives in `MOSS_DATA_DIR` (default `./data`).
 
+`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`, `MOSS_LOG_LEVEL`,
+`MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT` and `MOSS_PLAYBACK_LINK_TTL`
+are changeable at runtime via `PATCH /api/v1/admin/config` from a loopback address.
+
 `MOSS_JOB_CONCURRENCY` (default 2, minimum 1) bounds how many jobs of one kind run at
 once. Scan and metadata jobs are counted separately; extra jobs are accepted in state
 `queued` and start in FIFO order as slots free. A job can be paused, resumed or canceled
@@ -103,6 +107,12 @@ go run ./cmd/moss-mock --scenario slow-scan --speed 20
 Flags (env `MOSS_MOCK_ADDR`, `_SEED`, `_SPEED`, `_SCENARIO` give the defaults): `--addr`
 (`127.0.0.1:8081`), `--seed` (same seed, same ids and titles), `--speed` (multiplier for fake
 durations), `--scenario`, `--libraries`, `--items-per-library`.
+
+The mock serves `GET` and `PATCH /api/v1/admin/config` from fake settings state, and the six
+runtime-writable settings (`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`, `MOSS_LOG_LEVEL`,
+`MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`, `MOSS_PLAYBACK_LINK_TTL`) can
+be changed with `PATCH /api/v1/admin/config` from a loopback address; `POST /__mock/reset`
+restores them.
 
 Scenarios: `healthy`, `slow-scan`, `scan-fails`, `metadata-provider-down`, `disk-nearly-full`,
 `many-streams`, `empty-server`. Switch at runtime with `POST /__mock/scenario`, change speed

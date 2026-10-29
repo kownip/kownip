@@ -166,6 +166,7 @@ func (s *Server) setScenarioLocked(sc scenario) {
 	for kind, script := range sc.scripts {
 		s.scripts[kind] = script
 	}
+	s.settings = newMockSettings()
 }
 
 // SetScenario switches the running mock to a named preset. It rebuilds the

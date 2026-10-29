@@ -114,6 +114,8 @@ func bodyFor(operationID string, ids contractIDs) string {
 		return `{"name":"Contract","kind":"movies","root_path":"/mock/contract"}`
 	case "patchLibrary":
 		return `{"name":"Renamed"}`
+	case "patchConfig":
+		return `{"MOSS_LOG_LEVEL":"debug"}`
 	case "startPlayback":
 		return `{"profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]}}`
 	case "putProgress":
@@ -222,10 +224,6 @@ func TestContractEveryOperationIsServedAndValid(t *testing.T) {
 	operations := 0
 	for specPath, item := range doc.Paths.Map() {
 		for method, op := range item.Operations() {
-			// TODO(10.10): remove once the mock serves getConfig and patchConfig.
-			if op.Extensions["x-status"] == "proposed" {
-				continue
-			}
 			operations++
 			pattern := normalizePattern(method, specPath)
 			if !registered[pattern] {

@@ -40,6 +40,9 @@ type Server struct {
 	// scenario the server has left behind.
 	stateSince time.Time
 
+	// settings is the fake settings state, rebuilt when the scenario changes.
+	settings mockSettings
+
 	// Jobs run on the real runner with fake functions, so queueing, pausing
 	// and streaming behave exactly as in moss.
 	runner  *jobs.Runner
@@ -115,6 +118,8 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /healthz", api.Handle(s.health, s.log))
 	r.Handle("GET /metrics", http.HandlerFunc(s.metrics))
 	r.Handle("GET /api/v1/admin/dashboard", api.Handle(s.dashboard, s.log))
+	r.Handle("GET /api/v1/admin/config", api.Handle(s.getConfig, s.log))
+	r.Handle("PATCH /api/v1/admin/config", api.Handle(s.patchConfig, s.log))
 
 	r.Handle("GET /api/v1/libraries", api.Handle(s.listLibraries, s.log))
 	r.Handle("POST /api/v1/libraries", api.Handle(s.createLibrary, s.log))
