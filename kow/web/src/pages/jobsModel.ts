@@ -9,15 +9,11 @@ export interface JobRow {
 
 export const KIND_WORD: Record<Job['kind'], string> = { scan: 'Scan', metadata: 'Metadata' }
 
-/** Every state a job presents as, including the ones moss 0.16 sends beyond the pinned spec. */
+/** Every state a job presents as. */
 export type JobStateKey = 'running' | 'queued' | 'paused' | 'succeeded' | 'failed' | 'canceled'
 export type JobFilter = 'all' | Job['kind'] | JobStateKey
 
-/**
- * The state a job presents as. The pinned spec lags moss 0.16: moss sends `completed` where the
- * spec says `succeeded`, and can queue or pause a job. The raw job keeps its own word.
- * Remove with the pin move.
- */
+/** The state a job presents as: moss's `completed` shows as "Succeeded". The raw job keeps its own word. */
 export function jobStateKey(state: string): string {
   return state === 'completed' ? 'succeeded' : state
 }
@@ -76,10 +72,13 @@ export const matchesFilter = (job: Job, filter: JobFilter) =>
 export const jobTitle = (row: JobRow) =>
   `${KIND_WORD[row.job.kind]} · ${row.library?.name ?? 'Removed library'}`
 
+/** When a job started; a queued job has not, so it shows when it was queued. */
+export const jobStart = (job: Job): string => job.started_at ?? job.created_at
+
 /** Elapsed seconds; a running job counts up to `now`. */
 export function elapsedSeconds(job: Job, now: Date): number {
   const end = job.finished_at ? new Date(job.finished_at).getTime() : now.getTime()
-  return Math.max(0, Math.round((end - new Date(job.started_at).getTime()) / 1000))
+  return Math.max(0, Math.round((end - new Date(jobStart(job)).getTime()) / 1000))
 }
 
 export function formatElapsed(seconds: number): string {

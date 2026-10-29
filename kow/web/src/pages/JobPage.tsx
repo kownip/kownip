@@ -8,7 +8,7 @@ import { useNow } from '../hooks/useNow'
 import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from './LiveLibraryTable'
 import { duration, hms, isMetadataResult, isScanResult, when } from './librariesModel'
-import { KIND_WORD, elapsedSeconds, formatElapsed, jobTitle, type JobRow } from './jobsModel'
+import { KIND_WORD, elapsedSeconds, jobStart, formatElapsed, jobTitle, type JobRow } from './jobsModel'
 import { ErrorIcon } from './LibraryPanels'
 import './pages.css'
 import '../components/ListPage.css'
@@ -142,11 +142,11 @@ export function JobPage() {
                 <dd>{library ? <Link to={`/libraries/${library.id}`}>{library.name}</Link> : 'Removed library'}</dd>
               </div>
               {library && <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>}
-              <div><dt>Started</dt><dd>{when(job.started_at, now)}</dd></div>
+              <div><dt>Started</dt><dd>{when(jobStart(job), now)}</dd></div>
               {job.finished_at && <div><dt>Finished</dt><dd>{when(job.finished_at, now)}</dd></div>}
               <div>
                 <dt>{running ? 'Elapsed' : 'Took'}</dt>
-                <dd>{job.finished_at ? duration(job.started_at, job.finished_at) : formatElapsed(elapsedSeconds(job, now))}</dd>
+                <dd>{job.finished_at ? duration(jobStart(job), job.finished_at) : formatElapsed(elapsedSeconds(job, now))}</dd>
               </div>
               <div><dt>Job id</dt><dd className="mono">{job.id}</dd></div>
             </dl>

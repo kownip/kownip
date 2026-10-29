@@ -145,6 +145,12 @@ dashboard leaves that item out.
   row today, deliberately read-only), so an admin can move vod's scratch files
   without editing env and restarting moss. See `MOSS-REQUESTS.md`, section 11.
 
+Status 2026-10-29: pin moved to moss spec 0.23.0. Landed in moss: counts and size,
+`queued`, progress totals, `resources`, `metadata_providers`, spec fixes, streams,
+metrics history, writable `MOSS_TRANSCODE_WORK_DIR`. Still open: the directory
+browser (moss task 10.9). The pages do not use the new data yet; that is the next
+slice (dashboard placeholders, Size column, queued state, Settings work dir).
+
 Done when: each request is sent to moss, and the pinned spec is refreshed
 (`api/PIN.md`) as items land.
 

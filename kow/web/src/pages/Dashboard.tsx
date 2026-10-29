@@ -15,7 +15,7 @@ import { SkeletonBar } from '../components/Skeleton'
 import { Surface } from '../components/Surface'
 import { Tile } from '../components/Tile'
 import { useNow } from '../hooks/useNow'
-import { jobStateLabel, KIND_WORD } from './jobsModel'
+import { jobStateKey, jobStateLabel, KIND_WORD } from './jobsModel'
 import './pages.css'
 import './Dashboard.css'
 
@@ -85,7 +85,7 @@ function jobName(job: Job, libraries: Library[] | undefined): string {
 }
 
 function pillClass(state: Job['state']): string {
-  if (state === 'succeeded') return 'pill positive'
+  if (jobStateKey(state) === 'succeeded') return 'pill positive'
   if (state === 'failed') return 'pill negative'
   if (state === 'running') return 'pill warning'
   return 'pill neutral'

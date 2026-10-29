@@ -1,5 +1,8 @@
 # Work spec for moss: dashboard and libraries
 
+Status 2026-10-29: moss spec 0.23.0 is pinned. Every item below has landed in moss
+except 10 (directory browser, moss task 10.9); the tables are not yet updated.
+
 Status: draft, for the moss side. Checked against moss spec 0.6.0 (pinned in
 `api/moss-openapi.yaml`, see `api/PIN.md`) on 2026-10-28. Each item says what is
 done and what is still open. KOW shows "Not available yet" placeholders on the

@@ -52,18 +52,183 @@ export interface paths {
          * Aggregated dashboard
          * @description One call that gives KOW everything its
          *     first screen needs, so the browser does not stitch several calls
-         *     together. Every field is built from data moss already has: the database
+         *     together. KOW should poll it no more often than every 2 seconds. This
+         *     is documented, not enforced: the server does not rate-limit it. Every field is built from data moss already has: the database
          *     ping from `/healthz`, the job list, the activity ring, the library
          *     list, per-library item counts, and the build and start time of the
          *     running server.
          *
          *     A section that cannot be built is reported in `unavailable` and left
-         *     out of the body, so one failing part does not hide the rest. Today
-         *     `libraries` and `library_counts` can fail this way. A database that
-         *     does not answer shows as `health.status: unhealthy` and the response is
-         *     still 200.
+         *     out of the body, so one failing part does not hide the rest.
+         *     `libraries`, `library_counts`, `resources`, `metadata_providers` and
+         *     `streams` can fail this way. A database that does not answer shows as
+         *     `health.status: unhealthy` and the response is still 200.
          */
         get: operations["getDashboard"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/config": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Read the server settings
+         * @description Every setting moss reads from its environment, with the value in effect,
+         *     where that value came from, and whether it can be changed over the API.
+         *     KOW renders its settings screen from this list, so a setting added to
+         *     moss shows up here without a KOW release.
+         *
+         *     `source` says which layer won: `stored` (set through `patchConfig`),
+         *     `env` (a `MOSS_*` variable) or `default`. A stored value beats the
+         *     environment, and the environment beats the default.
+         *
+         *     Secrets (`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`, and their `_FILE`
+         *     forms) are never returned: their rows have `type: secret`, no `value`,
+         *     and `set` says whether one is configured. Settings the API cannot change
+         *     (`MOSS_DATA_DIR`, the database, the listen address, `MOSS_FFMPEG_PATH`,
+         *     secrets) are listed with `writable: false`.
+         */
+        get: operations["getConfig"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        /**
+         * Change runtime settings
+         * @description Sets, or with `null` resets, one or more writable settings and returns
+         *     the whole `Config` as `getConfig` would. The request is all-or-nothing:
+         *     if any key or value is rejected, nothing changes.
+         *
+         *     Only the keys in `ConfigPatch` are accepted. A key that exists but is
+         *     not writable, and an unknown key, are both `400 invalid_setting` with
+         *     the key in `details`. A value of the wrong type or outside its range
+         *     (`MOSS_JOB_CONCURRENCY` below 1, an unknown log level, a bad duration)
+         *     is `400 invalid_value`, with the key and the reason in `details`. `null`
+         *     removes the stored value, so the setting falls back to the environment
+         *     or the default.
+         *
+         *     A change applies at once, without a restart, unless the setting's
+         *     `restart_required` is true. It never interrupts work already running:
+         *     jobs and streams that started under the old limit keep going, and the
+         *     new limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only
+         *     affects links issued after the change.
+         *
+         *     `MOSS_TRANSCODE_WORK_DIR` is the one path setting that can be changed.
+         *     It must be an absolute path. A directory that does not exist is created
+         *     with mode 0700. An existing one must be a directory, be empty (or be the
+         *     directory the process already uses), and be writable by moss; moss
+         *     proves that by creating and removing a temporary file. The stored path
+         *     has symlinks and `..` resolved. A directory that is a library root, lies
+         *     inside one, or contains one is refused, because a scan would index vod's
+         *     segments. Each refusal is `400 invalid_value` with the key and the reason
+         *     in `details`, and nothing is stored or created. At startup, a stored value
+         *     that fails these checks is ignored for that run, so the environment or
+         *     default applies and `source` says so; the stored row is kept, and a
+         *     non-empty directory carrying vod's `.vod-transcode` marker is accepted.
+         *
+         *     The new directory takes effect at the next restart: vod takes its work
+         *     dir when its engine is built, so `restart_required` is true until then
+         *     and running streams keep using the old directory. Moss never deletes
+         *     files in the old directory, and it does not move segments. Orphaned
+         *     segments there are vod's to remove: vod clears a directory it created
+         *     when it is started on that directory again, and does not touch anything
+         *     else. With `MOSS_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived
+         *     from the new directory's filesystem at the next start, and finished
+         *     segments already cached stay in the old folder.
+         *
+         *     Until accounts exist, this operation is accepted only from a loopback
+         *     address; any other peer gets `403 loopback_only`. The restriction goes
+         *     away when `adminToken` is enforced.
+         */
+        patch: operations["patchConfig"];
+        trace?: never;
+    };
+    "/api/v1/admin/metrics": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Metrics history
+         * @description The last 24 hours of process samples, one every 10 seconds, held in
+         *     memory. A request takes the most recent `window`, cut into buckets of
+         *     `step`; a bucket holds the average of the samples in it, and `samples`
+         *     is oldest first. The history starts when the server starts and is lost
+         *     on restart; `server.started_at` on the dashboard says when that was.
+         *
+         *     `cpu.process_pct` is the CPU of the moss process and its live child
+         *     processes (ffmpeg, run by vod, is the main one), in percent of one core,
+         *     so it can exceed 100. `cpu.host_pct` is the whole machine in percent,
+         *     0 to 100, and is omitted when the host reading could not be taken.
+         *
+         *     `net.out_bytes_per_s` is the media bytes moss sent on `/video/` per
+         *     second. It is not the network card's traffic: headers, API responses
+         *     and other traffic are not counted.
+         *
+         *     A bucket in which the sampler took no sample, because it was not
+         *     running or the reading failed, is `null` in `samples`. `streams` and
+         *     `transcodes` count the open playback sessions at the time of the
+         *     sample; see `getStreams`.
+         */
+        get: operations["getMetricsHistory"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/streams": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Playback streams
+         * @description The open playback sessions: who is watching what, and whether each one
+         *     is a direct play (`remux`) or a transcode. The dashboard's `streams`
+         *     section holds the same body.
+         *
+         *     A session opens when a playback is started (`POST /api/v1/items/{id}/playback`)
+         *     and lasts as long as its signed link is in use. There is no stop call.
+         *     A session is `idle` after 30 seconds without a request for its media
+         *     (`MOSS_SESSION_IDLE`), is no longer listed after 5 minutes without one
+         *     (`MOSS_SESSION_DROP`), and is removed when its link expires, whichever
+         *     comes first. A request on a still-valid link lists it again. Both gaps
+         *     are read from the environment when the server starts.
+         *
+         *     `active` counts every listed session, idle ones included, and
+         *     `transcodes` counts those that transcode. `items` is capped at 50,
+         *     newest first. Sessions are kept in memory, so a restart forgets them.
+         *
+         *     Each item also carries what the playback chose: `protocol` and `packager`,
+         *     the item's `duration_ms`, the source `video`, the chosen `audio` track, and
+         *     for transcodes the `output` (its video codec, the height cap in effect and
+         *     the requested bitrate cap). `bitrate_bps` is the rate delivered over the
+         *     last 10 seconds, omitted while the session is idle. `position_ms` is the
+         *     item's saved position, and only when that position was saved after the
+         *     session started; otherwise it is omitted and `started_at` stands in. A
+         *     field that is not known is omitted, never sent as zero.
+         *
+         *     Not reported yet: the client name, since the start request carries no
+         *     profile name. A client address is never sent.
+         */
+        get: operations["getStreams"];
         put?: never;
         post?: never;
         delete?: never;
@@ -109,16 +274,26 @@ export interface paths {
         post?: never;
         /**
          * Delete a library
-         * @description Removes the library's catalog entries and artwork. Files on disk are
-         *     not touched. Refused with 409 `library_busy` while a scan or metadata
-         *     refresh runs for it.
+         * @description Deletes the library in one transaction: its movies, shows, seasons,
+         *     episodes, files, tracks, images, external ids and watch progress. The
+         *     downloaded images under the data directory are removed after the
+         *     commit. Files in the library root are never touched.
+         *
+         *     Refused with 409 `library_busy` while a scan or metadata refresh is
+         *     queued, running or paused for it. A job that finished stays in the
+         *     in-memory job history until the history limit prunes it, so a deleted
+         *     library's finished jobs may still be listed.
          */
         delete: operations["deleteLibrary"];
         options?: never;
         head?: never;
         /**
          * Rename a library or change its scan interval
-         * @description At least one of `name` and `scan_interval_s` is required.
+         * @description At least one of `name` and `scan_interval_s` is required. `kind` and
+         *     `root_path` are immutable after creation: items and files are keyed by
+         *     `library_id` and the path relative to the root, so a PATCH that names
+         *     either is refused with 400 (`invalid_json`, unknown field). To move a
+         *     library, delete it and create it again.
          */
         patch: operations["updateLibrary"];
         trace?: never;
@@ -137,7 +312,13 @@ export interface paths {
         put?: never;
         /**
          * Start a scan
-         * @description Starts a scan job and returns at once.
+         * @description Starts a scan job and returns at once. A scan already queued, running
+         *     or paused for the library is refused with `already_running`.
+         *
+         *     The job runs immediately while the library has a free scan slot;
+         *     otherwise it is returned in state `queued` and starts later in FIFO
+         *     order. The number of scans that may run at once is server
+         *     configuration, not part of the request.
          */
         post: operations["startScan"];
         delete?: never;
@@ -160,7 +341,13 @@ export interface paths {
         put?: never;
         /**
          * Start a metadata refresh
-         * @description Movies and shows libraries only.
+         * @description Movies and shows libraries only. A refresh already queued, running or
+         *     paused for the library is refused with `already_running`.
+         *
+         *     The job runs immediately while the library has a free metadata slot;
+         *     otherwise it is returned in state `queued` and starts later in FIFO
+         *     order. The per-kind limit is server configuration, not part of the
+         *     request.
          */
         post: operations["startMetadataRefresh"];
         delete?: never;
@@ -178,7 +365,7 @@ export interface paths {
         };
         /**
          * List jobs
-         * @description Running jobs and recent finished ones, newest first. Kept in memory only.
+         * @description Queued, running, paused and recent finished jobs, newest first. Kept in memory only.
          */
         get: operations["listJobs"];
         put?: never;
@@ -219,8 +406,72 @@ export interface paths {
         };
         get?: never;
         put?: never;
-        /** Cancel a running job */
+        /**
+         * Cancel a queued, running or paused job
+         * @description A queued or paused job becomes `canceled` at once; a queued one never
+         *     starts and a paused one never resumes. A running job is asked to stop;
+         *     it leaves `running` when its work returns, so poll the job until it is
+         *     `canceled`. A finished job is `not_running`.
+         */
         post: operations["cancelJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/pause": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Pause a queued or running job
+         * @description A queued job leaves the queue at once and becomes `paused`; it never
+         *     starts. A running job is asked to stop and becomes `paused` when its
+         *     work returns, freeing its slot for the next queued job of the same
+         *     kind; poll a running job until it is `paused`.
+         *
+         *     A paused job keeps its id, result, progress and log, has no
+         *     `finished_at`, and still counts as active: starting another job of the
+         *     same kind and key is `already_running`, and deleting its library is
+         *     `library_busy`. Pausing a job that is not queued or running, including
+         *     one already paused, is `not_running`.
+         */
+        post: operations["pauseJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/resume": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Resume a paused job
+         * @description The job goes to the end of its kind's FIFO queue in state `queued`, or
+         *     starts at once when a slot is free. It runs the same function again
+         *     from the start; the work is idempotent, so files or items already
+         *     handled are not redone. Progress counters restart from the beginning
+         *     and the job's log continues with a `resumed` line. `started_at` keeps
+         *     the first time the job started.
+         */
+        post: operations["resumeJob"];
         delete?: never;
         options?: never;
         head?: never;
@@ -237,12 +488,27 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Poll a job's log
+         * Poll a job's log or stream it
          * @description Lines the job wrote to its in-memory log ring, oldest first. The ring
          *     is bounded (500 entries by default) and is discarded with the job;
          *     `dropped` counts entries that fell out of it. Poll with `after` set to
          *     the previous response's `next` to read new lines. An `after` older than
-         *     the oldest retained entry returns from the oldest.
+         *     the oldest retained entry returns from the oldest. A `queued` job has an
+         *     empty log until it starts, and a job canceled before it started has one
+         *     cancellation line; polling works in every state, so clients need no
+         *     special case.
+         *
+         *     With `Accept: text/event-stream` the response is a server-sent event
+         *     stream instead of a page. Each log entry is one `event: log` whose
+         *     `data` is the entry JSON and whose `id` is its `seq`; a client that
+         *     reconnects sends the last id in `Last-Event-ID` and resumes after it
+         *     (`Last-Event-ID` wins over `after`). If entries fell out of the ring
+         *     before the request, one `event: dropped` with `{"dropped": n}` comes
+         *     first. The stream sends `: keepalive` comments while the job is quiet,
+         *     ends with `event: end` and `{"state": "..."}` once the job is
+         *     `completed`, `failed` or `canceled`, and stays open while it is
+         *     `queued` or `paused`. A bad `Last-Event-ID` or `after` is a 400 and an
+         *     unknown id a 404, both before any event.
          */
         get: operations["getJobLogs"];
         put?: never;
@@ -274,7 +540,7 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
-    "/api/v1/libraries/{id}/movies": {
+    "/api/v1/libraries/{id}/titles": {
         parameters: {
             query?: never;
             header?: never;
@@ -283,8 +549,16 @@ export interface paths {
             };
             cookie?: never;
         };
-        /** List movies in a library */
-        get: operations["listMovies"];
+        /**
+         * List the titles in a library
+         * @description The top-level entries of a library: movies for a `movies` library,
+         *     series for a `shows` library. The library's kind decides which, so a
+         *     page never mixes the two. Each entry carries `kind` (`movie` or
+         *     `series`); fetch the full record with `getMovie` or `getSeries`.
+         *     Episodes are not titles; reach them through `getSeries` and
+         *     `listEpisodes`.
+         */
+        get: operations["listTitles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -304,25 +578,6 @@ export interface paths {
         };
         /** Get a movie */
         get: operations["getMovie"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/libraries/{id}/series": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        /** List series in a library */
-        get: operations["listSeries"];
         put?: never;
         post?: never;
         delete?: never;
@@ -631,6 +886,35 @@ export interface components {
             last_scan_at?: string;
             /** Format: date-time */
             created_at: string;
+            counts?: components["schemas"]["LibraryCounts"];
+            /**
+             * Format: int64
+             * @description Bytes of the library's live files. Computed live with `counts`;
+             *     omitted when the server cannot count this library.
+             */
+            size_bytes?: number;
+        };
+        /**
+         * @description Item counts for one library, computed live when the request is served.
+         *     Only the fields that apply to the library's kind are present: `movies`
+         *     for a movies library; `series`, `seasons` and `episodes` for a shows
+         *     library. `files`, `unprobed` and `unmatched` apply to both.
+         */
+        LibraryCounts: {
+            /** @description Movies in a movies library. */
+            movies?: number;
+            /** @description Series in a shows library. */
+            series?: number;
+            /** @description Seasons in a shows library. */
+            seasons?: number;
+            /** @description Episodes in a shows library. */
+            episodes?: number;
+            /** @description Live video files. */
+            files: number;
+            /** @description Live files not probed yet. */
+            unprobed: number;
+            /** @description Movies plus series with match_status unmatched. */
+            unmatched: number;
         };
         LibraryCreate: {
             name: string;
@@ -640,6 +924,11 @@ export interface components {
             root_path: string;
             scan_interval_s?: components["schemas"]["ScanInterval"];
         };
+        /**
+         * @description Fields that can be changed after a library is created. `kind` and
+         *     `root_path` are intentionally not patchable: to change either, delete
+         *     the library and create a new one.
+         */
         LibraryPatch: {
             name?: string;
             scan_interval_s?: components["schemas"]["ScanInterval"];
@@ -649,6 +938,38 @@ export interface components {
          * @default 0
          */
         ScanInterval: number | 0 | unknown;
+        /**
+         * @description One background job. Jobs are accepted at once. A job runs while its
+         *     kind has a free slot; otherwise it waits in FIFO order in state
+         *     `queued`. The per-kind limit (scan and metadata are counted
+         *     separately) is server configuration. A queued job has no `started_at`;
+         *     it is set when the job begins running. A queued job canceled before it
+         *     starts keeps a zero `started_at` and gets `finished_at`.
+         *
+         *     `completed` means the job ran to the end. Per-file failures are
+         *     reported in `result.failed` / `result.failed_total` and do not change
+         *     the state, so a scan in which every file failed is still `completed`;
+         *     `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
+         *     the scan went. Only a fatal error fails a job. `failed` means the job
+         *     itself could not run to the end (an error such as a missing root, or a
+         *     crash). `canceled` means the job was canceled before or while running.
+         *
+         *     The job list is held in memory only. moss does not persist jobs, so
+         *     after a restart the list is empty and every job from before is gone.
+         *     Clients detect a restart by a new `server.started_at` on the dashboard
+         *     (`GET /api/v1/admin/dashboard`) and should drop their cached jobs then.
+         *
+         *     `paused` means the job was stopped by `pauseJob` and is waiting for
+         *     `resumeJob` or `cancelJob`. A paused job holds no concurrency slot but
+         *     still counts as active for its kind and key, keeps its `result`,
+         *     `progress` and log, and has no `finished_at`. Resuming it starts the
+         *     same work again from the beginning; the work is idempotent, so files
+         *     or items already handled are not redone. `started_at` keeps the first
+         *     time the job started, including across a resume.
+         *
+         *     The job's own log lines are not part of this snapshot; poll
+         *     `GET /api/v1/jobs/{id}/logs` for them.
+         */
         Job: {
             id: string;
             /**
@@ -658,13 +979,30 @@ export interface components {
             kind: "scan" | "metadata";
             /** @description What the job runs on, the library id for both kinds. */
             key: string;
-            /** @enum {string} */
-            state: "running" | "succeeded" | "failed" | "canceled";
-            /** Format: date-time */
-            started_at: string;
+            /**
+             * @description `queued` means accepted but not started yet, waiting for a running
+             *     job of the same kind to finish. Jobs of one kind start in FIFO
+             *     order. `completed` means the job ran to the end, even if some files
+             *     failed; see the schema description for the difference from
+             *     `failed`. `paused` means stopped by `pauseJob` and not yet resumed
+             *     or canceled.
+             * @enum {string}
+             */
+            state: "queued" | "running" | "paused" | "completed" | "failed" | "canceled";
             /**
              * Format: date-time
-             * @description Omitted while running.
+             * @description When the job was accepted. Always set.
+             */
+            created_at: string;
+            /**
+             * Format: date-time
+             * @description The first time the job began running. Omitted while queued and for
+             *     a paused job that never started. Kept when a paused job resumes.
+             */
+            started_at?: string;
+            /**
+             * Format: date-time
+             * @description Omitted while queued, running or paused.
              */
             finished_at?: string;
             /** @description Latest snapshot. Omitted until the job reports. */
@@ -703,13 +1041,104 @@ export interface components {
                 [key: string]: unknown;
             };
         };
+        /**
+         * @description Progress of a running scan. `found`, `to_probe` and `probed` are the
+         *     scan-wide totals and keep their meaning. `phase_done` and
+         *     `phase_total` are x-of-y counters for the current phase and are omitted
+         *     when unknown.
+         *
+         *     - `walking`: no total is known, so `phase_total` is omitted and clients
+         *       should show no bar. `phase_done` is the number of files found so far.
+         *     - `indexing`: `phase_total` is the number of files found and
+         *       `phase_done` the number of files indexed so far.
+         *     - `probing`: `phase_total` equals `to_probe` and `phase_done` the number
+         *       of files probed so far.
+         *     - `cleaning`: `phase_total` is the number of catalog rows considered and
+         *       `phase_done` the number of rows handled so far.
+         */
         ScanProgress: {
             /** @enum {string} */
             phase: "walking" | "indexing" | "probing" | "cleaning";
             found: number;
             to_probe: number;
             probed: number;
+            /** @description Files handled so far in the current phase. Omitted when unknown. */
+            phase_done?: number;
+            /**
+             * @description Files the current phase has to handle. Omitted when unknown, and
+             *     always omitted while walking.
+             */
+            phase_total?: number;
         };
+        /**
+         * @description The server settings, ordered as moss lists them. The set of keys can
+         *     grow; read the list, do not hard-code it.
+         */
+        Config: {
+            items: components["schemas"]["ConfigSetting"][];
+        };
+        /** @description One setting. */
+        ConfigSetting: {
+            /**
+             * @description The environment variable name, for example `MOSS_JOB_CONCURRENCY`. It is also the key in `ConfigPatch`.
+             * @example MOSS_JOB_CONCURRENCY
+             */
+            key: string;
+            /**
+             * @description How to read and edit `value`. `duration` is a Go-style string such
+             *     as `6h` or `30m`. `enum` values are listed in `options`. `secret`
+             *     rows never carry a `value`.
+             * @enum {string}
+             */
+            type: "integer" | "string" | "duration" | "enum" | "path" | "secret";
+            /**
+             * @description The value in effect: an integer for `integer`, a string for the
+             *     rest. Absent for `secret`. Empty string means unset, for example no
+             *     ffmpeg path.
+             */
+            value?: number | string;
+            /** @description Only on `secret` rows. Whether a secret is configured. */
+            set?: boolean;
+            /**
+             * @description Which layer supplied the value in effect.
+             * @enum {string}
+             */
+            source: "stored" | "env" | "default";
+            /** @description The value used when neither `stored` nor `env` supplies one. Absent when the default is computed. */
+            default?: number | string;
+            /** @description Whether `patchConfig` accepts this key. */
+            writable: boolean;
+            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today. */
+            restart_required: boolean;
+            /** @description Only on `integer` rows. The smallest accepted value. */
+            minimum?: number;
+            /** @description Only on `enum` rows. The accepted values. */
+            options?: string[];
+            /** @description One sentence for a settings screen. */
+            description: string;
+        };
+        /**
+         * @description A partial set of writable settings. Send only the keys to change. `null`
+         *     resets a key to its environment value or default.
+         */
+        ConfigPatch: {
+            /** @description Jobs of one kind (scan, metadata) that run at once. */
+            MOSS_JOB_CONCURRENCY?: number | null;
+            /** @description Log entries kept per job; the oldest are dropped. */
+            MOSS_JOB_LOG_ENTRIES?: number | null;
+            /** @enum {string|null} */
+            MOSS_LOG_LEVEL?: "debug" | "info" | "warn" | "error" | null;
+            /** @description Playback viewers admitted to transcoding. 0 means unlimited. */
+            MOSS_TRANSCODE_MAX_STREAMS?: number | null;
+            /** @description Running ffmpeg processes. 0 means unlimited. */
+            MOSS_TRANSCODE_MAX_CONCURRENT?: number | null;
+            /** @description How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change. */
+            MOSS_PLAYBACK_LINK_TTL?: string | null;
+        };
+        /**
+         * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
+         *     counts every failure, including those beyond the cap.
+         */
         ScanResult: {
             found: number;
             added: number;
@@ -718,21 +1147,48 @@ export interface components {
             restored: number;
             removed: number;
             purged: number;
+            /** @description The failures kept for this scan, at most 100. */
             failed: {
                 path: string;
                 message: string;
             }[];
+            /**
+             * @description Count of all failed files, at least `len(failed)`. Always present in
+             *     results from this version; older servers omit it, so treat a
+             *     missing value as `len(failed)`.
+             */
+            failed_total?: number;
+            /**
+             * @description `ok` = no file failed; `partial` = some files failed and some
+             *     succeeded; `all_failed` = every file that was processed failed
+             *     (and at least one did). `failed_total` counts every failure,
+             *     including those beyond the 100-entry cap of `failed`.
+             * @enum {string}
+             */
+            outcome?: "ok" | "partial" | "all_failed";
         };
+        /** @description Already x-of-y: `done` of `total` items handled. */
         MetadataProgress: {
             done: number;
             total: number;
         };
+        /**
+         * @description What one metadata refresh did. `errors` is capped at 100 messages;
+         *     `errors_total` counts every error, including those beyond the cap.
+         */
         MetadataResult: {
             matched: number;
             unmatched: number;
             skipped: number;
             failed: number;
+            /** @description The error messages kept for this refresh, at most 100. */
             errors: string[];
+            /**
+             * @description Count of all errors, at least `len(errors)`. Always present in
+             *     results from this version; older servers omit it, so treat a
+             *     missing value as `len(errors)`.
+             */
+            errors_total?: number;
         };
         /**
          * @description A request, a load or a transcode. Fields that do not apply to the event
@@ -741,6 +1197,10 @@ export interface components {
          *     to a media request.
          */
         ActivityEvent: {
+            /**
+             * Format: date-time
+             * @description RFC 3339 in UTC with millisecond precision.
+             */
             time: string;
             type: string;
             file_id: string;
@@ -813,7 +1273,14 @@ export interface components {
         ExternalIds: {
             [key: string]: string;
         };
+        /** @description One entry of `listTitles`. `kind` says which list-item shape it is. */
+        Title: components["schemas"]["MovieListItem"] | components["schemas"]["SeriesListItem"];
         MovieListItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "movie";
             id: string;
             title: string;
             year?: number;
@@ -863,6 +1330,11 @@ export interface components {
         };
         StringList: string[];
         SeriesListItem: {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            kind: "series";
             id: string;
             title: string;
             year?: number;
@@ -1105,20 +1577,154 @@ export interface components {
             next_episode: null | components["schemas"]["NextEpisode"];
         };
         /**
+         * @description Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
+         *     and has `window_s / step_s` elements. An element is `null` where no
+         *     sample was taken.
+         */
+        MetricsHistory: {
+            window_s: number;
+            /** @enum {integer} */
+            step_s: 10 | 30 | 60 | 300;
+            samples: ({
+                /**
+                 * Format: date-time
+                 * @description The end of the bucket.
+                 */
+                time: string;
+                cpu: {
+                    /** @description Percent of one core; can exceed 100. */
+                    process_pct: number;
+                    /** @description Whole-machine percent. Omitted when unreadable. */
+                    host_pct?: number;
+                };
+                net: {
+                    /** @description Media bytes sent on /video/ per second. */
+                    out_bytes_per_s: number;
+                };
+                /** @description Open playback sessions, idle ones included. See getStreams. */
+                streams?: number;
+                /** @description Open playback sessions that transcode. */
+                transcodes?: number;
+            } | null)[];
+        };
+        /**
+         * @description Body of `getStreams`, and the dashboard's `streams` section. `items` is
+         *     capped at 50; `active` and `transcodes` count every open session.
+         */
+        Streams: {
+            /** @description Open sessions, idle ones included. */
+            active: number;
+            /** @description Open sessions that transcode. */
+            transcodes: number;
+            /** @description Newest first. Empty when no session is open. */
+            items: components["schemas"]["StreamSession"][];
+        };
+        StreamSession: {
+            /** @description The session id. It is not the link token and opens nothing. */
+            id: string;
+            user: components["schemas"]["StreamUser"];
+            item: components["schemas"]["StreamItem"];
+            /** Format: date-time */
+            started_at: string;
+            /**
+             * Format: date-time
+             * @description The last request for media on the session's link.
+             */
+            last_seen_at: string;
+            /** @description No request for the idle gap; see getStreams. */
+            idle: boolean;
+            /**
+             * @description `remux` is shown as direct play.
+             * @enum {string}
+             */
+            mode: "remux" | "transcode";
+            /**
+             * @description Present only when `mode` is `transcode`.
+             * @enum {string}
+             */
+            transcode_reason?: "codec_unsupported" | "quality" | "burn_subtitle";
+            /**
+             * @description The protocol the playback was started with.
+             * @enum {string}
+             */
+            protocol?: "hls" | "dash";
+            /**
+             * @description The packager the playback was started with.
+             * @enum {string}
+             */
+            packager?: "mpegts" | "fmp4" | "webm";
+            /** @description The item's duration. */
+            duration_ms?: number;
+            video?: components["schemas"]["StreamVideo"];
+            audio?: components["schemas"]["StreamAudio"];
+            output?: components["schemas"]["StreamOutput"];
+            /** @description The item's saved position, only when it was saved after `started_at`. */
+            position_ms?: number;
+            /** @description Bits per second delivered over the last 10 seconds. Omitted while idle. */
+            bitrate_bps?: number;
+        };
+        /** @description The source video stream. A field that is not known is omitted. */
+        StreamVideo: {
+            /** @description The short codec name, e.g. `h264`. */
+            codec?: string;
+            width?: number;
+            height?: number;
+        };
+        /** @description The chosen audio stream. A field that is not known is omitted. */
+        StreamAudio: {
+            /** @description The short codec name, e.g. `aac`. */
+            codec?: string;
+            channels?: number;
+            /** @description ISO 639-2. */
+            language?: string;
+        };
+        /** @description What a transcode produces. A field that is not known is omitted. */
+        StreamOutput: {
+            /** @description The output video codec, e.g. `h264`. */
+            video_codec?: string;
+            /** @description The height cap in effect; the requested one, or the source height when none was asked. Never above the source. */
+            max_height?: number;
+            /** @description The requested video bitrate cap. Omitted when the engine's default applies. */
+            bitrate_bps?: number;
+        };
+        StreamUser: {
+            id: string;
+            /** @description The id until accounts exist. */
+            name: string;
+        };
+        StreamItem: {
+            id: string;
+            /** @enum {string} */
+            kind: "movie" | "episode";
+            /** @description The movie's title, or the episode's. */
+            title: string;
+            /** @description Episodes only. */
+            series_title?: string;
+            /** @description Episodes only. 0 is specials. */
+            season?: number;
+            /** @description Episodes only. */
+            episode?: number;
+            /** @description Omitted when unknown. For an episode, the series' year. */
+            year?: number;
+        };
+        /**
          * @description Body of `getDashboard`. `unavailable` names the sections that could not
-         *     be built (`libraries` or `library_counts`); each is then absent.
+         *     be built; each is then absent. `resources`, `metadata_providers` and
+         *     `streams` are optional sections: a server older than the section simply
+         *     leaves it out without listing it. `jobs.queued` and `jobs.paused` are
+         *     optional for the same reason.
          */
         Dashboard: {
             /** Format: date-time */
             generated_at: string;
-            unavailable: ("libraries" | "library_counts")[];
+            unavailable: ("libraries" | "library_counts" | "resources" | "metadata_providers" | "streams")[];
             health: {
                 /** @enum {string} */
                 status: "ok" | "unhealthy";
             };
             /** @description The running binary. Always present. */
             server: {
-                /** @description Build version */
+                /** @description Build version, or `dev`. */
                 version: string;
                 /** @description `info.version` of the OpenAPI spec this build serves. */
                 spec_version: string;
@@ -1127,7 +1733,11 @@ export interface components {
                  * @description Whole seconds since the server was built.
                  */
                 uptime_s: number;
-                /** Format: date-time */
+                /**
+                 * Format: date-time
+                 * @description When this server process started. It changes on every restart, so
+                 *     a new value between two polls means the job list was reset.
+                 */
                 started_at: string;
             };
             /** @description Same shape as `listLibraries` items. */
@@ -1135,9 +1745,10 @@ export interface components {
             /** @description One entry per library, including libraries with no items. */
             library_counts?: {
                 library_id: string;
-                /** @description Movies in a movie library */
+                /** @description Movies in a movie library, 0 otherwise. */
                 movies: number;
                 series: number;
+                seasons?: number;
                 episodes: number;
                 /** @description Live video files. */
                 files: number;
@@ -1145,10 +1756,25 @@ export interface components {
                 unprobed: number;
                 /** @description Movies plus series with match_status unmatched. */
                 unmatched: number;
+                /**
+                 * Format: int64
+                 * @description Bytes of the library's live files.
+                 */
+                size_bytes?: number;
             }[];
             jobs: {
                 /** @description Jobs in the `running` state. */
                 running: number;
+                /**
+                 * @description Jobs in the `paused` state. Optional because older servers do
+                 *     not send it; this build always does, including as 0.
+                 */
+                paused?: number;
+                /**
+                 * @description Jobs in the `queued` state. Optional because older servers do
+                 *     not send it; this build always does, including as 0.
+                 */
+                queued?: number;
                 /** @description Newest first, at most the `jobs` query value. */
                 recent: components["schemas"]["Job"][];
             };
@@ -1157,6 +1783,70 @@ export interface components {
                 dropped: number;
                 recent: components["schemas"]["ActivityEvent"][];
             };
+            /**
+             * @description Process and storage figures. Absent when the whole section cannot
+             *     be built, which also lists `resources` in `unavailable`. A part
+             *     that fails alone is omitted and the rest stays: `data_dir` when
+             *     the data directory's filesystem cannot be read, `library_roots`
+             *     when the library list cannot be. CPU usage is not reported: moss
+             *     does not sample it.
+             */
+            resources?: {
+                /** @description Process memory from Go's runtime. */
+                memory?: {
+                    /**
+                     * Format: int64
+                     * @description Bytes allocated and still in use.
+                     */
+                    alloc_bytes: number;
+                    /**
+                     * Format: int64
+                     * @description Bytes obtained from the operating system.
+                     */
+                    sys_bytes: number;
+                };
+                /**
+                 * @description Filesystem holding the data directory, from statfs. Omitted
+                 *     when it cannot be read.
+                 */
+                data_dir?: {
+                    /**
+                     * Format: int64
+                     * @description Bytes available to this process.
+                     */
+                    free_bytes: number;
+                    /** Format: int64 */
+                    total_bytes: number;
+                };
+                /** @description One entry per library. Omitted when the library list cannot be read. */
+                library_roots?: {
+                    library_id: string;
+                    /** @description The root path is a directory that can be opened. */
+                    readable: boolean;
+                }[];
+            };
+            /**
+             * @description Metadata sources wired into this build, configured or not. A
+             *     provider without credentials is still listed with
+             *     `configured: false`. `metadata_providers` is listed in
+             *     `unavailable` when the provider list cannot be built; the section
+             *     is then absent. There is no per-provider outcome tracking, so
+             *     `last_success_at` and `last_error` are not reported yet.
+             */
+            metadata_providers?: {
+                /** @description Stable provider id, for example `tmdb`. */
+                name: string;
+                /** @description The provider has what it needs to work, for example an API key. */
+                configured: boolean;
+                /**
+                 * Format: date-time
+                 * @description Not reported yet: moss tracks refresh jobs per library, not outcomes per provider.
+                 */
+                last_success_at?: string;
+                /** @description Not reported yet, for the same reason as `last_success_at`. */
+                last_error?: string;
+            }[];
+            streams?: components["schemas"]["Streams"];
         };
     };
     responses: {
@@ -1183,10 +1873,22 @@ export interface components {
             };
         };
         /**
-         * @description A job of this kind already runs for the library (`already_running`).
-         *     `details` is that job.
+         * @description A job of this kind is already queued, running or paused for the
+         *     library (`already_running`). `details` is that job.
          */
         AlreadyRunning: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The caller is not allowed to do this. Codes seen: `loopback_only` (a
+         *     write from a non-loopback address, until accounts exist).
+         */
+        Forbidden: {
             headers: {
                 [name: string]: unknown;
             };
@@ -1315,6 +2017,103 @@ export interface operations {
             400: components["responses"]["BadRequest"];
         };
     };
+    getConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The settings. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Config"];
+                };
+            };
+        };
+    };
+    patchConfig: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["ConfigPatch"];
+            };
+        };
+        responses: {
+            /** @description The settings after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Config"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getMetricsHistory: {
+        parameters: {
+            query?: {
+                /**
+                 * @description How far back to read, as a Go duration such as `1h` or `24h`. Above
+                 *     24 hours it is cut to 24 hours; below one step it is raised to one
+                 *     step; otherwise it is rounded down to a whole number of steps.
+                 *     `window_s` in the response is the value used.
+                 */
+                window?: string;
+                /** @description Bucket size. Coarser steps average the samples server-side. */
+                step?: "10s" | "30s" | "1m" | "5m";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The samples, oldest first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["MetricsHistory"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+        };
+    };
+    getStreams: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The open sessions. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Streams"];
+                };
+            };
+        };
+    };
     listLibraries: {
         parameters: {
             query?: never;
@@ -1418,7 +2217,10 @@ export interface operations {
                 content?: never;
             };
             404: components["responses"]["NotFound"];
-            /** @description A scan or metadata refresh is running (`library_busy`). */
+            /**
+             * @description A scan or metadata refresh is queued, running or paused for the
+             *     library (`library_busy`).
+             */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1638,7 +2440,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Cancellation requested. The body is the job as it was. */
+            /** @description Cancellation accepted. The body is the job as it was when the request arrived. */
             202: {
                 headers: {
                     [name: string]: unknown;
@@ -1648,7 +2450,77 @@ export interface operations {
                 };
             };
             404: components["responses"]["NotFound"];
-            /** @description The job is not running (`not_running`, with the job in `details`). */
+            /**
+             * @description The job is finished, not queued, running or paused (`not_running`,
+             *     with the job in `details`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    pauseJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Pause accepted. The body is the job as it was when the request arrived. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The job is not queued or running (`not_running`, with the job in
+             *     `details`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    resumeJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Resume accepted. The body is the job as it was when the request arrived. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            404: components["responses"]["NotFound"];
+            /** @description The job is not paused (`not_paused`, with the job in `details`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -1667,7 +2539,13 @@ export interface operations {
                 /** @description Maximum entries to return. */
                 limit?: number;
             };
-            header?: never;
+            header?: {
+                /**
+                 * @description Resume the event stream after this entry `seq`; wins over `after`.
+                 *     Only used with `Accept: text/event-stream`.
+                 */
+                "Last-Event-ID"?: number;
+            };
             path: {
                 id: components["parameters"]["Id"];
             };
@@ -1675,13 +2553,14 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One page of log entries. */
+            /** @description One page of log entries, or an event stream. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
                     "application/json": components["schemas"]["JobLogs"];
+                    "text/event-stream": string;
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -1715,7 +2594,7 @@ export interface operations {
             400: components["responses"]["BadRequest"];
         };
     };
-    listMovies: {
+    listTitles: {
         parameters: {
             query?: {
                 limit?: components["parameters"]["Limit"];
@@ -1739,7 +2618,7 @@ export interface operations {
                 };
                 content: {
                     "application/json": {
-                        items: components["schemas"]["MovieListItem"][];
+                        items: components["schemas"]["Title"][];
                         next_cursor: components["schemas"]["NextCursor"];
                     };
                 };
@@ -1768,39 +2647,6 @@ export interface operations {
                     "application/json": components["schemas"]["Movie"];
                 };
             };
-            404: components["responses"]["NotFound"];
-        };
-    };
-    listSeries: {
-        parameters: {
-            query?: {
-                limit?: components["parameters"]["Limit"];
-                /** @description The opaque `next_cursor` of the previous page. */
-                cursor?: components["parameters"]["Cursor"];
-                /** @description Title search, at most 200 characters. */
-                q?: components["parameters"]["Search"];
-            };
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description One page, ordered by sort title. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["SeriesListItem"][];
-                        next_cursor: components["schemas"]["NextCursor"];
-                    };
-                };
-            };
-            400: components["responses"]["BadRequest"];
             404: components["responses"]["NotFound"];
         };
     };

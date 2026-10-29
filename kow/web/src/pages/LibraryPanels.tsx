@@ -3,6 +3,7 @@ import type { ReactNode } from 'react'
 import type { Job, Library } from '../api/client'
 import { ProgressBar } from '../components/ProgressBar'
 import { JobPill, RunPill } from './LibraryStatus'
+import { jobStart } from './jobsModel'
 import { duration, hm, isMetadataResult, isScanResult, KIND_LABEL, when } from './librariesModel'
 
 const num = (n: number) => n.toLocaleString('en-GB')
@@ -63,7 +64,7 @@ function JobRow({ job, name, now, state = false }: { job: Job; name: string; now
       <div className="nest jrow">
         <div>
           <div className="t">{name}</div>
-          <div className="s">{phase} · started {hm(new Date(job.started_at))}</div>
+          <div className="s">{phase} · started {hm(new Date(jobStart(job)))}</div>
         </div>
         <RunPill>Running</RunPill>
         {detail}
@@ -72,7 +73,7 @@ function JobRow({ job, name, now, state = false }: { job: Job; name: string; now
   }
   const r = job.result
   const end = job.finished_at
-  const sub = end ? `${when(end, now)} · took ${duration(job.started_at, end)}` : `Started ${when(job.started_at, now)}`
+  const sub = end ? `${when(end, now)} · took ${duration(jobStart(job), end)}` : `Started ${when(jobStart(job), now)}`
   let figures: ReactNode = null
   if (job.state === 'failed') figures = <div className="r2">{job.error ?? 'failed'}</div>
   else if (job.state === 'canceled') figures = <div className="r2">canceled</div>
@@ -146,7 +147,7 @@ export function ActivityPanel({
   }
 
   const events = jobs
-    ? jobs.filter((job) => job.key === library.id).sort((a, b) => b.started_at.localeCompare(a.started_at))
+    ? jobs.filter((job) => job.key === library.id).sort((a, b) => jobStart(b).localeCompare(jobStart(a)))
     : undefined
   const recent = events?.slice(0, ACTIVE_CAP) ?? []
   const result = scan?.result

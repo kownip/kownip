@@ -10,6 +10,7 @@ import {
   KIND_WORD,
   elapsedSeconds,
   formatElapsed,
+  jobStart,
   jobStateLabel,
   jobStateRank,
   jobTitle,
@@ -25,7 +26,7 @@ type JobColumnInfo = Omit<JobColumn, 'render' | 'sortValue'>
 export const JOB_COLUMNS: readonly JobColumnInfo[] = [
   { id: 'job', header: 'Job', hideable: false, label: false, cellClassName: 'name', minWidth: 140 },
   { id: 'kind', header: 'Kind', defaultWidth: 96, cellClassName: 'kind' },
-  { id: 'started', header: 'Started', defaultWidth: 158, cellClassName: 'last dim', cellTitle: (row) => row.job.started_at },
+  { id: 'started', header: 'Started', defaultWidth: 158, cellClassName: 'last dim', cellTitle: (row) => jobStart(row.job) },
   { id: 'elapsed', header: 'Elapsed', numeric: true, defaultWidth: 92, cellClassName: 'dim' },
   { id: 'progress', header: 'Progress', defaultWidth: 150, cellClassName: 'live-progress' },
   { id: 'result', header: 'Result', defaultWidth: 300, cellClassName: 'dim result' },
@@ -70,7 +71,7 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
         <span className="nm">{jobTitle(row)}</span>
         <span className="p mono" title={row.library?.root_path}>{row.library?.root_path ?? row.job.key}</span>
         <span className="meta2">
-          Started {when(row.job.started_at, now)}
+          Started {when(jobStart(row.job), now)}
           <span className="meta2-scan">{resultSummary(row.job) ?? row.job.error ?? 'No result yet'}</span>
         </span>
       </>
@@ -81,14 +82,14 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
     render: (row) => KIND_WORD[row.job.kind],
   }),
   started: ({ now }) => ({
-    sortValue: (row) => row.job.started_at,
-    render: (row) => when(row.job.started_at, now),
+    sortValue: (row) => jobStart(row.job),
+    render: (row) => when(jobStart(row.job), now),
   }),
   elapsed: ({ now }) => ({
     sortValue: (row) => elapsedSeconds(row.job, now),
     render: (row) =>
       row.job.finished_at
-        ? duration(row.job.started_at, row.job.finished_at)
+        ? duration(jobStart(row.job), row.job.finished_at)
         : formatElapsed(elapsedSeconds(row.job, now)),
   }),
   progress: () => ({
