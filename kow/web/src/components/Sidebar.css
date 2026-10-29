@@ -48,7 +48,10 @@
 .rail-toggle:hover .tip, .rail-toggle:focus-visible .tip { opacity: 1; visibility: visible; }
 /* Wide rail: the same 13px inset as a destination, so the toggle lines up under the nav icons. No label, so
    unlike a destination it keeps its tooltip in the wide state: that is the only visible wording it has. */
-.app[data-rail="open"] .rail-toggle { display: flex; align-items: center; justify-content: flex-start; padding: 0 13px; }
+.app[data-rail="open"] .rail-toggle { display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 0 13px; }
+/* Wide rail: hovering or focusing the toggle fades in "Collapse" beside the chevrons, in the label type of a destination. */
+.rail-toggle .hint { font-size: var(--fs-base); font-weight: 500; white-space: nowrap; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.rail-toggle:hover .hint, .rail-toggle:focus-visible .hint { opacity: 1; }
 
 /* phone: a floating glass tab bar with five destinations; the current one in its own capsule */
 @media (max-width: 860px) {
@@ -124,7 +127,7 @@
 
 @media (prefers-reduced-motion: reduce) {
   .rail-pill { transition: none !important; }
-  .rail-toggle svg { transition: none !important; }
+  .rail-toggle svg, .rail-toggle .hint { transition: none !important; }
 }
 
 /* While scrubbing, the page you are on gives up its green: only the tab under the lens is lit (--mag). */

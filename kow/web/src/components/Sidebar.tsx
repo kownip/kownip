@@ -116,7 +116,10 @@ export function Sidebar({ open, onToggle }: { open: boolean; onToggle: () => voi
         onClick={onToggle}
       >
         <CollapseIcon />
-        <span className="tip" aria-hidden="true" data-material="tip">{open ? 'Collapse sidebar' : 'Expand sidebar'}</span>
+        {/* Wide: the words appear beside the icon on hover. Narrow: there is no room, so a tooltip says "Expand". */}
+        {open
+          ? <span className="hint" aria-hidden="true">Collapse</span>
+          : <span className="tip" aria-hidden="true" data-material="tip">Expand sidebar</span>}
       </button>
     </nav>
   )
