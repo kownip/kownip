@@ -58,7 +58,8 @@ curl -s -X PUT localhost:8080/api/v1/items/<movie>/progress \
   -d '{"position_ms":60000,"duration_ms":600000}'                       # heartbeat; >= 90% marks watched
 curl -s localhost:8080/api/v1/continue-watching                         # unwatched, newest first
 curl -s localhost:8080/api/v1/activity                                  # recent vod requests and loads, newest first
-curl -s localhost:8080/metrics                                          # Prometheus text: requests, jobs, scan outcomes, media bytes sent
+curl -s localhost:8080/metrics                                          # Prometheus text: requests, jobs, scan outcomes, media bytes sent, CPU seconds
+curl -s "localhost:8080/api/v1/admin/metrics?window=1h&step=1m"         # CPU and media bytes sent over time; a sample every 10 s, 24 h kept in memory
 curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
@@ -118,7 +119,8 @@ restores them.
 Scenarios: `healthy`, `slow-scan`, `scan-fails`, `metadata-provider-down`, `disk-nearly-full`,
 `many-streams`, `empty-server`. Switch at runtime with `POST /__mock/scenario`, change speed
 with `POST /__mock/speed`, `POST /__mock/reset`, start a scripted job with `POST /__mock/jobs`;
-`GET /__mock/` lists them with curl examples. Point KOW at it with
+`GET /__mock/` lists them with curl examples. The mock answers `GET /api/v1/admin/metrics` with a
+synthetic series that follows the same `window` and `step` rules, whatever the scenario. Point KOW at it with
 `MOSS_URL=http://127.0.0.1:8081`. A contract test (`internal/mock/server`) fails when the mock
 does not serve a spec route or a response does not validate against the spec.
 

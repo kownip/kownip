@@ -1,6 +1,8 @@
 package app
 
 import (
+	"time"
+
 	"github.com/kownip/moss/internal/catalog/scan"
 	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/metrics"
@@ -80,4 +82,12 @@ func recordTranscodes(reg *metrics.Registry) (onTranscode func(vodengine.Transco
 func recordMediaBytes(reg *metrics.Registry) *mediabytes.Counter {
 	sent := reg.NewCounterVec("moss_media_bytes_sent_total", "Media bytes written to clients on /video/.")
 	return mediabytes.New(sent.WithLabelValues().Add)
+}
+
+// recordProcessCPU registers moss_process_cpu_seconds_total and returns the
+// setter the metrics history sampler feeds with the cumulative CPU of the
+// moss process tree. The value moves once per sample, every 10 s.
+func recordProcessCPU(reg *metrics.Registry) func(time.Duration) {
+	cpuSeconds := reg.NewFloatCounter("moss_process_cpu_seconds_total", "CPU seconds used by the moss process and its live child processes.")
+	return func(total time.Duration) { cpuSeconds.Set(total.Seconds()) }
 }

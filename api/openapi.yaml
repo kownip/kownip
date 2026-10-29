@@ -182,6 +182,53 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "403":
           $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/metrics:
+    get:
+      operationId: getMetricsHistory
+      summary: Metrics history
+      description: |
+        The last 24 hours of process samples, one every 10 seconds, held in
+        memory. A request takes the most recent `window`, cut into buckets of
+        `step`; a bucket holds the average of the samples in it, and `samples`
+        is oldest first. The history starts when the server starts and is lost
+        on restart; `server.started_at` on the dashboard says when that was.
+
+        `cpu.process_pct` is the CPU of the moss process and its live child
+        processes (ffmpeg, run by vod, is the main one), in percent of one core,
+        so it can exceed 100. `cpu.host_pct` is the whole machine in percent,
+        0 to 100, and is omitted when the host reading could not be taken.
+
+        `net.out_bytes_per_s` is the media bytes moss sent on `/video/` per
+        second. It is not the network card's traffic: headers, API responses
+        and other traffic are not counted.
+
+        A bucket in which the sampler took no sample, because it was not
+        running or the reading failed, is `null` in `samples`. `streams` and
+        `transcodes` are omitted until playback counts are recorded.
+      tags: [admin]
+      security:
+        - adminToken: []
+      parameters:
+        - name: window
+          in: query
+          description: |
+            How far back to read, as a Go duration such as `1h` or `24h`. Above
+            24 hours it is cut to 24 hours; below one step it is raised to one
+            step; otherwise it is rounded down to a whole number of steps.
+            `window_s` in the response is the value used.
+          schema: { type: string, default: 1h }
+        - name: step
+          in: query
+          description: Bucket size. Coarser steps average the samples server-side.
+          schema: { type: string, enum: [10s, 30s, 1m, 5m], default: 10s }
+      responses:
+        "200":
+          description: The samples, oldest first.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/MetricsHistory" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -1931,6 +1978,36 @@ components:
           oneOf:
             - type: "null"
             - $ref: "#/components/schemas/NextEpisode"
+    MetricsHistory:
+      description: |
+        Body of `getMetricsHistory`. `samples` is evenly spaced, oldest first,
+        and has `window_s / step_s` elements. An element is `null` where no
+        sample was taken.
+      type: object
+      required: [window_s, step_s, samples]
+      properties:
+        window_s: { type: integer, minimum: 10, maximum: 86400 }
+        step_s: { type: integer, enum: [10, 30, 60, 300] }
+        samples:
+          type: array
+          items:
+            type: [object, "null"]
+            required: [time, cpu, net]
+            properties:
+              time: { type: string, format: date-time, description: The end of the bucket. }
+              cpu:
+                type: object
+                required: [process_pct]
+                properties:
+                  process_pct: { type: number, minimum: 0, description: "Percent of one core; can exceed 100." }
+                  host_pct: { type: number, minimum: 0, maximum: 100, description: "Whole-machine percent. Omitted when unreadable." }
+              net:
+                type: object
+                required: [out_bytes_per_s]
+                properties:
+                  out_bytes_per_s: { type: number, minimum: 0, description: "Media bytes sent on /video/ per second." }
+              streams: { type: integer, minimum: 0, description: "Viewers admitted. Omitted until recorded." }
+              transcodes: { type: integer, minimum: 0, description: "Transcodes running. Omitted until recorded." }
     Dashboard:
       description: |
         Body of `getDashboard`. `unavailable` names the sections that could not
