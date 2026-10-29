@@ -41,7 +41,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 10.5 Dashboard `resources` and `metadata_providers` (KOW item 5)
 - [x] 10.6 Media bytes-served counter on `/video/` (shared by 10.7 and 10.8)
 - [x] 10.7 Metrics history ring (KOW item 9; after 10.6)
-- [ ] 10.8 (8a merged) Playback sessions and active streams (KOW item 8; after 10.6; 8a then 8b)
+- [x] 10.8 Playback sessions and active streams (KOW item 8; after 10.6; 8a then 8b)
 - [ ] 10.9 Directory browser `GET /api/v1/admin/fs` (KOW item 10; blocked on question 3)
 - [x] 10.10 Runtime settings API: `GET`/`PATCH /api/v1/admin/config` (decided 2026-10-28; auth seam, loopback-only writes)
 - [x] 10.11 Make `MOSS_TRANSCODE_WORK_DIR` a writable setting (KOW item 11; after 10.10) (spec 0.19.0)
@@ -447,7 +447,7 @@ from fake data and scripted behaviour, so a UI developer can reproduce a state, 
    does moss count viewers for the admission cap (proposed), or only vod's ffmpeg-process cap?
 
 1. Playback link TTL: 6h default shipped (`MOSS_PLAYBACK_LINK_TTL`). Still open: should links be refreshable?
-2. Playback session idle time (10.8; proposed 30 s idle, 5 min drop; this is about a viewer who stopped
+2. Playback session idle time (10.8, shipped with the proposal as MOSS_SESSION_IDLE/MOSS_SESSION_DROP; confirm; proposed 30 s idle, 5 min drop; this is about a viewer who stopped
    fetching segments, not about job length). Job concurrency is settled: per kind, no job timeout, one
    `MOSS_JOB_CONCURRENCY` for now.
 3. Directory browsing (10.9): the whole filesystem, or only configured roots? Proposed: the whole filesystem
