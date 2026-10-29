@@ -1,28 +1,24 @@
 import type { ElementType, HTMLAttributes, ReactNode } from 'react'
+import type { GlassRole } from '../materials/materials'
 import './Glass.css'
 
-export type GlassVariant = 'panel' | 'tile' | 'pending'
-
-export interface GlassProps extends HTMLAttributes<HTMLElement> {
+export interface GlassProps extends Omit<HTMLAttributes<HTMLElement>, 'role'> {
   /** Element to render. Defaults to a div. */
   as?: ElementType
-  /** `panel` (full recipe), `tile` (smaller, same fill/blur/edge), `pending` (dashed, no blur). */
-  variant?: GlassVariant
-  /** Add the dark dim layer under the glass fill (on by default for panels). */
-  dim?: boolean
+  /** The chrome material role: `bar`, `rail`, `menu`, `sheet`, `toast`, `tip` or `control`. Defaults to `menu`. */
+  role?: GlassRole
   children?: ReactNode
 }
 
-/** Glass, reserved for the navigation layer: the header, rail, menus, drawers and toasts float
-    above the content, so they get the translucent fill, blur, inset outline and brighter top edge.
-    Content (panels, tables, rows) uses Surface instead; never put one glass element on another.
-    Fallbacks for no backdrop-filter and reduced transparency live here once. */
-export function Glass({ as: Tag = 'div', variant = 'panel', dim, className, children, ...rest }: GlassProps) {
-  const cls = ['kow-glass', `kow-glass--${variant}`, dim ? 'kow-glass--dim' : '', className]
-    .filter(Boolean)
-    .join(' ')
+/** Glass, reserved for the navigation layer: the header, rail, menus, drawers, toasts and the small
+    lit controls inside them float above the content, so they take one of the chrome roles. The
+    recipe (fill, base, blur, line, edge, shadow, radius and the fallbacks) lives once in
+    materials/materials.css; this component only names the role. Content uses Surface instead, and
+    one glass element never sits on another. */
+export function Glass({ as: Tag = 'div', role = 'menu', className, children, ...rest }: GlassProps) {
+  const cls = ['kow-glass', `kow-glass--${role}`, className].filter(Boolean).join(' ')
   return (
-    <Tag className={cls} {...rest}>
+    <Tag className={cls} data-material={role} {...rest}>
       {children}
     </Tag>
   )

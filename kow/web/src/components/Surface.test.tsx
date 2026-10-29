@@ -1,20 +1,23 @@
 import { expect, test } from 'vitest'
 import { render, screen, within } from '@testing-library/react'
+import { CONTENT_ROLES } from '../materials/materials'
 import { Surface } from './Surface'
 import { Panel } from './Panel'
 import { PendingTile, Tile } from './Tile'
 
-test('Surface carries a class per variant', () => {
+test('Surface renders data-material for every content role it accepts', () => {
   render(
     <>
-      <Surface variant="panel" data-testid="panel" />
-      <Surface variant="tile" data-testid="tile" />
-      <Surface variant="pending" data-testid="pending" />
+      {CONTENT_ROLES.map((role) => (
+        <Surface key={role} variant={role} data-testid={role} />
+      ))}
     </>,
   )
-  expect(screen.getByTestId('panel')).toHaveClass('kow-surface', 'kow-surface--panel')
-  expect(screen.getByTestId('tile')).toHaveClass('kow-surface', 'kow-surface--tile')
-  expect(screen.getByTestId('pending')).toHaveClass('kow-surface', 'kow-surface--pending')
+  for (const role of CONTENT_ROLES) {
+    const el = screen.getByTestId(role)
+    expect(el).toHaveAttribute('data-material', role)
+    expect(el).toHaveClass('kow-surface', `kow-surface--${role}`)
+  }
 })
 
 test('Panel is a quiet surface, not glass, and names its region', () => {
@@ -22,6 +25,7 @@ test('Panel is a quiet surface, not glass, and names its region', () => {
   const region = screen.getByRole('region', { name: 'Libraries' })
   expect(region).toHaveClass('kow-surface', 'kow-surface--panel')
   expect(region).not.toHaveClass('kow-glass')
+  expect(region).toHaveAttribute('data-material', 'panel')
   expect(within(region).getByRole('heading', { level: 2 })).toHaveTextContent('Libraries')
 })
 
@@ -34,9 +38,11 @@ test('Tile shows label, value and note; PendingTile is a pending surface', () =>
   )
   const tile = screen.getByRole('group', { name: 'Moss' })
   expect(tile).toHaveClass('kow-surface', 'kow-surface--tile')
+  expect(tile).toHaveAttribute('data-material', 'tile')
   expect(within(tile).getByText('dev')).toBeInTheDocument()
 
   const pending = screen.getByRole('group', { name: 'Disk free' })
   expect(pending).toHaveClass('kow-surface', 'kow-surface--pending')
+  expect(pending).toHaveAttribute('data-material', 'pending')
   expect(within(pending).getByText('Not available yet')).toBeInTheDocument()
 })

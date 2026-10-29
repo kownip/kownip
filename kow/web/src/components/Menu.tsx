@@ -239,7 +239,7 @@ export function Menu({
       >
         {children}
         {triggerTip !== undefined && (
-          <span className={`tip${triggerTipEnd ? ' tip-end' : ''}`} aria-hidden="true">
+          <span className={`tip${triggerTipEnd ? ' tip-end' : ''}`} aria-hidden="true" data-material="tip">
             {triggerTip}
           </span>
         )}
@@ -255,6 +255,7 @@ export function Menu({
           className={`menu menu-phone-${phoneAlign}`}
           role="menu"
           aria-label={label}
+          data-material="menu"
           onKeyDown={(event) => {
             onPanelKeyDown(event)
             event.stopPropagation()

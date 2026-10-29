@@ -1,0 +1,174 @@
+/* The material recipe, once. A component selects a role with `data-material="<role>"`; the theme
+   supplies that role's eight values as `--mat-<role>-<property>` in `tokens/themes/<name>.css`. No
+   component owns a fill, blur, line, edge, shadow or radius: change the theme, not the component.
+   See MATERIALS.md.
+
+   The eight properties are colours and lengths, so the shape they paint is shared by layer:
+   - chrome (bar, rail, menu, sheet, toast, tip, control): a real 1px border and an inset top
+     hairline, over the role's drop shadow. The bar paints on ::before so the menus inside it blur
+     the page behind the bar, not the bar's own glass. Hover and selected states (a lit icon button,
+     the rail and tab capsules) stay with their component, as MATERIALS.md says.
+   - content (panel, tile): the hairline is an inset ring instead of a border (a border would take
+     2px of layout), and the lit top edge is the ::before hairline that fades toward the corners.
+   - pending: dashed, no edge, no shadow. well: no line at all.
+   Fallbacks for a browser without backdrop-filter and for reduced transparency live here once. */
+
+/* ---- chrome ---- */
+
+/* bar: the header. The glass sits on ::before so a menu opening over it gets its own backdrop blur. */
+[data-material="bar"] { border-radius: var(--mat-bar-radius); }
+[data-material="bar"]::before {
+  content: "";
+  position: absolute;
+  inset: 0;
+  z-index: -1;
+  border-radius: inherit;
+  background: var(--mat-bar-fill);
+  -webkit-backdrop-filter: var(--mat-bar-blur);
+  backdrop-filter: var(--mat-bar-blur);
+  border: 1px solid var(--mat-bar-line);
+  box-shadow: inset 0 1px 0 var(--mat-bar-edge), var(--mat-bar-shadow);
+}
+
+/* rail: the phone tab bar and the wide rail's states. The wide rail itself is boxless; Sidebar.css
+   resets this role there, because the rail is a column on a wide screen and a floating bar on a phone. */
+[data-material="rail"] {
+  border-radius: var(--mat-rail-radius);
+  background: var(--mat-rail-fill);
+  -webkit-backdrop-filter: var(--mat-rail-blur);
+  backdrop-filter: var(--mat-rail-blur);
+  border: 1px solid var(--mat-rail-line);
+  box-shadow: inset 0 1px 0 var(--mat-rail-edge);
+}
+
+/* menu: dropdowns and the confirmation dialog. */
+[data-material="menu"] {
+  border-radius: var(--mat-menu-radius);
+  background: linear-gradient(var(--mat-menu-base), var(--mat-menu-base)), var(--mat-menu-fill);
+  -webkit-backdrop-filter: var(--mat-menu-blur);
+  backdrop-filter: var(--mat-menu-blur);
+  border: 1px solid var(--mat-menu-line);
+  box-shadow: inset 0 1px 0 var(--mat-menu-edge), var(--mat-menu-shadow);
+}
+
+/* sheet: the side drawer. */
+[data-material="sheet"] {
+  border-radius: var(--mat-sheet-radius);
+  background: linear-gradient(var(--mat-sheet-base), var(--mat-sheet-base)), var(--mat-sheet-fill);
+  -webkit-backdrop-filter: var(--mat-sheet-blur);
+  backdrop-filter: var(--mat-sheet-blur);
+  border: 1px solid var(--mat-sheet-line);
+  box-shadow: inset 0 1px 0 var(--mat-sheet-edge), var(--mat-sheet-shadow);
+}
+
+/* toast: toasts, and the selection's floating group on a phone. */
+[data-material="toast"] {
+  border-radius: var(--mat-toast-radius);
+  background: linear-gradient(var(--mat-toast-base), var(--mat-toast-base)), var(--mat-toast-fill);
+  -webkit-backdrop-filter: var(--mat-toast-blur);
+  backdrop-filter: var(--mat-toast-blur);
+  border: 1px solid var(--mat-toast-line);
+  box-shadow: inset 0 1px 0 var(--mat-toast-edge), var(--mat-toast-shadow);
+}
+
+/* tip: the quiet label beside the rail and below a toolbar control. No blur, no edge, no shadow. */
+[data-material="tip"] {
+  border-radius: var(--mat-tip-radius);
+  background: var(--mat-tip-fill);
+  -webkit-backdrop-filter: var(--mat-tip-blur);
+  backdrop-filter: var(--mat-tip-blur);
+  border: 1px solid var(--mat-tip-line);
+}
+
+/* control: the tab capsule. A real border, a lit top hairline, no drop shadow. */
+[data-material="control"] {
+  border-radius: var(--mat-control-radius);
+  background: var(--mat-control-fill);
+  -webkit-backdrop-filter: var(--mat-control-blur);
+  backdrop-filter: var(--mat-control-blur);
+  border: 1px solid var(--mat-control-line);
+  box-shadow: inset 0 1px 0 var(--mat-control-edge);
+}
+
+/* ---- content ---- */
+
+/* panel: a quiet content panel. The line is an inset ring, and the lit edge is a fading hairline. */
+[data-material="panel"] {
+  border-radius: var(--mat-panel-radius);
+  background: linear-gradient(var(--mat-panel-base), var(--mat-panel-base)), var(--mat-panel-fill);
+  -webkit-backdrop-filter: var(--mat-panel-blur);
+  backdrop-filter: var(--mat-panel-blur);
+  box-shadow: inset 0 0 0 1px var(--mat-panel-line);
+}
+[data-material="panel"]::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--mat-panel-edge) 14%, var(--mat-panel-edge) 86%, transparent);
+  pointer-events: none;
+}
+
+/* tile: the panel material at tile radius, with the same lit edge. */
+[data-material="tile"] {
+  border-radius: var(--mat-tile-radius);
+  background: linear-gradient(var(--mat-tile-base), var(--mat-tile-base)), var(--mat-tile-fill);
+  -webkit-backdrop-filter: var(--mat-tile-blur);
+  backdrop-filter: var(--mat-tile-blur);
+  box-shadow: inset 0 0 0 1px var(--mat-tile-line);
+}
+[data-material="tile"]::before {
+  content: "";
+  position: absolute;
+  left: 1px;
+  right: 1px;
+  top: 0;
+  height: 1px;
+  background: linear-gradient(90deg, transparent, var(--mat-tile-edge) 14%, var(--mat-tile-edge) 86%, transparent);
+  pointer-events: none;
+}
+
+/* pending: "not available yet". Dashed, transparent and deliberately unlit. */
+[data-material="pending"] {
+  border-radius: var(--mat-pending-radius);
+  background: var(--mat-pending-fill);
+  -webkit-backdrop-filter: var(--mat-pending-blur);
+  backdrop-filter: var(--mat-pending-blur);
+  border: 1px dashed var(--mat-pending-line);
+}
+
+/* well: a nested row inside a panel or the glass, one step darker than its parent. No line. */
+[data-material="well"] {
+  border-radius: var(--mat-well-radius);
+  background: var(--mat-well-fill);
+  -webkit-backdrop-filter: var(--mat-well-blur);
+  backdrop-filter: var(--mat-well-blur);
+}
+
+/* Without backdrop-filter the chrome fill has nothing to blur, so it becomes its opaque fallback.
+   Content roles set blur to none and do not depend on the feature, so their look stays as it is. */
+@supports not ((backdrop-filter: blur(1px)) or (-webkit-backdrop-filter: blur(1px))) {
+  [data-material="bar"]::before { background: var(--mat-bar-fallback); }
+  [data-material="rail"] { background: var(--mat-rail-fallback); }
+  [data-material="menu"] { background: var(--mat-menu-fallback); }
+  [data-material="sheet"] { background: var(--mat-sheet-fallback); }
+  [data-material="toast"] { background: var(--mat-toast-fallback); }
+  [data-material="control"] { background: var(--mat-control-fallback); }
+}
+
+/* Reduced transparency: every role drops the blur and paints its opaque fallback. */
+@media (prefers-reduced-transparency: reduce) {
+  [data-material="bar"]::before { background: var(--mat-bar-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="rail"] { background: var(--mat-rail-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="menu"] { background: var(--mat-menu-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="sheet"] { background: var(--mat-sheet-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="toast"] { background: var(--mat-toast-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="tip"] { background: var(--mat-tip-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="control"] { background: var(--mat-control-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="panel"] { background: var(--mat-panel-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="tile"] { background: var(--mat-tile-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="pending"] { background: var(--mat-pending-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+  [data-material="well"] { background: var(--mat-well-fallback); -webkit-backdrop-filter: none; backdrop-filter: none; }
+}

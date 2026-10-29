@@ -16,7 +16,7 @@
 .toolbar .bulk .icon-btn:hover,
 .toolbar .bulk .icon-btn[aria-pressed="true"] {
   background: rgba(255, 255, 255, 0.08);
-  box-shadow: inset 0 0 0 1px var(--glass-line);
+  box-shadow: inset 0 0 0 1px var(--mat-control-line);
   -webkit-backdrop-filter: none;
   backdrop-filter: none;
   color: var(--text);
@@ -42,11 +42,6 @@
   transform: translateX(-50%);
   z-index: 30;
   padding: 4px 8px;
-  border-radius: 8px;
-  border: 1px solid var(--glass-line);
-  background:
-    linear-gradient(var(--glass-menu-base, rgba(0, 0, 0, 0.62)), var(--glass-menu-base, rgba(0, 0, 0, 0.62))),
-    var(--glass-menu, rgba(18, 18, 18, 0.58));
   color: var(--text);
   font-size: var(--fs-sm);
   line-height: 18px;
@@ -113,6 +108,9 @@
    exist while something is selected) is never part of the title row. It is a glass pill centred above the bottom
    nav, dropping to the screen's bottom edge once the nav has faded away. Its icons are a size up, since they are the thing being reached for. */
 @media (max-width: 860px) {
+  /* The selection's floating group is toast-like glass but not the toast recipe: its radius is the
+     chrome one and its shadow is tucked (-20px spread), so the toast role cannot reproduce it without
+     a third visual change. It keeps its own recipe until the contract grows a role for it. */
   .page-head .toolbar .tool-group.float {
     position: fixed;
     z-index: 9;
@@ -126,8 +124,8 @@
     background:
       linear-gradient(var(--glass-menu-base, rgba(0, 0, 0, 0.62)), var(--glass-menu-base, rgba(0, 0, 0, 0.62))),
       var(--glass-menu, rgba(18, 18, 18, 0.58));
-    -webkit-backdrop-filter: var(--glass-blur);
-    backdrop-filter: var(--glass-blur);
+    -webkit-backdrop-filter: var(--glass-blur); /* material-allow: floating selection group, shape differs from the toast role */
+    backdrop-filter: var(--glass-blur); /* material-allow: floating selection group, shape differs from the toast role */
     box-shadow: inset 0 1px 0 var(--glass-edge), 0 16px 40px -20px rgba(0, 0, 0, 0.6);
     animation: tools-float 220ms ease-out;
     transition: bottom 300ms cubic-bezier(0.32, 0.72, 0, 1);

@@ -81,6 +81,7 @@ export function Drawer({ title, onClose, children, className }: DrawerProps) {
         aria-modal="true"
         aria-labelledby={titleId}
         tabIndex={-1}
+        data-material="sheet"
         onKeyDown={onKeyDown}
       >
         <header className="drawer-head">
