@@ -61,7 +61,7 @@ func New(a *app.App) *Server {
 	settings.New(a.Settings, log).Routes(gated)
 	metricshistory.New(a.History, log).Routes(gated)
 	fs.New(log).Routes(gated)
-	streamsSection := streams.New(sessionViews{a.Sessions}, log,
+	streamsSection := streams.New(sessionViews{reg: a.Sessions, names: displayNames(a)}, log,
 		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
 	streamsSection.Routes(gated)
 	dashboard.New(dashboard.Sources{
@@ -276,4 +276,15 @@ func accessLog(log *slog.Logger, next http.Handler) http.Handler {
 		next.ServeHTTP(sw, r)
 		log.Info("api request", "method", r.Method, "path", r.URL.Path, "status", sw.status, "duration", time.Since(start))
 	})
+}
+
+// displayNames looks a user's display name up for the streams section.
+func displayNames(a *app.App) func(string) (string, bool) {
+	return func(id string) (string, bool) {
+		user, err := a.Users.ByID(context.Background(), id)
+		if err != nil {
+			return "", false
+		}
+		return user.DisplayName, true
+	}
 }

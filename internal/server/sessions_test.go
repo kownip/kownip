@@ -60,7 +60,7 @@ func TestStartFactsReachTheRegistry(t *testing.T) {
 	if err != nil {
 		t.Fatalf("Open: %v", err)
 	}
-	got := sessionViews{reg}.Sessions(now)
+	got := sessionViews{reg: reg, names: func(string) (string, bool) { return "", false }}.Sessions(now)
 	if len(got) != 1 || got[0].Protocol != "dash" || got[0].Packager != "fmp4" || got[0].DurationMS != 1000 {
 		t.Fatalf("sessions = %+v", got)
 	}
@@ -91,7 +91,7 @@ func TestClientNameFlowsToStreamItem(t *testing.T) {
 			t.Fatalf("Open: %v", err)
 		}
 	}
-	got := sessionViews{reg}.Sessions(now)
+	got := sessionViews{reg: reg, names: func(string) (string, bool) { return "", false }}.Sessions(now)
 	if len(got) != 2 {
 		t.Fatalf("sessions = %d, want 2", len(got))
 	}

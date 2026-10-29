@@ -17,6 +17,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 	"github.com/kownip/moss/internal/platform/secrets"
 	"github.com/kownip/moss/internal/playback"
 	"github.com/kownip/moss/internal/playback/selection"
@@ -194,6 +195,9 @@ const validBody = `{
 	"preferences": {}
 }`
 
+// testUserID is the signed-in user every request in these tests belongs to.
+const testUserID = "local"
+
 func newServer(t *testing.T, items Items, engine Engine, log *slog.Logger, opts ...Option) *httptest.Server {
 	t.Helper()
 	return newServerWith(t, items, engine, log, fakeSigner{}, opts...)
@@ -206,7 +210,9 @@ func newServerWith(t *testing.T, items Items, engine Engine, log *slog.Logger, s
 	}
 	mux := api.NewMux()
 	New(items, engine, signer, 10*time.Minute, log, opts...).Routes(mux)
-	ts := httptest.NewServer(mux)
+	ts := httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		mux.ServeHTTP(w, r.WithContext(identity.WithUser(r.Context(), identity.User{ID: testUserID})))
+	}))
 	t.Cleanup(ts.Close)
 	return ts
 }
@@ -1592,7 +1598,7 @@ func TestSessionOpenedForRemux(t *testing.T) {
 	}
 	got := sessions.opened[0]
 	want := OpenedSession{
-		UserID:    playback.LocalUser,
+		UserID:    testUserID,
 		Kind:      "movie",
 		ItemID:    "m1",
 		Item:      ItemInfo{Title: "Alien", Year: 1979},

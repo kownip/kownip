@@ -7,9 +7,9 @@ import (
 	"github.com/kownip/moss/internal/platform/identity"
 )
 
-func TestUserIDDefaultsToLocal(t *testing.T) {
-	if got := UserID(context.Background()); got != LocalUser {
-		t.Errorf("UserID = %q, want %q", got, LocalUser)
+func TestUserIDWithoutIdentityIsEmpty(t *testing.T) {
+	if got := UserID(context.Background()); got != "" {
+		t.Errorf("UserID = %q, want empty", got)
 	}
 }
 

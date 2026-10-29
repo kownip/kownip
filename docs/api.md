@@ -9,10 +9,9 @@ the source of truth for request and response shapes.
 
 Every operation is tagged `admin` (KOW), `user` (`nip-*` clients), or both for
 reads that both need, such as browse. Each also lists the security scheme it
-would accept: `adminToken` or `userToken`. Auth does not exist yet (every
-request is the user `local`), so the schemes are placeholders. The rule they
-record: a user token must never be accepted by an admin-only operation. A test
-checks that the tags and the schemes agree.
+would accept: `bearerAuth` or `cookieAuth` (a signed-in user; admin-only
+operations also need an administrator), or none. A test checks that the tags,
+the schemes and the server's admin and public route lists agree.
 
 ## Job logs
 
@@ -110,7 +109,7 @@ the signed link. There is no stop call, so the rule is by time:
 Both gaps are read from the environment at start. `active` counts every listed session, idle
 ones included; `transcodes` counts those that transcode. `items` holds at most 50 sessions,
 newest first. The session `id` is not the link token and opens nothing. A client address is
-never sent, and every session shows the user `local` until accounts exist.
+never sent, and each session shows the user who started it: `user.id` and the `display_name` as `user.name` (the id if that user was deleted).
 
 Each session also reports what the playback chose: `protocol` (`hls` or `dash`), `packager`
 (`mpegts`, `fmp4` or `webm`), the item's `duration_ms`, the source `video` (codec, width,

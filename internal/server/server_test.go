@@ -784,7 +784,11 @@ func TestServesARealFileEndToEnd(t *testing.T) {
 	if str(first, "mode") != "remux" || str(first, "item", "kind") != "movie" || str(first, "item", "title") != "Tiny Film" {
 		t.Errorf("first stream = %v", first)
 	}
-	if first["idle"] != false || str(first, "user", "id") != "local" {
+	admin, err := e.app.Users.ByUsername(context.Background(), "admin")
+	if err != nil {
+		t.Fatal(err)
+	}
+	if first["idle"] != false || str(first, "user", "id") != admin.ID || str(first, "user", "name") != "admin" {
 		t.Errorf("first stream idle/user = %v", first)
 	}
 	views := a.Sessions.Snapshot(time.Now())

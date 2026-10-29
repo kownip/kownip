@@ -8,16 +8,13 @@ import (
 	"github.com/kownip/moss/internal/platform/identity"
 )
 
-// LocalUser is the user every request falls back to while accounts do not
-// exist or a request carries no session.
-const LocalUser = "local"
-
-// UserID returns the id of the user making the request. It is read from the
-// identity the auth middleware stores in the context; a request without one is
-// still the local user until the fallback is removed.
+// UserID returns the id of the user making the request, read from the
+// identity the auth middleware stores in the context. The server only mounts
+// the routes that call it behind that middleware, so a request without an
+// identity never reaches them; the empty id it would get is never a real user.
 func UserID(ctx context.Context) string {
-	if u, ok := identity.UserFrom(ctx); ok && u.ID != "" {
+	if u, ok := identity.UserFrom(ctx); ok {
 		return u.ID
 	}
-	return LocalUser
+	return ""
 }

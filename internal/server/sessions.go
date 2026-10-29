@@ -22,8 +22,8 @@ type startSessions struct {
 
 func (s startSessions) Open(o start.OpenedSession, now time.Time) (string, error) {
 	return s.reg.Start(sessions.Session{
-		// Until accounts exist the name is the id, so KOW shows "local".
-		User: sessions.User{ID: o.UserID, Name: o.UserID},
+		// The registry keeps the id; sessionViews looks the name up when listing.
+		User: sessions.User{ID: o.UserID},
 		Item: sessions.Item{
 			ID:          o.ItemID,
 			Kind:        o.Kind,
@@ -68,16 +68,24 @@ func sessionOutput(f *start.OutputFacts) *sessions.Output {
 	return &sessions.Output{VideoCodec: f.VideoCodec, MaxHeight: f.MaxHeight, BitrateBPS: f.BitrateBPS}
 }
 
-// sessionViews lists the registry's sessions for the streams section.
+// sessionViews lists the registry's sessions for the streams section. A user
+// that no longer exists shows its id as the name.
 type sessionViews struct {
 	reg *sessions.Registry
+	// names returns the display name of a user id.
+	names func(id string) (string, bool)
 }
 
 func (v sessionViews) Sessions(now time.Time) []streams.Session {
 	views := v.reg.Snapshot(now)
 	out := make([]streams.Session, 0, len(views))
 	for _, view := range views {
-		out = append(out, streamSession(view))
+		session := streamSession(view)
+		session.User.Name = session.User.ID
+		if name, ok := v.names(session.User.ID); ok {
+			session.User.Name = name
+		}
+		out = append(out, session)
 	}
 	return out
 }
@@ -106,7 +114,7 @@ func streamSession(v sessions.View) streams.Session {
 	}
 	return streams.Session{
 		ID:              v.ID,
-		User:            streams.User{ID: v.User.ID, Name: v.User.Name},
+		User:            streams.User{ID: v.User.ID},
 		Client:          client,
 		Item:            item,
 		StartedAt:       v.StartedAt,

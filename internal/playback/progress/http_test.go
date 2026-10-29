@@ -14,6 +14,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 	"github.com/kownip/moss/internal/playback"
 )
 
@@ -93,6 +94,12 @@ func newHandlerEnv(t *testing.T) *handlerEnv {
 	return &handlerEnv{t: t, store: store, now: now, mux: mux, items: items}
 }
 
+// serve runs req as the signed-in user "local", as the server's auth
+// middleware would.
+func (e *handlerEnv) serve(rec *httptest.ResponseRecorder, req *http.Request) {
+	e.mux.ServeHTTP(rec, req.WithContext(identity.WithUser(req.Context(), identity.User{ID: "local"})))
+}
+
 func (e *handlerEnv) do(method, target, body string) *httptest.ResponseRecorder {
 	e.t.Helper()
 	var reader io.Reader
@@ -101,7 +108,7 @@ func (e *handlerEnv) do(method, target, body string) *httptest.ResponseRecorder 
 	}
 	req := httptest.NewRequest(method, target, reader)
 	rec := httptest.NewRecorder()
-	e.mux.ServeHTTP(rec, req)
+	e.serve(rec, req)
 	return rec
 }
 
@@ -411,7 +418,7 @@ func TestContinueWatchingMalformedQuery(t *testing.T) {
 	req := httptest.NewRequest(http.MethodGet, "/api/v1/continue-watching", nil)
 	req.URL.RawQuery = "%zz"
 	rec := httptest.NewRecorder()
-	e.mux.ServeHTTP(rec, req)
+	e.serve(rec, req)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
@@ -422,7 +429,7 @@ func TestContinueWatchingMalformedQuery(t *testing.T) {
 
 func TestResumeLookup(t *testing.T) {
 	e := newHandlerEnv(t)
-	ctx := context.Background()
+	ctx := identity.WithUser(context.Background(), identity.User{ID: "local"})
 	lookup := NewResumeLookup(e.store, nil)
 
 	if ms, ok := lookup.ResumePosition(ctx, KindMovie, "m1"); ok || ms != 0 {

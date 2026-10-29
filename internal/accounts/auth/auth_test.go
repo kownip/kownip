@@ -355,8 +355,8 @@ func TestBearerAndCookieBothWork(t *testing.T) {
 	if err := json.Unmarshal(anonymous.body, &body); err != nil {
 		t.Fatal(err)
 	}
-	if body.UserID != playback.LocalUser {
-		t.Errorf("anonymous whoami = %q, want %q", body.UserID, playback.LocalUser)
+	if body.UserID != "" {
+		t.Errorf("anonymous whoami = %q, want empty", body.UserID)
 	}
 }
 
