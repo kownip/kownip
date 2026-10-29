@@ -17,7 +17,7 @@ func newTestHandler(t *testing.T) (*Handler, *fakeStore, *fakeApplier) {
 	cfg.SigningKey = secrets.New("secret")
 	store := newFakeStore(nil)
 	applier := &fakeApplier{}
-	return New(NewService(cfg, store, applier), nil), store, applier
+	return New(NewService(cfg, store, applier, Options{}), nil), store, applier
 }
 
 func configResponse(t *testing.T, body []byte, status int) []map[string]any {

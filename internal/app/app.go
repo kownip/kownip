@@ -255,6 +255,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		limiter: limit,
 		level:   levelVar,
 		ttl:     &a.playbackTTL,
+	}, settings.Options{
+		RunningWorkDir: cfg.TranscodeWorkDir,
+		Libraries:      libraryRoots{store: store},
 	})
 	return a, nil
 }
@@ -285,6 +288,24 @@ func (a settingsApplier) SetPlaybackLinkTTL(ttl time.Duration) {
 	}
 	a.ttl.Store(int64(ttl))
 	a.limiter.SetTTL(ttl)
+}
+
+// libraryRoots lists library root paths from the catalog for the settings
+// service, which keeps the transcode work dir out of them.
+type libraryRoots struct {
+	store *catalog.Store
+}
+
+func (l libraryRoots) RootPaths(ctx context.Context) ([]string, error) {
+	libraries, err := l.store.ListLibraries(ctx)
+	if err != nil {
+		return nil, err
+	}
+	roots := make([]string, 0, len(libraries))
+	for _, library := range libraries {
+		roots = append(roots, library.RootPath)
+	}
+	return roots, nil
 }
 
 // PlaybackLinkTTL is how long a link issued now stays valid. It is read for

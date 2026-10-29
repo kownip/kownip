@@ -119,7 +119,7 @@ func wantAPIError(t *testing.T, err error, status int, code string) *api.Error {
 func TestPatchAppliesEveryWritableKey(t *testing.T) {
 	store := newFakeStore(nil)
 	applier := &fakeApplier{}
-	svc := NewService(testConfig(), store, applier)
+	svc := NewService(testConfig(), store, applier, Options{})
 
 	resolved, err := svc.Patch(context.Background(), map[string]json.RawMessage{
 		"MOSS_JOB_CONCURRENCY":          rawJSON(t, 3),
@@ -166,7 +166,7 @@ func TestPatchAppliesEveryWritableKey(t *testing.T) {
 func TestPatchNullResetsToEnvOrDefault(t *testing.T) {
 	store := newFakeStore(map[string]string{"MOSS_LOG_LEVEL": "debug"})
 	applier := &fakeApplier{}
-	svc := NewService(testConfig(), store, applier)
+	svc := NewService(testConfig(), store, applier, Options{})
 
 	resolved, err := svc.Patch(context.Background(), map[string]json.RawMessage{
 		"MOSS_LOG_LEVEL": json.RawMessage("null"),
@@ -192,7 +192,7 @@ func TestPatchRejectsUnknownAndReadOnlyKeys(t *testing.T) {
 		t.Run(key, func(t *testing.T) {
 			store := newFakeStore(nil)
 			applier := &fakeApplier{}
-			svc := NewService(testConfig(), store, applier)
+			svc := NewService(testConfig(), store, applier, Options{})
 
 			_, err := svc.Patch(context.Background(), map[string]json.RawMessage{
 				key: rawJSON(t, "x"),
@@ -225,7 +225,7 @@ func TestPatchRejectsBadValues(t *testing.T) {
 	for _, tt := range tests {
 		t.Run(tt.name, func(t *testing.T) {
 			store := newFakeStore(nil)
-			svc := NewService(testConfig(), store, nil)
+			svc := NewService(testConfig(), store, nil, Options{})
 			_, err := svc.Patch(context.Background(), map[string]json.RawMessage{tt.key: tt.raw})
 			apiErr := wantAPIError(t, err, 400, "invalid_value")
 			details, _ := apiErr.Details.(map[string]any)
@@ -242,7 +242,7 @@ func TestPatchRejectsBadValues(t *testing.T) {
 func TestPatchIsAllOrNothing(t *testing.T) {
 	store := newFakeStore(map[string]string{"MOSS_JOB_CONCURRENCY": "2"})
 	applier := &fakeApplier{}
-	svc := NewService(testConfig(), store, applier)
+	svc := NewService(testConfig(), store, applier, Options{})
 
 	_, err := svc.Patch(context.Background(), map[string]json.RawMessage{
 		"MOSS_JOB_CONCURRENCY": rawJSON(t, 5),
@@ -258,7 +258,7 @@ func TestPatchIsAllOrNothing(t *testing.T) {
 }
 
 func TestPatchRejectsEmptyObject(t *testing.T) {
-	svc := NewService(testConfig(), newFakeStore(nil), nil)
+	svc := NewService(testConfig(), newFakeStore(nil), nil, Options{})
 	_, err := svc.Patch(context.Background(), map[string]json.RawMessage{})
 	wantAPIError(t, err, 400, "invalid_setting")
 }

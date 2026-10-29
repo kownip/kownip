@@ -61,9 +61,16 @@ writable, restart_required, description}` (plus `minimum`, `options`, `default`,
 instead of a hard-coded list. `PATCH /api/v1/admin/config` takes a partial
 object of the writable keys (`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`,
 `MOSS_LOG_LEVEL`, `MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`,
-`MOSS_PLAYBACK_LINK_TTL`); `null` resets a key. A stored value beats the
-environment, which beats the default; `source` says which won. Secrets are
-never returned. Writes are accepted only from a loopback address (`403
+`MOSS_PLAYBACK_LINK_TTL`, `MOSS_TRANSCODE_WORK_DIR`); `null` resets a key. A
+stored value beats the environment, which beats the default; `source` says
+which won. Secrets are never returned.
+
+`MOSS_TRANSCODE_WORK_DIR` is validated against the filesystem: an absolute path,
+created with mode 0700 if missing, empty unless it is the directory in use,
+writable by moss, and outside every library root. The stored path has symlinks
+and `..` resolved. It takes effect at the next restart (`restart_required`
+stays true until then). Moss never deletes files in the old directory; vod
+owns its contents, and cached finished segments stay where they are. Writes are accepted only from a loopback address (`403
 loopback_only`) until accounts exist.
 
 ## Validate

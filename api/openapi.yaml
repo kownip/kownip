@@ -141,8 +141,8 @@ paths:
         Secrets (`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`, and their `_FILE`
         forms) are never returned: their rows have `type: secret`, no `value`,
         and `set` says whether one is configured. Settings the API cannot change
-        (paths, the database, the listen address, `MOSS_FFMPEG_PATH`, secrets)
-        are listed with `writable: false`.
+        (`MOSS_DATA_DIR`, the database, the listen address, `MOSS_FFMPEG_PATH`,
+        secrets) are listed with `writable: false`.
       tags: [admin]
       security:
         - adminToken: []
@@ -173,6 +173,26 @@ paths:
         jobs and streams that started under the old limit keep going, and the
         new limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only
         affects links issued after the change.
+
+        `MOSS_TRANSCODE_WORK_DIR` is the one path setting that can be changed.
+        It must be an absolute path. A directory that does not exist is created
+        with mode 0700. An existing one must be a directory, be empty (or be the
+        directory the process already uses), and be writable by moss; moss
+        proves that by creating and removing a temporary file. The stored path
+        has symlinks and `..` resolved. A directory that is a library root, lies
+        inside one, or contains one is refused, because a scan would index vod's
+        segments. Each refusal is `400 invalid_value` with the key and the reason
+        in `details`, and nothing is stored or created.
+
+        The new directory takes effect at the next restart: vod takes its work
+        dir when its engine is built, so `restart_required` is true until then
+        and running streams keep using the old directory. Moss never deletes
+        files in the old directory, and it does not move segments. Orphaned
+        segments there are vod's to remove: vod clears a directory it created
+        when it is started on that directory again, and does not touch anything
+        else. With `MOSS_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived
+        from the new directory's filesystem at the next start, and finished
+        segments already cached stay in the old folder.
 
         Until accounts exist, this operation is accepted only from a loopback
         address; any other peer gets `403 loopback_only`. The restriction goes
@@ -1354,7 +1374,7 @@ components:
           description: Whether `patchConfig` accepts this key.
         restart_required:
           type: boolean
-          description: A change to this setting takes effect only after a restart. Never true for a writable setting today.
+          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today.
         minimum:
           type: integer
           description: Only on `integer` rows. The smallest accepted value.

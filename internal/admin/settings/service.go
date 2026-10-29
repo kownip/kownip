@@ -35,6 +35,16 @@ type Applier interface {
 	SetPlaybackLinkTTL(time.Duration)
 }
 
+// Options are the process facts the service needs beyond the configuration.
+type Options struct {
+	// RunningWorkDir is the transcode work dir the process started with, after
+	// stored values. A different value in effect means a restart is required.
+	RunningWorkDir string
+	// Libraries lists the library roots the work dir must stay out of. Nil means
+	// there are no libraries to check against.
+	Libraries LibraryRoots
+}
+
 // Service merges stored values, the environment and defaults, and applies
 // changes live.
 type Service struct {
@@ -43,13 +53,23 @@ type Service struct {
 	applier   Applier
 	lookupEnv func(string) (string, bool)
 
+	runningWorkDir string
+	libraries      LibraryRoots
+
 	mu sync.Mutex // serializes patches so a later one sees the earlier one
 }
 
 // NewService builds the service over cfg, the configuration Load built from
 // the environment and defaults (before any stored values), and store.
-func NewService(cfg config.Config, store Stored, applier Applier) *Service {
-	return &Service{cfg: cfg, store: store, applier: applier, lookupEnv: os.LookupEnv}
+func NewService(cfg config.Config, store Stored, applier Applier, opts Options) *Service {
+	return &Service{
+		cfg:            cfg,
+		store:          store,
+		applier:        applier,
+		lookupEnv:      os.LookupEnv,
+		runningWorkDir: opts.RunningWorkDir,
+		libraries:      opts.Libraries,
+	}
 }
 
 // withEnvLookup replaces the environment lookup; tests use it to pin a layer
@@ -75,6 +95,11 @@ func (s *Service) get(ctx context.Context) ([]config.Resolved, error) {
 	resolved, err := config.Resolve(s.cfg, stored, s.lookupEnv)
 	if err != nil {
 		return nil, fmt.Errorf("settings: resolve: %w", err)
+	}
+	for i := range resolved {
+		if resolved[i].Key == workDirKey {
+			resolved[i].RestartRequired = !samePath(resolved[i].Value.String, s.runningWorkDir)
+		}
 	}
 	return resolved, nil
 }
@@ -107,6 +132,13 @@ func (s *Service) Patch(ctx context.Context, patch map[string]json.RawMessage) (
 		c, err := parseChange(setting, patch[key])
 		if err != nil {
 			return nil, err
+		}
+		if key == workDirKey && !c.remove {
+			resolved, err := s.checkWorkDir(ctx, c.value.String)
+			if err != nil {
+				return nil, err
+			}
+			c.value.String = resolved
 		}
 		changes = append(changes, c)
 	}
@@ -185,7 +217,8 @@ func invalidValue(key, reason string) *api.Error {
 }
 
 // apply sends one effective value to the live components. It runs after the
-// store committed, so the API and the process agree.
+// store committed, so the API and the process agree. The transcode work dir has
+// no case: vod takes it when its engine is built, so it applies at restart.
 func (s *Service) apply(r config.Resolved) {
 	if s.applier == nil {
 		return
