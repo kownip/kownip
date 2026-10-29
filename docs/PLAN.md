@@ -55,8 +55,8 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [ ] 12.4 Protect the API; `requireAdmin` checks `is_admin` (after 12.3)
 - [ ] 12.5 Per-user progress, playback and streams (after 12.4)
 - [ ] 12.6 User admin endpoints and password change (after 12.5)
-- [ ] 12.7 Access grants: store, migration 0006, admin endpoints (after 12.6)
-- [ ] 12.8 Enforce grants on browse, search, detail, playback and progress (after 12.7)
+- [ ] 12.7 Roles and access grants: store, migration 0006, admin endpoints (after 12.6)
+- [ ] 12.8 Enforce access on browse, search, detail, playback and progress (after 12.7)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
@@ -446,8 +446,21 @@ the first brief is launched.
   existing non-loopback startup warning stays and the README says so.
 - The loopback gates on `PATCH /api/v1/admin/config` and `GET /api/v1/admin/fs` stay as a second lock on top of
   `requireAdmin`. Dropping them is a separate decision once sign-in has been used for a while. (proposed)
-- No rate limiter this phase. A failed login takes the same time for an unknown user as for a wrong password
-  (verify against a dummy hash). A real limiter goes to the backlog.
+- Login rate limit (decided 2026-10-29): per username, in memory, so it works behind a reverse proxy (per-IP would
+  see only the proxy). After 10 consecutive failures the username answers 429 `too_many_attempts` with
+  `Retry-After`, starting at 1 minute and doubling to a cap of 15; a success resets it. It applies to unknown
+  usernames too, so existence is not revealed. A failed login also takes the same time for an unknown user as for
+  a wrong password (verify against a dummy hash). Someone hammering a username can briefly lock that user out;
+  accepted for a home server.
+- First-run setup is code-only (decided 2026-10-29): no first-visitor-wins and no setup link. KOW provides the
+  setup page.
+- Roles (decided 2026-10-29): a user has any number of roles. Libraries list the roles allowed to see them, and a
+  user can also be granted a single library directly. Access is the union: admin, or any of the user's roles on
+  the library, or a direct grant. Default deny: a new user, role or library sees nothing until assigned. There
+  are no deny rules; to withhold a library, do not give that user the role that carries it (for example a
+  `family` role on the home-videos library, kept off users who only have `normal`).
+- Images (`/images/*`) require sign-in like the API. Session lookups are cached in memory for at most 30 seconds so
+  a grid of posters does not hit the database for every image.
 - Spec first in each task, `x-status: proposed` until served, as in 10.10. The integrator bumps `info.version` and
   `SpecVersion` at merge after re-reading the spec.
 - Phase 11's mock serves every new route from fixtures (fixed token, no real check); the mock contract test turns
@@ -492,14 +505,21 @@ identity to `internal/platform/identity` (`WithUser`, `UserFrom`) so `playback.U
   `unauthenticated` without a session. New stable codes: `invalid_credentials`, `unauthenticated`.
 - Spec: routes, `User` and `LoginResponse` schemas, security schemes `bearerAuth` and `cookieAuth`. The global
   `security` requirement is added in 12.4, not here.
+- Rate limit (see the decision above): `internal/accounts/auth` keeps a small in-memory limiter per lowercased
+  username; 429 `too_many_attempts` (new stable code) with `Retry-After` in seconds; the wait applies even to a
+  correct password; state is lost on restart. Spec: the 429 response on login.
 - Mock serves the three routes. Tests: login ok, wrong password, unknown user and disabled user answer
   identically; logout revokes; expired and revoked rejected; cookie and bearer both work; the raw token is never
-  in the database; route snapshot updated.
+  in the database; 10 failures then 429 with a growing `Retry-After` (inject a fake clock), a success resets,
+  unknown usernames are limited too; route snapshot updated.
 
 ### 12.3 First-run setup (after 12.2)
 
 When `users` is empty at startup, moss logs a one-time setup code (random, held in memory only, new on every
-restart while still empty). When users exist, nothing is logged.
+restart while still empty). `MOSS_SETUP_CODE` presets it (for example in Docker config); it is a secret, so the
+settings registry row never returns its value. When users exist, nothing is logged. There is no setup link:
+moss serves JSON only and KOW builds the setup page (the integrator tells the user so it is added to KOW's
+requests).
 
 - `GET /api/v1/auth/setup` returns `{needs_setup: bool}`; open.
 - `POST /api/v1/auth/setup` `{setup_code, username, display_name, password}` creates the first admin and returns
@@ -525,6 +545,8 @@ routes keep their loopback gates.
   401 without credentials, and every `admin` route answers 403 for a non-admin and works for an admin; `/video`
   with a valid link still plays without a session; unknown `/api/` paths still answer JSON 404 (401 first is
   acceptable, state which).
+- Session lookups on the middleware path are cached in memory for at most 30 seconds (keyed by token hash); a
+  logout, disable or password change evicts the entry at once, so revocation is immediate on this instance.
 - Check the mock and the KOW-facing spec text: the mock stays unauthenticated by design.
 
 ### 12.5 Per-user progress, playback and streams (after 12.4)
@@ -555,25 +577,41 @@ All admin routes below are tagged `admin` and need `is_admin`:
 - Mock serves all of them. Tests: last-admin guard (including self-demotion), sessions revoked on disable and on
   reset, duplicate username, rule validation, a non-admin gets 403 `forbidden`, password hash never serialized.
 
-### 12.7 Access grants: store and admin endpoints (after 12.6)
+### 12.7 Roles and access grants: store and admin endpoints (after 12.6)
 
-Migration `0006_access_grants.sql`: `access_grants(user_id TEXT NOT NULL, scope_type TEXT NOT NULL CHECK
-(scope_type IN ('library')), scope_id TEXT NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (user_id,
-scope_type, scope_id))`. Package `internal/accounts/access` (store, service, `Allowed(ctx, userID, libraryID)`,
-`Libraries(ctx, userID)`, both treating admins as allowed everywhere). No enforcement in this task.
+Migration `0006_access.sql`, portable SQLite/Postgres:
 
-- `GET /api/v1/admin/users/{id}/grants` returns `{library_ids: []}`; `PUT` replaces the set (unknown library: 404
-  `not_found`, nothing changes). Deleting a library also removes its grants in the same transaction (add
-  `access_grants` to the library delete, task 3.1's code in `internal/catalog`; stay within that one function
-  and say so in the report).
-- Mock serves both. Tests: replace semantics, unknown library, admin implicit access, library delete removes
-  grants, user delete/disable behaviour stated.
+- `roles(id TEXT PK, name TEXT NOT NULL UNIQUE, created_at BIGINT NOT NULL)`
+- `user_roles(user_id TEXT NOT NULL, role_id TEXT NOT NULL, PRIMARY KEY (user_id, role_id))`
+- `access_grants(principal_type TEXT NOT NULL CHECK (principal_type IN ('role','user')), principal_id TEXT NOT
+  NULL, scope_type TEXT NOT NULL CHECK (scope_type IN ('library')), scope_id TEXT NOT NULL, created_at BIGINT NOT
+  NULL, PRIMARY KEY (principal_type, principal_id, scope_type, scope_id))`. A `role` row says "this role may see
+  this library"; a `user` row is a direct grant to one user.
 
-### 12.8 Enforce grants (after 12.7)
+Package `internal/accounts/access` (store, service, `Allowed(ctx, userID, libraryID)`, `Libraries(ctx, userID)`).
+A user may see a library if they are an admin, or any of their roles has a grant on it, or they have a direct
+grant. Default deny. No enforcement in this task. Role names: 1-32 characters, same character set as usernames;
+no role is built in (admins do not need one).
 
-A non-admin sees only granted libraries; everything else behaves as if it does not exist (404 `not_found`,
-never 403). Each consumer defines a small interface for the check (features do not import `accounts/access`;
-`internal/app` wires it). Cover:
+All admin routes (`admin` tag, need `is_admin`):
+
+- `GET/POST /api/v1/admin/roles`, `PATCH/DELETE /api/v1/admin/roles/{id}` (rename; delete removes its
+  memberships and grants). Duplicate name: 409 `role_name_taken`.
+- `GET/PUT /api/v1/admin/users/{id}/roles` returns/replaces `{role_ids: []}`.
+- `GET/PUT /api/v1/admin/libraries/{id}/access` returns/replaces `{role_ids: [], user_ids: []}`, the roles and
+  users granted this library. Unknown role, user or library: 404 `not_found`, nothing changes.
+- Deleting a library also removes its grants in the same transaction (add `access_grants` to the library delete,
+  task 3.1's code in `internal/catalog`; stay within that one function and say so in the report). Deleting a role
+  removes its `user_roles` and `access_grants` rows; there is no user delete yet (backlog).
+- Mock serves all of them. Tests: replace semantics, unknown ids, admin implicit access, union of two roles, a
+  user with no roles and no grants sees nothing, direct grant adds access beyond roles, library delete removes
+  grants, role delete cleans up.
+
+### 12.8 Enforce access (after 12.7)
+
+A non-admin sees only libraries `access.Allowed` says yes to; everything else behaves as if it does not exist
+(404 `not_found`, never 403). Each consumer defines a small interface for the check (features do not import
+`accounts/access`; `internal/app` wires it). Cover:
 
 - library list and `GET /api/v1/libraries/{id}`, and the write routes (scan, metadata refresh, PATCH, DELETE are
   `admin`-gated already; confirm)
@@ -583,9 +621,9 @@ never 403). Each consumer defines a small interface for the check (features do n
   `GET /api/v1/continue-watching` (filter out entries from ungranted libraries)
 - `/api/v1/activity` and jobs: admin-only already or library-scoped? State what each does and test it.
 
-Tests: for a user with no grants, every route above answers 404 (a table over the route list); a grant makes the
-library visible and playable; revoking hides it again; admin sees everything; continue-watching omits revoked
-libraries; no existence leak (same 404 body for missing and ungranted ids). Mock serves the same filtering for its
+Tests: for a user with no roles or grants, every route above answers 404 (a table over the route list); a role
+grant or a direct grant makes the library visible and playable; removing it hides it again; a user with two roles
+sees the union; admin sees everything; continue-watching omits libraries the user lost; no existence leak (same 404 body for missing and ungranted ids). Mock serves the same filtering for its
 fixture user.
 
 ## Verification debt
@@ -598,9 +636,11 @@ fixture user.
 
 ## Backlog (decided, do not build)
 
-- Accounts beyond Phase 12: OIDC (`identities`), TV pairing code, a login rate limiter, dropping the loopback
-  gates, separate profiles under one account. Local passwords, sessions, first-run setup, multiple admins and
-  library grants are Phase 12 (decided 2026-10-29). The vod Authorizer stays with vod.
+- Accounts beyond Phase 12: OIDC (`identities`), TV pairing code, deleting users (one transaction: user,
+  credentials, sessions, roles, grants, watch progress), dropping the loopback gates, separate profiles under one
+  account, cluster join and a first-run page that offers it. Local passwords, sessions, first-run setup, multiple
+  admins, the login rate limit, roles and library access are Phase 12 (decided 2026-10-29). The vod Authorizer
+  stays with vod.
 - Tag-based permissions (`scope_type='tag'`).
 - Radarr-style configurable naming formats (parser stays behind its function seam).
 - Automatic metadata refresh after a scan (leave the seam in `app`, keep it disabled).
