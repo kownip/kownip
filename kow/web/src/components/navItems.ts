@@ -1,4 +1,4 @@
-import type { NavIconName } from './icons'
+import type { NavIconName } from '../icons'
 
 export interface NavItem {
   icon: NavIconName

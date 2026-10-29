@@ -1,7 +1,7 @@
 import { useEffect, useRef, useState } from 'react'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { mockMessage, useToast } from '../hooks/useToast'
-import { CloseIcon, HomeIcon, KowMark, SearchIcon } from './icons'
+import { CloseIcon, HomeIcon, KowMark, SearchIcon } from '../icons'
 import { Menu } from './Menu'
 import './Header.css'
 

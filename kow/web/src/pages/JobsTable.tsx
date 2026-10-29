@@ -1,6 +1,6 @@
 /* The jobs table: one flat table, newest first. Columns and the settings menu read one list. */
 import { DataTable, type DataTableColumn } from '../components/DataTable'
-import { DotsIcon } from '../components/icons'
+import { DotsIcon } from '../icons'
 import { Menu, type MenuEntry } from '../components/Menu'
 import type { TablePrefsController } from '../components/tablePrefs'
 import { Dash, JobPill } from './LibraryStatus'

@@ -2,20 +2,12 @@ import { SkeletonBar } from '../components/Skeleton'
 import type { ReactNode } from 'react'
 import type { Job, Library } from '../api/client'
 import { ProgressBar } from '../components/ProgressBar'
+import { ErrorIcon } from '../icons'
 import { JobPill, RunPill } from './LibraryStatus'
 import { jobStart } from './jobsModel'
 import { duration, hm, isMetadataResult, isScanResult, KIND_LABEL, when } from './librariesModel'
 
 const num = (n: number) => n.toLocaleString('en-GB')
-
-export function ErrorIcon() {
-  return (
-    <svg viewBox="0 0 14 14" fill="none" stroke="currentColor" strokeWidth="1.5" aria-hidden="true">
-      <circle cx="7" cy="7" r="5.5" />
-      <path d="M7 4v3.5M7 9.6v.2" />
-    </svg>
-  )
-}
 
 function PanelHead({ id, title, meta }: { id: string; title: string; meta?: string }) {
   return (
