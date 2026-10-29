@@ -1,3 +1,4 @@
+import { Link } from 'react-router'
 import {
   ApiError,
   type ActivityEvent,
@@ -8,9 +9,14 @@ import {
 } from '../api/client'
 import { useDashboard } from '../api/hooks'
 import { Panel } from '../components/Panel'
+import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
-import { PendingTile, Tile } from '../components/Tile'
+import { Surface } from '../components/Surface'
+import { Tile } from '../components/Tile'
+import { useNow } from '../hooks/useNow'
+import { jobStateLabel, KIND_WORD } from './jobsModel'
 import './pages.css'
+import './Dashboard.css'
 
 function describeError(error: unknown): string {
   if (!(error instanceof ApiError)) return 'unreachable'
@@ -25,22 +31,15 @@ function when(iso: string | undefined): string {
   return Number.isNaN(d.getTime()) ? iso : d.toLocaleString()
 }
 
-function jobSummary(job: Job): string {
-  const p = job.state === 'running' ? job.progress : undefined
-  if (job.state === 'failed') return job.error ?? 'failed'
-  if (p && 'phase' in p) return `${p.phase}: ${p.probed} of ${p.to_probe} probed, ${p.found} found`
-  if (p && 'done' in p) return `${p.done} of ${p.total}`
-  const r = job.result
-  if (r && 'added' in r) return `${r.added} added, ${r.removed} removed, ${r.failed.length} failed`
-  if (r && 'matched' in r) return `${r.matched} matched, ${r.unmatched} unmatched, ${r.failed} failed`
-  return ''
-}
-
-function pillClass(state: Job['state']): string {
-  if (state === 'succeeded') return 'pill positive'
-  if (state === 'failed') return 'pill negative'
-  if (state === 'running') return 'pill warning'
-  return 'pill neutral'
+/** How old a timestamp is, in words. Past two days the date says more than the age does. */
+function ago(iso: string, now: Date): string {
+  const seconds = Math.max(0, Math.round((now.getTime() - new Date(iso).getTime()) / 1000))
+  if (Number.isNaN(seconds)) return when(iso)
+  if (seconds < 60) return 'just now'
+  const minutes = Math.floor(seconds / 60)
+  if (minutes < 60) return `${minutes} min ago`
+  const hours = Math.floor(minutes / 60)
+  return hours < 48 ? `${hours} h ago` : when(iso)
 }
 
 function uptime(seconds: number): string {
@@ -56,92 +55,131 @@ function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched'): 
   return counts.reduce((n, c) => n + c[key], 0)
 }
 
-function Tiles({ data }: { data: DashboardData }) {
+const PHASE: Record<'walking' | 'indexing' | 'probing' | 'cleaning', string> = {
+  walking: 'Walking files',
+  indexing: 'Indexing',
+  probing: 'Probing',
+  cleaning: 'Cleaning up',
+}
+
+/** The bar's figures for a running job, or undefined before the job has reported anything. */
+function progressOf(job: Job) {
+  const p = job.progress
+  if (!p) return undefined
+  if ('phase' in p) {
+    return {
+      done: p.probed,
+      total: p.to_probe,
+      text: `${PHASE[p.phase]} · ${p.found.toLocaleString()} found`,
+    }
+  }
+  return { done: p.done, total: p.total, text: undefined }
+}
+
+/** "Scan · Films". Without the library list the id stands in, never "Removed library". */
+function jobName(job: Job, libraries: Library[] | undefined): string {
+  if (!libraries) return `${KIND_WORD[job.kind]} · ${job.key}`
+  const name = libraries.find((l) => l.id === job.key)?.name ?? 'Removed library'
+  return `${KIND_WORD[job.kind]} · ${name}`
+}
+
+function pillClass(state: Job['state']): string {
+  if (state === 'succeeded') return 'pill positive'
+  if (state === 'failed') return 'pill negative'
+  if (state === 'running') return 'pill warning'
+  return 'pill neutral'
+}
+
+interface Attention {
+  key: string
+  tone: 'negative' | 'warning'
+  text: string
+  /** Where the problem is fixed. Absent when KOW has no page for it yet. */
+  to?: string
+}
+
+/** Everything that needs a person, from what moss reported. A section moss could not build is an
+    item too: "nothing needs attention" must never be said about data KOW does not have. */
+function attentionOf(data: DashboardData, libraries: Library[] | undefined): Attention[] {
+  const items: Attention[] = []
+  const name = (id: string) => libraries?.find((l) => l.id === id)?.name ?? 'Unknown library'
+
+  if (data.health.status !== 'ok') {
+    items.push({ key: 'db', tone: 'negative', text: 'Database is not answering' })
+  }
+  for (const job of data.jobs.recent) {
+    const where = jobName(job, libraries)
+    if (job.state === 'failed') {
+      items.push({ key: `job-${job.id}`, tone: 'negative', text: `${where} failed: ${job.error ?? 'no reason given'}`, to: `/jobs/${job.id}` })
+    }
+    const r = job.result
+    if (r && 'added' in r && r.failed.length > 0) {
+      items.push({ key: `scan-${job.id}`, tone: 'warning', text: `${r.failed.length.toLocaleString()} files failed in ${where}`, to: `/jobs/${job.id}` })
+    }
+    if (r && 'matched' in r && r.failed > 0) {
+      items.push({ key: `meta-${job.id}`, tone: 'warning', text: `${r.failed.toLocaleString()} metadata lookups failed in ${where}`, to: `/jobs/${job.id}` })
+    }
+  }
+  for (const c of data.library_counts ?? []) {
+    if (c.unprobed > 0) {
+      items.push({ key: `unprobed-${c.library_id}`, tone: 'warning', text: `${c.unprobed.toLocaleString()} not probed in ${name(c.library_id)}`, to: `/libraries/${c.library_id}` })
+    }
+    if (c.unmatched > 0) {
+      items.push({ key: `unmatched-${c.library_id}`, tone: 'warning', text: `${c.unmatched.toLocaleString()} not matched in ${name(c.library_id)}`, to: `/libraries/${c.library_id}` })
+    }
+  }
+  if (!data.libraries) {
+    items.push({ key: 'no-libraries', tone: 'warning', text: 'The library list could not be loaded' })
+  }
+  if (!data.library_counts) {
+    items.push({ key: 'no-counts', tone: 'warning', text: 'Library counts could not be read, so unprobed and unmatched items are unknown' })
+  }
+  return items
+}
+
+function AttentionPanel({ items }: { items: Attention[] }) {
+  return (
+    <Panel title="Needs attention" className="dash-attention">
+      {items.length === 0 ? (
+        <p className="dash-calm">Nothing needs attention.</p>
+      ) : (
+        <Rows>
+          {items.map((a) => (
+            <li key={a.key}>
+              {a.to ? (
+                <Link className="dash-row-link" to={a.to}>
+                  <span className={`pill ${a.tone}`}>{a.tone === 'negative' ? 'Failed' : 'Check'}</span>
+                  <span>{a.text}</span>
+                </Link>
+              ) : (
+                <>
+                  <span className={`pill ${a.tone}`}>{a.tone === 'negative' ? 'Failed' : 'Check'}</span>
+                  <span>{a.text}</span>
+                </>
+              )}
+            </li>
+          ))}
+        </Rows>
+      )}
+    </Panel>
+  )
+}
+
+function Totals({ data }: { data: DashboardData }) {
   const counts = data.library_counts
-  const healthy = data.health.status === 'ok'
   const figure = (key: 'files' | 'unprobed' | 'unmatched') =>
     counts ? sum(counts, key).toLocaleString() : '—'
-  const countNote = counts ? undefined : 'Counts unavailable'
+  const note = counts ? undefined : 'Counts unavailable'
   return (
-    <div className="tiles">
-      <Tile
-        label="Database"
-        value={healthy ? 'Healthy' : 'Unhealthy'}
-        note={healthy ? 'Reachable' : 'Not answering'}
-        tone={healthy ? 'positive' : 'negative'}
-      />
-      <Tile label="Moss" value={data.server.version} note={`API spec ${data.server.spec_version}`} />
-      <Tile label="Uptime" value={uptime(data.server.uptime_s)} />
-      <Tile label="Running jobs" value={data.jobs.running.toLocaleString()} />
-      <Tile label="Video files" value={figure('files')} note={countNote} />
-      <Tile label="Not probed" value={figure('unprobed')} note={countNote} />
-      <Tile label="Not matched" value={figure('unmatched')} note={countNote} />
-      <PendingTile label="Disk free" />
-      <PendingTile label="Library size" />
-      <PendingTile label="Metadata providers" />
-    </div>
-  )
-}
-
-const STREAM_COLUMNS = ['User', 'Watching', 'Mode', 'Client', 'Progress'] as const
-
-/** Active streams moss does not report yet (MOSS-REQUESTS.md, section 8). A ghost table keeps the
-    columns visible so real rows can drop in later. */
-function PlayingNow() {
-  return (
-    <Panel title="Playing now" className="wide">
-      <table className="streams">
-        <thead>
-          <tr>
-            {STREAM_COLUMNS.map((column) => (
-              <th key={column}>{column}</th>
-            ))}
-          </tr>
-        </thead>
-        <tbody>
-          <tr>
-            <td colSpan={STREAM_COLUMNS.length}>
-              <div className="streams-empty">
-                Not available yet. Needs moss to report open streams (MOSS-REQUESTS.md, section 8).
-              </div>
-            </td>
-          </tr>
-        </tbody>
-      </table>
-    </Panel>
-  )
-}
-
-/** Server load moss cannot report yet (MOSS-REQUESTS.md, section 9). Ghost axes only, no data. */
-function ServerLoad() {
-  return (
-    <Panel title="Server load" className="wide">
-      <svg className="load-graph" viewBox="0 0 600 200" preserveAspectRatio="none" aria-hidden="true">
-        <g className="grid" strokeWidth="1">
-          <line x1="40" y1="20" x2="580" y2="20" />
-          <line x1="40" y1="60" x2="580" y2="60" />
-          <line x1="40" y1="100" x2="580" y2="100" />
-          <line x1="40" y1="140" x2="580" y2="140" />
-        </g>
-        <g className="axis" strokeWidth="1">
-          <line x1="40" y1="20" x2="40" y2="180" />
-          <line x1="40" y1="180" x2="580" y2="180" />
-        </g>
-      </svg>
-      <div className="load-legend">
-        <span className="load-key">
-          <i className="load-swatch" aria-hidden="true" />
-          CPU usage
-        </span>
-        <span className="load-key">
-          <i className="load-swatch" aria-hidden="true" />
-          Bandwidth (media sent)
-        </span>
+    <section className="dash-totals" aria-labelledby="dash-totals-title">
+      <h2 id="dash-totals-title" className="dash-heading">Totals</h2>
+      <div className="dash-tiles">
+        <Tile label="Video files" value={figure('files')} note={note} />
+        <Tile label="Not probed" value={figure('unprobed')} note={note} />
+        <Tile label="Not matched" value={figure('unmatched')} note={note} />
+        <Tile label="Running jobs" value={data.jobs.running.toLocaleString()} />
       </div>
-      <p className="not-built">
-        Not available yet. Needs moss to keep a CPU and bandwidth history (MOSS-REQUESTS.md, section 9).
-      </p>
-    </Panel>
+    </section>
   )
 }
 
@@ -151,53 +189,104 @@ function countsLine(kind: Library['kind'], c: LibraryCounts): string {
     : `${c.series.toLocaleString()} series · ${c.episodes.toLocaleString()} episodes · ${c.files.toLocaleString()} files`
 }
 
+/** How many rows a list shows on the dashboard; the rest is one link to its full page. */
+const LIBRARY_ROWS = 6
+const JOB_ROWS = 5
+
 function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[] | undefined }) {
-  if (items.length === 0) return <p className="not-built">No libraries yet.</p>
+  if (items.length === 0) return <p className="dash-calm">No libraries yet.</p>
   return (
     <>
-      <Rows>
-        {items.map((l) => {
+      <Rows className="dash-libs">
+        {items.slice(0, LIBRARY_ROWS).map((l) => {
           const c = counts?.find((x) => x.library_id === l.id)
           return (
             <li key={l.id}>
-              <span>{l.name}</span>
-              <span className="mono">{l.root_path}</span>
-              <span className="not-built">{c ? countsLine(l.kind, c) : 'Counts unavailable'}</span>
-              {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed.toLocaleString()} not probed</span>}
-              {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched.toLocaleString()} not matched</span>}
-              <span className="not-built">
-                Last scan: <span className="nowrap">{when(l.last_scan_at)}</span>
+              <Link className="dash-row-link" to={`/libraries/${l.id}`}>
+                {l.name}
+              </Link>
+              <span className="dash-muted">{c ? countsLine(l.kind, c) : 'Counts unavailable'}</span>
+              <span className="dash-muted">
+                Last scan <span className="nowrap">{when(l.last_scan_at)}</span>
+              </span>
+              <span className="dash-pills">
+                {c && c.unprobed > 0 && <span className="pill warning">{c.unprobed.toLocaleString()} not probed</span>}
+                {c && c.unmatched > 0 && <span className="pill warning">{c.unmatched.toLocaleString()} not matched</span>}
               </span>
             </li>
           )
         })}
       </Rows>
+      {items.length > LIBRARY_ROWS && (
+        <Link className="dash-more" to="/libraries">All {items.length.toLocaleString()} libraries</Link>
+      )}
       {!counts && <p role="alert" className="panel-error">Item counts could not be built.</p>}
     </>
   )
 }
 
-function Jobs({ items, libraries }: { items: Job[]; libraries: Library[] }) {
-  // Jobs live in moss memory, so an empty list after a restart is not "nothing ever ran".
-  if (items.length === 0) return <p className="not-built">No jobs since moss last started.</p>
-  const name = (id: string) => libraries.find((l) => l.id === id)?.name ?? id
+function RunningJobs({ items, libraries }: { items: Job[]; libraries: Library[] | undefined }) {
+  if (items.length === 0) return <p className="dash-calm">No job is running.</p>
   return (
     <Rows>
-      {items.map((j) => (
-        <li key={j.id}>
-          <span>
-            {j.kind} · {name(j.key)}
-          </span>
-          <span className={pillClass(j.state)}>{j.state}</span>
-          <span className="not-built">{jobSummary(j)}</span>
-        </li>
-      ))}
+      {items.map((j) => {
+        const p = progressOf(j)
+        return (
+          <li key={j.id} className="dash-job">
+            <Link className="dash-row-link" to={`/jobs/${j.id}`}>
+              {jobName(j, libraries)}
+            </Link>
+            {p ? (
+              <ProgressBar
+                done={p.done}
+                total={p.total}
+                text={p.text}
+                label={`${jobName(j, libraries)} progress`}
+              />
+            ) : (
+              <span className="dash-muted">Starting</span>
+            )}
+          </li>
+        )
+      })}
     </Rows>
   )
 }
 
+function RecentJobs({ items, libraries }: { items: Job[]; libraries: Library[] | undefined }) {
+  // Jobs live in moss memory, so an empty list after a restart is not "nothing ever ran".
+  if (items.length === 0) return <p className="dash-calm">No jobs since moss last started.</p>
+  return (
+    <>
+      <Rows>
+        {items.slice(0, JOB_ROWS).map((j) => (
+          <li key={j.id}>
+            <Link className="dash-row-link" to={`/jobs/${j.id}`}>
+              {jobName(j, libraries)}
+            </Link>
+            <span className={pillClass(j.state)}>{jobStateLabel(j.state)}</span>
+            <span className="dash-muted">{jobSummary(j)}</span>
+          </li>
+        ))}
+      </Rows>
+      {items.length > JOB_ROWS && <Link className="dash-more" to="/jobs">All jobs</Link>}
+    </>
+  )
+}
+
+function jobSummary(job: Job): string {
+  const p = job.state === 'running' ? job.progress : undefined
+  if (job.state === 'failed') return job.error ?? 'failed'
+  if (p && 'phase' in p) return `${p.probed} of ${p.to_probe} probed, ${p.found} found`
+  if (p && 'done' in p) return `${p.done} of ${p.total}`
+  const r = job.result
+  if (r && 'added' in r) return `${r.added} added, ${r.removed} removed, ${r.failed.length} failed`
+  if (r && 'matched' in r) return `${r.matched} matched, ${r.unmatched} unmatched, ${r.failed} failed`
+  return ''
+}
+
 function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number }) {
-  if (items.length === 0) return <p className="not-built">No activity since moss last started.</p>
+  if (items.length === 0) return <p className="dash-calm">No activity since moss last started.</p>
   return (
     <>
       <Rows>
@@ -205,52 +294,144 @@ function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number 
           <li key={`${e.time}-${i}`}>
             <span className="mono">{e.type}</span>
             <span className="mono">{e.file_id}</span>
-            <span className="not-built">
-              {e.error ? e.error : `${e.duration_ms} ms`}
-            </span>
+            <span className="dash-muted">{e.error ? e.error : `${e.duration_ms} ms`}</span>
           </li>
         ))}
       </Rows>
-      {dropped > 0 && <p className="not-built">{dropped} older events dropped.</p>}
+      {dropped > 0 && <p className="dash-muted">{dropped} older events dropped.</p>}
     </>
+  )
+}
+
+/** What moss cannot provide yet, in one quiet dashed panel. Each names the MOSS-REQUESTS.md section it waits on. */
+const WAITING: { name: string; section: string }[] = [
+  { name: 'Playing now', section: '8' },
+  { name: 'Server load (CPU and bandwidth)', section: '9' },
+  { name: 'Disk free', section: '5' },
+  { name: 'Library size', section: '1' },
+  { name: 'Metadata providers', section: '5' },
+]
+
+function NotAvailable() {
+  return (
+    <Surface as="section" variant="pending" className="dash-na" aria-labelledby="dash-na-title">
+      <h2 id="dash-na-title" className="dash-heading">Not available from moss yet</h2>
+      <Rows>
+        {WAITING.map((w) => (
+          <li key={w.name}>
+            <span>{w.name}</span>
+            <span className="dash-muted">MOSS-REQUESTS.md, section {w.section}</span>
+          </li>
+        ))}
+      </Rows>
+    </Surface>
+  )
+}
+
+/** The shape of the page while the first response is on its way: real structure, no bare "Loading…". */
+function Skeleton() {
+  return (
+    <div className="dash-skeleton" role="status" aria-label="Loading the dashboard" aria-busy="true">
+      <Surface as="div" variant="panel" className="dash-status" aria-hidden="true">
+        <span className="dash-sk dash-sk-pill" />
+        <span className="dash-sk dash-sk-line" />
+        <span className="dash-sk dash-sk-line" />
+      </Surface>
+      <div className="dash-body" aria-hidden="true">
+        <div className="dash-main">
+          <Surface as="div" variant="panel" className="dash-sk-panel">
+            <span className="dash-sk dash-sk-line" />
+            <span className="dash-sk dash-sk-line" />
+            <span className="dash-sk dash-sk-line" />
+          </Surface>
+          <Surface as="div" variant="panel" className="dash-sk-panel">
+            <span className="dash-sk dash-sk-line" />
+            <span className="dash-sk dash-sk-line" />
+          </Surface>
+        </div>
+        <div className="dash-side">
+          <div className="dash-tiles">
+            <span className="dash-sk dash-sk-tile" />
+            <span className="dash-sk dash-sk-tile" />
+            <span className="dash-sk dash-sk-tile" />
+            <span className="dash-sk dash-sk-tile" />
+          </div>
+          <Surface as="div" variant="panel" className="dash-sk-panel">
+            <span className="dash-sk dash-sk-line" />
+            <span className="dash-sk dash-sk-line" />
+          </Surface>
+        </div>
+      </div>
+    </div>
   )
 }
 
 export function Dashboard() {
   const { data, isPending, error } = useDashboard()
+  const now = useNow()
   return (
     <>
       <div className="title-row">
         <h1>Dashboard</h1>
-        {data && <span className="not-built">Updated {when(data.generated_at)}</span>}
+        {data && (
+          <time className="dash-muted" dateTime={data.generated_at} title={when(data.generated_at)}>
+            Updated {ago(data.generated_at, now)}
+          </time>
+        )}
       </div>
       {isPending ? (
-        <p className="not-built">Loading…</p>
+        <Skeleton />
       ) : error ? (
         <p role="alert" className="panel-error">
           Could not load the dashboard: {describeError(error)}
         </p>
       ) : (
-        <>
-          <Tiles data={data} />
-          <div className="panels">
-            <PlayingNow />
-            <ServerLoad />
-            <Panel title="Libraries">
-              {data.libraries ? (
-                <Libraries items={data.libraries} counts={data.library_counts} />
-              ) : (
-                <p role="alert" className="panel-error">Libraries could not be loaded.</p>
-              )}
-            </Panel>
-            <Panel title="Jobs">
-              <Jobs items={data.jobs.recent} libraries={data.libraries ?? []} />
-            </Panel>
-            <Panel title="Activity">
-              <Activity items={data.activity.recent} dropped={data.activity.dropped} />
-            </Panel>
+        <div className="dash">
+          <Surface as="section" variant="panel" className="dash-status" aria-label="Server">
+            <span className={`pill ${data.health.status === 'ok' ? 'positive' : 'negative'}`}>
+              {data.health.status === 'ok' ? 'Database healthy' : 'Database unhealthy'}
+            </span>
+            <dl className="dash-facts">
+              <div>
+                <dt>Moss</dt>
+                <dd>{data.server.version}</dd>
+              </div>
+              <div>
+                <dt>API spec</dt>
+                <dd>{data.server.spec_version}</dd>
+              </div>
+              <div>
+                <dt>Uptime</dt>
+                <dd>{uptime(data.server.uptime_s)}</dd>
+              </div>
+            </dl>
+          </Surface>
+          <div className="dash-body">
+            <div className="dash-main">
+              <AttentionPanel items={attentionOf(data, data.libraries)} />
+              <Panel title="Running jobs" className="dash-running">
+                <RunningJobs items={data.jobs.recent.filter((j) => j.state === 'running')} libraries={data.libraries} />
+              </Panel>
+              <Panel title="Libraries" className="dash-libraries">
+                {data.libraries ? (
+                  <Libraries items={data.libraries} counts={data.library_counts} />
+                ) : (
+                  <p role="alert" className="panel-error">Libraries could not be loaded.</p>
+                )}
+              </Panel>
+              <Panel title="Recent jobs" className="dash-jobs">
+                <RecentJobs items={data.jobs.recent} libraries={data.libraries} />
+              </Panel>
+            </div>
+            <div className="dash-side">
+              <Totals data={data} />
+              <Panel title="Recent activity" className="dash-activity">
+                <Activity items={data.activity.recent} dropped={data.activity.dropped} />
+              </Panel>
+              <NotAvailable />
+            </div>
           </div>
-        </>
+        </div>
       )}
     </>
   )
