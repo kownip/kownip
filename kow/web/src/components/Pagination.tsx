@@ -1,4 +1,4 @@
-import { ChevronIcon } from './icons'
+import { ChevronIcon } from '../icons'
 import './Pagination.css'
 
 /** Previous and next with where you are, for lists moss pages with opaque cursors (no jumping to page N).

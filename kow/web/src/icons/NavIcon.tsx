@@ -1,0 +1,35 @@
+import type { ComponentType } from 'react'
+import { AcquisitionIcon } from './AcquisitionIcon'
+import { ApiDocsIcon } from './ApiDocsIcon'
+import { DashboardIcon } from './DashboardIcon'
+import type { IconProps } from './Icon'
+import { InspectorIcon } from './InspectorIcon'
+import { JobsIcon } from './JobsIcon'
+import { LibrariesIcon } from './LibrariesIcon'
+import { LogsIcon } from './LogsIcon'
+import { MoreIcon } from './MoreIcon'
+import { PolicyIcon } from './PolicyIcon'
+import { SettingsIcon } from './SettingsIcon'
+import { UsersIcon } from './UsersIcon'
+
+const NAV_ICONS = {
+  dashboard: DashboardIcon,
+  libraries: LibrariesIcon,
+  inspector: InspectorIcon,
+  jobs: JobsIcon,
+  policy: PolicyIcon,
+  acquisition: AcquisitionIcon,
+  logs: LogsIcon,
+  apidocs: ApiDocsIcon,
+  more: MoreIcon,
+  settings: SettingsIcon,
+  users: UsersIcon,
+} satisfies Record<string, ComponentType<IconProps>>
+
+export type NavIconName = keyof typeof NAV_ICONS
+
+/** A rail destination's icon, chosen by name from navItems.ts. */
+export function NavIcon({ name }: { name: NavIconName }) {
+  const Glyph = NAV_ICONS[name]
+  return <Glyph />
+}

@@ -1,7 +1,7 @@
 import { useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { TextInput } from '../components/Fields'
-import { BackIcon } from '../components/icons'
+import { BackIcon } from '../icons'
 import { usePhone } from '../hooks/usePhone'
 import openapiJson from '../api/openapi.json'
 import {

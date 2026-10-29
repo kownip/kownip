@@ -191,8 +191,9 @@ open, open means free to collapse, and its tooltip names the action (persisted a
 - Menus: `Menu`. The row menu on a multi-selection offers only what applies to every
   selected row, with the selection count as its heading.
 - Tooltips: `Tip` inside an `icon-btn`.
-- Icons: `components/icons.tsx` (20px viewBox, stroke 1.5, round caps and joins, no fill).
-  Add new icons there, in that style; a new icon next to the select-all or scan icons should
+- Icons: `src/icons/`, one file per icon re-exported from `src/icons/index.ts`, drawn in the shared
+  `Icon` frame (20px viewBox, stroke 1.5, round caps and joins, no fill); pill state shapes use
+  `Shape`. Add a new icon there; a new icon next to the select-all or scan icons should
   look like it was drawn by the same hand (same corner radius, same weight).
 - Pills, progress, rows, tiles: the components in `components/`.
 - Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading

@@ -73,7 +73,7 @@ page, read `PAGES.md` (the page recipe) and `TOKENS.md` (the design tokens and
 components), and open `web/src/pages/Libraries.tsx` as the reference.
 
 - Reuse the shared components in `web/src/components/` (`Toolbar`, `Menu`, `DataTable`,
-  `Panel`, `Surface`, `Drawer`, the icons in `icons.tsx`). Do not write a one-off version of
+  `Panel`, `Surface`, `Drawer`, the icons in `web/src/icons/`). Do not write a one-off version of
   something that exists. If a page needs a variation, extend the shared component.
 - Style with the tokens in `tokens/kow.css` only: no raw colours, radii or font sizes. A new
   value becomes a token, documented in `TOKENS.md`.
@@ -84,7 +84,8 @@ components), and open `web/src/pages/Libraries.tsx` as the reference.
   given in `PAGES.md`. Selection and bulk actions work as on Libraries.
 - Every page works at phone width (390px) and desktop width. Check both in a browser before
   calling a page done; a passing test suite is not enough for layout.
-- New icons live in `icons.tsx`: 20px viewBox, stroke 1.5, round caps and joins, no fill,
+- New icons live in `web/src/icons/`, one file per icon re-exported from `icons/index.ts` and drawn
+  in the shared `Icon` frame: 20px viewBox, stroke 1.5, round caps and joins, no fill,
   drawn to match the neighbours.
 - Keep `TOKENS.md` and `PAGES.md` current: when a page changes a shared pattern, update the
   doc in the same commit.

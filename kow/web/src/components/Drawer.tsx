@@ -6,7 +6,7 @@ import {
   type ReactNode,
 } from 'react'
 import { createPortal } from 'react-dom'
-import { CloseIcon } from './icons'
+import { CloseIcon } from '../icons'
 import './Drawer.css'
 import './ListPage.css'
 

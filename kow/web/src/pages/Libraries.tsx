@@ -21,6 +21,7 @@ import {
   AddIcon,
   CloseIcon,
   DotsIcon,
+  ErrorIcon,
   FilterIcon,
   GearIcon,
   RefreshIcon,
@@ -28,7 +29,7 @@ import {
   SelectAllIcon,
   SelectModeIcon,
   TrashIcon,
-} from '../components/icons'
+} from '../icons'
 import { Menu, type MenuEntry } from '../components/Menu'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
@@ -38,7 +39,7 @@ import { mockMessage, useToast } from '../hooks/useToast'
 import { CreateLibraryDrawer } from './CreateLibraryDrawer'
 import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
-import { ActivityPanel, ErrorIcon, JobsPanel } from './LibraryPanels'
+import { ActivityPanel, JobsPanel } from './LibraryPanels'
 import {
   hms,
   lastFinishedScan,

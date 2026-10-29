@@ -1,7 +1,7 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from 'react-router'
 import { useCancelJob, useCancelJobs, useJobs, useLibraries } from '../api/hooks'
-import { CloseIcon, FilterIcon, GearIcon, SelectAllIcon, SelectModeIcon, StopIcon } from '../components/icons'
+import { CloseIcon, ErrorIcon, FilterIcon, GearIcon, SelectAllIcon, SelectModeIcon, StopIcon } from '../icons'
 import { Menu, type MenuEntry } from '../components/Menu'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
@@ -17,7 +17,6 @@ import {
   type JobFilter,
   type JobRow,
 } from './jobsModel'
-import { ErrorIcon } from './LibraryPanels'
 import { hms } from './librariesModel'
 import './pages.css'
 import './Libraries.css'

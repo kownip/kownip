@@ -1,6 +1,6 @@
 import { Fragment } from 'react'
 import { Link } from 'react-router'
-import { ChevronIcon, NavIcon } from '../components/icons'
+import { ChevronIcon, NavIcon } from '../icons'
 import { NAV_GROUPS } from '../components/navItems'
 import './More.css'
 import './pages.css'

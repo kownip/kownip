@@ -1,5 +1,12 @@
 import type { ReactNode } from 'react'
 import type { Job } from '../api/client'
+import {
+  StateCanceledIcon,
+  StateDotIcon,
+  StateRingIcon,
+  StateRunningIcon,
+  StateTriangleIcon,
+} from '../icons'
 import { jobStateKey, jobStateLabel } from './jobsModel'
 import type { StatusKind } from './librariesModel'
 
@@ -11,10 +18,7 @@ export const Dash = ({ title }: { title?: string }) => (
 export function RunPill({ children }: { children: ReactNode }) {
   return (
     <span className="pill">
-      <svg viewBox="0 0 10 10" aria-hidden="true">
-        <circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M5 1.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
-      </svg>
+      <StateRunningIcon />
       <span className="pill-label">{children}</span>
     </span>
   )
@@ -34,7 +38,7 @@ export function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefin
   if (kind === 'new') {
     return (
       <span className="pill">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" /></svg>
+        <StateRingIcon />
         <span className="pill-label">{statusLabel(kind, job)}</span>
       </span>
     )
@@ -42,14 +46,14 @@ export function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefin
   if (kind === 'failed') {
     return (
       <span className="pill neg">
-        <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1 9.5 9h-9z" fill="currentColor" /></svg>
+        <StateTriangleIcon />
         <span className="pill-label">{statusLabel(kind, job)}</span>
       </span>
     )
   }
   return (
     <span className="pill">
-      <svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
+      <StateDotIcon />
       <span className="pill-label">{statusLabel(kind, job)}</span>
     </span>
   )
@@ -57,34 +61,12 @@ export function StatusPill({ kind, job }: { kind: StatusKind; job: Job | undefin
 
 function JobShape({ state }: { state: string }) {
   const key = jobStateKey(state)
-  if (key === 'succeeded') {
-    return <svg viewBox="0 0 10 10" aria-hidden="true"><circle cx="5" cy="5" r="4" fill="currentColor" /></svg>
-  }
-  if (key === 'failed') {
-    return <svg viewBox="0 0 10 10" aria-hidden="true"><path d="M5 1 9.5 9h-9z" fill="currentColor" /></svg>
-  }
-  if (key === 'canceled') {
-    return (
-      <svg viewBox="0 0 10 10" aria-hidden="true">
-        <circle cx="5" cy="5" r="4" fill="none" stroke="currentColor" strokeWidth="1.4" />
-        <path d="M2.6 7.4 7.4 2.6" stroke="currentColor" strokeWidth="1.4" strokeLinecap="round" />
-      </svg>
-    )
-  }
-  if (key === 'running') {
-    return (
-      <svg viewBox="0 0 10 10" aria-hidden="true">
-        <circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-        <path d="M5 1.5a3.5 3.5 0 0 1 0 7z" fill="currentColor" />
-      </svg>
-    )
-  }
+  if (key === 'succeeded') return <StateDotIcon />
+  if (key === 'failed') return <StateTriangleIcon />
+  if (key === 'canceled') return <StateCanceledIcon />
+  if (key === 'running') return <StateRunningIcon />
   // Queued, paused and anything else: a hollow circle, distinct from the running half-ring.
-  return (
-    <svg viewBox="0 0 10 10" aria-hidden="true">
-      <circle cx="5" cy="5" r="3.5" fill="none" stroke="currentColor" strokeWidth="1.5" />
-    </svg>
-  )
+  return <StateRingIcon />
 }
 
 /** A job's state, in the table and on its page. */
