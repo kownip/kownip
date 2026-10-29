@@ -36,6 +36,9 @@ green, and tell KOW to refresh the pin.
 | 9 | Metrics history (CPU, bandwidth) | In 0.23.0 (`/admin/metrics`) | CPU and bandwidth graph (KOW not yet wired) |
 | 10 | Directory browser for library roots | Not in spec | none (upgrade for Add library) |
 | 11 | Transcode work folder setting | Writable in 0.23.0 | none |
+| 12 | Server-side defaults (subtitles, audio, resume, autoplay) | Open | none (Settings → Playback) |
+| 13 | `advanced` flag on each setting | Open | none (Settings advanced switch) |
+| 14 | Metadata and library defaults, server name, hardware acceleration | Open | none (Settings tabs) |
 
 ## 1. Per-library counts and size
 
@@ -381,6 +384,54 @@ restart_required: ?            # prefer false; see below
   cleanup of the old folder; whether changing the folder also re-derives the
   `MOSS_TRANSCODE_CACHE_BYTES` default.
 
+## 12. Server-side playback defaults
+
+What KOW needs: basic settings an admin picks once and clients inherit, shown on Settings →
+Playback with the advanced switch off. Modelled on Jellyfin's user playback preferences, but
+set per server because moss has no users yet.
+
+- `subtitle_default_language` (string, ISO 639-1 or `none`) and `subtitle_default_mode`
+  (enum: `off`, `forced_only`, `smart`, `always`). moss today takes `burn_subtitle`,
+  `subtitle_formats`, `subtitle_languages` and `subtitle_mode` only per playback request.
+- `audio_default_language` (string) and `audio_use_default_track` (boolean).
+- `resume_min_percent` and `resume_max_percent` (integers): below the minimum a title does not
+  resume, above the maximum it counts as watched.
+- `autoplay_next_episode` (boolean).
+
+Each is a settings-registry item (`GET`/`PATCH /api/v1/admin/config`), writable, so KOW needs no
+new endpoint. Say which ones the player contract (`docs/vod-contract.md`) already honours, and
+whether a client request overrides the default.
+
+## 13. An `advanced` flag on each setting
+
+What KOW needs: to show a short list of settings by default and the rest behind an Advanced
+switch on Settings. Today KOW would keep its own allow-list of basic keys (`settingsModel.ts`).
+Add `advanced: boolean` to every item in `GET /api/v1/admin/config` (default `false`) so moss
+decides, and a key KOW does not know is placed correctly without a release. Suggested first
+values, matching the registry today: advanced `MOSS_JOB_*`, `MOSS_LOG_*`, `MOSS_SEGMENT_*`,
+`MOSS_SESSION_*`, `MOSS_PLAYBACK_LINK_TTL`, `MOSS_TRANSCODE_CACHE_BYTES`,
+`MOSS_TRANSCODE_MAX_CONCURRENT`, `MOSS_FFMPEG_PATH`, `MOSS_HTTP_ADDR`, `MOSS_DATA_DIR`,
+`MOSS_DB_*`, the signing key; basic `MOSS_TMDB_API_KEY`, `MOSS_TRANSCODE_WORK_DIR`,
+`MOSS_TRANSCODE_MAX_STREAMS`. Additive and optional, so an older KOW ignores it.
+
+## 14. Metadata, library and server basics
+
+Settings KOW wants as basic rows. All are registry items; none needs a new endpoint.
+
+- **Metadata:** preferred language and country for TMDB matches (`metadata_language`,
+  `metadata_country`), download images in advance (boolean).
+- **Libraries:** the default scan interval for new libraries, watch folders for changes
+  (boolean), scan on startup (boolean).
+- **Server:** a server name (string) clients show and KOW can put in the header; hardware
+  acceleration (enum: `none`, `vaapi`, `videotoolbox`, `nvenc`, ...: moss decides the list and
+  should report which are usable on this host); allow remote connections (boolean), if moss
+  can know it.
+- **Maintenance (advanced):** purge removed files after N days, log retention, a database
+  backup schedule and retention.
+
+Questions for moss: which of these exist as env keys already, and which need a runtime
+switch rather than a restart (`restart_required` already says).
+
 ## Order
 
 1 (size) and 3 unblock the real Libraries table. 2 and 4 unblock the write
@@ -389,5 +440,5 @@ time after 4. 5 (`resources`, `metadata_providers`) and 8 fill the dashboard
 placeholders; 8 and 9 are the largest and need design on the moss side, and 8
 needs auth for the "who". 9 can ship before 8 if `streams` is left out of the
 samples. 6 and 7 can follow in any order. 11 is small and independent of the
-rest; it should follow 10 (directory picker) and 5 (`resources`) so the row can
+rest; 13 is tiny and unblocks KOW's advanced switch, so it goes first of the new three; it should follow 10 (directory picker) and 5 (`resources`) so the row can
 show a picker and free space, but the typed path can ship before either.

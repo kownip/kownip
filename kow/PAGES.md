@@ -35,6 +35,18 @@ key and where the value comes from on the left, and the control on the right (un
   reason shows under the row; a `loopback_only` refusal becomes a banner.
 - Controls come from `components/Fields` (`TextInput`, `Segmented`). Read-only and secret rows show the
   value or "Configured" and have no control.
+- Tabs, in order: **General** (KOW's own preferences, stored per browser, not in moss: Appearance with
+  Theme and Reduce transparency, then time format, refresh interval, table density and a reset of saved
+  table layouts), then **Libraries**, **Playback**, **Metadata**, **Transcoding**, **Server**,
+  **Maintenance** (moss's settings). A tab with no visible rows is not shown. Which tab a moss key
+  lands in is decided in `settingsModel.ts`; an unknown key goes to Maintenance and counts as advanced.
+- **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
+  Off, only basic rows show and Transcoding, Server and Maintenance are usually hidden. On, every tab and
+  row shows, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
+  small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides once it
+  exists (`MOSS-REQUESTS.md` section 13); until then `settingsModel.ts` holds the list of basic keys.
+- **Theme** is a single-select row in General, Appearance. It sets `data-theme` on `<html>`. Only Glass
+  exists, so other themes are listed as "Coming soon" and disabled.
 
 ## Item pages (a library's contents)
 
