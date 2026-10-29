@@ -20,8 +20,11 @@ func mockStreams(n int, now time.Time) map[string]any {
 			"id": fmt.Sprintf("mock-session-%02d", i+1), "user": map[string]any{"id": "local", "name": "local"},
 			"started_at": started, "last_seen_at": now.Add(-2 * time.Second), "idle": false,
 		}
+		// Two of the three shapes name their client; the transcode does not,
+		// so the streams section shows both cases.
 		switch i % 3 {
 		case 0:
+			item["client"] = map[string]any{"name": "Living room TV"}
 			item["item"] = map[string]any{"id": "mock-movie-alien", "kind": "movie", "title": "Alien", "year": 1979}
 			item["mode"] = "remux"
 			item["protocol"] = "hls"
@@ -44,6 +47,7 @@ func mockStreams(n int, now time.Time) map[string]any {
 			item["output"] = map[string]any{"video_codec": "h264", "max_height": 720, "bitrate_bps": 4000000}
 			item["bitrate_bps"] = 3900000
 		default:
+			item["client"] = map[string]any{"name": "Bedroom laptop"}
 			item["item"] = map[string]any{
 				"id": "mock-episode-pilot", "kind": "episode", "title": "Dulcinea",
 				"series_title": "The Expanse", "season": 1, "episode": 1, "year": 2015,

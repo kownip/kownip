@@ -55,6 +55,7 @@ type Body struct {
 type Session struct {
 	ID         string    `json:"id"`
 	User       User      `json:"user"`
+	Client     *Client   `json:"client,omitempty"`
 	Item       Item      `json:"item"`
 	StartedAt  time.Time `json:"started_at"`
 	LastSeenAt time.Time `json:"last_seen_at"`
@@ -103,6 +104,12 @@ type Output struct {
 // User is the account a session belongs to. Name is the id until accounts exist.
 type User struct {
 	ID   string `json:"id"`
+	Name string `json:"name"`
+}
+
+// Client is the name the playback request gave for its client. It is the only
+// client fact; the address waits for accounts and auth.
+type Client struct {
 	Name string `json:"name"`
 }
 

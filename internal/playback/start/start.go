@@ -17,6 +17,7 @@ import (
 	"strconv"
 	"strings"
 	"time"
+	"unicode/utf8"
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
@@ -85,6 +86,7 @@ type OpenedSession struct {
 	Protocol        string // "hls" or "dash"
 	Packager        string // "mpegts", "fmp4" or "webm"
 	DurationMS      int64
+	ClientName      string       // empty when the client sent none
 	Video           *VideoFacts  // the source video track
 	Audio           *AudioFacts  // the chosen audio track
 	Output          *OutputFacts // transcodes only
@@ -264,7 +266,12 @@ type startRequest struct {
 	// BurnSubtitle is the subtitle track number drawn into the picture; nil
 	// leaves the stream unburned.
 	BurnSubtitle *int `json:"burn_subtitle"`
+	// ClientName labels the session in the streams list. Blank means none.
+	ClientName string `json:"client_name"`
 }
+
+// maxClientName is the longest client name, in runes, after trimming.
+const maxClientName = 64
 
 type trackSelection struct {
 	Video    int `json:"video"`
@@ -324,6 +331,11 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		if burn < 1 {
 			return api.BadRequest("invalid_subtitle", "burn_subtitle must be a subtitle track number")
 		}
+	}
+
+	clientName := strings.TrimSpace(req.ClientName)
+	if utf8.RuneCountInString(clientName) > maxClientName {
+		return api.BadRequest("invalid_client_name", "client_name must be at most %d characters", maxClientName)
 	}
 
 	itemID := r.PathValue("id")
@@ -425,6 +437,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 			Protocol:        string(sel.Target.Protocol),
 			Packager:        string(sel.Target.Packager),
 			DurationMS:      int64(info.DurationMS),
+			ClientName:      clientName,
 			Video:           video,
 			Audio:           audioFacts(&info, sel.Audio),
 			Output:          outputFacts(sel.Target.Transcode, video),

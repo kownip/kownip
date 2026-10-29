@@ -330,3 +330,29 @@ func TestFixturesDeterministicPerSeed(t *testing.T) {
 		t.Error("added_at is in the future")
 	}
 }
+
+func TestPlaybackClientName(t *testing.T) {
+	srv, state := newServer(t)
+	movieID := state.Movies[0].ID
+	profile := `"profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]}`
+	for _, tc := range []struct {
+		name, client, code string
+		status             int
+	}{
+		{"named", `"client_name":"  Living room TV "`, "", http.StatusOK},
+		{"blank", `"client_name":"   "`, "", http.StatusOK},
+		{"sixty-four runes", `"client_name":"` + strings.Repeat("é", 64) + `"`, "", http.StatusOK},
+		{"sixty-five runes", `"client_name":"` + strings.Repeat("x", 65) + `"`, "invalid_client_name", http.StatusBadRequest},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			body := `{` + tc.client + `,` + profile + `}`
+			rec, got := do(t, srv, "POST", "/api/v1/items/"+movieID+"/playback", body)
+			if rec.Code != tc.status {
+				t.Fatalf("playback = %d: %s", rec.Code, rec.Body.String())
+			}
+			if tc.code != "" && got["error"].(map[string]any)["code"] != tc.code {
+				t.Errorf("error = %v, want %s", got["error"], tc.code)
+			}
+		})
+	}
+}

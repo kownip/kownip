@@ -122,9 +122,12 @@ omitted, never sent as zero.
   on the session's link. It is omitted while the session is idle.
 - `position_ms` is the item's saved watch position, and only when that position was saved after
   the session started. Otherwise it is omitted and `started_at` is the fallback.
+- `client` is `{name}`: the `client_name` the playback request sent. The start trims it, a blank
+  name counts as none, and a name longer than 64 characters is refused with `invalid_client_name`
+  rather than cut short. `client` is omitted when the request named no client.
 
-Not yet reported: the client name, because the start request carries no profile name. A client
-address is never sent. The sessions are in memory, so a restart forgets them.
+The client address is not reported: it waits for accounts and auth. The sessions are in memory,
+so a restart forgets them.
 
 ## Directory browser
 
