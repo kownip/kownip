@@ -1,11 +1,13 @@
 # Pinned moss API spec
 
 `moss-openapi.yaml` is a copy of `api/openapi.yaml` from the moss repo
-(`../moss`, local checkout). Never edit it here; change it in moss and copy again.
+(`../moss`, local checkout). Never edit it here; change it in moss and run
+`api/sync.sh`.
 
-- `info.version`: 0.23.0
-- moss commit: `092b9d5f759a61227467c49a7d5a903095524dd4` (`chore(api): spec 0.23.0 for stream fields; tick 10.8`)
+- `info.version`: 0.25.0
+- moss commit: `42a0d0262b79aa8fa6a4b07f2b18aa1de2e26de3` (`Merge branch 'main' into feat/auth-login-logout-me-identity`)
 - Copied: 2026-10-29, from a clean working tree (no uncommitted changes under `api/`)
-- Method: a plain copy, as leaned in C2 of `DISCUSSION.md`. A sync script is not written yet.
+- Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
-To refresh: copy the file, then update the version, commit and date above.
+To refresh: run `api/sync.sh`, then `npm run gen:api` in `web/`, check the
+build and tests, and commit the three changed files together.

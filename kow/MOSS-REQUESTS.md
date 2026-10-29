@@ -39,6 +39,7 @@ green, and tell KOW to refresh the pin.
 | 12 | Server-side defaults (subtitles, audio, resume, autoplay) | Open | none (Settings → Playback) |
 | 13 | `advanced` flag on each setting | Open | none (Settings advanced switch) |
 | 14 | Metadata and library defaults, server name, hardware acceleration | Open | none (Settings tabs) |
+| 15 | User admin and roles (moss 12.6, 12.7) | Not in spec (0.25.0 has login, logout, me only) | none (Users page runs on fixtures) |
 
 ## 1. Per-library counts and size
 
@@ -432,6 +433,35 @@ Settings KOW wants as basic rows. All are registry items; none needs a new endpo
 Questions for moss: which of these exist as env keys already, and which need a runtime
 switch rather than a restart (`restart_required` already says).
 
+## 15. User admin and roles
+
+What KOW needs: the Users page (`PAGES.md`, "Users") lists who can sign in, creates and edits
+them, and shows what each can see. moss `docs/PLAN.md` 12.6 and 12.7 plan most of it; this
+lists what the page reads and writes, so the spec for those tasks covers it. All routes are
+admin-only (403 `forbidden` otherwise).
+
+- **Users:** `GET /api/v1/admin/users` (a list, no paging needed at home scale),
+  `POST /api/v1/admin/users`, `PATCH /api/v1/admin/users/{id}`. A `User` has `id`, `username`,
+  `display_name`, `is_admin`, `disabled`, `created_at`, and `role_ids`. Please add
+  **`last_seen_at`** (the newest `auth_sessions.last_seen_at`, null if never signed in) and
+  **`library_ids`** (direct grants), so the table can show "last seen" and "no access" without
+  a request per row.
+- **Password:** `PUT /api/v1/admin/users/{id}/password` `{password}` for a reset. It revokes
+  that user's sessions. Create takes `password` too.
+- **Disable and enable:** `disabled` on the PATCH. Disabling revokes sessions at once.
+- **Roles:** `GET`, `POST`, `PATCH`, `DELETE /api/v1/admin/roles`. A `Role` has `id`, `name`,
+  `member_count`, `library_ids`. Deleting a role removes it from its users and libraries.
+- **Library access:** `GET`/`PUT /api/v1/admin/libraries/{id}/access` `{role_ids, user_ids}`.
+- **Error codes** KOW branches on: `username_taken` (409), `invalid_user` (400, with `field`
+  if moss can say which: `username`, `display_name`, `password`), `last_admin` (409, when the
+  change would leave no enabled admin, including disabling or demoting yourself),
+  `role_name_taken` (409), `forbidden` (403).
+- **Default deny:** a user with no role and no grant sees nothing. KOW says so on the page, so
+  moss should state it in the spec text.
+
+Until these are in the spec, KOW builds against fixtures behind the same hooks, so the swap is
+one file (`web/src/api/users.ts`).
+
 ## Order
 
 1 (size) and 3 unblock the real Libraries table. 2 and 4 unblock the write
@@ -442,3 +472,5 @@ needs auth for the "who". 9 can ship before 8 if `streams` is left out of the
 samples. 6 and 7 can follow in any order. 11 is small and independent of the
 rest; 13 is tiny and unblocks KOW's advanced switch, so it goes first of the new three; it should follow 10 (directory picker) and 5 (`resources`) so the row can
 show a picker and free space, but the typed path can ship before either.
+
+15 follows moss 12.3 and 12.4 (setup and protection), and KOW's sign-in page is built alongside it.

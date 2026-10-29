@@ -237,6 +237,46 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/fs": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the subdirectories of a host directory
+         * @description One directory of the host's filesystem, for the admin surface's
+         *     directory picker (KOW's Add library drawer). The answer is `path` (cleaned,
+         *     with symlinks and `..` resolved), `parent` (null at `/`) and `entries`,
+         *     the directories inside it sorted by name, each as `{name, path}` where
+         *     `path` is absolute and resolved: the value to send back as a library's
+         *     `root_path`.
+         *
+         *     `path` is omitted to mean `/`. It must be absolute and free of NUL bytes.
+         *     Files, sizes, contents and timestamps are never returned, and nothing is
+         *     written. A symlink to a directory is listed under its link name with its
+         *     resolved path; a broken link, or a link to a file, is skipped.
+         *
+         *     One directory is read per request, with no recursion. At most 1000
+         *     entries are returned. `truncated` is true when a directory beyond the
+         *     cap exists in the listing; the total is not counted. To narrow the
+         *     listing, request a child's `path`. There is no name filter yet.
+         *
+         *     The operation exposes the host's directory names, so it is
+         *     loopback-only (`403 loopback_only`) until accounts exist, like
+         *     `patchConfig`, but unlike `patchConfig` the read is gated too: GET is
+         *     refused from a remote address as well.
+         */
+        get: operations["listDirectories"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries": {
         parameters: {
             query?: never;
@@ -823,6 +863,66 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/auth/login": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign in with a username and password
+         * @description Returns a session token and sets the `moss_session` cookie. Every
+         *     failure, including an unknown user and a disabled account, answers the
+         *     same 401 body. After ten consecutive failures a username answers 429
+         *     for a while, even with the right password.
+         */
+        post: operations["login"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/logout": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Sign out
+         * @description Revokes the presented session and clears the cookie.
+         */
+        post: operations["logout"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/auth/me": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** The signed-in user */
+        get: operations["getMe"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/video/{token}/{path}": {
         parameters: {
             query?: never;
@@ -866,6 +966,18 @@ export interface components {
                 /** @description Extra body for some codes, such as the running job. */
                 details?: unknown;
             };
+        };
+        User: {
+            id: string;
+            username: string;
+            display_name: string;
+            is_admin: boolean;
+        };
+        LoginResponse: {
+            token: string;
+            /** Format: date-time */
+            expires_at: string;
+            user: components["schemas"]["User"];
         };
         /** @description Pass as `cursor` for the next page; null on the last page. */
         NextCursor: string | null;
@@ -1481,6 +1593,14 @@ export interface components {
              *     to burn nothing.
              */
             burn_subtitle?: number;
+            /**
+             * @description The name of the device or app that plays, shown as `client.name` in
+             *     the streams. Surrounding whitespace is trimmed, and a blank name
+             *     means none. More than 64 characters (after trimming) is rejected
+             *     with `invalid_client_name`; the name is not truncated. Only the name
+             *     is sent: a client address waits for accounts and auth.
+             */
+            client_name?: string;
         };
         UnavailableTrack: {
             type: string;
@@ -1524,14 +1644,19 @@ export interface components {
                 subtitle: number;
             };
             /**
-             * @description A complete .ass document for libass. Only ASS and SSA tracks in
-             *     Matroska or WebM get one; otherwise null. It is also null for a
-             *     track burned into the picture (`transcode_reason: burn_subtitle`).
+             * @description The chosen subtitle track as a file the client renders itself:
+             *     `format: ass` is a complete .ass document for libass (ASS and SSA
+             *     tracks in Matroska or WebM), `format: pgs` is a raw .sup stream
+             *     for a bitmap renderer (PGS tracks in Matroska). Otherwise null,
+             *     so a client that cannot render a format ignores the object. It
+             *     is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
              *     A transcoded stream with a selected text track keeps its document:
              *     it is served from the source file, next to the manifest.
              */
             subtitle: null | {
                 number: number;
+                /** @enum {string} */
+                format: "ass" | "pgs";
                 codec: string;
                 language?: string;
                 url: string;
@@ -1608,6 +1733,28 @@ export interface components {
             } | null)[];
         };
         /**
+         * @description One directory and its subdirectories, from `listDirectories`. `entries`
+         *     is always an array, empty when the directory has no subdirectories.
+         */
+        DirectoryListing: {
+            /** @description Absolute, cleaned and symlink-resolved. */
+            path: string;
+            /** @description Null at /. */
+            parent: string | null;
+            entries: components["schemas"]["DirectoryEntry"][];
+            /**
+             * @description True when a subdirectory beyond the 1000-entry cap exists. Not a
+             *     count: the total is not reported.
+             */
+            truncated: boolean;
+        };
+        /** @description One subdirectory. */
+        DirectoryEntry: {
+            name: string;
+            /** @description Absolute and symlink-resolved; send it back as root_path. */
+            path: string;
+        };
+        /**
          * @description Body of `getStreams`, and the dashboard's `streams` section. `items` is
          *     capped at 50; `active` and `transcodes` count every open session.
          */
@@ -1623,6 +1770,7 @@ export interface components {
             /** @description The session id. It is not the link token and opens nothing. */
             id: string;
             user: components["schemas"]["StreamUser"];
+            client?: components["schemas"]["StreamClient"];
             item: components["schemas"]["StreamItem"];
             /** Format: date-time */
             started_at: string;
@@ -1690,6 +1838,15 @@ export interface components {
         StreamUser: {
             id: string;
             /** @description The id until accounts exist. */
+            name: string;
+        };
+        /**
+         * @description The device or app that plays, as the playback request named it. Omitted
+         *     when the request named none. Only the name is sent: a client address
+         *     waits for accounts and auth.
+         */
+        StreamClient: {
+            /** @description The `client_name` of the playback request. */
             name: string;
         };
         StreamItem: {
@@ -1866,6 +2023,42 @@ export interface components {
         /** @description The resource does not exist (`not_found`). */
         NotFound: {
             headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description The username or password is wrong (`invalid_credentials`). The same
+         *     body and message is used for a wrong password, an unknown user and a
+         *     disabled account.
+         */
+        InvalidCredentials: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description No valid session was presented (`unauthenticated`). */
+        Unauthenticated: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /**
+         * @description Too many failed sign-ins for this username (`too_many_attempts`). The
+         *     wait applies even to the correct password.
+         */
+        TooManyAttempts: {
+            headers: {
+                /** @description Seconds to wait. */
+                "Retry-After"?: number;
                 [name: string]: unknown;
             };
             content: {
@@ -2110,6 +2303,62 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Streams"];
+                };
+            };
+        };
+    };
+    listDirectories: {
+        parameters: {
+            query?: {
+                /** @description Absolute path to list. Omitted means `/`. */
+                path?: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The directory and its subdirectories. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["DirectoryListing"];
+                };
+            };
+            /**
+             * @description The path is invalid (`invalid_path`: relative, empty or containing a NUL
+             *     byte), or it is not a directory (`not_a_directory`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /**
+             * @description `permission_denied` when the directory cannot be read, or
+             *     `loopback_only` when the request comes from a non-loopback address.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The path does not exist (`path_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
                 };
             };
         };
@@ -3001,6 +3250,76 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+        };
+    };
+    login: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    username: string;
+                    /** Format: password */
+                    password: string;
+                };
+            };
+        };
+        responses: {
+            /** @description Signed in. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LoginResponse"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["InvalidCredentials"];
+            429: components["responses"]["TooManyAttempts"];
+        };
+    };
+    logout: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Signed out; the cookie is cleared. Also 204 when there was no session. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+        };
+    };
+    getMe: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The user the request belongs to. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["User"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
         };
     };
     getMedia: {
