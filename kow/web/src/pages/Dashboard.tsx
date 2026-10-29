@@ -11,6 +11,7 @@ import { useDashboard } from '../api/hooks'
 import { Panel } from '../components/Panel'
 import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
+import { SkeletonBar } from '../components/Skeleton'
 import { Surface } from '../components/Surface'
 import { Tile } from '../components/Tile'
 import { useNow } from '../hooks/useNow'
@@ -192,6 +193,7 @@ function countsLine(kind: Library['kind'], c: LibraryCounts): string {
 /** How many rows a list shows on the dashboard; the rest is one link to its full page. */
 const LIBRARY_ROWS = 6
 const JOB_ROWS = 5
+const ACTIVITY_ROWS = 8
 
 function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[] | undefined }) {
   if (items.length === 0) return <p className="dash-calm">No libraries yet.</p>
@@ -287,10 +289,11 @@ function jobSummary(job: Job): string {
 
 function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number }) {
   if (items.length === 0) return <p className="dash-calm">No activity since moss last started.</p>
+  const hidden = items.length - ACTIVITY_ROWS
   return (
     <>
       <Rows>
-        {items.map((e, i) => (
+        {items.slice(0, ACTIVITY_ROWS).map((e, i) => (
           <li key={`${e.time}-${i}`}>
             <span className="mono">{e.type}</span>
             <span className="mono">{e.file_id}</span>
@@ -298,6 +301,7 @@ function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number 
           </li>
         ))}
       </Rows>
+      {hidden > 0 && <p className="dash-more-note">{hidden} more {hidden === 1 ? 'event' : 'events'} not shown here.</p>}
       {dropped > 0 && <p className="dash-muted">{dropped} older events dropped.</p>}
     </>
   )
@@ -333,32 +337,32 @@ function Skeleton() {
   return (
     <div className="dash-skeleton" role="status" aria-label="Loading the dashboard" aria-busy="true">
       <Surface as="div" variant="panel" className="dash-status" aria-hidden="true">
-        <span className="dash-sk dash-sk-pill" />
-        <span className="dash-sk dash-sk-line" />
-        <span className="dash-sk dash-sk-line" />
+        <SkeletonBar className="dash-sk-pill" />
+        <SkeletonBar className="dash-sk-line" />
+        <SkeletonBar className="dash-sk-line" />
       </Surface>
       <div className="dash-body" aria-hidden="true">
         <div className="dash-main">
           <Surface as="div" variant="panel" className="dash-sk-panel">
-            <span className="dash-sk dash-sk-line" />
-            <span className="dash-sk dash-sk-line" />
-            <span className="dash-sk dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
           </Surface>
           <Surface as="div" variant="panel" className="dash-sk-panel">
-            <span className="dash-sk dash-sk-line" />
-            <span className="dash-sk dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
           </Surface>
         </div>
         <div className="dash-side">
           <div className="dash-tiles">
-            <span className="dash-sk dash-sk-tile" />
-            <span className="dash-sk dash-sk-tile" />
-            <span className="dash-sk dash-sk-tile" />
-            <span className="dash-sk dash-sk-tile" />
+            <SkeletonBar className="dash-sk-tile" />
+            <SkeletonBar className="dash-sk-tile" />
+            <SkeletonBar className="dash-sk-tile" />
+            <SkeletonBar className="dash-sk-tile" />
           </div>
           <Surface as="div" variant="panel" className="dash-sk-panel">
-            <span className="dash-sk dash-sk-line" />
-            <span className="dash-sk dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
+            <SkeletonBar className="dash-sk-line" />
           </Surface>
         </div>
       </div>

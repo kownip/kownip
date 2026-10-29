@@ -8,7 +8,6 @@
 .list-page .banner { display: flex; align-items: center; gap: 12px; margin-bottom: 16px; padding: 10px 16px; border-radius: 14px; background: rgba(229, 169, 59, 0.10); color: #fff; font-size: 15.5px; }
 .list-page .banner svg { color: var(--warning); }
 .list-page .banner .btn { margin-left: auto; height: 28px; }
-.list-page .sk { display: inline-block; height: 12px; border-radius: 6px; background: var(--raised); vertical-align: middle; }
 .list-page .sr { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
 /* drawer sections and forms, shared by the mock library drawer and the live add drawer */
 .list-page .drawer-section { display: grid; gap: 10px; padding: 16px 0; border-top: 1px solid var(--rule); }

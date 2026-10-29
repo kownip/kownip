@@ -1,3 +1,4 @@
+import { SkeletonBar } from '../components/Skeleton'
 import type { ReactNode } from 'react'
 import type { Job, Library } from '../api/client'
 import { ProgressBar } from '../components/ProgressBar'
@@ -120,8 +121,8 @@ export function ActivityPanel({
         <PanelHead id="activity-h" title="Activity" />
         {[0, 1, 2].map((i) => (
           <div className="nest jrow" key={i}>
-            <span className="sk" style={{ width: '60%' }} />
-            <span className="sk" style={{ width: 50 }} />
+            <SkeletonBar width="60%" />
+            <SkeletonBar width={50} />
           </div>
         ))}
       </section>
@@ -258,8 +259,8 @@ export function JobsPanel({
         <PanelHead id="jobs-h" title="Jobs" />
         {[0, 1, 2].map((i) => (
           <div className="nest jrow" key={i}>
-            <span className="sk" style={{ width: '60%' }} />
-            <span className="sk" style={{ width: 50 }} />
+            <SkeletonBar width="60%" />
+            <SkeletonBar width={50} />
           </div>
         ))}
       </section>

@@ -137,6 +137,20 @@ test('long lists stop at a few rows and link to the full page', async () => {
   expect(within(jobs).getByRole('link', { name: 'All jobs' })).toHaveAttribute('href', '/jobs')
 })
 
+test('recent activity shows eight events and says how many are not shown', async () => {
+  const events = Array.from({ length: 10 }, (_, n) => ({
+    time: `2024-01-01T12:${String(n).padStart(2, '0')}:00Z`, type: 'request', file_id: `f${n}`, duration_ms: n,
+  }))
+  stub({
+    '/api/v1/admin/dashboard': () => json(body({ activity: { dropped: 3, recent: events } })),
+  })
+  renderDashboard()
+  const activity = await screen.findByRole('region', { name: 'Recent activity' })
+  expect(within(activity).getAllByRole('listitem')).toHaveLength(8)
+  expect(within(activity).getByText('2 more events not shown here.')).toBeInTheDocument()
+  expect(within(activity).getByText('3 older events dropped.')).toBeInTheDocument()
+})
+
 test('a running job shows the shared progress bar and links to the job', async () => {
   const running = {
     ...job, id: 'j9', state: 'running', result: undefined,

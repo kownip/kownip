@@ -135,7 +135,8 @@ shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every fi
   name linking to `/libraries/:id`, six rows then "All N libraries"), and **Recent jobs** (five rows,
   then "All jobs"). Rows link to where a thing is fixed.
 - Narrow column (340px, right): **Totals** (four `Tile`s: video files, not probed, not matched, running
-  jobs), **Recent activity**, and **Not available from moss yet**.
+  jobs), **Recent activity** (eight events, then "N more events not shown here"; moss's dropped count
+  still shows below), and **Not available from moss yet**.
 - Attention rows come from the data only. A failed job, failed scan files, failed metadata lookups,
   unprobed and unmatched items (each linking to its job or library), and an unhealthy database. A
   section moss could not build is an attention row too, so "Nothing needs attention." is never said
@@ -194,6 +195,8 @@ open, open means free to collapse, and its tooltip names the action (persisted a
   Add new icons there, in that style; a new icon next to the select-all or scan icons should
   look like it was drawn by the same hand (same corner radius, same weight).
 - Pills, progress, rows, tiles: the components in `components/`.
+- Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading
+  state keeps its real layout and puts one `SkeletonBar` per value or line; it does not add its own grey bar.
 - Drawers and confirmations: `Drawer`, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports

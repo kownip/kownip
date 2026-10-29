@@ -9,6 +9,7 @@
 .dash-row-link { color: var(--text); text-decoration: none; }
 .dash-row-link:hover { text-decoration: underline; }
 .dash-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.dash-more-note { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-xs); }
 .dash-more { display: inline-block; margin-top: 10px; color: var(--muted); font-size: var(--fs-xs); }
 .dash-more:hover { color: var(--text); }
 
@@ -36,10 +37,9 @@
 .dash-na .dash-heading { font-size: var(--fs-md); color: var(--muted); }
 
 /* loading: the page's real shape in flat grey bars */
-.dash-sk { display: block; border-radius: var(--radius-control); background: var(--raised); }
-.dash-sk-pill { width: 140px; height: 24px; }
-.dash-sk-line { height: 12px; width: 180px; }
-.dash-sk-tile { height: 84px; border-radius: var(--radius-tile); }
+.dash-sk-pill { width: 140px; height: 24px; border-radius: var(--radius-control); }
+.dash-sk-line { display: block; width: 180px; }
+.dash-sk-tile { display: block; height: 84px; border-radius: var(--radius-tile); }
 .dash-sk-panel { display: grid; gap: 14px; padding: var(--pad); }
 .dash-sk-panel .dash-sk-line { width: 100%; }
 .dash-sk-panel .dash-sk-line:nth-child(2n) { width: 70%; }
