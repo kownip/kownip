@@ -4,6 +4,8 @@ import { useToast } from '../hooks/useToast'
 import {
   ApiError,
   type Library,
+  type Title,
+  type TitlesPage,
   cancelJob,
   createLibrary,
   deleteLibrary,
@@ -27,31 +29,71 @@ export function useLibraries() {
   return useQuery({ queryKey: ['libraries'], queryFn: listLibraries, refetchInterval: REFRESH_MS })
 }
 
-export const TITLES_PAGE_SIZE = 60
+export const TITLES_PAGE_SIZE = 25
 
-/** One page of a library's titles at a time. moss's cursors are opaque, so the pager keeps the cursor of every page
-    it has been to: `next` follows the page's `next_cursor`, `prev` goes back down the stack. A new library or search
-    starts again at the first page. */
-export function useLibraryTitles(library: Library | undefined, q: string) {
-  const scope = `${library?.id ?? ''}|${q}`
+/** Page sizes the items page offers, in order; `all` is unlimited. */
+export const TITLE_PAGE_SIZES = [25, 50, 100, 200, 'all'] as const
+export type TitlePageSize = (typeof TITLE_PAGE_SIZES)[number]
+
+/** moss's per-request ceiling used while walking every cursor page for "Unlimited". */
+const UNLIMITED_FETCH_SIZE = 200
+/** A defensive stop for "Unlimited": never fetch more pages than this, even if moss keeps a cursor. */
+const UNLIMITED_MAX_PAGES = 200
+/** A defensive stop for "Unlimited": never accumulate more items than this. */
+export const UNLIMITED_MAX_ITEMS = 40000
+
+/** The accumulated result of walking every cursor page for "Unlimited"; `capped` marks a defensive stop. */
+interface UnlimitedTitles extends TitlesPage {
+  capped: boolean
+}
+
+async function listAllTitles(library: Library, q: string): Promise<UnlimitedTitles> {
+  const items: Title[] = []
+  let cursor: string | undefined
+  let pages = 0
+  while (true) {
+    const page = await listTitles(library, { q, cursor, limit: UNLIMITED_FETCH_SIZE })
+    items.push(...page.items)
+    pages += 1
+    cursor = page.next_cursor ?? undefined
+    if (cursor === undefined) return { items, next_cursor: null, capped: false }
+    if (pages >= UNLIMITED_MAX_PAGES || items.length >= UNLIMITED_MAX_ITEMS) {
+      return { items, next_cursor: null, capped: true }
+    }
+  }
+}
+
+/** A library's titles. A page at a time by default: moss's cursors are opaque, so the pager keeps the cursor
+    of every page it has been to — `next` follows the page's `next_cursor`, `prev` goes back down the stack.
+    A new library, search or page size starts again at the first page. With `pageSize === 'all'` it walks every
+    cursor page once and returns the whole list (with a defensive cap). */
+export function useLibraryTitles(library: Library | undefined, q: string, pageSize: TitlePageSize = TITLES_PAGE_SIZE) {
+  const unlimited = pageSize === 'all'
+  const scope = `${library?.id ?? ''}|${q}|${pageSize}`
   const [state, setState] = useState<{ scope: string; cursors: (string | undefined)[] }>({ scope, cursors: [undefined] })
   if (state.scope !== scope) setState({ scope, cursors: [undefined] })
   const cursors = state.scope === scope ? state.cursors : [undefined]
   const cursor = cursors[cursors.length - 1]
   const query = useQuery({
-    queryKey: ['library-titles', library?.id, q, cursor],
+    queryKey: ['library-titles', library?.id, q, pageSize, cursor],
     enabled: library !== undefined,
-    queryFn: () => listTitles(library as Library, { q, cursor, limit: TITLES_PAGE_SIZE }),
+    queryFn: unlimited
+      ? () => listAllTitles(library as Library, q)
+      : () => listTitles(library as Library, { q, cursor, limit: pageSize as number }),
     placeholderData: keepPreviousData,
   })
   const nextCursor = query.data?.next_cursor ?? undefined
   return {
     query,
+    pageSize,
+    unlimited,
+    /** True when "Unlimited" stopped at the defensive cap before moss's last page. */
+    capped: unlimited && (query.data as UnlimitedTitles | undefined)?.capped === true,
     /** 1-based. */
     pageNumber: cursors.length,
-    hasPrev: cursors.length > 1,
-    hasNext: nextCursor !== undefined,
-    next: () => { if (nextCursor !== undefined) setState({ scope, cursors: [...cursors, nextCursor] }) },
+    hasPrev: !unlimited && cursors.length > 1,
+    hasNext: !unlimited && nextCursor !== undefined,
+    next: () => { if (!unlimited && nextCursor !== undefined) setState({ scope, cursors: [...cursors, nextCursor] }) },
     prev: () => setState({ scope, cursors: cursors.slice(0, -1) }),
   }
 }

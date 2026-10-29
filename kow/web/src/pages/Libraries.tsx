@@ -16,7 +16,7 @@ import {
   useScanLibrary,
   type BulkFailure,
 } from '../api/hooks'
-import { ConfirmDialog } from '../components/Drawer'
+import { ConfirmDialog } from '../components/ConfirmDialog'
 import {
   AddIcon,
   CloseIcon,
@@ -587,6 +587,7 @@ export function Libraries() {
       {removeTargets.length > 0 && (
         <ConfirmDialog
           layer="page"
+          tone="danger"
           title={removeTitle}
           confirmLabel={removeLabel}
           pendingLabel="Removing…"

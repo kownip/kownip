@@ -47,7 +47,9 @@ form (no details, counts, jobs or remove). Removing is a row-menu action that op
 confirmation dialog.
 
 - Shape: a `crumb` link back to the list above the `h1`, then a `Toolbar` (the count and the root path as the lead;
-  icon tools for the library, scan and refresh metadata), then the wall.
+  icon tools for the library, scan and refresh metadata), then the wall. Scan and refresh metadata open the shared
+  `ConfirmDialog` first (page-level, non-destructive); nothing fires until confirm, a moss refusal shows inline and keeps
+  the dialog open.
 - The wall is `components/PosterGrid` (`PosterGrid`, `PosterGridSkeleton`): 2:3 posters filling the width at a 150px
   minimum, two across on a phone, the title (two lines at most) and one quiet detail line under each. Feed it
   `PosterItem`s; a new item page maps its own data and does not write another grid. A missing or failing poster
@@ -56,6 +58,10 @@ confirmation dialog.
   the pin moves) and load a page at a time (`useLibraryTitles`, moss's opaque cursor). `components/Pagination` sits under the wall
   with Previous and Next and "Page N of M" (M only when not searching); a cursor cannot jump to page N. A page change
   scrolls to the top. The header's search box is the filter and is sent to moss as `q`.
+- Titles per page is a single-choice `Menu` beside the pager (default 25; options 25, 50, 100, 200 and Unlimited). The
+  choice is session state, not stored, and changing it resets to page 1 and refetches. Unlimited walks moss's cursor pages
+  until `next_cursor` is null (defensive cap at 200 pages / 40,000 items), hides the pager and page count, and on the cap
+  shows an honest note with a way back to a paged list.
 - Cards are not links yet: moss items have no page in KOW. Add that when a movie or series page exists.
 
 ## Job pages
@@ -127,7 +133,7 @@ open, open means free to collapse, and its tooltip names the action (persisted a
   Add new icons there, in that style; a new icon next to the select-all or scan icons should
   look like it was drawn by the same hand (same corner radius, same weight).
 - Pills, progress, rows, tiles: the components in `components/`.
-- Drawers and confirmations: `Drawer`, `ConfirmDialog`.
+- Drawers and confirmations: `Drawer`, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.

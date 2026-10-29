@@ -1,7 +1,7 @@
 import { afterEach, expect, test } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useRef, useState } from 'react'
-import { ConfirmDialog } from './Drawer'
+import { ConfirmDialog } from './ConfirmDialog'
 
 afterEach(cleanup)
 
@@ -54,6 +54,23 @@ test('after a pending confirmation ends, Tab stays inside the dialog', () => {
   expect(cancel).toHaveFocus()
 })
 
+test('the confirm button is primary by default and danger only when asked', () => {
+  const { rerender } = render(
+    <ConfirmDialog title="Scan Films?" confirmLabel="Scan" onConfirm={() => {}} onCancel={() => {}}>
+      <p>It may take a while.</p>
+    </ConfirmDialog>,
+  )
+  expect(screen.getByRole('button', { name: 'Scan' })).toHaveClass('primary')
+  expect(screen.getByRole('button', { name: 'Scan' })).not.toHaveClass('danger')
+
+  rerender(
+    <ConfirmDialog title="Remove Films?" confirmLabel="Remove Films" tone="danger" onConfirm={() => {}} onCancel={() => {}}>
+      <p>The files stay.</p>
+    </ConfirmDialog>,
+  )
+  expect(screen.getByRole('button', { name: 'Remove Films' })).toHaveClass('danger')
+})
+
 /** A bulk remove: confirming drops the selection, which unmounts the button that opened the dialog. */
 function BulkHarness({ fallback }: { fallback?: boolean }) {
   const [open, setOpen] = useState(false)
@@ -69,6 +86,7 @@ function BulkHarness({ fallback }: { fallback?: boolean }) {
         <ConfirmDialog
           title="Remove 2 libraries?"
           confirmLabel="Remove 2 libraries"
+          tone="danger"
           returnFocus={fallback ? returnTo : undefined}
           onConfirm={() => { setGone(true); setOpen(false) }}
           onCancel={() => setOpen(false)}

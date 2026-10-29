@@ -4,3 +4,29 @@
 .pager-prev svg { transform: scaleX(-1); }
 .pager-where { min-width: 110px; text-align: center; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .pager[aria-busy="true"] .pager-where { opacity: 0.6; }
+
+/* The pager row: Previous/Next and the page-size menu sit together and wrap instead of overflowing a phone. */
+.pager-row { display: flex; align-items: center; justify-content: center; flex-wrap: wrap; gap: 16px; margin: 32px 0 8px; }
+.pager-row .pager { margin: 0; }
+
+/* The page-size menu trigger: a quiet bordered control that reads "25 per page". */
+.pager-size {
+  display: inline-flex;
+  align-items: center;
+  height: var(--control-height);
+  padding: 0 14px;
+  border: 1px solid var(--control);
+  border-radius: var(--radius-control);
+  background: transparent;
+  color: var(--faint);
+  font-size: var(--fs-sm);
+  font-weight: 500;
+  font-variant-numeric: tabular-nums;
+  cursor: pointer;
+  transition: background-color 150ms ease, color 150ms ease;
+}
+.pager-size:hover, .pager-size[aria-expanded="true"] { background: var(--raised); color: var(--text); }
+
+/* The honest note when "Unlimited" hits its defensive cap. */
+.pager-note { margin: 0 0 8px; text-align: center; color: var(--faint); font-size: var(--fs-sm); }
+.pager-note .btn { height: 28px; padding: 0 12px; margin-left: 8px; }
