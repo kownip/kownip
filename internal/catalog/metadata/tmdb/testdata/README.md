@@ -1,9 +1,10 @@
 # TMDB fixtures
 
-Hand-written from memory, not captured from the live API. The TV fixtures
-(`tv_search.json`, `tv.json`, `tv_season.json`) and the `still_sizes` entry in
-`configuration.json` are verification debt: task V.1 in `docs/PLAN.md` diffs
-them against real responses before they are trusted.
+Hand-written, trimmed to the fields the client reads. Verified against the live
+TMDB v3 API on 2026-10-29 (task V.1): every field the parser relies on has the
+same name, nesting and type in real responses, and the parser maps the full live
+bodies (movie 603, tv 1399, season 1, both searches, configuration) correctly.
 
-The shape follows the documented TMDB v3 responses; field names and nesting
-may drift from the current live API.
+Known, harmless differences from live: real responses carry many more fields
+(logos, crew, guest_stars, genre_ids, ...); backdrops have a null `iso_639_1`
+(the client reads it as `*string`); `tv.episode_run_time` is now an empty array.
