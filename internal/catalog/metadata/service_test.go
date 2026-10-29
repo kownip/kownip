@@ -4,6 +4,7 @@ import (
 	"context"
 	"encoding/json"
 	"errors"
+	"fmt"
 	"reflect"
 	"slices"
 	"strings"
@@ -298,6 +299,41 @@ func TestRefreshLibrary(t *testing.T) {
 	}
 	if _, err := svc.RefreshLibrary(context.Background(), "lib", nil); err != nil {
 		t.Errorf("nil report: %v", err)
+	}
+}
+
+func TestRefreshLibraryCapsErrors(t *testing.T) {
+	const movies = maxErrors + 5
+	var all []catalog.Movie
+	for i := 0; i < movies; i++ {
+		all = append(all, catalog.Movie{ID: fmt.Sprintf("m%03d", i), LibraryID: "lib", Title: "Movie", MatchStatus: catalog.MatchUnmatched})
+	}
+	st := newFakeStore(all...)
+	for _, m := range all {
+		st.failGet[m.ID] = errors.New("db down")
+	}
+	svc := newSvc(t, st, &fakeProvider{name: "tmdb"})
+
+	res, err := svc.RefreshLibrary(context.Background(), "lib", nil)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if res.Failed != movies || res.ErrorsTotal != movies || len(res.Errors) != maxErrors {
+		t.Errorf("failed=%d errors_total=%d kept=%d", res.Failed, res.ErrorsTotal, len(res.Errors))
+	}
+	b, err := json.Marshal(res)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var wire struct {
+		Errors      []string `json:"errors"`
+		ErrorsTotal int      `json:"errors_total"`
+	}
+	if err := json.Unmarshal(b, &wire); err != nil {
+		t.Fatal(err)
+	}
+	if len(wire.Errors) != maxErrors || wire.ErrorsTotal != movies {
+		t.Errorf("wire errors=%d errors_total=%d", len(wire.Errors), wire.ErrorsTotal)
 	}
 }
 
