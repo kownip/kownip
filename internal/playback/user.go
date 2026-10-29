@@ -2,19 +2,22 @@
 // identity of the user a request belongs to.
 package playback
 
-import "context"
+import (
+	"context"
 
-// LocalUser is the only user while accounts do not exist yet.
+	"github.com/kownip/moss/internal/platform/identity"
+)
+
+// LocalUser is the user every request falls back to while accounts do not
+// exist or a request carries no session.
 const LocalUser = "local"
 
-type userKey struct{}
-
-// UserID returns the id of the user making the request. There are no accounts
-// yet, so every request is the local user; this is the seam where an
-// authenticated id will later be read from the request context.
+// UserID returns the id of the user making the request. It is read from the
+// identity the auth middleware stores in the context; a request without one is
+// still the local user until the fallback is removed.
 func UserID(ctx context.Context) string {
-	if id, ok := ctx.Value(userKey{}).(string); ok && id != "" {
-		return id
+	if u, ok := identity.UserFrom(ctx); ok && u.ID != "" {
+		return u.ID
 	}
 	return LocalUser
 }

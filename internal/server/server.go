@@ -14,6 +14,7 @@ import (
 	"strings"
 	"time"
 
+	"github.com/kownip/moss/internal/accounts/auth"
 	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/admin/fs"
 	"github.com/kownip/moss/internal/admin/metricshistory"
@@ -94,6 +95,11 @@ func New(a *app.App) *Server {
 		},
 	}, log).Routes(mux)
 
+	authHandler := auth.NewHandler(auth.New(a.Users, auth.Config{
+		TTL: a.Config.AuthSessionTTL, MaxAge: a.Config.AuthSessionMaxAge, CookieSecure: a.Config.CookieSecure,
+	}, log), log)
+	authHandler.Routes(mux)
+
 	// vod serves paths without a prefix. Every /video request must carry a
 	// valid signed token as its first segment; the middleware checks it and
 	// strips it. vod's own Authorizer stays allow-all until accounts exist.
@@ -108,7 +114,7 @@ func New(a *app.App) *Server {
 
 	// Metrics wraps everything, recoverer included, so a panic answered with a
 	// 500 is counted as a 500.
-	return &Server{mux: mux, handler: a.Metrics.Middleware(recoverer(log, accessLog(log, mux)))}
+	return &Server{mux: mux, handler: a.Metrics.Middleware(recoverer(log, accessLog(log, authHandler.Authenticate(mux))))}
 }
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }

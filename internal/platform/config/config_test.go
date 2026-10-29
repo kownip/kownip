@@ -21,6 +21,9 @@ var allEnv = []string{
 	"MOSS_PLAYBACK_LINK_TTL",
 	"MOSS_SESSION_IDLE",
 	"MOSS_SESSION_DROP",
+	"MOSS_SESSION_TTL",
+	"MOSS_SESSION_MAX_AGE",
+	"MOSS_COOKIE_SECURE",
 	"MOSS_SEGMENT_DURATION_MS",
 	"MOSS_FFMPEG_PATH",
 	"MOSS_TRANSCODE_WORK_DIR",
@@ -63,12 +66,14 @@ func TestLoad(t *testing.T) {
 				LogLevel:   "info",
 				SigningKey: secrets.New("secret"),
 
-				PlaybackLinkTTL:  DefaultPlaybackLinkTTL,
-				SessionIdle:      DefaultSessionIdle,
-				SessionDrop:      DefaultSessionDrop,
-				TranscodeWorkDir: filepath.Join("data", "transcode"),
-				JobConcurrency:   DefaultJobConcurrency,
-				JobLogEntries:    DefaultJobLogEntries,
+				PlaybackLinkTTL:   DefaultPlaybackLinkTTL,
+				SessionIdle:       DefaultSessionIdle,
+				SessionDrop:       DefaultSessionDrop,
+				AuthSessionTTL:    DefaultAuthSessionTTL,
+				AuthSessionMaxAge: DefaultAuthSessionMaxAge,
+				TranscodeWorkDir:  filepath.Join("data", "transcode"),
+				JobConcurrency:    DefaultJobConcurrency,
+				JobLogEntries:     DefaultJobLogEntries,
 			},
 		},
 		{
@@ -102,6 +107,8 @@ func TestLoad(t *testing.T) {
 				PlaybackLinkTTL:        90 * time.Minute,
 				SessionIdle:            45 * time.Second,
 				SessionDrop:            10 * time.Minute,
+				AuthSessionTTL:         DefaultAuthSessionTTL,
+				AuthSessionMaxAge:      DefaultAuthSessionMaxAge,
 				FFmpegPath:             "/usr/bin/ffmpeg",
 				TranscodeWorkDir:       "/var/cache/moss/transcode",
 				TranscodeCacheBytes:    4294967296,
@@ -110,6 +117,32 @@ func TestLoad(t *testing.T) {
 				JobConcurrency:         3,
 				JobLogEntries:          1000,
 				SigningKey:             secrets.New("secret"),
+			},
+		},
+		{
+			name: "auth settings",
+			env: map[string]string{
+				"MOSS_SIGNING_KEY":     "secret",
+				"MOSS_SESSION_TTL":     "1h",
+				"MOSS_SESSION_MAX_AGE": "2h",
+				"MOSS_COOKIE_SECURE":   "true",
+			},
+			want: Config{
+				HTTPAddr:          "127.0.0.1:8080",
+				DataDir:           "data",
+				DBDriver:          "sqlite",
+				DBDSN:             filepath.Join("data", "moss.db"),
+				LogLevel:          "info",
+				SigningKey:        secrets.New("secret"),
+				PlaybackLinkTTL:   DefaultPlaybackLinkTTL,
+				SessionIdle:       DefaultSessionIdle,
+				SessionDrop:       DefaultSessionDrop,
+				AuthSessionTTL:    time.Hour,
+				AuthSessionMaxAge: 2 * time.Hour,
+				CookieSecure:      true,
+				TranscodeWorkDir:  filepath.Join("data", "transcode"),
+				JobConcurrency:    DefaultJobConcurrency,
+				JobLogEntries:     DefaultJobLogEntries,
 			},
 		},
 		{
@@ -156,6 +189,38 @@ func TestLoad(t *testing.T) {
 			name:    "unparsable session drop",
 			env:     map[string]string{"MOSS_SESSION_DROP": "later", "MOSS_SIGNING_KEY": "secret"},
 			wantErr: "MOSS_SESSION_DROP",
+		},
+		{
+			name:    "unparsable auth session ttl",
+			env:     map[string]string{"MOSS_SESSION_TTL": "long", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_SESSION_TTL",
+		},
+		{
+			name:    "negative auth session ttl",
+			env:     map[string]string{"MOSS_SESSION_TTL": "-1h", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_SESSION_TTL",
+		},
+		{
+			name:    "unparsable auth session max age",
+			env:     map[string]string{"MOSS_SESSION_MAX_AGE": "long", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_SESSION_MAX_AGE",
+		},
+		{
+			name:    "negative auth session max age",
+			env:     map[string]string{"MOSS_SESSION_MAX_AGE": "-1h", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_SESSION_MAX_AGE",
+		},
+		{
+			name: "max age shorter than ttl",
+			env: map[string]string{
+				"MOSS_SESSION_TTL": "2h", "MOSS_SESSION_MAX_AGE": "1h", "MOSS_SIGNING_KEY": "secret",
+			},
+			wantErr: "MOSS_SESSION_MAX_AGE must not be shorter",
+		},
+		{
+			name:    "unparsable cookie secure",
+			env:     map[string]string{"MOSS_COOKIE_SECURE": "maybe", "MOSS_SIGNING_KEY": "secret"},
+			wantErr: "MOSS_COOKIE_SECURE",
 		},
 		{
 			name:    "unparsable segment duration",
@@ -257,6 +322,11 @@ func TestValidate(t *testing.T) {
 		{name: "empty listen address", mutate: func(c *Config) { c.HTTPAddr = "" }, wantErr: "MOSS_HTTP_ADDR"},
 		{name: "negative session idle", mutate: func(c *Config) { c.SessionIdle = -time.Second }, wantErr: "MOSS_SESSION_IDLE"},
 		{name: "negative session drop", mutate: func(c *Config) { c.SessionDrop = -time.Second }, wantErr: "MOSS_SESSION_DROP"},
+		{name: "negative auth session ttl", mutate: func(c *Config) { c.AuthSessionTTL = -time.Second }, wantErr: "MOSS_SESSION_TTL"},
+		{name: "negative auth session max age", mutate: func(c *Config) { c.AuthSessionMaxAge = -time.Second }, wantErr: "MOSS_SESSION_MAX_AGE"},
+		{name: "auth max age shorter than ttl", mutate: func(c *Config) {
+			c.AuthSessionTTL, c.AuthSessionMaxAge = 2*time.Hour, time.Hour
+		}, wantErr: "MOSS_SESSION_MAX_AGE must not be shorter"},
 		{name: "session drop shorter than idle", mutate: func(c *Config) {
 			c.SessionIdle, c.SessionDrop = time.Minute, 30*time.Second
 		}, wantErr: "MOSS_SESSION_DROP must not be shorter"},

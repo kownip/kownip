@@ -129,6 +129,18 @@ var settingsRegistry = []Setting{
 		Description: "Log entries kept per job; the oldest are dropped.",
 	},
 	{
+		Key: "MOSS_SESSION_TTL", Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
+		Description: "How long a sign-in session lasts without activity; activity renews it.",
+	},
+	{
+		Key: "MOSS_SESSION_MAX_AGE", Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
+		Description: "The longest a sign-in session lasts, counted from sign-in, however active.",
+	},
+	{
+		Key: "MOSS_COOKIE_SECURE", Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
+		Description: "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
+	},
+	{
 		Key: "MOSS_SIGNING_KEY", Type: TypeSecret,
 		Description: "The HMAC key for signed playback links.",
 	},
@@ -357,6 +369,20 @@ func configValue(cfg Config, key string) SettingValue {
 		return SettingValue{Integer: cfg.JobConcurrency}
 	case "MOSS_JOB_LOG_ENTRIES":
 		return SettingValue{Integer: cfg.JobLogEntries}
+	case "MOSS_SESSION_TTL":
+		ttl := cfg.AuthSessionTTL
+		if ttl == 0 {
+			ttl = DefaultAuthSessionTTL
+		}
+		return SettingValue{String: ttl.String()}
+	case "MOSS_SESSION_MAX_AGE":
+		maxAge := cfg.AuthSessionMaxAge
+		if maxAge == 0 {
+			maxAge = DefaultAuthSessionMaxAge
+		}
+		return SettingValue{String: maxAge.String()}
+	case "MOSS_COOKIE_SECURE":
+		return SettingValue{String: strconv.FormatBool(cfg.CookieSecure)}
 	default:
 		return SettingValue{}
 	}

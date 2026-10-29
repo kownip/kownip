@@ -217,6 +217,12 @@ func (s *Service) RevokeUserSessions(ctx context.Context, userID string) error {
 	return s.store.RevokeUserSessions(ctx, userID, s.now())
 }
 
+// UpdateSession records activity on session id. lastSeen and expires are
+// stored as given.
+func (s *Service) UpdateSession(ctx context.Context, id string, lastSeen, expires time.Time) error {
+	return s.store.UpdateSession(ctx, id, lastSeen, expires)
+}
+
 // hashToken returns the stored form of a session token.
 func hashToken(token string) string {
 	sum := sha256.Sum256([]byte(token))

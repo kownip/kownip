@@ -15,9 +15,11 @@ info:
     an admin tool, and a user token must never be accepted by an operation
     tagged only `admin`.
 
-    **Auth is not implemented.** Today every request is the user `local`, and
-    the security schemes below only describe the intended model. Do not rely
-    on them yet.
+    **Auth is partly implemented.** The sign-in endpoints exist
+    (`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
+    `GET /api/v1/auth/me`) but nothing enforces them yet: requests without a
+    session are still the user `local`. The security schemes below describe
+    the model those endpoints issue.
 
     **Conventions.** Everything under `/api/v1/` is JSON. Errors use the
     `Error` body; clients branch on `error.code`, never on `message`. Lists
@@ -1120,6 +1122,67 @@ paths:
                     items: { $ref: "#/components/schemas/ContinueItem" }
         "400":
           $ref: "#/components/responses/BadRequest"
+  /api/v1/auth/login:
+    post:
+      operationId: login
+      summary: Sign in with a username and password
+      description: |
+        Returns a session token and sets the `moss_session` cookie. Every
+        failure, including an unknown user and a disabled account, answers the
+        same 401 body. After ten consecutive failures a username answers 429
+        for a while, even with the right password.
+      tags: [admin, user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [username, password]
+              properties:
+                username: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: Signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/InvalidCredentials"
+        "429":
+          $ref: "#/components/responses/TooManyAttempts"
+  /api/v1/auth/logout:
+    post:
+      operationId: logout
+      summary: Sign out
+      description: Revokes the presented session and clears the cookie.
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Signed out; the cookie is cleared. Also 204 when there was no session.
+  /api/v1/auth/me:
+    get:
+      operationId: getMe
+      summary: The signed-in user
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The user the request belongs to.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/User" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -1168,6 +1231,19 @@ components:
       description: |
         Placeholder, not enforced. Intended: a viewer credential. It must
         never be accepted by an operation tagged only `admin`.
+    bearerAuth:
+      type: http
+      scheme: bearer
+      description: |
+        A session token returned by `login`, sent as
+        `Authorization: Bearer <token>`. Native clients use this.
+    cookieAuth:
+      type: apiKey
+      in: cookie
+      name: moss_session
+      description: |
+        The session cookie `login` sets (HttpOnly, SameSite=Lax, Path=/). The
+        web UI uses this. `Secure` follows `MOSS_COOKIE_SECURE`.
   parameters:
     Id:
       name: id
@@ -1199,6 +1275,30 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     NotFound:
       description: The resource does not exist (`not_found`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    InvalidCredentials:
+      description: |
+        The username or password is wrong (`invalid_credentials`). The same
+        body and message is used for a wrong password, an unknown user and a
+        disabled account.
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    Unauthenticated:
+      description: No valid session was presented (`unauthenticated`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
+    TooManyAttempts:
+      description: |
+        Too many failed sign-ins for this username (`too_many_attempts`). The
+        wait applies even to the correct password.
+      headers:
+        Retry-After:
+          description: Seconds to wait.
+          schema: { type: integer }
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
@@ -1257,6 +1357,21 @@ components:
               description: For people. Not stable.
             details:
               description: Extra body for some codes, such as the running job.
+    User:
+      type: object
+      required: [id, username, display_name, is_admin]
+      properties:
+        id: { type: string }
+        username: { type: string }
+        display_name: { type: string }
+        is_admin: { type: boolean }
+    LoginResponse:
+      type: object
+      required: [token, expires_at, user]
+      properties:
+        token: { type: string }
+        expires_at: { type: string, format: date-time }
+        user: { $ref: "#/components/schemas/User" }
     NextCursor:
       type:
         - string

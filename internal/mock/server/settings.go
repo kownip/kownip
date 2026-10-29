@@ -53,6 +53,8 @@ func newMockSettings() mockSettings {
 		JobLogEntries:          config.DefaultJobLogEntries,
 		SigningKey:             secrets.New(env["MOSS_SIGNING_KEY"]),
 		PlaybackLinkTTL:        config.DefaultPlaybackLinkTTL,
+		AuthSessionTTL:         config.DefaultAuthSessionTTL,
+		AuthSessionMaxAge:      config.DefaultAuthSessionMaxAge,
 	}
 	return mockSettings{cfg: cfg, env: env, stored: map[string]string{}, running: cfg.TranscodeWorkDir}
 }

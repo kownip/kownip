@@ -1,0 +1,81 @@
+package server_test
+
+import (
+	"net/http"
+	"net/http/httptest"
+	"strings"
+	"testing"
+)
+
+func TestMockLogin(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, body := do(t, srv, "POST", "/api/v1/auth/login", `{"username":"alice","password":"correct horse battery"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("login = %d: %s", rec.Code, rec.Body.String())
+	}
+	if token, _ := body["token"].(string); token == "" {
+		t.Fatalf("login has no token: %v", body)
+	}
+	cookie := findCookie(t, rec, "moss_session")
+	if cookie == nil || cookie.Value == "" || !cookie.HttpOnly || cookie.SameSite != http.SameSiteLaxMode {
+		t.Errorf("session cookie = %+v", cookie)
+	}
+}
+
+func TestMockLoginRejectsEmptyPassword(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, body := do(t, srv, "POST", "/api/v1/auth/login", `{"username":"alice","password":""}`)
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("login = %d, want 401", rec.Code)
+	}
+	errBody, _ := body["error"].(map[string]any)
+	if errBody["code"] != "invalid_credentials" {
+		t.Errorf("error = %v", body)
+	}
+}
+
+func TestMockMe(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, body := do(t, srv, "GET", "/api/v1/auth/me", "")
+	if rec.Code != http.StatusUnauthorized {
+		t.Fatalf("me without credentials = %d, want 401", rec.Code)
+	}
+	errBody, _ := body["error"].(map[string]any)
+	if errBody["code"] != "unauthenticated" {
+		t.Errorf("error = %v", body)
+	}
+
+	req := httptest.NewRequest("GET", "/api/v1/auth/me", nil)
+	req.Header.Set("Authorization", "Bearer mock-token")
+	rec = httptest.NewRecorder()
+	srv.ServeHTTP(rec, req)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("me with bearer = %d: %s", rec.Code, rec.Body.String())
+	}
+	if !strings.Contains(rec.Body.String(), `"username":"alice"`) {
+		t.Errorf("me = %s", rec.Body.String())
+	}
+}
+
+func TestMockLogout(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, _ := do(t, srv, "POST", "/api/v1/auth/logout", "")
+	if rec.Code != http.StatusNoContent {
+		t.Fatalf("logout = %d, want 204", rec.Code)
+	}
+	cookie := findCookie(t, rec, "moss_session")
+	if cookie == nil || cookie.MaxAge >= 0 {
+		t.Errorf("logout cookie = %+v, want a cleared one", cookie)
+	}
+}
+
+// findCookie returns the named cookie of a Set-Cookie header, if any.
+func findCookie(t *testing.T, rec *httptest.ResponseRecorder, name string) *http.Cookie {
+	t.Helper()
+	for _, cookie := range rec.Result().Cookies() {
+		if cookie.Name == name {
+			return cookie
+		}
+	}
+	return nil
+}

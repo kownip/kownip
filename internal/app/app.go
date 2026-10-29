@@ -13,6 +13,7 @@ import (
 	"sync/atomic"
 	"time"
 
+	"github.com/kownip/moss/internal/accounts/users"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/catalog"
@@ -49,10 +50,12 @@ type Deps struct {
 
 // App holds the running services. Close releases them.
 type App struct {
-	Config   config.Config
-	Logger   *slog.Logger
-	DB       *sql.DB
-	Store    *catalog.Store
+	Config config.Config
+	Logger *slog.Logger
+	DB     *sql.DB
+	Store  *catalog.Store
+	// Users holds accounts and sign-in sessions.
+	Users    *users.Service
 	Engine   vodengine.Engine
 	Jobs     *jobs.Runner
 	Scans    *scan.Manager
@@ -128,6 +131,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		_ = database.Close()
 		return nil, err
 	}
+	userService := users.NewService(users.NewStore(database))
 	store := catalog.NewStore(database)
 
 	// Stored settings are loaded after the environment and beat it. Keep the
@@ -261,6 +265,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Logger:   logger,
 		DB:       database,
 		Store:    store,
+		Users:    userService,
 		Engine:   engine,
 		Jobs:     runner,
 		Scans:    scans,

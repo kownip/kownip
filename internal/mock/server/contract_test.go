@@ -120,6 +120,8 @@ func bodyFor(operationID string, ids contractIDs) string {
 		return `{"profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]}}`
 	case "putProgress":
 		return `{"position_ms":1000,"duration_ms":10000}`
+	case "login":
+		return `{"username":"alice","password":"correct horse battery"}`
 	default:
 		return ""
 	}

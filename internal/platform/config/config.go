@@ -64,6 +64,19 @@ type Config struct {
 	// request lists it again while its link is valid. Zero means
 	// DefaultSessionDrop.
 	SessionDrop time.Duration
+	// AuthSessionTTL is how long a sign-in session lasts without activity,
+	// MOSS_SESSION_TTL ("720h"); activity renews it. Zero means
+	// DefaultAuthSessionTTL. It is unrelated to the playback SessionIdle and
+	// SessionDrop settings.
+	AuthSessionTTL time.Duration
+	// AuthSessionMaxAge is the longest a sign-in session lasts, counted from
+	// sign-in, MOSS_SESSION_MAX_AGE ("2160h"), however active. Zero means
+	// DefaultAuthSessionMaxAge.
+	AuthSessionMaxAge time.Duration
+	// CookieSecure marks the sign-in cookie Secure, MOSS_COOKIE_SECURE
+	// ("true"|"false", default false). Set it when a TLS proxy sits in front
+	// of moss.
+	CookieSecure bool
 }
 
 // DefaultPlaybackLinkTTL covers a long film plus pauses.
@@ -76,6 +89,13 @@ const DefaultSessionIdle = 30 * time.Second
 // DefaultSessionDrop is the gap after which a playback session is no longer
 // listed. A paused player fetches nothing, so this must outlast a pause.
 const DefaultSessionDrop = 5 * time.Minute
+
+// DefaultAuthSessionTTL is the sign-in session lifetime, renewed by activity.
+const DefaultAuthSessionTTL = 720 * time.Hour
+
+// DefaultAuthSessionMaxAge is the hard cap on a sign-in session, counted from
+// sign-in.
+const DefaultAuthSessionMaxAge = 2160 * time.Hour
 
 // DefaultJobConcurrency is how many scan jobs (and, separately, metadata
 // refresh jobs) may run at once.
@@ -130,6 +150,29 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("config: MOSS_SESSION_DROP %q: %w", raw, err)
 		}
 		cfg.SessionDrop = d
+	}
+	cfg.AuthSessionTTL = DefaultAuthSessionTTL
+	if raw := env("MOSS_SESSION_TTL", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SESSION_TTL %q: %w", raw, err)
+		}
+		cfg.AuthSessionTTL = d
+	}
+	cfg.AuthSessionMaxAge = DefaultAuthSessionMaxAge
+	if raw := env("MOSS_SESSION_MAX_AGE", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SESSION_MAX_AGE %q: %w", raw, err)
+		}
+		cfg.AuthSessionMaxAge = d
+	}
+	if raw := env("MOSS_COOKIE_SECURE", ""); raw != "" {
+		secure, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_COOKIE_SECURE %q: %w", raw, err)
+		}
+		cfg.CookieSecure = secure
 	}
 	if raw := env("MOSS_SEGMENT_DURATION_MS", ""); raw != "" {
 		ms, err := strconv.ParseUint(raw, 10, 64)
@@ -191,6 +234,15 @@ func (c Config) Validate() error {
 	}
 	if c.SessionIdle > 0 && c.SessionDrop > 0 && c.SessionDrop < c.SessionIdle {
 		errs = append(errs, errors.New("config: MOSS_SESSION_DROP must not be shorter than MOSS_SESSION_IDLE"))
+	}
+	if c.AuthSessionTTL < 0 {
+		errs = append(errs, errors.New("config: MOSS_SESSION_TTL must not be negative"))
+	}
+	if c.AuthSessionMaxAge < 0 {
+		errs = append(errs, errors.New("config: MOSS_SESSION_MAX_AGE must not be negative"))
+	}
+	if c.AuthSessionTTL > 0 && c.AuthSessionMaxAge > 0 && c.AuthSessionMaxAge < c.AuthSessionTTL {
+		errs = append(errs, errors.New("config: MOSS_SESSION_MAX_AGE must not be shorter than MOSS_SESSION_TTL"))
 	}
 	if c.TranscodeCacheBytes < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_CACHE_BYTES must not be negative"))

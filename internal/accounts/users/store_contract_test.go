@@ -243,6 +243,41 @@ func TestPasswordHashFormat(t *testing.T) {
 	}
 }
 
+func TestUpdateSession(t *testing.T) {
+	ctx := context.Background()
+	service, _ := newService(t)
+	user := createUser(t, service, "alice")
+
+	issued, err := service.CreateSession(ctx, user.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	lastSeen := issued.Session.CreatedAt.Add(5 * time.Minute)
+	expires := issued.Session.CreatedAt.Add(2 * time.Hour)
+	if err := service.UpdateSession(ctx, issued.Session.ID, lastSeen, expires); err != nil {
+		t.Fatal(err)
+	}
+
+	session, _, err := service.LookupSession(ctx, issued.Token)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if session.LastSeenAt.UnixMilli() != lastSeen.UnixMilli() || session.ExpiresAt.UnixMilli() != expires.UnixMilli() {
+		t.Errorf("session = last seen %v, expires %v; want %v and %v",
+			session.LastSeenAt, session.ExpiresAt, lastSeen, expires)
+	}
+
+	if err := service.RevokeSession(ctx, issued.Session.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := service.UpdateSession(ctx, issued.Session.ID, lastSeen.Add(time.Minute), expires.Add(time.Minute)); err != nil {
+		t.Fatalf("update of a revoked session = %v, want nil", err)
+	}
+	if _, _, err := service.LookupSession(ctx, issued.Token); !errors.Is(err, users.ErrNotFound) {
+		t.Fatalf("lookup after revoked update = %v, want ErrNotFound", err)
+	}
+}
+
 func TestSessionTokenStoredHashed(t *testing.T) {
 	ctx := context.Background()
 	service, database := newService(t)

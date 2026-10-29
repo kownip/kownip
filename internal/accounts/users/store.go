@@ -273,6 +273,16 @@ func (s *Store) RevokeUserSessions(ctx context.Context, userID string, at time.T
 	return nil
 }
 
+// UpdateSession sets last_seen_at and expires_at of an open session. A revoked
+// or unknown id changes nothing and is not an error.
+func (s *Store) UpdateSession(ctx context.Context, id string, lastSeen, expires time.Time) error {
+	query := db.Rebind(s.db, "UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL")
+	if _, err := s.db.ExecContext(ctx, query, lastSeen.UnixMilli(), expires.UnixMilli(), id); err != nil {
+		return fmt.Errorf("users: update session: %w", err)
+	}
+	return nil
+}
+
 // scanUser reads one row of userColumns.
 func scanUser(row interface{ Scan(...any) error }) (User, error) {
 	var (
