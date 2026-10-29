@@ -1,4 +1,4 @@
-import { Fragment, useLayoutEffect, useRef } from 'react'
+import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, NavLink, useLocation, useNavigate, type NavigateFunction } from 'react-router'
 import { placeOn, useMagnifier } from '../hooks/useMagnifier'
 import { useNavPrimary } from '../hooks/useNavPrimary'
