@@ -147,7 +147,7 @@ be changed with `PATCH /api/v1/admin/config` from a loopback address; `POST /__m
 restores them.
 
 Scenarios: `healthy`, `slow-scan`, `scan-fails`, `metadata-provider-down`, `disk-nearly-full`,
-`many-streams`, `empty-server`. Switch at runtime with `POST /__mock/scenario`, change speed
+`many-streams`, `empty-server`, `first-run`. Switch at runtime with `POST /__mock/scenario`, change speed
 with `POST /__mock/speed`, `POST /__mock/reset`, start a scripted job with `POST /__mock/jobs`;
 `GET /__mock/` lists them with curl examples. The mock answers `GET /api/v1/admin/metrics` with a
 synthetic series that follows the same `window` and `step` rules, whatever the scenario. It answers

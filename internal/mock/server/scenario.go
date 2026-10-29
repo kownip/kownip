@@ -19,7 +19,10 @@ type scenario struct {
 	libraries       int
 	itemsPerLibrary int
 	// empty builds a server with no libraries or items at all.
-	empty   bool
+	empty bool
+	// noUsers builds a server with no accounts, so the client sees first-run
+	// setup.
+	noUsers bool
 	scripts map[string]Script
 	// unavailable lists dashboard sections the scenario leaves out.
 	unavailable []string
@@ -95,6 +98,11 @@ var scenarios = []scenario{
 		empty:       true,
 		unavailable: []string{"metadata_providers"},
 	},
+	{
+		name:        "first-run",
+		description: "No users exist yet, so the client shows first-run setup (code mock-setup).",
+		noUsers:     true,
+	},
 }
 
 // scenariosByName indexes scenarios, built once from the ordered list.
@@ -140,6 +148,7 @@ func configFor(base fixtures.Config, sc scenario) fixtures.Config {
 	cfg := base
 	cfg.Scenario = sc.name
 	cfg.Empty = sc.empty
+	cfg.NoUsers = sc.noUsers
 	if sc.empty {
 		cfg.Libraries, cfg.ItemsPerLibrary = 0, 0
 	}

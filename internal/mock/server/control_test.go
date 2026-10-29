@@ -312,7 +312,7 @@ func TestScenarioSwitchCancelsLiveJobs(t *testing.T) {
 // sync with the registry.
 func TestScenarioNamesAreStable(t *testing.T) {
 	want := []string{
-		"disk-nearly-full", "empty-server", "healthy", "many-streams",
+		"disk-nearly-full", "empty-server", "first-run", "healthy", "many-streams",
 		"metadata-provider-down", "scan-fails", "slow-scan",
 	}
 	got := server.ScenarioNames()

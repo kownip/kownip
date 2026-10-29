@@ -133,10 +133,12 @@ type mockSetupRequest struct {
 	Password    string `json:"password"`
 }
 
-// setupState always reports that setup is needed, so a client can exercise its
-// setup page against the mock.
+// setupState reports that setup is needed while no user exists, as the real
+// server does. The first-run scenario starts the mock without users.
 func (s *Server) setupState(w http.ResponseWriter, _ *http.Request) error {
-	api.WriteJSON(w, http.StatusOK, map[string]bool{"needs_setup": true})
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	api.WriteJSON(w, http.StatusOK, map[string]bool{"needs_setup": len(s.state.Users) == 0})
 	return nil
 }
 
@@ -148,23 +150,43 @@ func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
 	if req.SetupCode != mockSetupCode {
 		return api.Errorf(http.StatusForbidden, "invalid_setup_code", "the setup code is wrong")
 	}
-	if req.Username == "" || req.Password == "" {
-		return api.BadRequest("invalid_username", "username and password are required")
+	if !mockUsername.MatchString(req.Username) {
+		return invalidUser("username", "username must be 3-32 characters of a-z, 0-9, dot, underscore or dash")
 	}
-	user := mockUserBody
-	user.Username = req.Username
-	if req.DisplayName != "" {
-		user.DisplayName = req.DisplayName
+	if err := checkPassword(req.Password); err != nil {
+		return err
 	}
-	expiresAt := time.Now().UTC().Add(720 * time.Hour)
+	if req.DisplayName == "" {
+		req.DisplayName = req.Username
+	}
+	if err := checkDisplayName(req.DisplayName); err != nil {
+		return err
+	}
+	s.mu.Lock()
+	if len(s.state.Users) > 0 {
+		s.mu.Unlock()
+		return api.Conflict("already_set_up", "a user already exists")
+	}
+	now := time.Now().UTC()
+	// The first user takes the default administrator's id, so mockToken is
+	// theirs.
+	user := fixtures.User{
+		ID: fixtures.AdminUserID, Username: req.Username, DisplayName: req.DisplayName,
+		IsAdmin: true, CreatedAt: now, UpdatedAt: now,
+	}
+	s.state.Users = append(s.state.Users, user)
+	s.mu.Unlock()
+
+	token := mockTokenFor(user)
+	expiresAt := now.Add(720 * time.Hour)
 	http.SetCookie(w, &http.Cookie{
 		Name:     mockSessionCookie,
-		Value:    mockToken,
+		Value:    token,
 		Path:     "/",
 		HttpOnly: true,
 		SameSite: http.SameSiteLaxMode,
 		Expires:  expiresAt,
 	})
-	api.WriteJSON(w, http.StatusOK, mockLoginResponse{Token: mockToken, ExpiresAt: expiresAt, User: user})
+	api.WriteJSON(w, http.StatusOK, mockLoginResponse{Token: token, ExpiresAt: expiresAt, User: toMockUser(user)})
 	return nil
 }

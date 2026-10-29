@@ -80,8 +80,24 @@ func findCookie(t *testing.T, rec *httptest.ResponseRecorder, name string) *http
 	return nil
 }
 
+func TestMockSetupNotNeededWithUsers(t *testing.T) {
+	srv, _ := newServer(t)
+	_, body := do(t, srv, "GET", "/api/v1/auth/setup", "")
+	if body["needs_setup"] != false {
+		t.Errorf("setup state = %v, want needs_setup false", body)
+	}
+	rec, _ := do(t, srv, "POST", "/api/v1/auth/setup",
+		`{"setup_code":"mock-setup","username":"root","display_name":"Root","password":"correct horse battery"}`)
+	if rec.Code != http.StatusConflict {
+		t.Errorf("setup with users = %d, want 409", rec.Code)
+	}
+}
+
 func TestMockSetup(t *testing.T) {
 	srv, _ := newServer(t)
+	if err := srv.SetScenario("first-run"); err != nil {
+		t.Fatal(err)
+	}
 	rec, body := do(t, srv, "GET", "/api/v1/auth/setup", "")
 	if rec.Code != http.StatusOK || body["needs_setup"] != true {
 		t.Fatalf("setup state = %d %v", rec.Code, body)
@@ -97,5 +113,8 @@ func TestMockSetup(t *testing.T) {
 		`{"setup_code":"mock-setup","username":"root","display_name":"Root","password":"correct horse battery"}`)
 	if rec.Code != http.StatusOK || body["token"] != "mock-token" {
 		t.Fatalf("setup = %d %v", rec.Code, body)
+	}
+	if _, body = do(t, srv, "GET", "/api/v1/auth/setup", ""); body["needs_setup"] != false {
+		t.Errorf("setup state after setup = %v", body)
 	}
 }

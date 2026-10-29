@@ -154,7 +154,7 @@ curl -s -X POST localhost:8081/__mock/jobs \
   -d '{"kind":"scan","library_id":"<id>","outcome":"all_failed","duration_ms":100}'
 </pre>
 <p>Scenarios: healthy, slow-scan, scan-fails, metadata-provider-down,
-disk-nearly-full, many-streams, empty-server.</p>
+disk-nearly-full, many-streams, empty-server, first-run.</p>
 </body>
 </html>
 `

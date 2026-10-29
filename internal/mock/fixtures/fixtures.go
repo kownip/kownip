@@ -24,6 +24,9 @@ type Config struct {
 	// Empty builds a server with no libraries, items or seeded jobs. It is
 	// the empty-server scenario; the other fields are ignored.
 	Empty bool
+	// NoUsers leaves the server with no accounts, so first-run setup is
+	// needed. It is the first-run scenario.
+	NoUsers bool
 }
 
 // State is the whole fake catalog. Lookups go through the maps, which are
@@ -397,6 +400,11 @@ func Generate(cfg Config) *State {
 		s.Activity = nil
 	}
 	s.seedAccounts()
+	if cfg.NoUsers {
+		s.Accounts = Accounts{
+			UserRoles: map[string][]string{}, LibraryRoles: map[string][]string{}, LibraryUsers: map[string][]string{},
+		}
+	}
 	s.Rebuild()
 	s.RefreshCounts()
 	return s
