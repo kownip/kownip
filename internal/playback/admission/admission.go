@@ -79,6 +79,30 @@ func New(maxStreams, vodMax int, ttl time.Duration, opts ...Option) *Limiter {
 	return l
 }
 
+// SetMaxStreams changes moss's viewer cap. Zero means unlimited. Viewers
+// already admitted keep their slot; the cap applies to the next Admit.
+func (l *Limiter) SetMaxStreams(n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.maxStreams = n
+}
+
+// SetMaxConcurrent changes vod's ffmpeg-process cap. Zero means unlimited. A
+// stream already running keeps going; the cap applies to the next Admit.
+func (l *Limiter) SetMaxConcurrent(n int) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.vodMax = n
+}
+
+// SetTTL changes the fallback viewer-slot expiry used for links admitted
+// afterwards. Slots already admitted keep the expiry they were given.
+func (l *Limiter) SetTTL(ttl time.Duration) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	l.ttl = ttl
+}
+
 // Admit reserves one viewer slot for a playback start of id at spec. It
 // returns false when either cap is reached; retryAfter is the client hint for
 // when to try again.

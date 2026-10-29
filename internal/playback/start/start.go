@@ -76,6 +76,7 @@ type Handler struct {
 	log       *slog.Logger
 	progress  Progress
 	admission Admission
+	ttlFn     func() time.Duration
 	now       func() time.Time
 }
 
@@ -91,6 +92,16 @@ func WithProgress(p Progress) Option {
 // transcode answers; a remux is never refused.
 func WithAdmission(a Admission) Option {
 	return func(h *Handler) { h.admission = a }
+}
+
+// WithTTLProvider makes the link lifetime read at issue time, so a change
+// applies to links issued afterwards without a restart. A nil fn is ignored.
+func WithTTLProvider(fn func() time.Duration) Option {
+	return func(h *Handler) {
+		if fn != nil {
+			h.ttlFn = fn
+		}
+	}
 }
 
 // WithClock overrides the time source, so tests can pin expires_at.
@@ -282,14 +293,18 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	now := h.now()
-	expires := now.Add(h.ttl)
+	ttl := h.ttl
+	if h.ttlFn != nil {
+		ttl = h.ttlFn()
+	}
+	expires := now.Add(ttl)
 	unavailable := sel.Unavailable
 	if unavailable == nil {
 		unavailable = []selection.UnavailableTrack{}
 	}
 	// One token serves both URLs, so the signed-link middleware accepts either
 	// and they share the single expires_at.
-	token := h.signer.Issue(file.ID, h.ttl, now)
+	token := h.signer.Issue(file.ID, ttl, now)
 	rel := strings.TrimPrefix(location, "/")
 	// A burned-in track is part of the picture, so there is no .ass document
 	// for it. The .ass route is keyed by the item and track, not by the

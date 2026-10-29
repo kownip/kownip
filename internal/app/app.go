@@ -10,8 +10,10 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"sync/atomic"
 	"time"
 
+	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/catalog/metadata"
 	"github.com/kownip/moss/internal/catalog/metadata/tmdb"
@@ -52,11 +54,10 @@ type App struct {
 	Jobs     *jobs.Runner
 	Scans    *scan.Manager
 	Metadata *metadata.Manager
-	// Signer issues and verifies the tokens in /video links; PlaybackTTL is how
-	// long an issued link stays valid.
-	Signer      *signedlink.Signer
-	PlaybackTTL time.Duration
-	Progress    *progress.Store
+	// Signer issues and verifies the tokens in /video links; the link lifetime
+	// is read at issue time from playbackTTL.
+	Signer   *signedlink.Signer
+	Progress *progress.Store
 	// Activity records what the vod engine serves and loads. It is always set,
 	// even when the engine is injected and produces no events.
 	Activity *activity.Recorder
@@ -66,6 +67,9 @@ type App struct {
 	// TranscodeLimit is the transcode admission limiter the playback endpoint
 	// consults. It counts viewers and tracks vod's running processes.
 	TranscodeLimit *admission.Limiter
+	// Settings merges stored, environment and default settings and applies
+	// changes live. The settings endpoint serves it.
+	Settings *settings.Service
 	// MetadataProviders lists the metadata sources this build registers and
 	// whether each is configured. The dashboard reports them; outcomes per
 	// provider are not tracked.
@@ -75,6 +79,7 @@ type App struct {
 
 	ownsEngine    bool
 	stopScheduler func()
+	playbackTTL   atomic.Int64 // nanoseconds; read at link issue time
 }
 
 // MetadataProviderInfo describes one metadata source for the dashboard.
@@ -97,27 +102,8 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
-	logger := deps.Logger
-	if logger == nil {
-		logger = slog.Default()
-	}
-	// Transcoding stays off unless MOSS_FFMPEG_PATH names a binary, so these
-	// are the settings every playback answer is decided by.
-	logger.Info("transcode settings",
-		"enabled", cfg.FFmpegPath != "",
-		"ffmpeg_path", cfg.FFmpegPath,
-		"work_dir", cfg.TranscodeWorkDir,
-		"cache_bytes", cfg.TranscodeCacheBytes,
-		"max_concurrent", cfg.TranscodeMaxConcurrent,
-		"max_streams", cfg.TranscodeMaxStreams,
-	)
 	if err := os.MkdirAll(cfg.DataDir, 0o755); err != nil {
 		return nil, fmt.Errorf("app: data dir: %w", err)
-	}
-
-	ttl := cfg.PlaybackLinkTTL
-	if ttl == 0 {
-		ttl = config.DefaultPlaybackLinkTTL
 	}
 
 	database, err := db.Open(cfg)
@@ -129,6 +115,49 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, err
 	}
 	store := catalog.NewStore(database)
+
+	// Stored settings are loaded after the environment and beat it. Keep the
+	// environment/default configuration too: the settings service uses it to
+	// report the source and to fall back when a stored value is reset.
+	settingsStore := settings.NewStore(database)
+	stored, err := settingsStore.All(ctx)
+	if err != nil {
+		_ = database.Close()
+		return nil, err
+	}
+	envCfg := cfg
+	cfg, err = config.ApplyStored(cfg, stored)
+	if err != nil {
+		_ = database.Close()
+		return nil, err
+	}
+	if err := cfg.Validate(); err != nil {
+		_ = database.Close()
+		return nil, err
+	}
+
+	levelVar := new(slog.LevelVar)
+	levelVar.Set(slogLevel(cfg.LogLevel))
+	logger := deps.Logger
+	if logger == nil {
+		logger = slog.Default()
+	}
+	logger = slog.New(&levelHandler{next: logger.Handler(), level: levelVar})
+	// Transcoding stays off unless MOSS_FFMPEG_PATH names a binary, so these
+	// are the settings every playback answer is decided by.
+	logger.Info("transcode settings",
+		"enabled", cfg.FFmpegPath != "",
+		"ffmpeg_path", cfg.FFmpegPath,
+		"work_dir", cfg.TranscodeWorkDir,
+		"cache_bytes", cfg.TranscodeCacheBytes,
+		"max_concurrent", cfg.TranscodeMaxConcurrent,
+		"max_streams", cfg.TranscodeMaxStreams,
+	)
+
+	ttl := cfg.PlaybackLinkTTL
+	if ttl == 0 {
+		ttl = config.DefaultPlaybackLinkTTL
+	}
 
 	registry := metrics.New()
 	transcodeHook, transcodeRejected := recordTranscodes(registry)
@@ -192,7 +221,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	// Periodic rescans only start scans; a metadata refresh stays manual.
 	stopScheduler := scan.NewScheduler(store, scans, logger).Start(context.Background())
 
-	return &App{
+	a := &App{
 		Config:   cfg,
 		Logger:   logger,
 		DB:       database,
@@ -202,11 +231,10 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Scans:    scans,
 		Metadata: metadata.NewManager(svc, runner),
 
-		Signer:      signer,
-		PlaybackTTL: ttl,
-		Progress:    progress.NewStore(database, nil),
-		Activity:    recorder,
-		Metrics:     registry,
+		Signer:   signer,
+		Progress: progress.NewStore(database, nil),
+		Activity: recorder,
+		Metrics:  registry,
 
 		TranscodeLimit:    limit,
 		MetadataProviders: providerInfos,
@@ -214,7 +242,49 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,
-	}, nil
+	}
+	a.playbackTTL.Store(int64(ttl))
+	a.Settings = settings.NewService(envCfg, settingsStore, settingsApplier{
+		runner:  runner,
+		limiter: limit,
+		level:   levelVar,
+		ttl:     &a.playbackTTL,
+	})
+	return a, nil
+}
+
+// settingsApplier applies a stored setting change to the live components. The
+// runner and the admission limiter keep running work; only the next job or
+// stream sees the new cap.
+type settingsApplier struct {
+	runner  *jobs.Runner
+	limiter *admission.Limiter
+	level   *slog.LevelVar
+	ttl     *atomic.Int64
+}
+
+func (a settingsApplier) SetJobConcurrency(n int) { a.runner.SetMaxRunningPerKind(n) }
+
+func (a settingsApplier) SetJobLogEntries(n int) { a.runner.SetMaxLogEntries(n) }
+
+func (a settingsApplier) SetLogLevel(level slog.Level) { a.level.Set(level) }
+
+func (a settingsApplier) SetTranscodeMaxStreams(n int) { a.limiter.SetMaxStreams(n) }
+
+func (a settingsApplier) SetTranscodeMaxConcurrent(n int) { a.limiter.SetMaxConcurrent(n) }
+
+func (a settingsApplier) SetPlaybackLinkTTL(ttl time.Duration) {
+	if ttl == 0 {
+		ttl = config.DefaultPlaybackLinkTTL
+	}
+	a.ttl.Store(int64(ttl))
+	a.limiter.SetTTL(ttl)
+}
+
+// PlaybackLinkTTL is how long a link issued now stays valid. It is read for
+// every new link, so a settings change applies without a restart.
+func (a *App) PlaybackLinkTTL() time.Duration {
+	return time.Duration(a.playbackTTL.Load())
 }
 
 // newVodEngine builds the real vod engine over the catalog: vod asks the local
