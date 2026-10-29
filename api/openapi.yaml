@@ -182,7 +182,10 @@ paths:
         has symlinks and `..` resolved. A directory that is a library root, lies
         inside one, or contains one is refused, because a scan would index vod's
         segments. Each refusal is `400 invalid_value` with the key and the reason
-        in `details`, and nothing is stored or created.
+        in `details`, and nothing is stored or created. At startup, a stored value
+        that fails these checks is ignored for that run, so the environment or
+        default applies and `source` says so; the stored row is kept, and a
+        non-empty directory carrying vod's `.vod-transcode` marker is accepted.
 
         The new directory takes effect at the next restart: vod takes its work
         dir when its engine is built, so `restart_required` is true until then
