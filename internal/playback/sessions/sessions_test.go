@@ -136,11 +136,11 @@ func TestTouchUnknownAndBytes(t *testing.T) {
 	if r.Touch("missing", t0) {
 		t.Error("Touch of unknown session = true")
 	}
-	r.AddBytes("missing", 10) // must not panic
+	r.AddBytes("missing", 10, t0) // must not panic
 
 	id := startAt(t, r, t0, "remux")
-	r.AddBytes(id, 100)
-	r.AddBytes(id, 23)
+	r.AddBytes(id, 100, t0)
+	r.AddBytes(id, 23, t0)
 	if got := r.Snapshot(t0)[0].Bytes; got != 123 {
 		t.Errorf("Bytes = %d, want 123", got)
 	}
@@ -187,5 +187,95 @@ func TestCounts(t *testing.T) {
 				t.Errorf("Counts = (%d, %d), want (%d, %d)", active, transcodes, tt.wantActive, tt.wantTranscodes)
 			}
 		})
+	}
+}
+
+func TestBitrateWindow(t *testing.T) {
+	tests := []struct {
+		name  string
+		bytes []struct {
+			at time.Duration
+			n  uint64
+		}
+		at   time.Duration // when the snapshot is taken, from t0
+		want int64         // bits per second over the 10 s window
+	}{
+		{"no bytes", nil, 0, 0},
+		{"one second of bytes", []struct {
+			at time.Duration
+			n  uint64
+		}{{0, 1250}}, 0, 1000}, // 1250 B = 10 kbit over 10 s = 1 kbit/s
+		{"bytes older than the window are gone", []struct {
+			at time.Duration
+			n  uint64
+		}{{0, 1250}, {10 * time.Second, 2500}}, 10 * time.Second, 2000},
+		{"same second accumulates", []struct {
+			at time.Duration
+			n  uint64
+		}{{0, 500}, {400 * time.Millisecond, 750}}, 500 * time.Millisecond, 1000},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			r := newRegistry()
+			id := startAt(t, r, t0, "remux")
+			for _, b := range tt.bytes {
+				r.AddBytes(id, b.n, t0.Add(b.at))
+			}
+			got := r.Snapshot(t0.Add(tt.at))[0].BitrateBPS
+			if got == nil || *got != tt.want {
+				t.Errorf("BitrateBPS = %v, want %d", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestBitrateNilWhenIdle(t *testing.T) {
+	r := newRegistry()
+	id := startAt(t, r, t0, "remux")
+	r.AddBytes(id, 1250, t0)
+	if v := r.Snapshot(t0.Add(testIdle))[0]; !v.Idle || v.BitrateBPS != nil {
+		t.Errorf("idle view: Idle=%v BitrateBPS=%v, want idle with nil bitrate", v.Idle, v.BitrateBPS)
+	}
+	if v := r.Snapshot(t0)[0]; v.Idle || v.BitrateBPS == nil {
+		t.Errorf("active view: Idle=%v BitrateBPS=%v, want a bitrate", v.Idle, v.BitrateBPS)
+	}
+}
+
+func TestBitrateKeepsBoundedWindow(t *testing.T) {
+	r := newRegistry()
+	id := startAt(t, r, t0, "remux")
+	for i := 0; i < 1000; i++ {
+		r.AddBytes(id, 1, t0.Add(time.Duration(i)*100*time.Millisecond))
+	}
+	r.mu.Lock()
+	defer r.mu.Unlock()
+	if n := len(r.sessions[id].window); n > int(rateWindow/time.Second)+1 {
+		t.Errorf("window holds %d samples, want at most %d", n, rateWindow/time.Second+1)
+	}
+}
+
+func TestStartKeepsFacts(t *testing.T) {
+	r := newRegistry()
+	id, err := r.Start(Session{
+		Mode:       "transcode",
+		Protocol:   "hls",
+		Packager:   "fmp4",
+		DurationMS: 5400000,
+		Video:      &Video{Codec: "hevc", Width: 3840, Height: 2160},
+		Audio:      &Audio{Codec: "aac", Channels: 6, Language: "eng"},
+		Output:     &Output{VideoCodec: "h264", MaxHeight: 720, BitrateBPS: 4000000},
+		ExpiresAt:  t0.Add(time.Hour),
+	}, t0)
+	if err != nil {
+		t.Fatalf("Start: %v", err)
+	}
+	got := r.Snapshot(t0)[0]
+	if got.ID != id || got.Protocol != "hls" || got.Packager != "fmp4" || got.DurationMS != 5400000 {
+		t.Errorf("facts = %+v", got.Session)
+	}
+	if *got.Video != (Video{Codec: "hevc", Width: 3840, Height: 2160}) ||
+		*got.Audio != (Audio{Codec: "aac", Channels: 6, Language: "eng"}) ||
+		*got.Output != (Output{VideoCodec: "h264", MaxHeight: 720, BitrateBPS: 4000000}) {
+		t.Errorf("streams = %+v %+v %+v", got.Video, got.Audio, got.Output)
 	}
 }

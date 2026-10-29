@@ -64,7 +64,7 @@ curl -s localhost:8080/api/v1/continue-watching                         # unwatc
 curl -s localhost:8080/api/v1/activity                                  # recent vod requests and loads, newest first
 curl -s localhost:8080/metrics                                          # Prometheus text: requests, jobs, scan outcomes, media bytes sent, CPU seconds
 curl -s "localhost:8080/api/v1/admin/metrics?window=1h&step=1m"         # CPU and media bytes sent over time; a sample every 10 s, 24 h kept in memory
-curl -s localhost:8080/api/v1/admin/streams                             # open playback sessions: who, what, direct play or transcode; idle after 30 s
+curl -s localhost:8080/api/v1/admin/streams                             # open playback sessions: who, what, direct play or transcode, bitrate; idle after 30 s
 curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```

@@ -56,7 +56,8 @@ func New(a *app.App) *Server {
 	a.Activity.Routes(mux)
 	settings.New(a.Settings, log).Routes(adminRouter{mux})
 	metricshistory.New(a.History, log).Routes(adminRouter{mux})
-	streamsSection := streams.New(sessionViews{a.Sessions}, log)
+	streamsSection := streams.New(sessionViews{a.Sessions}, log,
+		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
 	streamsSection.Routes(adminRouter{mux})
 	dashboard.New(dashboard.Sources{
 		Ping:          a.DB.PingContext,

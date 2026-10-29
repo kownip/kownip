@@ -24,10 +24,25 @@ func mockStreams(n int, now time.Time) map[string]any {
 		case 0:
 			item["item"] = map[string]any{"id": "mock-movie-alien", "kind": "movie", "title": "Alien", "year": 1979}
 			item["mode"] = "remux"
+			item["protocol"] = "hls"
+			item["packager"] = "fmp4"
+			item["duration_ms"] = 6960000
+			item["video"] = map[string]any{"codec": "h264", "width": 1920, "height": 1080}
+			item["audio"] = map[string]any{"codec": "aac", "channels": 2, "language": "eng"}
+			item["bitrate_bps"] = 6200000
+			// Saved after the session started, so the position is shown.
+			item["position_ms"] = 2700000
 		case 1:
 			item["item"] = map[string]any{"id": "mock-movie-arrival", "kind": "movie", "title": "Arrival", "year": 2016}
 			item["mode"] = "transcode"
 			item["transcode_reason"] = "quality"
+			item["protocol"] = "hls"
+			item["packager"] = "mpegts"
+			item["duration_ms"] = 6960000
+			item["video"] = map[string]any{"codec": "hevc", "width": 3840, "height": 2160}
+			item["audio"] = map[string]any{"codec": "ac3", "channels": 6, "language": "eng"}
+			item["output"] = map[string]any{"video_codec": "h264", "max_height": 720, "bitrate_bps": 4000000}
+			item["bitrate_bps"] = 3900000
 		default:
 			item["item"] = map[string]any{
 				"id": "mock-episode-pilot", "kind": "episode", "title": "Dulcinea",
@@ -36,6 +51,11 @@ func mockStreams(n int, now time.Time) map[string]any {
 			item["mode"] = "remux"
 			item["idle"] = true
 			item["last_seen_at"] = now.Add(-2 * time.Minute)
+			item["protocol"] = "dash"
+			item["packager"] = "fmp4"
+			item["duration_ms"] = 2640000
+			item["video"] = map[string]any{"codec": "h264", "width": 1920, "height": 1080}
+			item["audio"] = map[string]any{"codec": "aac", "channels": 2, "language": "eng"}
 		}
 		items = append(items, item)
 	}

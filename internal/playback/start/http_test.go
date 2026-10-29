@@ -1537,6 +1537,10 @@ func TestSessionOpenedForRemux(t *testing.T) {
 		FileID:    "f1",
 		Mode:      string(vodengine.ModeRemux),
 		ExpiresAt: fixed.Add(10 * time.Minute),
+		Protocol:  "hls",
+		Packager:  "fmp4",
+		Video:     &VideoFacts{Codec: "h264", Width: 1920, Height: 1080},
+		Audio:     &AudioFacts{Codec: "aac", Channels: 2},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("opened = %+v\nwant %+v", got, want)
@@ -1566,6 +1570,85 @@ func TestSessionOpenedForTranscodeCarriesReason(t *testing.T) {
 	}
 	if got.TranscodeReason == "" || got.TranscodeReason != string(resp.TranscodeReason) {
 		t.Errorf("session reason = %q, response reason = %q", got.TranscodeReason, resp.TranscodeReason)
+	}
+}
+
+// richMediaInfo is a 4K HEVC source with two audio tracks; the second is the
+// one a language preference would pick, so the session must name it.
+func richMediaInfo(t *testing.T) json.RawMessage {
+	t.Helper()
+	raw, err := json.Marshal(vodengine.MediaInfo{
+		ID:         "f2",
+		Container:  "mp4",
+		DurationMS: 5400000,
+		Tracks: []vodengine.Track{
+			{Index: 0, Number: 1, Type: vodengine.TrackVideo, Codec: "hvc1.2.4.L150", CodecName: "hevc",
+				Video: &vodengine.VideoInfo{Width: 3840, Height: 2160}},
+			{Index: 1, Number: 1, Type: vodengine.TrackAudio, Codec: "mp4a.40.2", CodecName: "aac",
+				Language: "fra", Default: true, Audio: &vodengine.AudioInfo{Channels: 2}},
+			{Index: 2, Number: 2, Type: vodengine.TrackAudio, Codec: "ac-3", CodecName: "ac3",
+				Language: "eng", Audio: &vodengine.AudioInfo{Channels: 6}},
+		},
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	return raw
+}
+
+func TestSessionFactsForTranscode(t *testing.T) {
+	sessions := &fakeSessions{}
+	file := probedFile("f2", "", "a.mp4")
+	file.MediaInfo = richMediaInfo(t)
+	ts := newServer(t, fakeItems{
+		files: map[string][]catalog.VideoFile{"m1": {file}},
+	}, engineWithTranscode(modeAware), nil, WithSessions(sessions))
+
+	body := `{
+		"profile": {"protocols": ["hls"], "packagers": ["fmp4"], "video_codecs": ["h264"], "audio_codecs": ["aac"]},
+		"preferences": {"audio_languages": ["eng"]},
+		"quality": "720p"
+	}`
+	status, raw := post(t, ts, "m1", body)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	got := sessions.opened[0]
+	if got.Protocol != "hls" || got.Packager != "fmp4" || got.DurationMS != 5400000 {
+		t.Errorf("protocol, packager, duration = %q, %q, %d", got.Protocol, got.Packager, got.DurationMS)
+	}
+	if want := (VideoFacts{Codec: "hevc", Width: 3840, Height: 2160}); got.Video == nil || *got.Video != want {
+		t.Errorf("video = %+v, want %+v", got.Video, want)
+	}
+	if want := (AudioFacts{Codec: "ac3", Channels: 6, Language: "eng"}); got.Audio == nil || *got.Audio != want {
+		t.Errorf("audio = %+v, want the chosen eng track %+v", got.Audio, want)
+	}
+	if got.Output == nil || got.Output.VideoCodec != "h264" || got.Output.MaxHeight != 720 {
+		t.Errorf("output = %+v, want h264 capped at 720", got.Output)
+	}
+}
+
+func TestOutputMaxHeightNeverAboveSource(t *testing.T) {
+	src := &VideoFacts{Codec: "h264", Width: 1280, Height: 720}
+	tests := []struct {
+		name string
+		spec *vodengine.TranscodeSpec
+		want *OutputFacts
+	}{
+		{"no transcode", nil, nil},
+		{"no cap keeps source height", &vodengine.TranscodeSpec{VideoCodec: "h264"},
+			&OutputFacts{VideoCodec: "h264", MaxHeight: 720}},
+		{"cap below source", &vodengine.TranscodeSpec{VideoCodec: "h264", MaxHeight: 480, MaxBitrateBPS: 1500000},
+			&OutputFacts{VideoCodec: "h264", MaxHeight: 480, BitrateBPS: 1500000}},
+		{"cap above source", &vodengine.TranscodeSpec{VideoCodec: "h264", MaxHeight: 1080},
+			&OutputFacts{VideoCodec: "h264", MaxHeight: 720}},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			if got := outputFacts(tt.spec, src); !reflect.DeepEqual(got, tt.want) {
+				t.Errorf("outputFacts = %+v, want %+v", got, tt.want)
+			}
+		})
 	}
 }
 

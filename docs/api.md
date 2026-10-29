@@ -112,8 +112,19 @@ ones included; `transcodes` counts those that transcode. `items` holds at most 5
 newest first. The session `id` is not the link token and opens nothing. A client address is
 never sent, and every session shows the user `local` until accounts exist.
 
-Not yet reported: the playback position, protocol, packager, source and output streams, and
-bitrate. The sessions are in memory, so a restart forgets them.
+Each session also reports what the playback chose: `protocol` (`hls` or `dash`), `packager`
+(`mpegts`, `fmp4` or `webm`), the item's `duration_ms`, the source `video` (codec, width,
+height), the chosen `audio` track (codec, channels, language) and, for a transcode, `output`
+(video codec, the height cap in effect, the requested bitrate cap). A field that is not known is
+omitted, never sent as zero.
+
+- `bitrate_bps` is the bits per second delivered over the last 10 seconds, from the bytes served
+  on the session's link. It is omitted while the session is idle.
+- `position_ms` is the item's saved watch position, and only when that position was saved after
+  the session started. Otherwise it is omitted and `started_at` is the fallback.
+
+Not yet reported: the client name, because the start request carries no profile name. A client
+address is never sent. The sessions are in memory, so a restart forgets them.
 
 ## Validate
 

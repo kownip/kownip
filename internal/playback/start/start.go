@@ -71,7 +71,8 @@ type Sessions interface {
 	Open(s OpenedSession, now time.Time) (string, error)
 }
 
-// OpenedSession describes a playback the start has answered.
+// OpenedSession describes a playback the start has answered. The facts after
+// ExpiresAt are what the sessions list shows; a nil or zero one is unknown.
 type OpenedSession struct {
 	UserID          string
 	Kind            string // "movie" or "episode"
@@ -81,6 +82,33 @@ type OpenedSession struct {
 	Mode            string // "remux" or "transcode"
 	TranscodeReason string // set for transcodes only
 	ExpiresAt       time.Time
+	Protocol        string // "hls" or "dash"
+	Packager        string // "mpegts", "fmp4" or "webm"
+	DurationMS      int64
+	Video           *VideoFacts  // the source video track
+	Audio           *AudioFacts  // the chosen audio track
+	Output          *OutputFacts // transcodes only
+}
+
+// VideoFacts describes a video track of the source.
+type VideoFacts struct {
+	Codec  string
+	Width  int
+	Height int
+}
+
+// AudioFacts describes the chosen audio track.
+type AudioFacts struct {
+	Codec    string
+	Channels int
+	Language string
+}
+
+// OutputFacts describes what a transcode produces.
+type OutputFacts struct {
+	VideoCodec string
+	MaxHeight  int
+	BitrateBPS int64
 }
 
 // Progress is optional saved-position lookup. A nil Progress leaves
@@ -384,6 +412,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	// not leave a session behind. Its id is the claim the link carries.
 	var sessionID string
 	if h.sessions != nil {
+		video := videoFacts(&info, sel.Video)
 		sessionID, err = h.sessions.Open(OpenedSession{
 			UserID:          playback.UserID(r.Context()),
 			Kind:            kindName(item.OwnerKind),
@@ -393,6 +422,12 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 			Mode:            string(sel.Mode),
 			TranscodeReason: string(sel.TranscodeReason),
 			ExpiresAt:       expires,
+			Protocol:        string(sel.Target.Protocol),
+			Packager:        string(sel.Target.Packager),
+			DurationMS:      int64(info.DurationMS),
+			Video:           video,
+			Audio:           audioFacts(&info, sel.Audio),
+			Output:          outputFacts(sel.Target.Transcode, video),
 		}, now)
 		if err != nil {
 			return fmt.Errorf("start: open session for file %s: %w", file.ID, err)

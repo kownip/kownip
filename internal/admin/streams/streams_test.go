@@ -177,3 +177,91 @@ func TestEmptyEndpointListsNothing(t *testing.T) {
 		t.Errorf("empty items must be [], got %s", raw)
 	}
 }
+
+// fakePositions answers every lookup with one saved position.
+type fakePositions struct {
+	ms      int64
+	updated time.Time
+	ok      bool
+}
+
+func (f fakePositions) Position(string, string, string) (int64, time.Time, bool) {
+	return f.ms, f.updated, f.ok
+}
+
+func TestPositionOnlyWhenSavedAfterStart(t *testing.T) {
+	tests := []struct {
+		name      string
+		positions fakePositions
+		want      *int64
+	}{
+		{"no saved position", fakePositions{}, nil},
+		{"saved before the session started", fakePositions{ms: 90000, updated: now.Add(-time.Second), ok: true}, nil},
+		{"saved at the start instant", fakePositions{ms: 90000, updated: now, ok: true}, nil},
+		{"saved after the session started", fakePositions{ms: 90000, updated: now.Add(time.Second), ok: true}, ptr(int64(90000))},
+	}
+	for _, tt := range tests {
+		t.Run(tt.name, func(t *testing.T) {
+			body := New(fakeSource{session("a", "remux")}, nil, WithPositions(tt.positions)).Body(now)
+			got := body.Items[0].PositionMS
+			if (got == nil) != (tt.want == nil) || (got != nil && *got != *tt.want) {
+				t.Errorf("PositionMS = %v, want %v", got, tt.want)
+			}
+		})
+	}
+}
+
+func TestStreamFactsJSON(t *testing.T) {
+	bare := session("a", "remux")
+	full := session("b", "transcode")
+	full.Protocol, full.Packager, full.DurationMS = "hls", "fmp4", 5400000
+	full.Video = &Video{Codec: "hevc", Width: 3840, Height: 2160}
+	full.Audio = &Audio{Codec: "ac3", Channels: 6, Language: "eng"}
+	full.Output = &Output{VideoCodec: "h264", MaxHeight: 720, BitrateBPS: 4000000}
+	full.BitrateBPS = ptr(int64(3500000))
+
+	mux := api.NewMux()
+	New(fakeSource{bare, full}, nil).Routes(mux)
+	srv := httptest.NewServer(mux)
+	defer srv.Close()
+
+	resp, err := http.Get(srv.URL + "/api/v1/admin/streams")
+	if err != nil {
+		t.Fatalf("GET: %v", err)
+	}
+	defer resp.Body.Close()
+	var got struct {
+		Items []map[string]any `json:"items"`
+	}
+	if err := json.NewDecoder(resp.Body).Decode(&got); err != nil {
+		t.Fatalf("decode: %v", err)
+	}
+	for _, key := range []string{"protocol", "packager", "duration_ms", "video", "audio", "output", "position_ms", "bitrate_bps"} {
+		if _, ok := got.Items[0][key]; ok {
+			t.Errorf("bare session sends %s", key)
+		}
+	}
+	if got.Items[1]["protocol"] != "hls" || got.Items[1]["bitrate_bps"] != 3500000.0 {
+		t.Errorf("full session = %v", got.Items[1])
+	}
+	if video, _ := got.Items[1]["video"].(map[string]any); video["width"] != 3840.0 {
+		t.Errorf("video = %v", video)
+	}
+	if output, _ := got.Items[1]["output"].(map[string]any); output["max_height"] != 720.0 {
+		t.Errorf("output = %v", output)
+	}
+}
+
+func TestBitrateZeroIsSentWhenActive(t *testing.T) {
+	s := session("a", "remux")
+	s.BitrateBPS = ptr(int64(0))
+	raw, err := json.Marshal(s)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !strings.Contains(string(raw), `"bitrate_bps":0`) {
+		t.Errorf("active session with no recent bytes must send bitrate_bps 0: %s", raw)
+	}
+}
+
+func ptr[T any](v T) *T { return &v }
