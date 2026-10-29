@@ -24,6 +24,7 @@ import (
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/identity"
 	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/start"
 )
@@ -41,27 +42,28 @@ const SpecVersion = "0.25.0"
 func New(a *app.App) *Server {
 	log := a.Logger
 	mux := api.NewMux()
+	gated := gate{mux}
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
 	mux.Handle("GET /metrics", a.Metrics.Handler())
-	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).Routes(mux)
-	browse.New(a.Store, a.Config.DataDir, log).Routes(mux)
-	a.Scans.Routes(mux)
-	a.Metadata.Routes(mux)
-	a.Jobs.Routes(mux)
+	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).Routes(gated)
+	browse.New(a.Store, a.Config.DataDir, log).Routes(gated)
+	a.Scans.Routes(gated)
+	a.Metadata.Routes(gated)
+	a.Jobs.Routes(gated)
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackLinkTTL(), log,
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log)),
 		start.WithAdmission(a.TranscodeLimit),
 		start.WithTTLProvider(a.PlaybackLinkTTL),
-		start.WithSessions(startSessions{a.Sessions})).Routes(mux)
-	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
-	a.Activity.Routes(mux)
-	settings.New(a.Settings, log).Routes(adminRouter{mux})
-	metricshistory.New(a.History, log).Routes(adminRouter{mux})
-	fs.New(log).Routes(adminRouter{mux})
+		start.WithSessions(startSessions{a.Sessions})).Routes(gated)
+	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(gated)
+	a.Activity.Routes(gated)
+	settings.New(a.Settings, log).Routes(gated)
+	metricshistory.New(a.History, log).Routes(gated)
+	fs.New(log).Routes(gated)
 	streamsSection := streams.New(sessionViews{a.Sessions}, log,
 		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
-	streamsSection.Routes(adminRouter{mux})
+	streamsSection.Routes(gated)
 	dashboard.New(dashboard.Sources{
 		Ping:          a.DB.PingContext,
 		Libraries:     a.Store.ListLibraries,
@@ -93,7 +95,7 @@ func New(a *app.App) *Server {
 		Streams: func() (any, error) {
 			return streamsSection.Body(time.Now()), nil
 		},
-	}, log).Routes(mux)
+	}, log).Routes(gated)
 
 	authService := auth.New(a.Users, auth.Config{
 		TTL: a.Config.AuthSessionTTL, MaxAge: a.Config.AuthSessionMaxAge, CookieSecure: a.Config.CookieSecure,
@@ -103,11 +105,11 @@ func New(a *app.App) *Server {
 		log.Error("auth: setup code", "error", err)
 	}
 	authHandler := auth.NewHandler(authService, log)
-	authHandler.Routes(mux)
+	authHandler.Routes(gated)
 
 	// vod serves paths without a prefix. Every /video request must carry a
 	// valid signed token as its first segment; the middleware checks it and
-	// strips it. vod's own Authorizer stays allow-all until accounts exist.
+	// strips it. vod's own Authorizer stays allow-all: the signed link is its authority.
 	// The byte counter sits inside the signer, so only media answered by vod is
 	// counted, not the 401s the signer writes. The session tracker sits between
 	// them: it needs the verified claim and sets the per-session byte sink.
@@ -124,17 +126,82 @@ func New(a *app.App) *Server {
 
 func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.ServeHTTP(w, r) }
 
-// requireAdmin is the seam for admin authentication. Until accounts exist it
-// lets every request through; PATCH /api/v1/admin/config keeps its own
-// loopback gate, and the read endpoints stay open like the rest of the API.
-func requireAdmin(next http.Handler) http.Handler { return next }
+// publicRoutes are registered without a session check: the health check, the
+// metrics scrape, the sign-in and setup endpoints, and logout (which answers
+// 204 whether or not a session was presented). /video/ and the /api/ fallback
+// are registered on the mux directly; the signed link is /video/'s authority.
+var publicRoutes = map[string]bool{
+	"GET /healthz":             true,
+	"GET /metrics":             true,
+	"POST /api/v1/auth/login":  true,
+	"POST /api/v1/auth/logout": true,
+	"GET /api/v1/auth/setup":   true,
+	"POST /api/v1/auth/setup":  true,
+}
 
-// adminRouter wraps every route a feature registers with requireAdmin, so a
-// feature does not need to know about authentication.
-type adminRouter struct{ api.Router }
+// adminRoutes are the operations only an administrator may call. Every other
+// route needs a signed-in user. openapi_test.go checks this list against the
+// operations the spec tags admin-only.
+var adminRoutes = map[string]bool{
+	"GET /api/v1/admin/dashboard":                  true,
+	"GET /api/v1/admin/config":                     true,
+	"PATCH /api/v1/admin/config":                   true,
+	"GET /api/v1/admin/metrics":                    true,
+	"GET /api/v1/admin/streams":                    true,
+	"GET /api/v1/admin/fs":                         true,
+	"GET /api/v1/activity":                         true,
+	"POST /api/v1/libraries":                       true,
+	"PATCH /api/v1/libraries/{id}":                 true,
+	"DELETE /api/v1/libraries/{id}":                true,
+	"GET /api/v1/libraries/{id}/scan":              true,
+	"POST /api/v1/libraries/{id}/scan":             true,
+	"GET /api/v1/libraries/{id}/metadata/refresh":  true,
+	"POST /api/v1/libraries/{id}/metadata/refresh": true,
+	"GET /api/v1/jobs":                             true,
+	"GET /api/v1/jobs/{id}":                        true,
+	"POST /api/v1/jobs/{id}/cancel":                true,
+	"POST /api/v1/jobs/{id}/pause":                 true,
+	"POST /api/v1/jobs/{id}/resume":                true,
+	"GET /api/v1/jobs/{id}/logs":                   true,
+}
 
-func (r adminRouter) Handle(pattern string, h http.Handler) {
-	r.Router.Handle(pattern, requireAdmin(h))
+// gate wraps each route a feature registers with the access its pattern
+// needs, so a feature does not need to know about authentication.
+type gate struct{ api.Router }
+
+func (g gate) Handle(pattern string, h http.Handler) {
+	switch {
+	case publicRoutes[pattern]:
+	case adminRoutes[pattern]:
+		h = requireUser(requireAdmin(h))
+	default:
+		h = requireUser(h)
+	}
+	g.Router.Handle(pattern, h)
+}
+
+// requireUser answers 401 unauthenticated unless auth.Authenticate put a user
+// in the context.
+func requireUser(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if _, ok := identity.UserFrom(r.Context()); !ok {
+			api.WriteError(w, nil, api.Errorf(http.StatusUnauthorized, "unauthenticated", "sign in required"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
+}
+
+// requireAdmin answers 403 forbidden unless the signed-in user is an admin. It
+// runs after requireUser.
+func requireAdmin(next http.Handler) http.Handler {
+	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		if user, _ := identity.UserFrom(r.Context()); !user.IsAdmin {
+			api.WriteError(w, nil, api.Errorf(http.StatusForbidden, "forbidden", "administrator access required"))
+			return
+		}
+		next.ServeHTTP(w, r)
+	})
 }
 
 // Routes returns every registered route pattern, sorted.

@@ -15,11 +15,12 @@ info:
     an admin tool, and a user token must never be accepted by an operation
     tagged only `admin`.
 
-    **Auth is partly implemented.** The sign-in endpoints exist
-    (`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
-    `GET /api/v1/auth/me`, and first-run `GET`/`POST /api/v1/auth/setup`) but nothing enforces them yet: requests without a
-    session are still the user `local`. The security schemes below describe
-    the model those endpoints issue.
+    **Auth.** Every operation needs a signed-in user (`bearerAuth` or
+    `cookieAuth`) and answers 401 `unauthenticated` without one, except those
+    marked `security: []`: the health check, `login`, `logout`, the setup
+    operations and the signed `/video/` link. `/metrics` keeps its own
+    `adminToken`, which is not enforced yet. Operations tagged only `admin`
+    also need an administrator and answer 403 `forbidden` otherwise.
 
     **Conventions.** Everything under `/api/v1/` is JSON. Errors use the
     `Error` body; clients branch on `error.code`, never on `message`. Lists
@@ -50,7 +51,9 @@ tags:
     description: |
       Unauthenticated or token-only endpoints for monitors. `/healthz` needs no
       credentials; `/metrics` needs the `adminToken`.
-security: []
+security:
+  - bearerAuth: []
+  - cookieAuth: []
 paths:
   /healthz:
     get:
@@ -108,7 +111,8 @@ paths:
         `health.status: unhealthy` and the response is still 200.
       tags: [admin]
       security:
-        - adminToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: jobs
           in: query
@@ -119,6 +123,10 @@ paths:
           description: How many recent activity events to include.
           schema: { type: integer, minimum: 0, maximum: 50, default: 10 }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The dashboard.
           content:
@@ -147,8 +155,13 @@ paths:
         secrets) are listed with `writable: false`.
       tags: [admin]
       security:
-        - adminToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The settings.
           content:
@@ -204,13 +217,16 @@ paths:
         away when `adminToken` is enforced.
       tags: [admin]
       security:
-        - adminToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ConfigPatch" }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The settings after the change.
           content:
@@ -246,7 +262,8 @@ paths:
         sample; see `getStreams`.
       tags: [admin]
       security:
-        - adminToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: window
           in: query
@@ -302,8 +319,13 @@ paths:
         profile name. A client address is never sent.
       tags: [admin]
       security:
-        - adminToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The open sessions.
           content:
@@ -337,7 +359,8 @@ paths:
         refused from a remote address as well.
       tags: [admin]
       security:
-        - adminToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: path
           in: query
@@ -345,6 +368,8 @@ paths:
           description: Absolute path to list. Omitted means `/`.
           schema: { type: string, maxLength: 4096 }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The directory and its subdirectories.
           content:
@@ -374,10 +399,12 @@ paths:
       operationId: listLibraries
       summary: List libraries
       tags: [admin, user]
-      security: &anyToken
-        - adminToken: []
-        - userToken: []
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: All libraries.
           content:
@@ -396,14 +423,19 @@ paths:
         `root_path` must be an absolute path to an existing directory that no
         other library uses.
       tags: [admin]
-      security: &adminOnly
-        - adminToken: []
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/LibraryCreate" }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "201":
           description: Created.
           headers:
@@ -429,8 +461,12 @@ paths:
       operationId: getLibrary
       summary: Get a library
       tags: [admin, user]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The library.
           content:
@@ -448,13 +484,19 @@ paths:
         either is refused with 400 (`invalid_json`, unknown field). To move a
         library, delete it and create it again.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/LibraryPatch" }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The updated library.
           content:
@@ -478,8 +520,14 @@ paths:
         in-memory job history until the history limit prunes it, so a deleted
         library's finished jobs may still be listed.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "204":
           description: Deleted.
         "404":
@@ -506,8 +554,14 @@ paths:
         order. The number of scans that may run at once is server
         configuration, not part of the request.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "202":
           description: Scan started.
           headers:
@@ -527,8 +581,14 @@ paths:
       operationId: getLatestScan
       summary: Latest scan job for a library
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The most recent scan job.
           content:
@@ -554,8 +614,14 @@ paths:
         order. The per-kind limit is server configuration, not part of the
         request.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "202":
           description: Refresh started.
           headers:
@@ -580,8 +646,14 @@ paths:
       operationId: getLatestMetadataRefresh
       summary: Latest metadata refresh job for a library
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The most recent refresh job.
           content:
@@ -598,8 +670,14 @@ paths:
       summary: List jobs
       description: Queued, running, paused and recent finished jobs, newest first. Kept in memory only.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: Jobs.
           content:
@@ -618,8 +696,14 @@ paths:
       operationId: getJob
       summary: Get a job
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: The job.
           content:
@@ -639,8 +723,14 @@ paths:
         it leaves `running` when its work returns, so poll the job until it is
         `canceled`. A finished job is `not_running`.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "202":
           description: Cancellation accepted. The body is the job as it was when the request arrived.
           content:
@@ -673,8 +763,14 @@ paths:
         `library_busy`. Pausing a job that is not queued or running, including
         one already paused, is `not_running`.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "202":
           description: Pause accepted. The body is the job as it was when the request arrived.
           content:
@@ -703,8 +799,14 @@ paths:
         and the job's log continues with a `resumed` line. `started_at` keeps
         the first time the job started.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "202":
           description: Resume accepted. The body is the job as it was when the request arrived.
           content:
@@ -746,7 +848,9 @@ paths:
         `queued` or `paused`. A bad `Last-Event-ID` or `after` is a 400 and an
         unknown id a 404, both before any event.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: after
           in: query
@@ -763,6 +867,10 @@ paths:
             Only used with `Accept: text/event-stream`.
           schema: { type: integer, format: int64, minimum: 0 }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: One page of log entries, or an event stream.
           content:
@@ -787,12 +895,18 @@ paths:
         The latest requests and loads vod served, from an in-memory ring of 256
         events. `dropped` counts events that fell out of the ring.
       tags: [admin]
-      security: *adminOnly
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 256, default: 50 }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
         "200":
           description: Events.
           content:
@@ -821,12 +935,16 @@ paths:
         Episodes are not titles; reach them through `getSeries` and
         `listEpisodes`.
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Search"
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: One page, ordered by sort title.
           content:
@@ -850,8 +968,12 @@ paths:
       operationId: getMovie
       summary: Get a movie
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The movie with its files and tracks.
           content:
@@ -866,8 +988,12 @@ paths:
       operationId: getSeries
       summary: Get a series with its seasons
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The series.
           content:
@@ -882,8 +1008,12 @@ paths:
       operationId: listEpisodes
       summary: List the episodes of a season
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: All episodes of the season, in order.
           content:
@@ -904,8 +1034,12 @@ paths:
       operationId: getEpisode
       summary: Get an episode
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The episode with its files and tracks.
           content:
@@ -920,8 +1054,12 @@ paths:
       operationId: getMoviePoster
       summary: Movie poster
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/movies/{id}/backdrop:
@@ -931,8 +1069,12 @@ paths:
       operationId: getMovieBackdrop
       summary: Movie backdrop
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/poster:
@@ -942,8 +1084,12 @@ paths:
       operationId: getSeriesPoster
       summary: Series poster
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/backdrop:
@@ -953,8 +1099,12 @@ paths:
       operationId: getSeriesBackdrop
       summary: Series backdrop
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/seasons/{id}/poster:
@@ -964,8 +1114,12 @@ paths:
       operationId: getSeasonPoster
       summary: Season poster
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/episodes/{id}/thumb:
@@ -975,8 +1129,12 @@ paths:
       operationId: getEpisodeThumb
       summary: Episode thumbnail
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /api/v1/items/{id}/playback:
@@ -990,13 +1148,17 @@ paths:
         signed media URL. Clients must use the returned URLs as they are and
         never build `/video` URLs themselves.
       tags: [user, admin]
-      security: *anyToken
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/PlaybackRequest" }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: Where and how to play.
           content:
@@ -1047,8 +1209,11 @@ paths:
       summary: Get stored watch progress
       tags: [user]
       security:
-        - userToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: Stored progress.
           content:
@@ -1067,13 +1232,16 @@ paths:
         duration marks the item watched.
       tags: [user]
       security:
-        - userToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       requestBody:
         required: true
         content:
           application/json:
             schema: { $ref: "#/components/schemas/ProgressUpdate" }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: The stored progress.
           content:
@@ -1091,8 +1259,11 @@ paths:
       summary: Clear watch progress
       tags: [user]
       security:
-        - userToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "204":
           description: Cleared, or nothing was stored.
         "404":
@@ -1103,12 +1274,15 @@ paths:
       summary: Items the user can resume
       tags: [user]
       security:
-        - userToken: []
+        - bearerAuth: []
+        - cookieAuth: []
       parameters:
         - name: limit
           in: query
           schema: { type: integer, minimum: 1, maximum: 100, default: 20 }
       responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "200":
           description: Most recently watched first.
           content:
@@ -1280,14 +1454,8 @@ components:
       type: http
       scheme: bearer
       description: |
-        Placeholder, not enforced. Intended: an admin credential that opens the
-        admin surface.
-    userToken:
-      type: http
-      scheme: bearer
-      description: |
-        Placeholder, not enforced. Intended: a viewer credential. It must
-        never be accepted by an operation tagged only `admin`.
+        Placeholder for `/metrics`, not enforced. Intended: a scrape credential
+        for monitors.
     bearerAuth:
       type: http
       scheme: bearer
@@ -1368,8 +1536,10 @@ components:
           schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
       description: |
-        The caller is not allowed to do this. Codes seen: `loopback_only` (a
-        write from a non-loopback address, until accounts exist).
+        The caller is not allowed to do this. Codes seen: `forbidden` (the
+        operation needs an administrator) and `loopback_only` (a config write
+        or a directory listing from a non-loopback address; this stays as a
+        second lock on top of the administrator check).
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }

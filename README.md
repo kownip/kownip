@@ -17,14 +17,15 @@ export MOSS_TMDB_API_KEY=...                      # optional; without it, no met
 go run ./cmd/moss
 ```
 
-moss has **no authentication yet**, so it listens on `127.0.0.1:8080` only. It logs a
-warning if you point `MOSS_HTTP_ADDR` at a non-loopback address. Anyone who can reach the
-port can add libraries (any directory the process can read) and stream their files.
+moss listens on `127.0.0.1:8080` by default and logs a warning if you point `MOSS_HTTP_ADDR`
+at a non-loopback address: it does not terminate TLS, so see "Signing in" below.
 
 ## Signing in
 
-Accounts are local usernames and passwords. API endpoints do not require a session yet (that
-arrives with the protected API), but the sign-in endpoints work:
+Accounts are local usernames and passwords. Every `/api/v1/*` and `/images/*` route needs a
+session (401 `unauthenticated` otherwise); admin routes also need an administrator (403
+`forbidden`). Public: `/healthz`, `/metrics`, `/video/*` (the signed link is its authority), login,
+logout and setup.
 
 - **First run.** While no user exists, moss logs a one-time setup code at startup (a new one on
   every restart until a user exists). Set `MOSS_SETUP_CODE` (or `MOSS_SETUP_CODE_FILE`) to choose
@@ -88,7 +89,7 @@ curl -s -X POST localhost:8080/api/v1/items/<movie>/playback \
   -d '{"profile":{"protocols":["hls"],"packagers":["fmp4","mpegts"]}}'   # -> {"url": "/video/<token>/hls/..."}
 ```
 
-Like the rest of the API, `/metrics` is unauthenticated.
+`/metrics` is unauthenticated.
 
 The same walkthrough works for shows. Create the library with `"kind":"shows"` and a
 root laid out as `Show Name (Year)/Season 01/Show - S01E02 - Title.ext` (the scanner also

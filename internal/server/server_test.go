@@ -48,11 +48,12 @@ func (e *fakeEngine) Probe(ctx context.Context, id string) (*vodengine.MediaInfo
 func (e *fakeEngine) Invalidate(string) {}
 
 type env struct {
-	t    *testing.T
-	app  *app.App
-	ts   *httptest.Server
-	logs *bytes.Buffer
-	mu   sync.Mutex
+	t     *testing.T
+	token string // bearer token of the admin that call uses
+	app   *app.App
+	ts    *httptest.Server
+	logs  *bytes.Buffer
+	mu    sync.Mutex
 }
 
 func (e *env) Write(p []byte) (int, error) {
@@ -76,13 +77,36 @@ func newEnv(t *testing.T, engine vodengine.Engine) *env {
 	e.app = a
 	e.ts = httptest.NewServer(New(a))
 	t.Cleanup(e.ts.Close)
+	e.token = e.signIn("admin", true)
 	return e
+}
+
+// signIn creates a user and returns a bearer token for it.
+func (e *env) signIn(username string, admin bool) string {
+	e.t.Helper()
+	ctx := context.Background()
+	user, err := e.app.Users.Create(ctx, username, "", "correct horse battery", admin)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	session, err := e.app.Users.CreateSession(ctx, user.ID, time.Hour)
+	if err != nil {
+		e.t.Fatal(err)
+	}
+	return session.Token
 }
 
 type obj = map[string]any
 
 // call sends a request and decodes the JSON response (nil body for no payload).
+// It signs in as the env's admin.
 func (e *env) call(method, path string, body any) (int, obj, http.Header) {
+	e.t.Helper()
+	return e.callWith(e.token, method, path, body)
+}
+
+// callWith is call with the given bearer token; "" sends none.
+func (e *env) callWith(token, method, path string, body any) (int, obj, http.Header) {
 	e.t.Helper()
 	var r io.Reader
 	switch b := body.(type) {
@@ -99,6 +123,9 @@ func (e *env) call(method, path string, body any) (int, obj, http.Header) {
 	req, err := http.NewRequest(method, e.ts.URL+path, r)
 	if err != nil {
 		e.t.Fatal(err)
+	}
+	if token != "" {
+		req.Header.Set("Authorization", "Bearer "+token)
 	}
 	resp, err := http.DefaultClient.Do(req)
 	if err != nil {

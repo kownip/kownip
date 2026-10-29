@@ -8,8 +8,14 @@ import (
 	"encoding/hex"
 	"errors"
 	"fmt"
+	"sync"
 	"time"
 )
+
+// sessionCacheTTL bounds how long a session lookup is reused. Every write
+// that changes what a lookup returns evicts the entry at once, so on this
+// instance the bound only covers writes made by another process.
+const sessionCacheTTL = 30 * time.Second
 
 const (
 	userIDBytes    = 16
@@ -25,6 +31,15 @@ type Service struct {
 	// dummyHash is verified against when there is no real hash to check, so an
 	// unknown user costs the same time as a wrong password.
 	dummyHash string
+
+	cacheMu sync.Mutex
+	cache   map[string]cachedSession // by token hash
+}
+
+type cachedSession struct {
+	session  AuthSession
+	user     User
+	cachedAt time.Time
 }
 
 // NewService returns a Service over store that reads the system clock.
@@ -36,7 +51,7 @@ func NewServiceWithClock(store *Store, now func() time.Time) *Service {
 	if now == nil {
 		now = time.Now
 	}
-	service := &Service{store: store, now: now}
+	service := &Service{store: store, now: now, cache: map[string]cachedSession{}}
 	if hash, err := hashPassword("dummy-password-for-timing"); err == nil {
 		service.dummyHash = hash
 	}
@@ -103,17 +118,23 @@ func (s *Service) SetPassword(ctx context.Context, id, password string) error {
 	if err != nil {
 		return err
 	}
-	return s.store.SetPasswordHash(ctx, id, hash)
+	err = s.store.SetPasswordHash(ctx, id, hash)
+	s.evictUser(id)
+	return err
 }
 
 // SetAdmin sets the admin flag of user id.
 func (s *Service) SetAdmin(ctx context.Context, id string, admin bool) error {
-	return s.store.SetAdmin(ctx, id, admin)
+	err := s.store.SetAdmin(ctx, id, admin)
+	s.evictUser(id)
+	return err
 }
 
 // SetDisabled sets the disabled flag of user id.
 func (s *Service) SetDisabled(ctx context.Context, id string, disabled bool) error {
-	return s.store.SetDisabled(ctx, id, disabled)
+	err := s.store.SetDisabled(ctx, id, disabled)
+	s.evictUser(id)
+	return err
 }
 
 // Verify checks a username and password. An unknown user, a wrong password and
@@ -185,11 +206,21 @@ func (s *Service) CreateSession(ctx context.Context, userID string, ttl time.Dur
 // revoked or expired token, and a disabled or missing user, all report
 // ErrNotFound. It does not touch last_seen_at.
 func (s *Service) LookupSession(ctx context.Context, token string) (AuthSession, User, error) {
-	session, err := s.store.SessionByTokenHash(ctx, hashToken(token))
+	hash := hashToken(token)
+	now := s.now()
+	s.cacheMu.Lock()
+	hit, ok := s.cache[hash]
+	s.cacheMu.Unlock()
+	if ok && now.Sub(hit.cachedAt) < sessionCacheTTL && hit.session.ExpiresAt.After(now) {
+		return hit.session, hit.user, nil
+	}
+
+	session, err := s.store.SessionByTokenHash(ctx, hash)
 	if err != nil {
 		return AuthSession{}, User{}, err
 	}
-	if session.RevokedAt != nil || !session.ExpiresAt.After(s.now()) {
+	if session.RevokedAt != nil || !session.ExpiresAt.After(now) {
+		s.evictToken(hash)
 		return AuthSession{}, User{}, ErrNotFound
 	}
 
@@ -201,26 +232,72 @@ func (s *Service) LookupSession(ctx context.Context, token string) (AuthSession,
 		return AuthSession{}, User{}, err
 	}
 	if user.Disabled {
+		s.evictToken(hash)
 		return AuthSession{}, User{}, ErrNotFound
 	}
+	s.cacheMu.Lock()
+	s.cache[hash] = cachedSession{session: session, user: user, cachedAt: now}
+	s.cacheMu.Unlock()
 	return session, user, nil
+}
+
+func (s *Service) evictToken(hash string) {
+	s.cacheMu.Lock()
+	delete(s.cache, hash)
+	s.cacheMu.Unlock()
+}
+
+func (s *Service) evictSession(id string) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	for hash, c := range s.cache {
+		if c.session.ID == id {
+			delete(s.cache, hash)
+		}
+	}
+}
+
+func (s *Service) evictUser(id string) {
+	s.cacheMu.Lock()
+	defer s.cacheMu.Unlock()
+	for hash, c := range s.cache {
+		if c.user.ID == id {
+			delete(s.cache, hash)
+		}
+	}
 }
 
 // RevokeSession revokes one session. Revoking it again is not an error; an
 // unknown id reports ErrNotFound.
 func (s *Service) RevokeSession(ctx context.Context, id string) error {
-	return s.store.RevokeSession(ctx, id, s.now())
+	err := s.store.RevokeSession(ctx, id, s.now())
+	s.evictSession(id)
+	return err
 }
 
 // RevokeUserSessions revokes every session of userID that is still open.
 func (s *Service) RevokeUserSessions(ctx context.Context, userID string) error {
-	return s.store.RevokeUserSessions(ctx, userID, s.now())
+	err := s.store.RevokeUserSessions(ctx, userID, s.now())
+	s.evictUser(userID)
+	return err
 }
 
 // UpdateSession records activity on session id. lastSeen and expires are
 // stored as given.
 func (s *Service) UpdateSession(ctx context.Context, id string, lastSeen, expires time.Time) error {
-	return s.store.UpdateSession(ctx, id, lastSeen, expires)
+	if err := s.store.UpdateSession(ctx, id, lastSeen, expires); err != nil {
+		s.evictSession(id)
+		return err
+	}
+	s.cacheMu.Lock()
+	for hash, c := range s.cache {
+		if c.session.ID == id {
+			c.session.LastSeenAt, c.session.ExpiresAt = lastSeen, expires
+			s.cache[hash] = c
+		}
+	}
+	s.cacheMu.Unlock()
+	return nil
 }
 
 // hashToken returns the stored form of a session token.

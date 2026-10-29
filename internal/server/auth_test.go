@@ -45,8 +45,4 @@ func TestAuthFlow(t *testing.T) {
 		t.Errorf("me = %d %v", resp.StatusCode, me)
 	}
 
-	// Nothing is enforced yet: a request without a session still works.
-	if status, body, _ := e.call("GET", "/api/v1/continue-watching", nil); status != http.StatusOK {
-		t.Errorf("continue-watching without a session = %d %v", status, body)
-	}
 }

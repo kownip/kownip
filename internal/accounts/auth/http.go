@@ -158,7 +158,7 @@ func (h *Handler) me(w http.ResponseWriter, r *http.Request) error {
 // Authenticate resolves the request's token to an identity and stores it in
 // the context. A missing, unknown, revoked, expired or disabled session is not
 // an error: the request continues without an identity and a route decides
-// whether that is allowed.
+// whether that is allowed. A store failure answers 500.
 func (h *Handler) Authenticate(next http.Handler) http.Handler {
 	return http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		token, fromCookie := tokenFrom(r)
@@ -168,8 +168,11 @@ func (h *Handler) Authenticate(next http.Handler) http.Handler {
 		}
 		auth, err := h.svc.Authenticate(r.Context(), token)
 		if err != nil {
-			if !errors.Is(err, users.ErrNotFound) && h.log != nil {
-				h.log.Warn("auth: authenticate", "error", err)
+			if !errors.Is(err, users.ErrNotFound) {
+				// A failing store is not "signed out": answer 500 so a client
+				// does not drop a session that is still good.
+				api.WriteError(w, h.log, err)
+				return
 			}
 			next.ServeHTTP(w, r)
 			return
@@ -183,7 +186,11 @@ func (h *Handler) Authenticate(next http.Handler) http.Handler {
 			DisplayName: auth.User.DisplayName,
 			IsAdmin:     auth.User.IsAdmin,
 		})
-		next.ServeHTTP(w, r.WithContext(ctx))
+		// The mux records the matched pattern on the request it serves; copy it
+		// back so the metrics and access log outside this handler see it.
+		inner := r.WithContext(ctx)
+		defer func() { r.Pattern = inner.Pattern }()
+		next.ServeHTTP(w, inner)
 	})
 }
 
