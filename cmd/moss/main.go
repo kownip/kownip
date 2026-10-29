@@ -3,7 +3,10 @@ package main
 
 import (
 	"context"
+	"crypto/rand"
+	"encoding/hex"
 	"errors"
+	"flag"
 	"fmt"
 	"io"
 	"log/slog"
@@ -21,13 +24,29 @@ import (
 )
 
 func main() {
-	if err := run(); err != nil {
+	if err := run(os.Args[1:]); err != nil {
 		fmt.Fprintln(os.Stderr, "moss:", err)
 		os.Exit(1)
 	}
 }
 
-func run() error {
+func run(args []string) error {
+	fs := flag.NewFlagSet("moss", flag.ContinueOnError)
+	ephemeral := fs.Bool("ephemeral", false,
+		"keep the database and all data in a fresh temporary directory and delete it on exit")
+	if err := fs.Parse(args); err != nil {
+		return err
+	}
+	if fs.NArg() > 0 {
+		return fmt.Errorf("unexpected argument %q", fs.Arg(0))
+	}
+	if *ephemeral {
+		dir, err := useTempDataDir()
+		if err != nil {
+			return err
+		}
+		defer os.RemoveAll(dir)
+	}
 	cfg, err := config.Load()
 	if err != nil {
 		return err
@@ -38,6 +57,43 @@ func run() error {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
 	defer stop()
 	return serve(ctx, cfg, newLogger(cfg.LogLevel, os.Stderr), nil)
+}
+
+// useTempDataDir points the data directory (and so the database and the
+// transcode work folder) at a new temporary directory by setting MOSS_DATA_DIR,
+// and returns it for the caller to delete. It refuses settings that would keep
+// data elsewhere, since an ephemeral run must leave nothing behind. Unless a
+// signing key is configured it also sets a random one: links signed by a run
+// that leaves no data behind need not outlive it.
+func useTempDataDir() (string, error) {
+	if os.Getenv("MOSS_DB_DRIVER") == "postgres" {
+		return "", errors.New("--ephemeral needs the sqlite database, but MOSS_DB_DRIVER is postgres")
+	}
+	if os.Getenv("MOSS_DB_DSN") != "" {
+		return "", errors.New("--ephemeral stores the database in a temporary directory, so MOSS_DB_DSN must be unset")
+	}
+	dir, err := os.MkdirTemp("", "moss-ephemeral-")
+	if err != nil {
+		return "", err
+	}
+	setup := func() error {
+		if err := os.Setenv("MOSS_DATA_DIR", dir); err != nil {
+			return err
+		}
+		if os.Getenv("MOSS_SIGNING_KEY") != "" || os.Getenv("MOSS_SIGNING_KEY_FILE") != "" {
+			return nil
+		}
+		key := make([]byte, 32)
+		if _, err := rand.Read(key); err != nil {
+			return err
+		}
+		return os.Setenv("MOSS_SIGNING_KEY", hex.EncodeToString(key))
+	}
+	if err := setup(); err != nil {
+		os.RemoveAll(dir)
+		return "", err
+	}
+	return dir, nil
 }
 
 // serve builds the app and serves HTTP until ctx ends, then shuts down in

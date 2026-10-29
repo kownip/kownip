@@ -228,3 +228,65 @@ func errorsAs(err error, target **exec.ExitError) bool {
 	}
 	return ok
 }
+
+func TestUseTempDataDir(t *testing.T) {
+	t.Setenv("MOSS_DB_DRIVER", "")
+	t.Setenv("MOSS_DB_DSN", "")
+	dir, err := useTempDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	if got := os.Getenv("MOSS_DATA_DIR"); got != dir {
+		t.Errorf("MOSS_DATA_DIR = %q, want %q", got, dir)
+	}
+	if _, err := os.Stat(dir); err != nil {
+		t.Errorf("temporary directory: %v", err)
+	}
+}
+
+func TestUseTempDataDirSigningKey(t *testing.T) {
+	t.Setenv("MOSS_DB_DRIVER", "")
+	t.Setenv("MOSS_DB_DSN", "")
+	t.Setenv("MOSS_SIGNING_KEY_FILE", "")
+
+	t.Setenv("MOSS_SIGNING_KEY", "")
+	dir, err := useTempDataDir()
+	if err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(dir)
+	if got := os.Getenv("MOSS_SIGNING_KEY"); len(got) != 64 {
+		t.Errorf("generated key = %q, want 64 hex characters", got)
+	}
+
+	t.Setenv("MOSS_SIGNING_KEY", "mine")
+	if dir, err = useTempDataDir(); err != nil {
+		t.Fatal(err)
+	}
+	os.RemoveAll(dir)
+	if got := os.Getenv("MOSS_SIGNING_KEY"); got != "mine" {
+		t.Errorf("configured key replaced with %q", got)
+	}
+}
+
+func TestUseTempDataDirRefusesOtherStorage(t *testing.T) {
+	for _, env := range [][2]string{{"MOSS_DB_DRIVER", "postgres"}, {"MOSS_DB_DSN", "/var/lib/moss.db"}} {
+		t.Run(env[0], func(t *testing.T) {
+			t.Setenv(env[0], env[1])
+			if dir, err := useTempDataDir(); err == nil {
+				os.RemoveAll(dir)
+				t.Fatal("accepted settings that keep data outside the temporary directory")
+			}
+		})
+	}
+}
+
+func TestRunRejectsUnknownArguments(t *testing.T) {
+	if err := run([]string{"serve"}); err == nil {
+		t.Error("accepted a positional argument")
+	}
+	if err := run([]string{"--nope"}); err == nil {
+		t.Error("accepted an unknown flag")
+	}
+}

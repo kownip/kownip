@@ -45,6 +45,10 @@ Settings come from `MOSS_*` environment variables (`internal/platform/config`). 
 suffix, for example `MOSS_TMDB_API_KEY_FILE=/run/secrets/tmdb`. Data (the SQLite database,
 downloaded images) lives in `MOSS_DATA_DIR` (default `./data`).
 
+`moss --ephemeral` runs a throwaway instance: the data directory is a new temporary directory
+that is deleted when moss exits on SIGINT or SIGTERM (a SIGKILL or crash leaves it behind).
+It generates a random `MOSS_SIGNING_KEY` unless one is set. It needs the SQLite database, so it refuses `MOSS_DB_DRIVER=postgres` and `MOSS_DB_DSN`.
+
 `MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`, `MOSS_LOG_LEVEL`,
 `MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT` and `MOSS_PLAYBACK_LINK_TTL`
 are changeable at runtime via `PATCH /api/v1/admin/config` from a loopback address.
