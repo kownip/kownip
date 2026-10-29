@@ -117,6 +117,15 @@ func TestScanResumesAfterCancellation(t *testing.T) {
 	}
 	probedAt, mediaInfo := firstDone.ProbedAt, string(firstDone.MediaInfo)
 
+	// probeAll stops handing out files once the cancel lands, but the hand-off
+	// of the third file can run before or after that check. So whether the
+	// interrupted run touched it is not fixed; what the resume must do is probe
+	// every unfinished file exactly once more.
+	beforeResume := map[string]int{}
+	for _, rel := range []string{second, third} {
+		beforeResume[rel] = engine.attempts(rel)
+	}
+
 	close(engine.gate)
 	res := f.scan()
 
@@ -127,8 +136,9 @@ func TestScanResumesAfterCancellation(t *testing.T) {
 		t.Errorf("resumed scan probed %s %d times, want 1: finished work was redone", first, engine.attempts(first))
 	}
 	for _, rel := range []string{second, third} {
-		if got := engine.attempts(rel); got != 2 {
-			t.Errorf("%s probe attempts = %d, want 2 (interrupted, then resumed)", rel, got)
+		if got, want := engine.attempts(rel), beforeResume[rel]+1; got != want {
+			t.Errorf("%s probe attempts = %d, want %d (%d before the resume, then one resumed probe)",
+				rel, got, want, beforeResume[rel])
 		}
 		if got := f.file(rel); got.ProbedAt.IsZero() {
 			t.Errorf("%s was not probed by the resumed scan", rel)
