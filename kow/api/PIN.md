@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.25.0
-- moss commit: `42a0d0262b79aa8fa6a4b07f2b18aa1de2e26de3` (`Merge branch 'main' into feat/auth-login-logout-me-identity`)
+- moss commit: `ed1fff71c0da225ed9784277335bda80317c83ca` (`feat(access): roles, library grants and admin endpoints`)
 - Copied: 2026-10-29, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
