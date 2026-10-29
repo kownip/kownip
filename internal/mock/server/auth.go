@@ -97,3 +97,49 @@ func mockSignedIn(r *http.Request) bool {
 	cookie, err := r.Cookie(mockSessionCookie)
 	return err == nil && cookie.Value == mockToken
 }
+
+// mockSetupCode is the fixed setup code the mock accepts.
+const mockSetupCode = "mock-setup"
+
+type mockSetupRequest struct {
+	SetupCode   string `json:"setup_code"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
+// setupState always reports that setup is needed, so a client can exercise its
+// setup page against the mock.
+func (s *Server) setupState(w http.ResponseWriter, _ *http.Request) error {
+	api.WriteJSON(w, http.StatusOK, map[string]bool{"needs_setup": true})
+	return nil
+}
+
+func (s *Server) setup(w http.ResponseWriter, r *http.Request) error {
+	var req mockSetupRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if req.SetupCode != mockSetupCode {
+		return api.Errorf(http.StatusForbidden, "invalid_setup_code", "the setup code is wrong")
+	}
+	if req.Username == "" || req.Password == "" {
+		return api.BadRequest("invalid_username", "username and password are required")
+	}
+	user := mockUserBody
+	user.Username = req.Username
+	if req.DisplayName != "" {
+		user.DisplayName = req.DisplayName
+	}
+	expiresAt := time.Now().UTC().Add(720 * time.Hour)
+	http.SetCookie(w, &http.Cookie{
+		Name:     mockSessionCookie,
+		Value:    mockToken,
+		Path:     "/",
+		HttpOnly: true,
+		SameSite: http.SameSiteLaxMode,
+		Expires:  expiresAt,
+	})
+	api.WriteJSON(w, http.StatusOK, mockLoginResponse{Token: mockToken, ExpiresAt: expiresAt, User: user})
+	return nil
+}

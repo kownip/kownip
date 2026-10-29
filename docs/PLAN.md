@@ -51,7 +51,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 11.3 Scenario control and contract test against the spec
 - [ ] 12.1 Users, credentials and auth sessions: store, migration 0005 (see Phase 12)
 - [ ] 12.2 Login, logout, me and identity context (after 12.1)
-- [ ] 12.3 First-run setup (after 12.2)
+- [x] 12.3 First-run setup (after 12.2)
 - [ ] 12.4 Protect the API; `requireAdmin` checks `is_admin` (after 12.3)
 - [ ] 12.5 Per-user progress, playback and streams (after 12.4)
 - [ ] 12.6 User admin endpoints and password change (after 12.5)

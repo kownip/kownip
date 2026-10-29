@@ -79,3 +79,23 @@ func findCookie(t *testing.T, rec *httptest.ResponseRecorder, name string) *http
 	}
 	return nil
 }
+
+func TestMockSetup(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, body := do(t, srv, "GET", "/api/v1/auth/setup", "")
+	if rec.Code != http.StatusOK || body["needs_setup"] != true {
+		t.Fatalf("setup state = %d %v", rec.Code, body)
+	}
+	rec, body = do(t, srv, "POST", "/api/v1/auth/setup", `{"setup_code":"wrong","username":"root","password":"x"}`)
+	if rec.Code != http.StatusForbidden {
+		t.Fatalf("wrong code = %d", rec.Code)
+	}
+	if errBody, _ := body["error"].(map[string]any); errBody["code"] != "invalid_setup_code" {
+		t.Errorf("error = %v", body)
+	}
+	rec, body = do(t, srv, "POST", "/api/v1/auth/setup",
+		`{"setup_code":"mock-setup","username":"root","display_name":"Root","password":"correct horse battery"}`)
+	if rec.Code != http.StatusOK || body["token"] != "mock-token" {
+		t.Fatalf("setup = %d %v", rec.Code, body)
+	}
+}

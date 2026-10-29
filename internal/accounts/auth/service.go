@@ -7,6 +7,7 @@ import (
 	"context"
 	"errors"
 	"log/slog"
+	"sync"
 	"time"
 
 	"github.com/kownip/moss/internal/accounts/users"
@@ -23,6 +24,9 @@ type Config struct {
 	MaxAge time.Duration
 	// CookieSecure marks the session cookie Secure.
 	CookieSecure bool
+	// SetupCode presets the first-run setup code. Empty means a random code
+	// is generated while no user exists.
+	SetupCode string
 	// Now reads the clock. Nil means time.Now.
 	Now func() time.Time
 }
@@ -33,6 +37,9 @@ type Service struct {
 	cfg     Config
 	limiter *Limiter
 	log     *slog.Logger
+
+	setupMu   sync.Mutex
+	setupCode string
 }
 
 // New returns a Service over u. log may be nil, which suppresses logging.
@@ -46,7 +53,7 @@ func New(u *users.Service, cfg Config, log *slog.Logger) *Service {
 	if cfg.Now == nil {
 		cfg.Now = time.Now
 	}
-	return &Service{users: u, cfg: cfg, limiter: NewLimiter(cfg.Now), log: log}
+	return &Service{users: u, cfg: cfg, limiter: NewLimiter(cfg.Now), log: log, setupCode: cfg.SetupCode}
 }
 
 // TooManyAttemptsError reports a username locked out by the limiter.
@@ -81,6 +88,11 @@ func (s *Service) Login(ctx context.Context, username, password string) (LoginRe
 		return LoginResult{}, err
 	}
 	s.limiter.Reset(username)
+	return s.issue(ctx, user)
+}
+
+// issue starts a session for user.
+func (s *Service) issue(ctx context.Context, user users.User) (LoginResult, error) {
 	ttl := s.cfg.TTL
 	if s.cfg.MaxAge < ttl {
 		ttl = s.cfg.MaxAge

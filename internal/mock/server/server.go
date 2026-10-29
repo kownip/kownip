@@ -167,6 +167,8 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("POST /api/v1/auth/login", api.Handle(s.login, s.log))
 	r.Handle("POST /api/v1/auth/logout", api.Handle(s.logout, s.log))
 	r.Handle("GET /api/v1/auth/me", api.Handle(s.me, s.log))
+	r.Handle("GET /api/v1/auth/setup", api.Handle(s.setupState, s.log))
+	r.Handle("POST /api/v1/auth/setup", api.Handle(s.setup, s.log))
 
 	r.Handle("GET /video/{token}/{path...}", api.Handle(s.media, s.log))
 

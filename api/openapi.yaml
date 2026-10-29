@@ -17,7 +17,7 @@ info:
 
     **Auth is partly implemented.** The sign-in endpoints exist
     (`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,
-    `GET /api/v1/auth/me`) but nothing enforces them yet: requests without a
+    `GET /api/v1/auth/me`, and first-run `GET`/`POST /api/v1/auth/setup`) but nothing enforces them yet: requests without a
     session are still the user `local`. The security schemes below describe
     the model those endpoints issue.
 
@@ -1183,6 +1183,63 @@ paths:
               schema: { $ref: "#/components/schemas/User" }
         "401":
           $ref: "#/components/responses/Unauthenticated"
+  /api/v1/auth/setup:
+    get:
+      operationId: getSetup
+      summary: Whether first-run setup is needed
+      description: Open. `needs_setup` is true while no user exists.
+      tags: [admin, user]
+      security: []
+      responses:
+        "200":
+          description: The setup state.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [needs_setup]
+                properties:
+                  needs_setup: { type: boolean }
+    post:
+      operationId: setup
+      summary: Create the first administrator
+      description: |
+        Needs the setup code moss logs at startup while no user exists, or
+        `MOSS_SETUP_CODE` when set. Creates an admin and signs them in like
+        `login` (token and cookie). Works from any address: the code is the
+        guard. Once any user exists it answers 409.
+      tags: [admin, user]
+      security: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [setup_code, username, display_name, password]
+              properties:
+                setup_code: { type: string, format: password }
+                username: { type: string }
+                display_name: { type: string }
+                password: { type: string, format: password }
+      responses:
+        "200":
+          description: The administrator was created and signed in.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LoginResponse" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: The setup code is wrong (`invalid_setup_code`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "409":
+          description: A user already exists (`already_set_up`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /video/{token}/{path}:
     get:
       operationId: getMedia
@@ -1267,7 +1324,7 @@ components:
   responses:
     BadRequest:
       description: |
-        The request is invalid. Codes seen: `invalid_json`, `invalid_limit`,
+        The request is invalid. Codes seen: `invalid_json`, `invalid_username`, `invalid_password`, `invalid_limit`,
         `invalid_cursor`, `invalid_query`, `invalid_query_string`, and the
         field codes of the operation (`invalid_name`, `invalid_kind`, ...).
       content:

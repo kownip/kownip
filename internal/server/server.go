@@ -95,9 +95,14 @@ func New(a *app.App) *Server {
 		},
 	}, log).Routes(mux)
 
-	authHandler := auth.NewHandler(auth.New(a.Users, auth.Config{
+	authService := auth.New(a.Users, auth.Config{
 		TTL: a.Config.AuthSessionTTL, MaxAge: a.Config.AuthSessionMaxAge, CookieSecure: a.Config.CookieSecure,
-	}, log), log)
+		SetupCode: a.Config.SetupCode.Reveal(),
+	}, log)
+	if err := authService.AnnounceSetup(context.Background()); err != nil {
+		log.Error("auth: setup code", "error", err)
+	}
+	authHandler := auth.NewHandler(authService, log)
 	authHandler.Routes(mux)
 
 	// vod serves paths without a prefix. Every /video request must carry a

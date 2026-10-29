@@ -50,6 +50,7 @@ type Config struct {
 	// least 1.
 	JobLogEntries int
 	SigningKey    secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	SetupCode     secrets.Secret // MOSS_SETUP_CODE or MOSS_SETUP_CODE_FILE, presets the first-run setup code
 	TMDBAPIKey    secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
@@ -122,6 +123,9 @@ func Load() (Config, error) {
 		return Config{}, err
 	}
 	if cfg.TMDBAPIKey, err = secretEnv("MOSS_TMDB_API_KEY"); err != nil {
+		return Config{}, err
+	}
+	if cfg.SetupCode, err = secretEnv("MOSS_SETUP_CODE"); err != nil {
 		return Config{}, err
 	}
 	if cfg.DBDSN == "" && cfg.DBDriver == "sqlite" {

@@ -145,6 +145,10 @@ var settingsRegistry = []Setting{
 		Description: "The HMAC key for signed playback links.",
 	},
 	{
+		Key: "MOSS_SETUP_CODE", Type: TypeSecret,
+		Description: "Presets the first-run setup code; otherwise moss logs a random one while no user exists.",
+	},
+	{
 		Key: "MOSS_TMDB_API_KEY", Type: TypeSecret,
 		Description: "The TMDB API key; metadata lookups are skipped without it.",
 	},
@@ -330,6 +334,8 @@ func secretConfigured(cfg Config, key string) bool {
 		return cfg.SigningKey.IsSet()
 	case "MOSS_TMDB_API_KEY":
 		return cfg.TMDBAPIKey.IsSet()
+	case "MOSS_SETUP_CODE":
+		return cfg.SetupCode.IsSet()
 	default:
 		return false
 	}

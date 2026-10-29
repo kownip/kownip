@@ -193,6 +193,7 @@ func TestRoutes(t *testing.T) {
 		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
 		"GET /api/v1/continue-watching",
 		"POST /api/v1/auth/login", "POST /api/v1/auth/logout", "GET /api/v1/auth/me",
+		"GET /api/v1/auth/setup", "POST /api/v1/auth/setup",
 		"GET /api/v1/activity", "GET /api/v1/admin/dashboard",
 		"GET /api/v1/admin/config", "PATCH /api/v1/admin/config",
 		"GET /api/v1/admin/metrics",

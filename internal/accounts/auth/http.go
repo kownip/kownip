@@ -34,6 +34,51 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("POST /api/v1/auth/login", api.Handle(h.login, h.log))
 	r.Handle("POST /api/v1/auth/logout", api.Handle(h.logout, h.log))
 	r.Handle("GET /api/v1/auth/me", api.Handle(h.me, h.log))
+	r.Handle("GET /api/v1/auth/setup", api.Handle(h.setupState, h.log))
+	r.Handle("POST /api/v1/auth/setup", api.Handle(h.setup, h.log))
+}
+
+type setupRequest struct {
+	SetupCode   string `json:"setup_code"`
+	Username    string `json:"username"`
+	DisplayName string `json:"display_name"`
+	Password    string `json:"password"`
+}
+
+func (h *Handler) setupState(w http.ResponseWriter, r *http.Request) error {
+	needs, err := h.svc.NeedsSetup(r.Context())
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]bool{"needs_setup": needs})
+	return nil
+}
+
+func (h *Handler) setup(w http.ResponseWriter, r *http.Request) error {
+	var req setupRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	result, err := h.svc.Setup(r.Context(), req.SetupCode, req.Username, req.DisplayName, req.Password)
+	switch {
+	case errors.Is(err, ErrAlreadySetUp):
+		return api.Conflict("already_set_up", "an administrator already exists")
+	case errors.Is(err, ErrInvalidSetupCode):
+		return api.Errorf(http.StatusForbidden, "invalid_setup_code", "the setup code is wrong")
+	case errors.Is(err, users.ErrInvalidUsername):
+		return api.BadRequest("invalid_username", "%s", err.Error())
+	case errors.Is(err, users.ErrInvalidPassword):
+		return api.BadRequest("invalid_password", "%s", err.Error())
+	case err != nil:
+		return err
+	}
+	setSessionCookie(w, h.svc.cfg.CookieSecure, result.Token, result.ExpiresAt)
+	api.WriteJSON(w, http.StatusOK, loginResponse{
+		Token:     result.Token,
+		ExpiresAt: result.ExpiresAt,
+		User:      userFrom(result.User),
+	})
+	return nil
 }
 
 type loginRequest struct {

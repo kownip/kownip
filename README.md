@@ -21,6 +21,24 @@ moss has **no authentication yet**, so it listens on `127.0.0.1:8080` only. It l
 warning if you point `MOSS_HTTP_ADDR` at a non-loopback address. Anyone who can reach the
 port can add libraries (any directory the process can read) and stream their files.
 
+## Signing in
+
+Accounts are local usernames and passwords. API endpoints do not require a session yet (that
+arrives with the protected API), but the sign-in endpoints work:
+
+- **First run.** While no user exists, moss logs a one-time setup code at startup (a new one on
+  every restart until a user exists). Set `MOSS_SETUP_CODE` (or `MOSS_SETUP_CODE_FILE`) to choose
+  it yourself, for example in Docker config. `GET /api/v1/auth/setup` says whether setup is
+  needed; `POST /api/v1/auth/setup` with `{setup_code, username, display_name, password}` creates
+  the first admin and signs them in. It works from any address: the code is the guard. moss serves
+  JSON only, so the setup page belongs to KOW.
+- **Tokens.** `POST /api/v1/auth/login` returns a token and sets the `moss_session` cookie.
+  Native clients send `Authorization: Bearer <token>`; the web UI uses the cookie. A session lasts
+  `MOSS_SESSION_TTL` (default 720h) from the last activity and never longer than
+  `MOSS_SESSION_MAX_AGE` (default 2160h) from sign-in.
+- **TLS.** moss does not terminate TLS. For any non-loopback use put it behind a TLS reverse proxy
+  and set `MOSS_COOKIE_SECURE=true` so the cookie is marked `Secure`.
+
 Settings come from `MOSS_*` environment variables (`internal/platform/config`). Secrets
 (`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`) can also be read from a file with the `_FILE`
 suffix, for example `MOSS_TMDB_API_KEY_FILE=/run/secrets/tmdb`. Data (the SQLite database,
