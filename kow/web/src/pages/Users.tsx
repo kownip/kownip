@@ -174,7 +174,7 @@ export function Users() {
         <section aria-label="Users">
           <div className="err" role="alert">
             <ErrorIcon />
-            <span>Couldn't load users. Is moss running?</span>
+            <span>Couldn't load users. Is the server running?</span>
             <button className="btn text" type="button" onClick={retry}>Retry</button>
           </div>
         </section>

@@ -58,7 +58,7 @@ function AccessPills({ row }: { row: UserRow }) {
 
 interface ColumnContext {
   now: Date
-  meId: string
+  meId: string | undefined
   actions: UserTableActions
 }
 
@@ -85,7 +85,7 @@ const CELLS: Record<UserColumnId, (ctx: ColumnContext) => Pick<UserColumn, 'rend
   }),
   last: ({ now }) => ({
     sortValue: (row) => userSortValue(row, 'last'),
-    render: ({ user }) => (user.last_seen_at ? when(user.last_seen_at, now) : <span className="never">Never</span>),
+    render: ({ user }) => (user.last_seen_at ? when(user.last_seen_at, now) : <span className="never">—</span>),
   }),
   created: () => ({
     sortValue: (row) => userSortValue(row, 'created'),
@@ -125,7 +125,7 @@ export function userColumns(context: ColumnContext): UserColumn[] {
 interface UsersTableProps extends UserTableActions {
   rows: UserRow[]
   now: Date
-  meId: string
+  meId: string | undefined
   prefs: TablePrefsController
   loading?: boolean
 }

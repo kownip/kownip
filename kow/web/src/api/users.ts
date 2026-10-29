@@ -1,32 +1,26 @@
-/* User admin (`/api/v1/admin/users`, `/admin/roles`). moss's spec 0.25.0 has login, logout and me only; the
-   admin routes are planned as moss 12.6 and 12.7 (MOSS-REQUESTS.md, 15). Until they are served this file
-   answers from an in-memory fixture, with moss's planned error codes, so the Users page is built against the
-   real contract. When the routes land, replace the bodies of the functions below with `request` calls and the
-   shapes with the generated types; nothing outside this file changes. */
+/* User admin (`/api/v1/admin/users`, `/admin/roles`, `/admin/libraries/{id}/access`). The server lists users,
+   roles and access separately, so `loadDirectory` joins them into the shape the Users page draws: each user
+   with their role ids and the libraries granted to them directly. That costs one request per user and per
+   library on every refresh, which suits a home server; a server-side join is requested in MOSS-REQUESTS.md. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { ApiError } from './client'
+import { useAuth } from './auth'
+import { listLibraries, request } from './client'
+import type { components } from './schema'
 import { useRefreshInterval } from '../prefs'
 
-export interface User {
-  id: string
-  username: string
-  display_name: string
-  is_admin: boolean
-  disabled: boolean
-  created_at: string
-  /** The newest session activity; null if the user never signed in. */
-  last_seen_at: string | null
+type AdminUser = components['schemas']['AdminUser']
+type UserRoles = components['schemas']['UserRoles']
+type LibraryAccess = components['schemas']['LibraryAccess']
+
+export interface User extends AdminUser {
+  /** The newest session activity. The server does not report it yet, so it is usually absent. */
+  last_seen_at?: string
   role_ids: string[]
   /** Libraries granted to this user directly, apart from their roles. */
   library_ids: string[]
 }
 
-export interface Role {
-  id: string
-  name: string
-  member_count: number
-  library_ids: string[]
-}
+export type Role = components['schemas']['Role']
 
 export interface UserCreate {
   username: string
@@ -41,7 +35,7 @@ export interface UserPatch {
   is_admin?: boolean
   disabled?: boolean
   role_ids?: string[]
-  /** A reset: moss revokes the user's sessions. */
+  /** A reset: the server ends the user's sessions. */
   password?: string
 }
 
@@ -50,104 +44,89 @@ export const USERNAME_RULE = /^[a-z0-9._-]{3,32}$/
 export const PASSWORD_MIN = 12
 export const PASSWORD_MAX_BYTES = 1024
 
-const ago = (hours: number) => new Date(Date.now() - hours * 36e5).toISOString()
-const seed = (): { users: User[]; roles: Role[] } => ({
-  roles: [
-    { id: 'r-family', name: 'family', member_count: 2, library_ids: ['movies', 'home-videos'] },
-    { id: 'r-normal', name: 'normal', member_count: 2, library_ids: ['movies', 'shows'] },
-  ],
-  users: [
-    { id: 'u-ada', username: 'ada', display_name: 'Ada Lovelace', is_admin: true, disabled: false, created_at: '2026-01-04T09:12:00Z', last_seen_at: ago(0.2), role_ids: [], library_ids: [] },
-    { id: 'u-grace', username: 'grace', display_name: 'Grace Hopper', is_admin: true, disabled: false, created_at: '2026-01-04T09:40:00Z', last_seen_at: ago(30), role_ids: [], library_ids: [] },
-    { id: 'u-linus', username: 'linus', display_name: 'Linus', is_admin: false, disabled: false, created_at: '2026-03-18T18:02:00Z', last_seen_at: ago(5), role_ids: ['r-family', 'r-normal'], library_ids: [] },
-    { id: 'u-margaret', username: 'margaret.h', display_name: 'Margaret Hamilton', is_admin: false, disabled: false, created_at: '2026-05-02T12:30:00Z', last_seen_at: ago(96), role_ids: ['r-family', 'r-normal'], library_ids: [] },
-    { id: 'u-guest', username: 'guest', display_name: 'Guest', is_admin: false, disabled: false, created_at: '2026-10-28T20:15:00Z', last_seen_at: null, role_ids: [], library_ids: [] },
-    { id: 'u-old', username: 'tim', display_name: 'Tim', is_admin: false, disabled: true, created_at: '2026-02-11T08:00:00Z', last_seen_at: ago(24 * 60), role_ids: ['r-normal'], library_ids: [] },
-  ],
-})
+const ADMIN = '/api/v1/admin'
+const PAGE = 200
 
-let store = seed()
-/** Tests start each case from the seed. */
-export const resetUsersFixture = () => { store = seed() }
-
-/** The signed-in user. moss 12.2's `GET /api/v1/auth/me` returns it; the fixture says Ada. */
-export function useMe() {
-  return { id: 'u-ada' }
+/** Every user, following the cursor to the last page. */
+async function allUsers(): Promise<AdminUser[]> {
+  const users: AdminUser[] = []
+  let cursor: string | undefined
+  do {
+    const query = new URLSearchParams({ limit: String(PAGE) })
+    if (cursor) query.set('cursor', cursor)
+    const page = await request<{ items: AdminUser[]; next_cursor: string | null }>(`${ADMIN}/users?${query}`)
+    users.push(...page.items)
+    cursor = page.next_cursor ?? undefined
+  } while (cursor)
+  return users
 }
 
-const later = <T,>(value: () => T): Promise<T> => new Promise((resolve, reject) => {
-  setTimeout(() => {
-    try { resolve(value()) } catch (error) { reject(error) }
-  }, 0)
-})
+export interface Directory { users: User[]; roles: Role[] }
 
-const refuse = (status: number, code: string, field?: string): never => {
-  throw new ApiError(status, code, code, field ? { field } : undefined)
-}
-
-const enabledAdmins = (users: User[]) => users.filter((u) => u.is_admin && !u.disabled).length
-
-const recount = () => {
-  for (const role of store.roles) role.member_count = store.users.filter((u) => u.role_ids.includes(role.id)).length
-}
-
-const validPassword = (password: string) =>
-  password.length >= PASSWORD_MIN && new TextEncoder().encode(password).length <= PASSWORD_MAX_BYTES
-
-export const listUsers = () => later(() => store.users.map((u) => ({ ...u })))
-export const listRoles = () => later(() => store.roles.map((r) => ({ ...r })))
-
-export const createUser = (input: UserCreate) => later(() => {
-  if (!USERNAME_RULE.test(input.username)) refuse(400, 'invalid_user', 'username')
-  if (!input.display_name.trim() || input.display_name.length > 200) refuse(400, 'invalid_user', 'display_name')
-  if (!validPassword(input.password)) refuse(400, 'invalid_user', 'password')
-  if (store.users.some((u) => u.username === input.username)) refuse(409, 'username_taken', 'username')
-  const user: User = {
-    id: `u-${input.username}`, username: input.username, display_name: input.display_name.trim(),
-    is_admin: input.is_admin, disabled: false, created_at: new Date().toISOString(), last_seen_at: null,
-    role_ids: input.role_ids, library_ids: [],
+async function loadDirectory(): Promise<Directory> {
+  const [users, roles, libraries] = await Promise.all([
+    allUsers(),
+    request<{ items: Role[] }>(`${ADMIN}/roles`),
+    listLibraries(),
+  ])
+  const [held, access] = await Promise.all([
+    Promise.all(users.map((u) => request<UserRoles>(`${ADMIN}/users/${u.id}/roles`))),
+    Promise.all(libraries.items.map((l) => request<LibraryAccess>(`${ADMIN}/libraries/${l.id}/access`).then((a) => [l.id, a] as const))),
+  ])
+  return {
+    roles: roles.items,
+    users: users.map((user, i) => ({
+      ...user,
+      role_ids: held[i]?.role_ids ?? [],
+      library_ids: access.filter(([, a]) => a.user_ids.includes(user.id)).map(([id]) => id),
+    })),
   }
-  store.users = [...store.users, user]
-  recount()
-  return { ...user }
-})
-
-export const updateUser = (id: string, patch: UserPatch) => later(() => {
-  const user = store.users.find((u) => u.id === id)
-  if (!user) return refuse(404, 'not_found')
-  if (patch.display_name !== undefined && (!patch.display_name.trim() || patch.display_name.length > 200)) refuse(400, 'invalid_user', 'display_name')
-  if (patch.password !== undefined && !validPassword(patch.password)) refuse(400, 'invalid_user', 'password')
-  const next = { ...user, ...patch }
-  delete (next as Partial<UserPatch>).password
-  if (user.is_admin && !user.disabled && !(next.is_admin && !next.disabled) && enabledAdmins(store.users) === 1) refuse(409, 'last_admin')
-  store.users = store.users.map((u) => (u.id === id ? next : u))
-  recount()
-  return { ...next }
-})
-
-const invalidate = (client: ReturnType<typeof useQueryClient>) => {
-  void client.invalidateQueries({ queryKey: ['users'] })
-  void client.invalidateQueries({ queryKey: ['roles'] })
 }
 
-export function useUsers() {
+const setRoles = (id: string, role_ids: string[]) => request<UserRoles>(`${ADMIN}/users/${id}/roles`, { method: 'PUT', body: { role_ids } })
+
+export async function createUser(input: UserCreate): Promise<AdminUser> {
+  const { role_ids, ...body } = input
+  const user = await request<AdminUser>(`${ADMIN}/users`, { method: 'POST', body })
+  if (role_ids.length > 0) await setRoles(user.id, role_ids)
+  return user
+}
+
+export async function updateUser(id: string, patch: UserPatch): Promise<AdminUser> {
+  const { role_ids, ...fields } = patch
+  const hasFields = Object.keys(fields).length > 0
+  const user = await request<AdminUser>(`${ADMIN}/users/${id}`, hasFields ? { method: 'PATCH', body: fields } : undefined)
+  if (role_ids) await setRoles(id, role_ids)
+  return user
+}
+
+/** The signed-in user, from the session. */
+export function useMe(): { id: string | undefined } {
+  const { state } = useAuth()
+  return { id: state.status === 'signedIn' ? state.user.id : undefined }
+}
+
+const invalidate = (client: ReturnType<typeof useQueryClient>) => client.invalidateQueries({ queryKey: ['directory'] })
+
+/* Users and roles are two views of one load, so they share a query and the page never draws one without the other. */
+function useDirectory<T>(select: (directory: Directory) => T) {
   const refresh = useRefreshInterval()
-  return useQuery({ queryKey: ['users'], queryFn: listUsers, refetchInterval: refresh })
+  return useQuery({ queryKey: ['directory'], queryFn: loadDirectory, refetchInterval: refresh, select })
 }
 
-export function useRoles() {
-  return useQuery({ queryKey: ['roles'], queryFn: listRoles })
-}
+export const useUsers = () => useDirectory((d) => d.users)
+export const useRoles = () => useDirectory((d) => d.roles)
 
 export function useCreateUser() {
   const client = useQueryClient()
-  return useMutation({ mutationFn: createUser, onSuccess: () => invalidate(client) })
+  // Settled, not success: the user may exist even when the role step failed.
+  return useMutation({ mutationFn: createUser, onSettled: () => invalidate(client) })
 }
 
 export function useUpdateUser() {
   const client = useQueryClient()
   return useMutation({
     mutationFn: ({ id, patch }: { id: string; patch: UserPatch }) => updateUser(id, patch),
-    onSuccess: () => invalidate(client),
+    onSettled: () => invalidate(client),
   })
 }

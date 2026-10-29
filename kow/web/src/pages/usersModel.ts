@@ -87,16 +87,16 @@ export interface Refusal { field?: FieldName; text: string }
 
 /** Branch on `error.code`, never on the message (API.md). Unknown codes still say what happened. */
 export function refusalFor(error: unknown): Refusal {
-  if (!(error instanceof ApiError)) return { text: "Couldn't reach moss. Is it running?" }
+  if (!(error instanceof ApiError)) return { text: "Couldn't reach the server. Is it running?" }
   switch (error.code) {
     case 'username_taken':
       return { field: 'username', text: 'That username is taken.' }
     case 'invalid_user': {
       const field = fieldOf(error.details)
       if (field === 'username') return { field, text: USERNAME_HINT }
-      if (field === 'display_name') return { field, text: 'Give a display name under 200 characters.' }
+      if (field === 'display_name') return { field, text: 'Give a display name under 100 characters.' }
       if (field === 'password') return { field, text: PASSWORD_HINT }
-      return { text: 'moss refused those details.' }
+      return { text: 'The server refused those details.' }
     }
     case 'last_admin':
       return { text: 'This is the only enabled admin. Make someone else an admin first.' }
@@ -105,6 +105,6 @@ export function refusalFor(error: unknown): Refusal {
     case 'unauthenticated':
       return { text: 'Your session ended. Sign in again.' }
     default:
-      return { text: `moss refused the change (${error.code}).` }
+      return { text: `The server refused the change (${error.code}).` }
   }
 }

@@ -119,7 +119,7 @@ export function UserDrawer({ user, roles, focus, onClose, onSaved }: UserDrawerP
             id={ids.display_name}
             value={displayName}
             onChange={(e) => { setDisplayName(e.target.value); edit() }}
-            maxLength={200}
+            maxLength={100}
             autoComplete="off"
             aria-invalid={fieldError('display_name') ? true : undefined}
             aria-describedby={describedBy('display_name')}

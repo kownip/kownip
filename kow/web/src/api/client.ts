@@ -91,7 +91,7 @@ export function setUnauthenticatedHandler(handler: (() => void) | undefined) {
 
 export async function request<T>(
   path: string,
-  init?: { method?: 'GET' | 'POST' | 'PATCH' | 'DELETE'; body?: unknown },
+  init?: { method?: 'GET' | 'POST' | 'PUT' | 'PATCH' | 'DELETE'; body?: unknown },
 ): Promise<T> {
   const body = init?.body
   const res = await fetch(`${getConfig().apiBase}${path}`, {

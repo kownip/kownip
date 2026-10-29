@@ -169,9 +169,10 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
   query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
-- **Data:** moss's spec 0.25.0 has no user admin routes (moss 12.6 and 12.7; `MOSS-REQUESTS.md` item 15), so
-  `web/src/api/users.ts` answers from an in-memory fixture with moss's planned error codes. Swapping in
-  `request` calls there is the whole change.
+- **Data:** real admin routes. `web/src/api/users.ts` joins the server's separate lists (users, roles, each
+  user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
+  `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
+  dash until the server reports it (`MOSS-REQUESTS.md` item 15).
 
 ## Pre-app screens (Login, Setup, Admins only)
 
