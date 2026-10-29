@@ -24,6 +24,7 @@ import (
 	"github.com/kownip/moss/internal/platform/metrics"
 	"github.com/kownip/moss/internal/playback/activity"
 	"github.com/kownip/moss/internal/playback/admission"
+	"github.com/kownip/moss/internal/playback/mediabytes"
 	"github.com/kownip/moss/internal/playback/progress"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
@@ -64,6 +65,9 @@ type App struct {
 	// Metrics holds the process counters served at GET /metrics. The job
 	// metrics are fed by Jobs as jobs finish.
 	Metrics *metrics.Registry
+	// MediaBytes counts the media bytes the /video/ handler writes. The
+	// metrics endpoint reports the same total as moss_media_bytes_sent_total.
+	MediaBytes *mediabytes.Counter
 	// TranscodeLimit is the transcode admission limiter the playback endpoint
 	// consults. It counts viewers and tracks vod's running processes.
 	TranscodeLimit *admission.Limiter
@@ -161,6 +165,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 	registry := metrics.New()
 	transcodeHook, transcodeRejected := recordTranscodes(registry)
+	mediaBytes := recordMediaBytes(registry)
 	limit := admission.New(cfg.TranscodeMaxStreams, cfg.TranscodeMaxConcurrent, ttl,
 		admission.WithOnReject(transcodeRejected))
 
@@ -231,10 +236,11 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Scans:    scans,
 		Metadata: metadata.NewManager(svc, runner),
 
-		Signer:   signer,
-		Progress: progress.NewStore(database, nil),
-		Activity: recorder,
-		Metrics:  registry,
+		Signer:     signer,
+		Progress:   progress.NewStore(database, nil),
+		Activity:   recorder,
+		Metrics:    registry,
+		MediaBytes: mediaBytes,
 
 		TranscodeLimit:    limit,
 		MetadataProviders: providerInfos,

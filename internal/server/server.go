@@ -32,7 +32,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.17.0"
+const SpecVersion = "0.18.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -88,7 +88,9 @@ func New(a *app.App) *Server {
 	// vod serves paths without a prefix. Every /video request must carry a
 	// valid signed token as its first segment; the middleware checks it and
 	// strips it. vod's own Authorizer stays allow-all until accounts exist.
-	mux.Handle("/video/", http.StripPrefix("/video", a.Signer.Middleware(a.Engine.Handler())))
+	// The byte counter sits inside the signer, so only media answered by vod is
+	// counted, not the 401s the signer writes.
+	mux.Handle("/video/", http.StripPrefix("/video", a.Signer.Middleware(a.MediaBytes.Wrap(a.Engine.Handler()))))
 	// Anything else under /api/ is a JSON 404, never an HTML page.
 	mux.Handle("/api/", api.Handle(func(http.ResponseWriter, *http.Request) error {
 		return api.NotFound("no such endpoint")

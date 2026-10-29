@@ -80,13 +80,28 @@ type Progress struct {
 	Total int `json:"total"`
 }
 
+// maxErrors caps Result.Errors so one refresh over a broken library cannot
+// produce an unbounded response. Result.ErrorsTotal keeps the real count.
+const maxErrors = 100
+
 // Result summarises RefreshLibrary.
 type Result struct {
 	Matched   int      `json:"matched"`
 	Unmatched int      `json:"unmatched"`
 	Skipped   int      `json:"skipped"`
 	Failed    int      `json:"failed"`
-	Errors    []string `json:"errors"`
+	Errors    []string `json:"errors"` // at most maxErrors messages
+	// ErrorsTotal counts every error, including those beyond the cap.
+	ErrorsTotal int `json:"errors_total"`
+}
+
+// addError records one failure, counting it in ErrorsTotal and keeping its
+// message only while Errors has room.
+func (r *Result) addError(msg string) {
+	r.ErrorsTotal++
+	if len(r.Errors) < maxErrors {
+		r.Errors = append(r.Errors, msg)
+	}
 }
 
 // RefreshMovie looks the movie up at every configured provider and, if any
@@ -254,7 +269,7 @@ func (s *Service) RefreshLibrary(ctx context.Context, libraryID string, report f
 			return res, ctx.Err()
 		case err != nil:
 			res.Failed++
-			res.Errors = append(res.Errors, fmt.Sprintf("%s (%s): %v", m.Title, m.ID, err))
+			res.addError(fmt.Sprintf("%s (%s): %v", m.Title, m.ID, err))
 			if jobs.Sample(i) {
 				log.Warn("metadata: refresh failed", "title", m.Title, "id", m.ID, "error", err)
 			}

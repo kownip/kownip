@@ -36,6 +36,23 @@ starts, and a job canceled before it started has a single cancellation line.
 A pause appends a `paused` line and a later resume appends a `resumed` line to
 the same log.
 
+## Jobs
+
+Jobs live in memory. moss does not persist them, so `GET /api/v1/jobs` is
+empty after a restart and the jobs from before are gone. A client that caches
+jobs detects a restart by a new `server.started_at` on
+`GET /api/v1/admin/dashboard`. A job that finished stays in the history until
+the history limit prunes it, oldest first.
+
+A scan in which every file failed still ends `completed`. Only a fatal error
+(for example a missing root) ends a job `failed`. Read `result.outcome`
+(`ok`, `partial` or `all_failed`) and `result.failed_total` to see how the
+per-file work went. Scan `failed` and metadata `errors` each keep at most 100
+entries; the `_total` fields count every one.
+
+KOW polls the dashboard no more often than every 2 seconds. The server does not
+enforce the interval.
+
 ## Settings
 
 `GET /api/v1/admin/config` lists every setting as `{key, type, value, source,
@@ -82,8 +99,9 @@ schemes, so send any bearer token (`-H "Authorization: Bearer x"`) or it
 answers 401. Moss itself checks nothing yet.
 
 The linter reports six warnings: the placeholder `license` has no identifier or
-URL, the server URL is localhost, and four operations have no documented 4xx
-response. They are known and left as they are.
+URL, and five operations have no documented 4xx response. They are known and
+left as they are. The server URL is a template (`{scheme}://{host}`), so it no
+longer warns.
 
 ## Change an endpoint
 

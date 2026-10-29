@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.17.0
+  version: 0.18.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -27,15 +27,27 @@ info:
   # The license is undecided; this placeholder only completes the info object.
   license: { name: "Unlicensed (placeholder)" }
 servers:
-  - url: http://localhost:8080
-    description: Default local address; set by moss config.
+  - url: "{scheme}://{host}"
+    description: |
+      The address of this moss server. It is a deployment choice (`MOSS_HTTP_ADDR`
+      and whatever sits in front of it), so set `scheme` and `host` for the
+      server you call.
+    variables:
+      scheme:
+        default: http
+        enum: [http, https]
+      host:
+        default: localhost:8080
+        description: Host and port, for example `moss.lan:8080`.
 tags:
   - name: admin
     description: Server administration. For KOW.
   - name: user
     description: Browsing and playback. For `nip-*` clients.
   - name: ops
-    description: Health and metrics for monitoring.
+    description: |
+      Unauthenticated or token-only endpoints for monitors. `/healthz` needs no
+      credentials; `/metrics` needs the `adminToken`.
 security: []
 paths:
   /healthz:
@@ -81,7 +93,8 @@ paths:
       description: |
         One call that gives KOW everything its
         first screen needs, so the browser does not stitch several calls
-        together. Every field is built from data moss already has: the database
+        together. KOW should poll it no more often than every 2 seconds. This
+        is documented, not enforced: the server does not rate-limit it. Every field is built from data moss already has: the database
         ping from `/healthz`, the job list, the activity ring, the library
         list, per-library item counts, and the build and start time of the
         running server.
@@ -274,7 +287,12 @@ paths:
     patch:
       operationId: updateLibrary
       summary: Rename a library or change its scan interval
-      description: At least one of `name` and `scan_interval_s` is required.
+      description: |
+        At least one of `name` and `scan_interval_s` is required. `kind` and
+        `root_path` are immutable after creation: items and files are keyed by
+        `library_id` and the path relative to the root, so a PATCH that names
+        either is refused with 400 (`invalid_json`, unknown field). To move a
+        library, delete it and create it again.
       tags: [admin]
       security: *adminOnly
       requestBody:
@@ -296,9 +314,15 @@ paths:
       operationId: deleteLibrary
       summary: Delete a library
       description: |
-        Removes the library's catalog entries and artwork. Files on disk are
-        not touched. Refused with 409 `library_busy` while a scan or metadata
-        refresh is queued, running or paused for it.
+        Deletes the library in one transaction: its movies, shows, seasons,
+        episodes, files, tracks, images, external ids and watch progress. The
+        downloaded images under the data directory are removed after the
+        commit. Files in the library root are never touched.
+
+        Refused with 409 `library_busy` while a scan or metadata refresh is
+        queued, running or paused for it. A job that finished stays in the
+        in-memory job history until the history limit prunes it, so a deleted
+        library's finished jobs may still be listed.
       tags: [admin]
       security: *adminOnly
       responses:
@@ -307,7 +331,9 @@ paths:
         "404":
           $ref: "#/components/responses/NotFound"
         "409":
-          description: A scan or metadata refresh is queued, running or paused (`library_busy`).
+          description: |
+            A scan or metadata refresh is queued, running or paused for the
+            library (`library_busy`).
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
@@ -1168,9 +1194,16 @@ components:
 
         `completed` means the job ran to the end. Per-file failures are
         reported in `result.failed` / `result.failed_total` and do not change
-        the state. `failed` means the job itself could not run to the end (an
-        error such as a missing root, or a crash). `canceled` means the job
-        was canceled before or while running.
+        the state, so a scan in which every file failed is still `completed`;
+        `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
+        the scan went. Only a fatal error fails a job. `failed` means the job
+        itself could not run to the end (an error such as a missing root, or a
+        crash). `canceled` means the job was canceled before or while running.
+
+        The job list is held in memory only. moss does not persist jobs, so
+        after a restart the list is empty and every job from before is gone.
+        Clients detect a restart by a new `server.started_at` on the dashboard
+        (`GET /api/v1/admin/dashboard`) and should drop their cached jobs then.
 
         `paused` means the job was stopped by `pauseJob` and is waiting for
         `resumeJob` or `cancelJob`. A paused job holds no concurrency slot but
@@ -1430,6 +1463,9 @@ components:
         total: { type: integer }
     MetadataResult:
       type: object
+      description: |
+        What one metadata refresh did. `errors` is capped at 100 messages;
+        `errors_total` counts every error, including those beyond the cap.
       required: [matched, unmatched, skipped, failed, errors]
       properties:
         matched: { type: integer }
@@ -1438,7 +1474,15 @@ components:
         failed: { type: integer }
         errors:
           type: array
+          maxItems: 100
+          description: The error messages kept for this refresh, at most 100.
           items: { type: string }
+        errors_total:
+          type: integer
+          description: |
+            Count of all errors, at least `len(errors)`. Always present in
+            results from this version; older servers omit it, so treat a
+            missing value as `len(errors)`.
     ActivityEvent:
       type: object
       description: |
@@ -1986,7 +2030,12 @@ components:
               format: int64
               minimum: 0
               description: Whole seconds since the server was built.
-            started_at: { type: string, format: date-time }
+            started_at:
+              type: string
+              format: date-time
+              description: |
+                When this server process started. It changes on every restart, so
+                a new value between two polls means the job list was reset.
         libraries:
           type: array
           description: Same shape as `listLibraries` items.
