@@ -19,6 +19,9 @@ export interface SetupBody {
 }
 export const setup = (body: SetupBody) =>
   request<components['schemas']['LoginResponse']>('/api/v1/auth/setup', { method: 'POST', body })
+/** Needs the current password; the server ends every other session and keeps this one. */
+export const changePassword = (current_password: string, new_password: string) =>
+  request<void>('/api/v1/auth/password', { method: 'POST', body: { current_password, new_password } })
 export const logout = () => request<void>('/api/v1/auth/logout', { method: 'POST' })
 
 export type AuthState =

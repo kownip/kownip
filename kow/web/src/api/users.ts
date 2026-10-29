@@ -43,6 +43,7 @@ export interface UserPatch {
 export const USERNAME_RULE = /^[a-z0-9._-]{3,32}$/
 export const PASSWORD_MIN = 12
 export const PASSWORD_MAX_BYTES = 1024
+export const PASSWORD_HINT = 'At least 12 characters. No other rules.'
 
 const ADMIN = '/api/v1/admin'
 const PAGE = 200

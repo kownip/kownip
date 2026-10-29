@@ -4,6 +4,7 @@ import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { mockMessage, useToast } from '../hooks/useToast'
 import { CloseIcon, HomeIcon, KowMark, SearchIcon } from '../icons'
 import { Menu } from './Menu'
+import { PasswordDrawer } from './PasswordDrawer'
 import './Header.css'
 
 const MOSS_ADDRESS = 'localhost:8080'
@@ -24,6 +25,7 @@ export function Header() {
   const input = useRef<HTMLInputElement>(null)
   const toggle = useRef<HTMLButtonElement>(null)
   const [searching, setSearching] = useState(false)
+  const [changingPassword, setChangingPassword] = useState(false)
   const focusRef = useRef<() => void>(() => {})
 
   const focusSearch = () => {
@@ -118,11 +120,17 @@ export function Header() {
               <div className="sep" role="separator" />
             </>
           }
-          items={[mock('Profile'), mock('Change password'), 'separator', { label: 'Sign out', onSelect: () => void signOut() }]}
+          items={[mock('Profile'), { label: 'Change password', onSelect: () => setChangingPassword(true) }, 'separator', { label: 'Sign out', onSelect: () => void signOut() }]}
         >
           {initials}
         </Menu>
       </div>
+      {changingPassword && (
+        <PasswordDrawer
+          onClose={() => setChangingPassword(false)}
+          onChanged={(message) => { setChangingPassword(false); toast(message) }}
+        />
+      )}
     </header>
   )
 }

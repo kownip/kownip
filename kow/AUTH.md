@@ -40,5 +40,10 @@ when it does not apply.
 
 - The server enforces auth: every `/api/v1/*` route answers 401 `unauthenticated` without a session, and admin
   routes answer 403 `forbidden` to a non-admin.
-- Not built yet: change password (`POST /api/v1/auth/password` is in the pinned spec) and the Profile page; the
-  header account menu still mocks both.
+- Change password: the account menu opens `PasswordDrawer` (`components/PasswordDrawer.tsx`) for any signed-in
+  person. It posts `current_password` and `new_password` to `POST /api/v1/auth/password` after checking the new
+  one (12 characters or more, matches the confirmation, differs from the current one). 401 `invalid_credentials`
+  is a wrong current password and shows beside that field; wrong guesses count toward the same limit as sign-in
+  (429, with the wait). The server ends the caller's other sessions and keeps this one, so nobody is signed out
+  here.
+- Not built yet: the Profile page; the header account menu still mocks it.

@@ -1,5 +1,5 @@
 import { ApiError } from '../api/client'
-import type { Role, User } from '../api/users'
+import { PASSWORD_HINT, type Role, type User } from '../api/users'
 
 /** What a person can see: everything, some roles, or (moss denies by default) nothing yet. */
 export type Access =
@@ -81,7 +81,7 @@ export function fieldOf(details: unknown): FieldName | undefined {
 }
 
 export const USERNAME_HINT = '3 to 32 characters: a to z, 0 to 9, dot, underscore or dash.'
-export const PASSWORD_HINT = 'At least 12 characters. No other rules.'
+export { PASSWORD_HINT }
 
 export interface Refusal { field?: FieldName; text: string }
 
