@@ -123,7 +123,7 @@ type seriesListBody struct {
 
 func (e *env) listSeries(libraryID string, params url.Values) (int, seriesListBody, []byte) {
 	e.t.Helper()
-	target := e.ts.URL + "/api/v1/libraries/" + libraryID + "/series"
+	target := e.ts.URL + "/api/v1/libraries/" + libraryID + "/titles"
 	if len(params) > 0 {
 		target += "?" + params.Encode()
 	}
@@ -379,7 +379,7 @@ func TestListSeriesMalformedQueryString(t *testing.T) {
 	e.seriesWithFile(lib, "Dark")
 	for _, rawQuery := range []string{"cursor=%%%", "limit=1&q=%zz", "q=%"} {
 		t.Run(rawQuery, func(t *testing.T) {
-			resp, raw := request(t, "GET", e.ts.URL+"/api/v1/libraries/"+lib.ID+"/series?"+rawQuery, nil)
+			resp, raw := request(t, "GET", e.ts.URL+"/api/v1/libraries/"+lib.ID+"/titles?"+rawQuery, nil)
 			if resp.StatusCode != http.StatusBadRequest || errorCode(t, raw) != "invalid_query_string" {
 				t.Errorf("?%s = %d %s", rawQuery, resp.StatusCode, raw)
 			}
@@ -898,4 +898,32 @@ func TestServeShowImages(t *testing.T) {
 			t.Errorf("missing file = %d %s", resp.StatusCode, raw)
 		}
 	})
+}
+
+func TestListTitlesFollowsLibraryKind(t *testing.T) {
+	e := newEnv(t)
+	movies := e.library()
+	shows := e.showsLibrary()
+	e.file(movies, e.movie(movies, "Heat"), "heat.mkv")
+	e.seriesWithFile(shows, "Dark")
+
+	for _, tc := range []struct {
+		lib  catalog.Library
+		kind string
+		want string
+	}{{movies, "movie", "Heat"}, {shows, "series", "Dark"}} {
+		resp, raw := request(t, "GET", e.ts.URL+"/api/v1/libraries/"+tc.lib.ID+"/titles", nil)
+		var body struct {
+			Items []struct {
+				Kind  string `json:"kind"`
+				Title string `json:"title"`
+			} `json:"items"`
+		}
+		if err := json.Unmarshal(raw, &body); err != nil {
+			t.Fatal(err)
+		}
+		if resp.StatusCode != http.StatusOK || len(body.Items) != 1 || body.Items[0].Kind != tc.kind || body.Items[0].Title != tc.want {
+			t.Errorf("%s library titles = %d %s", tc.kind, resp.StatusCode, raw)
+		}
+	}
 }

@@ -104,7 +104,7 @@ func TestLibrariesAndCatalogBrowse(t *testing.T) {
 		t.Fatalf("mock did not generate both kinds: %v", libs)
 	}
 
-	rec, body = do(t, srv, "GET", "/api/v1/libraries/"+movieLib["id"].(string)+"/movies?limit=2", "")
+	rec, body = do(t, srv, "GET", "/api/v1/libraries/"+movieLib["id"].(string)+"/titles?limit=2", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list movies = %d", rec.Code)
 	}
@@ -130,7 +130,7 @@ func TestLibrariesAndCatalogBrowse(t *testing.T) {
 		t.Error("movie has no files")
 	}
 
-	rec, body = do(t, srv, "GET", "/api/v1/libraries/"+showLib["id"].(string)+"/series?limit=2", "")
+	rec, body = do(t, srv, "GET", "/api/v1/libraries/"+showLib["id"].(string)+"/titles?limit=2", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("list series = %d", rec.Code)
 	}

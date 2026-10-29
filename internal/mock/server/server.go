@@ -143,9 +143,8 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("POST /api/v1/jobs/{id}/resume", s.jobControl("resume", jobRoutes))
 	r.Handle("GET /api/v1/activity", api.Handle(s.listActivity, s.log))
 
-	r.Handle("GET /api/v1/libraries/{id}/movies", api.Handle(s.listMovies, s.log))
+	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(s.listTitles, s.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(s.getMovie, s.log))
-	r.Handle("GET /api/v1/libraries/{id}/series", api.Handle(s.listSeries, s.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(s.getSeries, s.log))
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(s.listEpisodes, s.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(s.getEpisode, s.log))

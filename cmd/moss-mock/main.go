@@ -59,6 +59,13 @@ type config struct {
 	fixtures fixtures.Config
 }
 
+// The defaults picture a mature server: a dozen movies and a dozen shows
+// libraries, each large enough that a list takes many pages to walk.
+const (
+	defaultLibraries       = 25
+	defaultItemsPerLibrary = 300
+)
+
 // loadConfig resolves flags over environment variables. Flags win; a value
 // missing from both keeps its default.
 func loadConfig(args []string) (config, error) {
@@ -79,8 +86,8 @@ func loadConfig(args []string) (config, error) {
 	fs.Int64Var(&seed, "seed", seed, "fixture seed")
 	fs.Float64Var(&speed, "speed", speed, "multiplier for fake durations")
 	fs.StringVar(&scenario, "scenario", scenario, "behaviour preset: "+strings.Join(server.ScenarioNames(), ", "))
-	libraries := fs.Int("libraries", 3, "number of generated libraries")
-	items := fs.Int("items-per-library", 50, "movies or series per library")
+	libraries := fs.Int("libraries", defaultLibraries, "number of generated libraries")
+	items := fs.Int("items-per-library", defaultItemsPerLibrary, "movies or series per library")
 	if err := fs.Parse(args); err != nil {
 		return config{}, err
 	}

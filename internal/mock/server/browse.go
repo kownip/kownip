@@ -72,7 +72,22 @@ func parsePage(r *http.Request) (limit int, offset int, search string, err error
 	return limit, offset, search, nil
 }
 
-func (s *Server) listMovies(w http.ResponseWriter, r *http.Request) error {
+// listTitles lists a library's movies or series, whichever its kind holds.
+func (s *Server) listTitles(w http.ResponseWriter, r *http.Request) error {
+	s.mu.RLock()
+	lib := s.state.LibraryByID[r.PathValue("id")]
+	s.mu.RUnlock()
+	switch {
+	case lib == nil:
+		return api.NotFound("library not found")
+	case lib.Kind == "shows":
+		return s.listSeriesTitles(w, r)
+	default:
+		return s.listMovieTitles(w, r)
+	}
+}
+
+func (s *Server) listMovieTitles(w http.ResponseWriter, r *http.Request) error {
 	limit, offset, search, err := parsePage(r)
 	if err != nil {
 		return err
@@ -95,6 +110,7 @@ func (s *Server) listMovies(w http.ResponseWriter, r *http.Request) error {
 	for i := range page {
 		m := &page[i]
 		items = append(items, fixtures.MovieListItem{
+			Kind:          "movie",
 			ID:            m.ID,
 			Title:         m.Title,
 			Year:          m.Year,
@@ -110,7 +126,7 @@ func (s *Server) listMovies(w http.ResponseWriter, r *http.Request) error {
 	return nil
 }
 
-func (s *Server) listSeries(w http.ResponseWriter, r *http.Request) error {
+func (s *Server) listSeriesTitles(w http.ResponseWriter, r *http.Request) error {
 	limit, offset, search, err := parsePage(r)
 	if err != nil {
 		return err
@@ -133,6 +149,7 @@ func (s *Server) listSeries(w http.ResponseWriter, r *http.Request) error {
 	for i := range page {
 		ser := &page[i]
 		items = append(items, fixtures.SeriesListItem{
+			Kind:          "series",
 			ID:            ser.ID,
 			Title:         ser.Title,
 			Year:          ser.Year,

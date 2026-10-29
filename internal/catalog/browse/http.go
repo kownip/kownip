@@ -41,9 +41,8 @@ func New(store *catalog.Store, dataDir string, log *slog.Logger) *Handler {
 }
 
 func (h *Handler) Routes(r api.Router) {
-	r.Handle("GET /api/v1/libraries/{id}/movies", api.Handle(h.listMovies, h.log))
+	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(h.listTitles, h.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(h.getMovie, h.log))
-	r.Handle("GET /api/v1/libraries/{id}/series", api.Handle(h.listSeries, h.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(h.getSeries, h.log))
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(h.listEpisodes, h.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(h.getEpisode, h.log))
@@ -58,6 +57,7 @@ func (h *Handler) Routes(r api.Router) {
 // --- list --------------------------------------------------------------
 
 type listItem struct {
+	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -69,9 +69,9 @@ type listItem struct {
 	AddedAt       time.Time `json:"added_at"`
 }
 
-type listResponse struct {
-	Items      []listItem `json:"items"`
-	NextCursor *string    `json:"next_cursor"`
+type titleListResponse struct {
+	Items      any     `json:"items"`
+	NextCursor *string `json:"next_cursor"`
 }
 
 // cursor is the opaque payload of next_cursor.
@@ -80,7 +80,10 @@ type cursor struct {
 	ID        string `json:"id"`
 }
 
-func (h *Handler) listMovies(w http.ResponseWriter, r *http.Request) error {
+// listTitles pages through a library's top-level entries: movies for a movies
+// library, series for a shows library. The library's kind decides which, so
+// the response never mixes the two.
+func (h *Handler) listTitles(w http.ResponseWriter, r *http.Request) error {
 	libraryID := r.PathValue("id")
 	// r.URL.Query() silently drops a malformed query string, which would turn
 	// a bad request into an unfiltered first page; parse it ourselves.
@@ -92,20 +95,22 @@ func (h *Handler) listMovies(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	var after *catalog.MovieCursor
+	var afterTitle, afterID string
+	hasAfter := false
 	if raw := query.Get("cursor"); raw != "" {
-		sortTitle, id, err := decodeCursor(raw)
+		afterTitle, afterID, err = decodeCursor(raw)
 		if err != nil {
 			return api.BadRequest("invalid_cursor", "cursor is malformed")
 		}
-		after = &catalog.MovieCursor{SortTitle: sortTitle, ID: id}
+		hasAfter = true
 	}
 	search := query.Get("q")
 	if utf8.RuneCountInString(search) > maxQueryLen {
 		return api.BadRequest("invalid_query", "q must be at most %d characters", maxQueryLen)
 	}
 
-	if _, err := h.store.GetLibrary(r.Context(), libraryID); err != nil {
+	lib, err := h.store.GetLibrary(r.Context(), libraryID)
+	if err != nil {
 		if errors.Is(err, catalog.ErrNotFound) {
 			return api.NotFound("library not found")
 		}
@@ -113,27 +118,55 @@ func (h *Handler) listMovies(w http.ResponseWriter, r *http.Request) error {
 	}
 
 	// One extra row tells us whether another page exists.
-	rows, err := h.store.ListMoviesPage(r.Context(), catalog.MovieQuery{
-		LibraryID: libraryID,
-		Search:    search,
-		After:     after,
-		Limit:     limit + 1,
-	})
-	if err != nil {
-		return err
+	var items any
+	var lastTitle, lastID string
+	var more bool
+	switch lib.Kind {
+	case catalog.KindMovies:
+		q := catalog.MovieQuery{LibraryID: libraryID, Search: search, Limit: limit + 1}
+		if hasAfter {
+			q.After = &catalog.MovieCursor{SortTitle: afterTitle, ID: afterID}
+		}
+		rows, err := h.store.ListMoviesPage(r.Context(), q)
+		if err != nil {
+			return err
+		}
+		if more = len(rows) > limit; more {
+			rows = rows[:limit]
+		}
+		out := make([]listItem, 0, len(rows))
+		for _, m := range rows {
+			out = append(out, toListItem(m))
+			lastTitle, lastID = m.SortTitle, m.ID
+		}
+		items = out
+	case catalog.KindShows:
+		q := catalog.SeriesQuery{LibraryID: libraryID, Search: search, Limit: limit + 1}
+		if hasAfter {
+			q.After = &catalog.SeriesCursor{SortTitle: afterTitle, ID: afterID}
+		}
+		rows, err := h.store.ListSeriesPage(r.Context(), q)
+		if err != nil {
+			return err
+		}
+		if more = len(rows) > limit; more {
+			rows = rows[:limit]
+		}
+		out := make([]seriesListItem, 0, len(rows))
+		for _, s := range rows {
+			out = append(out, toSeriesListItem(s))
+			lastTitle, lastID = s.SortTitle, s.ID
+		}
+		items = out
+	default:
+		return fmt.Errorf("library %q has unknown kind %q", lib.ID, lib.Kind)
 	}
 	var next *string
-	if len(rows) > limit {
-		rows = rows[:limit]
-		last := rows[len(rows)-1]
-		encoded := encodeCursor(last.SortTitle, last.ID)
+	if more {
+		encoded := encodeCursor(lastTitle, lastID)
 		next = &encoded
 	}
-	items := make([]listItem, 0, len(rows))
-	for _, m := range rows {
-		items = append(items, toListItem(m))
-	}
-	api.WriteJSON(w, http.StatusOK, listResponse{Items: items, NextCursor: next})
+	api.WriteJSON(w, http.StatusOK, titleListResponse{Items: items, NextCursor: next})
 	return nil
 }
 
@@ -167,6 +200,7 @@ func decodeCursor(raw string) (sortTitle, id string, err error) {
 
 func toListItem(l catalog.MovieListing) listItem {
 	item := listItem{
+		Kind:          "movie",
 		ID:            l.ID,
 		Title:         l.Title,
 		Year:          l.Year,

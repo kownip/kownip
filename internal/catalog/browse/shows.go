@@ -4,9 +4,7 @@ import (
 	"context"
 	"errors"
 	"net/http"
-	"net/url"
 	"time"
-	"unicode/utf8"
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
@@ -15,6 +13,7 @@ import (
 // --- series list -------------------------------------------------------
 
 type seriesListItem struct {
+	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -25,68 +24,9 @@ type seriesListItem struct {
 	AddedAt       time.Time `json:"added_at"`
 }
 
-type seriesListResponse struct {
-	Items      []seriesListItem `json:"items"`
-	NextCursor *string          `json:"next_cursor"`
-}
-
-func (h *Handler) listSeries(w http.ResponseWriter, r *http.Request) error {
-	libraryID := r.PathValue("id")
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return api.BadRequest("invalid_query_string", "the query string is malformed")
-	}
-	limit, err := parseLimit(query.Get("limit"))
-	if err != nil {
-		return err
-	}
-	var after *catalog.SeriesCursor
-	if raw := query.Get("cursor"); raw != "" {
-		sortTitle, id, err := decodeCursor(raw)
-		if err != nil {
-			return api.BadRequest("invalid_cursor", "cursor is malformed")
-		}
-		after = &catalog.SeriesCursor{SortTitle: sortTitle, ID: id}
-	}
-	search := query.Get("q")
-	if utf8.RuneCountInString(search) > maxQueryLen {
-		return api.BadRequest("invalid_query", "q must be at most %d characters", maxQueryLen)
-	}
-
-	if _, err := h.store.GetLibrary(r.Context(), libraryID); err != nil {
-		if errors.Is(err, catalog.ErrNotFound) {
-			return api.NotFound("library not found")
-		}
-		return err
-	}
-
-	// One extra row tells us whether another page exists.
-	rows, err := h.store.ListSeriesPage(r.Context(), catalog.SeriesQuery{
-		LibraryID: libraryID,
-		Search:    search,
-		After:     after,
-		Limit:     limit + 1,
-	})
-	if err != nil {
-		return err
-	}
-	var next *string
-	if len(rows) > limit {
-		rows = rows[:limit]
-		last := rows[len(rows)-1]
-		encoded := encodeCursor(last.SortTitle, last.ID)
-		next = &encoded
-	}
-	items := make([]seriesListItem, 0, len(rows))
-	for _, s := range rows {
-		items = append(items, toSeriesListItem(s))
-	}
-	api.WriteJSON(w, http.StatusOK, seriesListResponse{Items: items, NextCursor: next})
-	return nil
-}
-
 func toSeriesListItem(s catalog.SeriesListing) seriesListItem {
 	item := seriesListItem{
+		Kind:          "series",
 		ID:            s.ID,
 		Title:         s.Title,
 		Year:          s.Year,

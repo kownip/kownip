@@ -6,7 +6,7 @@ account-shaped. Users, auth, sessions, OIDC and access grants are backlog; leave
 
 ## Tasks
 
-Tick a box when the task is merged. Each id links to its brief below.
+Tick a box when the task is merged. Briefs of merged tasks are pruned (git history has them); open tasks keep theirs below.
 
 - [x] 0.1 Commit the browse fix
 - [x] 1.1 Signed media links
@@ -32,20 +32,38 @@ Tick a box when the task is merged. Each id links to its brief below.
 - [x] 8.1 Transcode in the playback request (after 8.0)
 - [x] 8.2 Transcode admission limit and metrics (after 8.1)
 - [x] 8.3 Subtitle burn-in (after 8.1; PGS)
-- [x] 9.1 Per-job log ring and polling endpoint (see Phase 9)
+- [x] 9.1 Per-job log ring and polling endpoint
+- [x] 9.2 SSE stream on `GET /api/v1/jobs/{id}/logs` (`Accept: text/event-stream`)
+- [x] 10.1 Library counts and size on `Library` (KOW item 1)
+- [x] 10.2 Progress totals for every phase (KOW item 3)
+- [ ] 10.3 Result caps, scan outcome, and spec fixes (KOW items 4, 5 part, 6; license and `failed` cap landed, rest unchecked)
+- [x] 10.4 Job queue and the `queued` state (KOW item 2; pause and resume landed with it)
+- [x] 10.5 Dashboard `resources` and `metadata_providers` (KOW item 5)
+- [ ] 10.6 Media bytes-served counter on `/video/` (shared by 10.7 and 10.8)
+- [ ] 10.7 Metrics history ring (KOW item 9; after 10.6)
+- [ ] 10.8 Playback sessions and active streams (KOW item 8; after 10.6; 8a then 8b)
+- [ ] 10.9 Directory browser `GET /api/v1/admin/fs` (KOW item 10; blocked on question 3)
+- [x] 10.10 Runtime settings API: `GET`/`PATCH /api/v1/admin/config` (decided 2026-10-28; auth seam, loopback-only writes)
+- [ ] 10.11 Make `MOSS_TRANSCODE_WORK_DIR` a writable setting (KOW item 11; after 10.10)
+- [x] 11.1 Mock server skeleton: serves every spec route from fixtures (see Phase 11)
+- [x] 11.2 Scripted jobs: fake scan and metadata progress, queue, pause, failure, SSE logs
+- [x] 11.3 Scenario control and contract test against the spec
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
 
-Phases 0-4 are merged on `main`: config, SQLite/Postgres layer (migrations 0001-0003), local storage,
+Phases 0-4, 6, 8 and 9 are merged on `main`: config, SQLite/Postgres layer (migrations 0001-0003), local storage,
 scanner for movies and shows (rescan, soft-delete, purge, periodic scans), job runner, TMDB metadata for
 movies and series, `app` composition root, real vod engine, and an HTTP server with libraries (create,
 patch, delete), scan, jobs, movie and show browse, artwork, signed playback links, the playback endpoint
 (movies and episodes, with next episode), watch progress, continue-watching, and `/video/` behind signed
-links (no authentication).
+links (no authentication). Also merged: periodic rescans, hooks consumer and `/api/v1/activity`, `/metrics`,
+Postgres contract tests, transcode (quality presets, admission limit, subtitle burn-in), per-job logs with
+polling and SSE, and most of the KOW requests (counts, progress totals, job queue with pause and resume,
+dashboard resources and metadata providers).
 
-Not built: web UI (deferred), accounts, transcode (vod's side, backlog B6, is merged for HLS with MPEG-TS or
-fMP4; moss's side is Phase 8).
+Not built: web UI (deferred), accounts, the rest of Phase 10, PGS delivery (blocked on vod), the mock server
+(Phase 11).
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -75,160 +93,6 @@ fMP4; moss's side is Phase 8).
 - Stay inside the packages you are assigned. If you need a change elsewhere, stop and report it.
 - Report: what changed (files), what you verified (commands + results), anything you were unsure of or skipped.
   A report is a claim; the integrator re-reads the diff.
-
-## Phase 0: housekeeping
-
-**0.1 Commit the browse fix.** Review `git diff` (`parseQuery` instead of `URL.Query()` so a malformed query
-string is a 400 `invalid_query_string`), run tests, commit "Reject malformed query strings in movie browse".
-
-**0.2 README/API doc.** After each phase, update README's curl walkthrough. (Integrator, not a subagent.)
-
-## Phase 1: playback (the central endpoint)
-
-Order: 1.1 and 1.2 in parallel, then 1.3, then 1.4 (integrator).
-
-### 1.1 Signed media links: `internal/playback/signedlink`
-
-Goal: issue and verify short-lived HMAC path tokens for `/video/`. Pure package, no HTTP or DB.
-
-- `Signer` built from `config.Config.SigningKey` (`secrets.Secret`; check its API, never log it).
-- `Issue(fileID string, ttl time.Duration, now time.Time) string` returns one URL-safe path segment:
-  base64url(payload) + MAC, where payload = file id + expiry (unix s) and the MAC is HMAC-SHA256 over the
-  payload. No dots or slashes in the segment.
-- `Verify(token string, now time.Time) (Claims{FileID string, Expires time.Time}, error)` with distinct
-  sentinel errors: `ErrMalformed`, `ErrBadSignature`, `ErrExpired`. Constant-time compare.
-- `Middleware(next http.Handler, signer) http.Handler`: for a request path `/<token>/<rest>` (it sits
-  behind `http.StripPrefix("/video")`... see 1.4 for the final shape): verify the token, require that the
-  file id in `<rest>` (vod paths are `/<hls|hlsfmp4|dash>/<id>/<artifact>`) equals `Claims.FileID`, rewrite
-  `r.URL.Path` (and `RawPath`) to `/<rest>`, call next. Failures: 401 for bad/expired token, 403 for id
-  mismatch, 404 for a path with no token. Plain-text or empty bodies are fine (vod's media plane is not
-  JSON), but do not leak which check failed beyond the status.
-- Tests: round trip; tampered payload; tampered MAC; wrong key; expired; not-yet-valid clock edge; id
-  mismatch; path rewrite keeps relative manifest URLs working (httptest with a fake next that records the
-  rewritten path); fuzz `Verify` for no-panic.
-- Done when: package has no imports from other moss feature packages and all tests pass.
-
-### 1.2 Track selection: `internal/playback/selection`
-
-Goal: pure functions turning (MediaInfo, ClientProfile, preferences) into a vod `Target` plus a report.
-No HTTP, no DB.
-
-Read first: `../vod/api_types.go` (Target, Verdict, Capabilities, CapabilityEntry, Reason) and
-`../vod/docs/api.md`. Do not guess field names.
-
-- `ClientProfile` (JSON-tagged, this is the request shape of 1.3): protocols the client plays
-  (`hls`, `dash`), packagers it accepts (`mpegts`, `fmp4`, `webm`), video codecs, audio codecs, optional
-  max width/height, optional `subtitle_formats`. Unknown fields are rejected by `api.DecodeJSON`, so keep the
-  struct small; additions later are additive.
-- `Preferences`: audio language list, subtitle language list, subtitle mode (`off`|`forced`|`on`). Source for
-  now: request body; no user store exists.
-- `Select(info MediaInfo, caps Capabilities, profile ClientProfile, prefs Preferences, canServe func(MediaInfo, Target) (Verdict, error)) (Selection, error)`
-  where `Selection` has the chosen `Target`, chosen track numbers, the `Verdict`, and
-  `Unavailable []UnavailableTrack{Type, Number, Reason}` (image-based subtitles are
-  `ReasonSubtitleImageBased` and must be listed here, not chosen).
-- Rules: audio = first track matching a preferred language, else default flag, else first; subtitle follows
-  mode (`forced` picks forced track in audio language); video = first playable video track. Try the client's
-  protocol/packager combinations in a stable order and take the first whose `CanServe` verdict is playable;
-  if none, return a typed error carrying the per-track reasons (`ErrCannotPlay`). Must not mutate inputs.
-- Tests: table over the canned MediaInfo in `../vod/testdata/probe/*.json` (read via a relative path; skip if
-  absent) and hand-built MediaInfo: language preference hit/miss, default flag, forced subtitles, image
-  subtitle unavailable, HEVC over mpegts rejected, nothing playable.
-- Done when: all tests pass; `canServe` is injected so tests use a fake.
-
-### 1.3 Playback endpoint: `internal/playback/start`
-
-Depends on 1.1 and 1.2. Route: `POST /api/v1/items/{id}/playback`.
-
-- `{id}` is a movie id now (episodes in task 4.6). Unknown id: 404 `not_found`.
-- Body: `{"profile": ClientProfile, "preferences": Preferences, "file_id": "optional"}`. `file_id` picks an
-  edition; default is the first non-removed file with a successful probe (decide deterministically: prefer
-  the file whose `edition` is empty, then lowest `rel_path`; document in a comment).
-- Flow: load movie, load files via `Store.ListMovieFiles` (verify it excludes `removed_at != NULL`; if it
-  does not, filter), parse the stored `media_info` JSON, call `selection.Select` with `engine.Capabilities()`
-  and `engine.CanServe`, call `engine.Location(fileID, target)`, sign with `signedlink.Issue`, build
-  `/video/<token>/<location>`.
-- Response: `{"url", "expires_at", "file_id", "protocol", "packager", "tracks": {"video":[…],"audio":[…],"subtitle":[…]} (chosen), "unavailable": [...], "resume_position_ms": null until Phase 2}`.
-- Errors: no playable file 409 `no_playable_file`; `ErrCannotPlay` 422 `cannot_play` with `details` per-track
-  reasons; unprobed file 409 `not_probed`; engine ErrNotFound -> 404. Never retry-loop hints: cannot_play is final.
-- Dependencies via small consumer-defined interfaces (movie+files lookup, engine subset, signer). Package
-  must not import `catalog/browse` or `catalog/scan`.
-- Tests: handler tests with a fake engine and fake store (happy path, edition via `file_id`, removed file
-  skipped, unprobed, cannot play, malformed body, unknown field, oversize body).
-
-### 1.4 Wire-up and end-to-end (integrator)
-
-- `app`: build the `signedlink.Signer` from `cfg.SigningKey`; add a `PlaybackLinkTTL` config
-  (`MOSS_PLAYBACK_LINK_TTL`, default 6h; a link must outlive a whole viewing session because segments are
-  fetched with the same path token).
-- `server`: `mux.Handle("/video/", http.StripPrefix("/video", signedlink.Middleware(a.Engine.Handler(), signer)))`
-  (check ordering: the middleware sees `/<token>/<hls…>/<id>/…`). Register 1.3's routes. Update the route
-  snapshot test. `/video/` without a valid token must now fail.
-- Extend `internal/app/contract_test.go`: scan corpus -> `POST playback` -> fetch master manifest through the
-  signed URL -> fetch first segment -> 200; tampered token -> 401; expired -> 401; token for file A on file B -> 403.
-- Update `docs/` and README (the "no authentication" warning stays: signed links are not auth).
-
-## Phase 2: watch progress (migration 0002)
-
-**2.1 Store + endpoints: `internal/playback/progress`.**
-
-- Migration `0002_watch_progress.sql`: `watch_progress(user_id TEXT NOT NULL DEFAULT 'local', owner_kind, owner_id,
-  video_file_id, position_ms, duration_ms, watched BOOLEAN, updated_at, PRIMARY KEY (user_id, owner_kind, owner_id))`
-  plus an index on `(user_id, updated_at DESC)`. `user_id` is the seam for accounts; every query takes it from a
-  `UserID(ctx)` helper that returns `"local"` until accounts exist (put the helper in `internal/playback`, not
-  accounts).
-- Routes: `PUT /api/v1/items/{id}/progress` (body `{"position_ms","duration_ms","file_id"}`, idempotent heartbeat;
-  marks `watched` at >= 90% or when explicitly sent), `DELETE /api/v1/items/{id}/progress` (mark unwatched),
-  `GET /api/v1/continue-watching?limit=` (in-progress, newest first, not watched, with the movie summary).
-- Validate: position within `[0, duration]`, ids exist, body size limit.
-- Wire 1.3's `resume_position_ms`: a consumer-defined interface in `start`, implemented by `progress`.
-- Tests: store tests, handler tests, 90% rule, upsert, ordering, deleted file does not break listing.
-
-## Phase 3: library operations (parallel with phases 1-2)
-
-**3.1 DELETE library** (`internal/catalog/libraries`, `internal/catalog`): `DELETE /api/v1/libraries/{id}` ->
-204. Refuse (409 `scan_running`) while a scan or refresh job for it runs; call `engine.Invalidate` for every
-file id first; delete in one transaction (movies, external_ids, images rows with `owner_id` in the library's
-movies, video_files, tracks via cascade, provider data via cascade, library); remove downloaded image files
-after commit. Requires `libraries` to take a small interface for "is a job running" and "invalidate", wired
-in `app`. Tests: cascade completeness (no orphan `external_ids`/`images`/`video_files`), running-job refusal, 404.
-
-**3.2 Periodic rescans** (`internal/catalog/scan`, `app`): honor `libraries.scan_interval_s`. A scheduler
-goroutine owned by `app` (start in `New`, stop in `Close`) ticks, finds libraries due (`last_scan_at +
-interval <= now`), starts a scan through `scan.Manager` (which already enforces one per library). Lift the
-`scan_interval_s must be 0` validation to `>= 0 and (== 0 or >= 60)`. Allow `PATCH /api/v1/libraries/{id}`
-for `name` and `scan_interval_s` only. Must not auto-chain metadata refresh. Tests with an injected clock.
-
-## Phase 4: shows (migration 0003)
-
-Large; do 4.1 first and serially, then 4.2-4.4 in parallel, then 4.5, 4.6.
-
-**4.1 Schema + catalog store.** Migration `0003_shows.sql`: `series`, `seasons` (series_id, number),
-`episodes` (season_id, series_id, number, absolute_number nullable, title, overview, air_date, runtime_s,
-`added_at`, `updated_at`), mirroring the movie columns that apply (match_status, locked_fields,
-metadata_updated_at), plus `series_provider_data`. `video_files.owner_kind` already allows `episode`;
-`external_ids` and `images` already allow all four kinds. Store methods in `internal/catalog` mirroring the movie
-ones (create/upsert, get, list with cursor, files for episode). Tests via the store contract pattern.
-
-**4.2 Filename parser** (`internal/catalog/scan/parse*.go`, behind the existing parse function seam): `Show Name
-(Year)/Season 01/Show Name - S01E02 - Title.ext`, `1x02`, scene `Show.Name.S01E02.`, multi-episode
-`S01E01E02` / `S01E01-E02` (one file, several episodes: decided, one `video_files` row with `owner_id` = the first
-episode; the parser returns an ordered list of episode refs). Table tests.
-
-**4.3 Scanner for shows** (`internal/catalog/scan`): library kind `shows`; same rescan/soft-delete semantics
-as movies; lift the `kind` validation in `libraries` to allow `shows`.
-
-**4.4 TMDB TV provider** (`internal/catalog/metadata`, `.../tmdb`): `SeriesInfo`/`SeasonInfo`/`EpisodeInfo`
-beside `MovieInfo`, TMDB `search/tv`, `tv/{id}`, `tv/{id}/season/{n}`; conservative matching and locked
-fields as for movies; images (poster/backdrop for series and season, thumb for episode). Fixtures are
-hand-written, so mark them as unverified (see "Verification debt").
-
-**4.5 Browse** (`internal/catalog/browse`): `GET /api/v1/libraries/{id}/series`, `GET /api/v1/series/{id}`
-(seasons), `GET /api/v1/seasons/{id}/episodes`,
-`GET /api/v1/episodes/{id}`; images routes for series/season/episode.
-
-**4.6 Playback + progress for episodes.** `items/{id}` resolves movie or episode (consumer interface
-returns `owner_kind`); progress and continue-watching include episodes; "next episode" in the playback
-response.
 
 ## Phase 5: web UI (deferred: not planned, do not build)
 
@@ -272,17 +136,6 @@ are never answered by the fallback, and `/assets` misses stay 404.
 3. Player route: playback POST, progress PUT on pause/close, continue-watching strip.
 4. Embed `web/dist` under `/assets`, fallback + collision test, then `go build ./... && go vet ./... && go test ./...`.
 
-## Phase 6: hardening and operations
-
-- **6.1 Hooks consumer:** vod `Hooks.OnRequest/OnLoad` push to a buffered channel; a goroutine in `app`
-  logs a rate-limited activity line and keeps an in-memory recent-activity ring exposed at
-  `GET /api/v1/activity` (never block the hook; drop on a full channel and count drops).
-- **6.2 `Invalidate` on change:** verify that a changed/replaced/removed file calls `engine.Invalidate`
-  (scanner does for removal; check the version-change path and add a test).
-- **6.3 Postgres:** run the store contract tests against Postgres (docker, skipped without
-  `MOSS_TEST_POSTGRES_DSN`); fix portability bugs found.
-- **6.4 Metrics:** `/metrics` (Prometheus) for job durations, scan counts, request counts. Only if wanted.
-
 ## Phase 7: image-based subtitles (PGS), blocked on vod
 
 Decided 2026-10-23: deliver PGS as the raw stream for a client-side renderer (native players such as mpv,
@@ -303,94 +156,261 @@ the raw ASS route). Today vod lists PGS as `subtitle_image_based` and refuses it
   PGS chosen and URL shape; unavailable list unchanged for VobSub.
 - Needs from vod: the route, its caps and 404 rules, and the `SubtitleFormat` value for PGS (`pgs`).
 
-## Phase 8: transcode (vod B6 merged 2026-10-27)
+## Phase 10: KOW requests (dashboard and libraries)
 
-Decided 2026-10-23: vod owns the encoder (it runs ffmpeg or equivalent itself); moss decides policy and
-never touches an encoder. Software H.264 first; hardware acceleration is a priority but comes later. The user
-chooses the quality. Automatic quality is backlog. vod tracks transcode as its backlog B6 (vod B5 is
-thumbnails); `Mode "transcode"` is returned by `CanServe` for a `Target` that carries a transcode spec.
+Added 2026-10-28. KOW (the web portal) wrote its remaining needs in `../kow/MOSS-REQUESTS.md`, checked against
+spec 0.6.0; the item numbers below are that doc's. Item 10 (directory browser) was added the same day when KOW
+designed its Add library drawer. Item 11 (transcode work folder) was added 2026-10-28 as a settings item when
+KOW asked for it. Items 1 to 3 and 5 (10.1, 10.2, 10.4, 10.5) are merged; their briefs were
+pruned from this plan (git history has them). Every change is additive within v1: new fields
+optional, `info.version` minor bump per merged task, `server.SpecVersion`, `TestRoutes` and the spec tests kept
+green. Not planned: item 7 (library settings) was not requested; revisit when KOW asks.
 
-What vod provides now (merged to vod `main`, 2026-10-27; see `../vod/docs/library.md` "Transcoding"): an
-optional `Transcode` spec on `Target` (output video codec, max height, max bitrate, subtitle track to burn
-in), `CanServe` returning `Mode: "transcode"` with per-track reasons, capability entries and a
-`Capabilities().Transcode` section (nil when ffmpeg is not configured), `Location` encoding the spec in the
-URL tokens (so cache keys and signed links stay consistent), on-demand segments with the playlist listing every
-segment up front (a seek starts the encoder at that segment), idle-session teardown, a `Hooks.OnTranscode`
-event for each ffmpeg run (start and end), and a cache size cap with eviction. Output is H.264/AAC over HLS,
-as MPEG-TS (`hls+mpegts`) or fMP4 (`hls+fmp4`). Not yet: DASH (vod B6d), hardware encoders, HDR sources
-(refused), automatic quality. vod's `MaxConcurrent` counts ffmpeg processes, not viewers: viewers of one stream
-share a run.
+### Feasibility, size and answers per item
 
-### 8.0 Wire the vod transcode engine
+| KOW item | Feasible | Size | Task |
+|---|---|---|---|
+| 4 write scope | answers only, plus spec text | XS | 10.3 |
+| 5 cap on `failed`, `failed_total`, poll interval | yes | S | 10.3 |
+| 6 spec fixes | yes, one needs a user decision | S | 10.3 |
+| 8 active streams | yes, needs a session model | L | 10.8 |
+| 9 metrics history | yes, CPU needs a decision | M | 10.7 (+10.6) |
+| 10 directory browser | yes, read-only | S | 10.9 |
+| 11 transcode work folder | yes, one path writable with validation | S | 10.11 |
 
-- Config: `MOSS_FFMPEG_PATH` (empty disables transcoding; every playback answer stays remux), a work
-  directory, a segment cache size and a maximum number of ffmpeg processes. They map to vod's
-  `TranscodeOptions`. vod's init cache reuses the `IndexDB` handle moss already passes, so there is no
-  extra database setting.
-- Bump the vod dependency to the merged `main`. Do not edit the `replace ... => ../vod` directive to make a
-  worktree build.
-- Extend `vodengine/stub` to return transcode capability rows and transcode verdicts, so the contract tests
-  in `internal/app/contract_test.go` cover them.
-- Log the effective settings at startup and fail `New` on a bad ffmpeg, as vod does.
-- Tests: transcoding off by default; `Capabilities().Transcode` nil without ffmpeg; the stub and the real
-  engine pass the same contract.
+**Item 4 (10.3, answers).** `kind` and `root_path` stay immutable: items and files key to `library_id` and a
+root-relative `rel_path`, so changing the root would orphan or mass-remove files on the next scan. KOW makes
+both read-only on an existing library. Delete: confirmed. It removes the library's items, files, tracks,
+images, external ids and watch progress in one transaction, deletes the downloaded images under the data
+dir, and never touches files in the library root. It refuses with 409 `library_busy` while a scan or
+metadata job runs, and finished jobs for the library stay in the in-memory history. The spec text will say
+this. Scan/refresh already reject a duplicate with 409 `already_running`; the spec will list that
+`error.code` explicitly.
 
-### 8.1 Transcode in the playback request
+**Item 5 (10.5, 10.3).** `resources`: Go heap and runtime memory from the stdlib (not RSS; the spec says
+which), data-dir free and total bytes by `Statfs` (unix; other platforms report the section in
+`unavailable`), and per library root a `readable` flag from a stat plus open with a short timeout, cached a
+few seconds so a hung network mount cannot stall the dashboard. No CPU here (see 10.7); the latest metrics
+sample can join `resources` later. `metadata_providers[]` (`name`, `configured`, `last_success_at`,
+`last_error`): `configured` comes from `cfg.TMDBAPIKey.IsSet()`; the last success and error are kept in
+memory by a small tracker around the TMDB client, so they reset on restart (the spec says so). `unavailable`
+widens to `[libraries, library_counts, resources, metadata_providers, streams]`. Cap `ScanResult.failed` at
+100 and add `failed_total`; do the same for the metadata result's `errors` (`errors_total`). Minimum poll
+interval: 2 s, documented, not enforced (the dashboard is a few cheap queries); KOW's 5 s is fine.
 
-- Request gains `quality`: `original` (default; remux) or a preset (`1080p`, `720p`, `480p`; mapped to a
-  height and bitrate cap in one table in `selection`). `auto` is rejected as `invalid_quality` until it
-  exists (see Backlog).
-- `selection.Select`: try remux first. Use transcode when `quality` is not `original`, or when remux gives no
-  playable verdict (for example a video codec the client lacks). Take the mode and per-track reasons from
-  vod's `CanServe`; moss knows no codecs. Transcode candidates are the targets in
-  `Capabilities().Transcode.Targets` that the client profile allows; with that section nil, selection keeps
-  today's behaviour. Build the `TranscodeSpec` from the preset's height and bitrate cap and the client
-  profile's maximum width and height.
-- Packager order for transcode: undecided (see Open questions). Proposal: `hls+fmp4` first, `hls+mpegts`
-  as the fallback for clients that profile only MPEG-TS.
-- Response gains `mode` (`remux` | `transcode`) and, for transcode, `transcode_reason` (`codec_unsupported`,
-  `quality`, `burn_subtitle`) so a client can show it. `cannot_play` stays final.
-- Tests with a fake engine: original stays remux; preset forces transcode; remux impossible falls back;
-  unknown quality 400; per-track reasons passed through.
+**Item 6 (10.3).** `ops` is a surface: unauthenticated or token-only endpoints for monitors. `/healthz` stays
+unauthenticated and KOW may rely on that; `/metrics` keeps `adminToken`. `servers`: replace the single
+localhost entry with a templated `{scheme}://{host}` server whose default is localhost, because the real
+address is a deployment choice. `license`: decided 2026-10-28 not to add one yet; the lint warning stays and `docs/api.md` keeps listing it. Restart: document that the job
+list is in memory and empty after a restart, and tell clients to compare `server.started_at`; moss will not
+persist jobs (experimental, no value yet). All files failed: today `succeeded`, because only fatal errors
+fail a job. Keep that, and add `ScanResult.outcome` (`ok`, `partial`, `all_failed`) so KOW can label it
+without counting; metrics keep `succeeded`.
 
-### 8.2 Admission limit and metrics
+**Item 8 (10.8).** The core problem: vod events carry a file id only and the signed link carries no session or
+user, so moss cannot tell viewers apart and keeps nothing after `startPlayback`. Plan:
+- New `internal/playback/sessions` registry. `startPlayback` creates a session (random 128-bit id) with user,
+  item, file, mode, `transcode_reason`, protocol, packager, source video/audio, chosen tracks, output spec and
+  client (profile name, remote address) and puts the session id in the signed link (new claim; the token
+  format changes, fine while kownip has no prod).
+- The `/video/` middleware (it already verifies the token before vod) updates `last_seen_at` and counts bytes
+  per session, which also yields `bitrate_bps` over a short window. Remux and direct play are tracked too,
+  which nothing does today. No vod change is needed.
+- A session ends by rule, not by a stop call: `idle` after 30 s with no `/video/` request, dropped after 5
+  minutes or at link expiry, whichever first (values configurable; user to confirm). KOW gets an `idle` flag.
+  An optional explicit stop endpoint is later, only if wanted.
+- `position_ms`: not knowable from segment requests without guessing. Fill it from `watch_progress` for that
+  user and item when the row was updated after the session started; otherwise omit, and KOW shows
+  `started_at`. The spec says which.
+- "Who": the session stores the user id at creation, from `playback.UserID(ctx)`. It is `{id: "local",
+  name: "local"}` for everyone until auth lands, and the shape does not change when it does.
+- Admin-only: the dashboard has no admin gate today. Decided 2026-10-28: no `client.address` (and `client` as a
+  whole waits) until users and auth exist. Accounts (see Backlog) are wanted soon and need their own phase
+  before the "who" in streams is real; until then `user` is `local`.
+- Shape: the KOW proposal, as is, with `GET /api/v1/admin/streams` and the dashboard `streams` section built by
+  one function. Caps at 50 items, newest first. Section goes in `unavailable` when it fails.
+- Split: 8a = registry, link claim, middleware, `active`, `transcodes`, and per item `id`, `user`, `item`
+  (id, title, episode fields), `started_at`, `last_seen_at`, `idle`, `mode`, `transcode_reason`. 8b = the rest
+  (`protocol`, `packager`, `video`, `audio`, `output`, `client.name`, `bitrate_bps`, `position_ms`).
+- The admission limiter stays as is; rebasing it on sessions is a later cleanup, not part of this.
 
-- Config: maximum concurrent transcodes. Over the cap the endpoint returns a typed error (`transcode_busy`,
-  with a retry hint) instead of degrading running streams. The count comes from vod's `Hooks.OnTranscode`
-  events (the `start` and `end` of each ffmpeg run). Proposal: moss counts its own playback viewers for the
-  cap, because vod's `MaxConcurrent` counts ffmpeg processes and viewers of one stream share a run; vod's
-  cap stays as the CPU backstop (a request over it gets a 503, which moss maps to `transcode_busy`).
-- `activity` shows transcode sessions; `/metrics` gains active transcodes, rejections and failures.
+**Item 9 (10.6, 10.7).** A sampler goroutine (the `scan.Scheduler` ticker pattern) writes one fixed 10 s sample
+into an in-memory ring sized for the 24 h maximum (8,640 samples, about half a megabyte). `GET
+/api/v1/admin/metrics?window=&step=` serves it as JSON: `window` up to 24 h, `step` in 10s, 30s, 1m, 5m
+(coarser steps average server-side), missed samples `null`, history lost on restart (`server.started_at`
+says when). Bandwidth is media bytes moss sent on `/video/`, not the network card; it comes from the
+bytes-served counter in 10.6 (a byte-counting wrapper in the `/video/` chain, the single source also used by
+sessions), which also adds `moss_media_bytes_sent_total` to `/metrics`. CPU: the stdlib gives only this
+process, and ffmpeg is a child process (via vod), where most load sits; `getrusage` counts a child only after
+it exits. Honest options: (a) `process_pct` from `getrusage` on moss plus finished children, lagging and
+undercounting live transcodes; (b) add `gopsutil` for the live process tree and host CPU. Decided 2026-10-28:
+(b), a new dependency. `process_pct` is percent of one core
+(can exceed 100); `host_pct` is whole-machine percent, or omitted if unreadable. `streams` and `transcodes`
+in a sample come from 10.8 and are `null`/omitted until it lands. `moss_process_cpu_seconds_total` is added to
+`/metrics` with the CPU source.
 
-### 8.3 Subtitle burn-in
+**Item 10 (10.9).** KOW's Add library drawer needs to choose a directory on the server's filesystem; the
+browser cannot see it, and `POST /api/v1/libraries` rejects a bad path only at submit. KOW ships a typed
+absolute path first, so this is an upgrade, not a blocker. Add
+`GET /api/v1/admin/fs?path=` (the name is open) returning `path` (cleaned and symlink-resolved), `parent`
+(null at `/`) and directories-only `entries[]` of `{name, path}`, plus `truncated`. `path` omitted means `/`.
+One `os.ReadDir` per request, no recursion, no file names, sizes or contents; cap entries (say 1000) and say
+whether `truncated` is a lower bound. Resolve `..` and symlinks so the stored `root_path` is what moss scans
+and what `library_exists` compares. Errors in the existing `Error` shape: 400 `invalid_path` (relative,
+NUL), 404 `path_not_found`, 400 `not_a_directory`, 403 `permission_denied`. `admin`-tagged and local-only
+until auth: it exposes host directory names. Read-only throughout. Whether it browses the whole filesystem or
+only configured roots is open (see Backlog and question 3); KOW needs the parent of each existing library
+root as a shortcut, which it derives from `listLibraries`. Tests: `/`, nested, a regular file, missing,
+relative, permission denied, symlink resolution, and the entry cap.
 
-Request gains `burn_subtitle: <track number>` (PGS and other image-based tracks; companion to 7.1 for
-clients that cannot render PGS). The response points at a transcoded stream with the subtitle in the picture.
-A burned-in track cannot be toggled; a client that wants another track sends a new playback request.
+### 10.10 Runtime settings API
 
-## Phase 9: job logs
+Decided 2026-10-28 (user): build it before auth exists, with guardrails, and wire real auth in later.
 
-Added 2026-10-27. Today a job exposes only `state`, timestamps, the latest `progress` snapshot, a final
-`result` and an `error` string (`internal/platform/jobs/runner.go`). Nothing records what a job did along the
-way, so a long scan or metadata refresh can only be watched through `progress`, and the one `slog` line a
-failed job writes goes to the process log, not the API.
+**Spec written first (2026-10-28, spec 0.16.0, `x-status: proposed`):** `getConfig`, `patchConfig`, schemas
+`Config`, `ConfigSetting`, `ConfigPatch`, response `Forbidden`, and `docs/api.md` "Settings". The mock contract test
+skips proposed operations until the mock serves them (`TODO(10.10)` in `internal/mock/server/contract_test.go`);
+the implementation removes that skip and the `x-status` lines. The spec already carries the 0.16.0 bump.
 
-### 9.1 Per-job log ring and polling endpoint
+- `GET /api/v1/admin/config`: every setting, effective value, `source` (`env` | `stored` | `default`),
+  `writable` (bool) and `restart_required` (bool). Secrets (`MOSS_SIGNING_KEY*`, `MOSS_TMDB_API_KEY*`) are
+  never returned, only `{"set": true|false}`.
+- `PATCH /api/v1/admin/config`: body is a partial object of writable settings; unknown or non-writable keys
+  are a 400 `invalid_setting` (details name the key); a bad value is a 400 `invalid_value`. Null resets a
+  setting to its env or default value. Returns the same shape as GET.
+- Writable set (only these): `MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`, `MOSS_LOG_LEVEL`,
+  `MOSS_TRANSCODE_MAX_STREAMS`, `MOSS_TRANSCODE_MAX_CONCURRENT`, `MOSS_PLAYBACK_LINK_TTL`. Never writable over
+  the API: secrets, `MOSS_FFMPEG_PATH`, every path, the database, the listen address (read-only rows only).
+  (10.11 adds one guarded exception: `MOSS_TRANSCODE_WORK_DIR`.)
+  The same validation as `config.Validate` applies per key (for example concurrency >= 1).
+- Storage: migration `settings(key TEXT PRIMARY KEY, value TEXT NOT NULL, updated_at BIGINT NOT NULL)`,
+  portable SQLite/Postgres (take the next free migration number). Precedence: stored value wins over env,
+  env over default; `source` says which. Stored values are loaded at startup after env.
+- Live apply, no restart: job concurrency and log cap on the runner (new jobs use the new cap; running jobs
+  are not cut), log level via a `slog.LevelVar`, transcode stream cap and concurrency on the admission
+  limiter (running streams are not cut), link TTL for new links only. If a key cannot be applied live, mark it
+  `restart_required` and say so in the spec rather than half-applying it.
+- Guardrails: the routes are tagged `admin` with `adminToken` in the spec and mounted behind a no-op
+  `requireAdmin` middleware in `internal/server` (the seam where auth plugs in). `PATCH` returns 403
+  `loopback_only` unless the peer address is loopback (`GET` stays open like the dashboard). Both go away or
+  tighten when accounts land.
+- Also: the mock serves both routes (the mock contract test turns red otherwise); README lists the writable
+  keys; spec minor bump and `SpecVersion`; route snapshot test; tests for precedence, reset with null,
+  rejected keys and values, secrets never serialized, loopback gate (a non-loopback `RemoteAddr` gets 403),
+  and live apply of each writable key.
+- Touches `platform/config`, `platform/jobs`, `platform/db/migrations`, `app`, `server`, `api/openapi.yaml`
+  and the mock: do not run in parallel with other jobs or config work.
 
-- `internal/platform/jobs`: `Func` gains a way to log (for example a `log` callback beside `report`, or a
-  logger carried on `ctx`; pick one and keep existing job functions compiling). Each job keeps a bounded
-  ring of entries `{seq, time, level, message, fields}`; `seq` is monotonic per job. The cap is a config
-  value with a small default (for example 500 entries, oldest dropped, with a dropped count on the job).
-  The ring lives and dies with the job's in-memory history (`MaxHistory`).
-- `GET /api/v1/jobs/{id}/logs?after=<seq>&limit=<n>`: entries after `seq`, oldest first, plus `next` (the
-  last `seq` returned) and `dropped`. Unknown id is the usual 404 `api.Error`. Empty is `[]`, never `null`.
-  Added to `api/openapi.yaml` (minor version bump), `docs/api.md`, and the route snapshot test.
-- Scan and metadata jobs log meaningful events: file added, changed or removed, probe failure, metadata
-  match or miss, and a closing summary. Rate-limit or sample per-file lines on large libraries.
-- Tests: ring bound and `dropped`, `after` paging, concurrent writers (race detector), 404, and one scan job
-  producing the expected entries.
-- Not in 9.1: a stream. SSE (`GET /api/v1/jobs/{id}/logs` with `Accept: text/event-stream`, using the same
-  `seq` as `Last-Event-ID`) is 9.2, and only if polling proves too slow for a client.
+### 10.11 Writable transcode work folder
+
+Added 2026-10-28 (KOW item 11). `MOSS_TRANSCODE_WORK_DIR` is already in the settings registry (`type: path`, no
+static default: `<data dir>/transcode` computed) but it is read-only, because 10.10 keeps every path out of the
+writable set. An admin who fills the data volume or wants transcode scratch on a faster/separate disk currently
+has to edit the environment and restart moss. This task makes this one path writable; all other paths, the
+database, the listen address and secrets stay read-only.
+
+- Registry: add `Writable: true` to `MOSS_TRANSCODE_WORK_DIR`. The Settings API and KOW's Settings page then
+  expose the field automatically; `description` should say what vod stores there and that vod owns the contents.
+- Validation on `PATCH` (same `config.Validate` rules, surfaced as `invalid_value` with the key in the message):
+  absolute path; existing directory or create it with `0700` (state which); writable by the moss process;
+  symlinks and `..` resolved and the resolved path stored. Refuse a library root or a directory inside one —
+  a scan would index vod's segments as media — unless the scanner already ignores the work dir (it should
+  compare resolved paths, not spellings). Reuse the existing settings error codes (`invalid_setting`,
+  `invalid_value`); do not add path-specific codes for one key.
+- Apply: the work dir is handed to vod when the engine is built (`internal/app`). Prefer applying to new
+  transcode runs only and leaving running segments where they are; if vod cannot switch live, set
+  `restart_required: true` and say so in the spec rather than half-applying. Never delete files in the old
+  directory on a change; say who removes orphaned segments (crash/interrupted job) and when.
+- `MOSS_TRANSCODE_CACHE_BYTES`: its default is derived from the work dir's filesystem (a quarter, capped at
+  4 GiB). Say whether changing the dir re-derives it for new runs, and whether cached finished segments are
+  discarded or left in the old folder.
+- Precedence and reset: stored value over env over the computed default, `source` reports which; `PATCH null`
+  resets to env or the computed default, as the settings API already does. Loopback-only `PATCH` remains the
+  guardrail until auth.
+- Spec: the settings schema already has `writable`/`restart_required`; update this key's description and bump
+  `info.version` once merged. No new operation.
+- Tests: settings list marks the key writable; PATCH round-trip and reset; relative, missing, file-not-dir,
+  unwritable, symlink and inside-library-root paths rejected with `invalid_value`; stored vs env vs default
+  source; running transcode keeps its old dir; new run uses the new one; restart persistence.
+- KOW: the Settings page renders it as an editable path row with no client change; KOW item 10's directory
+  browser can replace the typed field later.
+
+Size S; independent of 10.6-10.9, after 10.10.
+
+### Order
+
+1. **10.3** next: spec text and small caps (written answers for items 4 and 6, `ScanResult.outcome`, the
+   metadata `errors` cap); the license answer is settled (none yet).
+2. **10.6** is small infrastructure and blocks both large items.
+3. **10.7** before **10.8**: it ships alone (streams omitted from samples) and 10.8 is the largest, with the
+   design questions above. 10.8a before 10.8b.
+4. **10.9** is independent and small; it blocks only KOW's Add library drawer, so it can go any time.
+5. **10.11** is small and independent once 10.10 is in; it is the first path allowed into the writable set.
+   Keep the exception narrow (this key only) unless the user widens it.
+
+Each task brief carries the Ground rules; each bumps `info.version` and `SpecVersion` once when merged.
+
+## Phase 11: mock server for UI debugging
+
+Added 2026-10-28. KOW and the `nip-*` clients need something to point at while debugging screens that real moss
+only produces slowly or rarely: a scan that takes hours, a job stuck in `queued`, a failure half way, a library
+with 40 000 items. Real moss cannot be made to do these on demand. The mock serves the same `/api/v1` contract
+from fake data and scripted behaviour, so a UI developer can reproduce a state, fast-forward it, and replay it.
+
+**Decisions to carry into every brief.**
+
+- A separate binary, `cmd/moss-mock`, in this repo. It is never linked into `cmd/moss` and never reads a real
+  database or library root. It lives here, not in KOW, so the spec and the mock change in one commit.
+- The spec is the contract. Every operation in `api/openapi.yaml` is served; a test fails when a registered
+  spec route is not answered by the mock, or when a fixture response does not validate against its schema.
+  The mock must not drift from moss: when the spec gains a route, the contract test (11.3) goes red until the
+  mock serves it.
+- Reuse real code where behaviour is the point. The mock runs the real `platform/jobs` runner (queue, per-kind
+  limit, pause, resume, cancel, log ring, SSE) with fake job functions, so jobs behave exactly as in moss.
+  Everything else (libraries, browse, dashboard, playback, streams) is fixture data behind the same handlers'
+  response shapes.
+- Deterministic. A `--seed` makes generated titles, sizes and ids repeat, so a bug report can say "seed 7".
+- No auth, listens on loopback by default, logs a banner saying it is a mock. Playback returns a URL for a tiny
+  generated clip served by the mock itself; it does not transcode.
+
+### 11.1 Skeleton and fixtures: `cmd/moss-mock`, `internal/mock/...`
+
+- Flags and env: `--addr` (default `127.0.0.1:8081`), `--seed`, `--speed` (multiplier for all fake durations,
+  default 1; 20 means a ten-minute scan takes thirty seconds), `--scenario` (see 11.3).
+- Fixture generator: libraries of both kinds, movies, series with seasons and episodes, artwork as generated
+  placeholder images served under `/images`, watch progress and continue-watching, dashboard (`counts`,
+  `resources`, `metadata_providers`, `streams`, `server.started_at`), metrics history. Sizes are a flag
+  (`--libraries`, `--items-per-library`) so a large library is one flag away.
+- Writes (create, patch, delete library, progress heartbeats) mutate in-memory state and answer as moss does,
+  including the error codes (`already_running`, `library_busy`, `invalid_path`). State resets on restart.
+- Tests: boots, serves a handful of representative routes, same seed gives the same ids and titles.
+
+### 11.2 Scripted jobs
+
+- Fake job functions for `scan` and `metadata` registered with the real runner. A scan walks the phases
+  (walking, indexing, probing, cleaning) with `phase_done` and `phase_total` moving, a closing `ScanResult`
+  with `outcome` (`ok`, `partial`, `all_failed`) and a capped `failed` list with `failed_total`. Metadata
+  reports `{done, total}` and per-item errors.
+- Each job writes log entries through the job logger, sampled the way real scans are, so polling and the SSE
+  stream show realistic lines, including `dropped` once the ring wraps on a long scan.
+- Durations scale with `--speed` and with library size. The queue limit uses `MOSS_JOB_CONCURRENCY`'s default,
+  so starting scans on several libraries shows `queued`.
+- Tests: phases advance monotonically, cancel and pause take effect mid-run, a failing scenario produces the
+  failure shape, SSE ends with `event: end`.
+
+### 11.3 Scenario control and the spec contract test
+
+- Scenarios are named presets chosen with `--scenario` or switched at runtime: `healthy`, `slow-scan`,
+  `scan-fails`, `metadata-provider-down`, `disk-nearly-full`, `many-streams`, `empty-server`. A scenario sets
+  fixture sizes, job outcomes and the dashboard `unavailable` list.
+- Control endpoints live outside `/api/v1`, under `/__mock/` (never in the spec): `POST /__mock/scenario`,
+  `POST /__mock/speed`, `POST /__mock/reset`, and `POST /__mock/jobs` to start a scripted job on demand with a
+  chosen outcome. The mock's own landing page at `/__mock/` lists them with curl examples.
+- Contract test: load `api/openapi.yaml`, assert every operation is routed, and validate each fixture response
+  and each scenario's job and dashboard output against the schemas. Add the mock's routes check to the
+  existing spec tests so a spec change that the mock cannot serve fails CI.
+- Docs: a short README section: how KOW points at the mock (`MOSS_URL=http://127.0.0.1:8081`) and the scenario
+  list.
 
 ## Verification debt
 
@@ -409,29 +429,27 @@ failed job writes goes to the process log, not the API.
 - Tag-based permissions (`scope_type='tag'`).
 - Radarr-style configurable naming formats (parser stays behind its function seam).
 - Automatic metadata refresh after a scan (leave the seam in `app`, keep it disabled).
-- Shared typed job-manager wrapper once a third job kind exists (3.2 does not add one; 6.x might).
+- Shared typed job-manager wrapper once a third job kind exists.
 - Web UI polish (recorded 2026-10-22; keep out of the first UI pass): player preload on detail open, gated on
   intent and `navigator.connection` (Save-Data/effectiveType) — direct-play `preload` now, HLS head-buffer once
   transcode exists; hover/viewport prefetch of the next page through the data layer; passive bandwidth inference
   from playback telemetry (persisted estimates, no active probes) for quality/transcode defaults once vod transcode (B6) exists.
   Transcode pre-negotiation waits on B6.
 - Automatic transcode quality (`quality: auto`): choose the preset from measured bandwidth (passive inference
-  from playback telemetry, see the web UI polish item) and the client's display size. Needs the manual
-  presets in 8.1 first.
+  from playback telemetry, see the web UI polish item) and the client's display size..
 - Hardware-accelerated transcode (VideoToolbox, VAAPI, NVENC): a vod capability; moss only sees it through
   the capability matrix. A priority once software transcode works.
-- Burn-in of image-based subtitles (PGS) via transcode, for clients that cannot render PGS (browsers, most
-  TVs); blocked on vod transcode (vod B6). Playback request gains `burn_subtitle: <track number>`; the response points at a
-  transcoded stream with the subtitle in the picture (no toggling, costs server CPU). Revisit when vod has transcode.
 - vod-dependent: transcode (B6), thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1).
 
 ## Open questions for the user
 
-0. Transcode (Phase 8): which packager does selection try first, `hls+fmp4` (proposed) or `hls+mpegts`? And
+0. Transcode (merged as Phase 8): which packager does selection try first, `hls+fmp4` (proposed) or `hls+mpegts`? And
    does moss count viewers for the admission cap (proposed), or only vod's ffmpeg-process cap?
 
 1. Playback link TTL: 6h default shipped (`MOSS_PLAYBACK_LINK_TTL`). Still open: should links be refreshable?
-2. Settled: the `user_id = 'local'` seam in `watch_progress` shipped; accounts add the real column later.
-3. Settled: a multi-episode file is one `video_files` row owned by its first episode.
-4. Settled: React SPA, but deferred (see Phase 5).
-5. Settled: `/metrics` shipped (6.4).
+2. Playback session idle time (10.8; proposed 30 s idle, 5 min drop; this is about a viewer who stopped
+   fetching segments, not about job length). Job concurrency is settled: per kind, no job timeout, one
+   `MOSS_JOB_CONCURRENCY` for now.
+3. Directory browsing (10.9): the whole filesystem, or only configured roots? Proposed: the whole filesystem
+    while moss is localhost-only, an allowlist before any remote exposure. Say which, and the env var name if
+    it is an allowlist.

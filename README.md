@@ -51,7 +51,7 @@ curl -s -X DELETE localhost:8080/api/v1/libraries/<lib>                   # 204;
 curl -s localhost:8080/api/v1/jobs                                      # every job, newest first
 curl -s -X POST localhost:8080/api/v1/jobs/<job>/pause                  # -> paused; keeps result, progress and log
 curl -s -X POST localhost:8080/api/v1/jobs/<job>/resume                 # re-queued at the end of its kind
-curl -s "localhost:8080/api/v1/libraries/<lib>/movies?limit=50"         # browse; follow next_cursor
+curl -s "localhost:8080/api/v1/libraries/<lib>/titles?limit=50"         # browse; follow next_cursor
 curl -s localhost:8080/api/v1/movies/<movie>                            # detail, files and tracks
 curl -s localhost:8080/images/movies/<movie>/poster -o poster.jpg       # artwork
 curl -s -X PUT localhost:8080/api/v1/items/<movie>/progress \
@@ -73,7 +73,7 @@ understands `1x02`, scene style, and multi-episode files).
 curl -s -X POST localhost:8080/api/v1/libraries \
   -d '{"name":"Series","kind":"shows","root_path":"/media/series"}'     # -> {"id": "<lib>", ...}
 curl -s -X POST localhost:8080/api/v1/libraries/<lib>/metadata/refresh  # series/seasons/episodes from TMDB; needs a TMDB key
-curl -s "localhost:8080/api/v1/libraries/<lib>/series?limit=50"         # browse; follow next_cursor
+curl -s "localhost:8080/api/v1/libraries/<lib>/titles?limit=50"         # browse; follow next_cursor
 curl -s localhost:8080/api/v1/series/<series>                           # detail with seasons
 curl -s localhost:8080/api/v1/seasons/<season>/episodes                 # episodes of one season
 curl -s localhost:8080/api/v1/episodes/<episode>                        # detail, files and tracks
@@ -106,7 +106,8 @@ go run ./cmd/moss-mock --scenario slow-scan --speed 20
 
 Flags (env `MOSS_MOCK_ADDR`, `_SEED`, `_SPEED`, `_SCENARIO` give the defaults): `--addr`
 (`127.0.0.1:8081`), `--seed` (same seed, same ids and titles), `--speed` (multiplier for fake
-durations), `--scenario`, `--libraries`, `--items-per-library`.
+durations), `--scenario`, `--libraries` (25, alternating movies and shows), `--items-per-library`
+(300, so a list takes several pages).
 
 The mock serves `GET` and `PATCH /api/v1/admin/config` from fake settings state, and the six
 runtime-writable settings (`MOSS_JOB_CONCURRENCY`, `MOSS_JOB_LOG_ENTRIES`, `MOSS_LOG_LEVEL`,

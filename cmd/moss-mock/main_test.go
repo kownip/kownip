@@ -18,7 +18,7 @@ func TestLoadConfigFlagsWinOverEnv(t *testing.T) {
 	if cfg.addr != "127.0.0.1:9999" || cfg.fixtures.Seed != 42 || cfg.fixtures.Speed != 2.5 || cfg.fixtures.Scenario != "degraded" {
 		t.Fatalf("env config = %+v", cfg)
 	}
-	if cfg.fixtures.Libraries != 3 || cfg.fixtures.ItemsPerLibrary != 50 {
+	if cfg.fixtures.Libraries != defaultLibraries || cfg.fixtures.ItemsPerLibrary != defaultItemsPerLibrary {
 		t.Fatalf("defaults = %+v", cfg.fixtures)
 	}
 

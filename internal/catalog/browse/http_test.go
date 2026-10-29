@@ -162,7 +162,7 @@ type listBody struct {
 
 func (e *env) list(libraryID string, params url.Values) (int, listBody, []byte) {
 	e.t.Helper()
-	target := e.ts.URL + "/api/v1/libraries/" + libraryID + "/movies"
+	target := e.ts.URL + "/api/v1/libraries/" + libraryID + "/titles"
 	if len(params) > 0 {
 		target += "?" + params.Encode()
 	}
@@ -787,7 +787,7 @@ func TestListMoviesMalformedQueryString(t *testing.T) {
 	e.file(lib, e.movie(lib, "Dune"), "Dune.mkv")
 	for _, rawQuery := range []string{"cursor=%%%", "limit=1&q=%zz", "q=%"} {
 		t.Run(rawQuery, func(t *testing.T) {
-			resp, raw := request(t, "GET", e.ts.URL+"/api/v1/libraries/"+lib.ID+"/movies?"+rawQuery, nil)
+			resp, raw := request(t, "GET", e.ts.URL+"/api/v1/libraries/"+lib.ID+"/titles?"+rawQuery, nil)
 			if resp.StatusCode != http.StatusBadRequest || errorCode(t, raw) != "invalid_query_string" {
 				t.Errorf("?%s = %d %s", rawQuery, resp.StatusCode, raw)
 			}

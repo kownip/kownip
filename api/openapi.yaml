@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.16.0
+  version: 0.17.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -607,12 +607,19 @@ paths:
                   dropped: { type: integer, format: int64 }
         "400":
           $ref: "#/components/responses/BadRequest"
-  /api/v1/libraries/{id}/movies:
+  /api/v1/libraries/{id}/titles:
     parameters:
       - $ref: "#/components/parameters/Id"
     get:
-      operationId: listMovies
-      summary: List movies in a library
+      operationId: listTitles
+      summary: List the titles in a library
+      description: |
+        The top-level entries of a library: movies for a `movies` library,
+        series for a `shows` library. The library's kind decides which, so a
+        page never mixes the two. Each entry carries `kind` (`movie` or
+        `series`); fetch the full record with `getMovie` or `getSeries`.
+        Episodes are not titles; reach them through `getSeries` and
+        `listEpisodes`.
       tags: [user, admin]
       security: *anyToken
       parameters:
@@ -630,7 +637,7 @@ paths:
                 properties:
                   items:
                     type: array
-                    items: { $ref: "#/components/schemas/MovieListItem" }
+                    items: { $ref: "#/components/schemas/Title" }
                   next_cursor: { $ref: "#/components/schemas/NextCursor" }
         "400":
           $ref: "#/components/responses/BadRequest"
@@ -650,35 +657,6 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Movie" }
-        "404":
-          $ref: "#/components/responses/NotFound"
-  /api/v1/libraries/{id}/series:
-    parameters:
-      - $ref: "#/components/parameters/Id"
-    get:
-      operationId: listSeries
-      summary: List series in a library
-      tags: [user, admin]
-      security: *anyToken
-      parameters:
-        - $ref: "#/components/parameters/Limit"
-        - $ref: "#/components/parameters/Cursor"
-        - $ref: "#/components/parameters/Search"
-      responses:
-        "200":
-          description: One page, ordered by sort title.
-          content:
-            application/json:
-              schema:
-                type: object
-                required: [items, next_cursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/SeriesListItem" }
-                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
-        "400":
-          $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/series/{id}:
@@ -1519,10 +1497,22 @@ components:
       type: object
       description: Provider name to id, for example `tmdb`.
       additionalProperties: { type: string }
+    Title:
+      description: >-
+        One entry of `listTitles`. `kind` says which list-item shape it is.
+      oneOf:
+        - $ref: "#/components/schemas/MovieListItem"
+        - $ref: "#/components/schemas/SeriesListItem"
+      discriminator:
+        propertyName: kind
+        mapping:
+          movie: "#/components/schemas/MovieListItem"
+          series: "#/components/schemas/SeriesListItem"
     MovieListItem:
       type: object
-      required: [id, title, genres, playable, added_at]
+      required: [kind, id, title, genres, playable, added_at]
       properties:
+        kind: { type: string, const: movie }
         id: { type: string }
         title: { type: string }
         year: { type: integer }
@@ -1603,8 +1593,9 @@ components:
       items: { type: string }
     SeriesListItem:
       type: object
-      required: [id, title, genres, playable, added_at]
+      required: [kind, id, title, genres, playable, added_at]
       properties:
+        kind: { type: string, const: series }
         id: { type: string }
         title: { type: string }
         year: { type: integer }

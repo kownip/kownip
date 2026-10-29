@@ -32,7 +32,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.16.0"
+const SpecVersion = "0.17.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger

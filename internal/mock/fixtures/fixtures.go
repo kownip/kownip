@@ -44,6 +44,11 @@ type State struct {
 	SeriesByID  map[string]*Series
 	SeasonByID  map[string]*Season
 	EpisodeByID map[string]*Episode
+
+	// episodesBySeason indexes EpisodeByID by season id so EpisodesOf does not
+	// scan every episode for every season. appendEpisode and Rebuild keep it
+	// current.
+	episodesBySeason map[string][]*Episode
 }
 
 // Library is the wire shape of GET /api/v1/libraries.
@@ -135,8 +140,9 @@ type Movie struct {
 	Files               []VideoFile       `json:"files"`
 }
 
-// MovieListItem is one entry of GET /api/v1/libraries/{id}/movies.
+// MovieListItem is one entry of GET /api/v1/libraries/{id}/titles in a movies library.
 type MovieListItem struct {
+	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -193,8 +199,9 @@ type Series struct {
 	Seasons             []Season          `json:"seasons"`
 }
 
-// SeriesListItem is one entry of GET /api/v1/libraries/{id}/series.
+// SeriesListItem is one entry of GET /api/v1/libraries/{id}/titles in a shows library.
 type SeriesListItem struct {
+	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -352,12 +359,13 @@ func Generate(cfg Config) *State {
 		}
 		// A single-library mock is still useful as a shows library when the
 		// caller asked for that by number, but alternate by default.
+		name := libraryName(kind, i/2)
 		lib := Library{
 			ID:            newUUID(r),
-			Name:          fmt.Sprintf("%s %d", titleCase(kind), i+1),
+			Name:          name,
 			Kind:          kind,
 			StorageType:   "local",
-			RootPath:      fmt.Sprintf("/mock/%s/%d", kind, i+1),
+			RootPath:      "/mock/" + kind + "/" + slug(name),
 			ScanIntervalS: 0,
 			CreatedAt:     base.Add(time.Duration(i) * time.Hour),
 		}
@@ -405,8 +413,10 @@ func (s *State) Rebuild() {
 	// Episodes are owned by the map, not by the series slice, so keep them.
 	episodes := s.EpisodeByID
 	s.EpisodeByID = make(map[string]*Episode, len(episodes))
+	s.episodesBySeason = make(map[string][]*Episode)
 	for id, ep := range episodes {
 		s.EpisodeByID[id] = ep
+		s.episodesBySeason[ep.SeasonID] = append(s.episodesBySeason[ep.SeasonID], ep)
 	}
 	for i := range s.Series {
 		ser := &s.Series[i]
@@ -464,12 +474,7 @@ func (s *State) CountsFor(libraryID string) LibraryCounts {
 // EpisodesOf returns the episodes of one season, in order. Episodes are kept
 // in the sibling map keyed by id and are appended in generation order.
 func (s *State) EpisodesOf(season *Season) []*Episode {
-	out := make([]*Episode, 0, 8)
-	for _, ep := range s.EpisodeByID {
-		if ep.SeasonID == season.ID {
-			out = append(out, ep)
-		}
-	}
+	out := append([]*Episode(nil), s.episodesBySeason[season.ID]...)
 	sort.Slice(out, func(i, j int) bool { return out[i].Number < out[j].Number })
 	return out
 }
@@ -553,12 +558,11 @@ func (s *State) sizeOf(libraryID string) int64 {
 		if s.Series[i].LibraryID != libraryID {
 			continue
 		}
-		for _, ep := range s.EpisodeByID {
-			if ep.SeriesID != s.Series[i].ID {
-				continue
-			}
-			for _, f := range ep.Files {
-				total += f.Size
+		for j := range s.Series[i].Seasons {
+			for _, ep := range s.episodesBySeason[s.Series[i].Seasons[j].ID] {
+				for _, f := range ep.Files {
+					total += f.Size
+				}
 			}
 		}
 	}
@@ -701,6 +705,10 @@ func appendEpisode(s *State, ep Episode) *Episode {
 	p := new(Episode)
 	*p = ep
 	s.EpisodeByID[p.ID] = p
+	if s.episodesBySeason == nil {
+		s.episodesBySeason = map[string][]*Episode{}
+	}
+	s.episodesBySeason[p.SeasonID] = append(s.episodesBySeason[p.SeasonID], p)
 	return p
 }
 
@@ -838,11 +846,42 @@ func someGenres(r *rand.Rand) []string {
 	return out
 }
 
-func titleCase(s string) string {
-	if s == "" {
-		return s
+var (
+	movieLibraryNames = []string{"Movies", "Documentaries", "Classics", "Kids & Family", "Foreign Films", "Horror", "Stand-up Comedy", "Short Films", "Sci-Fi & Fantasy", "Westerns", "Film Noir", "Concerts", "Silent Era", "Award Winners"}
+	showLibraryNames  = []string{"TV Shows", "Anime", "Kids Shows", "Reality TV", "Docuseries", "Miniseries", "Talk Shows", "Cartoons", "Sitcoms", "Crime Dramas", "Cooking Shows", "Nature Series", "Game Shows", "Sketch Comedy"}
+)
+
+// libraryName names the n-th library of a kind. Past the end of the list the
+// names repeat with a number, so they stay unique.
+func libraryName(kind string, n int) string {
+	names := movieLibraryNames
+	if kind == "shows" {
+		names = showLibraryNames
 	}
-	return strings.ToUpper(s[:1]) + s[1:]
+	name := names[n%len(names)]
+	if round := n / len(names); round > 0 {
+		name = fmt.Sprintf("%s %d", name, round+1)
+	}
+	return name
+}
+
+// slug turns a library name into a path segment: "Kids & Family" becomes
+// "kids-family".
+func slug(name string) string {
+	var b strings.Builder
+	dash := false
+	for _, c := range strings.ToLower(name) {
+		if c >= 'a' && c <= 'z' || c >= '0' && c <= '9' {
+			if dash && b.Len() > 0 {
+				b.WriteByte('-')
+			}
+			b.WriteRune(c)
+			dash = false
+		} else {
+			dash = true
+		}
+	}
+	return b.String()
 }
 
 func yearOf(date string) int {
