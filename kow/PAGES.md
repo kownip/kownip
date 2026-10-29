@@ -29,17 +29,19 @@ rows; at 1100px and below the label stacks above the panel. A row is the name, m
 key and where the value comes from on the left, and the control on the right (under the text on a phone).
 
 - The page reads moss's list and only decides where a key is shown (`settingsModel.ts`), so a new
-  setting appears without a release; an unknown key lands in "Other" with a label made from its name.
+  setting appears without a release; an unknown key lands in Maintenance with a label made from its
+  name.
 - One save model: every control saves itself (a text field on blur or Enter, a `Segmented` choice on
   pick), the row shows a quiet "Saved", and "Reset" sends `null` for a value set in KOW. moss's refusal
   reason shows under the row; a `loopback_only` refusal becomes a banner.
-- Controls come from `components/Fields` (`TextInput`, `Segmented`). Read-only and secret rows show the
-  value or "Configured" and have no control.
+- Controls come from `components/Fields` (`TextInput`, `Segmented`, `Switch`, `ChoiceList`). Read-only
+  and secret rows show the value or "Configured" and have no control.
 - Tabs, in order: **General** (KOW's own preferences, stored per browser, not in moss: Appearance with
-  Theme and Reduce transparency, then time format, refresh interval, table density and a reset of saved
-  table layouts), then **Libraries**, **Playback**, **Metadata**, **Transcoding**, **Server**,
-  **Maintenance** (moss's settings). A tab with no visible rows is not shown. Which tab a moss key
-  lands in is decided in `settingsModel.ts`; an unknown key goes to Maintenance and counts as advanced.
+  Theme and Reduce transparency, then Refresh with the refresh interval), then **Libraries**,
+  **Playback**, **Metadata**, **Transcoding**, **Server**, **Maintenance** (moss's settings). A tab
+  with no visible rows is not shown. Which tab a moss key lands in is decided in `settingsModel.ts`;
+  an unknown key goes to Maintenance and counts as advanced. Time format, table density and a reset of
+  saved table layouts are a later task, not part of General yet.
 - **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
   Off, only basic rows show and Transcoding, Server and Maintenance are usually hidden. On, every tab and
   row shows, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
@@ -47,6 +49,12 @@ key and where the value comes from on the left, and the control on the right (un
   exists (`MOSS-REQUESTS.md` section 13); until then `settingsModel.ts` holds the list of basic keys.
 - **Theme** is a single-select row in General, Appearance. It sets `data-theme` on `<html>`. Only Glass
   exists, so other themes are listed as "Coming soon" and disabled.
+- **Reduce transparency** sets `data-reduce-transparency` on `<html>`: "Follow system" removes the
+  attribute and leaves the device setting in charge, "On" and "Off" override it.
+- **Refresh interval** is how often the lists and the dashboard ask moss again; it does not touch a
+  running job's log, which keeps its own faster poll, or the settings list.
+- These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
+  `web/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
 ## Item pages (a library's contents)
 

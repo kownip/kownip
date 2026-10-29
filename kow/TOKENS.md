@@ -181,6 +181,12 @@ Components on top:
   borrow the pill radius. The panel is portalled to `<body>`, so a table's scroller
   can never clip it. A chosen entry is a neutral white 12% wash with full-strength ink
   (never a check mark); hover is neutral white 7%. Menus never nest.
+- **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
+  line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
+  on `--accent` with `--ground` ink), `Switch` (a `role="switch"` button; the track
+  is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
+  `--accent`-side `--ground`), and `ChoiceList` (a vertical radio list where a
+  choice can carry a hint, e.g. "Coming soon", or be disabled).
 
 The old vignette recipe (radial header gradient plus a divider fading at both
 ends, `--glass-vignette`, `--glass-vignette-soft`, `--glass-divider`) is
