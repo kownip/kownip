@@ -2,7 +2,8 @@
 
 Written 2026-10-22. Each task is a brief a subagent can pick up on its own. Read "Ground rules" first.
 Priority (firm): core logic (libraries, items, metadata, scan, storage, playback) before anything
-account-shaped. Users, auth, sessions, OIDC and access grants are backlog; leave seams only.
+account-shaped. Accounts (users, local-password sign-in, access grants) are Phase 12, decided 2026-10-29;
+OIDC and the TV pairing code stay in the backlog.
 
 ## Tasks
 
@@ -48,6 +49,14 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 11.1 Mock server skeleton: serves every spec route from fixtures (see Phase 11)
 - [x] 11.2 Scripted jobs: fake scan and metadata progress, queue, pause, failure, SSE logs
 - [x] 11.3 Scenario control and contract test against the spec
+- [ ] 12.1 Users, credentials and auth sessions: store, migration 0005 (see Phase 12)
+- [ ] 12.2 Login, logout, me and identity context (after 12.1)
+- [ ] 12.3 First-run setup (after 12.2)
+- [ ] 12.4 Protect the API; `requireAdmin` checks `is_admin` (after 12.3)
+- [ ] 12.5 Per-user progress, playback and streams (after 12.4)
+- [ ] 12.6 User admin endpoints and password change (after 12.5)
+- [ ] 12.7 Access grants: store, migration 0006, admin endpoints (after 12.6)
+- [ ] 12.8 Enforce grants on browse, search, detail, playback and progress (after 12.7)
 - [ ] V.1 Verify TMDB fixtures against the live API
 
 ## Where things stand
@@ -62,8 +71,8 @@ Postgres contract tests, transcode (quality presets, admission limit, subtitle b
 polling and SSE, and most of the KOW requests (counts, progress totals, job queue with pause and resume,
 dashboard resources and metadata providers).
 
-Not built: web UI (deferred), accounts, the rest of Phase 10, PGS delivery (blocked on vod), the mock server
-(Phase 11).
+Not built: web UI (deferred), accounts (Phase 12, planned), the rest of Phase 10, PGS delivery (blocked on
+vod). The mock server (Phase 11) is merged.
 
 ## Ground rules (copy into every subagent brief; worktrees lack AGENTS.md and CLAUDE.md)
 
@@ -412,6 +421,173 @@ from fake data and scripted behaviour, so a UI developer can reproduce a state, 
 - Docs: a short README section: how KOW points at the mock (`MOSS_URL=http://127.0.0.1:8081`) and the scenario
   list.
 
+## Phase 12: accounts and sign-in (local passwords)
+
+Added 2026-10-29. The user chose real sign-in over an unauthenticated `X-Moss-User` stopgap: local passwords
+first, OIDC later (backlog). Moss will be reached from other machines soon; later it may run in one container
+with KOW, and as a microservice. So auth is a moss API checked against moss's database on every request (no
+self-contained tokens), and nothing depends on which origin serves the web UI.
+
+**Decisions to carry into every brief.** Items marked (proposed) were not answered by the user; confirm before
+the first brief is launched.
+
+- Profile == user: one `users` table. Separate profiles under one account come later. (proposed)
+- Usernames: 3-32 characters, lowercase letters, digits, `.`, `_`, `-`. Passwords: at least 12 characters, at
+  most 1024 bytes, no composition rules. (proposed)
+- Hashing: argon2id via `golang.org/x/crypto/argon2`, a new dependency (12.1 says so in its report). Parameters
+  at or above the OWASP minimum; the report states them.
+- Sessions: opaque 256-bit random token; only its SHA-256 hash is stored. Lifetime `MOSS_SESSION_TTL` (default
+  720h). Logout, password change and disabling a user revoke. The table is `auth_sessions`, not `sessions`:
+  `internal/playback/sessions` and `internal/server/sessions.go` already mean playback sessions.
+- Transports: `Authorization: Bearer <token>` for native clients; cookie `moss_session` (HttpOnly,
+  SameSite=Lax, Path=/) for the web. `Secure` is set when `MOSS_COOKIE_SECURE=true` (default false). Moss does
+  not trust forwarded headers in this phase; the TLS proxy operator sets the flag.
+- TLS: moss does not terminate TLS in this phase. Any non-loopback use goes behind a TLS reverse proxy; the
+  existing non-loopback startup warning stays and the README says so.
+- The loopback gates on `PATCH /api/v1/admin/config` and `GET /api/v1/admin/fs` stay as a second lock on top of
+  `requireAdmin`. Dropping them is a separate decision once sign-in has been used for a while. (proposed)
+- No rate limiter this phase. A failed login takes the same time for an unknown user as for a wrong password
+  (verify against a dummy hash). A real limiter goes to the backlog.
+- Spec first in each task, `x-status: proposed` until served, as in 10.10. The integrator bumps `info.version` and
+  `SpecVersion` at merge after re-reading the spec.
+- Phase 11's mock serves every new route from fixtures (fixed token, no real check); the mock contract test turns
+  red otherwise.
+- New env settings (`MOSS_SESSION_TTL`, `MOSS_COOKIE_SECURE`) get read-only rows in the settings registry.
+- Out of scope: vod's own authorizer (the signed link is only issued after the access check), OIDC, TV pairing,
+  tag-based permissions, separate profiles.
+
+Order is strictly sequential: tasks share the spec, the server wiring and the route snapshot.
+
+### 12.1 Users, credentials and auth sessions: store
+
+Packages: `internal/accounts/users` (model, store, service). Migration `0005_accounts.sql` (next free after
+0004), portable SQLite/Postgres:
+
+- `users(id TEXT PK, username TEXT NOT NULL UNIQUE, display_name TEXT NOT NULL, is_admin BOOLEAN NOT NULL DEFAULT
+  FALSE, disabled BOOLEAN NOT NULL DEFAULT FALSE, created_at BIGINT NOT NULL, updated_at BIGINT NOT NULL)`
+- `credentials(user_id TEXT PK, password_hash TEXT NOT NULL, updated_at BIGINT NOT NULL)`
+- `auth_sessions(id TEXT PK, user_id TEXT NOT NULL, token_hash TEXT NOT NULL UNIQUE, created_at BIGINT NOT NULL,
+  last_seen_at BIGINT NOT NULL, expires_at BIGINT NOT NULL, revoked_at BIGINT)` plus an index on `user_id`.
+
+Service: create user (validates the rules above, hashes the password), get by id and by username, list, set
+password, set admin, disable and enable, count users, create/lookup/revoke/revoke-all-for-user auth sessions.
+`Verify` compares in constant time and runs a dummy hash when the user does not exist. No HTTP in this task.
+Tests: store tests on `:memory:` SQLite via the `store_contract_test.go` pattern and, where the Postgres contract
+tests apply, the same cases there; rule validation; wrong, right and unknown-user verification; token stored only
+as a hash. Adds `golang.org/x/crypto`: say so in the report.
+
+### 12.2 Login, logout, me and identity context (after 12.1)
+
+Package `internal/accounts/auth` (`http.go` with `Routes(api.Router)`, service, middleware). Move the request
+identity to `internal/platform/identity` (`WithUser`, `UserFrom`) so `playback.UserID` can read it; keep the
+`playback.UserID` signature and its `local` fallback for now (12.5 removes it).
+
+- Middleware `Authenticate`: resolves the bearer token or the cookie to an enabled user and puts it in the
+  context. Unknown, expired, revoked or disabled gives no identity (the caller decides; 12.4 enforces). Updates
+  `last_seen_at` at most once a minute per session.
+- `POST /api/v1/auth/login` `{username, password}` returns 200 `{token, expires_at, user}` and sets the cookie.
+  Any failure, including a disabled user, is 401 `invalid_credentials` with one message.
+- `POST /api/v1/auth/logout` returns 204, revokes the presented session, clears the cookie.
+- `GET /api/v1/auth/me` returns the current user (`id`, `username`, `display_name`, `is_admin`); 401
+  `unauthenticated` without a session. New stable codes: `invalid_credentials`, `unauthenticated`.
+- Spec: routes, `User` and `LoginResponse` schemas, security schemes `bearerAuth` and `cookieAuth`. The global
+  `security` requirement is added in 12.4, not here.
+- Mock serves the three routes. Tests: login ok, wrong password, unknown user and disabled user answer
+  identically; logout revokes; expired and revoked rejected; cookie and bearer both work; the raw token is never
+  in the database; route snapshot updated.
+
+### 12.3 First-run setup (after 12.2)
+
+When `users` is empty at startup, moss logs a one-time setup code (random, held in memory only, new on every
+restart while still empty). When users exist, nothing is logged.
+
+- `GET /api/v1/auth/setup` returns `{needs_setup: bool}`; open.
+- `POST /api/v1/auth/setup` `{setup_code, username, display_name, password}` creates the first admin and returns
+  the same body as login (token, cookie). Wrong code: 403 `invalid_setup_code`. Users already exist: 409
+  `already_set_up`. Not loopback-only: the code is the guard, so a remote first run works.
+- README: a "Signing in" section (first run, bearer vs cookie, reverse proxy with TLS for non-loopback use,
+  `MOSS_SESSION_TTL`, `MOSS_COOKIE_SECURE`).
+- Mock serves both routes. Tests: setup once; a second attempt is 409; wrong code is 403 and creates nothing; the
+  code never appears in a response; no code logged when users exist; race of two concurrent setups creates one
+  admin.
+
+### 12.4 Protect the API (after 12.3)
+
+In `internal/server` (features do not change): every `/api/v1/*` route and every `/images/*` route requires an
+authenticated, enabled user (401 `unauthenticated`). Public: `/healthz`, `/metrics` (keeps its `adminToken`),
+`/video/*` (the signed link stays its only authority), `POST /api/v1/auth/login` and both `/api/v1/auth/setup`
+routes. `requireAdmin` now checks `is_admin` and answers 403 `forbidden` (new stable code) otherwise; admin
+routes keep their loopback gates.
+
+- Spec: global `security` (`bearerAuth` or `cookieAuth`), `security: []` on the public operations, `Unauthorized`
+  and `Forbidden` responses. The spec test checks that the public list in the spec matches the server's list.
+- Tests: a table test over the full route list (from the route snapshot) proving every non-public route answers
+  401 without credentials, and every `admin` route answers 403 for a non-admin and works for an admin; `/video`
+  with a valid link still plays without a session; unknown `/api/` paths still answer JSON 404 (401 first is
+  acceptable, state which).
+- Check the mock and the KOW-facing spec text: the mock stays unauthenticated by design.
+
+### 12.5 Per-user progress, playback and streams (after 12.4)
+
+Remove the `local` fallback and `playback.LocalUser`: `playback.UserID` returns the authenticated id (the
+middleware guarantees one on every route that uses it). Progress, continue-watching, playback start and the
+playback session registry then use the real user id; `GET /api/v1/admin/streams` and the dashboard `streams`
+section take `user.name` from the user's `display_name` (the registry stores the id; a lookup fills the name, and
+a deleted or unknown id shows the id). Existing `watch_progress` rows for `local` stay orphaned; that is fine
+while kownip has no prod.
+
+Tests: two users have independent progress and continue-watching; the playback session records the caller;
+streams show display names; a non-admin cannot read streams. Update the spec text that says the user is `local`
+for everyone (and remove the "until auth" note on `client`; `client.address` stays deferred and admin-only).
+
+### 12.6 User admin endpoints and password change (after 12.5)
+
+All admin routes below are tagged `admin` and need `is_admin`:
+
+- `GET /api/v1/admin/users` (cursor pagination), `POST /api/v1/admin/users` `{username, display_name, password,
+  is_admin}`, `GET /api/v1/admin/users/{id}`, `PATCH /api/v1/admin/users/{id}` (`display_name`, `is_admin`,
+  `disabled`, `password` to reset). Disabling a user or resetting a password revokes all of that user's
+  sessions.
+- Refuses to leave zero enabled admins (demote, disable): 409 `last_admin`. Duplicate username: 409
+  `username_taken`. Bad username or password: 400 `invalid_user` with details naming the field.
+- Self-service `POST /api/v1/auth/password` `{current_password, new_password}`: 204, wrong current password is
+  401 `invalid_credentials`, revokes the user's other sessions and keeps the current one.
+- Mock serves all of them. Tests: last-admin guard (including self-demotion), sessions revoked on disable and on
+  reset, duplicate username, rule validation, a non-admin gets 403 `forbidden`, password hash never serialized.
+
+### 12.7 Access grants: store and admin endpoints (after 12.6)
+
+Migration `0006_access_grants.sql`: `access_grants(user_id TEXT NOT NULL, scope_type TEXT NOT NULL CHECK
+(scope_type IN ('library')), scope_id TEXT NOT NULL, created_at BIGINT NOT NULL, PRIMARY KEY (user_id,
+scope_type, scope_id))`. Package `internal/accounts/access` (store, service, `Allowed(ctx, userID, libraryID)`,
+`Libraries(ctx, userID)`, both treating admins as allowed everywhere). No enforcement in this task.
+
+- `GET /api/v1/admin/users/{id}/grants` returns `{library_ids: []}`; `PUT` replaces the set (unknown library: 404
+  `not_found`, nothing changes). Deleting a library also removes its grants in the same transaction (add
+  `access_grants` to the library delete, task 3.1's code in `internal/catalog`; stay within that one function
+  and say so in the report).
+- Mock serves both. Tests: replace semantics, unknown library, admin implicit access, library delete removes
+  grants, user delete/disable behaviour stated.
+
+### 12.8 Enforce grants (after 12.7)
+
+A non-admin sees only granted libraries; everything else behaves as if it does not exist (404 `not_found`,
+never 403). Each consumer defines a small interface for the check (features do not import `accounts/access`;
+`internal/app` wires it). Cover:
+
+- library list and `GET /api/v1/libraries/{id}`, and the write routes (scan, metadata refresh, PATCH, DELETE are
+  `admin`-gated already; confirm)
+- `GET /api/v1/libraries/{id}/titles` including the `q` search filter, movie, series, season and episode
+  detail, and the `/images/*` routes of items in an ungranted library
+- `POST /api/v1/items/{id}/playback` (check before any link is issued), progress GET/PUT/DELETE, and
+  `GET /api/v1/continue-watching` (filter out entries from ungranted libraries)
+- `/api/v1/activity` and jobs: admin-only already or library-scoped? State what each does and test it.
+
+Tests: for a user with no grants, every route above answers 404 (a table over the route list); a grant makes the
+library visible and playable; revoking hides it again; admin sees everything; continue-watching omits revoked
+libraries; no existence leak (same 404 body for missing and ungranted ids). Mock serves the same filtering for its
+fixture user.
+
 ## Verification debt
 
 - TMDB fixtures in `internal/catalog/metadata/tmdb/testdata` were written from memory. Run the skipped live
@@ -422,10 +598,9 @@ from fake data and scripted behaviour, so a UI developer can reproduce a state, 
 
 ## Backlog (decided, do not build)
 
-- Accounts: `users`, `credentials`, `identities`, opaque revocable sessions (bearer for native, HttpOnly cookie
-  for web, one middleware), first-run admin setup, multiple admins, OIDC, TV pairing code. Access grants
-  `(user, scope_type, scope_id)` with `scope_type=library` only; owned by `accounts/access`; enforced in
-  browse/search filters, detail, playback start (404 not 403), progress, and the vod Authorizer.
+- Accounts beyond Phase 12: OIDC (`identities`), TV pairing code, a login rate limiter, dropping the loopback
+  gates, separate profiles under one account. Local passwords, sessions, first-run setup, multiple admins and
+  library grants are Phase 12 (decided 2026-10-29). The vod Authorizer stays with vod.
 - Tag-based permissions (`scope_type='tag'`).
 - Radarr-style configurable naming formats (parser stays behind its function seam).
 - Automatic metadata refresh after a scan (leave the seam in `app`, keep it disabled).
