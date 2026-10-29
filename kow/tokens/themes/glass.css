@@ -1,0 +1,108 @@
+/* The glass theme: the current KOW look expressed as the material contract. Every value aliases the
+   token or copies the literal its component uses today, so computed values are unchanged. A theme
+   only sets --mat-<role>-<property>; the property list and roles live in web/src/materials/materials.ts
+   and MATERIALS.md. Glass is the chrome layer; Surface is the content layer. Never glass on glass. */
+
+:root[data-theme="glass"],
+:root:not([data-theme]) {
+  /* bar: the floating header. A darker glass than the rail, with a drop shadow. */
+  --mat-bar-fill: var(--glass-bar);
+  --mat-bar-base: transparent;
+  --mat-bar-blur: var(--glass-blur);
+  --mat-bar-line: var(--glass-line);
+  --mat-bar-edge: var(--glass-edge);
+  --mat-bar-shadow: 0 16px 40px -20px rgba(0, 0, 0, 0.6);
+  --mat-bar-radius: var(--radius-chrome);
+  --mat-bar-fallback: var(--glass-bar-fallback);
+
+  /* rail: the sidebar and the phone tab bar, including the lit item and its capsule. */
+  --mat-rail-fill: var(--glass);
+  --mat-rail-base: transparent;
+  --mat-rail-blur: var(--glass-blur);
+  --mat-rail-line: var(--glass-line);
+  --mat-rail-edge: var(--glass-edge);
+  --mat-rail-shadow: none;
+  --mat-rail-radius: var(--radius-chrome);
+  --mat-rail-fallback: var(--glass-fallback);
+
+  /* menu: dropdowns and the confirmation dialog. Heavy glass, so the backdrop only tints it. */
+  --mat-menu-fill: var(--glass-heavy);
+  --mat-menu-base: var(--glass-heavy-base);
+  --mat-menu-blur: var(--glass-heavy-blur);
+  --mat-menu-line: var(--glass-line);
+  --mat-menu-edge: var(--glass-edge);
+  --mat-menu-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
+  --mat-menu-radius: var(--radius-chrome);
+  --mat-menu-fallback: var(--glass-fallback);
+
+  /* sheet: the side drawer. The menu's heavy glass at panel radius. */
+  --mat-sheet-fill: var(--glass-heavy);
+  --mat-sheet-base: var(--glass-heavy-base);
+  --mat-sheet-blur: var(--glass-heavy-blur);
+  --mat-sheet-line: var(--glass-line);
+  --mat-sheet-edge: var(--glass-edge);
+  --mat-sheet-shadow: var(--shadow-float);
+  --mat-sheet-radius: var(--radius-panel);
+  --mat-sheet-fallback: var(--glass-fallback);
+
+  /* toast: toasts, tooltips and the phone's floating toolbar group. The lighter menu glass. */
+  --mat-toast-fill: var(--glass-menu);
+  --mat-toast-base: var(--glass-menu-base);
+  --mat-toast-blur: var(--glass-blur);
+  --mat-toast-line: var(--glass-line);
+  --mat-toast-edge: var(--glass-edge);
+  --mat-toast-shadow: 0 16px 40px rgba(0, 0, 0, 0.5);
+  --mat-toast-radius: var(--radius-nested);
+  --mat-toast-fallback: var(--glass-fallback);
+
+  /* control: the lit small surfaces inside chrome: tab and rail capsules, icon buttons, the search
+     field, the avatar. The role is the base fill; hover and selection are stronger states. */
+  --mat-control-fill: var(--glass);
+  --mat-control-base: transparent;
+  --mat-control-blur: var(--glass-blur);
+  --mat-control-line: var(--glass-line);
+  --mat-control-edge: var(--glass-edge);
+  --mat-control-shadow: none;
+  --mat-control-radius: var(--radius-control);
+  --mat-control-fallback: var(--glass-fallback);
+
+  /* panel: content panels (Surface panel, Panel). No blur, no shadow. */
+  --mat-panel-fill: var(--surface-fill);
+  --mat-panel-base: var(--surface-base);
+  --mat-panel-blur: none;
+  --mat-panel-line: var(--surface-line);
+  --mat-panel-edge: var(--surface-edge);
+  --mat-panel-shadow: none;
+  --mat-panel-radius: var(--radius-panel);
+  --mat-panel-fallback: var(--surface);
+
+  /* tile: stat tiles and posters: the panel material at tile radius. */
+  --mat-tile-fill: var(--surface-fill);
+  --mat-tile-base: var(--surface-base);
+  --mat-tile-blur: none;
+  --mat-tile-line: var(--surface-line);
+  --mat-tile-edge: var(--surface-edge);
+  --mat-tile-shadow: none;
+  --mat-tile-radius: var(--radius-tile);
+  --mat-tile-fallback: var(--surface);
+
+  /* pending: "not available yet". Dashed, transparent and deliberately unlit. */
+  --mat-pending-fill: transparent;
+  --mat-pending-base: transparent;
+  --mat-pending-blur: none;
+  --mat-pending-line: var(--surface-line);
+  --mat-pending-edge: transparent;
+  --mat-pending-shadow: none;
+  --mat-pending-radius: var(--radius-tile);
+  --mat-pending-fallback: transparent;
+
+  /* well: a nested content row inside a panel or glass, one step darker than its parent. */
+  --mat-well-fill: var(--well);
+  --mat-well-base: transparent;
+  --mat-well-blur: none;
+  --mat-well-line: transparent;
+  --mat-well-edge: transparent;
+  --mat-well-shadow: none;
+  --mat-well-radius: var(--radius-nested);
+  --mat-well-fallback: var(--ground);
+}

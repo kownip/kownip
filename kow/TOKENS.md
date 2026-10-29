@@ -93,6 +93,8 @@ Open:
 
 ## Glass for chrome, Surface for content
 
+The typed material contract — roles, token names and how to add a theme — is in `MATERIALS.md`.
+
 Two materials, split by layer, following Apple's Liquid Glass guidance: the
 material belongs to the navigation layer that floats above the content, and
 content (tables, panels, rows) stays off it. Both are defined in
