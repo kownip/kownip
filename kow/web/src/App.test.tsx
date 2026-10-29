@@ -130,10 +130,10 @@ test('redirects / to the dashboard and marks the current link', () => {
   expect(within(nav).getByRole('link', { name: 'Libraries' })).not.toHaveAttribute('aria-current')
 })
 
-test('a placeholder route renders its title and an honest line', () => {
+test('the api docs route renders the real page, not a placeholder', () => {
   renderAt('/api-docs')
   expect(screen.getByRole('heading', { name: 'API docs' })).toBeInTheDocument()
-  expect(screen.getByText('Not built yet.')).toBeInTheDocument()
+  expect(screen.queryByText('Not built yet.')).not.toBeInTheDocument()
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'API docs' })).toHaveAttribute('aria-current', 'page')
 })
