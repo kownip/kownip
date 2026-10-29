@@ -184,6 +184,73 @@ func TestSelectImageSubtitleUnavailable(t *testing.T) {
 	}
 }
 
+func pgsTrack(index, number int, lang, raw string) vodengine.Track {
+	tr := track(index, number, vodengine.TrackSubtitle, "hdmv_pgs_subtitle", lang)
+	tr.SubtitleFormat = "pgs"
+	tr.RawSubtitle = raw
+	return tr
+}
+
+func TestSelectPGSChosenWhenRawRouteExists(t *testing.T) {
+	info := testInfo(
+		track(0, 1, vodengine.TrackVideo, "h264", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+		pgsTrack(2, 1, "eng", "sub-t1.sup"),
+	)
+	var served vodengine.Target
+	canServe := func(_ *vodengine.MediaInfo, tg vodengine.Target) (vodengine.Verdict, error) {
+		served = tg
+		return vodengine.Verdict{OK: true}, nil
+	}
+	sel, err := Select(info, testCaps(), testProfile(), Preferences{SubtitleMode: "on", SubtitleLanguages: []string{"eng"}}, QualityOriginal, 0, canServe)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.Subtitle != 1 || served.Subtitle != 0 {
+		t.Fatalf("subtitle = %d, target subtitle = %d, want 1 and 0", sel.Subtitle, served.Subtitle)
+	}
+}
+
+func TestSelectTextBeatsPGSInSameLanguage(t *testing.T) {
+	info := testInfo(
+		track(0, 1, vodengine.TrackVideo, "h264", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+		pgsTrack(2, 1, "eng", "sub-t1.sup"),
+		track(3, 2, vodengine.TrackSubtitle, "subrip", "eng"),
+	)
+	info.Tracks[3].SubtitleFormat = "srt"
+	sel := selectOK(t, info, Preferences{SubtitleMode: "on", SubtitleLanguages: []string{"eng"}})
+	if sel.Subtitle != 2 {
+		t.Fatalf("subtitle = %d, want the text track 2", sel.Subtitle)
+	}
+}
+
+func TestSelectPGSWithoutRawRouteSkipped(t *testing.T) {
+	info := testInfo(
+		track(0, 1, vodengine.TrackVideo, "h264", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+		pgsTrack(2, 1, "eng", ""),
+	)
+	sel := selectOK(t, info, Preferences{SubtitleMode: "on", SubtitleLanguages: []string{"eng"}})
+	if sel.Subtitle != 0 {
+		t.Fatalf("subtitle = %d, want 0", sel.Subtitle)
+	}
+}
+
+func TestSelectVobSubStaysUnavailable(t *testing.T) {
+	info := testInfo(
+		track(0, 1, vodengine.TrackVideo, "h264", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+		track(2, 1, vodengine.TrackSubtitle, "dvd_subtitle", "eng"),
+	)
+	info.Tracks[2].SubtitleFormat = "vobsub"
+	sel := selectOK(t, info, Preferences{SubtitleMode: "on", SubtitleLanguages: []string{"eng"}})
+	want := []UnavailableTrack{{Type: "subtitle", Number: 1, Reason: string(vodengine.ReasonSubtitleImageBased)}}
+	if sel.Subtitle != 0 || !reflect.DeepEqual(sel.Unavailable, want) {
+		t.Fatalf("subtitle = %d, unavailable = %#v, want 0 and %#v", sel.Subtitle, sel.Unavailable, want)
+	}
+}
+
 func TestSelectVideoCodecAndSize(t *testing.T) {
 	info := testInfo(
 		track(0, 1, vodengine.TrackVideo, "hevc", "und"),

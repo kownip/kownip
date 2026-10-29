@@ -2207,17 +2207,21 @@ components:
             subtitle: { type: integer }
         subtitle:
           description: |
-            A complete .ass document for libass. Only ASS and SSA tracks in
-            Matroska or WebM get one; otherwise null. It is also null for a
-            track burned into the picture (`transcode_reason: burn_subtitle`).
+            The chosen subtitle track as a file the client renders itself:
+            `format: ass` is a complete .ass document for libass (ASS and SSA
+            tracks in Matroska or WebM), `format: pgs` is a raw .sup stream
+            for a bitmap renderer (PGS tracks in Matroska). Otherwise null,
+            so a client that cannot render a format ignores the object. It
+            is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
             A transcoded stream with a selected text track keeps its document:
             it is served from the source file, next to the manifest.
           oneOf:
             - type: "null"
             - type: object
-              required: [number, codec, url]
+              required: [number, format, codec, url]
               properties:
                 number: { type: integer }
+                format: { type: string, enum: [ass, pgs] }
                 codec: { type: string }
                 language: { type: string }
                 url: { type: string }
