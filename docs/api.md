@@ -76,6 +76,21 @@ accepted. Moss never deletes files in the old directory; vod owns its contents,
 and cached finished segments stay where they are. Writes are accepted only from a loopback address (`403
 loopback_only`) until accounts exist.
 
+## Metrics history
+
+`GET /api/v1/admin/metrics?window=&step=` serves the last day of process samples. The
+sampler writes one sample every 10 seconds into an in-memory ring of 8,640 slots, so
+history is lost on restart; `server.started_at` on the dashboard says when the server
+started. `window` is a Go duration, 24 hours at most, and `step` is one of `10s`, `30s`,
+`1m`, `5m`. A coarser step averages the samples in each bucket on the server. An
+invalid step is `400 invalid_step`.
+
+`cpu.process_pct` covers the moss process and its live children, which is where ffmpeg
+runs through vod, in percent of one core. `cpu.host_pct` is the whole machine and is
+omitted when the host reading fails. `net.out_bytes_per_s` counts only media bytes moss
+sent on `/video/`, not the network card. A bucket with no sample is `null`. The same
+process CPU total is exposed on `/metrics` as `moss_process_cpu_seconds_total`.
+
 ## Validate
 
 ```sh

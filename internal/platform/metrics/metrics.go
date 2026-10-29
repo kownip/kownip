@@ -9,6 +9,7 @@ package metrics
 import (
 	"bytes"
 	"fmt"
+	"math"
 	"net/http"
 	"slices"
 	"sort"
@@ -80,6 +81,14 @@ func (r *Registry) NewGauge(name, help string) *Gauge {
 	g := &Gauge{desc: desc{name, help, "gauge", nil}}
 	r.register(g)
 	return g
+}
+
+// NewFloatCounter registers an unlabelled counter that holds a float, for a
+// total kept by another source in fractional units such as CPU seconds.
+func (r *Registry) NewFloatCounter(name, help string) *FloatCounter {
+	c := &FloatCounter{desc: desc{name, help, "counter", nil}}
+	r.register(c)
+	return c
 }
 
 func (r *Registry) register(c collector) {
@@ -255,6 +264,20 @@ func (g *Gauge) describe() desc { return g.desc }
 
 func (g *Gauge) write(b *bytes.Buffer) {
 	fmt.Fprintf(b, "%s %d\n", g.name, g.v.Load())
+}
+
+// FloatCounter is a counter that holds a float. Set replaces the value and
+// must be given a total that never decreases.
+type FloatCounter struct {
+	desc
+	bits atomic.Uint64
+}
+
+func (c *FloatCounter) Set(v float64)  { c.bits.Store(math.Float64bits(v)) }
+func (c *FloatCounter) describe() desc { return c.desc }
+
+func (c *FloatCounter) write(b *bytes.Buffer) {
+	fmt.Fprintf(b, "%s %s\n", c.name, formatFloat(math.Float64frombits(c.bits.Load())))
 }
 
 // Histogram counts observations into buckets and keeps their sum. Buckets are

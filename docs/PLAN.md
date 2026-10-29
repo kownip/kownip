@@ -40,7 +40,7 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 10.4 Job queue and the `queued` state (KOW item 2; pause and resume landed with it)
 - [x] 10.5 Dashboard `resources` and `metadata_providers` (KOW item 5)
 - [x] 10.6 Media bytes-served counter on `/video/` (shared by 10.7 and 10.8)
-- [ ] 10.7 Metrics history ring (KOW item 9; after 10.6)
+- [x] 10.7 Metrics history ring (KOW item 9; after 10.6)
 - [ ] 10.8 Playback sessions and active streams (KOW item 8; after 10.6; 8a then 8b)
 - [ ] 10.9 Directory browser `GET /api/v1/admin/fs` (KOW item 10; blocked on question 3)
 - [x] 10.10 Runtime settings API: `GET`/`PATCH /api/v1/admin/config` (decided 2026-10-28; auth seam, loopback-only writes)

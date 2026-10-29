@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/admin/dashboard"
+	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
@@ -32,7 +33,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.19.0"
+const SpecVersion = "0.20.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -52,6 +53,7 @@ func New(a *app.App) *Server {
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).Routes(mux)
 	a.Activity.Routes(mux)
 	settings.New(a.Settings, log).Routes(adminRouter{mux})
+	metricshistory.New(a.History, log).Routes(adminRouter{mux})
 	dashboard.New(dashboard.Sources{
 		Ping:          a.DB.PingContext,
 		Libraries:     a.Store.ListLibraries,
