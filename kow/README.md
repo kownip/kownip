@@ -8,8 +8,10 @@ clients are planned as separate `nip-*` projects (**N**etwork **I**nterface for
 
 ## Status
 
-Early. The scope is still being decided. The web client is scaffolded (app shell,
-typed moss API client, a Libraries page); the other pages are placeholders.
+Early. The scope is still being decided. The web client has an app shell, a typed moss
+API client, and the Dashboard, Libraries (with library items), Jobs (with job detail),
+Settings and API docs pages. Inspector, Policy, Acquisition, Users and Logs are
+placeholders.
 
 ## Getting started
 

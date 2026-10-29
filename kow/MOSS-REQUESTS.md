@@ -1,7 +1,9 @@
 # Work spec for moss: dashboard and libraries
 
-Status 2026-10-29: moss spec 0.23.0 is pinned. Every item below has landed in moss
-except 10 (directory browser, moss task 10.9); the tables are not yet updated.
+Status 2026-10-29: moss spec 0.23.0 is pinned (moss is at 0.25.0). Checked against the
+pinned spec: items 1, 2, 3, 5, 8, 9 and 11 are in it; 10 (directory browser, moss task
+10.9) is not; 4, 6 and 7 were not rechecked. The sections below keep the original
+request text; the summary table shows the current state.
 
 Status: draft, for the moss side. Checked against moss spec 0.6.0 (pinned in
 `api/moss-openapi.yaml`, see `api/PIN.md`) on 2026-10-28. Each item says what is
@@ -17,23 +19,23 @@ green, and tell KOW to refresh the pin.
 
 ## Summary
 
-| # | Request | State in 0.6.0 | Dashboard placeholder |
+| # | Request | State in 0.23.0 | Dashboard placeholder |
 |---|---|---|---|
 | 1 | Per-library counts | Done, in the dashboard as `library_counts` | none |
-| 1 | Per-library size (`size_bytes`) | Open | Library size |
-| 2 | `queued` job state | Open | none |
-| 3 | Progress totals for every phase | Open | none |
+| 1 | Per-library size (`size_bytes`) | In 0.23.0 | none (Libraries Size column wired) |
+| 2 | `queued` job state | In 0.23.0 | none |
+| 3 | Progress totals for every phase | In 0.23.0 (`phase_done`, `phase_total`) | none |
 | 4 | Library write scope | Open (questions) | none |
 | 5 | Dashboard: `server` | Done | none |
-| 5 | Dashboard: `resources` (disk, memory) | Open | Disk free |
-| 5 | Dashboard: `metadata_providers` | Open | Metadata providers |
-| 5 | Dashboard: `jobs.queued`, cap on `failed` | Open | none |
-| 6 | Spec fixes | `ActivityEvent.time` done; the rest open | none |
+| 5 | Dashboard: `resources` (disk, memory) | In 0.23.0 | Disk free (KOW not yet wired) |
+| 5 | Dashboard: `metadata_providers` | In 0.23.0 | Metadata providers (KOW not yet wired) |
+| 5 | Dashboard: `jobs.queued`, cap on `failed` | In 0.23.0 (`failed_total`) | none |
+| 6 | Spec fixes | `ActivityEvent.time` done; the rest not rechecked | none |
 | 7 | Library settings | Not requested | none |
-| 8 | Active streams (who, what, how) | Open | Playing now |
-| 9 | Metrics history (CPU, bandwidth) | Open | CPU and bandwidth graph |
+| 8 | Active streams (who, what, how) | In 0.23.0 (`/admin/streams`) | Playing now (KOW not yet wired) |
+| 9 | Metrics history (CPU, bandwidth) | In 0.23.0 (`/admin/metrics`) | CPU and bandwidth graph (KOW not yet wired) |
 | 10 | Directory browser for library roots | Not in spec | none (upgrade for Add library) |
-| 11 | Transcode work folder setting | Exists in the settings registry; read-only | none |
+| 11 | Transcode work folder setting | Writable in 0.23.0 | none |
 
 ## 1. Per-library counts and size
 
