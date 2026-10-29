@@ -15,6 +15,7 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/admin/dashboard"
+	"github.com/kownip/moss/internal/admin/fs"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/admin/streams"
@@ -56,6 +57,7 @@ func New(a *app.App) *Server {
 	a.Activity.Routes(mux)
 	settings.New(a.Settings, log).Routes(adminRouter{mux})
 	metricshistory.New(a.History, log).Routes(adminRouter{mux})
+	fs.New(log).Routes(adminRouter{mux})
 	streamsSection := streams.New(sessionViews{a.Sessions}, log,
 		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
 	streamsSection.Routes(adminRouter{mux})

@@ -129,6 +129,26 @@ omitted, never sent as zero.
 The client address is not reported: it waits for accounts and auth. The sessions are in memory,
 so a restart forgets them.
 
+## Directory browser
+
+`GET /api/v1/admin/fs?path=` lists one directory of the host's filesystem, so KOW's Add library
+drawer can pick a `root_path` from a list. `path` is omitted to mean `/`. The answer is `path`
+(cleaned, with symlinks and `..` resolved), `parent` (null at `/`), `entries` (the subdirectories
+sorted by name, each `{name, path}`) and `truncated`.
+
+- Directories only. No file names, sizes, contents or timestamps, and nothing is written.
+- One directory is read per request, with no recursion. At most 1000 entries are returned.
+  `truncated` is true when a subdirectory beyond the cap exists; it is not a count. To narrow
+  the listing, request a child's `path`. There is no name filter yet.
+- A symlink to a directory is listed under its link name with its resolved `path`, the value to
+  send back as `root_path`. A broken link or a link to a file is skipped.
+- Errors: `400 invalid_path` (relative, empty or containing a NUL byte), `404 path_not_found`,
+  `400 not_a_directory`, `403 permission_denied` (the directory cannot be read).
+- The whole filesystem can be browsed. The Docker mounts are the effective allowlist, since moss
+  only sees what the container has mounted. The endpoint is admin-tagged and loopback-only
+  (`403 loopback_only`) until accounts exist, like `PATCH /api/v1/admin/config`, and unlike the
+  settings GET it is gated on read too: it exposes the host's directory names.
+
 ## Validate
 
 ```sh
