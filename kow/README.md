@@ -2,16 +2,16 @@
 
 **K**ownip **O**perations **W**ebportal. A web app for managing the moss media
 server and its server-side data (library, formats, metadata), in the style of
-sonarr, radarr and seerr. It is for the person running the server. Playback
-clients are planned as separate `nip-*` projects (**N**etwork **I**nterface for
-**P**layback), though whether any viewing lives here is not yet decided.
+sonarr, radarr and seerr. It has two apps in one repo: the viewing client at
+`/app/` (browse, title detail, player) and the admin portal at `/admin/` for the
+person running the server.
 
 ## Status
 
-Early. The scope is still being decided. The web client has an app shell, a typed moss
-API client, and the Dashboard, Libraries (with library items), Jobs (with job detail),
-Settings and API docs pages. Inspector, Policy, Acquisition, Users and Logs are
-placeholders.
+Early. The admin portal has an app shell, a typed moss API client, and the Dashboard,
+Libraries (with library items), Jobs (with job detail), Settings, Users and API docs pages.
+Inspector, Policy, Acquisition and Logs are placeholders. The client has sign-in and an
+empty Home; browse and the player are next (see PLAN.md, Phase 3).
 
 ## Getting started
 
@@ -21,22 +21,23 @@ React, TypeScript and Vite with plain CSS. Node 22 and npm.
 
 ### Install
 
-From `web/`: `npm install`.
+From the repo root: `npm install` (one install covers every workspace).
 
 ### Build, test, run
 
 <!-- Exact commands. These must match the ones in AGENTS.md. -->
 
-- Build: `npm run build` (output in `web/dist/`)
+- Build: `npm run build` (output in `dist/app/` and `dist/admin/`)
 - Test: `npm test`
-- Run: `npm run dev`
+- Run: `npm run dev` (admin) or `npm run dev:app` (client)
 
-All from `web/`. Lint is `npm run lint`; regenerate API types with `npm run gen:api`.
+All from the repo root. Lint is `npm run lint`; regenerate API types with `npm run gen:api`.
 
 ## Project layout
 
-- `web/`: the KOW web client (React, TypeScript, Vite, plain CSS)
-- `tokens/`: design tokens
+- `apps/admin/`: the admin portal, served at `/admin/`
+- `apps/app/`: the viewing client, served at `/app/`
+- `packages/shared/`: components, tokens, styles and sign-in shared by both apps
 - `api/`: the pinned moss OpenAPI spec
 - `design/`: approved prototypes
 

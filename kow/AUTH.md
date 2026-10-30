@@ -1,9 +1,10 @@
 # Auth in KOW
 
-moss is the only authority. KOW and the `nip-*` web client are thin clients of three moss endpoints and share
-no auth code. They ship on one origin, so they share the `moss_session` cookie.
+moss is the only authority. The client (`/app/`) and the admin portal (`/admin/`) are thin clients of the same moss
+endpoints and share one implementation, `@kow/shared`. They ship on one origin, so they share the `moss_session`
+cookie: signing in at either signs in at both.
 
-## The contract (what nip can rely on)
+## The contract (what both apps rely on)
 
 - **Credential.** The web UI uses the HttpOnly `moss_session` cookie that `POST /api/v1/auth/login` sets. The
   token in the login response is ignored and nothing is kept in JS storage. (Native clients use the bearer token.)
@@ -20,16 +21,24 @@ no auth code. They ship on one origin, so they share the `moss_session` cookie.
 
 ## KOW specifics
 
-- Admins only. `is_admin: false` shows "Admins only" with a sign-out button instead of the app.
+- The client lets any signed-in user in (`RequireAuth`); what they may see is moss's call per library. Its Home
+  links to `/admin/` only for an admin.
+- The admin portal is admins only (`RequireAuth admin`). `is_admin: false` shows "Admins only" with a sign-out
+  button instead of the app, even at a direct `/admin/` URL.
 - KOW has no signup, forgot-password or invite flow. An admin creates and resets accounts on the Users page.
-- Code: `web/src/api/auth.tsx` (client and `AuthProvider`), `components/RequireAuth.tsx` (the gate),
-  `components/AuthCard.tsx`, `pages/Login.tsx` and `pages/Setup.tsx` (the screens), `App.tsx` (`AuthRoutes`).
+- Code, shared (`packages/shared/src`): `api/auth.tsx` (client and `AuthProvider`), `components/RequireAuth.tsx`
+  (the gate; `admin` makes it admins only), `components/AuthCard.tsx`, `components/Login.tsx` (`home` is where a
+  sign-in lands, `setupPath` is the first-run page, omitted where there is none) and `api/request.ts`
+  (`ApiError`, the unauthenticated hook). Admin only: `apps/admin/src/pages/Setup.tsx` and `App.tsx` (`AuthRoutes`).
+  The client's routes are in `apps/app/src/App.tsx`.
+- Routes are hash routes under the app's path: `/admin/#/login?next=...`, `/app/#/login`. `next` is the part
+  after the `#`.
 - The cookie is `SameSite=Lax`, so it is not sent if `apiBase` in `config.json` points at another site.
 
 ## First run
 
 A server with no accounts has nobody to sign in. `GET /api/v1/auth/setup` answers `{needs_setup}`; while it is
-true the login page sends the visitor to `/setup`. The setup page takes the one-time setup code from the
+true the admin login page sends the visitor to `/setup` (the client has no setup page). The setup page takes the one-time setup code from the
 server's startup log (or the code the operator configured), a username, a display name and a password, and
 `POST /api/v1/auth/setup` creates the first administrator and signs them in. 403 `invalid_setup_code` is a wrong
 code; 409 `already_set_up` means someone finished first, so the page goes to `/login`. The page checks the
@@ -40,7 +49,7 @@ when it does not apply.
 
 - The server enforces auth: every `/api/v1/*` route answers 401 `unauthenticated` without a session, and admin
   routes answer 403 `forbidden` to a non-admin.
-- Change password: the account menu opens `PasswordDrawer` (`components/PasswordDrawer.tsx`) for any signed-in
+- Change password: the account menu opens `PasswordDrawer` (`apps/admin/src/components/PasswordDrawer.tsx`) for any signed-in
   person. It posts `current_password` and `new_password` to `POST /api/v1/auth/password` after checking the new
   one (12 characters or more, matches the confirmation, differs from the current one). 401 `invalid_credentials`
   is a wrong current password and shows beside that field; wrong guesses count toward the same limit as sign-in

@@ -463,6 +463,19 @@ order (api, auth and Login first) would have made shared import files still in a
 - `TOKENS.md`, `PAGES.md`, `MATERIALS.md`, `README.md`: fix paths.
 - Done when: a fresh agent reading `AGENTS.md` finds the right folders and commands.
 
+**Result (2026-10-30, done, not committed).** Branch `workspaces`.
+
+- `AGENTS.md`: the "viewing is undecided" paragraph is replaced by the two-app description;
+  layout, commands (root, `dev:app`, `gen:api` target), the boundary rules and the shared-component
+  paths are rewritten for `apps/admin`, `apps/app` and `packages/shared`.
+- `README.md`: overview, status, install, commands and layout.
+- `AUTH.md`: one sign-in shared by both apps, the client versus admin gate, code locations,
+  hash-route `next`, setup page admin-only.
+- `MATERIALS.md`, `TOKENS.md`, `MOTION.md`, `PAGES.md`: paths moved to `packages/shared/src/...` and
+  `apps/admin/...`; `PAGES.md` says it is the admin page recipe.
+- Left alone: `MOSS-REQUESTS.md` (uncommitted edits of the user's, plus item 17) still has some `web/src`
+  paths from before the move; `DISCUSSION.md` keeps history as written.
+
 ## Order and parallelism
 
 10, 11, 12, 13, 14, 15 run in sequence. Steps 11 and 12 touch nearly every file, so

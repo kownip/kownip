@@ -1,7 +1,10 @@
 # Building a page in KOW
 
-The Libraries page is the reference, and Jobs (`web/src/pages/Jobs.tsx`) is the second page
-built the same way, so read both. Read `web/src/pages/Libraries.tsx` and
+This is the recipe for admin pages (`apps/admin`). The client (`apps/app`) will get its own once its
+browse screens exist; it shares the tokens, materials and components in `@kow/shared`.
+
+The Libraries page is the reference, and Jobs (`apps/admin/src/pages/Jobs.tsx`) is the second page
+built the same way, so read both. Read `apps/admin/src/pages/Libraries.tsx` and
 `TOKENS.md` before starting a page. The rules below are what carried over from it.
 
 ## Shape of a page
@@ -22,7 +25,7 @@ built the same way, so read both. Read `web/src/pages/Libraries.tsx` and
 
 ## Form pages (Settings)
 
-`web/src/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
+`apps/admin/src/pages/Settings.tsx` is the reference for a page that edits values instead of listing rows. It
 is not a table page, so it has no toolbar: a title, one lead line, then `Tabs` (`components/Tabs`) drawn like the phone tab bar (a glass capsule with one lit capsule sliding under the chosen tab), one
 tab per area, kept in the `?area=` query so a reload keeps it. The open area is a label column (title and a short description, sticky on desktop) beside a `Surface` panel of
 rows; at 1100px and below the label stacks above the panel. A row is the name, moss's description, the
@@ -54,11 +57,11 @@ key and where the value comes from on the left, and the control on the right (un
 - **Refresh interval** is how often the lists and the dashboard ask moss again; it does not touch a
   running job's log, which keeps its own faster poll, or the settings list.
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
-  `web/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
+  `apps/admin/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
 ## Item pages (a library's contents)
 
-`web/src/pages/LibraryItems.tsx` (route `/libraries/:id`) is the reference for a page that shows what is
+`apps/admin/src/pages/LibraryItems.tsx` (route `/libraries/:id`) is the reference for a page that shows what is
 inside something as a wall of art. It opens from the Libraries page: the row menu's "Open library", or
 Enter and a tap on a row; a double-click opens the edit drawer, which is reachable only in select
 mode because a plain click leaves the list. The same menu's "Get info…" opens a
@@ -87,7 +90,7 @@ confirmation dialog.
 
 ## Job pages
 
-`web/src/pages/JobPage.tsx` (route `/jobs/:id`) is the page for one job, replacing the old `JobDrawer`
+`apps/admin/src/pages/JobPage.tsx` (route `/jobs/:id`) is the page for one job, replacing the old `JobDrawer`
 side drawer. Opening a job from the Jobs page (a click on a row, Enter, or the row menu's "Open job")
 navigates here.
 
@@ -114,13 +117,13 @@ the mode.
 
 ## API docs
 
-`web/src/pages/ApiDocs.tsx` (route `/api-docs`) is a long reading page for the pinned moss
+`apps/admin/src/pages/ApiDocs.tsx` (route `/api-docs`) is a long reading page for the pinned moss
 contract: one scrolling column of sections with a sticky outline beside it. It is not a form or a
 table page, so it has no toolbar: a title, a short header band (spec title, version, servers, the
 pinned-contract note), then the reference itself.
 
-- Data comes from `web/src/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
-  `npm run gen:docs` (`web/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
+- Data comes from `apps/admin/src/api/openapi.json`, a JSON copy of `api/moss-openapi.yaml` written by
+  `npm run gen:docs` (`apps/admin/scripts/gen-openapi.mjs`, build-time `js-yaml` only). The page never
   hand-maintains an endpoint list; a changed spec only needs regenerating, and the JSON is committed
   like `schema.d.ts`. `resolveJsonModule` is on in `tsconfig.app.json` for that import.
 - The pure logic lives in `pages/apiDocsModel.ts` (collect, group, search, `$ref` resolution with
@@ -148,7 +151,7 @@ pinned-contract note), then the reference itself.
 
 ## Users
 
-`web/src/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
+`apps/admin/src/pages/Users.tsx` is a table page: title row, toolbar, `DataTable`. It answers one question,
 who can sign in and what can they see, and states one finding in the toolbar's lead line: moss denies by
 default, so a new user sees nothing until given a role ("6 users · 2 admins · 1 sees nothing yet"). The same
 people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
@@ -169,7 +172,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
   Created leaves the card and stays in table settings.
 - **Not built yet:** the Roles tab (roles, member counts, the libraries each unlocks; `Tabs` with a `?tab=`
   query, as Settings does) and sign-in. Per-library access is edited from the Libraries drawer.
-- **Data:** real admin routes. `web/src/api/users.ts` joins the server's separate lists (users, roles, each
+- **Data:** real admin routes. `apps/admin/src/api/users.ts` joins the server's separate lists (users, roles, each
   user's roles, each library's access) into one `User` shape in a single shared `['directory']` query, so
   `useUsers` and `useRoles` never disagree. Create and update make a second call for roles. "Last seen" shows a
   dash until the server reports it (`MOSS-REQUESTS.md` item 15).
@@ -184,7 +187,7 @@ error is a single `role="alert"` line; the action is a full-width `.btn.primary`
 
 ## Dashboard
 
-`web/src/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
+`apps/admin/src/pages/Dashboard.tsx` (route `/dashboard`) is the page for the server's state. It has no
 toolbar and no table: a title with the age of the data, one status band, then two columns. Its
 shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every figure is moss's.
 
@@ -251,7 +254,7 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Menus: `Menu`. The row menu on a multi-selection offers only what applies to every
   selected row, with the selection count as its heading.
 - Tooltips: `Tip` inside an `icon-btn`.
-- Icons: `src/icons/`, one file per icon re-exported from `src/icons/index.ts`, drawn in the shared
+- Icons: `packages/shared/src/icons/`, one file per icon re-exported from its `index.ts`, drawn in the shared
   `Icon` frame (20px viewBox, stroke 1.5, round caps and joins, no fill); pill state shapes use
   `Shape`. Add a new icon there; a new icon next to the select-all or scan icons should
   look like it was drawn by the same hand (same corner radius, same weight).
@@ -277,7 +280,7 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 ## Tokens, not values
 
 Colours, radii, font sizes, glass recipes and the control height come from
-`tokens/kow.css` and the material roles in `MATERIALS.md`. No raw hex colours, no new radii, no
+`packages/shared/src/tokens/kow.css` and the material roles in `MATERIALS.md`. No raw hex colours, no new radii, no
 new font sizes, and no fill or blur of your own: name a material role and let the recipe paint it.
 If a page needs a value that is not a token, add the token and document it in `TOKENS.md`.
 

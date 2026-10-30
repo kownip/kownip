@@ -2,7 +2,7 @@
 
 Every animation in KOW should feel smooth and slightly springy, never linear and never
 the browser default. Curves come from [easingwizard.com](https://easingwizard.com) (Bézier,
-Spring, Overshoot families), stored as tokens in `tokens/kow.css`.
+Spring, Overshoot families), stored as tokens in `packages/shared/src/tokens/kow.css`.
 
 ## The rule
 
@@ -53,7 +53,7 @@ put a Bézier fallback on the line before it.
 
 ## Adding a new curve
 
-Design it at easingwizard.com, then add it to `tokens/kow.css` as `--ease-<name>` with a comment
+Design it at easingwizard.com, then add it to `packages/shared/src/tokens/kow.css` as `--ease-<name>` with a comment
 saying what it is for, and add a row to the table above. Do not paste a one-off curve into a
 component. If the existing tokens fit, use them.
 

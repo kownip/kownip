@@ -2,8 +2,9 @@
 
 Every translucent surface in KOW is one material role. A component names a role; it carries no look
 of its own (no fill, blur, border or shadow). The roles and their properties are typed in
-`web/src/materials/materials.ts`; the recipe that paints them is `web/src/materials/materials.css`;
-a theme supplies the values once in `tokens/themes/<name>.css`.
+`packages/shared/src/materials/materials.ts`; the recipe that paints them is
+`packages/shared/src/materials/materials.css`; a theme supplies the values once in
+`packages/shared/src/tokens/themes/<name>.css`.
 
 Glass is for the floating chrome layer only. Content is a quiet surface. Never glass on glass.
 
@@ -96,7 +97,7 @@ contract grows a role for it.
 
 ## Where the recipe lives, and the fallbacks
 
-`web/src/materials/materials.css`, imported from `web/src/styles/index.css`. It paints every role
+`packages/shared/src/materials/materials.css`, imported from `packages/shared/src/styles.css`, which both apps import. It paints every role
 from the tokens and owns the fallbacks. The opaque switch is four flags on `:root`, each a pair where
 one is `initial` and the other empty: `--mat-chrome-live`/`--mat-chrome-solid` and
 `--mat-all-live`/`--mat-all-solid`, and a declaration reads
@@ -106,15 +107,15 @@ flips. They flip in three places: the unsupported-backdrop query (chrome only),
 `<html data-reduce-transparency="on">` (both flags). The chrome roles fall back to their opaque token
 when the browser has no `backdrop-filter`; every role does under reduced transparency. A component
 that needs a fallback uses the same pair form and never its own media query. A test fails if any
-other CSS under `web/src` declares a `backdrop-filter`, unless the line is `none` or carries a
+other CSS under `packages/shared/src` and `apps/*/src` declares a `backdrop-filter`, unless the line is `none` or carries a
 `material-allow:` comment (the two scrub lenses, and `control`'s lit state).
 
 ## Adding a theme
 
-1. Copy `tokens/themes/glass.css` to `tokens/themes/<name>.css`.
+1. Copy `packages/shared/src/tokens/themes/glass.css` to `.../themes/<name>.css`.
 2. Change the selector to `:root[data-theme="<name>"]` and set the values. Keep every token.
-3. Import it from `web/src/styles/index.css`, or ship it as the only theme if it replaces glass.
-4. Run `npm test` in `web/`: it reads every file under `tokens/themes/` and fails on a missing token
+3. Import it from `packages/shared/src/styles.css`, or ship it as the only theme if it replaces glass.
+4. Run `npm test` from the repo root: it reads every file under `packages/shared/src/tokens/themes/` and fails on a missing token
    or a `--mat-*` name outside the contract.
 
 A theme is token values only. It does not target components.

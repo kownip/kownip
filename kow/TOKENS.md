@@ -2,7 +2,7 @@
 
 ## Current base: glass chrome, quiet content, dark
 
-Source of truth in code form: `tokens/kow.css`. Values come from the approved
+Source of truth in code form: `packages/shared/src/tokens/kow.css`. Values come from the approved
 prototype `design/library-glass/glass.css`. The sections below this one are the
 earlier Linear-based draft, kept for the original theme (see `design/THEMES.md`).
 Nothing here is final until the real build passes the inspector.
@@ -15,7 +15,7 @@ is a darker glass (black 55%). Toasts are their own glass: an `18,18,18`
 fill at 58% over a 62% black dim (`--glass-menu`, `--glass-menu-base`); tooltips
 are opaque `17,17,17` at 94% (`tip`). Menus are
 heavier: an `18,18,18` fill at 80% over a 72% black dim with `blur(56px)
-saturate(1.6)` (the `menu` role in `tokens/themes/glass.css`), so the backdrop only tints them and the
+saturate(1.6)` (the `menu` role in `packages/shared/src/tokens/themes/glass.css`), so the backdrop only tints them and the
 labels never sit on a bright patch; a menu over the glass header does not become
 glass on glass. This was a user request: menus are less see-through than toasts. Nested wells are black 40%.
 
@@ -99,13 +99,13 @@ The typed material contract — roles, token names and how to add a theme — is
 Two materials, split by layer, following Apple's Liquid Glass guidance: the
 material belongs to the navigation layer that floats above the content, and
 content (tables, panels, rows) stays off it. Both are defined in
-`tokens/kow.css` and shared components under `web/src/components/`.
+`packages/shared/src/tokens/kow.css` and shared components under `packages/shared/src/components/`.
 
 **Chrome: `Glass`** (`Glass.tsx`), kept for the navigation layer only: the
 header, rail, menus, drawers, toasts, tooltips and the small lit controls inside
 them. It takes a `role` prop — `bar`, `rail`, `menu`, `sheet`, `toast`, `tip` or
 `control` — and renders `data-material="<role>"`; the look comes from that role's
-recipe in `web/src/materials/materials.css`, and the values from the theme. Never
+recipe in `packages/shared/src/materials/materials.css`, and the values from the theme. Never
 put one glass element on another.
 
 **Content: `Surface`** (`Surface.tsx`), the quiet surface for everything on the
@@ -126,8 +126,8 @@ corners. Ghost gridlines use `--surface-faint` (white 6%), one step quieter than
 a border. No blur, no vignette, no dim gradient over the fill: it is lit, not
 pillowy.
 
-**Where the recipe lives.** `web/src/materials/materials.css` paints every role
-once from the `--mat-<role>-<property>` tokens (`tokens/themes/<name>.css`), and
+**Where the recipe lives.** `packages/shared/src/materials/materials.css` paints every role
+once from the `--mat-<role>-<property>` tokens (`packages/shared/src/tokens/themes/<name>.css`), and
 is the only place the fallbacks for no `backdrop-filter` and reduced transparency
 live. A component names a role and owns only its layout, its hover and selected
 states, and the shapes a breakpoint changes (the phone bar's 34px/30px corners,
@@ -136,7 +136,7 @@ See `MATERIALS.md`.
 
 **The material base (one standard).** Every component that uses the 9% white
 fill gets the same base under it: `--material-base`, black 25%, defined once in
-`tokens/kow.css`. `--surface-base` (content) and `--glass-dim` (chrome) are
+`packages/shared/src/tokens/kow.css`. `--surface-base` (content) and `--glass-dim` (chrome) are
 aliases, not values of their own. A new material component composes its fill over
 that base; it does not add a base token. The AA floor pairs this base with
 `--faint` at `#c1c1c1`; changing one means re-measuring the other.
@@ -289,7 +289,7 @@ surfaces with a hairline and a lit top edge, and chrome is glass, not 8px flat
 ## Motion
 
 - Smooth and slightly springy. Curves are `--ease-*` tokens and durations `--dur-*` tokens in
-  `tokens/kow.css`; the full rules, the table of which to use when, and the checklist are in
+  `packages/shared/src/tokens/kow.css`; the full rules, the table of which to use when, and the checklist are in
   `MOTION.md`. No raw `ease`, `cubic-bezier()` or millisecond values in components.
 - Motion marks change: a value updating, a job moving state. Nothing animates at
   rest.
