@@ -16,11 +16,14 @@ Status: `open` (not discussed), `leaning` (a direction, not agreed), `agreed`.
 
 ## A. Scope and architecture
 
-### A1. KOW's scope: admin only, or admin plus viewing (leaning)
-- Leaning: admin layer only. Viewing lives in `nip-*`. KOW may have an admin
-  preview player.
-- Alternatives: a full watch client inside KOW; KOW routes to `nip-web`.
-- Conflicts: A6 (the dashboard and Seerr-style discovery blur the line).
+### A1. KOW's scope: admin only, or admin plus viewing (agreed 2026-10-29)
+- Agreed: viewing (browse, detail, player) is built inside this repo, not in a
+  separate `nip-webapp`. That project was dropped before any code existed. All
+  admin features stay behind an admin gate under `/admin`. See section H.
+- Earlier leaning (superseded): admin layer only, viewing in `nip-*`.
+- `nip-*` still names any future non-browser clients (TV, native).
+- Conflicts: A6 (the dashboard and Seerr-style discovery blur the line), F4
+  (the name says operations).
 
 ### A2. KOW is a front end with no server logic (leaning)
 - Leaning: every action is a call to a moss admin API. KOW fakes no logic.
@@ -536,9 +539,102 @@ Three possible meanings, not yet picked between:
   server KOW is option 1 as well), A2 (a server list stored per account is
   state, and KOW has no server logic).
 
+## H. Viewing client and repository layout
+
+Added 2026-10-29 after the `nip-webapp` project was folded into KOW.
+
+### H1. Two apps and a shared library (agreed 2026-10-29)
+- Separate the client (viewing) from the admin pages in endpoints and in the
+  file structure. Chosen: npm workspaces rooted at the repo root:
+  `apps/app` (the client, served at `/app/`), `apps/admin` (served at `/admin/`)
+  and `packages/shared`. Each app folder is named after its URL prefix. The old
+  `web/` source folder is dissolved (agreed 2026-10-29).
+- Each app builds to its own `dist`, served by moss at `/app/` (client) and
+  `/admin/` (admin). `/` redirects to `/app/`. One `moss_session` cookie covers both (`AUTH.md`).
+- `packages/shared` holds the common components (Glass, Drawer, Fields, Menu,
+  ConfirmDialog, AuthCard, PosterGrid, ProgressBar), the API client, auth,
+  tokens and prefs, behind an explicit export surface.
+- The boundary is the package graph: `client` never lists `admin` and the
+  reverse. Player libraries (hls.js, subtitle renderer) are dependencies of
+  `client` only.
+- Open: whether a root script orders builds by hand or a task runner is added
+  (leaning: a plain root script, no Turborepo or Nx).
+- Conflicts: F3 (today's `web/` is one app and moves), D1 (two `dist`s to
+  package and embed, not one).
+
+### H2. Admin gate and URLs (agreed 2026-10-29)
+- Everything that operates the server sits under `/admin`. Non-admins get the
+  client only. `/admin/` for a non-admin keeps the "Admins only" screen, and
+  the real lock stays the server's 403 on `/api/v1/admin/*`.
+- `AUTH.md` changes in one place: the "Admins only" rule now belongs to the
+  admin app, not to the whole of KOW.
+- The client gets a prefix too: `/app/` (agreed 2026-10-29; first `/web/`, as
+  Jellyfin and Plex use, then renamed by the user). That frees `/` for moss (a redirect now, maybe a status page later)
+  and leaves room for another client under its own prefix. moss redirects `/`
+  to `/app/`, and `/app` to `/app/` (as for `/admin`) so relative asset paths
+  resolve.
+- The app folders match the URL prefixes: `apps/app` is served at `/app/` and
+  `apps/admin` at `/admin/`. There is no top-level `web/` source folder any more.
+
+### H3. Router for both apps: hash (agreed 2026-10-29)
+- Both the client and the admin app use the hash router, as `web/` does today.
+  Client URLs look like `/app/#/title/123`, admin URLs like `/admin/#/jobs/7`.
+- Why: the user does not care about clean URLs for an interactive app, and
+  Jellyfin web and Plex web both use hash URLs under a path. Hash needs no
+  moss fallback, no exclusion list, no absolute base and works under any path,
+  so `base: ./` stays.
+- Rejected: History API for the client (clean URLs such as `/title/123`, but an
+  `index.html` fallback in moss, an absolute base `/`, a container fallback
+  rule, and a fixed mount point).
+- Revisit only if clean URLs start to matter; switching the client before
+  release is cheap. moss Phase 5 expected History API routes, so that plan
+  needs updating (a moss-side note, not done here).
+- Still to do: moss should redirect `/admin` to `/admin/` and `/app` to
+  `/app/` so each app's relative asset paths resolve.
+
+### H4. Viewing screens, carried over from the dropped nip-webapp (open)
+- Order: sign-in, Home (continue watching, then recently added per library;
+  agreed), library grid, title detail (movie, series with seasons), episode
+  list, player, search, account (change password).
+- Search is per-library `q` until moss has a global endpoint. Sort and filter
+  (genre, year) and cast and crew need moss changes; mark them in
+  `MOSS-REQUESTS.md` rather than assume.
+- A user with no library grants sees an explicit empty state. A disabled user
+  cannot be told apart from a wrong password (moss answers one 401).
+- Requests are not in v1; leave room in navigation.
+- Desktop-first, tablet-OK; no hover-only controls; phone and TV out of scope.
+- Tokens: the client uses KOW's tokens, with the artwork leading and quieter
+  chrome than the admin pages.
+
+### H5. Player and subtitles (open, subtitles agreed)
+- moss returns `{url, expires_at}` from `POST /items/{id}/playback` and picks
+  direct play, remux or transcode from the client's profile. The player sends
+  an honest profile (hls.js, codecs the browser plays).
+- Links last 6h and are not refreshable; the player starts playback again near
+  expiry.
+- Progress: `PUT` on pause and close plus a periodic tick; silent resume with
+  start over.
+- Subtitles (agreed): client-side rendering for both ASS (WASM renderer, JASSUB
+  is the candidate) and PGS (JS renderer). Burn-in is a fallback. Spike both
+  against real files before the player is built.
+- Open: quality picker, audio and subtitle menus, shortcuts, fullscreen,
+  picture-in-picture, autoplay next (after v1).
+
 ## Conflicts log
 
 Add entries as they come up.
+
+- A1 versus F4: the name stands for an operations portal, but it now holds the
+  viewing client too.
+- H1 versus F3 and D1: `web/` is one Vite app and one `dist` today; it becomes
+  three packages and two `dist`s, and the embed in moss must serve both.
+- H2 versus `AUTH.md`: non-admins are shut out of all of KOW today; they must
+  now reach the client and only be shut out of `/admin`.
+- H2 versus moss Phase 5: moss planned the viewing client at `/`; KOW serves it
+  at `/app/` and redirects `/` there, so moss needs two mounts and a redirect.
+- H3 versus moss Phase 5: moss planned History API routes for the viewing
+  client; KOW uses hash routes for both apps, so moss serves two static
+  entries and needs no route fallback.
 
 - A2 versus A6: no server logic in KOW, but aggregation needs a home.
 - A1 versus B5/B6: a viewing-free KOW, but an admin tool that plays files.

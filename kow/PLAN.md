@@ -186,3 +186,258 @@ Done when: each request is sent to moss, and the pinned spec is refreshed
   a moss directory browser (step 7) will replace the field. `kind` and
   `root_path` are immutable after creation, per moss.
 - The first-version scope in `SPEC.md`.
+
+# Phase 3: split into client, admin and shared (npm workspaces)
+
+Status: decisions confirmed 2026-10-29; steps not started, waiting for the user's
+go. Drafted from `DISCUSSION.md` section H. Nothing is built. This phase changes no behaviour: the admin app must look and work as it
+does today. The viewing screens (H4) and the player (H5) are a later phase.
+
+## Goal
+
+The repo root becomes an npm workspace with three packages, and the old `web/`
+folder is dissolved, so the viewing client and the admin app are separate bundles
+with a hard dependency boundary and one shared component library. Each app folder is
+named after its URL prefix (`apps/app` is served at `/app/`, `apps/admin` at
+`/admin/`):
+
+```
+kow/                      workspace root (commands run from here)
+  package.json            "workspaces": ["apps/*", "packages/*"]
+  apps/
+    admin/                today's app, served at /admin/   (@kow/admin)
+    app/                  the viewing app, served at /app/ (@kow/app)
+  packages/
+    shared/               components, api client, auth, tokens (@kow/shared)
+  api/  design/  docs     stay where they are
+  dist/                   app/ and admin/ side by side, embedded by moss
+```
+
+Both apps keep the hash router and `base: './'` (H3). The URLs are
+`/app/#/…` and `/admin/#/…`, and `/` redirects to `/app/` (H2).
+
+## Decisions (confirmed by the user 2026-10-29)
+
+1. **Workspace root is the repo root** (changed 2026-10-29 from `web/`). The old
+   `web/` source folder goes away (the client prefix was first `/web/`, now `/app/`,
+   so the old folder name is no longer needed to avoid a clash), and `gen:api`
+   reaches `api/moss-openapi.yaml` without `../../../`. Commands run from the repo root; `AGENTS.md` is updated in step 15.
+2. **Package scope `@kow/*`** (`@kow/shared`, `@kow/admin`, `@kow/app`). Each app
+   folder is named after its URL prefix.
+3. **`tokens/` moves into `packages/shared`** (it is the design system, used by both
+   apps), and `TOKENS.md` paths are updated. Alternative: leave it at the repo root and
+   keep `fs.allow: ['..']`, which makes the shared package depend on a path outside
+   itself.
+4. **Shared is consumed as source**, with no build step: the package's `exports`
+   points at `src/index.ts` and each app's Vite compiles it. This avoids a "build
+   shared first" ordering. The cost is that every app typechecks the shared code it
+   imports. (If this proves slow, add TypeScript project references.)
+5. **`Login` is shared, `Setup` stays in admin.** Both apps need a sign-in screen;
+   only the admin app sends someone to first-run setup (the client links to it).
+6. **Generic primitives start in `shared`; the rest promote on second use.** `shared`
+   starts with generic primitives (see the table) even though only admin uses them
+   today, because the client is the reason for the library. Anything else (`DataTable`,
+   `Toolbar`, `Pagination`, `Rows`, `PasswordDrawer`) moves there when the client
+   actually needs it, not before.
+
+## What goes where (proposed, verified in step 10)
+
+Classified from file names only; step 10 checks each file's importers.
+
+| Package | Contents |
+|---|---|
+| `shared` | `api/client.ts`, `api/auth.tsx`, `api/schema.d.ts`; `RequireAuth` (takes an `admin` option), `AuthCard`, `Login`; `Glass`, `Surface`, `Panel`, `Drawer`, `Fields`, `Menu`, `ConfirmDialog`, `Toast` and `useToast`, `Skeleton`, `ProgressBar`, `PosterGrid`, `Tile`, `Backdrop`, `Tabs`; all of `icons/`; `materials/`; `styles/base.css`; `tokens/`; fonts; `usePhone`, `useNow`, `useHideOnScroll`, `useMagnifier`; `prefs.ts`, `config.ts` |
+| `admin` | `AppShell`, `Sidebar`, `Header`, `navItems`, `Toolbar`, `DataTable`, `Pagination`, `Rows`, `ListPage`, `Outline`, `PasswordDrawer`, `tablePrefs`; every file in `pages/` (Dashboard, Libraries, Jobs, Settings, Users, ApiDocs, Setup, and so on); `api/dashboard.ts`, `api/users.ts`, `api/hooks.ts`, `api/openapi.json`; `useRowSelection`, `useScrollSpy`, `useSidebar`, `useNavPrimary`, `useGlobalSearch`; `scripts/gen-openapi.mjs` |
+| `app` (client) | new: its own shell, routes and screens; `hls.js` and the subtitle renderers (later) |
+
+`PasswordDrawer` is admin-only for now (the client's account screen will need it;
+that is the first "second use" to promote).
+
+## Steps
+
+### 10. Inventory and baseline (no changes)
+
+Owner: a `scout`, then you read the result.
+
+- For every file in `web/src/components`, `hooks`, `icons`, `api`, `styles`,
+  `materials`: list who imports it. Return a table, nothing else. Check it against the
+  proposal above and fix the proposal, not the code.
+- Run the four gates from `web/` (`typecheck`, `lint`, `test`, `build`). Record the
+  pass counts and the size of `dist/`. This is the baseline every later step must match.
+- Done when: the table exists, the baseline numbers are written in this file, and the
+  decisions above are confirmed.
+
+**Result (2026-10-29, done).** Run from `web/` on Node 22, nothing changed.
+
+Baseline every later step must match:
+
+| Gate | Result |
+|---|---|
+| `typecheck` | pass |
+| `lint` | pass, 0 warnings, 0 errors |
+| `test` | pass: 27 test files, 258 tests, 0 failed, 0 skipped (vitest 5.0.5) |
+| `build` | pass, 279 modules; `index.html` 0.43 kB, CSS 88.82 kB, JS 552.62 kB (161.59 gzip, with the >500 kB chunk warning), one woff2 48.25 kB; `dist/` 684K, 3 files in `assets/` |
+
+Findings that change the plan (checked by hand against the source):
+
+- **`Drawer` imports `components/ListPage.css`**, which `Toolbar` (admin) and
+  `pages/JobPage` also import. The file is 66 lines of list-page states, banners and
+  drawer sections. `shared` cannot depend on an admin file, so step 12 splits it: the
+  drawer rules move next to `Drawer`, and the rest stays with `Toolbar` in admin.
+- **`useHideOnScroll` moves to admin.** Only `AppShell` uses it.
+- **`Glass` has no importer outside its test.** It is dead code today. Keep it in
+  `shared` as a material primitive (the client's chrome will use it), and say so in the
+  export surface rather than leaving it unexplained.
+- **`api/hooks.ts` and `api/users.ts` (admin) import `useToast` and `prefs` (shared).**
+  That direction is fine. No proposed-shared item imports `pages/`, `navItems`,
+  `Sidebar`, `useSidebar`, `api/dashboard`, `api/users` or `api/hooks`.
+- **`styles/index.css` imports `../../../tokens/kow.css` and `tokens/themes/glass.css`**
+  (repo root), and `styles/base.css` references the fonts in `src/assets/fonts`. Step 12
+  moves tokens and fonts into `shared`; each app keeps its own small `index.css` that
+  imports them, so the entry stays per app.
+- **`config.ts` fetches `./config.json`** (from `web/public/`) and is used by
+  `api/client.ts` and `PosterGrid`. With two apps, each serves its own `config.json`
+  (both `{ "apiBase": "" }`), or `shared` takes the URL as an argument. Decide in step 11.
+- **No `import.meta.env` anywhere**, and no icon is imported by a hook, api, prefs or
+  config file, so the icons move as one unit.
+
+Tension with decision 6: every `shared` primitive (`Surface`, `Panel`, `Fields`, `Menu`,
+`ConfirmDialog`, `Toast`, `Skeleton`, `ProgressBar`, `Tile`, `Tabs`, `usePhone`,
+`useNow`, `PosterGrid`) is used only by admin pages today, so "promote on second use"
+read literally would leave `shared` nearly empty. Reading used here: generic
+primitives start in `shared` because the client is the stated reason for the library;
+the second-use rule applies to everything else (`DataTable`, `Toolbar`, `Pagination`,
+`Rows`, `PasswordDrawer`). Confirmed by the user 2026-10-29.
+
+### 11. Workspace scaffold: everything moves to `apps/admin`, unchanged
+
+- `git mv` the app (`src/`, `index.html`, `public/`, the configs) into `apps/admin/`,
+  keeping history. `web/package.json` moves up to become the repo-root
+  `package.json` and the workspace root, and the empty `web/` folder is removed:
+  shared dev
+  dependencies (typescript, eslint, vitest, testing-library, vite, openapi-typescript)
+  stay at the root; runtime ones (react, react-router, react-query) go to the packages
+  that use them.
+- Root scripts run across workspaces: `typecheck`, `lint`, `test`, `build`, with
+  `--workspaces --if-present`. `dev` and `dev:mock` take a workspace
+  (`npm run dev -w @kow/admin`). `gen:api` and `gen:docs` move with their owners.
+- Settle the tooling details here: flat eslint config at the root, vitest `projects`,
+  one `tsconfig.base.json`, TypeScript held at 6.0.x and eslint at 9.x as today.
+- Admin builds to `dist/admin/` at the repo root; `.gitignore` changes from
+  `web/dist` to `dist`.
+- Done when: gates match the baseline exactly (same tests, same pass count), and the
+  admin app behaves as before at `/admin/#/…`. Commit a checkpoint.
+
+**Result (2026-10-30, done, not committed).** Branch `workspaces` in the main checkout
+(no worktree). Moves were `git mv`, so history follows the files.
+
+- Layout: `apps/admin/` holds `src/`, `index.html`, `public/`, `scripts/`,
+  `vite.config.ts` and the four `tsconfig*.json`; the repo root holds `package.json`
+  (workspace root, `apps/*` and `packages/*`), `package-lock.json` (regenerated by one
+  `npm install`) and `eslint.config.js`. `web/` is gone. Shared dev tooling is in the
+  root `devDependencies`; react, react-router and react-query are `@kow/admin`
+  dependencies. Root scripts: `dev`, `dev:mock`, `build`, `preview`, `serve:mock`,
+  `typecheck`, `lint`, `test`, `gen:api`, `gen:docs`; `lint` runs once at the root.
+- Path fixes, all one line each: `vite.config.ts` (`fs.allow ['../..']`, `outDir`
+  `../../dist/admin` with `emptyOutDir`), `styles/index.css` (tokens at
+  `../../../../tokens/`), `materials.test.ts` (the same path to `tokens/themes`, found by
+  the one failing test), `scripts/gen-openapi.mjs` (`../../../api/`), the `gen:api`
+  script, the eslint ignores (`**/dist`), `tsconfig.node.json` (no longer includes the
+  moved `eslint.config.js`), `.gitignore` (`dist`), and the untracked `.claude/launch.json`
+  (`npm run dev -w @kow/admin`).
+- Checked: `typecheck` and `lint` pass; `test` is 27 files and 258 tests, as in the
+  baseline; `build` is 279 modules with the same sizes. Stronger than the sizes: every
+  file in `dist/admin/` (`index.html`, `config.json`, the JS, CSS and font) is
+  byte-identical to the old `web/dist`, so the admin app is unchanged. `gen:api`
+  reproduces `schema.d.ts` exactly.
+- Not checked: the app in a browser (the output is identical, so layout cannot have
+  moved, but nothing was opened), and `dev` / `dev:mock` from the new location.
+- Found, not changed: the committed `src/api/openapi.json` is stale against the pinned
+  spec. The pin was refreshed in `8482e9d`, after the last `openapi.json` update in
+  `8169ee3`, so `npm run gen:docs` rewrites it with a 1,376-line diff. I restored it so
+  this step carries no unrelated change. Regenerate it in its own commit.
+- Not yet updated, on purpose (step 15): `AGENTS.md`, `README.md`, `PAGES.md`,
+  `AUTH.md` and `MOSS-REQUESTS.md` still say `web/…` and "run from `web/`".
+- Left as is: the uncommitted `MOSS-REQUESTS.md` change that was there before.
+
+### 12. Extract `packages/shared`, one area at a time
+
+Order, each followed by the gates and a checkpoint commit:
+
+1. `api/client.ts`, `api/auth.tsx`, `schema.d.ts`, `RequireAuth`, `AuthCard`, `Login`
+   (`gen:api` moves; its path to `../api/moss-openapi.yaml` is updated).
+2. `tokens/`, `materials/`, `styles/base.css`, fonts (fix the CSS imports).
+3. `icons/`.
+4. The primitives in the table above, then the shared hooks.
+
+- Each area: `git mv`, add to `packages/shared/src/index.ts`, rewrite imports in
+  `admin` to `@kow/shared`. The import rewrite is mechanical, so a `worker` can do it
+  from this plan; you read the diff of `index.ts` and a sample of files, and a `scout`
+  runs the gates.
+- Done when: `admin` imports shared only through `@kow/shared` (no deep paths), the
+  gates match the baseline, and the admin app looks unchanged.
+
+### 13. Client skeleton
+
+- `apps/app`: Vite and React, hash router, `base: './'`, builds to `dist/app/`.
+- Screens: sign-in (the shared `Login`), a signed-in empty Home that shows the user and
+  a link to `/admin/` for admins, and a "no access" state. Nothing else yet.
+- The "Admins only" gate moves into `apps/admin`'s entry; `RequireAuth` takes the
+  `admin` option. A non-admin who opens `/admin/` still sees "Admins only".
+- Done when: a regular user can sign in at `/app/` and is refused at `/admin/`, an
+  admin can reach both, one `moss_session` cookie covers both, and tests cover these
+  three cases.
+
+### 14. Boundary and build
+
+- `@kow/app` does not list `@kow/admin` as a dependency and the reverse. Add an eslint
+  `no-restricted-imports` rule that bans deep imports into `@kow/shared/src/*`.
+- Prove it once: add a bad import in each direction, see typecheck or lint fail, remove
+  it.
+- Root `build` produces `dist/` with `app/` and `admin/` inside it. Check that
+  `dist/app/` contains no admin code and that the player libraries (later) will only
+  appear there.
+- Add the moss request to `MOSS-REQUESTS.md`: mount `dist/app/` at `/app/` and
+  `dist/admin/` at `/admin/`, redirect `/` to `/app/`, redirect `/app` and `/admin` to
+  the slashed form so relative asset paths resolve.
+- Done when: both bundles build from a clean checkout and the moss request is written.
+
+### 15. Documents
+
+- `AGENTS.md`: replace the line "Whether any viewing belongs in KOW is undecided, so do
+  not add playback features without asking" (viewing is now in scope, see A1 and H),
+  update the layout and the commands, point to the new `PLAN.md` phase, and add the
+  "promote on second use" rule and the import boundary.
+- `AUTH.md`: the "Admins only" rule belongs to the admin app; `KOW specifics` is
+  rewritten for two apps sharing one auth package; the "share no auth code" line changes.
+- `TOKENS.md`, `PAGES.md`, `MATERIALS.md`, `README.md`: fix paths.
+- Done when: a fresh agent reading `AGENTS.md` finds the right folders and commands.
+
+## Order and parallelism
+
+10, 11, 12, 13, 14, 15 run in sequence. Steps 11 and 12 touch nearly every file, so
+they are not split across workers. Give the whole phase to one `implementer` in its own
+worktree (`worktree: true`), with a checkpoint commit after each step so a failed step
+resets cleanly. The `scout` runs the gates after each step and reports a verdict; a
+`reviewer` is spawned for step 14 because it changes build config.
+
+Do not mix the uncommitted `MOSS-REQUESTS.md` change that is in the working tree today
+into this work; commit or stash it first.
+
+## Out of scope
+
+The viewing screens (H4), the player and subtitles (H5), moss changes themselves,
+Turborepo or Nx, a History API router, a shared package built or published on its own,
+and changing how any admin page looks or behaves.
+
+## Risks
+
+- **Import rewrite is wide.** Mitigation: mechanical, one area per commit, gates after
+  each, and the baseline from step 10.
+- **Test and lint config does not carry over.** `vitest`, jsdom setup, the flat eslint
+  config and TypeScript's project settings are per-package; settled in step 11 before
+  anything is extracted.
+- **Shared grows without a rule.** Mitigation: promote on second use, and review the
+  export surface of `index.ts` in every extraction.
+- **Admin look regresses unnoticed.** Tests do not catch layout (see `AGENTS.md`), so
+  after steps 11 and 12 check the Libraries page in a browser at 390px and desktop width.

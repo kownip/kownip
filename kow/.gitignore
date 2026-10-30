@@ -3,7 +3,7 @@
 .env.*
 .claude/settings.local.json
 node_modules
-web/dist
+dist
 *.tsbuildinfo
 .vite
 coverage

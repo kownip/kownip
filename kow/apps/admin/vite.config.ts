@@ -13,12 +13,13 @@ const https = process.env.KOW_HTTPS === '1'
 
 export default defineConfig({
   base: './',
+  build: { outDir: '../../dist/admin', emptyOutDir: true },
   plugins: [react(), ...(https ? [basicSsl()] : [])],
   server: {
     // Listen on every interface so a phone on the same network can open the dev server.
     host: '0.0.0.0',
-    // tokens/kow.css lives one level above web/
-    fs: { allow: ['..'] },
+    // tokens/ lives at the repo root, two levels above this app
+    fs: { allow: ['../..'] },
     proxy: target
       ? { '/api': target, '/healthz': target, '/images': target }
       : undefined,

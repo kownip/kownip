@@ -5,7 +5,7 @@ import { expect, test } from 'vitest'
 import { CONTENT_ROLES, GLASS_ROLES, MATERIAL_PROPERTIES, MATERIAL_ROLES, materialToken } from './materials'
 
 // Every theme is a CSS file next to glass.css. A new one is checked without touching this file.
-const THEMES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../tokens/themes')
+const THEMES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../tokens/themes')
 
 // The recipe, and the only file allowed to paint a blur: a component selects a role instead.
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')

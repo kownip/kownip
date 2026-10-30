@@ -9,7 +9,7 @@ import { fileURLToPath } from 'node:url'
 import { load } from 'js-yaml'
 
 const here = dirname(fileURLToPath(import.meta.url))
-const source = resolve(here, '../../api/moss-openapi.yaml')
+const source = resolve(here, '../../../api/moss-openapi.yaml')
 const target = resolve(here, '../src/api/openapi.json')
 
 const yaml = await readFile(source, 'utf8')
