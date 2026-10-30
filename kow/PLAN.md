@@ -504,3 +504,7 @@ and changing how any admin page looks or behaves.
   export surface of `index.ts` in every extraction.
 - **Admin look regresses unnoticed.** Tests do not catch layout (see `AGENTS.md`), so
   after steps 11 and 12 check the Libraries page in a browser at 390px and desktop width.
+
+## Subtitle spike: done 2026-10-30
+Verdict in `spikes/subtitles/VERDICT.md`: JASSUB (ASS) and libpgs (PGS) both render in the
+browser; burn-in stays as the fallback. Fonts and PGS fetching are the caveats.
