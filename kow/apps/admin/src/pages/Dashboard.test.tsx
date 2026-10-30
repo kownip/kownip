@@ -181,18 +181,65 @@ test('totals are four figures and the rest of moss waits in one dashed panel', a
   expect(within(tile('Not matched')).getByText('0')).toBeInTheDocument()
   expect(within(tile('Running jobs')).getByText('0')).toBeInTheDocument()
   const na = region('Not available from moss yet')
-  const waiting = [
-    { name: 'Playing now', section: '8' },
-    { name: 'Server load (CPU and bandwidth)', section: '9' },
-    { name: 'Disk free', section: '5' },
-    { name: 'Library size', section: '1' },
-    { name: 'Metadata providers', section: '5' },
-  ]
-  for (const w of waiting) {
-    expect(within(na).getByText(w.name).closest('li')).toHaveTextContent(`MOSS-REQUESTS.md, section ${w.section}`)
-  }
+  expect(within(na).getByText('Server load (CPU and bandwidth)').closest('li')).toHaveTextContent('MOSS-REQUESTS.md, section 9')
+  // sections moss did not send leave no panel behind
   expect(screen.queryByRole('region', { name: 'Playing now' })).not.toBeInTheDocument()
-  expect(screen.queryByRole('region', { name: 'Server load' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Resources' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Metadata providers' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('group', { name: 'Queued jobs' })).not.toBeInTheDocument()
+})
+
+test('size, queued jobs, resources, providers and streams show what moss sent', async () => {
+  const sized = { ...counts, size_bytes: 2 * 1024 ** 3 }
+  stub({
+    '/api/v1/admin/dashboard': () =>
+      json(body({
+        library_counts: [sized],
+        jobs: { running: 0, queued: 2, paused: 0, recent: [job] },
+        resources: {
+          memory: { alloc_bytes: 50 * 1024 ** 2, sys_bytes: 100 * 1024 ** 2 },
+          data_dir: { free_bytes: 10 * 1024 ** 3, total_bytes: 100 * 1024 ** 3 },
+          library_roots: [{ library_id: 'l1', readable: true }],
+        },
+        metadata_providers: [{ name: 'tmdb', configured: true }],
+        streams: {
+          active: 2, transcodes: 1,
+          items: [
+            { id: 's1', user: { id: 'u1', name: 'Ada' }, client: { name: 'Web' }, item: { id: 'm1', kind: 'movie', title: 'Heat', year: 1995 }, started_at: '2026-01-01T00:00:00Z', last_seen_at: '2026-01-01T00:00:00Z', idle: false, mode: 'remux' },
+            { id: 's2', user: { id: 'u2', name: 'Bo' }, item: { id: 'e1', kind: 'episode', title: 'Pilot', series_title: 'Lost', season: 1, episode: 1 }, started_at: '2026-01-01T00:00:00Z', last_seen_at: '2026-01-01T00:00:00Z', idle: true, mode: 'transcode' },
+          ],
+        },
+      })),
+  })
+  renderDashboard()
+  await screen.findByText('Films')
+  expect(within(tile('Library size')).getByText('2.0 GB')).toBeInTheDocument()
+  expect(within(tile('Queued jobs')).getByText('2')).toBeInTheDocument()
+  const resources = region('Resources')
+  expect(within(resources).getByText('Data disk free').closest('div')).toHaveTextContent('10.0 GB')
+  expect(within(resources).getByText('Memory').closest('div')).toHaveTextContent('50.0 MB')
+  const providers = region('Metadata providers')
+  expect(within(providers).getByText('tmdb').closest('li')).toHaveTextContent('Configured')
+  const streams = region('Playing now')
+  expect(within(streams).getByText('2 open · 1 transcoding')).toBeInTheDocument()
+  expect(within(streams).getByText('Heat (1995)').closest('li')).toHaveTextContent('Ada · WebDirect play')
+  expect(within(streams).getByText('Lost S1E1').closest('li')).toHaveTextContent('Idle')
+})
+
+test('an unreadable root, an unconfigured provider and a missing section need attention', async () => {
+  stub({
+    '/api/v1/admin/dashboard': () =>
+      json(body({
+        unavailable: ['streams'],
+        resources: { library_roots: [{ library_id: 'l1', readable: false }] },
+        metadata_providers: [{ name: 'tmdb', configured: false }],
+      })),
+  })
+  renderDashboard()
+  const attention = await screen.findByRole('region', { name: 'Needs attention' })
+  expect(within(attention).getByRole('link', { name: /root folder of Films cannot be read/ })).toHaveAttribute('href', '/libraries/l1')
+  expect(within(attention).getByRole('link', { name: /Metadata provider tmdb is not configured/ })).toHaveAttribute('href', '/settings')
+  expect(within(attention).getByText('Active streams could not be read')).toBeInTheDocument()
 })
 
 test('counts use thousands separators', async () => {

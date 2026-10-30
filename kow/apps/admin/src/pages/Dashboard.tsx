@@ -5,6 +5,7 @@ import { useDashboard } from '../api/hooks'
 import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
 import { jobStateKey, jobStateLabel, KIND_WORD } from './jobsModel'
+import { formatBytes } from './librariesModel'
 import './pages.css'
 import './Dashboard.css'
 
@@ -80,6 +81,8 @@ function pillClass(state: Job['state']): string {
   return 'pill neutral'
 }
 
+const SECTION_NAME = { resources: 'Server resources', metadata_providers: 'Metadata providers', streams: 'Active streams' } as const
+
 interface Attention {
   key: string
   tone: 'negative' | 'warning'
@@ -116,6 +119,21 @@ function attentionOf(data: DashboardData, libraries: Library[] | undefined): Att
     }
     if (c.unmatched > 0) {
       items.push({ key: `unmatched-${c.library_id}`, tone: 'warning', text: `${c.unmatched.toLocaleString()} not matched in ${name(c.library_id)}`, to: `/libraries/${c.library_id}` })
+    }
+  }
+  for (const root of data.resources?.library_roots ?? []) {
+    if (!root.readable) {
+      items.push({ key: `root-${root.library_id}`, tone: 'negative', text: `The root folder of ${name(root.library_id)} cannot be read`, to: `/libraries/${root.library_id}` })
+    }
+  }
+  for (const p of data.metadata_providers ?? []) {
+    if (!p.configured) {
+      items.push({ key: `provider-${p.name}`, tone: 'warning', text: `Metadata provider ${p.name} is not configured`, to: '/settings' })
+    }
+  }
+  for (const section of ['resources', 'metadata_providers', 'streams'] as const) {
+    if (data.unavailable.includes(section)) {
+      items.push({ key: `no-${section}`, tone: 'warning', text: `${SECTION_NAME[section]} could not be read` })
     }
   }
   if (!data.libraries) {
@@ -160,14 +178,19 @@ function Totals({ data }: { data: DashboardData }) {
   const figure = (key: 'files' | 'unprobed' | 'unmatched') =>
     counts ? sum(counts, key).toLocaleString() : '—'
   const note = counts ? undefined : 'Counts unavailable'
+  const bytes = counts?.every((c) => c.size_bytes !== undefined)
+    ? formatBytes(counts.reduce((n, c) => n + (c.size_bytes ?? 0), 0))
+    : '—'
   return (
     <section className="dash-totals" aria-labelledby="dash-totals-title">
       <h2 id="dash-totals-title" className="dash-heading">Totals</h2>
       <div className="dash-tiles">
         <Tile label="Video files" value={figure('files')} note={note} />
+        <Tile label="Library size" value={bytes} note={note} />
         <Tile label="Not probed" value={figure('unprobed')} note={note} />
         <Tile label="Not matched" value={figure('unmatched')} note={note} />
         <Tile label="Running jobs" value={data.jobs.running.toLocaleString()} />
+        {data.jobs.queued !== undefined && <Tile label="Queued jobs" value={data.jobs.queued.toLocaleString()} />}
       </div>
     </section>
   )
@@ -296,13 +319,9 @@ function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number 
   )
 }
 
-/** What moss cannot provide yet, in one quiet dashed panel. Each names the MOSS-REQUESTS.md section it waits on. */
+/** What moss still cannot provide, in one quiet dashed panel. Each names the MOSS-REQUESTS.md section it waits on. */
 const WAITING: { name: string; section: string }[] = [
-  { name: 'Playing now', section: '8' },
   { name: 'Server load (CPU and bandwidth)', section: '9' },
-  { name: 'Disk free', section: '5' },
-  { name: 'Library size', section: '1' },
-  { name: 'Metadata providers', section: '5' },
 ]
 
 function NotAvailable() {
@@ -318,6 +337,73 @@ function NotAvailable() {
         ))}
       </Rows>
     </Surface>
+  )
+}
+
+function Resources({ data }: { data: NonNullable<DashboardData['resources']> }) {
+  const { memory, data_dir: disk } = data
+  if (!memory && !disk) return <p className="dash-calm">Moss sent no figures.</p>
+  return (
+    <dl className="dash-figures">
+      {memory && (
+        <div>
+          <dt>Memory</dt>
+          <dd>{formatBytes(memory.alloc_bytes)} <span className="dash-muted">of {formatBytes(memory.sys_bytes)} from the system</span></dd>
+        </div>
+      )}
+      {disk && (
+        <div>
+          <dt>Data disk free</dt>
+          <dd>{formatBytes(disk.free_bytes)} <span className="dash-muted">of {formatBytes(disk.total_bytes)}</span></dd>
+        </div>
+      )}
+    </dl>
+  )
+}
+
+function Providers({ items }: { items: NonNullable<DashboardData['metadata_providers']> }) {
+  if (items.length === 0) return <p className="dash-calm">No metadata provider in this build.</p>
+  return (
+    <Rows>
+      {items.map((p) => (
+        <li key={p.name}>
+          <span className="mono">{p.name}</span>
+          <span className={`pill ${p.configured ? 'positive' : 'warning'}`}>{p.configured ? 'Configured' : 'Not configured'}</span>
+        </li>
+      ))}
+    </Rows>
+  )
+}
+
+function streamTitle(item: NonNullable<DashboardData['streams']>['items'][number]['item']): string {
+  if (item.kind === 'movie') return item.year ? `${item.title} (${item.year})` : item.title
+  const se = item.season !== undefined && item.episode !== undefined ? ` S${item.season}E${item.episode}` : ''
+  return `${item.series_title ?? item.title}${se}`
+}
+
+const STREAM_ROWS = 5
+
+function Streams({ data }: { data: NonNullable<DashboardData['streams']> }) {
+  if (data.active === 0) return <p className="dash-calm">Nobody is watching.</p>
+  const hidden = data.active - Math.min(data.items.length, STREAM_ROWS)
+  return (
+    <>
+      <p className="dash-muted">
+        {data.active.toLocaleString()} open · {data.transcodes.toLocaleString()} transcoding
+      </p>
+      <Rows>
+        {data.items.slice(0, STREAM_ROWS).map((s) => (
+          <li key={s.id}>
+            <span>{streamTitle(s.item)}</span>
+            <span className="dash-muted">{s.user.name}{s.client ? ` · ${s.client.name}` : ''}</span>
+            <span className={`pill ${s.idle ? 'neutral' : 'positive'}`}>
+              {s.idle ? 'Idle' : s.mode === 'remux' ? 'Direct play' : 'Transcoding'}
+            </span>
+          </li>
+        ))}
+      </Rows>
+      {hidden > 0 && <p className="dash-more-note">{hidden.toLocaleString()} more not shown here.</p>}
+    </>
   )
 }
 
@@ -418,6 +504,21 @@ export function Dashboard() {
             </div>
             <div className="dash-side">
               <Totals data={data} />
+              {data.streams && (
+                <Panel title="Playing now" className="dash-streams">
+                  <Streams data={data.streams} />
+                </Panel>
+              )}
+              {data.resources && (
+                <Panel title="Resources" className="dash-resources">
+                  <Resources data={data.resources} />
+                </Panel>
+              )}
+              {data.metadata_providers && (
+                <Panel title="Metadata providers" className="dash-providers">
+                  <Providers items={data.metadata_providers} />
+                </Panel>
+              )}
               <Panel title="Recent activity" className="dash-activity">
                 <Activity items={data.activity.recent} dropped={data.activity.dropped} />
               </Panel>

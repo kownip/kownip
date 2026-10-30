@@ -148,8 +148,15 @@ dashboard leaves that item out.
 Status 2026-10-29: pin moved to moss spec 0.23.0. Landed in moss: counts and size,
 `queued`, progress totals, `resources`, `metadata_providers`, spec fixes, streams,
 metrics history, writable `MOSS_TRANSCODE_WORK_DIR`. Still open: the directory
-browser (moss task 10.9). The pages do not use the new data yet; that is the next
-slice (dashboard placeholders, Size column, queued state, Settings work dir).
+browser (moss task 10.9).
+
+Status 2026-10-30: the pages use the new data. Size column, Queued state and the Settings
+work dir were already wired. The dashboard now shows Library size and Queued jobs tiles,
+Playing now (streams), Resources (memory, data disk) and Metadata providers panels, and
+raises attention items for an unreadable library root, an unconfigured provider and a
+section moss could not build. Only "Server load (CPU and bandwidth)" is still listed as
+not available. Not checked in a browser (390px and desktop), and the metrics history
+(`/api/v1/admin/metrics`) is not drawn yet.
 
 Done when: each request is sent to moss, and the pinned spec is refreshed
 (`api/PIN.md`) as items land.

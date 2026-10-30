@@ -32,6 +32,12 @@
 /* a running job: its title over the shared progress bar */
 .dash-job { display: grid; gap: 8px; }
 
+/* resources: one label over its figure */
+.dash-figures { display: grid; gap: 10px; margin: 0; }
+.dash-figures dt { color: var(--muted); font-size: var(--fs-xs); }
+.dash-figures dd { margin: 0; font-weight: 600; }
+.dash-figures dd .dash-muted { font-weight: 400; }
+
 /* what moss cannot provide yet: dashed and quiet, one list, no ghost chart or table */
 .dash-na { padding: 16px var(--pad); }
 .dash-na .dash-heading { font-size: var(--fs-md); color: var(--muted); }
@@ -52,8 +58,11 @@
   .dash-running { order: 3; }
   .dash-libraries { order: 4; }
   .dash-jobs { order: 5; }
-  .dash-activity { order: 6; }
-  .dash-na { order: 7; }
+  .dash-streams { order: 6; }
+  .dash-resources { order: 7; }
+  .dash-providers { order: 8; }
+  .dash-activity { order: 9; }
+  .dash-na { order: 10; }
   .dash-status time { margin-left: 0; }
   .dash-libs > li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
 }
