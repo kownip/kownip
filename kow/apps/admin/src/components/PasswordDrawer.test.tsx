@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthRoutes } from '../App'
-import { AuthProvider } from '../api/auth'
+import { AuthProvider } from '@kow/shared'
 import { PasswordDrawer } from './PasswordDrawer'
 
 const json = (status: number, body: unknown, headers: Record<string, string> = {}) => new Response(JSON.stringify(body), { status, headers })

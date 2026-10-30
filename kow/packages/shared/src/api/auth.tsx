@@ -2,7 +2,7 @@
    token in the login response is ignored and nothing is kept in JS storage. AUTH.md has the contract for nip. */
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { createContext, useCallback, useContext, useEffect, useMemo, useState, type ReactNode } from 'react'
-import { request, setUnauthenticatedHandler } from './client'
+import { request, setUnauthenticatedHandler } from './request'
 import type { components } from './schema'
 
 export type AuthUser = components['schemas']['User']

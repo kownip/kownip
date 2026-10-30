@@ -5,7 +5,7 @@ import reactHooks from 'eslint-plugin-react-hooks'
 import jsxA11y from 'eslint-plugin-jsx-a11y'
 
 export default tseslint.config(
-  { ignores: ['**/dist', 'apps/admin/src/api/schema.d.ts'] },
+  { ignores: ['**/dist', 'packages/shared/src/api/schema.d.ts'] },
   {
     files: ['**/*.{ts,tsx}'],
     extends: [

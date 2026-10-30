@@ -3,9 +3,8 @@
    with their role ids and the libraries granted to them directly. That costs one request per user and per
    library on every refresh, which suits a home server; a server-side join is requested in MOSS-REQUESTS.md. */
 import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
-import { useAuth } from './auth'
-import { listLibraries, request } from './client'
-import type { components } from './schema'
+import { useAuth, request, type components } from '@kow/shared'
+import { listLibraries } from './client'
 import { useRefreshInterval } from '../prefs'
 
 type AdminUser = components['schemas']['AdminUser']

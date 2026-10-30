@@ -1,14 +1,12 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { useState } from 'react'
 import { HashRouter, Navigate, Route, Routes } from 'react-router'
-import { AuthProvider } from './api/auth'
+import { AuthProvider, RequireAuth, Login } from '@kow/shared'
 import { AppShell } from './components/AppShell'
-import { RequireAuth } from './components/RequireAuth'
 import { Dashboard } from './pages/Dashboard'
 import { Jobs } from './pages/Jobs'
 import { JobPage } from './pages/JobPage'
 import { Libraries } from './pages/Libraries'
-import { Login } from './pages/Login'
 import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
 import { Settings } from './pages/Settings'
@@ -51,9 +49,9 @@ export function AppRoutes() {
 export function AuthRoutes() {
   return (
     <Routes>
-      <Route path="login" element={<Login />} />
+      <Route path="login" element={<Login home="/dashboard" setupPath="/setup" />} />
       <Route path="setup" element={<Setup />} />
-      <Route path="*" element={<RequireAuth><AppRoutes /></RequireAuth>} />
+      <Route path="*" element={<RequireAuth admin><AppRoutes /></RequireAuth>} />
     </Routes>
   )
 }

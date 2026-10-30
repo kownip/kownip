@@ -1,9 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
-import { useAuth } from '../api/auth'
+import { useAuth, mockMessage, useToast, CloseIcon, HomeIcon, KowMark, SearchIcon, Menu } from '@kow/shared'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
-import { mockMessage, useToast } from '../hooks/useToast'
-import { CloseIcon, HomeIcon, KowMark, SearchIcon } from '../icons'
-import { Menu } from './Menu'
 import { PasswordDrawer } from './PasswordDrawer'
 import './Header.css'
 

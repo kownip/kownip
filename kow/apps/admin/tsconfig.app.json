@@ -18,6 +18,5 @@
     "resolveJsonModule": true,
     "noEmit": true
   },
-  "include": ["src"],
-  "exclude": ["src/materials/materials.test.ts"]
+  "include": ["src"]
 }

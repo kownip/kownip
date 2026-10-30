@@ -1,13 +1,19 @@
 import { useMemo, useState } from 'react'
 import { useMe, useRoles, useUpdateUser, useUsers, type UserPatch } from '../api/users'
-import { ConfirmDialog } from '../components/ConfirmDialog'
-import { Menu, type MenuEntry } from '../components/Menu'
+import {
+  ConfirmDialog,
+  Menu,
+  type MenuEntry,
+  useNow,
+  useToast,
+  AddIcon,
+  ErrorIcon,
+  FilterIcon,
+  GearIcon,
+} from '@kow/shared'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
-import { useNow } from '../hooks/useNow'
-import { useToast } from '../hooks/useToast'
-import { AddIcon, ErrorIcon, FilterIcon, GearIcon } from '../icons'
 import { UserDrawer } from './UserDrawer'
 import { USER_COLUMNS, UsersTable } from './UsersTable'
 import {

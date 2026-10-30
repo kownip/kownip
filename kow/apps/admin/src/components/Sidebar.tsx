@@ -1,8 +1,7 @@
 import { Fragment, useEffect, useLayoutEffect, useRef } from 'react'
 import { Link, NavLink, useLocation, useNavigate, type NavigateFunction } from 'react-router'
-import { placeOn, useMagnifier } from '../hooks/useMagnifier'
+import { placeOn, useMagnifier, CollapseIcon, NavIcon } from '@kow/shared'
 import { useNavPrimary } from '../hooks/useNavPrimary'
-import { CollapseIcon, NavIcon } from '../icons'
 import { isMorePath, MORE_PATH, NAV_GROUPS } from './navItems'
 import './Sidebar.css'
 

@@ -6,7 +6,7 @@
    a focusable role="separator" is an ARIA window splitter, and a selectable table row is a standard
    grid affordance; both need keys and focus even though the elements are not natively interactive. */
 
-import { SkeletonBar } from './Skeleton'
+import { SkeletonBar } from '@kow/shared'
 import {
   useEffect,
   useLayoutEffect,

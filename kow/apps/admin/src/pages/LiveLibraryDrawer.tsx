@@ -1,7 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
 import type { Job, Library, LibraryCounts } from '../api/client'
 import { mutationMessage, useUpdateLibrary } from '../api/hooks'
-import { Drawer } from '../components/Drawer'
+import { Drawer } from '@kow/shared'
 import { Dash, StatusPill } from './LibraryStatus'
 import {
   formatBytes,
@@ -11,6 +11,7 @@ import {
   statusOf,
   when,
 } from './librariesModel'
+import '../components/ListPage.css'
 
 const num = (n: number) => n.toLocaleString('en-GB')
 const NO_COUNTS = 'Counts are unavailable right now.'

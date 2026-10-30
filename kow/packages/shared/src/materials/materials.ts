@@ -1,5 +1,5 @@
 /** The material contract: every translucent surface in KOW is one of these roles, and a theme
-    implements each role once in `tokens/themes/<name>.css`. Components name a role; the theme decides
+    implements each role once in `packages/shared/src/tokens/themes/<name>.css`. Components name a role; the theme decides
     the look. Chrome (glass) floats above the content; content roles sit on the backdrop. See
     MATERIALS.md. */
 

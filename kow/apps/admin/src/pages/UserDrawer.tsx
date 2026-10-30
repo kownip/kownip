@@ -1,8 +1,6 @@
 import { useId, useState, type FormEvent } from 'react'
 import { PASSWORD_MIN, USERNAME_RULE, useCreateUser, useUpdateUser, type Role, type User } from '../api/users'
-import { ConfirmDialog } from '../components/ConfirmDialog'
-import { Drawer } from '../components/Drawer'
-import { Switch } from '../components/Fields'
+import { ConfirmDialog, Drawer, Switch } from '@kow/shared'
 import {
   PASSWORD_HINT,
   USERNAME_HINT,
@@ -10,6 +8,7 @@ import {
   type FieldName,
   type Refusal,
 } from './usersModel'
+import '../components/ListPage.css'
 
 interface UserDrawerProps {
   /** The person being edited; omit to add one. */

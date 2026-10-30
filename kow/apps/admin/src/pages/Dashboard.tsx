@@ -1,20 +1,9 @@
 import { Link } from 'react-router'
-import {
-  ApiError,
-  type ActivityEvent,
-  type Dashboard as DashboardData,
-  type Job,
-  type Library,
-  type LibraryCounts,
-} from '../api/client'
+import { ApiError, Panel, SkeletonBar, Surface, Tile, useNow } from '@kow/shared'
+import { type ActivityEvent, type Dashboard as DashboardData, type Job, type Library, type LibraryCounts } from '../api/client'
 import { useDashboard } from '../api/hooks'
-import { Panel } from '../components/Panel'
 import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
-import { SkeletonBar } from '../components/Skeleton'
-import { Surface } from '../components/Surface'
-import { Tile } from '../components/Tile'
-import { useNow } from '../hooks/useNow'
 import { jobStateKey, jobStateLabel, KIND_WORD } from './jobsModel'
 import './pages.css'
 import './Dashboard.css'

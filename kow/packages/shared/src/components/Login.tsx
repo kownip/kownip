@@ -1,15 +1,12 @@
 import { useEffect, useRef, useState, type FormEvent } from 'react'
 import { Navigate, useSearchParams } from 'react-router'
 import { useAuth, useNeedsSetup } from '../api/auth'
-import { ApiError } from '../api/client'
-import { AuthCard, AuthField, AuthPending } from '../components/AuthCard'
-import './pages.css'
+import { ApiError } from '../api/request'
+import { AuthCard, AuthField, AuthPending } from './AuthCard'
 
-const HOME = '/dashboard'
-
-/** `next` is a path inside KOW. Anything else (another site, the login page itself) goes home. */
-export function safeNext(raw: string | null): string {
-  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/login')) return HOME
+/** `next` is a path inside KOW. Anything else (another site, the login page itself) goes `home`. */
+export function safeNext(raw: string | null, home = '/'): string {
+  if (!raw || !raw.startsWith('/') || raw.startsWith('//') || raw.startsWith('/login')) return home
   return raw
 }
 
@@ -24,10 +21,17 @@ export function loginError(err: unknown): string {
   return 'Could not sign in. Check that the server is reachable and try again.'
 }
 
-export function Login() {
+export interface LoginProps {
+  /** Where a sign-in with no valid `next` lands. */
+  home?: string
+  /** The first-run setup page. A server with no accounts is sent there; omit it where none exists. */
+  setupPath?: string
+}
+
+export function Login({ home = '/', setupPath }: LoginProps) {
   const { state, signIn } = useAuth()
   const { loading, needsSetup } = useNeedsSetup()
-  const next = safeNext(useSearchParams()[0].get('next'))
+  const next = safeNext(useSearchParams()[0].get('next'), home)
   const [username, setUsername] = useState('')
   const [password, setPassword] = useState('')
   const [error, setError] = useState<string | null>(null)
@@ -38,7 +42,7 @@ export function Login() {
   if (state.status === 'signedIn') return <Navigate to={next} replace />
   if (loading) return <AuthPending />
   // A server with no accounts has nobody to sign in: first run starts at the setup page.
-  if (needsSetup) return <Navigate to="/setup" replace />
+  if (needsSetup && setupPath) return <Navigate to={setupPath} replace />
 
   const submit = async (event: FormEvent) => {
     event.preventDefault()

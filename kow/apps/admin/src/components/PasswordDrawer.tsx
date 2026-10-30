@@ -1,8 +1,7 @@
 import { useId, useState, type FormEvent } from 'react'
-import { changePassword } from '../api/auth'
-import { ApiError } from '../api/client'
+import { changePassword, ApiError, Drawer } from '@kow/shared'
 import { PASSWORD_HINT, PASSWORD_MAX_BYTES, PASSWORD_MIN } from '../api/users'
-import { Drawer } from './Drawer'
+import './ListPage.css'
 
 type FieldName = 'current' | 'next' | 'confirm'
 interface Refusal { field?: FieldName; text: string }

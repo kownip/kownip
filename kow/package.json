@@ -16,7 +16,7 @@
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm test --workspaces --if-present",
-    "gen:api": "npm run gen:api -w @kow/admin",
+    "gen:api": "npm run gen:api -w @kow/shared",
     "gen:docs": "npm run gen:docs -w @kow/admin"
   },
   "devDependencies": {

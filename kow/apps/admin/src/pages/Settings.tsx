@@ -1,12 +1,18 @@
 import { useEffect, useId, useMemo, useRef, useState } from 'react'
-import { ApiError, type ServerSetting, type SettingValue } from '../api/client'
+import {
+  ApiError,
+  Segmented,
+  Switch,
+  TextInput,
+  Panel,
+  Tabs,
+  tabPanelId,
+  Surface,
+  ErrorIcon,
+} from '@kow/shared'
+import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings } from '../api/hooks'
 import { useSearchParams } from 'react-router'
-import { Segmented, Switch, TextInput } from '../components/Fields'
-import { Panel } from '../components/Panel'
-import { Tabs, tabPanelId } from '../components/Tabs'
-import { Surface } from '../components/Surface'
-import { ErrorIcon } from '../icons'
 import { AREAS, areaOf, draftOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import './pages.css'

@@ -8,7 +8,6 @@ import {
 import { createPortal } from 'react-dom'
 import { CloseIcon } from '../icons'
 import './Drawer.css'
-import './ListPage.css'
 
 const FOCUSABLE =
   'button:not([disabled]), [href], input:not([disabled]), select:not([disabled]), textarea:not([disabled]), [tabindex]:not([tabindex="-1"])'

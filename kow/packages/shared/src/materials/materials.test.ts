@@ -1,15 +1,19 @@
 import { readdirSync, readFileSync } from 'node:fs'
-import { dirname, join, relative } from 'node:path'
+import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
 import { CONTENT_ROLES, GLASS_ROLES, MATERIAL_PROPERTIES, MATERIAL_ROLES, materialToken } from './materials'
 
 // Every theme is a CSS file next to glass.css. A new one is checked without touching this file.
-const THEMES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../../../../tokens/themes')
+const THEMES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../tokens/themes')
 
-// The recipe, and the only file allowed to paint a blur: a component selects a role instead.
+// The recipe, and the only file allowed to paint a blur: a component selects a role instead. The rule
+// covers every app as well as this package, so each app's `src` is scanned too.
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const RECIPE = join(SRC_DIR, 'materials', 'materials.css')
+const REPO_DIR = join(SRC_DIR, '../../..')
+const APPS_DIR = join(REPO_DIR, 'apps')
+const SCAN_DIRS = [SRC_DIR, ...readdirSync(APPS_DIR).map((app) => join(APPS_DIR, app, 'src'))]
 
 const DECLARATION = /(--mat-[a-z0-9-]+)\s*:/g
 
@@ -30,7 +34,7 @@ function checkTheme(css: string) {
   }
 }
 
-test('every theme under tokens/themes implements the whole material contract', () => {
+test('every theme under src/tokens/themes implements the whole material contract', () => {
   const themes = readdirSync(THEMES_DIR).filter((name) => name.endsWith('.css'))
   expect(themes.length).toBeGreaterThan(0)
   for (const name of themes) {
@@ -86,7 +90,7 @@ test('only the recipe declares a backdrop-filter (or a state marked material-all
   // are allowed: the magnifier lenses (they warp what is under them, they are not a material) and the
   // control role's lit state, which MATERIALS.md keeps with its component.
   const offenders: string[] = []
-  for (const file of cssFiles(SRC_DIR)) {
+  for (const file of SCAN_DIRS.flatMap(cssFiles)) {
     if (file === RECIPE) continue
     const lines = readFileSync(file, 'utf8').split('\n')
     lines.forEach((line, index) => {
@@ -95,7 +99,7 @@ test('only the recipe declares a backdrop-filter (or a state marked material-all
       if (!match) return
       const value = (code.slice(match.index + match[0].length).split(/[;}]/)[0] ?? '').trim()
       const allowed = line.includes('material-allow:') || value.startsWith('none')
-      if (!allowed) offenders.push(`${relative(SRC_DIR, file)}:${index + 1}  ${line.trim()}`)
+      if (!allowed) offenders.push(`${relative(REPO_DIR, file)}:${index + 1}  ${line.trim()}`)
     })
   }
   expect(offenders, 'select a material role instead of copying a backdrop-filter').toEqual([])
@@ -106,8 +110,11 @@ test('the recipe flips to opaque for the attribute and respects Off', () => {
   expect(css).toContain(':root[data-reduce-transparency="on"]')
   expect(css).toContain(':root:not([data-reduce-transparency="off"])')
   expect(css).not.toContain('@media (prefers-reduced-transparency: reduce) {\n  [data-material')
-  for (const name of ['Backdrop.css', 'Header.css', 'Sidebar.css']) {
-    const file = readFileSync(join(SRC_DIR, 'components', name), 'utf8')
+  const chrome = SCAN_DIRS.flatMap(cssFiles).filter((file) => ['Backdrop.css', 'Header.css', 'Sidebar.css'].includes(basename(file)))
+  expect(chrome.length, 'the chrome stylesheets are found').toBeGreaterThanOrEqual(3)
+  for (const path of chrome) {
+    const name = basename(path)
+    const file = readFileSync(path, 'utf8')
     expect(file, `${name} keeps its own fallback query`).not.toContain('@supports not')
     expect(file, `${name} keeps its own fallback query`).not.toContain('prefers-reduced-transparency')
   }

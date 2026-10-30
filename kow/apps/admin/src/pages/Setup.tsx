@@ -1,9 +1,7 @@
 import { useState, type FormEvent } from 'react'
 import { Navigate, useNavigate } from 'react-router'
-import { useAuth, useNeedsSetup } from '../api/auth'
-import { ApiError } from '../api/client'
+import { useAuth, useNeedsSetup, ApiError, AuthCard, AuthField, AuthPending } from '@kow/shared'
 import { PASSWORD_MAX_BYTES, PASSWORD_MIN, USERNAME_RULE } from '../api/users'
-import { AuthCard, AuthField, AuthPending } from '../components/AuthCard'
 import './pages.css'
 
 /** The rules the server states, checked first so a typo costs no request. One line, or null when it is fine. */

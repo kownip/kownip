@@ -4,8 +4,7 @@
    the sort keys are one list, so the table and its menu cannot drift apart. */
 import type { Job, LibraryCounts } from '../api/client'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
-import { DotsIcon } from '../icons'
-import { Menu, type MenuEntry } from '../components/Menu'
+import { DotsIcon, Menu, type MenuEntry } from '@kow/shared'
 import { ProgressBar } from '../components/ProgressBar'
 import type { TablePrefsController } from '../components/tablePrefs'
 import { Dash, StatusPill, statusLabel } from './LibraryStatus'

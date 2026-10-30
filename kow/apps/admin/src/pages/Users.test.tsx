@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AppRoutes } from '../App'
-import { AuthProvider } from '../api/auth'
+import { AuthProvider } from '@kow/shared'
 
 interface FakeUser { id: string; username: string; display_name: string; is_admin: boolean; disabled: boolean; created_at: string; updated_at: string }
 

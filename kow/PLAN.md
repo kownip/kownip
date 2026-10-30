@@ -360,22 +360,38 @@ the second-use rule applies to everything else (`DataTable`, `Toolbar`, `Paginat
   `AUTH.md` and `MOSS-REQUESTS.md` still say `web/…` and "run from `web/`".
 - Left as is: the uncommitted `MOSS-REQUESTS.md` change that was there before.
 
-### 12. Extract `packages/shared`, one area at a time
+### 12. Extract `packages/shared` (done as one move)
 
-Order, each followed by the gates and a checkpoint commit:
+Planned as four areas; done in one pass instead, dependencies first, because the planned
+order (api, auth and Login first) would have made shared import files still in admin.
 
-1. `api/client.ts`, `api/auth.tsx`, `schema.d.ts`, `RequireAuth`, `AuthCard`, `Login`
-   (`gen:api` moves; its path to `../api/moss-openapi.yaml` is updated).
-2. `tokens/`, `materials/`, `styles/base.css`, fonts (fix the CSS imports).
-3. `icons/`.
-4. The primitives in the table above, then the shared hooks.
+**Result (2026-10-30, done, not committed).** Branch `workspaces`.
 
-- Each area: `git mv`, add to `packages/shared/src/index.ts`, rewrite imports in
-  `admin` to `@kow/shared`. The import rewrite is mechanical, so a `worker` can do it
-  from this plan; you read the diff of `index.ts` and a sample of files, and a `scout`
-  runs the gates.
-- Done when: `admin` imports shared only through `@kow/shared` (no deep paths), the
-  gates match the baseline, and the admin app looks unchanged.
+- Moved with `git mv` to `packages/shared/src`: `tokens/`, `materials/`, `icons/` (all of
+  them, nav icons included), `assets/fonts`, `styles/base.css`, `config.ts`,
+  `api/auth.tsx`, `api/schema.d.ts`, the components Backdrop, Surface, Panel, Fields, Menu,
+  Skeleton, Glass, Tile, Toast, Tabs, ConfirmDialog, PosterGrid, Drawer, AuthCard,
+  RequireAuth, Login (with their css and tests), and the hooks useMagnifier, useNow,
+  usePhone, useToast.
+- New in shared: `index.ts` (the one public surface), `styles.css` (tokens, theme, base,
+  material recipe, controls; apps `@import '@kow/shared/styles.css'`),
+  `styles/controls.css` (`.btn` taken from admin `pages.css`, `.icon-btn` from
+  `Header.css`), `api/request.ts` (`ApiError`, `request`, `setUnauthenticatedHandler`,
+  split out of admin `api/client.ts`, which keeps the endpoint functions).
+- `RequireAuth` takes `admin` (admin passes it; the client will not). `Login` takes `home`
+  and `setupPath` (admin passes `/dashboard` and `/setup`; the client has no setup page).
+- `materials.test.ts` moved to shared and now scans shared and every `apps/*/src` for stray
+  `backdrop-filter`. `gen:api` moved to `@kow/shared` (root script updated).
+- Stayed in admin, on purpose: `ProgressBar` (its look lives in `ListPage.css`),
+  `prefs.ts` (refresh interval is admin; split it when the client needs theme prefs),
+  `Login.test.tsx` (it drives admin's `AuthRoutes` and `Setup`), `useHideOnScroll`.
+  The drawer-content rules stay in `ListPage.css`; the four admin drawers that need them
+  now import it themselves.
+- Gates: typecheck, lint clean; 20 + 7 files, 218 + 40 = 258 tests (same as baseline);
+  build 284 modules. Built CSS has the same rules as the baseline plus one: `.kow-glass`
+  (Glass was unused, so it was tree-shaken; the barrel now keeps it). JS +237 bytes.
+- Checked in the browser: the sign-in page renders with the glass card, font and `.btn`
+  at 375px and desktop width. The signed-in pages need moss and were not opened.
 
 ### 13. Client skeleton
 

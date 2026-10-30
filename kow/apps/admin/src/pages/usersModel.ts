@@ -1,4 +1,4 @@
-import { ApiError } from '../api/client'
+import { ApiError } from '@kow/shared'
 import { PASSWORD_HINT, type Role, type User } from '../api/users'
 
 /** What a person can see: everything, some roles, or (moss denies by default) nothing yet. */

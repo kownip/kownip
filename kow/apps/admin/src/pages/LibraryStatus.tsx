@@ -6,7 +6,7 @@ import {
   StateRingIcon,
   StateRunningIcon,
   StateTriangleIcon,
-} from '../icons'
+} from '@kow/shared'
 import { jobStateKey, jobStateLabel } from './jobsModel'
 import type { StatusKind } from './librariesModel'
 

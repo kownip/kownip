@@ -1,5 +1,1 @@
-@import '../../../../tokens/kow.css';
-@import '../../../../tokens/themes/glass.css';
-@import './base.css';
-/* The recipe every `data-material` role paints from: see MATERIALS.md. */
-@import '../materials/materials.css';
+@import '@kow/shared/styles.css';

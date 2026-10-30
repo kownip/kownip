@@ -16,8 +16,8 @@ import {
   useScanLibrary,
   type BulkFailure,
 } from '../api/hooks'
-import { ConfirmDialog } from '../components/ConfirmDialog'
 import {
+  ConfirmDialog,
   AddIcon,
   CloseIcon,
   DotsIcon,
@@ -29,13 +29,15 @@ import {
   SelectAllIcon,
   SelectModeIcon,
   TrashIcon,
-} from '../icons'
-import { Menu, type MenuEntry } from '../components/Menu'
+  Menu,
+  type MenuEntry,
+  useNow,
+  mockMessage,
+  useToast,
+} from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
-import { useNow } from '../hooks/useNow'
-import { mockMessage, useToast } from '../hooks/useToast'
 import { CreateLibraryDrawer } from './CreateLibraryDrawer'
 import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'

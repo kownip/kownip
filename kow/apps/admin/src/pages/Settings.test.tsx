@@ -3,7 +3,7 @@ import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-li
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AppRoutes } from '../App'
-import { ToastProvider } from '../hooks/useToast'
+import { ToastProvider } from '@kow/shared'
 
 afterEach(() => {
   cleanup()

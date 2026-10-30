@@ -1,6 +1,6 @@
 import { StrictMode } from 'react'
 import { createRoot } from 'react-dom/client'
-import { loadConfig } from './config'
+import { loadConfig } from '@kow/shared'
 import { applyPrefs } from './prefs'
 import { App } from './App'
 import './styles/index.css'

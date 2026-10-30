@@ -1,8 +1,9 @@
 import { useId, useState, type FormEvent } from 'react'
-import { ApiError, type Library } from '../api/client'
+import { ApiError, Drawer } from '@kow/shared'
+import { type Library } from '../api/client'
 import { useCreateLibrary } from '../api/hooks'
-import { Drawer } from '../components/Drawer'
 import { INTERVAL_OPTIONS } from './librariesModel'
+import '../components/ListPage.css'
 
 /** Branch on `error.code`, never on the message (API.md). Unknown codes still say what happened. */
 function messageFor(error: unknown): string {

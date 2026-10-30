@@ -18,7 +18,7 @@ export default defineConfig({
   server: {
     // Listen on every interface so a phone on the same network can open the dev server.
     host: '0.0.0.0',
-    // tokens/ lives at the repo root, two levels above this app
+    // @kow/shared is consumed as source from packages/, above this app
     fs: { allow: ['../..'] },
     proxy: target
       ? { '/api': target, '/healthz': target, '/images': target }

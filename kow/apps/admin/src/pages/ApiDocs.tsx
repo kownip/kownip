@@ -1,9 +1,8 @@
 import { useEffect, useMemo, useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { TextInput } from '../components/Fields'
+import { TextInput, usePhone } from '@kow/shared'
 import { Outline } from '../components/Outline'
 import { useScrollSpy } from '../hooks/useScrollSpy'
-import { usePhone } from '../hooks/usePhone'
 import openapiJson from '../api/openapi.json'
 import {
   collectOperations,

@@ -3,10 +3,8 @@ import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/re
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter } from 'react-router'
 import { AuthRoutes } from '../App'
-import { AuthProvider } from '../api/auth'
-import { loginError, safeNext } from './Login'
+import { AuthProvider, loginError, safeNext, ApiError } from '@kow/shared'
 import { setupProblem } from './Setup'
-import { ApiError } from '../api/client'
 
 const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
 const viewer = { id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false }
@@ -45,11 +43,11 @@ afterEach(() => {
 })
 
 test('safeNext keeps in-app paths and sends everything else home', () => {
-  expect(safeNext('/jobs?x=1')).toBe('/jobs?x=1')
-  expect(safeNext(null)).toBe('/dashboard')
-  expect(safeNext('//evil.example')).toBe('/dashboard')
-  expect(safeNext('https://evil.example')).toBe('/dashboard')
-  expect(safeNext('/login')).toBe('/dashboard')
+  expect(safeNext('/jobs?x=1', '/dashboard')).toBe('/jobs?x=1')
+  expect(safeNext(null, '/dashboard')).toBe('/dashboard')
+  expect(safeNext('//evil.example', '/dashboard')).toBe('/dashboard')
+  expect(safeNext('https://evil.example', '/dashboard')).toBe('/dashboard')
+  expect(safeNext('/login', '/dashboard')).toBe('/dashboard')
 })
 
 test('loginError never says which part was wrong and reads Retry-After', () => {

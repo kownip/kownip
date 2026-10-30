@@ -13,11 +13,19 @@ import {
   type TitlePageSize,
 } from '../api/hooks'
 import type { Title } from '../api/client'
-import { ConfirmDialog } from '../components/ConfirmDialog'
-import { BackIcon, ErrorIcon, RefreshIcon, ScanIcon } from '../icons'
-import { Menu, type MenuEntry } from '../components/Menu'
+import {
+  ConfirmDialog,
+  BackIcon,
+  ErrorIcon,
+  RefreshIcon,
+  ScanIcon,
+  Menu,
+  type MenuEntry,
+  PosterGrid,
+  PosterGridSkeleton,
+  type PosterItem,
+} from '@kow/shared'
 import { Pagination } from '../components/Pagination'
-import { PosterGrid, PosterGridSkeleton, type PosterItem } from '../components/PosterGrid'
 import { Tip, Toolbar, ToolGroup } from '../components/Toolbar'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import './pages.css'

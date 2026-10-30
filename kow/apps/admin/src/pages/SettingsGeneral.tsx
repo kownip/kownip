@@ -1,6 +1,5 @@
 import { useId } from 'react'
-import { ChoiceList, Segmented } from '../components/Fields'
-import { Surface } from '../components/Surface'
+import { ChoiceList, Segmented, Surface } from '@kow/shared'
 import { usePrefs, type ReduceTransparency, type RefreshSeconds } from '../prefs'
 
 const THEMES = [

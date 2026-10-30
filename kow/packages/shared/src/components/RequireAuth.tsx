@@ -2,11 +2,11 @@ import type { ReactNode } from 'react'
 import { Navigate, useLocation } from 'react-router'
 import { useAuth } from '../api/auth'
 import { AuthCard, AuthPending } from './AuthCard'
-import '../pages/pages.css'
 
-/** The gate: the app renders only for a signed-in admin. KOW manages the server, so a viewer account gets a
-    short explanation and a way out rather than a portal where every action would be refused. */
-export function RequireAuth({ children }: { children: ReactNode }) {
+/** The gate: the app renders only for a signed-in user. With `admin`, only for an admin: KOW manages the
+    server, so a viewer account gets a short explanation and a way out rather than a portal where every
+    action would be refused. */
+export function RequireAuth({ admin = false, children }: { admin?: boolean; children: ReactNode }) {
   const { state, signOut } = useAuth()
   const { pathname, search } = useLocation()
 
@@ -15,7 +15,7 @@ export function RequireAuth({ children }: { children: ReactNode }) {
     const next = pathname === '/' ? '' : `?next=${encodeURIComponent(pathname + search)}`
     return <Navigate to={`/login${next}`} replace />
   }
-  if (!state.user.is_admin) {
+  if (admin && !state.user.is_admin) {
     return (
       <AuthCard
         title="Admins only"

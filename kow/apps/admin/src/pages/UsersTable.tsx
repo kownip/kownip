@@ -1,9 +1,8 @@
 /* The users table: one row per person. The columns, the settings menu labels and the sort keys are one
    list, so the table and its menu cannot drift apart. */
 import { DataTable, type DataTableColumn } from '../components/DataTable'
-import { Menu, type MenuEntry } from '../components/Menu'
+import { Menu, type MenuEntry, DotsIcon } from '@kow/shared'
 import type { TablePrefsController } from '../components/tablePrefs'
-import { DotsIcon } from '../icons'
 import { when } from './librariesModel'
 import { DEFAULT_SORT, day, userSortValue, type SortKey, type UserRow } from './usersModel'
 
