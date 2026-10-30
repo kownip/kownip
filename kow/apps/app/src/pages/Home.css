@@ -1,0 +1,15 @@
+.home { position: relative; z-index: 1; display: grid; gap: 24px; max-width: 1200px; margin: 0 auto; padding: 24px 16px; }
+.home-head { display: flex; align-items: center; gap: 12px; }
+.home-brand { display: flex; align-items: center; gap: 10px; color: var(--text); }
+.home-brand .wm { font-weight: 600; font-size: var(--fs-lg); letter-spacing: 0.06em; }
+.home-user { color: var(--muted); font-size: var(--fs-sm); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.home-empty { margin: 0; color: var(--muted); }
+.home-head .btn { flex: none; white-space: nowrap; }
+.home-brand { flex: none; }
+.home-head .home-user { margin-left: auto; min-width: 0; }
+.home-head .home-user + .btn, .home-head .btn:first-of-type { margin-left: 0; }
+@media (max-width: 520px) {
+  .home-user { display: none; }
+  .home-brand { margin-right: auto; }
+  .home-head .btn { padding: 0 12px; }
+}

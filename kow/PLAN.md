@@ -404,6 +404,24 @@ order (api, auth and Login first) would have made shared import files still in a
   admin can reach both, one `moss_session` cookie covers both, and tests cover these
   three cases.
 
+**Result (2026-10-30, done, not committed).** Branch `workspaces`.
+
+- `apps/app` (`@kow/app`): Vite 8 and React 19, hash router, `base: './'`, builds to
+  `dist/app/`; dev port 5174 (`npm run dev:app` at the root). Files: `main.tsx`, `App.tsx`
+  (`/login` is the shared `Login`; everything else sits behind `RequireAuth` without
+  `admin`), `pages/Home.tsx`.
+- Home shows the brand, the user's name, an `Admin` link (`../admin/`, shown only to
+  admins) and Sign out, over a panel saying nothing is there yet. The "no access" state
+  became this empty state: any signed-in user may enter the client, and what they can see
+  is moss's call per library, so there is nothing to refuse yet.
+- The admin gate was already in place from step 12 (`RequireAuth admin`).
+- Tests (4, in `apps/app/src/App.test.tsx`): signed out lands on sign-in; a regular user
+  reaches Home with no admin link; an admin gets the link; sign out returns to sign-in.
+  The "refused at `/admin/`" case stays covered by admin's `Login.test.tsx`.
+- Gates: typecheck, lint clean; tests 218 + 4 + 40 = 262; both apps build.
+- Checked in the browser against a stub `/api/v1/auth/me`: Home fits at 375px and desktop.
+  Not checked: one cookie across `/app/` and `/admin/` (needs moss serving both).
+
 ### 14. Boundary and build
 
 - `@kow/app` does not list `@kow/admin` as a dependency and the reverse. Add an eslint

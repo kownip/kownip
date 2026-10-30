@@ -9,6 +9,7 @@
   ],
   "scripts": {
     "dev": "npm run dev -w @kow/admin",
+    "dev:app": "npm run dev -w @kow/app",
     "dev:mock": "npm run dev:mock -w @kow/admin",
     "build": "npm run build --workspaces --if-present",
     "preview": "npm run preview -w @kow/admin",

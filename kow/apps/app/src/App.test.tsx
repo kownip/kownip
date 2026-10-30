@@ -1,0 +1,70 @@
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { cleanup, fireEvent, render, screen, waitFor } from '@testing-library/react'
+import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
+import { MemoryRouter } from 'react-router'
+import { AuthProvider } from '@kow/shared'
+import { AppRoutes } from './App'
+
+const admin = { id: 'u1', username: 'ada', display_name: 'Ada Lovelace', is_admin: true }
+const viewer = { id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false }
+
+const json = (status: number, body: unknown) => new Response(JSON.stringify(body), { status })
+
+/** moss as a table of `METHOD path` to responses. */
+function moss(routes: Record<string, () => Response>) {
+  vi.stubGlobal(
+    'fetch',
+    vi.fn(async (url: string, init?: RequestInit) => {
+      const make = routes[`${init?.method ?? 'GET'} ${url}`]
+      return make ? make() : json(200, {})
+    }),
+  )
+}
+
+function renderAt(path: string) {
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  return render(
+    <QueryClientProvider client={client}>
+      <AuthProvider>
+        <MemoryRouter initialEntries={[path]}>
+          <AppRoutes />
+        </MemoryRouter>
+      </AuthProvider>
+    </QueryClientProvider>,
+  )
+}
+
+beforeEach(() => localStorage.clear())
+afterEach(() => {
+  cleanup()
+  vi.unstubAllGlobals()
+})
+
+test('a signed-out visit lands on the sign-in page', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(401, { error: { code: 'unauthenticated', message: 'no session' } }) })
+  renderAt('/')
+  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+})
+
+test('a regular user reaches Home and gets no link to the admin app', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  renderAt('/')
+  expect(await screen.findByRole('heading', { name: 'Welcome, Bo' })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
+})
+
+test('an admin reaches Home with a link to the admin app', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, admin) })
+  renderAt('/')
+  expect(await screen.findByRole('link', { name: 'Admin' })).toHaveAttribute('href', '../admin/')
+})
+
+test('signing out returns to the sign-in page', async () => {
+  moss({
+    'GET /api/v1/auth/me': () => json(200, viewer),
+    'POST /api/v1/auth/logout': () => new Response(null, { status: 204 }),
+  })
+  renderAt('/')
+  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+  await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument())
+})
