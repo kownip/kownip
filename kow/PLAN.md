@@ -436,6 +436,22 @@ order (api, auth and Login first) would have made shared import files still in a
   the slashed form so relative asset paths resolve.
 - Done when: both bundles build from a clean checkout and the moss request is written.
 
+**Result (2026-10-30, done, not committed).** Branch `workspaces`.
+
+- Boundary: neither app lists the other, and shared lists neither (`package.json` graph,
+  checked). `eslint.config.js` adds `no-restricted-imports`: each app may not import the
+  other (by `@kow/...` or by path), no app may import a file under `@kow/shared` (only the
+  barrel and `@kow/shared/styles.css`), and shared may not import an app.
+- Proved with throwaway files: each of the five bad imports (cross-app by name and by relative
+  path, deep shared import by name and by relative path, shared importing an app) failed
+  lint with the rule's message; the files were removed and lint is clean.
+- Clean root build: `dist/app/` and `dist/admin/`, each with `index.html`, `assets/` and
+  `config.json`. `dist/app` has no admin code (no libraries, jobs or admin config calls, no
+  Dashboard). The player libraries will arrive in `apps/app` only.
+- moss request written as item 17 in `MOSS-REQUESTS.md` (mounts, redirects for `/`, `/app`
+  and `/admin`, one cookie, caching). That file also holds earlier uncommitted edits of
+  items 15 and 16, so it is not part of this commit.
+
 ### 15. Documents
 
 - `AGENTS.md`: replace the line "Whether any viewing belongs in KOW is undecided, so do
