@@ -4,7 +4,7 @@
     "title": "moss API",
     "version": "0.25.0",
     "summary": "HTTP API of the moss media server.",
-    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth is partly implemented.** The sign-in endpoints exist\n(`POST /api/v1/auth/login`, `POST /api/v1/auth/logout`,\n`GET /api/v1/auth/me`) but nothing enforces them yet: requests without a\nsession are still the user `local`. The security schemes below describe\nthe model those endpoints issue.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade.\n",
+    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, `login`, `logout`, the setup\noperations and the signed `/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -42,7 +42,14 @@
       "description": "Unauthenticated or token-only endpoints for monitors. `/healthz` needs no\ncredentials; `/metrics` needs the `adminToken`.\n"
     }
   ],
-  "security": [],
+  "security": [
+    {
+      "bearerAuth": []
+    },
+    {
+      "cookieAuth": []
+    }
+  ],
   "paths": {
     "/healthz": {
       "get": {
@@ -118,7 +125,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -158,6 +168,12 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -172,7 +188,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -185,6 +204,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       },
@@ -197,7 +222,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "requestBody": {
@@ -224,6 +252,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
           "403": {
             "$ref": "#/components/responses/Forbidden"
           }
@@ -240,7 +271,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -296,7 +330,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -309,6 +346,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -323,7 +366,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -359,6 +405,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
           "403": {
             "description": "`permission_denied` when the directory cannot be read, or\n`loopback_only` when the request comes from a non-loopback address.\n",
             "content": {
@@ -392,10 +441,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -419,6 +468,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           }
         }
       },
@@ -431,7 +483,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "requestBody": {
@@ -466,6 +521,12 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "409": {
             "description": "Another library already uses this `root_path` (`library_exists`,\nwith `details.library_id`).\n",
             "content": {
@@ -494,10 +555,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -510,6 +571,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -525,7 +589,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "requestBody": {
@@ -552,6 +619,12 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -566,12 +639,21 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
           "204": {
             "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -604,7 +686,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -626,6 +711,12 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -645,7 +736,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -658,6 +752,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "description": "Library unknown, or no scan has run (`not_found`).",
@@ -687,7 +787,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -719,6 +822,12 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           },
@@ -738,7 +847,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -751,6 +863,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "description": "No refresh has run for this library (`not_found`).",
@@ -775,7 +893,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -799,6 +920,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -817,7 +944,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -830,6 +960,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -852,7 +988,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -865,6 +1004,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -897,7 +1042,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -910,6 +1058,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -942,7 +1096,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -955,6 +1112,12 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -987,7 +1150,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -1044,6 +1210,12 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -1060,7 +1232,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -1104,6 +1279,12 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -1124,10 +1305,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -1170,6 +1351,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -1191,10 +1375,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -1207,6 +1391,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1229,10 +1416,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -1245,6 +1432,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1267,10 +1457,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -1295,6 +1485,9 @@
               }
             }
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
           "404": {
             "$ref": "#/components/responses/NotFound"
           }
@@ -1316,10 +1509,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -1332,6 +1525,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1354,15 +1550,18 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1385,15 +1584,18 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1416,15 +1618,18 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1447,15 +1652,18 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1478,15 +1686,18 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1509,15 +1720,18 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "responses": {
           "200": {
             "$ref": "#/components/responses/Image"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1541,10 +1755,10 @@
         ],
         "security": [
           {
-            "adminToken": []
+            "bearerAuth": []
           },
           {
-            "userToken": []
+            "cookieAuth": []
           }
         ],
         "requestBody": {
@@ -1570,6 +1784,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "description": "Unknown item (`not_found`) or file (`file_not_found`).",
@@ -1637,7 +1854,10 @@
         ],
         "security": [
           {
-            "userToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
@@ -1650,6 +1870,9 @@
                 }
               }
             }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "description": "Unknown item (`not_found`) or none stored (`no_progress`).",
@@ -1672,7 +1895,10 @@
         ],
         "security": [
           {
-            "userToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "requestBody": {
@@ -1699,6 +1925,9 @@
           "400": {
             "$ref": "#/components/responses/BadRequest"
           },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
           "404": {
             "description": "Unknown item (`not_found`) or file (`file_not_found`).",
             "content": {
@@ -1719,12 +1948,18 @@
         ],
         "security": [
           {
-            "userToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "responses": {
           "204": {
             "description": "Cleared, or nothing was stored."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
@@ -1741,7 +1976,10 @@
         ],
         "security": [
           {
-            "userToken": []
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
           }
         ],
         "parameters": [
@@ -1780,6 +2018,9 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
           }
         }
       }
@@ -1897,6 +2138,848 @@
         }
       }
     },
+    "/api/v1/auth/setup": {
+      "get": {
+        "operationId": "getSetup",
+        "summary": "Whether first-run setup is needed",
+        "description": "Open. `needs_setup` is true while no user exists.",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The setup state.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "needs_setup"
+                  ],
+                  "properties": {
+                    "needs_setup": {
+                      "type": "boolean"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "post": {
+        "operationId": "setup",
+        "summary": "Create the first administrator",
+        "description": "Needs the setup code moss logs at startup while no user exists, or\n`MOSS_SETUP_CODE` when set. Creates an admin and signs them in like\n`login` (token and cookie). Works from any address: the code is the\nguard. Once any user exists it answers 409.\n",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "setup_code",
+                  "username",
+                  "display_name",
+                  "password"
+                ],
+                "properties": {
+                  "setup_code": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "username": {
+                    "type": "string"
+                  },
+                  "display_name": {
+                    "type": "string"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The administrator was created and signed in.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LoginResponse"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "403": {
+            "description": "The setup code is wrong (`invalid_setup_code`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "409": {
+            "description": "A user already exists (`already_set_up`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/auth/password": {
+      "post": {
+        "operationId": "changePassword",
+        "summary": "Change your own password",
+        "description": "Needs the current password. Ends every other session of the caller\nand keeps the one that made the request. A wrong current password\ncounts toward the same limiter as `login` (429 `too_many_attempts`).\n",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "current_password",
+                  "new_password"
+                ],
+                "properties": {
+                  "current_password": {
+                    "type": "string",
+                    "format": "password"
+                  },
+                  "new_password": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "At least 12 characters."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "204": {
+            "description": "Changed."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "description": "Not signed in (`unauthenticated`), or the current password is wrong (`invalid_credentials`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "$ref": "#/components/responses/TooManyAttempts"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users": {
+      "get": {
+        "operationId": "listUsers",
+        "summary": "List users",
+        "description": "Ordered by username.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "A page of users.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminUser"
+                      }
+                    },
+                    "next_cursor": {
+                      "$ref": "#/components/schemas/NextCursor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createUser",
+        "summary": "Create a user",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "username",
+                  "password"
+                ],
+                "properties": {
+                  "username": {
+                    "type": "string",
+                    "description": "3-32 characters of a-z, 0-9, dot, underscore, dash."
+                  },
+                  "display_name": {
+                    "type": "string",
+                    "description": "1-100 characters; defaults to the username."
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "At least 12 characters."
+                  },
+                  "is_admin": {
+                    "type": "boolean",
+                    "default": false
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "Created.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidUser"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "description": "The username is taken (`username_taken`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/roles": {
+      "get": {
+        "operationId": "listRoles",
+        "summary": "Roles",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Every role, ordered by name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Role"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createRole",
+        "summary": "Create a role",
+        "description": "A name is 1-32 characters of `a-z`, `0-9`, dot, underscore or dash.\nNo role is built in; administrators do not need one.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The new role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRole"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "409": {
+            "$ref": "#/components/responses/RoleNameTaken"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/roles/{id}": {
+      "patch": {
+        "operationId": "renameRole",
+        "summary": "Rename a role",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The renamed role.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Role"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidRole"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "$ref": "#/components/responses/RoleNameTaken"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteRole",
+        "summary": "Delete a role",
+        "description": "Also removes its memberships and library grants.",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}/roles": {
+      "get": {
+        "operationId": "getUserRoles",
+        "summary": "A user's roles",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The roles the user holds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRoles"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setUserRoles",
+        "summary": "Replace a user's roles",
+        "description": "Replaces the whole set. An unknown user or role answers 404 and\nchanges nothing. `role_ids` is required.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/UserRoles"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The roles the user now holds.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/UserRoles"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidAccess"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/libraries/{id}/access": {
+      "get": {
+        "operationId": "getLibraryAccess",
+        "summary": "Who may see a library",
+        "description": "The roles and users granted this library. Administrators see every\nlibrary without a grant.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The grants.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryAccess"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "put": {
+        "operationId": "setLibraryAccess",
+        "summary": "Replace who may see a library",
+        "description": "Replaces the whole set. An unknown library, role or user answers 404\nand changes nothing. Both lists are required.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryAccess"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The grants now in force.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryAccess"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidAccess"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/users/{id}": {
+      "get": {
+        "operationId": "getUser",
+        "summary": "A user",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUser"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "patch": {
+        "operationId": "updateUser",
+        "summary": "Update a user",
+        "description": "Any subset of the fields. Disabling a user or resetting the password\nends all of that user's sessions. A change that would leave no\nenabled administrator (demoting or disabling the last one, yourself\nincluded) answers 409 `last_admin`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Id"
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "properties": {
+                  "display_name": {
+                    "type": "string"
+                  },
+                  "is_admin": {
+                    "type": "boolean"
+                  },
+                  "disabled": {
+                    "type": "boolean"
+                  },
+                  "password": {
+                    "type": "string",
+                    "format": "password",
+                    "description": "Resets the password."
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The updated user.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/AdminUser"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/InvalidUser"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The change would leave no enabled administrator (`last_admin`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
     "/video/{token}/{path}": {
       "get": {
         "operationId": "getMedia",
@@ -1953,12 +3036,7 @@
       "adminToken": {
         "type": "http",
         "scheme": "bearer",
-        "description": "Placeholder, not enforced. Intended: an admin credential that opens the\nadmin surface.\n"
-      },
-      "userToken": {
-        "type": "http",
-        "scheme": "bearer",
-        "description": "Placeholder, not enforced. Intended: a viewer credential. It must\nnever be accepted by an operation tagged only `admin`.\n"
+        "description": "Placeholder for `/metrics`, not enforced. Intended: a scrape credential\nfor monitors.\n"
       },
       "bearerAuth": {
         "type": "http",
@@ -2011,7 +3089,7 @@
     },
     "responses": {
       "BadRequest": {
-        "description": "The request is invalid. Codes seen: `invalid_json`, `invalid_limit`,\n`invalid_cursor`, `invalid_query`, `invalid_query_string`, and the\nfield codes of the operation (`invalid_name`, `invalid_kind`, ...).\n",
+        "description": "The request is invalid. Codes seen: `invalid_json`, `invalid_username`, `invalid_password`, `invalid_limit`,\n`invalid_cursor`, `invalid_query`, `invalid_query_string`, and the\nfield codes of the operation (`invalid_name`, `invalid_kind`, ...).\n",
         "content": {
           "application/json": {
             "schema": {
@@ -2032,6 +3110,46 @@
       },
       "InvalidCredentials": {
         "description": "The username or password is wrong (`invalid_credentials`). The same\nbody and message is used for a wrong password, an unknown user and a\ndisabled account.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidAccess": {
+        "description": "A replace request omitted a list (`invalid_access`);\n`error.details.field` names it.\n",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidRole": {
+        "description": "The role name is invalid (`invalid_role`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "RoleNameTaken": {
+        "description": "Another role has that name (`role_name_taken`).",
+        "content": {
+          "application/json": {
+            "schema": {
+              "$ref": "#/components/schemas/Error"
+            }
+          }
+        }
+      },
+      "InvalidUser": {
+        "description": "A field is invalid (`invalid_user`); `error.details.field` names it:\n`username`, `password` or `display_name`. Malformed JSON is\n`invalid_json`.\n",
         "content": {
           "application/json": {
             "schema": {
@@ -2079,7 +3197,7 @@
         }
       },
       "Forbidden": {
-        "description": "The caller is not allowed to do this. Codes seen: `loopback_only` (a\nwrite from a non-loopback address, until accounts exist).\n",
+        "description": "The caller is not allowed to do this. Codes seen: `forbidden` (the\noperation needs an administrator) and `loopback_only` (a config write\nor a directory listing from a non-loopback address; this stays as a\nsecond lock on top of the administrator check).\n",
         "content": {
           "application/json": {
             "schema": {
@@ -2194,6 +3312,99 @@
           },
           "is_admin": {
             "type": "boolean"
+          }
+        }
+      },
+      "AdminUser": {
+        "type": "object",
+        "description": "A user as an administrator sees it. Never carries credentials.",
+        "required": [
+          "id",
+          "username",
+          "display_name",
+          "is_admin",
+          "disabled",
+          "created_at",
+          "updated_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "username": {
+            "type": "string"
+          },
+          "display_name": {
+            "type": "string"
+          },
+          "is_admin": {
+            "type": "boolean"
+          },
+          "disabled": {
+            "type": "boolean"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Role": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "UserRoles": {
+        "type": "object",
+        "required": [
+          "role_ids"
+        ],
+        "properties": {
+          "role_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          }
+        }
+      },
+      "LibraryAccess": {
+        "type": "object",
+        "required": [
+          "role_ids",
+          "user_ids"
+        ],
+        "properties": {
+          "role_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "user_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -4348,7 +5559,7 @@
           },
           "name": {
             "type": "string",
-            "description": "The id until accounts exist."
+            "description": "The user's display name; the id when the user no longer exists."
           }
         }
       },
