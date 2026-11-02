@@ -7,7 +7,7 @@ import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { Popover } from './Popover'
 import {
-  MAX_ROW, art, byId, collections, continueWatching, hubs, libraries, recent, titles, watching,
+  MAX_ROW, art, byId, collections, continueWatching, smartFeeds, libraries, recent, titles, watching,
   type Title,
 } from './mock'
 import './HomePage.css'
@@ -104,7 +104,7 @@ function Billboard({ t, sectionRef }: { t: Title; sectionRef: RefObject<HTMLElem
 }
 
 const CHIPS = ['All', 'Titles', 'Libraries', 'My requests', 'Settings'] as const
-const SETTINGS = ['Hubs and pins', 'Card size', 'Subtitles', 'Playback quality']
+const SETTINGS = ['Smart feeds and pins', 'Card size', 'Subtitles', 'Playback quality']
 
 function Finder({ close }: { close: () => void }) {
   const { Pane } = useChrome()
@@ -209,7 +209,7 @@ function AccountMenu({ size, setSize, close }: Prefs & { close: () => void }) {
       {user && <p className="hm-who">{user.display_name || user.username}</p>}
       <ul className="hm-list">
         <li><button type="button" className="hm-item" onClick={() => go('Preferences')}><UserIcon /><span>Preferences</span></button></li>
-        <li><button type="button" className="hm-item" onClick={() => go('Hubs and pins')}><LibrariesIcon /><span>Hubs and pins</span></button></li>
+        <li><button type="button" className="hm-item" onClick={() => go('Smart feeds and pins')}><LibrariesIcon /><span>Smart feeds and pins</span></button></li>
       </ul>
       <div className="hm-sizeset">
         <span>Card size</span>
@@ -233,7 +233,7 @@ function NavStrip({ children }: { children: ReactNode }) {
   const place = useRef<() => void>(() => undefined)
   const resting = (b: HTMLElement) =>
     b.querySelector<HTMLElement>('.hm-nav-btn[aria-expanded="true"]') ?? b.querySelector<HTMLElement>('[aria-current="page"]') ?? undefined
-  const items = (b: HTMLElement) => Array.from(b.querySelectorAll<HTMLElement>('.hm-nav-btn:not(.hm-hubs:not([data-open]) .hm-hubs-more .hm-nav-btn)')) // the hubs only count while unrolled
+  const items = (b: HTMLElement) => Array.from(b.querySelectorAll<HTMLElement>('.hm-nav-btn:not(.hm-feeds:not([data-open]) .hm-feeds-more .hm-nav-btn)')) // the smart feeds only count while unrolled
   const magnifier = useMagnifier(bar, {
     items,
     prefix: 'pill',
@@ -279,9 +279,9 @@ function NavStrip({ children }: { children: ReactNode }) {
   )
 }
 
-/** The Hubs icon. Hovering it (or clicking it) unrolls the pinned hubs to its right, over the bar's free space, so the
+/** The Smart feeds icon. Hovering it (or clicking it) unrolls the pinned smart feeds to its right, over the bar's free space, so the
     icons beside it stay where they are. */
-function HubsGroup() {
+function SmartFeedsGroup() {
   const toast = useToast()
   const [open, setOpen] = useState(false)
   const timer = useRef(0)
@@ -300,16 +300,16 @@ function HubsGroup() {
   }
   return (
     <div
-      className="hm-hubs"
+      className="hm-feeds"
       data-open={open || undefined}
       onPointerEnter={enter}
       onPointerLeave={leave}
     >
-      <NavBtn label="Hubs" icon={<CategoriesIcon />} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(true)} />
-      <div className="hm-hubs-more" inert={!open}>
-        <span className="hm-hubs-label">Hubs</span>
-        {hubs.filter((h) => h.pinned).map((h) => (
-          <NavBtn key={h.id} label={h.name} onClick={() => { toast(mockMessage(`Open hub ${h.name}`)); setOpen(false) }} />
+      <NavBtn label="Smart feeds" icon={<CategoriesIcon />} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(true)} />
+      <div className="hm-feeds-more" inert={!open}>
+        <span className="hm-feeds-label">Smart feeds</span>
+        {smartFeeds.filter((h) => h.pinned).map((h) => (
+          <NavBtn key={h.id} label={h.name} onClick={() => { toast(mockMessage(`Open smart feed ${h.name}`)); setOpen(false) }} />
         ))}
       </div>
     </div>
@@ -333,14 +333,14 @@ function TopBar({ size, setSize }: Prefs) {
     <Bar>
       <a className="hm-brand" href="#/" aria-label="KOW home"><KowMark /><span className="wm">KOW</span></a>
       <NavStrip>
-        <Popover hover anchor="ancestor" trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} onClick={toggle} />}>
+        <Popover anchor="ancestor" trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} onClick={toggle} />}>
           {(close) => <Finder close={close} />}
         </Popover>
         <NavBtn label="Home" icon={<HomeIcon />} aria-current="page" />
-        <Popover hover trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<LibraryIcon />} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}>
+        <Popover trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<LibraryIcon />} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}>
           {(close) => <BrowseMenu close={close} />}
         </Popover>
-        <HubsGroup />
+        <SmartFeedsGroup />
       </NavStrip>
       <div className="hm-tools">
         <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>

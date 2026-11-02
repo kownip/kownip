@@ -1,6 +1,6 @@
 import { Icon, type IconProps } from './Icon'
 
-/** Four slightly rounded squares in a grid, the last one filled. Hubs, the saved groupings of titles. */
+/** Four slightly rounded squares in a grid, the last one filled. Smart feeds, the saved groupings of titles. */
 export function CategoriesIcon(props: IconProps) {
   return (
     <Icon {...props}>

@@ -11,7 +11,7 @@ that meaning), **open** (needs a decision). Decisions below were made in the Hom
 | Term | Meaning | Status |
 |---|---|---|
 | **Title** | One movie or one series. What a poster represents. An episode is not a title. | decided |
-| **Library** | A storage-level group of titles the admin sets up (path, scanner, cluster). An admin and storage concept. Viewers browse through hubs more than libraries. | decided |
+| **Library** | A storage-level group of titles the admin sets up (path, scanner, cluster). An admin and storage concept. Viewers browse through smart feeds more than libraries. | decided |
 | **Personal library** | A library flagged `personal` (home videos and similar). Listed under "Personal" in the Browse menu, kept out of the entertainment shelves, shown on Home only as a quiet "new clips" line. Visible only to people with access. | decided |
 | **Cluster** | Where a library or title physically lives (for example `attic`, `basement`). Shown to viewers as availability context. | provisional: confirm against moss's definition when the front page is built |
 | **Tag** | A label on a title, from provider metadata (genre, country, language, rating, theme) or added by an admin. Many per title. Internal and admin vocabulary only; **not** shown to viewers as "tags". | decided |
@@ -23,10 +23,10 @@ that meaning), **open** (needs a decision). Decisions below were made in the Hom
 | **Home** | The landing page after sign-in: continue watching, new, shelves. | decided |
 | **Browse** | The nav menu that lists the user's **pinned libraries**, with "Show all" at the bottom for the rest. Replaces the old "Libraries" label. | decided |
 | **Pinned library** | A library the user chose to show in the Browse menu. Per user, stored in moss. | decided |
-| **Hub** | A saved, pinnable page filled by filters ("Anime", "Asian dramas", "Kids"). Per user, stored in moss. Created and managed in Settings, never from the nav bar. | decided |
-| **Pinned hub** | A hub shown in the nav bar. Per user, stored in moss. | decided |
-| **Filter** | One rule of a hub (a kind, a tag, later a library or year). A hub's titles are those matching all of its filters. In the UI, a filter is a chip. | decided |
-| **Collection** | An admin-made, named, hand-picked and ordered group of titles, shown as a horizontally scrolling row on Home ("IMDb's top shows"). Only admins edit it. Which collections a user sees can differ per user, so Homes differ. Not rule-based; do not reuse the hub shape. A hub page may contain collections as rows. | decided; moss plan 14.4 |
+| **Smart feed** | A saved, pinnable page filled by filters ("Anime", "Asian dramas", "Kids"). Per user, stored in moss. Created and managed in Settings, never from the nav bar. Always written "smart feed", never just "feed". Renamed from "hub" 2026-11-02. | decided |
+| **Pinned smart feed** | A smart feed shown in the nav bar. Per user, stored in moss. | decided |
+| **Filter** | One rule of a smart feed (a kind, a tag, later a library or year). A smart feed's titles are those matching all of its filters. In the UI, a filter is a chip. | decided |
+| **Collection** | An admin-made, named, hand-picked and ordered group of titles, shown as a horizontally scrolling row on Home ("IMDb's top shows"). Only admins edit it. Which collections a user sees can differ per user, so Homes differ. Not rule-based; do not reuse the smart feed shape. A smart feed page may contain collections as rows. | decided; moss plan 14.4 |
 | **Search online** | The last line item of the Titles section when no exact match exists. Opens the online search page (advanced options), the only place moss queries metadata servers live. Requests start there. | decided; moss plan 14.5 |
 | **Search** | One list of titles, libraries and settings with filter chips (All, Titles, Libraries, My requests, Settings). It also offers requests. | decided |
 | **My list** | The user's own saved titles to watch later. | provisional |
@@ -54,14 +54,14 @@ that meaning), **open** (needs a decision). Decisions below were made in the Hom
 
 | Word | Why not |
 |---|---|
-| **Feed** | Reads as a chronological or social stream, and may collide with a future Activity stream. |
-| **Views** | Too vague. It was the working name for hubs. |
-| **Tags** (in viewer UI) | Internal data vocabulary. Viewers see filters and hubs. |
-| **Collections** (for hubs) | Held for hand-picked rows. |
+| **Feed** (on its own) | Reads as a chronological or social stream, and may collide with a future Activity stream. |
+| **Views** | Too vague. It was the working name for smart feeds. |
+| **Tags** (in viewer UI) | Internal data vocabulary. Viewers see filters and smart feeds. |
+| **Collections** (for smart feeds) | Held for hand-picked rows. |
 | **Libraries** (as the nav label) | Replaced by Browse, because the menu shows only pinned libraries. |
 | **Channels, Stations, Streams, Shelves, Lanes, Categories** | Considered and passed over; see the brainstorm. Streams also means playback streams. |
 
 ## Where these live in the API (moss)
 
-Per-user and stored in moss: pinned libraries, hubs and pinned hubs, "My list", watch progress. See `moss/docs/PLAN.md`
+Per-user and stored in moss: pinned libraries, smart feeds and pinned smart feeds, "My list", watch progress. See `moss/docs/PLAN.md`
 Phase 14. Tags and the `personal` library flag are title and library data in moss.

@@ -17,7 +17,7 @@ export interface Title {
   offline?: boolean
   resume?: { label: string; pos: number; left: string }
 }
-export interface Hub { id: string; name: string; pinned: boolean; kind?: 'movie' | 'series'; tags: string[] }
+export interface SmartFeed { id: string; name: string; pinned: boolean; kind?: 'movie' | 'series'; tags: string[] }
 export interface Collection { id: string; name: string; items: string[] }
 
 export const libraries: Library[] = [
@@ -54,8 +54,8 @@ export const byId = Object.fromEntries(titles.map((t) => [t.id, t]))
 export const continueWatching = titles.filter((t) => t.resume)
 export const recent = ['t7', 't5', 't1', 't6', 't10', 't2', 't9', 't13', 't14', 't12'].map((i) => byId[i]!)
 
-/** needs moss: hubs are per user (filters plus a pin flag). */
-export const hubs: Hub[] = [
+/** needs moss: smart feeds are per user (filters plus a pin flag). */
+export const smartFeeds: SmartFeed[] = [
   { id: 'h1', name: 'Movies', pinned: true, kind: 'movie', tags: [] },
   { id: 'h2', name: 'TV shows', pinned: true, kind: 'series', tags: [] },
   { id: 'h3', name: 'Anime', pinned: true, tags: ['anime'] },
@@ -87,6 +87,6 @@ export function art(t: Pick<Title, 'hue' | 'variant'>, wide = false): string {
   return layers.join(',')
 }
 
-export function matchHub(h: Hub): Title[] {
+export function matchSmartFeed(h: SmartFeed): Title[] {
   return titles.filter((t) => (!h.kind || t.kind === h.kind) && h.tags.every((g) => t.tags.includes(g)))
 }
