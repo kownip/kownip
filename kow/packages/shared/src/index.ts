@@ -2,6 +2,7 @@
 
 export * from './icons'
 export * from './materials/materials'
+export * from './materials/sheen'
 export * from './config'
 export * from './api/request'
 export * from './api/auth'

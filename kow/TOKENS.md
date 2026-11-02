@@ -157,6 +157,9 @@ hairline under the title (the body scrolls beneath it). The page behind it is di
 78%); `ConfirmDialog` uses the same scrim. Under 520px wide it fills the screen with no frame. Motion is a
 short slide and fade, off under `prefers-reduced-motion`.
 
+**Sheen** — `--sheen-rim` (white 34%) is the colour of the pointer-lit edge and `--sheen-radius` (200px; 480px and a gentler fade for large surfaces) is how far
+the light reaches. Both are read by the recipe in `materials.css`; see MATERIALS.md, Sheen. The `-large` variants (`--sheen-rim-large`, `--sheen-radius-large`, `--sheen-edge-large`) apply to tile, panel and sheet.
+
 Components on top:
 
 - **`Panel`** (`Panel.tsx`) — a `Surface` panel with an optional `title` (an h2,

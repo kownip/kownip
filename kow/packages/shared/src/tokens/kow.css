@@ -51,6 +51,11 @@
      translucent fill, bright top edge, soft outline, blur */
   --glass: rgba(255, 255, 255, 0.09);
   --glass-edge: rgba(255, 255, 255, 0.36);
+  --sheen-rim: rgba(255, 255, 255, 0.34);     /* the pointer's light on a lit edge (materials/sheen.ts); kept subtle */
+  --sheen-radius: 200px;                      /* how far the light reaches from the pointer */
+  --sheen-rim-large: rgba(255, 255, 255, 0.45); /* same, on large surfaces (tile, panel, sheet), where a thin faint edge goes unseen */
+  --sheen-radius-large: 480px;
+  --sheen-edge-large: 2px;
   --glass-line: rgba(255, 255, 255, 0.16);
   --glass-blur: blur(36px) saturate(1.5);
   --glass-bar: rgba(0, 0, 0, 0.55);   /* the floating header */

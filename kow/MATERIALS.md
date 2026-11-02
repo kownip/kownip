@@ -119,3 +119,19 @@ other CSS under `packages/shared/src` and `apps/*/src` declares a `backdrop-filt
    or a `--mat-*` name outside the contract.
 
 A theme is token values only. It does not target components.
+
+## Sheen
+
+The lit edges of every chrome and content role except tip, pending and well brighten near the
+pointer, as if a light followed it. It is part of the recipe: `materials.css` paints a masked 1px ring on `::after`
+from `--sheen-rim` and `--sheen-radius` (tokens in `kow.css`), and `materials/sheen.ts`'s `installSheen()`,
+called once from each app's `main.tsx`, writes `--sheen-x`, `--sheen-y` and `--sheen-o` on each lit element. It
+is deliberately subtle, and a component never writes its own. It only runs for a mouse or trackpad
+(`hover: hover` and `pointer: fine`) and not under `prefers-reduced-motion`, so phones and TVs keep the static
+edge. A phone app can drive the same variables from the gyroscope instead. Large surfaces (tile, panel, sheet) use the stronger `--sheen-*-large` tokens: a thin faint edge vanishes on a big card.
+To make a surface react,
+give it a role; there is nothing else to add.
+
+Under the pointer a clickable item's whole edge lights (`data-sheen-in`, set by `installSheen()`) to the same level as the
+spot's peak; the spot gives way to it so the edge never goes brighter than that. A tile inside a button or link counts
+the whole control, caption included. Things that are not clickable (the hero, panels) only get the spot.

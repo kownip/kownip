@@ -34,11 +34,25 @@ const SWALLOW_MS = 350
 
 /** An item's box in the bar, from layout rather than from the screen: a magnified item is scaled, and
     measuring that would feed the magnification back into where the capsule goes. */
-export const boxOf = (el: HTMLElement) => ({ left: el.offsetLeft, top: el.offsetTop, width: el.offsetWidth, height: el.offsetHeight })
+export const boxOf = (bar: HTMLElement, el: HTMLElement) => {
+  const at = within(bar, el)
+  return { left: at.left, top: at.top, width: el.offsetWidth, height: el.offsetHeight }
+}
+
+/** An item's place in the bar, which may be nested in wrappers that are themselves positioned (a menu's trigger). */
+function within(bar: HTMLElement, el: HTMLElement) {
+  let left = 0
+  let top = 0
+  for (let node: HTMLElement | null = el; node && node !== bar; node = node.offsetParent as HTMLElement | null) {
+    left += node.offsetLeft
+    top += node.offsetTop
+  }
+  return { left, top }
+}
 
 /** Rest the capsule on an item. */
 export function placeOn(bar: HTMLElement, prefix: string, el: HTMLElement) {
-  const box = boxOf(el)
+  const box = boxOf(bar, el)
   bar.style.setProperty(`--${prefix}-x`, `${box.left}px`)
   bar.style.setProperty(`--${prefix}-w`, `${box.width}px`)
   bar.style.setProperty(`--${prefix}-y`, `${box.top}px`)
@@ -84,7 +98,7 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     const all = bar && latest.current.items(bar)
     if (!bar || !state || !all || all.length === 0) return
     const v = state.vertical
-    const start = (el: HTMLElement) => (v ? el.offsetTop : el.offsetLeft)
+    const start = (el: HTMLElement) => { const at = within(bar, el); return v ? at.top : at.left }
     const size = (el: HTMLElement) => (v ? el.offsetHeight : el.offsetWidth)
     const at = client - origin(bar, v)
     let best = all[0]
@@ -138,7 +152,8 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     const centre = state.pos + state.size / 2
     for (const el of items(bar)) {
       const length = v ? el.offsetHeight : el.offsetWidth
-      const mid = (v ? el.offsetTop : el.offsetLeft) + length / 2
+      const at = within(bar, el)
+      const mid = (v ? at.top : at.left) + length / 2
       const near = Math.max(0, 1 - Math.abs(mid - centre) / length)
       el.style.setProperty('--mag', (near * near * (3 - 2 * near)).toFixed(3))
     }
@@ -155,7 +170,7 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     aim(state.last)
     // Grow from where the capsule rests, then travel to the pointer.
     const from = current(bar) ?? items(bar)[0]
-    state.pos = from ? (state.vertical ? from.offsetTop : from.offsetLeft) : state.target
+    state.pos = from ? (state.vertical ? within(bar, from).top : within(bar, from).left) : state.target
     state.size = from ? (state.vertical ? from.offsetHeight : from.offsetWidth) : state.targetSize
     state.at = performance.now()
     state.raf = requestAnimationFrame(frame)
@@ -174,15 +189,15 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     for (const name of ['sx', 'sy']) bar.style.removeProperty(`--${prefix}-${name}`)
     items(bar).forEach((el) => el.style.removeProperty('--mag'))
     state.pick?.removeAttribute('data-pick')
-    // The click that follows the release belongs to the gesture, not to an item.
-    swallowClick.current = true
-    window.setTimeout(() => { swallowClick.current = false }, SWALLOW_MS)
     if (commit && state.pick) {
       placeOn(bar, prefix, state.pick)
-      onPick(state.pick)
+      onPick(state.pick) // may click the item itself (a menu trigger), so this runs before the swallow below
     } else {
       onCancel()
     }
+    // The click that follows the release belongs to the gesture, not to an item.
+    swallowClick.current = true
+    window.setTimeout(() => { swallowClick.current = false }, SWALLOW_MS)
   }
 
   const props = {
