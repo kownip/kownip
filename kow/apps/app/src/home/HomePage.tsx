@@ -7,7 +7,7 @@ import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { Popover } from './Popover'
 import {
-  MAX_ROW, art, byId, collections, continueWatching, smartFeeds, libraries, recent, titles, watching,
+  MAX_PINNED_SHORTCUTS, MAX_ROW, art, byId, collections, continueWatching, shortcuts, libraries, recent, titles, watching,
   type Title,
 } from './mock'
 import './HomePage.css'
@@ -104,7 +104,7 @@ function Billboard({ t, sectionRef }: { t: Title; sectionRef: RefObject<HTMLElem
 }
 
 const CHIPS = ['All', 'Titles', 'Libraries', 'My requests', 'Settings'] as const
-const SETTINGS = ['Smart feeds and pins', 'Card size', 'Subtitles', 'Playback quality']
+const SETTINGS = ['Shortcuts and pins', 'Card size', 'Subtitles', 'Playback quality']
 
 function Finder({ close }: { close: () => void }) {
   const { Pane } = useChrome()
@@ -209,7 +209,7 @@ function AccountMenu({ size, setSize, close }: Prefs & { close: () => void }) {
       {user && <p className="hm-who">{user.display_name || user.username}</p>}
       <ul className="hm-list">
         <li><button type="button" className="hm-item" onClick={() => go('Preferences')}><UserIcon /><span>Preferences</span></button></li>
-        <li><button type="button" className="hm-item" onClick={() => go('Smart feeds and pins')}><LibrariesIcon /><span>Smart feeds and pins</span></button></li>
+        <li><button type="button" className="hm-item" onClick={() => go('Shortcuts and pins')}><LibrariesIcon /><span>Shortcuts and pins</span></button></li>
       </ul>
       <div className="hm-sizeset">
         <span>Card size</span>
@@ -232,14 +232,14 @@ function NavStrip({ children }: { children: ReactNode }) {
   const bar = useRef<HTMLDivElement>(null)
   const place = useRef<() => void>(() => undefined)
   const resting = (b: HTMLElement) =>
-    b.querySelector<HTMLElement>('.hm-nav-btn[aria-expanded="true"]') ?? b.querySelector<HTMLElement>('[aria-current="page"]') ?? undefined
-  const items = (b: HTMLElement) => Array.from(b.querySelectorAll<HTMLElement>('.hm-nav-btn:not(.hm-feeds:not([data-open]) .hm-feeds-more .hm-nav-btn)')) // the smart feeds only count while unrolled
+    b.querySelector<HTMLElement>('.hm-nav-btn[aria-expanded="true"]:not(.hm-shortcuts *)') ?? b.querySelector<HTMLElement>('[aria-current="page"]') ?? undefined
+  const items = (b: HTMLElement) => Array.from(b.querySelectorAll<HTMLElement>('.hm-nav-btn:not(.hm-shortcuts *)')) // the shortcuts are their own section: the capsule and lens never go there
   const magnifier = useMagnifier(bar, {
     items,
     prefix: 'pill',
     stretchMax: 0.1,
     current: resting,
-    gesture: (event) => (event.pointerType === 'touch' ? null : { vertical: false, slop: 4 }),
+    gesture: (event) => (event.pointerType === 'touch' || (event.target as Element).closest('.hm-shortcuts') ? null : { vertical: false, slop: 4 }),
     onPick: (item) => (item === resting(bar.current!) ? place.current() : item.click()),
     onCancel: () => place.current(),
   })
@@ -279,37 +279,39 @@ function NavStrip({ children }: { children: ReactNode }) {
   )
 }
 
-/** The Smart feeds icon. Hovering it (or clicking it) unrolls the pinned smart feeds to its right, over the bar's free space, so the
-    icons beside it stay where they are. */
-function SmartFeedsGroup() {
+/** The Personal shortcuts icon. Hovering it unrolls the pinned shortcuts to its right, over the bar's free space, so the
+    icons beside it stay where they are. Clicking it locks the row open (the icon's bottom right square fills in); click again to unlock. */
+function ShortcutsGroup() {
   const toast = useToast()
-  const [open, setOpen] = useState(false)
+  const [hover, setHover] = useState(false)
+  const [locked, setLocked] = useState(false)
+  const open = hover || locked
   const timer = useRef(0)
   useEffect(() => () => window.clearTimeout(timer.current), [])
   useEffect(() => {
     if (!open) return
-    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const esc = (e: globalThis.KeyboardEvent) => { if (e.key === 'Escape') { setHover(false); setLocked(false) } }
     document.addEventListener('keydown', esc)
     return () => document.removeEventListener('keydown', esc)
   }, [open])
-  const enter = (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { window.clearTimeout(timer.current); setOpen(true) } }
+  const enter = (e: React.PointerEvent) => { if (e.pointerType === 'mouse') { window.clearTimeout(timer.current); setHover(true) } }
   const leave = (e: React.PointerEvent) => {
     if (e.pointerType !== 'mouse') return
     window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(() => setOpen(false), 250) // a little slack for a pointer that strays off the row
+    timer.current = window.setTimeout(() => setHover(false), 250) // a little slack for a pointer that strays off the row
   }
   return (
     <div
-      className="hm-feeds"
+      className="hm-shortcuts"
       data-open={open || undefined}
       onPointerEnter={enter}
       onPointerLeave={leave}
     >
-      <NavBtn label="Smart feeds" icon={<CategoriesIcon />} aria-haspopup="true" aria-expanded={open} onClick={() => setOpen(true)} />
-      <div className="hm-feeds-more" inert={!open}>
-        <span className="hm-feeds-label">Smart feeds</span>
-        {smartFeeds.filter((h) => h.pinned).map((h) => (
-          <NavBtn key={h.id} label={h.name} onClick={() => { toast(mockMessage(`Open smart feed ${h.name}`)); setOpen(false) }} />
+      <NavBtn label="Personal shortcuts" icon={<CategoriesIcon on={locked} />} aria-pressed={locked} aria-expanded={open} onClick={() => setLocked((v) => !v)} />
+      <div className="hm-shortcuts-more" inert={!open}>
+        <span className="hm-shortcuts-label">Shortcuts</span>
+        {shortcuts.filter((h) => h.pinned).slice(0, MAX_PINNED_SHORTCUTS).map((h) => (
+          <NavBtn key={h.id} label={h.name} onClick={() => { toast(mockMessage(`Open shortcut ${h.name}`)); setHover(false); setLocked(false) }} />
         ))}
       </div>
     </div>
@@ -340,7 +342,8 @@ function TopBar({ size, setSize }: Prefs) {
         <Popover trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<LibraryIcon />} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}>
           {(close) => <BrowseMenu close={close} />}
         </Popover>
-        <SmartFeedsGroup />
+        <span className="hm-nav-sep" aria-hidden="true" />
+        <ShortcutsGroup />
       </NavStrip>
       <div className="hm-tools">
         <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>

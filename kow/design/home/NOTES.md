@@ -35,16 +35,16 @@ liquid-glass-js: one frozen page snapshot, redraws only on scroll, one WebGL con
 
 Web: header tabs, hover. Mobile: bottom bar, bottom sheet, icon-only actions. TV: layout C, focus ring, no hover, large type. Same data and priority order everywhere; the chrome changes.
 
-## Navigation, search and smart feeds (second pass)
+## Navigation, search and shortcuts (second pass)
 
 Terms are fixed in `GLOSSARY.md` at the repo root.
 
-- Nav: Home, Browse (a menu of the user's pinned libraries, with "Show all" for the rest and a pin toggle on each), then the user's pinned smart feeds inline. Search and Watch party are icons on the right. Smart feeds are created and managed in Settings (avatar menu, "Smart feeds and pins"), not from the nav.
-- Settings > Smart feeds (later): needs an animation or picture that shows what is being built (the filters narrowing a set of posters, for example). Also still to design: the filter picker and "New smart feed" flow. Kept for when the front page is implemented.
-- Terms: a **smart feed** is a pinned page filled by **filters** (a kind plus tags that must all match). **Collections** will be hand-picked rows (later); tags stay off the viewer's screen. Naming settled 2026-11-02; nothing in the repos uses "hub".
+- Nav: Home, Browse (a menu of the user's pinned libraries, with "Show all" for the rest and a pin toggle on each), then the user's pinned shortcuts inline. Search and Watch party are icons on the right. Shortcuts are created and managed in Settings (avatar menu, "Shortcuts and pins"), not from the nav.
+- Settings > Shortcuts (later): needs an animation or picture that shows what is being built (the filters narrowing a set of posters, for example). Also still to design: the filter picker and "New shortcut" flow. Kept for when the front page is implemented.
+- Terms: a **personal shortcut** is a pinned page filled by **filters** (a kind plus tags that must all match). **Collections** will be hand-picked rows (later); tags stay off the viewer's screen. Naming settled 2026-11-02; nothing in the repos uses "hub".
 - Personal libraries (home videos) sit under "Personal" in the Libraries menu and show only as a quiet "new clips" line on Home.
 - Search is one list of titles, libraries and settings with filter chips. Every title row has an inline status line, a status icon (play, offline, queued, searching, downloading, preparing, no source, request) and a quick-actions menu. `?states=1` (or the chip in the panel) shows every title state at once.
-- Needs moss: smart feeds (per user), tags, library `personal` flag and "new since last visit", request progress.
+- Needs moss: shortcuts (per user), tags, library `personal` flag and "new since last visit", request progress.
 
 ## Third pass
 
