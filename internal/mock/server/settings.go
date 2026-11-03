@@ -84,6 +84,9 @@ func (m mockSettings) resolve() ([]config.Resolved, error) {
 // settings handler and api/openapi.yaml.
 type settingJSON struct {
 	Key             string             `json:"key"`
+	Name            string             `json:"name"`
+	Label           string             `json:"label"`
+	Page            string             `json:"page"`
 	Type            config.SettingType `json:"type"`
 	Value           *any               `json:"value,omitempty"`
 	Set             *bool              `json:"set,omitempty"`
@@ -105,6 +108,9 @@ func toConfigJSON(resolved []config.Resolved) configJSON {
 	for _, r := range resolved {
 		item := settingJSON{
 			Key:             r.Key,
+			Name:            r.Name,
+			Label:           r.Label,
+			Page:            r.Page,
 			Type:            r.Type,
 			Source:          r.Source,
 			Writable:        r.Writable,

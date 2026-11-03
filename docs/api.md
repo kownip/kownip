@@ -148,6 +148,43 @@ sorted by name, each `{name, path}`) and `truncated`.
   (`403 loopback_only`) until accounts exist, like `PATCH /api/v1/admin/config`, and unlike the
   settings GET it is gated on read too: it exposes the host's directory names.
 
+## Search
+
+`GET /api/v1/search?q=&kind=&library_id=&limit=&cursor=` (spec 0.27.0) is the in-app search:
+movies, series and episodes that have been scanned, matched to metadata and still have a file,
+plus libraries. Decisions are in `docs/search.md`.
+
+- Hits come only from libraries the caller can see (the same visibility as browse), filtered in
+  SQL before `LIMIT`. No totals; page with `next_cursor`. `kind` may repeat or be comma
+  separated; unknown kinds return no hits rather than 400.
+- Word-prefix matching, folded for case and accents in Go on both drivers (`amelie` finds
+  Amélie; `atma` does not find Batman). Hyphenated and dotted title words also match written
+  together (`spiderman`). `S01E02` restricts to that episode number. Plain text only.
+- Order: titles before libraries, then `tier` (`exact`, `title_prefix`, `word_prefix`,
+  `other`), then movies and series before episodes, then a matching 4-digit year, then score,
+  sort title and id. `matched` names the field; `snippet` marks the matched words when it is
+  not the title. Clients build links from `kind`, `id` and `parent.id`.
+- The index (`search_docs` plus FTS5 on SQLite, tsvector columns on Postgres) is owned by
+  `internal/catalog/search`, updated in the same transaction as every catalog write, and rebuilt
+  at start when its schema version changes. `POST /api/v1/admin/search/reindex` starts a
+  `reindex` job that rebuilds it.
+- The per-library `GET /api/v1/libraries/{id}/titles?q=` matches on the same index (title
+  words by prefix, unmatched titles included), keeping its alphabetical order.
+- Discovery: stored metadata of titles no library holds (`titles_metadata`, migration 0008)
+  comes back as `discovery: true` hits after the owned hits of each tier. `GET
+  /api/v1/metadata/{id}` opens one; it lists only library items the caller can see.
+- User settings (`GET /api/v1/me/settings`, names `user.settings.*`) come last as
+  `kind: setting`.
+- `GET /api/v1/search/online` asks the metadata providers on an explicit request, stores what
+  they return, caches each query for 10 minutes, and is gated by the
+  `admin.settings.search.*` settings (403 `online_search_disabled`, 429 `rate_limited`, 503
+  `no_providers`, 502 `provider_error`). Tests and local runs use `cmd/tmdb-stub` through
+  `MOSS_TMDB_BASE_URL`.
+- Stored provider data expires after `admin.settings.search.metadata_max_age` (default 150 days,
+  at most 180, TMDB's cache limit): a daily sweep fetches it again or deletes it.
+- `GET /api/v1/admin/search` (admin-only) finds admin pages and settings by registry name,
+  label or description (typos tolerated, values never), files by path, users, roles and jobs.
+
 ## Validate
 
 ```sh

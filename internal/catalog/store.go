@@ -14,8 +14,9 @@ import (
 
 // Store reads and writes the catalog tables.
 type Store struct {
-	conn *sql.DB
-	now  func() time.Time
+	conn  *sql.DB
+	now   func() time.Time
+	index Indexer // nil = no search index
 }
 
 func NewStore(database *sql.DB) *Store {
@@ -99,10 +100,13 @@ func (s *Store) CreateLibrary(ctx context.Context, l *Library) error {
 		l.StorageType = "local"
 	}
 	l.CreatedAt = s.now()
-	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO libraries
-		(`+libraryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-		l.ID, l.Name, l.Kind, l.StorageType, l.RootPath, l.ScanIntervalS,
-		msOrNil(l.LastScanAt), l.CreatedAt.UnixMilli())
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO libraries
+			(`+libraryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+			l.ID, l.Name, l.Kind, l.StorageType, l.RootPath, l.ScanIntervalS,
+			msOrNil(l.LastScanAt), l.CreatedAt.UnixMilli())
+		return err
+	}, IndexRef{Kind: IndexLibrary, ID: l.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create library: %w", err)
 	}
@@ -240,15 +244,18 @@ func (s *Store) CreateMovie(ctx context.Context, m *Movie) error {
 	}
 	m.AddedAt = s.now()
 	m.UpdatedAt = m.AddedAt
-	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO movies
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO movies
 		(`+movieCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		m.ID, m.LibraryID, m.Title, m.SortTitle, intOrNil(m.Year), m.MatchStatus,
-		m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
-		strOrNil(m.OriginalTitle), strOrNil(m.OriginalLanguage), strOrNil(m.ReleaseDate), intOrNil(m.RuntimeS),
-		strOrNil(m.Status), strOrNil(m.Overview), strOrNil(m.Tagline), strOrNil(m.Homepage),
-		strOrNil(m.ContentRating), m.Adult, ratingsOrNil(m.Ratings), listJSON(m.Genres), listJSON(m.Keywords),
-		listJSON(m.ProductionCompanies), listJSON(m.ProductionCountries), listJSON(m.SpokenLanguages),
-		strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt))
+			m.ID, m.LibraryID, m.Title, m.SortTitle, intOrNil(m.Year), m.MatchStatus,
+			m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
+			strOrNil(m.OriginalTitle), strOrNil(m.OriginalLanguage), strOrNil(m.ReleaseDate), intOrNil(m.RuntimeS),
+			strOrNil(m.Status), strOrNil(m.Overview), strOrNil(m.Tagline), strOrNil(m.Homepage),
+			strOrNil(m.ContentRating), m.Adult, ratingsOrNil(m.Ratings), listJSON(m.Genres), listJSON(m.Keywords),
+			listJSON(m.ProductionCompanies), listJSON(m.ProductionCountries), listJSON(m.SpokenLanguages),
+			strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt))
+		return err
+	}, IndexRef{Kind: OwnerMovie, ID: m.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create movie: %w", err)
 	}

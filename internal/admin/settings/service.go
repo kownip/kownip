@@ -138,11 +138,15 @@ func (s *Service) Patch(ctx context.Context, patch map[string]json.RawMessage) (
 			return nil, api.BadRequest("invalid_setting", "%s is not a writable setting", key).
 				WithDetails(map[string]any{"key": key})
 		}
+		if _, dup := patch[setting.Key]; dup && key != setting.Key {
+			return nil, api.BadRequest("invalid_setting", "%s and %s name the same setting", key, setting.Key).
+				WithDetails(map[string]any{"key": key})
+		}
 		c, err := parseChange(setting, patch[key])
 		if err != nil {
 			return nil, err
 		}
-		if key == workDirKey && !c.remove {
+		if setting.Key == workDirKey && !c.remove {
 			resolved, err := s.checkWorkDir(ctx, c.value.String)
 			if err != nil {
 				return nil, err
@@ -248,7 +252,17 @@ func (s *Service) apply(r config.Resolved) {
 		if err == nil {
 			s.applier.SetPlaybackLinkTTL(d)
 		}
+	default:
+		if a, ok := s.applier.(SearchApplier); ok && strings.HasPrefix(r.Key, "MOSS_SEARCH_") {
+			a.SetSearchSetting(r.Key, r.Value)
+		}
 	}
+}
+
+// SearchApplier receives a changed search setting (MOSS_SEARCH_*). An Applier
+// that implements it gets them; others ignore them.
+type SearchApplier interface {
+	SetSearchSetting(key string, value config.SettingValue)
 }
 
 func slogLevel(level string) slog.Level {

@@ -34,8 +34,16 @@ const (
 // list the settings API renders, so adding a setting there adds it to the
 // screen without a client release.
 type Setting struct {
-	Key  string
-	Type SettingType
+	Key string
+	// Name is the dotted registry key (admin.settings.<page>.<name>); the
+	// settings API accepts it as an alias of Key, and the admin search finds
+	// settings by it (search decision Q2).
+	Name string
+	// Label is the setting's short title and Page the admin settings page it
+	// belongs to.
+	Label string
+	Page  string
+	Type  SettingType
 	// Default is the textual value used when neither a stored value nor the
 	// environment supplies one. HasDefault is false for a default computed
 	// from other settings (the database DSN and the transcode work dir).
@@ -71,86 +79,111 @@ type Resolved struct {
 
 var settingsRegistry = []Setting{
 	{
-		Key: "MOSS_HTTP_ADDR", Type: TypeString, Default: "127.0.0.1:8080", HasDefault: true,
+		Key: "MOSS_HTTP_ADDR", Name: "admin.settings.server.http_addr", Label: "Listen address", Page: "server", Type: TypeString, Default: "127.0.0.1:8080", HasDefault: true,
 		Description: "The address the server listens on.",
 	},
 	{
-		Key: "MOSS_DATA_DIR", Type: TypePath, Default: "data", HasDefault: true,
+		Key: "MOSS_DATA_DIR", Name: "admin.settings.server.data_dir", Label: "Data directory", Page: "server", Type: TypePath, Default: "data", HasDefault: true,
 		Description: "The directory for the database, artwork and transcoded segments.",
 	},
 	{
-		Key: "MOSS_DB_DRIVER", Type: TypeEnum, Default: "sqlite", HasDefault: true,
+		Key: "MOSS_DB_DRIVER", Name: "admin.settings.server.db_driver", Label: "Database driver", Page: "server", Type: TypeEnum, Default: "sqlite", HasDefault: true,
 		Options:     []string{"sqlite", "postgres"},
 		Description: "The database driver.",
 	},
 	{
-		Key: "MOSS_DB_DSN", Type: TypeString,
+		Key: "MOSS_DB_DSN", Name: "admin.settings.server.db_dsn", Label: "Database connection", Page: "server", Type: TypeString,
 		Description: "The database connection string; defaults to <data dir>/moss.db for SQLite.",
 	},
 	{
-		Key: "MOSS_LOG_LEVEL", Type: TypeEnum, Default: "info", HasDefault: true, Writable: true,
+		Key: "MOSS_LOG_LEVEL", Name: "admin.settings.server.log_level", Label: "Log level", Page: "server", Type: TypeEnum, Default: "info", HasDefault: true, Writable: true,
 		Options:     []string{"debug", "info", "warn", "error"},
 		Description: "The process log level.",
 	},
 	{
-		Key: "MOSS_SEGMENT_DURATION_MS", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
+		Key: "MOSS_SEGMENT_DURATION_MS", Name: "admin.settings.transcode.segment_duration_ms", Label: "Segment length", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
 		Description: "The transcoded segment length in milliseconds; 0 uses vod's default.",
 	},
 	{
-		Key: "MOSS_PLAYBACK_LINK_TTL", Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
+		Key: "MOSS_PLAYBACK_LINK_TTL", Name: "admin.settings.playback.link_ttl", Label: "Playback link lifetime", Page: "playback", Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
 		Description: "How long a signed playback link stays valid, as a duration such as 6h.",
 	},
 	{
-		Key: "MOSS_FFMPEG_PATH", Type: TypePath, Default: "", HasDefault: true,
+		Key: "MOSS_FFMPEG_PATH", Name: "admin.settings.transcode.ffmpeg_path", Label: "ffmpeg binary", Page: "transcode", Type: TypePath, Default: "", HasDefault: true,
 		Description: "The ffmpeg binary; empty disables transcoding.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_WORK_DIR", Type: TypePath, Writable: true,
+		Key: "MOSS_TRANSCODE_WORK_DIR", Name: "admin.settings.transcode.work_dir", Label: "Transcode work directory", Page: "transcode", Type: TypePath, Writable: true,
 		Description: "Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_CACHE_BYTES", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
+		Key: "MOSS_TRANSCODE_CACHE_BYTES", Name: "admin.settings.transcode.cache_bytes", Label: "Segment cache size", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
 		Description: "The finished-segment cache size in bytes; 0 uses vod's default.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Name: "admin.settings.transcode.max_concurrent", Label: "Concurrent transcodes", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
 		Description: "Running ffmpeg processes; 0 means unlimited.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_MAX_STREAMS", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Key: "MOSS_TRANSCODE_MAX_STREAMS", Name: "admin.settings.transcode.max_streams", Label: "Transcoded viewers", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
 		Description: "Playback viewers admitted to transcoding; 0 means unlimited.",
 	},
 	{
-		Key: "MOSS_JOB_CONCURRENCY", Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
+		Key: "MOSS_JOB_CONCURRENCY", Name: "admin.settings.jobs.concurrency", Label: "Jobs at once", Page: "jobs", Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
 		Description: "Jobs of one kind (scan, metadata) that run at once.",
 	},
 	{
-		Key: "MOSS_JOB_LOG_ENTRIES", Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
+		Key: "MOSS_JOB_LOG_ENTRIES", Name: "admin.settings.jobs.log_entries", Label: "Job log length", Page: "jobs", Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
 		Description: "Log entries kept per job; the oldest are dropped.",
 	},
 	{
-		Key: "MOSS_SESSION_TTL", Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
+		Key: "MOSS_SESSION_TTL", Name: "admin.settings.accounts.session_ttl", Label: "Session idle lifetime", Page: "accounts", Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
 		Description: "How long a sign-in session lasts without activity; activity renews it.",
 	},
 	{
-		Key: "MOSS_SESSION_MAX_AGE", Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
+		Key: "MOSS_SESSION_MAX_AGE", Name: "admin.settings.accounts.session_max_age", Label: "Session maximum age", Page: "accounts", Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
 		Description: "The longest a sign-in session lasts, counted from sign-in, however active.",
 	},
 	{
-		Key: "MOSS_COOKIE_SECURE", Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
+		Key: "MOSS_COOKIE_SECURE", Name: "admin.settings.accounts.cookie_secure", Label: "Secure sign-in cookie", Page: "accounts", Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
 		Description: "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
 	},
 	{
-		Key: "MOSS_SIGNING_KEY", Type: TypeSecret,
+		Key: "MOSS_SIGNING_KEY", Name: "admin.settings.playback.signing_key", Label: "Playback signing key", Page: "playback", Type: TypeSecret,
 		Description: "The HMAC key for signed playback links.",
 	},
 	{
-		Key: "MOSS_SETUP_CODE", Type: TypeSecret,
+		Key: "MOSS_SETUP_CODE", Name: "admin.settings.accounts.setup_code", Label: "First-run setup code", Page: "accounts", Type: TypeSecret,
 		Description: "Presets the first-run setup code; otherwise moss logs a random one while no user exists.",
 	},
 	{
-		Key: "MOSS_TMDB_API_KEY", Type: TypeSecret,
+		Key: "MOSS_TMDB_API_KEY", Name: "admin.settings.metadata.tmdb_api_key", Label: "TMDB API key", Page: "metadata", Type: TypeSecret,
 		Description: "The TMDB API key; metadata lookups are skipped without it.",
+	},
+	{
+		Key: "MOSS_SEARCH_ONLINE_FOR_USERS", Name: "admin.settings.search.online_for_users", Label: "Online search for users", Page: "search",
+		Type: TypeEnum, Default: "true", HasDefault: true, Writable: true, Options: []string{"true", "false"},
+		Description: "Whether users who are not administrators may search the metadata providers online; administrators always may.",
+	},
+	{
+		Key: "MOSS_SEARCH_ONLINE_PER_MINUTE", Name: "admin.settings.search.online_per_minute", Label: "Online searches per minute", Page: "search",
+		Type: TypeInteger, Default: "10", HasDefault: true, Min: 0, Writable: true,
+		Description: "Online searches one user may send to the providers per minute; cached answers do not count. 0 means no limit.",
+	},
+	{
+		Key: "MOSS_SEARCH_METADATA_MAX_AGE", Name: "admin.settings.search.metadata_max_age", Label: "Provider data lifetime", Page: "search",
+		Type: TypeDuration, Default: "3600h0m0s", HasDefault: true, Writable: true,
+		Description: "How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped.",
+	},
+	{
+		Key: "MOSS_SEARCH_ALIAS_LANGUAGES", Name: "admin.settings.search.alias_languages", Label: "Searchable title languages", Page: "search",
+		Type: TypeString, Default: "en", HasDefault: true, Writable: true,
+		Description: "Comma-separated ISO 639-1 languages whose translated titles are searchable, besides each title's original language. Reindex search to apply it to existing titles.",
+	},
+	{
+		Key: "MOSS_SEARCH_ALIAS_COUNTRIES", Name: "admin.settings.search.alias_countries", Label: "Searchable alternative-title countries", Page: "search",
+		Type: TypeString, Default: "US", HasDefault: true, Writable: true,
+		Description: "Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles.",
 	},
 }
 
@@ -168,7 +201,7 @@ func Settings() []Setting {
 // LookupSetting returns the setting with key.
 func LookupSetting(key string) (Setting, bool) {
 	for _, s := range settingsRegistry {
-		if s.Key == key {
+		if s.Key == key || s.Name == key {
 			return s, true
 		}
 	}
@@ -284,6 +317,16 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 		switch key {
 		case "MOSS_JOB_CONCURRENCY":
 			cfg.JobConcurrency = v.Integer
+		case "MOSS_SEARCH_ONLINE_FOR_USERS":
+			cfg.SearchOnlineUsersDenied = v.String != "true"
+		case "MOSS_SEARCH_ONLINE_PER_MINUTE":
+			cfg.SearchOnlinePerMinute = v.Integer
+		case "MOSS_SEARCH_ALIAS_LANGUAGES":
+			cfg.SearchAliasLanguages = v.String
+		case "MOSS_SEARCH_METADATA_MAX_AGE":
+			cfg.TitleMetadataMaxAge, _ = time.ParseDuration(v.String) // Parse already checked it
+		case "MOSS_SEARCH_ALIAS_COUNTRIES":
+			cfg.SearchAliasCountries = v.String
 		case "MOSS_JOB_LOG_ENTRIES":
 			cfg.JobLogEntries = v.Integer
 		case "MOSS_LOG_LEVEL":
@@ -346,6 +389,16 @@ func configValue(cfg Config, key string) SettingValue {
 	switch key {
 	case "MOSS_HTTP_ADDR":
 		return SettingValue{String: cfg.HTTPAddr}
+	case "MOSS_SEARCH_ONLINE_FOR_USERS":
+		return SettingValue{String: strconv.FormatBool(!cfg.SearchOnlineUsersDenied)}
+	case "MOSS_SEARCH_ONLINE_PER_MINUTE":
+		return SettingValue{Integer: cfg.SearchOnlinePerMinute}
+	case "MOSS_SEARCH_ALIAS_LANGUAGES":
+		return SettingValue{String: cfg.SearchAliasLanguages}
+	case "MOSS_SEARCH_METADATA_MAX_AGE":
+		return SettingValue{String: cfg.TitleMetadataMaxAge.String()}
+	case "MOSS_SEARCH_ALIAS_COUNTRIES":
+		return SettingValue{String: cfg.SearchAliasCountries}
 	case "MOSS_DATA_DIR":
 		return SettingValue{String: cfg.DataDir}
 	case "MOSS_DB_DRIVER":

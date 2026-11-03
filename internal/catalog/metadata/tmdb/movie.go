@@ -27,6 +27,11 @@ func (c *Client) SearchMovie(ctx context.Context, q metadata.Query) ([]metadata.
 			Title       string  `json:"title"`
 			ReleaseDate string  `json:"release_date"`
 			Popularity  float64 `json:"popularity"`
+
+			OriginalTitle    string `json:"original_title"`
+			OriginalLanguage string `json:"original_language"`
+			Overview         string `json:"overview"`
+			PosterPath       string `json:"poster_path"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -39,6 +44,9 @@ func (c *Client) SearchMovie(ctx context.Context, q metadata.Query) ([]metadata.
 			Title:      x.Title,
 			Year:       yearOf(x.ReleaseDate),
 			Popularity: x.Popularity,
+
+			OriginalTitle: x.OriginalTitle, OriginalLanguage: x.OriginalLanguage, Date: x.ReleaseDate,
+			Overview: x.Overview, PosterPath: x.PosterPath,
 		})
 	}
 	return out, nil
@@ -100,6 +108,54 @@ type details struct {
 		TVDBID     *int64 `json:"tvdb_id"`
 		WikidataID string `json:"wikidata_id"`
 	} `json:"external_ids"`
+	AlternativeTitles struct {
+		Titles []altTitle `json:"titles"`
+	} `json:"alternative_titles"`
+	Translations translations `json:"translations"`
+}
+
+// altTitle is one entry of alternative_titles; movies list them under
+// "titles", series under "results".
+type altTitle struct {
+	Country string `json:"iso_3166_1"`
+	Title   string `json:"title"`
+	Type    string `json:"type"`
+}
+
+type translations struct {
+	Translations []struct {
+		Language string `json:"iso_639_1"`
+		Data     struct {
+			Title string `json:"title"`
+			Name  string `json:"name"`
+		} `json:"data"`
+	} `json:"translations"`
+}
+
+// aliases joins alternative titles and translated titles, skipping empty and
+// repeated ones and the title itself.
+func aliases(title string, alts []altTitle, tr translations) []metadata.Alias {
+	seen := map[string]bool{title: true}
+	var out []metadata.Alias
+	for _, a := range alts {
+		if a.Title == "" || seen[a.Country+"|"+a.Title] {
+			continue
+		}
+		seen[a.Country+"|"+a.Title] = true
+		out = append(out, metadata.Alias{Country: a.Country, Type: a.Type, Title: a.Title})
+	}
+	for _, t := range tr.Translations {
+		name := t.Data.Title
+		if name == "" {
+			name = t.Data.Name
+		}
+		if name == "" || name == title || seen[t.Language+"#"+name] {
+			continue
+		}
+		seen[t.Language+"#"+name] = true
+		out = append(out, metadata.Alias{Language: t.Language, Title: name})
+	}
+	return out
 }
 
 func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieInfo, error) {
@@ -109,7 +165,7 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 	lang, _, _ := strings.Cut(c.language, "-")
 	body, err := c.get(ctx, "/movie/"+externalID, url.Values{
 		"language":               {c.language},
-		"append_to_response":     {"release_dates,keywords,images,external_ids"},
+		"append_to_response":     {"release_dates,keywords,images,external_ids,alternative_titles,translations"},
 		"include_image_language": {lang + ",null"},
 	})
 	if err != nil {
@@ -121,6 +177,7 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 	}
 
 	mi := &metadata.MovieInfo{
+		Aliases:             aliases(d.Title, d.AlternativeTitles.Titles, d.Translations),
 		Provider:            c.Name(),
 		ExternalID:          strconv.Itoa(d.ID),
 		Title:               d.Title,

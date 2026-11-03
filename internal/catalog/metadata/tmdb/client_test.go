@@ -121,8 +121,8 @@ func TestSearchMovie(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := []metadata.Candidate{
-				{ExternalID: "603", Title: "The Matrix", Year: 1999, Popularity: 85.5},
-				{ExternalID: "624860", Title: "The Matrix Resurrections", Year: 0, Popularity: 60.1},
+				{ExternalID: "603", Title: "The Matrix", Year: 1999, Popularity: 85.5, OriginalTitle: "The Matrix", Date: "1999-03-30"},
+				{ExternalID: "624860", Title: "The Matrix Resurrections", Year: 0, Popularity: 60.1, OriginalTitle: "The Matrix Resurrections"},
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %+v, want %+v", got, want)
@@ -189,7 +189,7 @@ func TestMovieMapping(t *testing.T) {
 	}
 
 	q := f.reqs[0].URL.Query()
-	if q.Get("append_to_response") != "release_dates,keywords,images,external_ids" ||
+	if q.Get("append_to_response") != "release_dates,keywords,images,external_ids,alternative_titles,translations" ||
 		q.Get("include_image_language") != "en,null" || q.Get("language") != "en-US" {
 		t.Errorf("movie query = %v", q)
 	}

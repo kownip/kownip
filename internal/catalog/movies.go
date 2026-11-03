@@ -13,7 +13,7 @@ type MovieCursor struct{ SortTitle, ID string }
 // nil After mean no filter and the first page.
 type MovieQuery struct {
 	LibraryID string
-	Search    string       // "" = no filter; case-insensitive substring of the title
+	Search    string       // "" = no filter; see titleSearch
 	After     *MovieCursor // nil = from the start; results are strictly after it
 	Limit     int          // max rows returned
 }
@@ -54,8 +54,9 @@ func (s *Store) ListMoviesPage(ctx context.Context, q MovieQuery) ([]MovieListin
 			WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)`
 	args := []any{OwnerMovie, OwnerMovie, ImagePoster, q.LibraryID, OwnerMovie}
 	if q.Search != "" {
-		query += ` AND LOWER(title) LIKE ? ESCAPE '\'`
-		args = append(args, "%"+escapeLike(strings.ToLower(q.Search))+"%")
+		clause, clauseArgs := s.titleSearch(OwnerMovie, q.LibraryID, q.Search)
+		query += " AND " + clause
+		args = append(args, clauseArgs...)
 	}
 	if q.After != nil {
 		col := s.sortCol()
@@ -84,6 +85,17 @@ func (s *Store) ListMoviesPage(ctx context.Context, q MovieQuery) ([]MovieListin
 		return nil, fmt.Errorf("catalog: list movies page: %w", err)
 	}
 	return out, nil
+}
+
+// titleSearch is the title filter of a page query. With a search index it is a
+// token-prefix match on the index, which folds case and accents the same way
+// on both drivers; without one it is the case-insensitive substring match.
+func (s *Store) titleSearch(ownerKind, libraryID, search string) (string, []any) {
+	if s.index != nil {
+		sub, args := s.index.TitleMatch(ownerKind, libraryID, search)
+		return "id IN (" + sub + ")", args
+	}
+	return `LOWER(title) LIKE ? ESCAPE '\'`, []any{"%" + escapeLike(strings.ToLower(search)) + "%"}
 }
 
 // escapeLike quotes the LIKE metacharacters so they match literally.

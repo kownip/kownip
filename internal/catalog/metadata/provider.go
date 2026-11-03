@@ -58,6 +58,21 @@ type Candidate struct {
 	Title      string
 	Year       int // 0 = unknown
 	Popularity float64
+
+	// What the search result says besides, for online search results that
+	// are stored as discovery rows. PosterPath is provider-relative; see
+	// PosterResolver.
+	OriginalTitle    string
+	OriginalLanguage string
+	Date             string // release or first air date, ISO
+	Overview         string
+	PosterPath       string
+}
+
+// PosterResolver turns a Candidate's PosterPath into an absolute image URL.
+// Providers whose search results carry posters implement it.
+type PosterResolver interface {
+	PosterURL(ctx context.Context, path string) (string, error)
 }
 
 // MovieInfo is the provider-neutral description of a movie. A zero value
@@ -91,6 +106,9 @@ type MovieInfo struct {
 	SpokenLanguages     []string
 	CollectionName      string
 
+	// Alternative titles and translations, from the same details call.
+	Aliases []Alias
+
 	// Candidate images, best first.
 	Posters   []ImageRef
 	Backdrops []ImageRef
@@ -98,6 +116,15 @@ type MovieInfo struct {
 	// Raw is the provider's response as received, stored so new fields can be
 	// extracted later without refetching.
 	Raw []byte
+}
+
+// Alias is an alternative title (Country set) or a translated title
+// (Language set) of a movie or series.
+type Alias struct {
+	Language string // ISO 639-1
+	Country  string // ISO 3166-1
+	Type     string
+	Title    string
 }
 
 type Rating struct {
@@ -141,6 +168,9 @@ type SeriesInfo struct {
 	ProductionCountries []string
 	SpokenLanguages     []string
 	Networks            []string
+
+	// Alternative titles and translations, from the same details call.
+	Aliases []Alias
 
 	// Candidate images, best first.
 	Posters   []ImageRef

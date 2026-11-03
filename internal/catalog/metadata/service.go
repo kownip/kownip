@@ -179,6 +179,9 @@ func (s *Service) RefreshMovie(ctx context.Context, movieID string) (Outcome, er
 		}
 	}
 
+	if _, err := s.linkTitle(ctx, catalog.OwnerMovie, movieID, movieTitle(infos[0])); err != nil {
+		return OutcomeMatched, err
+	}
 	if err := s.refreshImages(ctx, movieID, merged); err != nil {
 		return OutcomeMatched, err
 	}

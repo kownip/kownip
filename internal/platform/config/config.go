@@ -14,6 +14,10 @@ import (
 	"github.com/kownip/moss/internal/platform/secrets"
 )
 
+// DefaultTitleMetadataMaxAge is 150 days: provider data is fetched again
+// well inside TMDB's 6-month cache limit even with a day between sweeps.
+const DefaultTitleMetadataMaxAge = 3600 * time.Hour
+
 // Config is the process configuration.
 type Config struct {
 	HTTPAddr          string // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
@@ -52,6 +56,19 @@ type Config struct {
 	SigningKey    secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
 	SetupCode     secrets.Secret // MOSS_SETUP_CODE or MOSS_SETUP_CODE_FILE, presets the first-run setup code
 	TMDBAPIKey    secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// TMDBBaseURL overrides the TMDB API address (MOSS_TMDB_BASE_URL), for a
+	// stand-in such as cmd/tmdb-stub; empty means the real API.
+	TMDBBaseURL string
+
+	// Search settings (writable at runtime; see settings.go). The zero
+	// value allows online search for users, as the setting's default does.
+	SearchOnlineUsersDenied bool
+	SearchOnlinePerMinute   int
+	SearchAliasLanguages    string
+	SearchAliasCountries    string
+	// TitleMetadataMaxAge is how long titles_metadata rows are kept before
+	// they are fetched again or deleted (MOSS_SEARCH_METADATA_MAX_AGE).
+	TitleMetadataMaxAge time.Duration
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
@@ -109,14 +126,17 @@ const DefaultJobLogEntries = 500
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr:       env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
-		DataDir:        env("MOSS_DATA_DIR", "data"),
-		DBDriver:       env("MOSS_DB_DRIVER", "sqlite"),
-		DBDSN:          env("MOSS_DB_DSN", ""),
-		LogLevel:       strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
-		FFmpegPath:     env("MOSS_FFMPEG_PATH", ""),
-		JobConcurrency: DefaultJobConcurrency,
-		JobLogEntries:  DefaultJobLogEntries,
+		HTTPAddr:             env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
+		DataDir:              env("MOSS_DATA_DIR", "data"),
+		DBDriver:             env("MOSS_DB_DRIVER", "sqlite"),
+		DBDSN:                env("MOSS_DB_DSN", ""),
+		LogLevel:             strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+		FFmpegPath:           env("MOSS_FFMPEG_PATH", ""),
+		TMDBBaseURL:          env("MOSS_TMDB_BASE_URL", ""),
+		SearchAliasLanguages: env("MOSS_SEARCH_ALIAS_LANGUAGES", "en"),
+		SearchAliasCountries: env("MOSS_SEARCH_ALIAS_COUNTRIES", "US"),
+		JobConcurrency:       DefaultJobConcurrency,
+		JobLogEntries:        DefaultJobLogEntries,
 	}
 	var err error
 	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
@@ -206,6 +226,29 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("config: MOSS_TRANSCODE_MAX_STREAMS %q: %w", raw, err)
 		}
 		cfg.TranscodeMaxStreams = n
+	}
+	cfg.SearchOnlinePerMinute = 10
+	cfg.TitleMetadataMaxAge = DefaultTitleMetadataMaxAge
+	if raw := env("MOSS_SEARCH_METADATA_MAX_AGE", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("config: MOSS_SEARCH_METADATA_MAX_AGE %q: must be a positive duration such as 3600h", raw)
+		}
+		cfg.TitleMetadataMaxAge = d
+	}
+	if raw := env("MOSS_SEARCH_ONLINE_FOR_USERS", ""); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SEARCH_ONLINE_FOR_USERS %q: %w", raw, err)
+		}
+		cfg.SearchOnlineUsersDenied = !b
+	}
+	if raw := env("MOSS_SEARCH_ONLINE_PER_MINUTE", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return Config{}, fmt.Errorf("config: MOSS_SEARCH_ONLINE_PER_MINUTE %q: must be a whole number, 0 or more", raw)
+		}
+		cfg.SearchOnlinePerMinute = n
 	}
 	if raw := env("MOSS_JOB_CONCURRENCY", ""); raw != "" {
 		n, err := strconv.Atoi(raw)

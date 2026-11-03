@@ -30,8 +30,8 @@ func TestSearchSeries(t *testing.T) {
 				t.Fatal(err)
 			}
 			want := []metadata.Candidate{
-				{ExternalID: "1399", Title: "Game of Thrones", Year: 2011, Popularity: 500},
-				{ExternalID: "94997", Title: "House of the Dragon", Year: 2022, Popularity: 300},
+				{ExternalID: "1399", Title: "Game of Thrones", Year: 2011, Popularity: 500, OriginalTitle: "Game of Thrones", Date: "2011-04-17"},
+				{ExternalID: "94997", Title: "House of the Dragon", Year: 2022, Popularity: 300, OriginalTitle: "House of the Dragon", Date: "2022-08-21"},
 			}
 			if !reflect.DeepEqual(got, want) {
 				t.Fatalf("got %+v, want %+v", got, want)
@@ -92,7 +92,7 @@ func TestSeriesMapping(t *testing.T) {
 	}
 
 	q := f.reqs[0].URL.Query()
-	if q.Get("append_to_response") != "keywords,images,external_ids,content_ratings" ||
+	if q.Get("append_to_response") != "keywords,images,external_ids,content_ratings,alternative_titles,translations" ||
 		q.Get("include_image_language") != "en,null" || q.Get("language") != "en-US" {
 		t.Errorf("series query = %v", q)
 	}

@@ -136,7 +136,7 @@ type Update struct {
 
 // Update validates and applies u to user id and returns the result. Input is
 // validated before anything is written. Disabling the user or resetting the
-// password revokes all of the user's sessions. A change that would leave no
+// password, or demoting an administrator, revokes all of the user's sessions. A change that would leave no
 // enabled administrator reports ErrLastAdmin.
 func (s *Service) Update(ctx context.Context, id string, u Update) (User, error) {
 	if u.DisplayName != nil {
@@ -193,7 +193,9 @@ func (s *Service) Update(ctx context.Context, id string, u Update) (User, error)
 			return User{}, err
 		}
 	}
-	revoke := u.Disabled != nil && *u.Disabled
+	// Demoting an administrator signs them out everywhere, so no session keeps
+	// the admin flag it was opened with (search decision Q9).
+	revoke := u.Disabled != nil && *u.Disabled || u.IsAdmin != nil && !*u.IsAdmin && user.IsAdmin
 	if u.Password != nil {
 		hash, err := hashPassword(*u.Password)
 		if err != nil {

@@ -57,6 +57,13 @@ Tick a box when the task is merged. Briefs of merged tasks are pruned (git histo
 - [x] 12.6 User admin endpoints and password change (after 12.5)
 - [x] 12.7 Roles and access grants: store, migration 0006, admin endpoints (after 12.6)
 - [x] 12.8 Enforce access on browse, search, detail, playback and progress (after 12.7)
+- [x] 13 Search: in-app `GET /api/v1/search`, online search, admin search, with prerequisites 13.P1-13.P5 (built 2026-11-03, spec 0.27.0, migration 0008; `docs/search.md` "Built")
+- [ ] 14.1 Research: what tag-like fields TMDB, TVDB and AniList return (planning; see Phase 14)
+- [ ] 14.2 Hubs: per-user pinned filter pages for the client nav (planning; after 14.1)
+- [ ] 14.3 Pinned libraries: per-user pins for the client Browse menu (planning; no dependency on 14.1)
+- [ ] 14.4 Collections: admin-curated, named, ordered rows of titles on the client Home (planning)
+- [x] 14.5 Online metadata search: built as task 13.7 in `docs/search.md` (TMDB; more providers after the 14.1 research)
+- [x] 15.1 Per-user preferences store; the first key is `subtitle-style` (KOW request 19 part 1; migration 0007, spec 0.26.0; see `docs/subtitle-styling.md`)
 - [x] V.1 Verify TMDB fixtures against the live API (verified 2026-10-29; no parser changes needed)
 
 ## Where things stand
@@ -609,6 +616,98 @@ Tests: for a user with no roles or grants, every route above answers 404 (a tabl
 grant or a direct grant makes the library visible and playable; removing it hides it again; a user with two roles
 sees the union; admin sees everything; continue-watching omits libraries the user lost; no existence leak (same 404 body for missing and ungranted ids). Mock serves the same filtering for its
 fixture user.
+
+## Phase 14: title tags and hubs (planning, requested 2026-11-02)
+
+Why: the client Home design (kow `design/home` prototypes) wants a small fixed nav (Home, Search, Libraries,
+Watch Party) plus user-pinned hubs such as Anime, Asian dramas, Children's cartoons or Vietnamese dramas. A pinned
+hub is a saved filter over tags. Folders (one library per kind) were rejected as too constraining: a title can
+belong to several groups at once. Libraries stay a storage concept; tags are the browse concept.
+
+Idea to validate: the scanner/metadata refresh turns the provider's metadata into tags on the title itself, and a
+title carries many tags. Home videos and other personal media must work with no provider (tags come from the
+library or are set by hand).
+
+### 14.1 Research (first; no code)
+
+Find out what the metadata providers actually return, before choosing a tag model. moss already stores TMDB
+`genres` and `keywords` (see `docs/search.md`); check what is already fetched and what is dropped.
+
+- TMDB (movie and TV): genres, keywords, origin country, original language, content rating/certification,
+  networks and production companies, anything else tag-like.
+- TVDB: genres, content ratings, original language and country, series status, lists or tags if any; auth and
+  licensing terms.
+- AniList: genres, the tag list (with relevance rank and category such as theme, setting, demographic),
+  format, source, country of origin, adult flag; rate limits and terms.
+- For each: which fields are stable enough to key on, how fields map across providers (the same title from two
+  providers), cost of the extra calls, and whether TVDB and AniList are worth adding at all (moss is TMDB-only today).
+- Verify against the live APIs or recorded fixtures, as V.1 did for TMDB; do not rely on memory.
+
+Deliverable: a short note in `docs/` with a field table per provider and a recommendation. Then decide: tag
+namespace and storage (for example `genre:`, `lang:`, `country:`, `rating:`, `theme:`, plus a source per tag),
+how users and admins add or merge tags, the browse/filter API (`tags` filter on browse and search, tag list
+endpoint), and how tags relate to the backlog item "tag-based permissions" (`scope_type='tag'`), which stays
+out of scope.
+
+### 14.2 Hubs (planning; needs 14.1 for the tag filter)
+
+The client nav is Home, Libraries, Search, Watch party plus the user's pinned hubs (kow `design/home`). A hub is a
+pinned page filled by filters (a kind plus tags). Naming settled 2026-11-02 (see kow `GLOSSARY.md`): **hub** = the saved page, **filters** =
+its rules, **collection** = a hand-picked ordered row of titles (a separate, later feature; do not reuse the hub
+shape for it), tags stay out of the viewer's UI. A hub is per-user data that must follow the person across web, mobile and TV, so it lives in moss, not in browser storage.
+
+Shape (to confirm): `id`, `name`, `kind` (movie, series or any), `tags` (all must match; later any-of and
+exclude), `library_ids` (optional), `sort`, `icon`, `pinned`, `position`. Endpoints: list, create, update (rename,
+re-tag, pin, reorder), delete, and `GET` a hub's titles (the same filter, paged, access-filtered like browse).
+Seed new users with Movies and TV shows pinned (kind-only hubs, no tags needed) so the nav works before tags
+exist. The client also needs title counts per hub and the tag list for the picker. Admin-suggested default hubs
+are optional and out of scope for the first pass. Access rules apply: a hub never reveals titles from libraries
+the user cannot see.
+
+Library flag the nav also needs: `personal` on a library (home videos), so clients can keep it out of the
+entertainment shelves and show it under a separate "Personal" heading, plus a per-library "new since last visit" count.
+
+### 14.3 Pinned libraries (planning)
+
+The client nav has a **Browse** menu that lists only the libraries the user pinned, with "Show all" for the rest and
+a pin toggle on every row. Pins are per user (they follow the person across web, mobile and TV), so moss stores
+them: a (user, library) pin with a `position`. Endpoints: list the caller's pins (or add `pinned` and `position` to
+the caller's library list), pin, unpin, reorder. Rules: a pin on a library the user cannot see is not returned and
+cannot be created (same 404 as everywhere, Phase 12.8); losing library access drops the pin from responses; new
+users start with every non-personal library pinned, up to a small cap, personal libraries unpinned; deleting a
+library deletes its pins. The glossary (kow `GLOSSARY.md`) fixes the words: Browse, pinned library, hub, filter.
+
+### 14.4 Collections (planning)
+
+A collection is a named, hand-picked, **ordered** group of titles (movies and series), for example "IMDb's top shows".
+It shows on the client Home as a horizontally scrolling row. It is not rule-based; that is a hub (14.2), and the two
+must not share a shape.
+
+- Admin-specced: only admins create, rename, reorder, edit or delete collections (Phase 12 admin gate). Viewers only
+  read. Names are free text.
+- Personalised Home: not every user sees every collection, and the Home of one user need not match another's.
+  Each collection has an audience (everyone, or chosen users/groups) and a position per audience; the Home
+  endpoint returns, for the caller, the collections that audience covers, in order. Decide the audience model
+  (per user, per group, or both) before building; per-user hiding by the viewer is a later option.
+- Shape: id, name, optional description, audience, position, ordered item list (title ids with position),
+  updated_at. Endpoints: admin CRUD, set items (replace whole list), reorder collections; viewer: the caller's
+  collections with items already filtered by library access (Phase 12.8 rules, a title the user cannot see is
+  omitted, not an error) and by existence.
+- Items that disappear (title deleted, library offline) are dropped from the viewer response; the admin response
+  still lists them marked missing so the curator can fix the row.
+- Empty (after filtering) collections are not returned to viewers.
+- The Home row shows at most a client-side `max_horizontal_display_count` titles, then ends in a "Browse all from X" card (no always-visible "See all"). So the Home endpoint may return only the first N items per collection plus the total count, and a separate call pages through the full collection. Decide N server-side or client-side when building.
+
+### 14.5 Online metadata search (planning)
+
+The client's "Search online" line item (end of the Titles section in search, when no exact match exists) opens a
+proper search page with advanced options. That page is the only place the client asks moss to query the metadata
+servers (TMDB, TVDB, AniList) live; all other search is local over what moss already holds. Needs one endpoint
+taking a query plus filters (kind, year, language, provider) and returning candidates with enough data to show a poster,
+year, kind and a request action; results that already exist locally are marked as such. Rate limits, caching and
+which provider answers which kind come from the 14.1 research. Details to be written with that page's design.
+
+Later tasks (14.6+) are written after the research note.
 
 ## Verification debt
 

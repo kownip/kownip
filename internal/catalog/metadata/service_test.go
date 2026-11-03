@@ -29,7 +29,7 @@ func tmdbProvider(infos ...*MovieInfo) *fakeProvider {
 	p := &fakeProvider{name: "tmdb", infos: map[string]*MovieInfo{}}
 	for _, in := range infos {
 		p.infos[in.ExternalID] = in
-		p.search = append(p.search, Candidate{in.ExternalID, in.Title, in.Year, 1})
+		p.search = append(p.search, Candidate{ExternalID: in.ExternalID, Title: in.Title, Year: in.Year, Popularity: 1})
 	}
 	return p
 }
@@ -47,7 +47,7 @@ func TestRefreshMovieMatchesAndAppliesEveryField(t *testing.T) {
 	}
 	st := newFakeStore(dune())
 	p := tmdbProvider(info)
-	p.search = []Candidate{{"438631", "Dune", 2021, 1}}
+	p.search = []Candidate{{ExternalID: "438631", Title: "Dune", Year: 2021, Popularity: 1}}
 	svc := newSvc(t, st, p)
 
 	out, err := svc.RefreshMovie(context.Background(), "m1")
@@ -79,7 +79,7 @@ func TestRefreshMovieFallbacksAndNilRatings(t *testing.T) {
 	st := newFakeStore(dune())
 	p := tmdbProvider(&MovieInfo{ExternalID: "1", Title: "Dune"}) // no year, no ratings, no raw
 	p.infos["1"].Title = ""
-	p.search = []Candidate{{"1", "Dune", 2021, 1}}
+	p.search = []Candidate{{ExternalID: "1", Title: "Dune", Year: 2021, Popularity: 1}}
 	svc := newSvc(t, st, p)
 	if _, err := svc.RefreshMovie(context.Background(), "m1"); err != nil {
 		t.Fatal(err)
@@ -199,7 +199,7 @@ func TestProviderErrorWritesNothing(t *testing.T) {
 
 func TestUnmatchedWritesNothing(t *testing.T) {
 	st := newFakeStore(dune())
-	p := &fakeProvider{name: "tmdb", search: []Candidate{{"1", "Dunkirk", 2021, 9}}}
+	p := &fakeProvider{name: "tmdb", search: []Candidate{{ExternalID: "1", Title: "Dunkirk", Year: 2021, Popularity: 9}}}
 	out, err := newSvc(t, st, p).RefreshMovie(context.Background(), "m1")
 	if err != nil || out != OutcomeUnmatched || st.writes != 0 {
 		t.Fatal(out, err, st.writes)
@@ -218,11 +218,11 @@ func TestUnknownMovie(t *testing.T) {
 
 func TestMergePriorityAndGapFilling(t *testing.T) {
 	st := newFakeStore(dune())
-	a := &fakeProvider{name: "a", search: []Candidate{{"A", "Dune", 2021, 1}}, infos: map[string]*MovieInfo{"A": {
+	a := &fakeProvider{name: "a", search: []Candidate{{ExternalID: "A", Title: "Dune", Year: 2021, Popularity: 1}}, infos: map[string]*MovieInfo{"A": {
 		ExternalID: "A", Title: "A title", Overview: "A overview", Genres: []string{"ga"},
 		Posters: []ImageRef{{URL: "http://a/p"}}, OtherIDs: map[string]string{"imdb": "ttA"},
 	}}}
-	b := &fakeProvider{name: "b", search: []Candidate{{"B", "Dune", 2021, 1}}, infos: map[string]*MovieInfo{"B": {
+	b := &fakeProvider{name: "b", search: []Candidate{{ExternalID: "B", Title: "Dune", Year: 2021, Popularity: 1}}, infos: map[string]*MovieInfo{"B": {
 		ExternalID: "B", Title: "B title", Overview: "B overview", Tagline: "B tag", RuntimeS: 60, Adult: true,
 		Genres: []string{"gb"}, Keywords: []string{"kb"}, Ratings: []Rating{{"b", 1, 2}},
 		Posters: []ImageRef{{URL: "http://b/p"}}, OtherIDs: map[string]string{"imdb": "ttB", "tvdb": "7"},
@@ -280,7 +280,7 @@ func TestRefreshLibrary(t *testing.T) {
 	st.failGet["d"] = errors.New("db down")
 	st.movies["other"] = catalog.Movie{ID: "other", LibraryID: "elsewhere", Title: "Alpha"}
 	p := &fakeProvider{name: "tmdb", infos: map[string]*MovieInfo{}}
-	p.search = []Candidate{{"1", "Alpha", 2000, 1}}
+	p.search = []Candidate{{ExternalID: "1", Title: "Alpha", Year: 2000, Popularity: 1}}
 	p.infos["1"] = &MovieInfo{ExternalID: "1", Title: "Alpha", Year: 2000}
 	svc := newSvc(t, st, p)
 

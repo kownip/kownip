@@ -31,6 +31,11 @@ func (c *Client) SearchSeries(ctx context.Context, q metadata.Query) ([]metadata
 			Name         string  `json:"name"`
 			FirstAirDate string  `json:"first_air_date"`
 			Popularity   float64 `json:"popularity"`
+
+			OriginalName     string `json:"original_name"`
+			OriginalLanguage string `json:"original_language"`
+			Overview         string `json:"overview"`
+			PosterPath       string `json:"poster_path"`
 		} `json:"results"`
 	}
 	if err := json.Unmarshal(body, &r); err != nil {
@@ -43,6 +48,9 @@ func (c *Client) SearchSeries(ctx context.Context, q metadata.Query) ([]metadata
 			Title:      x.Name,
 			Year:       yearOf(x.FirstAirDate),
 			Popularity: x.Popularity,
+
+			OriginalTitle: x.OriginalName, OriginalLanguage: x.OriginalLanguage, Date: x.FirstAirDate,
+			Overview: x.Overview, PosterPath: x.PosterPath,
 		})
 	}
 	return out, nil
@@ -83,7 +91,11 @@ type tvDetails struct {
 		TVDBID     *int64 `json:"tvdb_id"`
 		WikidataID string `json:"wikidata_id"`
 	} `json:"external_ids"`
-	Images struct {
+	AlternativeTitles struct {
+		Results []altTitle `json:"results"`
+	} `json:"alternative_titles"`
+	Translations translations `json:"translations"`
+	Images       struct {
 		Posters   []tmdbImage `json:"posters"`
 		Backdrops []tmdbImage `json:"backdrops"`
 	} `json:"images"`
@@ -105,7 +117,7 @@ func (c *Client) Series(ctx context.Context, externalID string) (*metadata.Serie
 	lang, _, _ := strings.Cut(c.language, "-")
 	body, err := c.get(ctx, "/tv/"+externalID, url.Values{
 		"language":               {c.language},
-		"append_to_response":     {"keywords,images,external_ids,content_ratings"},
+		"append_to_response":     {"keywords,images,external_ids,content_ratings,alternative_titles,translations"},
 		"include_image_language": {lang + ",null"},
 	})
 	if err != nil {
@@ -117,6 +129,7 @@ func (c *Client) Series(ctx context.Context, externalID string) (*metadata.Serie
 	}
 
 	si := &metadata.SeriesInfo{
+		Aliases:             aliases(d.Name, d.AlternativeTitles.Results, d.Translations),
 		Provider:            c.Name(),
 		ExternalID:          strconv.Itoa(d.ID),
 		Title:               d.Name,

@@ -107,6 +107,9 @@ func (s *Store) ApplyMovieMetadata(ctx context.Context, movieID string, u MovieU
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE movies SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...); err != nil {
 		return fmt.Errorf("catalog: apply movie metadata: %w", err)
 	}
+	if err := s.reindex(ctx, tx, IndexRef{Kind: OwnerMovie, ID: movieID}); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: apply movie metadata: %w", err)
 	}
@@ -129,9 +132,17 @@ func (s *Store) SetMatchStatus(ctx context.Context, movieID, status string) erro
 	if !validMatchStatus(status) {
 		return fmt.Errorf("catalog: set match status: invalid status %q", status)
 	}
-	res, err := s.conn.ExecContext(ctx, s.q("UPDATE movies SET match_status = ?, updated_at = ? WHERE id = ?"),
-		status, s.now().UnixMilli(), movieID)
-	return expectOne(res, err, "set match status")
+	return s.setMatchStatus(ctx, "movies", OwnerMovie, movieID, status, "set match status")
+}
+
+// setMatchStatus sets match_status on one row of table and reindexes it, since
+// an unmatched title is left out of search.
+func (s *Store) setMatchStatus(ctx context.Context, table, ownerKind, id, status, what string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, s.q("UPDATE "+table+" SET match_status = ?, updated_at = ? WHERE id = ?"),
+			status, s.now().UnixMilli(), id)
+		return expectOne(res, err, what)
+	}, IndexRef{Kind: ownerKind, ID: id})
 }
 
 func expectOne(res sql.Result, err error, what string) error {

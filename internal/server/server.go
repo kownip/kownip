@@ -15,7 +15,9 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/accounts/auth"
+	"github.com/kownip/moss/internal/accounts/preferences"
 	"github.com/kownip/moss/internal/admin/accessadmin"
+	"github.com/kownip/moss/internal/admin/adminsearch"
 	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/admin/fs"
 	"github.com/kownip/moss/internal/admin/metricshistory"
@@ -25,6 +27,7 @@ import (
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
 	"github.com/kownip/moss/internal/catalog/libraries"
+	"github.com/kownip/moss/internal/catalog/search"
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/platform/identity"
 	"github.com/kownip/moss/internal/playback/progress"
@@ -39,7 +42,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.25.0"
+const SpecVersion = "0.27.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -50,6 +53,9 @@ func New(a *app.App) *Server {
 	mux.Handle("GET /metrics", a.Metrics.Handler())
 	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).WithAccess(a.Access).Routes(gated)
 	browse.New(a.Store, a.Config.DataDir, log).WithAccess(a.Access).Routes(gated)
+	search.NewHandler(a.Search, log).WithAccess(a.Access).WithJobs(a.Jobs).WithTitles(a.Store).
+		WithOnline(a.Online).WithSettings(userSettingEntries()).Routes(gated)
+	adminsearch.New(adminSearchSources(a), log).Routes(gated)
 	a.Scans.Routes(gated)
 	a.Metadata.Routes(gated)
 	a.Jobs.Routes(gated)
@@ -60,6 +66,7 @@ func New(a *app.App) *Server {
 		start.WithTTLProvider(a.PlaybackLinkTTL),
 		start.WithSessions(startSessions{a.Sessions})).Routes(gated)
 	progress.New(a.Progress, progress.CatalogItems(a.Store), log).WithAccess(a.Access, a.Store).Routes(gated)
+	preferences.New(a.Preferences, log).Routes(gated)
 	a.Activity.Routes(gated)
 	settings.New(a.Settings, log).Routes(gated)
 	metricshistory.New(a.History, log).Routes(gated)
@@ -165,6 +172,8 @@ var adminRoutes = map[string]bool{
 	"PATCH /api/v1/admin/roles/{id}":               true,
 	"DELETE /api/v1/admin/roles/{id}":              true,
 	"GET /api/v1/admin/libraries/{id}/access":      true,
+	"POST /api/v1/admin/search/reindex":            true,
+	"GET /api/v1/admin/search":                     true,
 	"PUT /api/v1/admin/libraries/{id}/access":      true,
 	"GET /api/v1/activity":                         true,
 	"POST /api/v1/libraries":                       true,

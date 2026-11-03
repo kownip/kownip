@@ -72,16 +72,19 @@ func (s *Store) CreateSeries(ctx context.Context, ser *Series) error {
 	}
 	ser.AddedAt = s.now()
 	ser.UpdatedAt = ser.AddedAt
-	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO series
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO series
 		(`+seriesCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		ser.ID, ser.LibraryID, ser.Title, ser.SortTitle, intOrNil(ser.Year), ser.MatchStatus,
-		ser.AddedAt.UnixMilli(), ser.UpdatedAt.UnixMilli(),
-		strOrNil(ser.OriginalTitle), strOrNil(ser.OriginalLanguage), strOrNil(ser.FirstAirDate),
-		strOrNil(ser.Status), strOrNil(ser.Overview), strOrNil(ser.Tagline), strOrNil(ser.Homepage),
-		strOrNil(ser.ContentRating), ser.Adult, ratingsOrNil(ser.Ratings), listJSON(ser.Genres),
-		listJSON(ser.Keywords), listJSON(ser.ProductionCompanies), listJSON(ser.ProductionCountries),
-		listJSON(ser.SpokenLanguages), listJSON(ser.Networks), listJSON(ser.LockedFields),
-		msOrNil(ser.MetadataUpdatedAt))
+			ser.ID, ser.LibraryID, ser.Title, ser.SortTitle, intOrNil(ser.Year), ser.MatchStatus,
+			ser.AddedAt.UnixMilli(), ser.UpdatedAt.UnixMilli(),
+			strOrNil(ser.OriginalTitle), strOrNil(ser.OriginalLanguage), strOrNil(ser.FirstAirDate),
+			strOrNil(ser.Status), strOrNil(ser.Overview), strOrNil(ser.Tagline), strOrNil(ser.Homepage),
+			strOrNil(ser.ContentRating), ser.Adult, ratingsOrNil(ser.Ratings), listJSON(ser.Genres),
+			listJSON(ser.Keywords), listJSON(ser.ProductionCompanies), listJSON(ser.ProductionCountries),
+			listJSON(ser.SpokenLanguages), listJSON(ser.Networks), listJSON(ser.LockedFields),
+			msOrNil(ser.MetadataUpdatedAt))
+		return err
+	}, IndexRef{Kind: OwnerSeries, ID: ser.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create series: %w", err)
 	}
@@ -151,7 +154,7 @@ type SeriesCursor struct{ SortTitle, ID string }
 // nil After mean no filter and the first page.
 type SeriesQuery struct {
 	LibraryID string
-	Search    string        // "" = no filter; case-insensitive substring of the title
+	Search    string        // "" = no filter; see titleSearch
 	After     *SeriesCursor // nil = from the start; results are strictly after it
 	Limit     int           // max rows returned
 }
@@ -183,8 +186,9 @@ func (s *Store) ListSeriesPage(ctx context.Context, q SeriesQuery) ([]SeriesList
 			WHERE e.series_id = series.id AND f.owner_kind = ? AND f.removed_at IS NULL)`
 	args := []any{OwnerEpisode, OwnerSeries, ImagePoster, q.LibraryID, OwnerEpisode}
 	if q.Search != "" {
-		query += ` AND LOWER(title) LIKE ? ESCAPE '\'`
-		args = append(args, "%"+escapeLike(strings.ToLower(q.Search))+"%")
+		clause, clauseArgs := s.titleSearch(OwnerSeries, q.LibraryID, q.Search)
+		query += " AND " + clause
+		args = append(args, clauseArgs...)
 	}
 	if q.After != nil {
 		col := s.sortCol()
@@ -339,12 +343,15 @@ func (s *Store) SaveEpisode(ctx context.Context, ep *Episode) error {
 		}
 		ep.AddedAt = s.now()
 		ep.UpdatedAt = ep.AddedAt
-		_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO episodes (`+episodeCols+`)
+		err := s.inTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, s.q(`INSERT INTO episodes (`+episodeCols+`)
 			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-			ep.ID, ep.SeasonID, ep.SeriesID, ep.Number, intOrNil(ep.AbsoluteNumber), ep.Title,
-			strOrNil(ep.Overview), strOrNil(ep.AirDate), intOrNil(ep.RuntimeS), ep.MatchStatus,
-			listJSON(ep.LockedFields), msOrNil(ep.MetadataUpdatedAt),
-			ep.AddedAt.UnixMilli(), ep.UpdatedAt.UnixMilli())
+				ep.ID, ep.SeasonID, ep.SeriesID, ep.Number, intOrNil(ep.AbsoluteNumber), ep.Title,
+				strOrNil(ep.Overview), strOrNil(ep.AirDate), intOrNil(ep.RuntimeS), ep.MatchStatus,
+				listJSON(ep.LockedFields), msOrNil(ep.MetadataUpdatedAt),
+				ep.AddedAt.UnixMilli(), ep.UpdatedAt.UnixMilli())
+			return err
+		}, IndexRef{Kind: OwnerEpisode, ID: ep.ID})
 		if err != nil {
 			return fmt.Errorf("catalog: save episode: %w", err)
 		}
@@ -354,19 +361,28 @@ func (s *Store) SaveEpisode(ctx context.Context, ep *Episode) error {
 		ep.MatchStatus = MatchUnmatched
 	}
 	ep.UpdatedAt = s.now()
-	res, err := s.conn.ExecContext(ctx, s.q(`UPDATE episodes SET
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, s.q(`UPDATE episodes SET
 		season_id = ?, series_id = ?, number = ?, absolute_number = ?, title = ?, overview = ?,
 		air_date = ?, runtime_s = ?, match_status = ?, locked_fields = ?, metadata_updated_at = ?,
 		updated_at = ?
 		WHERE id = ?`),
-		ep.SeasonID, ep.SeriesID, ep.Number, intOrNil(ep.AbsoluteNumber), ep.Title,
-		strOrNil(ep.Overview), strOrNil(ep.AirDate), intOrNil(ep.RuntimeS), ep.MatchStatus,
-		listJSON(ep.LockedFields), msOrNil(ep.MetadataUpdatedAt), ep.UpdatedAt.UnixMilli(), ep.ID)
+			ep.SeasonID, ep.SeriesID, ep.Number, intOrNil(ep.AbsoluteNumber), ep.Title,
+			strOrNil(ep.Overview), strOrNil(ep.AirDate), intOrNil(ep.RuntimeS), ep.MatchStatus,
+			listJSON(ep.LockedFields), msOrNil(ep.MetadataUpdatedAt), ep.UpdatedAt.UnixMilli(), ep.ID)
+		if err != nil {
+			return err
+		}
+		if n, _ := res.RowsAffected(); n == 0 {
+			return ErrNotFound
+		}
+		return nil
+	}, IndexRef{Kind: OwnerEpisode, ID: ep.ID})
+	if errors.Is(err, ErrNotFound) {
+		return err
+	}
 	if err != nil {
 		return fmt.Errorf("catalog: save episode: %w", err)
-	}
-	if n, _ := res.RowsAffected(); n == 0 {
-		return ErrNotFound
 	}
 	return nil
 }
@@ -550,6 +566,9 @@ func (s *Store) ApplySeriesMetadata(ctx context.Context, seriesID string, u Seri
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE series SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...); err != nil {
 		return fmt.Errorf("catalog: apply series metadata: %w", err)
 	}
+	if err := s.reindex(ctx, tx, IndexRef{Kind: OwnerSeries, ID: seriesID, Tree: true}); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: apply series metadata: %w", err)
 	}
@@ -568,9 +587,7 @@ func (s *Store) SetSeriesMatchStatus(ctx context.Context, seriesID, status strin
 	if !validMatchStatus(status) {
 		return fmt.Errorf("catalog: set series match status: invalid status %q", status)
 	}
-	res, err := s.conn.ExecContext(ctx, s.q("UPDATE series SET match_status = ?, updated_at = ? WHERE id = ?"),
-		status, s.now().UnixMilli(), seriesID)
-	return expectOne(res, err, "set series match status")
+	return s.setMatchStatus(ctx, "series", OwnerSeries, seriesID, status, "set series match status")
 }
 
 // episodeUpdateColumn pairs an episodes column with the value taken from an
@@ -634,6 +651,9 @@ func (s *Store) ApplyEpisodeMetadata(ctx context.Context, episodeID string, u Ep
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE episodes SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...); err != nil {
 		return fmt.Errorf("catalog: apply episode metadata: %w", err)
 	}
+	if err := s.reindex(ctx, tx, IndexRef{Kind: OwnerEpisode, ID: episodeID}); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: apply episode metadata: %w", err)
 	}
@@ -652,7 +672,5 @@ func (s *Store) SetEpisodeMatchStatus(ctx context.Context, episodeID, status str
 	if !validMatchStatus(status) {
 		return fmt.Errorf("catalog: set episode match status: invalid status %q", status)
 	}
-	res, err := s.conn.ExecContext(ctx, s.q("UPDATE episodes SET match_status = ?, updated_at = ? WHERE id = ?"),
-		status, s.now().UnixMilli(), episodeID)
-	return expectOne(res, err, "set episode match status")
+	return s.setMatchStatus(ctx, "episodes", OwnerEpisode, episodeID, status, "set episode match status")
 }

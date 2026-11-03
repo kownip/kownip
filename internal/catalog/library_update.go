@@ -2,6 +2,7 @@ package catalog
 
 import (
 	"context"
+	"database/sql"
 	"fmt"
 	"strings"
 )
@@ -30,7 +31,10 @@ func (s *Store) UpdateLibrary(ctx context.Context, id string, patch LibraryPatch
 	}
 	if len(sets) > 0 {
 		args = append(args, id)
-		_, err := s.conn.ExecContext(ctx, s.q("UPDATE libraries SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...)
+		err := s.inTx(ctx, func(tx *sql.Tx) error {
+			_, err := tx.ExecContext(ctx, s.q("UPDATE libraries SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...)
+			return err
+		}, IndexRef{Kind: IndexLibrary, ID: id})
 		if err != nil {
 			return Library{}, fmt.Errorf("catalog: update library: %w", err)
 		}
