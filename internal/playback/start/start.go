@@ -143,6 +143,8 @@ type Handler struct {
 	owners    OwnerLibraries
 	ttlFn     func() time.Duration
 	now       func() time.Time
+	defaults  *selection.DefaultsHolder
+	prefs     UserPreferences
 }
 
 // Option configures optional Handler collaborators.
@@ -151,6 +153,19 @@ type Option func(*Handler)
 // WithProgress adds saved-position lookup.
 func WithProgress(p Progress) Option {
 	return func(h *Handler) { h.progress = p }
+}
+
+// WithDefaults applies the server-wide track defaults to requests that leave
+// their preferences open. Nil means the built-in behaviour.
+func WithDefaults(d *selection.DefaultsHolder) Option {
+	return func(h *Handler) { h.defaults = d }
+}
+
+// WithUserPreferences lets the signed-in user's saved track choices stand
+// between the request and the server defaults. Nil means the server defaults
+// alone.
+func WithUserPreferences(p UserPreferences) Option {
+	return func(h *Handler) { h.prefs = p }
 }
 
 // OwnerLibraries maps an item to the library that holds it. *catalog.Store
@@ -394,7 +409,14 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		return fmt.Errorf("start: decode media info for file %s: %w", file.ID, err)
 	}
 
-	sel, err := selection.Select(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, quality, burn, h.engine.CanServe)
+	var defaults selection.Defaults
+	if h.defaults != nil {
+		defaults = h.defaults.Get()
+	}
+	// The user's choices sit between the server defaults and the request:
+	// the request's own preferences still win inside SelectWithDefaults.
+	defaults = h.userChoices(r.Context()).overlay(defaults, &info)
+	sel, err := selection.SelectWithDefaults(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, quality, burn, h.engine.CanServe, defaults)
 	if err != nil {
 		if errors.Is(err, selection.ErrInvalidSubtitle) {
 			return api.BadRequest("invalid_subtitle", "%v", err)

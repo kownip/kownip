@@ -37,6 +37,8 @@ const (
 
 // ServerInfo describes the running binary.
 type ServerInfo struct {
+	// Name is the server name from MOSS_SERVER_NAME; empty for none.
+	Name string
 	// Version is the moss build version.
 	Version string
 	// SpecVersion is info.version of the API spec this build serves.
@@ -122,6 +124,7 @@ type libraryCountJSON struct {
 }
 
 type serverJSON struct {
+	Name        string    `json:"name"`
 	Version     string    `json:"version"`
 	SpecVersion string    `json:"spec_version"`
 	UptimeS     int64     `json:"uptime_s"`
@@ -210,6 +213,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 			uptime = 0
 		}
 		resp.Server = &serverJSON{
+			Name:        info.Name,
 			Version:     info.Version,
 			SpecVersion: info.SpecVersion,
 			UptimeS:     uptime,

@@ -27,6 +27,17 @@ type Handler struct {
 	// access limits list and get to the libraries the user may see; nil
 	// shows every library.
 	access identity.Access
+	// defaultScanInterval is the scan interval a create request gets when it
+	// names none. Nil means manual scans.
+	defaultScanInterval func() int
+}
+
+// WithDefaultScanInterval sets the scan interval, in seconds, that a new
+// library gets when its create request leaves scan_interval_s out. fn is read
+// on every create, so a settings change applies at once.
+func (h *Handler) WithDefaultScanInterval(fn func() int) *Handler {
+	h.defaultScanInterval = fn
+	return h
 }
 
 // WithAccess limits the library list and detail to what a lets the user see.
@@ -153,7 +164,7 @@ type createRequest struct {
 	Name          string `json:"name"`
 	Kind          string `json:"kind"`
 	RootPath      string `json:"root_path"`
-	ScanIntervalS int    `json:"scan_interval_s"`
+	ScanIntervalS *int   `json:"scan_interval_s"`
 }
 
 func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
@@ -183,7 +194,14 @@ func (h *Handler) validate(r *http.Request, req createRequest) (catalog.Library,
 	default:
 		return catalog.Library{}, api.BadRequest("invalid_kind", "kind must be %q or %q", catalog.KindMovies, catalog.KindShows)
 	}
-	if err := validateScanInterval(req.ScanIntervalS); err != nil {
+	scanInterval := 0
+	if h.defaultScanInterval != nil {
+		scanInterval = h.defaultScanInterval()
+	}
+	if req.ScanIntervalS != nil {
+		scanInterval = *req.ScanIntervalS
+	}
+	if err := validateScanInterval(scanInterval); err != nil {
 		return catalog.Library{}, err
 	}
 
@@ -205,5 +223,5 @@ func (h *Handler) validate(r *http.Request, req createRequest) (catalog.Library,
 				WithDetails(map[string]string{"library_id": e.ID})
 		}
 	}
-	return catalog.Library{Name: name, Kind: req.Kind, RootPath: root, ScanIntervalS: req.ScanIntervalS}, nil
+	return catalog.Library{Name: name, Kind: req.Kind, RootPath: root, ScanIntervalS: scanInterval}, nil
 }

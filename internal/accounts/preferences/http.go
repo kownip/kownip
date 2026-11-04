@@ -23,6 +23,16 @@ const (
 	// the choice follows the person to every device.
 	KeyAudioLanguage    = "audio-language"
 	KeySubtitleLanguage = "subtitle-language"
+	// KeyAppearance is how the client looks for this person: the colour scheme
+	// today ({"version": 1, "scheme": "ocean"}), poster size and density later,
+	// in the same document (KOW request 20). moss does not read inside it.
+	KeyAppearance = "appearance"
+	// KeyPlayback is the playback document (KOW request 12, user side):
+	// {"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only",
+	// "language": "en"}, "autoplay_next_episode": true}. moss reads only audio.language,
+	// subtitles.mode and subtitles.language when it picks tracks; autoplay_next_episode
+	// and any other field are for clients. The rest of the document is opaque.
+	KeyPlayback = "playback"
 )
 
 // maxBytes is the largest document accepted per key. A key not listed is
@@ -31,6 +41,8 @@ var maxBytes = map[string]int{
 	KeySubtitleStyle:    8 << 10,
 	KeyAudioLanguage:    64,
 	KeySubtitleLanguage: 64,
+	KeyAppearance:       2 << 10,
+	KeyPlayback:         8 << 10,
 }
 
 // Setting is one user setting in the registry: a preference with the name,
@@ -53,6 +65,10 @@ var Registry = []Setting{
 		Description: "The audio track language playback picks first."},
 	{Name: "user.settings.playback.subtitle_language", Key: KeySubtitleLanguage, Label: "Default subtitle language", Page: "playback",
 		Description: "The subtitle language playback picks first, or none."},
+	{Name: "user.settings.playback.autoplay_next_episode", Key: KeyPlayback, Label: "Play next episode automatically", Page: "playback",
+		Description: "The player starts the next episode when one ends."},
+	{Name: "user.settings.appearance.scheme", Key: KeyAppearance, Label: "Appearance", Page: "appearance",
+		Description: "The colour scheme and how the app looks, on every device."},
 }
 
 // Resolve maps a registry name to its preference key; other keys pass through.

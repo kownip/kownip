@@ -32,6 +32,7 @@ import (
 	"github.com/kownip/moss/internal/playback/admission"
 	"github.com/kownip/moss/internal/playback/mediabytes"
 	"github.com/kownip/moss/internal/playback/progress"
+	"github.com/kownip/moss/internal/playback/selection"
 	"github.com/kownip/moss/internal/playback/sessions"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
@@ -74,6 +75,15 @@ type App struct {
 	// is read at issue time from playbackTTL.
 	Signer   *signedlink.Signer
 	Progress *progress.Store
+	// Thresholds are the resume minimum and watched threshold, and
+	// PlaybackDefaults the track defaults for requests that leave them open.
+	// Settings changes update both live.
+	Thresholds       *progress.Thresholds
+	PlaybackDefaults *selection.DefaultsHolder
+	// serverName and libraryScanInterval hold the live server name and the
+	// new-library scan interval; ServerName and LibraryScanIntervalDefault read them.
+	serverName          *atomic.Pointer[string]
+	libraryScanInterval *atomic.Int64
 	// Preferences holds per-user preferences such as the subtitle style.
 	Preferences *preferences.Store
 	// Activity records what the vod engine serves and loads. It is always set,
@@ -273,7 +283,12 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	if tmdbBase == "" {
 		tmdbBase = cfg.TMDBBaseURL
 	}
-	provider := tmdb.New(tmdb.Config{APIKey: cfg.TMDBAPIKey, BaseURL: tmdbBase})
+	provider := tmdb.New(tmdb.Config{
+		APIKey:   cfg.TMDBAPIKey,
+		BaseURL:  tmdbBase,
+		Language: cfg.MetadataLanguage,
+		Region:   cfg.MetadataCountry,
+	})
 	svc := metadata.NewService(store, []metadata.Provider{provider}, metadata.Config{
 		DataDir: cfg.DataDir,
 		Logger:  logger,
@@ -310,6 +325,19 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	metadataMaxAge.Store(int64(cfg.TitleMetadataMaxAge))
 	stopSweep := startTitleSweep(svc, metadataMaxAge, logger)
 
+	// A zero watched threshold is unset, as in a Config built by hand: the
+	// settings registry never stores 0 there (its minimum is 1).
+	resumeMax := cfg.ResumeMaxPercent
+	if resumeMax == 0 {
+		resumeMax = progress.DefaultResumeMaxPercent
+	}
+	thresholds := progress.NewThresholds(cfg.ResumeMinPercent, resumeMax)
+	playbackDefaults := selection.NewDefaultsHolder(selectionDefaults(cfg))
+	serverName := &atomic.Pointer[string]{}
+	serverName.Store(&cfg.ServerName)
+	libraryScanInterval := &atomic.Int64{}
+	libraryScanInterval.Store(int64(config.ScanIntervalSeconds(cfg.LibraryScanInterval)))
+
 	a := &App{
 		Config:   cfg,
 		Logger:   logger,
@@ -324,14 +352,18 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Scans:    scans,
 		Metadata: metadata.NewManager(svc, runner),
 
-		Signer:      signer,
-		Progress:    progress.NewStore(database, nil),
-		Preferences: preferences.NewStore(database, nil),
-		Activity:    recorder,
-		Metrics:     registry,
-		MediaBytes:  mediaBytes,
-		History:     history,
-		Sessions:    sessionReg,
+		Signer:              signer,
+		Progress:            progress.NewStore(database, nil),
+		Thresholds:          thresholds,
+		PlaybackDefaults:    playbackDefaults,
+		serverName:          serverName,
+		libraryScanInterval: libraryScanInterval,
+		Preferences:         preferences.NewStore(database, nil),
+		Activity:            recorder,
+		Metrics:             registry,
+		MediaBytes:          mediaBytes,
+		History:             history,
+		Sessions:            sessionReg,
 
 		TranscodeLimit:    limit,
 		MetadataProviders: providerInfos,
@@ -351,6 +383,12 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		search:  searchIndex,
 		policy:  searchPolicy,
 		maxAge:  metadataMaxAge,
+
+		thresholds: thresholds,
+		defaults:   playbackDefaults,
+
+		serverName:          serverName,
+		libraryScanInterval: libraryScanInterval,
 	}, settings.Options{
 		RunningWorkDir: cfg.TranscodeWorkDir,
 		IgnoredWorkDir: ignoredWorkDir,
@@ -370,6 +408,72 @@ type settingsApplier struct {
 	search  *search.Index
 	policy  *atomic.Pointer[search.OnlinePolicy]
 	maxAge  *atomic.Int64
+
+	thresholds *progress.Thresholds
+	defaults   *selection.DefaultsHolder
+
+	serverName          *atomic.Pointer[string]
+	libraryScanInterval *atomic.Int64
+}
+
+// SetServerSetting applies a server or library default change: the dashboard
+// name at once, and the scan interval for libraries created from now on.
+func (a settingsApplier) SetServerSetting(key string, v config.SettingValue) {
+	switch key {
+	case "MOSS_SERVER_NAME":
+		name := v.String
+		a.serverName.Store(&name)
+	case "MOSS_LIBRARY_SCAN_INTERVAL":
+		a.libraryScanInterval.Store(int64(config.ScanIntervalSeconds(v.String)))
+	}
+}
+
+// ServerName returns the name the admin dashboard shows, empty for none.
+func (a *App) ServerName() string {
+	if name := a.serverName.Load(); name != nil {
+		return *name
+	}
+	return ""
+}
+
+// LibraryScanIntervalDefault returns the scan interval, in seconds, that a new
+// library gets when its create request names none.
+func (a *App) LibraryScanIntervalDefault() int {
+	return int(a.libraryScanInterval.Load())
+}
+
+// selectionDefaults maps the playback settings in cfg to the track defaults.
+func selectionDefaults(cfg config.Config) selection.Defaults {
+	return selection.Defaults{
+		AudioLanguage:       cfg.AudioDefaultLanguage,
+		AudioNoDefaultTrack: !cfg.AudioUseDefaultTrack,
+		SubtitleLanguage:    cfg.SubtitleDefaultLanguage,
+		SubtitleMode:        cfg.SubtitleDefaultMode,
+	}
+}
+
+// SetPlaybackSetting applies a playback default change. The next playback
+// request and the next progress update see it.
+func (a settingsApplier) SetPlaybackSetting(key string, v config.SettingValue) {
+	switch key {
+	case "MOSS_RESUME_MIN_PERCENT":
+		a.thresholds.SetMin(v.Integer)
+	case "MOSS_RESUME_MAX_PERCENT":
+		a.thresholds.SetMax(v.Integer)
+	default:
+		d := a.defaults.Get()
+		switch key {
+		case "MOSS_SUBTITLE_DEFAULT_LANGUAGE":
+			d.SubtitleLanguage = v.String
+		case "MOSS_SUBTITLE_DEFAULT_MODE":
+			d.SubtitleMode = v.String
+		case "MOSS_AUDIO_DEFAULT_LANGUAGE":
+			d.AudioLanguage = v.String
+		case "MOSS_AUDIO_USE_DEFAULT_TRACK":
+			d.AudioNoDefaultTrack = v.String != "true"
+		}
+		a.defaults.Set(d)
+	}
 }
 
 // SetSearchSetting applies a MOSS_SEARCH_* change: the online search policy

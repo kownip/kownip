@@ -155,3 +155,67 @@ func TestHandlerRefusals(t *testing.T) {
 		t.Errorf("a refused PUT stored something: %v", err)
 	}
 }
+
+func TestHandlerAppearance(t *testing.T) {
+	store := newStore(t)
+	const path = "/api/v1/me/preferences/appearance"
+
+	status, body := call(t, store, "u1", "PUT", path, `{"value": {"version": 1, "scheme": "ocean"}}`)
+	if status != 200 || body["key"] != "appearance" {
+		t.Fatalf("PUT = %d %v", status, body)
+	}
+	status, body = call(t, store, "u1", "GET", path, "")
+	if v, _ := body["value"].(map[string]any); status != 200 || v["scheme"] != "ocean" {
+		t.Errorf("GET = %d %v", status, body)
+	}
+	// The registry name is an alias for the key.
+	alias := "/api/v1/me/preferences/user.settings.appearance.scheme"
+	if status, body := call(t, store, "u1", "GET", alias, ""); status != 200 || body["key"] != "appearance" {
+		t.Errorf("GET by registry name = %d %v", status, body)
+	}
+	if status, body := call(t, store, "u1", "PUT", path, `{"value": {"scheme": "ocean"}}`); status != 400 {
+		t.Errorf("PUT without version = %d %v, want 400", status, body)
+	}
+}
+
+func TestHandlerPlaybackDocument(t *testing.T) {
+	store := newStore(t)
+	const path = "/api/v1/me/preferences/playback"
+	doc := `{"value": {"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true, "some_client_field": [1, 2]}}`
+
+	status, body := call(t, store, "u1", "PUT", path, doc)
+	if status != 200 || body["key"] != "playback" {
+		t.Fatalf("PUT = %d %v", status, body)
+	}
+	// Stored as given: fields moss does not read come back unchanged.
+	status, body = call(t, store, "u1", "GET", path, "")
+	v, _ := body["value"].(map[string]any)
+	if status != 200 || v["autoplay_next_episode"] != true || v["some_client_field"] == nil {
+		t.Errorf("GET = %d %v", status, body)
+	}
+	// The registry name for the autoplay setting reaches the same document.
+	alias := "/api/v1/me/preferences/user.settings.playback.autoplay_next_episode"
+	if status, body := call(t, store, "u1", "GET", alias, ""); status != 200 || body["key"] != "playback" {
+		t.Errorf("GET by registry name = %d %v", status, body)
+	}
+	// A document over 8 KiB is refused.
+	big := `{"value":{"version":1,"pad":"` + strings.Repeat("x", 8<<10) + `"}}`
+	if status, body := call(t, store, "u1", "PUT", path, big); status != 400 || code(body) != "invalid_preference" {
+		t.Errorf("oversize PUT = %d %v, want 400", status, body)
+	}
+	if status, _ := call(t, store, "u1", "DELETE", path, ""); status != 204 {
+		t.Errorf("DELETE = %d", status)
+	}
+}
+
+func TestRegistryListsAutoplay(t *testing.T) {
+	var found bool
+	for _, s := range preferences.Registry {
+		if s.Name == "user.settings.playback.autoplay_next_episode" {
+			found = s.Key == "playback" && s.Page == "playback" && s.Label == "Play next episode automatically"
+		}
+	}
+	if !found {
+		t.Error("registry has no playback autoplay entry with the expected key, page and label")
+	}
+}

@@ -105,6 +105,9 @@ type MovieInfo struct {
 	ProductionCountries []string
 	SpokenLanguages     []string
 	CollectionName      string
+	// Collection is the collection the movie belongs to, nil when the provider
+	// names none. CollectionName carries the same name.
+	Collection *CollectionRef
 
 	// Alternative titles and translations, from the same details call.
 	Aliases []Alias
@@ -131,6 +134,13 @@ type Rating struct {
 	Source string // "tmdb", "imdb", ...
 	Value  float64
 	Votes  int
+}
+
+// CollectionRef is a provider's collection, identified by the provider's own id.
+type CollectionRef struct {
+	Provider   string // the provider's name, for example "tmdb"
+	ProviderID string
+	Name       string
 }
 
 type ImageRef struct {

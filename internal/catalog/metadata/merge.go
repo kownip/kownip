@@ -39,6 +39,10 @@ func mergeInfos(infos []*MovieInfo) MovieInfo {
 		str(&m.Homepage, in.Homepage)
 		str(&m.ContentRating, in.ContentRating)
 		str(&m.CollectionName, in.CollectionName)
+		if m.Collection == nil && in.Collection != nil {
+			c := *in.Collection
+			m.Collection = &c
+		}
 		m.Adult = m.Adult || in.Adult
 		if len(m.Ratings) == 0 {
 			m.Ratings = slices.Clone(in.Ratings)
@@ -218,6 +222,9 @@ func buildUpdate(cur catalog.Movie, m MovieInfo) (catalog.MovieUpdate, error) {
 		SpokenLanguages:     m.SpokenLanguages,
 		CollectionName:      m.CollectionName,
 		MatchStatus:         catalog.MatchMatched,
+	}
+	if m.Collection != nil {
+		u.Collection = &catalog.CollectionRef{Provider: m.Collection.Provider, ProviderID: m.Collection.ProviderID, Name: m.Collection.Name}
 	}
 	if u.Title == "" {
 		u.Title = cur.Title

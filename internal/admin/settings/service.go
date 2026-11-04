@@ -252,6 +252,15 @@ func (s *Service) apply(r config.Resolved) {
 		if err == nil {
 			s.applier.SetPlaybackLinkTTL(d)
 		}
+	case "MOSS_SUBTITLE_DEFAULT_LANGUAGE", "MOSS_SUBTITLE_DEFAULT_MODE", "MOSS_AUDIO_DEFAULT_LANGUAGE",
+		"MOSS_AUDIO_USE_DEFAULT_TRACK", "MOSS_RESUME_MIN_PERCENT", "MOSS_RESUME_MAX_PERCENT":
+		if a, ok := s.applier.(PlaybackApplier); ok {
+			a.SetPlaybackSetting(r.Key, r.Value)
+		}
+	case "MOSS_SERVER_NAME", "MOSS_LIBRARY_SCAN_INTERVAL":
+		if a, ok := s.applier.(ServerApplier); ok {
+			a.SetServerSetting(r.Key, r.Value)
+		}
 	default:
 		if a, ok := s.applier.(SearchApplier); ok && strings.HasPrefix(r.Key, "MOSS_SEARCH_") {
 			a.SetSearchSetting(r.Key, r.Value)
@@ -263,6 +272,19 @@ func (s *Service) apply(r config.Resolved) {
 // that implements it gets them; others ignore them.
 type SearchApplier interface {
 	SetSearchSetting(key string, value config.SettingValue)
+}
+
+// ServerApplier receives a changed server or library default: the dashboard
+// name and the scan interval new libraries get.
+type ServerApplier interface {
+	SetServerSetting(key string, value config.SettingValue)
+}
+
+// PlaybackApplier receives a changed playback default (the track and resume
+// settings of the playback section). An Applier that implements it gets them;
+// others ignore them.
+type PlaybackApplier interface {
+	SetPlaybackSetting(key string, value config.SettingValue)
 }
 
 func slogLevel(level string) slog.Level {

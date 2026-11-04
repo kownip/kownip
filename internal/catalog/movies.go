@@ -43,7 +43,7 @@ func (s *Store) ListMoviesPage(ctx context.Context, q MovieQuery) ([]MovieListin
 	if q.Limit <= 0 {
 		return nil, nil
 	}
-	query := "SELECT " + movieCols + `,
+	query := "SELECT " + movieSelectCols + `,
 		EXISTS (SELECT 1 FROM video_files f
 			WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL),
 		EXISTS (SELECT 1 FROM images i

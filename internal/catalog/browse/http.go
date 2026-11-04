@@ -310,6 +310,7 @@ type movieJSON struct {
 	ProductionCountries []string          `json:"production_countries"`
 	SpokenLanguages     []string          `json:"spoken_languages"`
 	CollectionName      string            `json:"collection_name"`
+	CollectionID        *string           `json:"collection_id"`
 	MatchStatus         string            `json:"match_status"`
 	ExternalIDs         map[string]string `json:"external_ids"`
 	PosterURL           string            `json:"poster_url,omitempty"`
@@ -370,6 +371,7 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 		ProductionCountries: nonNil(m.ProductionCountries),
 		SpokenLanguages:     nonNil(m.SpokenLanguages),
 		CollectionName:      m.CollectionName,
+		CollectionID:        optionalString(m.CollectionID),
 		MatchStatus:         m.MatchStatus,
 		ExternalIDs:         externalIDs,
 		PosterURL:           poster,
@@ -522,4 +524,12 @@ func nonNil(l []string) []string {
 		return []string{}
 	}
 	return l
+}
+
+// optionalString is nil for "", so the JSON carries null rather than "".
+func optionalString(s string) *string {
+	if s == "" {
+		return nil
+	}
+	return &s
 }

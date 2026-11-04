@@ -50,8 +50,10 @@ type Setting struct {
 	Default    string
 	HasDefault bool
 	Writable   bool
-	// Min is the smallest accepted value of an integer setting.
+	// Min is the smallest accepted value of an integer setting. Max is the
+	// largest, when it is above zero.
 	Min int
+	Max int
 	// Options are the accepted values of an enum setting.
 	Options     []string
 	Description string
@@ -107,6 +109,48 @@ var settingsRegistry = []Setting{
 	{
 		Key: "MOSS_PLAYBACK_LINK_TTL", Name: "admin.settings.playback.link_ttl", Label: "Playback link lifetime", Page: "playback", Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
 		Description: "How long a signed playback link stays valid, as a duration such as 6h.",
+	},
+	{
+		Key: "MOSS_SUBTITLE_DEFAULT_LANGUAGE", Name: "admin.settings.playback.subtitle_default_language", Label: "Default subtitle language", Page: "playback", Type: TypeString, Default: "none", HasDefault: true, Writable: true,
+		Description: "ISO 639-1 language for subtitles when a playback request does not choose; none for no language. A request's own languages win.",
+	},
+	{
+		Key: "MOSS_SUBTITLE_DEFAULT_MODE", Name: "admin.settings.playback.subtitle_default_mode", Label: "Default subtitle mode", Page: "playback", Type: TypeEnum, Default: "off", HasDefault: true, Writable: true,
+		Options:     []string{"off", "forced_only", "foreign_only", "always"},
+		Description: "When subtitles show by default: off; forced_only for forced subtitles in the audio language; foreign_only when the audio is not in the subtitle language; always. A request's own subtitle_mode wins.",
+	},
+	{
+		Key: "MOSS_AUDIO_DEFAULT_LANGUAGE", Name: "admin.settings.playback.audio_default_language", Label: "Default audio language", Page: "playback", Type: TypeString, Default: "none", HasDefault: true, Writable: true,
+		Description: "ISO 639-1 language for audio when a playback request names none; none for no language. A request's own languages win.",
+	},
+	{
+		Key: "MOSS_AUDIO_USE_DEFAULT_TRACK", Name: "admin.settings.playback.audio_use_default_track", Label: "Use the file's default audio track", Page: "playback", Type: TypeEnum, Default: "true", HasDefault: true, Writable: true, Options: []string{"true", "false"},
+		Description: "When no preferred language matches, take the track the file marks as default (true) or the first audio track (false).",
+	},
+	{
+		Key: "MOSS_RESUME_MIN_PERCENT", Name: "admin.settings.playback.resume_min_percent", Label: "Resume minimum", Page: "playback", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Max: 100, Writable: true,
+		Description: "A title resumes only when its saved position is at least this percent of its length; 0 resumes any position.",
+	},
+	{
+		Key: "MOSS_RESUME_MAX_PERCENT", Name: "admin.settings.playback.resume_max_percent", Label: "Watched threshold", Page: "playback", Type: TypeInteger, Default: "90", HasDefault: true, Min: 1, Max: 100, Writable: true,
+		Description: "A position at or above this percent of the length counts as watched.",
+	},
+	{
+		Key: "MOSS_SERVER_NAME", Name: "admin.settings.server.name", Label: "Server name", Page: "server", Type: TypeString, Default: "", HasDefault: true, Writable: true,
+		Description: "The name of this server, shown on the admin dashboard. Empty for no name.",
+	},
+	{
+		Key: "MOSS_LIBRARY_SCAN_INTERVAL", Name: "admin.settings.libraries.default_scan_interval", Label: "Default scan interval for new libraries", Page: "libraries", Type: TypeEnum, Default: "manual", HasDefault: true, Writable: true,
+		Options:     []string{"manual", "15m", "1h", "6h", "24h"},
+		Description: "How often a new library is scanned automatically; manual means only when asked. Libraries that already exist keep their own interval.",
+	},
+	{
+		Key: "MOSS_METADATA_LANGUAGE", Name: "admin.settings.metadata.language", Label: "Metadata language", Page: "metadata", Type: TypeString, Default: "en-US", HasDefault: true,
+		Description: "The language TMDB titles and overviews are fetched in, as a BCP 47 tag such as en-US. Read at start; restart to change it.",
+	},
+	{
+		Key: "MOSS_METADATA_COUNTRY", Name: "admin.settings.metadata.country", Label: "Metadata country", Page: "metadata", Type: TypeString, Default: "US", HasDefault: true,
+		Description: "The ISO 3166-1 country whose content rating TMDB matches are shown with. Read at start; restart to change it.",
 	},
 	{
 		Key: "MOSS_FFMPEG_PATH", Name: "admin.settings.transcode.ffmpeg_path", Label: "ffmpeg binary", Page: "transcode", Type: TypePath, Default: "", HasDefault: true,
@@ -219,6 +263,9 @@ func (s Setting) Parse(raw string) (SettingValue, error) {
 		}
 		if n < s.Min {
 			return SettingValue{}, fmt.Errorf("%s must be at least %d", s.Key, s.Min)
+		}
+		if s.Max > 0 && n > s.Max {
+			return SettingValue{}, fmt.Errorf("%s must be at most %d", s.Key, s.Max)
 		}
 		return SettingValue{Integer: n}, nil
 	case TypeDuration:
@@ -343,6 +390,22 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 				d = DefaultPlaybackLinkTTL
 			}
 			cfg.PlaybackLinkTTL = d
+		case "MOSS_SUBTITLE_DEFAULT_LANGUAGE":
+			cfg.SubtitleDefaultLanguage = v.String
+		case "MOSS_SUBTITLE_DEFAULT_MODE":
+			cfg.SubtitleDefaultMode = v.String
+		case "MOSS_AUDIO_DEFAULT_LANGUAGE":
+			cfg.AudioDefaultLanguage = v.String
+		case "MOSS_AUDIO_USE_DEFAULT_TRACK":
+			cfg.AudioUseDefaultTrack = v.String == "true"
+		case "MOSS_RESUME_MIN_PERCENT":
+			cfg.ResumeMinPercent = v.Integer
+		case "MOSS_RESUME_MAX_PERCENT":
+			cfg.ResumeMaxPercent = v.Integer
+		case "MOSS_SERVER_NAME":
+			cfg.ServerName = v.String
+		case "MOSS_LIBRARY_SCAN_INTERVAL":
+			cfg.LibraryScanInterval = v.String
 		}
 	}
 	return cfg, nil
@@ -442,6 +505,26 @@ func configValue(cfg Config, key string) SettingValue {
 		return SettingValue{String: maxAge.String()}
 	case "MOSS_COOKIE_SECURE":
 		return SettingValue{String: strconv.FormatBool(cfg.CookieSecure)}
+	case "MOSS_SUBTITLE_DEFAULT_LANGUAGE":
+		return SettingValue{String: cfg.SubtitleDefaultLanguage}
+	case "MOSS_SUBTITLE_DEFAULT_MODE":
+		return SettingValue{String: cfg.SubtitleDefaultMode}
+	case "MOSS_AUDIO_DEFAULT_LANGUAGE":
+		return SettingValue{String: cfg.AudioDefaultLanguage}
+	case "MOSS_AUDIO_USE_DEFAULT_TRACK":
+		return SettingValue{String: strconv.FormatBool(cfg.AudioUseDefaultTrack)}
+	case "MOSS_RESUME_MIN_PERCENT":
+		return SettingValue{Integer: cfg.ResumeMinPercent}
+	case "MOSS_RESUME_MAX_PERCENT":
+		return SettingValue{Integer: cfg.ResumeMaxPercent}
+	case "MOSS_SERVER_NAME":
+		return SettingValue{String: cfg.ServerName}
+	case "MOSS_LIBRARY_SCAN_INTERVAL":
+		return SettingValue{String: cfg.LibraryScanInterval}
+	case "MOSS_METADATA_LANGUAGE":
+		return SettingValue{String: cfg.MetadataLanguage}
+	case "MOSS_METADATA_COUNTRY":
+		return SettingValue{String: cfg.MetadataCountry}
 	default:
 		return SettingValue{}
 	}

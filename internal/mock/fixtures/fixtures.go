@@ -137,6 +137,7 @@ type Movie struct {
 	ProductionCountries []string          `json:"production_countries"`
 	SpokenLanguages     []string          `json:"spoken_languages"`
 	CollectionName      string            `json:"collection_name"`
+	CollectionID        *string           `json:"collection_id"`
 	MatchStatus         string            `json:"match_status"`
 	ExternalIDs         map[string]string `json:"external_ids"`
 	PosterURL           string            `json:"poster_url,omitempty"`
@@ -600,6 +601,14 @@ var (
 	episodeTitles  = []string{"Pilot", "The Long Way", "Homecoming", "Static", "Afterglow", "Crossing", "Undertow", "Small Hours"}
 )
 
+// MockSagaName is the collection the first movies of each library belong to,
+// so the collections endpoints have something to list. It takes no random
+// numbers, so it does not move the seeded catalog.
+const MockSagaName = "Mock Saga"
+
+// MockSagaID is the id of a library's "Mock Saga" collection.
+func MockSagaID(libraryID string) string { return "mock-collection-" + libraryID + "-saga" }
+
 func (s *State) addMovies(r *rand.Rand, lib *Library, count int) {
 	for i := 0; i < count; i++ {
 		title := s.title(r)
@@ -630,6 +639,11 @@ func (s *State) addMovies(r *rand.Rand, lib *Library, count int) {
 			ExternalIDs:         map[string]string{"tmdb": fmt.Sprintf("%d", 1000+i)},
 			AddedAt:             added,
 			MetadataUpdatedAt:   added,
+		}
+		if i < 6 {
+			m.CollectionName = MockSagaName
+			id := MockSagaID(lib.ID)
+			m.CollectionID = &id
 		}
 		file := s.newFile(r, duration, "movies")
 		m.Files = []VideoFile{file}

@@ -41,6 +41,7 @@ type settingJSON struct {
 	Writable        bool               `json:"writable"`
 	RestartRequired bool               `json:"restart_required"`
 	Minimum         *int               `json:"minimum,omitempty"`
+	Maximum         *int               `json:"maximum,omitempty"`
 	Options         []string           `json:"options,omitempty"`
 	Description     string             `json:"description"`
 }
@@ -119,6 +120,10 @@ func toJSON(resolved []config.Resolved) configJSON {
 		if r.Type == config.TypeInteger {
 			minimum := r.Min
 			item.Minimum = &minimum
+			if r.Max > 0 {
+				maximum := r.Max
+				item.Maximum = &maximum
+			}
 		}
 		if r.Type == config.TypeEnum {
 			item.Options = append([]string(nil), r.Options...)

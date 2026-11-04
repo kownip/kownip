@@ -119,6 +119,12 @@ func (s *Service) List(ctx context.Context) ([]User, error) { return s.store.Lis
 // Count returns how many users exist.
 func (s *Service) Count(ctx context.Context) (int, error) { return s.store.CountUsers(ctx) }
 
+// LastSeen returns, per user id, when that user last used a session. A user
+// who never signed in has no entry.
+func (s *Service) LastSeen(ctx context.Context) (map[string]time.Time, error) {
+	return s.store.LastSeenByUser(ctx)
+}
+
 // ListPage returns up to limit users after afterUsername ("" for the first
 // page), ordered by username.
 func (s *Service) ListPage(ctx context.Context, afterUsername string, limit int) ([]User, error) {

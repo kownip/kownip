@@ -56,6 +56,12 @@ type namedItem struct {
 	Name string `json:"name"`
 }
 
+// collectionItem is belongs_to_collection: the collection a movie is in.
+type collectionItem struct {
+	ID   int    `json:"id"`
+	Name string `json:"name"`
+}
+
 type tmdbImage struct {
 	FilePath    string  `json:"file_path"`
 	Width       int     `json:"width"`
@@ -85,7 +91,7 @@ type details struct {
 	SpokenLanguages     []struct {
 		EnglishName string `json:"english_name"`
 	} `json:"spoken_languages"`
-	Collection *namedItem `json:"belongs_to_collection"`
+	Collection *collectionItem `json:"belongs_to_collection"`
 	Keywords   struct {
 		Keywords []namedItem `json:"keywords"`
 	} `json:"keywords"`
@@ -206,6 +212,11 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 	}
 	if d.Collection != nil {
 		mi.CollectionName = d.Collection.Name
+		if d.Collection.ID > 0 {
+			mi.Collection = &metadata.CollectionRef{
+				Provider: mi.Provider, ProviderID: strconv.Itoa(d.Collection.ID), Name: d.Collection.Name,
+			}
+		}
 	}
 
 	ids := map[string]string{}

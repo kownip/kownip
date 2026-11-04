@@ -125,6 +125,7 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 		"unavailable":  unavailable,
 		"health":       map[string]any{"status": "ok"},
 		"server": map[string]any{
+			"name":         "",
 			"version":      "mock",
 			"spec_version": SpecVersion,
 			"uptime_s":     uptime,

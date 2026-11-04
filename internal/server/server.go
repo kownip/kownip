@@ -26,6 +26,7 @@ import (
 	"github.com/kownip/moss/internal/admin/useradmin"
 	"github.com/kownip/moss/internal/app"
 	"github.com/kownip/moss/internal/catalog/browse"
+	"github.com/kownip/moss/internal/catalog/collections"
 	"github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/catalog/search"
 	"github.com/kownip/moss/internal/platform/api"
@@ -42,7 +43,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.27.0"
+const SpecVersion = "0.28.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -50,9 +51,12 @@ func New(a *app.App) *Server {
 	gated := gate{mux}
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
+	mux.Handle("GET /api/v1/server", api.Handle(serverInfo(a), log))
 	mux.Handle("GET /metrics", a.Metrics.Handler())
-	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).WithAccess(a.Access).Routes(gated)
+	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).WithAccess(a.Access).
+		WithDefaultScanInterval(a.LibraryScanIntervalDefault).Routes(gated)
 	browse.New(a.Store, a.Config.DataDir, log).WithAccess(a.Access).Routes(gated)
+	collections.New(a.Store, log).WithAccess(a.Access).Routes(gated)
 	search.NewHandler(a.Search, log).WithAccess(a.Access).WithJobs(a.Jobs).WithTitles(a.Store).
 		WithOnline(a.Online).WithSettings(userSettingEntries()).Routes(gated)
 	adminsearch.New(adminSearchSources(a), log).Routes(gated)
@@ -60,18 +64,20 @@ func New(a *app.App) *Server {
 	a.Metadata.Routes(gated)
 	a.Jobs.Routes(gated)
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackLinkTTL(), log,
-		start.WithProgress(progress.NewResumeLookup(a.Progress, log)),
+		start.WithProgress(progress.NewResumeLookup(a.Progress, log).WithThresholds(a.Thresholds)),
+		start.WithDefaults(a.PlaybackDefaults),
+		start.WithUserPreferences(start.StoredPreferences(a.Preferences)),
 		start.WithAccess(a.Access, a.Store),
 		start.WithAdmission(a.TranscodeLimit),
 		start.WithTTLProvider(a.PlaybackLinkTTL),
 		start.WithSessions(startSessions{a.Sessions})).Routes(gated)
-	progress.New(a.Progress, progress.CatalogItems(a.Store), log).WithAccess(a.Access, a.Store).Routes(gated)
+	progress.New(a.Progress, progress.CatalogItems(a.Store), log).WithAccess(a.Access, a.Store).WithThresholds(a.Thresholds).Routes(gated)
 	preferences.New(a.Preferences, log).Routes(gated)
 	a.Activity.Routes(gated)
 	settings.New(a.Settings, log).Routes(gated)
 	metricshistory.New(a.History, log).Routes(gated)
 	fs.New(log).Routes(gated)
-	useradmin.New(a.Users, log).Routes(gated)
+	useradmin.New(a.Users, a.Access, log).Routes(gated)
 	accessadmin.New(a.Access, log).Routes(gated)
 	streamsSection := streams.New(sessionViews{reg: a.Sessions, names: displayNames(a)}, log,
 		streams.WithPositions(progressPositions{store: a.Progress, log: log}))
@@ -82,6 +88,7 @@ func New(a *app.App) *Server {
 		LibraryCounts: a.Store.LibraryCounts,
 		Server: func() dashboard.ServerInfo {
 			return dashboard.ServerInfo{
+				Name:        a.ServerName(),
 				Version:     app.BuildVersion(),
 				SpecVersion: SpecVersion,
 				StartedAt:   a.StartedAt,
@@ -144,6 +151,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) { s.handler.S
 // are registered on the mux directly; the signed link is /video/'s authority.
 var publicRoutes = map[string]bool{
 	"GET /healthz":             true,
+	"GET /api/v1/server":       true,
 	"GET /metrics":             true,
 	"POST /api/v1/auth/login":  true,
 	"POST /api/v1/auth/logout": true,
@@ -242,6 +250,27 @@ func health(a *app.App) api.HandlerFunc {
 			return api.Errorf(http.StatusServiceUnavailable, "unhealthy", "database unavailable")
 		}
 		api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+		return nil
+	}
+}
+
+// serverInfoBody is what GET /api/v1/server answers. Name is empty when
+// MOSS_SERVER_NAME is unset; clients then show "moss".
+type serverInfoBody struct {
+	Name        string `json:"name"`
+	Version     string `json:"version"`
+	SpecVersion string `json:"spec_version"`
+}
+
+// serverInfo answers what a client shows before anyone signs in. It is
+// read-only and says nothing about libraries, users or the admin dashboard.
+func serverInfo(a *app.App) api.HandlerFunc {
+	return func(w http.ResponseWriter, _ *http.Request) error {
+		api.WriteJSON(w, http.StatusOK, serverInfoBody{
+			Name:        a.ServerName(),
+			Version:     app.BuildVersion(),
+			SpecVersion: SpecVersion,
+		})
 		return nil
 	}
 }

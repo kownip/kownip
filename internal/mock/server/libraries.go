@@ -21,10 +21,12 @@ const (
 )
 
 type createLibraryRequest struct {
-	Name          string `json:"name"`
-	Kind          string `json:"kind"`
-	RootPath      string `json:"root_path"`
-	ScanIntervalS int    `json:"scan_interval_s"`
+	Name     string `json:"name"`
+	Kind     string `json:"kind"`
+	RootPath string `json:"root_path"`
+	// ScanIntervalS is nil when the request leaves it out: the new library then
+	// gets the MOSS_LIBRARY_SCAN_INTERVAL setting.
+	ScanIntervalS *int `json:"scan_interval_s"`
 }
 
 type patchLibraryRequest struct {
@@ -68,7 +70,16 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	if req.Kind != "movies" && req.Kind != "shows" {
 		return api.BadRequest("invalid_kind", `kind must be "movies" or "shows"`)
 	}
-	if err := validateScanInterval(req.ScanIntervalS); err != nil {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	scanInterval, err := s.libraryScanIntervalDefault()
+	if err != nil {
+		return err
+	}
+	if req.ScanIntervalS != nil {
+		scanInterval = *req.ScanIntervalS
+	}
+	if err := validateScanInterval(scanInterval); err != nil {
 		return err
 	}
 	if !filepath.IsAbs(req.RootPath) {
@@ -76,8 +87,6 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	}
 	root := filepath.Clean(req.RootPath)
 
-	s.mu.Lock()
-	defer s.mu.Unlock()
 	for i := range s.state.Libraries {
 		if s.state.Libraries[i].RootPath != root {
 			continue
@@ -91,7 +100,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 		Kind:          req.Kind,
 		StorageType:   "local",
 		RootPath:      root,
-		ScanIntervalS: req.ScanIntervalS,
+		ScanIntervalS: scanInterval,
 		CreatedAt:     time.Now().UTC(),
 	}
 	s.state.Libraries = append(s.state.Libraries, lib)

@@ -3,6 +3,7 @@
 package accessadmin
 
 import (
+	"context"
 	"errors"
 	"log/slog"
 	"net/http"
@@ -33,13 +34,40 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("PUT /api/v1/admin/libraries/{id}/access", api.Handle(h.putLibraryAccess, h.log))
 }
 
+// roleBody is the wire shape of a role. MemberCount and LibraryIDs are the
+// users holding it and the libraries granted to it.
 type roleBody struct {
-	ID        string    `json:"id"`
-	Name      string    `json:"name"`
-	CreatedAt time.Time `json:"created_at"`
+	ID          string    `json:"id"`
+	Name        string    `json:"name"`
+	CreatedAt   time.Time `json:"created_at"`
+	MemberCount int       `json:"member_count"`
+	LibraryIDs  []string  `json:"library_ids"`
 }
 
-func toBody(r access.Role) roleBody { return roleBody{ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt} }
+// bodies returns the wire shape of roles, with their member counts and
+// library grants read in one pass over the grants.
+func (h *Handler) bodies(ctx context.Context, roles []access.Role) ([]roleBody, error) {
+	grants, err := h.access.AllGrants(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]roleBody, 0, len(roles))
+	for _, r := range roles {
+		out = append(out, roleBody{
+			ID: r.ID, Name: r.Name, CreatedAt: r.CreatedAt,
+			MemberCount: len(grants.RoleMembers[r.ID]), LibraryIDs: orEmpty(grants.RoleLibraries[r.ID]),
+		})
+	}
+	return out, nil
+}
+
+// orEmpty turns a nil list into an empty one, so the JSON is [] not null.
+func orEmpty(ids []string) []string {
+	if ids == nil {
+		return []string{}
+	}
+	return ids
+}
 
 type nameRequest struct {
 	Name string `json:"name"`
@@ -50,9 +78,9 @@ func (h *Handler) listRoles(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	items := make([]roleBody, 0, len(roles))
-	for _, role := range roles {
-		items = append(items, toBody(role))
+	items, err := h.bodies(r.Context(), roles)
+	if err != nil {
+		return err
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
 	return nil
@@ -67,8 +95,7 @@ func (h *Handler) createRole(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapError(err)
 	}
-	api.WriteJSON(w, http.StatusCreated, toBody(role))
-	return nil
+	return h.writeRole(w, r, role, http.StatusCreated)
 }
 
 func (h *Handler) renameRole(w http.ResponseWriter, r *http.Request) error {
@@ -80,7 +107,16 @@ func (h *Handler) renameRole(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapError(err)
 	}
-	api.WriteJSON(w, http.StatusOK, toBody(role))
+	return h.writeRole(w, r, role, http.StatusOK)
+}
+
+// writeRole answers with one role in its wire shape.
+func (h *Handler) writeRole(w http.ResponseWriter, r *http.Request, role access.Role, status int) error {
+	out, err := h.bodies(r.Context(), []access.Role{role})
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, status, out[0])
 	return nil
 }
 

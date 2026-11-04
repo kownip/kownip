@@ -75,6 +75,40 @@ func (s *Service) SetLibraryAccess(ctx context.Context, libraryID string, roleID
 	return s.store.SetLibraryAccess(ctx, libraryID, unique(roleIDs), unique(userIDs))
 }
 
+// Grants is the role and library view of every user and role, read in one
+// pass. Each map is keyed by a user or role id; a missing key means none.
+type Grants struct {
+	// UserRoles maps a user id to the ids of the roles they hold.
+	UserRoles map[string][]string
+	// UserLibraries maps a user id to the libraries granted to them directly.
+	UserLibraries map[string][]string
+	// RoleMembers maps a role id to the ids of the users who hold it.
+	RoleMembers map[string][]string
+	// RoleLibraries maps a role id to the libraries granted to it.
+	RoleLibraries map[string][]string
+}
+
+// AllGrants returns the grants of every user and role.
+func (s *Service) AllGrants(ctx context.Context) (Grants, error) {
+	var (
+		g   Grants
+		err error
+	)
+	if g.UserRoles, err = s.store.UserRoleMap(ctx); err != nil {
+		return Grants{}, err
+	}
+	if g.UserLibraries, err = s.store.UserLibraryMap(ctx); err != nil {
+		return Grants{}, err
+	}
+	if g.RoleMembers, err = s.store.RoleMemberMap(ctx); err != nil {
+		return Grants{}, err
+	}
+	if g.RoleLibraries, err = s.store.RoleLibraryMap(ctx); err != nil {
+		return Grants{}, err
+	}
+	return g, nil
+}
+
 // Libraries returns the ids of the libraries userID may see: all of them for
 // an administrator, else those granted through a role or directly. A missing
 // or disabled user sees none.

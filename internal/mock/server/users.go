@@ -5,6 +5,7 @@ import (
 	"net/http"
 	"net/url"
 	"regexp"
+	"slices"
 	"sort"
 	"strconv"
 	"time"
@@ -15,6 +16,30 @@ import (
 )
 
 var mockUsername = regexp.MustCompile(`^[a-z0-9._-]{3,32}$`)
+
+// userView is the wire shape of a user in the admin API: the account plus its
+// sign-in time and direct grants.
+type userView struct {
+	fixtures.User
+	LastSeenAt *time.Time `json:"last_seen_at"`
+	RoleIDs    []string   `json:"role_ids"`
+	LibraryIDs []string   `json:"library_ids"`
+}
+
+// userViewLocked builds the wire shape of u. Callers hold s.mu.
+func (s *Server) userViewLocked(u fixtures.User) userView {
+	v := userView{User: u, RoleIDs: sortedUnique(s.state.UserRoles[u.ID]), LibraryIDs: []string{}}
+	for _, lib := range s.state.Libraries {
+		if slices.Contains(s.state.LibraryUsers[lib.ID], u.ID) {
+			v.LibraryIDs = append(v.LibraryIDs, lib.ID)
+		}
+	}
+	sort.Strings(v.LibraryIDs)
+	if at, ok := s.state.LastSeen[u.ID]; ok {
+		v.LastSeenAt = &at
+	}
+	return v
+}
 
 func invalidUser(field, message string) error {
 	return api.BadRequest("invalid_user", "%s", message).WithDetails(map[string]string{"field": field})
@@ -69,7 +94,6 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
 
 	s.mu.RLock()
 	users := append([]fixtures.User(nil), s.state.Users...)
-	s.mu.RUnlock()
 	sort.Slice(users, func(i, j int) bool { return users[i].Username < users[j].Username })
 	page := users[:0:0]
 	for _, u := range users {
@@ -83,15 +107,13 @@ func (s *Server) listUsers(w http.ResponseWriter, r *http.Request) error {
 		c := base64.RawURLEncoding.EncodeToString([]byte(page[limit-1].Username))
 		next = &c
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"items": nonNilUsers(page), "next_cursor": next})
-	return nil
-}
-
-func nonNilUsers(u []fixtures.User) []fixtures.User {
-	if u == nil {
-		return []fixtures.User{}
+	items := make([]userView, 0, len(page))
+	for _, u := range page {
+		items = append(items, s.userViewLocked(u))
 	}
-	return u
+	s.mu.RUnlock()
+	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
+	return nil
 }
 
 func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
@@ -127,7 +149,7 @@ func (s *Server) createUser(w http.ResponseWriter, r *http.Request) error {
 		IsAdmin: req.IsAdmin, CreatedAt: now, UpdatedAt: now,
 	}
 	s.state.Users = append(s.state.Users, u)
-	api.WriteJSON(w, http.StatusCreated, u)
+	api.WriteJSON(w, http.StatusCreated, s.userViewLocked(u))
 	return nil
 }
 
@@ -138,7 +160,7 @@ func (s *Server) getUser(w http.ResponseWriter, r *http.Request) error {
 	if !ok {
 		return api.NotFound("no such user")
 	}
-	api.WriteJSON(w, http.StatusOK, *u)
+	api.WriteJSON(w, http.StatusOK, s.userViewLocked(*u))
 	return nil
 }
 
@@ -186,7 +208,7 @@ func (s *Server) patchUser(w http.ResponseWriter, r *http.Request) error {
 	}
 	next.UpdatedAt = time.Now().UTC()
 	*u = next
-	api.WriteJSON(w, http.StatusOK, next)
+	api.WriteJSON(w, http.StatusOK, s.userViewLocked(next))
 	return nil
 }
 

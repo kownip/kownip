@@ -75,6 +75,23 @@ accepted. Moss never deletes files in the old directory; vod owns its contents,
 and cached finished segments stay where they are. Writes are accepted only from a loopback address (`403
 loopback_only`) until accounts exist.
 
+## User playback settings
+
+Each person's playback choices live in one preference document, `playback`, under
+`/api/v1/me/preferences/playback`. Moss reads three fields when it picks tracks:
+`audio.language`, `subtitles.mode` (`off`, `foreign_only`, `always`) and
+`subtitles.language`. The rest (`audio.remember_volume`, `autoplay_next_episode`) is for
+clients. Order of precedence: the playback request's own `preferences`, then this document
+field by field, then the legacy `audio-language` and `subtitle-language` keys, then the
+server defaults (`MOSS_SUBTITLE_DEFAULT_*`, `MOSS_AUDIO_DEFAULT_*`). A malformed document is
+ignored. `foreign_only` shows subtitles only when the chosen audio is not in the subtitle
+language.
+
+## Server info
+
+`GET /api/v1/server` needs no sign-in and returns `{name, version, spec_version}`, so a client
+can show the server name before anyone signs in. The name is `MOSS_SERVER_NAME`.
+
 ## Metrics history
 
 `GET /api/v1/admin/metrics?window=&step=` serves the last day of process samples. The

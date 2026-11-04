@@ -50,8 +50,8 @@ func TestGetConfigListsEverySetting(t *testing.T) {
 	api.Handle(h.get, nil).ServeHTTP(rec, req)
 
 	items := configResponse(t, rec.Body.Bytes(), rec.Code)
-	if len(items) != 25 {
-		t.Fatalf("got %d settings, want 25", len(items))
+	if len(items) != 35 {
+		t.Fatalf("got %d settings, want 35", len(items))
 	}
 
 	concurrency := findSetting(items, "MOSS_JOB_CONCURRENCY")

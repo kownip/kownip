@@ -3,6 +3,7 @@
 package useradmin
 
 import (
+	"context"
 	"encoding/base64"
 	"errors"
 	"log/slog"
@@ -11,6 +12,7 @@ import (
 	"strconv"
 	"time"
 
+	"github.com/kownip/moss/internal/accounts/access"
 	"github.com/kownip/moss/internal/accounts/users"
 	"github.com/kownip/moss/internal/platform/api"
 )
@@ -22,12 +24,15 @@ const (
 
 // Handler serves /api/v1/admin/users.
 type Handler struct {
-	users *users.Service
-	log   *slog.Logger
+	users  *users.Service
+	access *access.Service
+	log    *slog.Logger
 }
 
-// New returns a Handler over svc. log may be nil.
-func New(svc *users.Service, log *slog.Logger) *Handler { return &Handler{users: svc, log: log} }
+// New returns a Handler over svc and grants. log may be nil.
+func New(svc *users.Service, grants *access.Service, log *slog.Logger) *Handler {
+	return &Handler{users: svc, access: grants, log: log}
+}
 
 // Routes registers the user admin endpoints on r.
 func (h *Handler) Routes(r api.Router) {
@@ -38,21 +43,62 @@ func (h *Handler) Routes(r api.Router) {
 }
 
 // userBody is the wire shape of a user. It carries no credential data.
+// LastSeenAt is null until the user signs in; RoleIDs and LibraryIDs are the
+// direct grants, so a user with neither sees nothing.
 type userBody struct {
-	ID          string    `json:"id"`
-	Username    string    `json:"username"`
-	DisplayName string    `json:"display_name"`
-	IsAdmin     bool      `json:"is_admin"`
-	Disabled    bool      `json:"disabled"`
-	CreatedAt   time.Time `json:"created_at"`
-	UpdatedAt   time.Time `json:"updated_at"`
+	ID          string     `json:"id"`
+	Username    string     `json:"username"`
+	DisplayName string     `json:"display_name"`
+	IsAdmin     bool       `json:"is_admin"`
+	Disabled    bool       `json:"disabled"`
+	CreatedAt   time.Time  `json:"created_at"`
+	UpdatedAt   time.Time  `json:"updated_at"`
+	LastSeenAt  *time.Time `json:"last_seen_at"`
+	RoleIDs     []string   `json:"role_ids"`
+	LibraryIDs  []string   `json:"library_ids"`
 }
 
-func toBody(u users.User) userBody {
-	return userBody{
-		ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, IsAdmin: u.IsAdmin,
-		Disabled: u.Disabled, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
+// bodies returns the wire shape of us, with their sign-in and grant summaries
+// read in one pass over the sessions and grants tables.
+func (h *Handler) bodies(ctx context.Context, us []users.User) ([]userBody, error) {
+	grants, err := h.access.AllGrants(ctx)
+	if err != nil {
+		return nil, err
 	}
+	seen, err := h.users.LastSeen(ctx)
+	if err != nil {
+		return nil, err
+	}
+	out := make([]userBody, 0, len(us))
+	for _, u := range us {
+		b := userBody{
+			ID: u.ID, Username: u.Username, DisplayName: u.DisplayName, IsAdmin: u.IsAdmin,
+			Disabled: u.Disabled, CreatedAt: u.CreatedAt, UpdatedAt: u.UpdatedAt,
+			RoleIDs: orEmpty(grants.UserRoles[u.ID]), LibraryIDs: orEmpty(grants.UserLibraries[u.ID]),
+		}
+		if at, ok := seen[u.ID]; ok {
+			b.LastSeenAt = &at
+		}
+		out = append(out, b)
+	}
+	return out, nil
+}
+
+// body returns the wire shape of one user.
+func (h *Handler) body(ctx context.Context, u users.User) (userBody, error) {
+	out, err := h.bodies(ctx, []users.User{u})
+	if err != nil {
+		return userBody{}, err
+	}
+	return out[0], nil
+}
+
+// orEmpty turns a nil list into an empty one, so the JSON is [] not null.
+func orEmpty(ids []string) []string {
+	if ids == nil {
+		return []string{}
+	}
+	return ids
 }
 
 type listResponse struct {
@@ -91,9 +137,11 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		next := base64.RawURLEncoding.EncodeToString([]byte(page[limit-1].Username))
 		resp.NextCursor = &next
 	}
-	for _, u := range page {
-		resp.Items = append(resp.Items, toBody(u))
+	items, err := h.bodies(r.Context(), page)
+	if err != nil {
+		return err
 	}
+	resp.Items = append(resp.Items, items...)
 	api.WriteJSON(w, http.StatusOK, resp)
 	return nil
 }
@@ -114,7 +162,11 @@ func (h *Handler) create(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapError(err)
 	}
-	api.WriteJSON(w, http.StatusCreated, toBody(user))
+	out, err := h.body(r.Context(), user)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusCreated, out)
 	return nil
 }
 
@@ -123,7 +175,11 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapError(err)
 	}
-	api.WriteJSON(w, http.StatusOK, toBody(user))
+	out, err := h.body(r.Context(), user)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 
@@ -145,7 +201,11 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return mapError(err)
 	}
-	api.WriteJSON(w, http.StatusOK, toBody(user))
+	out, err := h.body(r.Context(), user)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 

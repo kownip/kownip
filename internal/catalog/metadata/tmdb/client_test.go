@@ -183,6 +183,7 @@ func TestMovieMapping(t *testing.T) {
 		ProductionCountries: []string{"United States of America"},
 		SpokenLanguages:     []string{"English", "French"},
 		CollectionName:      "The Matrix Collection",
+		Collection:          &metadata.CollectionRef{Provider: "tmdb", ProviderID: "2344", Name: "The Matrix Collection"},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)

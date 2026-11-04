@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.27.0
+  version: 0.28.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -17,8 +17,9 @@ info:
 
     **Auth.** Every operation needs a signed-in user (`bearerAuth` or
     `cookieAuth`) and answers 401 `unauthenticated` without one, except those
-    marked `security: []`: the health check, `login`, `logout`, the setup
-    operations and the signed `/video/` link. `/metrics` keeps its own
+    marked `security: []`: the health check, the server information
+    (`/api/v1/server`), `login`, `logout`, the setup operations and the signed
+    `/video/` link. `/metrics` keeps its own
     `adminToken`, which is not enforced yet. Operations tagged only `admin`
     also need an administrator and answer 403 `forbidden` otherwise.
 
@@ -34,7 +35,8 @@ servers:
     description: |
       The address of this moss server. It is a deployment choice (`MOSS_HTTP_ADDR`
       and whatever sits in front of it), so set `scheme` and `host` for the
-      server you call.
+      server you call. No public host is known, so the default is the local
+      address; it is not a guess at where a server runs.
     variables:
       scheme:
         default: http
@@ -49,8 +51,10 @@ tags:
     description: Browsing and playback. For `nip-*` clients.
   - name: ops
     description: |
-      Unauthenticated or token-only endpoints for monitors. `/healthz` needs no
-      credentials; `/metrics` needs the `adminToken`.
+      Grouping for monitors, not a surface: the `admin` and `user` rule above
+      does not apply to it. It marks the endpoints a monitor calls without a
+      user session: `/healthz`, which needs no credentials, and `/metrics`,
+      which needs the `adminToken` (not enforced yet).
 security:
   - bearerAuth: []
   - cookieAuth: []
@@ -59,7 +63,9 @@ paths:
     get:
       operationId: getHealth
       summary: Health check
-      description: Pings the database. Needs no credentials.
+      description: |
+        Pings the database. Needs no credentials, and stays that way for the
+        life of v1: monitors and KOW may call it without signing in.
       tags: [admin, ops]
       security: []
       responses:
@@ -74,6 +80,25 @@ paths:
                   status: { type: string, const: ok }
         "503":
           $ref: "#/components/responses/Unhealthy"
+  /api/v1/server:
+    get:
+      operationId: getServerInfo
+      summary: Server name, version and spec version
+      description: |
+        What a client shows before anyone signs in. `name` is the
+        `MOSS_SERVER_NAME` setting, an empty string when it is unset; a client
+        then shows `moss`. `version` is the moss build and `spec_version` the
+        version of this spec the server serves. Read-only: it says nothing
+        about libraries, users or the admin dashboard. It needs no credentials,
+        signed in or not.
+      tags: [admin, user]
+      security: []
+      responses:
+        "200":
+          description: The server information.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerInfo" }
   /metrics:
     get:
       operationId: getMetrics
@@ -961,6 +986,73 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/libraries/{id}/collections:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listCollections
+      summary: List the collections of a library
+      description: |
+        Provider collections of a movies library (a film series), a page at a
+        time, ordered by name then id. Only collections holding at least
+        `min_items` movies are listed, so a one-film "collection" stays out.
+        A collection never spans libraries. The user must see the library; a
+        library they may not see answers 404.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: min_items
+          in: query
+          description: Collections with fewer movies are left out.
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 2 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Collection" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/collections/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getCollection
+      summary: Get a collection with its movies
+      description: |
+        One collection and its members, oldest release first (movies without a
+        release date last). `items` lists the movies; `item_count` is their
+        number. A collection the user cannot see (its library is hidden from
+        them) answers 404.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The collection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionDetail" }
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/movies/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1572,12 +1664,35 @@ paths:
         in: path
         required: true
         description: |
-          The preference: `subtitle-style`, `audio-language` or
-          `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
-          registry names (`user.settings.subtitles.style`, ...; see
-          `listUserSettings`) are accepted as aliases. Any other key answers 404
+          The preference: `subtitle-style`, `appearance`
+          (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
+          in the same document), `audio-language` or
+          `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
+          the playback document. The user settings registry names
+          (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+          see `listUserSettings`) are accepted as aliases. Any other key answers 404
           `unknown_preference`.
-        schema: { type: string, examples: [subtitle-style, audio-language, user.settings.playback.audio_language] }
+
+          `playback` is one document for the playback settings:
+          `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
+          It is opaque except for the three fields moss reads when it picks
+          tracks for playback: `audio.language`, `subtitles.mode` and
+          `subtitles.language`. Those are the only fields moss acts on. Every
+          other field, including `autoplay_next_episode`, is read by clients, not
+          moss. Each field is optional.
+          - `audio.language` and `subtitles.language`: an ISO 639 code, or
+            `original`, the language of the file's default audio track (no
+            language when the file has none).
+          - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
+            chosen audio is not in `subtitles.language`; with no language they
+            stay off) or `always`.
+          Playback takes the request's own `preferences` first, then this
+          document field by field, then the older `audio-language` and
+          `subtitle-language` keys for a language the document leaves out, then
+          the server defaults. A document moss cannot read (not an object, a
+          field of the wrong type or value, or no `version` of at least 1) is
+          ignored by playback, which uses the next source instead.
+        schema: { type: string, examples: [subtitle-style, audio-language, playback, user.settings.playback.audio_language] }
     get:
       operationId: getPreference
       summary: Get one of the signed-in user's preferences
@@ -1607,9 +1722,12 @@ paths:
       description: |
         Replaces what was stored. `value` must be a JSON object with a
         whole-number `version` of at least 1, and no larger than 8 KiB for
-        `subtitle-style`. moss checks only that; the client that owns the
+        `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
+        for the language keys. moss checks only that; the client that owns the
         document defines the rest, so the shape can change without a moss
-        release.
+        release. The fields of `playback` that moss reads are described on the
+        `key` parameter; moss does not check their values when it stores them,
+        and playback ignores a document whose fields it cannot use.
       tags: [admin, user]
       security:
         - bearerAuth: []
@@ -2392,8 +2510,14 @@ components:
         is_admin: { type: boolean }
     AdminUser:
       type: object
-      description: A user as an administrator sees it. Never carries credentials.
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at]
+      description: |
+        A user as an administrator sees it. Never carries credentials.
+        `last_seen_at` is the newest `last_seen_at` of the user's sessions
+        (revoked ones included), null if the user never signed in. `role_ids`
+        and `library_ids` are the direct grants: a role's libraries reach the
+        user through the role, not here. A user with no role and no grant sees
+        no library (default deny).
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, last_seen_at, role_ids, library_ids]
       properties:
         id: { type: string }
         username: { type: string }
@@ -2402,13 +2526,21 @@ components:
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        role_ids: { type: array, items: { type: string } }
+        library_ids: { type: array, items: { type: string } }
     Role:
       type: object
-      required: [id, name, created_at]
+      description: |
+        A named group of users. `member_count` is the users holding the role;
+        `library_ids` are the libraries granted to it.
+      required: [id, name, created_at, member_count, library_ids]
       properties:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+        member_count: { type: integer, minimum: 0 }
+        library_ids: { type: array, items: { type: string } }
     UserRoles:
       type: object
       required: [role_ids]
@@ -2484,7 +2616,12 @@ components:
         name: { type: string, minLength: 1, maxLength: 200 }
         kind: { type: string, enum: [movies, shows] }
         root_path: { type: string, description: Absolute path to an existing directory. }
-        scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
+        scan_interval_s:
+          description: |
+            Left out, the library gets the server's default for new libraries
+            (`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).
+            Sent as 0, it gets manual scans whatever the default is.
+          allOf: [{ $ref: "#/components/schemas/ScanInterval" }]
     LibraryPatch:
       type: object
       description: |
@@ -2518,7 +2655,11 @@ components:
         reported in `result.failed` / `result.failed_total` and do not change
         the state, so a scan in which every file failed is still `completed`;
         `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
-        the scan went. Only a fatal error fails a job. `failed` means the job
+        the scan went. `ok` means no failure; `partial` means some failed and
+        some succeeded; `all_failed` means `failed_total` is above zero and no
+        file succeeded. A scan that only hit walk errors and handled no file
+        is `all_failed` too. Clients show failed files from the result, not
+        from the state. Only a fatal error fails a job. `failed` means the job
         itself could not run to the end (an error such as a missing root, or a
         crash). `canceled` means the job was canceled before or while running.
 
@@ -2709,6 +2850,9 @@ components:
         minimum:
           type: integer
           description: Only on `integer` rows. The smallest accepted value.
+        maximum:
+          type: integer
+          description: Only on `integer` rows that have a ceiling. The largest accepted value.
         options:
           type: array
           items: { type: string }
@@ -2721,6 +2865,19 @@ components:
       description: |
         A partial set of writable settings. Send only the keys to change. `null`
         resets a key to its environment value or default.
+
+        The playback defaults (`MOSS_SUBTITLE_DEFAULT_LANGUAGE`,
+        `MOSS_SUBTITLE_DEFAULT_MODE`, `MOSS_AUDIO_DEFAULT_LANGUAGE`,
+        `MOSS_AUDIO_USE_DEFAULT_TRACK`, `MOSS_RESUME_MIN_PERCENT`,
+        `MOSS_RESUME_MAX_PERCENT`) apply at once. They are defaults only:
+        a playback request that names its own `preferences` (`subtitle_mode`,
+        `audio_languages`, `subtitle_languages`) overrides the track defaults,
+        and an omitted `subtitle_mode` takes `MOSS_SUBTITLE_DEFAULT_MODE`. The
+        resume and watched percentages change how `/items/{id}/progress` and
+        playback start read a title's saved position. A signed-in user's saved
+        `playback` document and their `audio-language` and `subtitle-language`
+        preferences (`/me/preferences/{key}`) override these defaults for that
+        user, field by field. A request's own `preferences` override both.
       additionalProperties: false
       minProperties: 1
       properties:
@@ -2746,6 +2903,40 @@ components:
         MOSS_PLAYBACK_LINK_TTL:
           type: [string, "null"]
           description: How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change.
+        MOSS_SUBTITLE_DEFAULT_LANGUAGE:
+          type: [string, "null"]
+          description: ISO 639-1 language for subtitles when a request names none; `none` for no language.
+        MOSS_SUBTITLE_DEFAULT_MODE:
+          type: [string, "null"]
+          enum: [off, forced_only, foreign_only, always, null]
+          description: |
+            When subtitles show by default. `off`; `forced_only` for forced
+            subtitles in the audio language; `foreign_only` when the audio is not in
+            the subtitle language (no subtitle language means off); `always`.
+        MOSS_AUDIO_DEFAULT_LANGUAGE:
+          type: [string, "null"]
+          description: ISO 639-1 language for audio when a request names none; `none` for no language.
+        MOSS_AUDIO_USE_DEFAULT_TRACK:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: When no preferred language matches, take the file's default audio track (`true`) or the first audio track (`false`).
+        MOSS_RESUME_MIN_PERCENT:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 100
+          description: A title resumes only from a saved position at least this percent of its length. 0 resumes any position.
+        MOSS_RESUME_MAX_PERCENT:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 100
+          description: A position at or above this percent of the length counts as watched.
+        MOSS_SERVER_NAME:
+          type: [string, "null"]
+          description: The name of this server, shown on the admin dashboard. Empty for none.
+        MOSS_LIBRARY_SCAN_INTERVAL:
+          type: [string, "null"]
+          enum: [manual, 15m, 1h, 6h, 24h, null]
+          description: The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs.
     ScanResult:
       type: object
       description: |
@@ -3072,6 +3263,40 @@ components:
         poster_url: { type: string }
         playable: { type: boolean }
         added_at: { type: string, format: date-time }
+    Collection:
+      type: object
+      description: |
+        A provider's collection of movies within one library. `source` is
+        `provider` for now (manual collections are not built). Overview and
+        artwork are null until a provider supplies them; the TMDB collection
+        overview is not fetched yet.
+      required: [id, library_id, source, name, overview, poster_url, backdrop_url, item_count]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        source: { type: string, enum: [provider] }
+        name: { type: string }
+        overview: { type: [string, "null"] }
+        poster_url: { type: [string, "null"] }
+        backdrop_url: { type: [string, "null"] }
+        item_count: { type: integer, minimum: 0 }
+    CollectionDetail:
+      allOf:
+        - $ref: "#/components/schemas/Collection"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              description: The movies, oldest release first.
+              items:
+                type: object
+                required: [id, title, year, release_date]
+                properties:
+                  id: { type: string }
+                  title: { type: string }
+                  year: { type: [integer, "null"] }
+                  release_date: { type: [string, "null"] }
     Movie:
       type: object
       required:
@@ -3124,6 +3349,9 @@ components:
         production_countries: { $ref: "#/components/schemas/StringList" }
         spoken_languages: { $ref: "#/components/schemas/StringList" }
         collection_name: { type: string }
+        collection_id:
+          type: [string, "null"]
+          description: The id of the movie's collection (`getCollection`), null when the provider names none.
         match_status: { type: string, description: How the metadata match was made. }
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
@@ -3452,6 +3680,15 @@ components:
           oneOf:
             - type: "null"
             - $ref: "#/components/schemas/NextEpisode"
+    ServerInfo:
+      type: object
+      required: [name, version, spec_version]
+      properties:
+        name:
+          type: string
+          description: The `MOSS_SERVER_NAME` setting; empty when unset.
+        version: { type: string, description: "The moss build version, or `dev`." }
+        spec_version: { type: string, description: "info.version of the spec this server serves." }
     Preference:
       type: object
       required: [key, value, updated_at]
@@ -3709,8 +3946,11 @@ components:
         server:
           type: object
           description: The running binary. Always present.
-          required: [version, spec_version, uptime_s, started_at]
+          required: [name, version, spec_version, uptime_s, started_at]
           properties:
+            name:
+              type: string
+              description: "The server name from `MOSS_SERVER_NAME`; empty when none is set."
             version: { type: string, description: "Build version, or `dev`." }
             spec_version:
               type: string
