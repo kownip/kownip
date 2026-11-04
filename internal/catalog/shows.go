@@ -74,7 +74,7 @@ func (s *Store) CreateSeries(ctx context.Context, ser *Series) error {
 	ser.UpdatedAt = ser.AddedAt
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO series
-		(`+seriesCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		(`+seriesCols+`, rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			ser.ID, ser.LibraryID, ser.Title, ser.SortTitle, intOrNil(ser.Year), ser.MatchStatus,
 			ser.AddedAt.UnixMilli(), ser.UpdatedAt.UnixMilli(),
 			strOrNil(ser.OriginalTitle), strOrNil(ser.OriginalLanguage), strOrNil(ser.FirstAirDate),
@@ -82,8 +82,11 @@ func (s *Store) CreateSeries(ctx context.Context, ser *Series) error {
 			strOrNil(ser.ContentRating), ser.Adult, ratingsOrNil(ser.Ratings), listJSON(ser.Genres),
 			listJSON(ser.Keywords), listJSON(ser.ProductionCompanies), listJSON(ser.ProductionCountries),
 			listJSON(ser.SpokenLanguages), listJSON(ser.Networks), listJSON(ser.LockedFields),
-			msOrNil(ser.MetadataUpdatedAt))
-		return err
+			msOrNil(ser.MetadataUpdatedAt), ratingScore(ser.Ratings))
+		if err != nil {
+			return err
+		}
+		return s.touchLibrary(ctx, tx, ser.LibraryID)
 	}, IndexRef{Kind: OwnerSeries, ID: ser.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create series: %w", err)
@@ -562,11 +565,18 @@ func (s *Store) ApplySeriesMetadata(ctx context.Context, seriesID string, u Seri
 		sets = append(sets, c.name+" = ?")
 		args = append(args, c.value(u))
 	}
+	if !slices.Contains(locked, "ratings") {
+		sets = append(sets, "rating = ?")
+		args = append(args, ratingScore(u.Ratings))
+	}
 	args = append(args, seriesID)
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE series SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...); err != nil {
 		return fmt.Errorf("catalog: apply series metadata: %w", err)
 	}
 	if err := s.reindex(ctx, tx, IndexRef{Kind: OwnerSeries, ID: seriesID, Tree: true}); err != nil {
+		return err
+	}
+	if err := s.touchRowLibrary(ctx, tx, "series", seriesID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

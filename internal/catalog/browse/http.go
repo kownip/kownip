@@ -79,6 +79,10 @@ func New(store *catalog.Store, dataDir string, log *slog.Logger) *Handler {
 }
 
 func (h *Handler) Routes(r api.Router) {
+	r.Handle("GET /api/v1/titles", api.Handle(h.listAllTitles, h.log))
+	r.Handle("GET /api/v1/rows", api.Handle(h.listRows, h.log))
+	r.Handle("GET /api/v1/rows/{id}", api.Handle(h.getRow, h.log))
+	h.routeShortcuts(r)
 	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(h.listTitles, h.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(h.getMovie, h.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(h.getSeries, h.log))
@@ -97,6 +101,7 @@ func (h *Handler) Routes(r api.Router) {
 type listItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
 	RuntimeS      int       `json:"runtime_s,omitempty"`
@@ -109,13 +114,112 @@ type listItem struct {
 
 type titleListResponse struct {
 	Items      any     `json:"items"`
+	HasMore    bool    `json:"has_more"`
 	NextCursor *string `json:"next_cursor"`
 }
 
-// cursor is the opaque payload of next_cursor.
+// cursor is the opaque payload of next_cursor: the sort it was made for, the
+// sort key of the last row on the page, and that row's id.
 type cursor struct {
-	SortTitle string `json:"sort_title"`
-	ID        string `json:"id"`
+	Sort string `json:"sort"`
+	Key  string `json:"key"`
+	ID   string `json:"id"`
+}
+
+// maxLibraryFilter bounds the library_id parameters of one title list: each
+// library is a query.
+const maxLibraryFilter = 50
+
+// listQuery is what every title list request shares: the page size, the sort,
+// the cursor and the title search.
+type listQuery struct {
+	limit  int
+	sort   catalog.TitleSort
+	after  *catalog.TitleCursor
+	search string
+	query  url.Values
+}
+
+// parseListQuery reads a list request. defaultSort applies when sort is not
+// given. The raw query string is parsed here because r.URL.Query() silently
+// drops a malformed one, which would turn a bad request into the first page.
+func parseListQuery(raw string, defaultSort catalog.TitleSort) (listQuery, error) {
+	query, err := url.ParseQuery(raw)
+	if err != nil {
+		return listQuery{}, api.BadRequest("invalid_query_string", "the query string is malformed")
+	}
+	limit, err := parseLimit(query.Get("limit"))
+	if err != nil {
+		return listQuery{}, err
+	}
+	sort := defaultSort
+	if s := query.Get("sort"); s != "" {
+		var ok bool
+		if sort, ok = catalog.ParseTitleSort(s); !ok {
+			return listQuery{}, api.BadRequest("invalid_sort",
+				"sort must be added_desc, release_desc, rating_desc or title")
+		}
+	}
+	var after *catalog.TitleCursor
+	if raw := query.Get("cursor"); raw != "" {
+		after, err = decodeCursor(raw)
+		if err != nil || after.Sort != sort || after.Valid() != nil {
+			return listQuery{}, api.BadRequest("invalid_cursor", "cursor is malformed")
+		}
+	}
+	search := query.Get("q")
+	if utf8.RuneCountInString(search) > maxQueryLen {
+		return listQuery{}, api.BadRequest("invalid_query", "q must be at most %d characters", maxQueryLen)
+	}
+	return listQuery{limit: limit, sort: sort, after: after, search: search, query: query}, nil
+}
+
+// titleScope is the libraries the signed-in user may see, as a query scope.
+func (h *Handler) titleScope(ctx context.Context) (catalog.TitleScope, error) {
+	all, ids, err := identity.VisibleLibraries(ctx, h.access)
+	return catalog.TitleScope{All: all, Libraries: ids}, err
+}
+
+// titlePage is one page of a title list: up to limit rows, whether more follow,
+// and the cursor that continues after the last row.
+type titlePage struct {
+	rows    []catalog.TitleListing
+	hasMore bool
+	next    *string
+}
+
+func (h *Handler) titlePage(ctx context.Context, q catalog.TitleQuery, limit int) (titlePage, error) {
+	// One extra row tells us whether another page exists.
+	q.Limit = limit + 1
+	rows, err := h.store.ListTitles(ctx, q)
+	if errors.Is(err, catalog.ErrBadCursor) {
+		return titlePage{}, api.BadRequest("invalid_cursor", "cursor is malformed")
+	}
+	if err != nil {
+		return titlePage{}, err
+	}
+	page := titlePage{rows: rows}
+	if page.hasMore = len(rows) > limit; page.hasMore {
+		page.rows = rows[:limit]
+		last := page.rows[len(page.rows)-1]
+		encoded := encodeCursor(q.Sort, last.Key, last.ID())
+		page.next = &encoded
+	}
+	return page, nil
+}
+
+// titleItems converts listings to the list-item shapes: listItem for a movie,
+// seriesListItem for a series.
+func titleItems(rows []catalog.TitleListing) []any {
+	out := make([]any, 0, len(rows))
+	for _, l := range rows {
+		if l.Kind == catalog.TitleSeries {
+			out = append(out, toSeriesListItem(l.Series))
+		} else {
+			out = append(out, toListItem(l.Movie))
+		}
+	}
+	return out
 }
 
 // listTitles pages through a library's top-level entries: movies for a movies
@@ -123,30 +227,10 @@ type cursor struct {
 // the response never mixes the two.
 func (h *Handler) listTitles(w http.ResponseWriter, r *http.Request) error {
 	libraryID := r.PathValue("id")
-	// r.URL.Query() silently drops a malformed query string, which would turn
-	// a bad request into an unfiltered first page; parse it ourselves.
-	query, err := url.ParseQuery(r.URL.RawQuery)
-	if err != nil {
-		return api.BadRequest("invalid_query_string", "the query string is malformed")
-	}
-	limit, err := parseLimit(query.Get("limit"))
+	lq, err := parseListQuery(r.URL.RawQuery, catalog.SortTitle)
 	if err != nil {
 		return err
 	}
-	var afterTitle, afterID string
-	hasAfter := false
-	if raw := query.Get("cursor"); raw != "" {
-		afterTitle, afterID, err = decodeCursor(raw)
-		if err != nil {
-			return api.BadRequest("invalid_cursor", "cursor is malformed")
-		}
-		hasAfter = true
-	}
-	search := query.Get("q")
-	if utf8.RuneCountInString(search) > maxQueryLen {
-		return api.BadRequest("invalid_query", "q must be at most %d characters", maxQueryLen)
-	}
-
 	lib, err := h.store.GetLibrary(r.Context(), libraryID)
 	if err != nil {
 		if errors.Is(err, catalog.ErrNotFound) {
@@ -157,58 +241,108 @@ func (h *Handler) listTitles(w http.ResponseWriter, r *http.Request) error {
 	if err := h.guardLibrary(r.Context(), libraryID, "library not found"); err != nil {
 		return err
 	}
-
-	// One extra row tells us whether another page exists.
-	var items any
-	var lastTitle, lastID string
-	var more bool
+	var kind string
 	switch lib.Kind {
 	case catalog.KindMovies:
-		q := catalog.MovieQuery{LibraryID: libraryID, Search: search, Limit: limit + 1}
-		if hasAfter {
-			q.After = &catalog.MovieCursor{SortTitle: afterTitle, ID: afterID}
-		}
-		rows, err := h.store.ListMoviesPage(r.Context(), q)
-		if err != nil {
-			return err
-		}
-		if more = len(rows) > limit; more {
-			rows = rows[:limit]
-		}
-		out := make([]listItem, 0, len(rows))
-		for _, m := range rows {
-			out = append(out, toListItem(m))
-			lastTitle, lastID = m.SortTitle, m.ID
-		}
-		items = out
+		kind = catalog.TitleMovie
 	case catalog.KindShows:
-		q := catalog.SeriesQuery{LibraryID: libraryID, Search: search, Limit: limit + 1}
-		if hasAfter {
-			q.After = &catalog.SeriesCursor{SortTitle: afterTitle, ID: afterID}
-		}
-		rows, err := h.store.ListSeriesPage(r.Context(), q)
-		if err != nil {
-			return err
-		}
-		if more = len(rows) > limit; more {
-			rows = rows[:limit]
-		}
-		out := make([]seriesListItem, 0, len(rows))
-		for _, s := range rows {
-			out = append(out, toSeriesListItem(s))
-			lastTitle, lastID = s.SortTitle, s.ID
-		}
-		items = out
+		kind = catalog.TitleSeries
 	default:
 		return fmt.Errorf("library %q has unknown kind %q", lib.ID, lib.Kind)
 	}
-	var next *string
-	if more {
-		encoded := encodeCursor(lastTitle, lastID)
-		next = &encoded
+	// The guard above admitted the user to this library, so its stamp alone
+	// says whether the page is current.
+	scope := catalog.TitleScope{Libraries: []string{libraryID}}
+	if done, err := h.revalidate(w, r, scope); done || err != nil {
+		return err
 	}
-	api.WriteJSON(w, http.StatusOK, titleListResponse{Items: items, NextCursor: next})
+	page, err := h.titlePage(r.Context(), catalog.TitleQuery{
+		Scope:  scope,
+		Filter: catalog.TitleFilter{Kind: kind, LibraryIDs: []string{libraryID}},
+		Sort:   lq.sort,
+		Search: lq.search,
+		After:  lq.after,
+	}, lq.limit)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, titleListResponse{Items: titleItems(page.rows), HasMore: page.hasMore, NextCursor: page.next})
 	return nil
+}
+
+// listAllTitles pages through the movies and series of every library the user
+// may see, narrowed by the title filters. Added first by default.
+func (h *Handler) listAllTitles(w http.ResponseWriter, r *http.Request) error {
+	lq, err := parseListQuery(r.URL.RawQuery, catalog.SortAddedDesc)
+	if err != nil {
+		return err
+	}
+	filter, err := parseTitleFilter(lq.query)
+	if err != nil {
+		return err
+	}
+	scope, err := h.titleScope(r.Context())
+	if err != nil {
+		return err
+	}
+	if done, err := h.revalidate(w, r, scope); done || err != nil {
+		return err
+	}
+	page, err := h.titlePage(r.Context(), catalog.TitleQuery{
+		Scope:  scope,
+		Filter: filter,
+		Sort:   lq.sort,
+		After:  lq.after,
+	}, lq.limit)
+	if err != nil {
+		return err
+	}
+	api.WriteJSON(w, http.StatusOK, titleListResponse{Items: titleItems(page.rows), HasMore: page.hasMore, NextCursor: page.next})
+	return nil
+}
+
+// parseTitleFilter reads the filter parameters of a cross-library title list.
+// Each one is a flat AND; a library_id the user may not see matches nothing.
+func parseTitleFilter(query url.Values) (catalog.TitleFilter, error) {
+	var f catalog.TitleFilter
+	if query.Has("q") {
+		return f, api.BadRequest("invalid_query", "q is only accepted on a library's titles")
+	}
+	switch kind := query.Get("kind"); kind {
+	case "", catalog.TitleMovie, catalog.TitleSeries:
+		f.Kind = kind
+	default:
+		return f, api.BadRequest("invalid_kind", "kind must be movie or series")
+	}
+	libs := query["library_id"]
+	if len(libs) > maxLibraryFilter {
+		return f, api.BadRequest("invalid_library_id", "at most %d library_id values", maxLibraryFilter)
+	}
+	for _, id := range libs {
+		if id == "" {
+			return f, api.BadRequest("invalid_library_id", "library_id must not be empty")
+		}
+	}
+	if len(libs) > 0 {
+		f.LibraryIDs = libs
+	}
+	if raw := query.Get("year"); raw != "" {
+		year, err := strconv.Atoi(raw)
+		if err != nil || year < 1 || year > 9999 {
+			return f, api.BadRequest("invalid_year", "year must be a four-digit year")
+		}
+		f.Year = year
+	}
+	for _, p := range []struct {
+		name string
+		dst  *string
+	}{{"tag", &f.Tag}, {"genre", &f.Genre}, {"collection_id", &f.CollectionID}} {
+		*p.dst = query.Get(p.name)
+		if utf8.RuneCountInString(*p.dst) > maxQueryLen {
+			return f, api.BadRequest("invalid_"+p.name, "%s must be at most %d characters", p.name, maxQueryLen)
+		}
+	}
+	return f, nil
 }
 
 func parseLimit(raw string) (int, error) {
@@ -222,27 +356,32 @@ func parseLimit(raw string) (int, error) {
 	return n, nil
 }
 
-func encodeCursor(sortTitle, id string) string {
-	raw, _ := json.Marshal(cursor{SortTitle: sortTitle, ID: id}) // two strings cannot fail
+func encodeCursor(sort catalog.TitleSort, key, id string) string {
+	raw, _ := json.Marshal(cursor{Sort: string(sort), Key: key, ID: id}) // three strings cannot fail
 	return base64.RawURLEncoding.EncodeToString(raw)
 }
 
-func decodeCursor(raw string) (sortTitle, id string, err error) {
+func decodeCursor(raw string) (*catalog.TitleCursor, error) {
 	decoded, err := base64.RawURLEncoding.DecodeString(raw)
 	if err != nil {
-		return "", "", err
+		return nil, err
 	}
 	var c cursor
 	if err := json.Unmarshal(decoded, &c); err != nil {
-		return "", "", err
+		return nil, err
 	}
-	return c.SortTitle, c.ID, nil
+	sort, ok := catalog.ParseTitleSort(c.Sort)
+	if !ok {
+		return nil, fmt.Errorf("browse: cursor sort %q", c.Sort)
+	}
+	return &catalog.TitleCursor{Sort: sort, Key: c.Key, ID: c.ID}, nil
 }
 
 func toListItem(l catalog.MovieListing) listItem {
 	item := listItem{
 		Kind:          "movie",
 		ID:            l.ID,
+		LibraryID:     l.LibraryID,
 		Title:         l.Title,
 		Year:          l.Year,
 		RuntimeS:      l.RuntimeS,

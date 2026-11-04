@@ -28,6 +28,7 @@ type Server struct {
 	state     *fixtures.State
 	log       *slog.Logger
 	mu        sync.RWMutex
+	shortcuts shortcutStore
 	startedAt time.Time
 	handler   http.Handler
 
@@ -154,6 +155,13 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("POST /api/v1/jobs/{id}/resume", s.jobControl("resume", jobRoutes))
 	r.Handle("GET /api/v1/activity", api.Handle(s.listActivity, s.log))
 
+	r.Handle("GET /api/v1/titles", api.Handle(s.listAllTitles, s.log))
+	r.Handle("GET /api/v1/rows", api.Handle(s.listRows, s.log))
+	r.Handle("GET /api/v1/rows/{id}", api.Handle(s.getRow, s.log))
+	r.Handle("GET /api/v1/me/shortcuts", api.Handle(s.listShortcuts, s.log))
+	r.Handle("POST /api/v1/me/shortcuts", api.Handle(s.createShortcut, s.log))
+	r.Handle("PATCH /api/v1/me/shortcuts/{id}", api.Handle(s.patchShortcut, s.log))
+	r.Handle("DELETE /api/v1/me/shortcuts/{id}", api.Handle(s.deleteShortcut, s.log))
 	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(s.listTitles, s.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(s.getMovie, s.log))
 	r.Handle("GET /api/v1/libraries/{id}/collections", api.Handle(s.listLibraryCollections, s.log))

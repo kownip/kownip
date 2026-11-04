@@ -1048,6 +1048,247 @@ paths:
                   dropped: { type: integer, format: int64 }
         "400":
           $ref: "#/components/responses/BadRequest"
+  /api/v1/titles:
+    get:
+      operationId: listAllTitles
+      summary: List the movies and series across the libraries the user may see
+      description: |
+        A page of titles from every library the user may see, in one sort,
+        narrowed by a flat AND of the filter parameters. Access is applied in
+        the query before the page is cut, so a page never holds a title the
+        user may not see. A `library_id` the user may not see matches nothing.
+        Each entry carries `kind` (`movie` or `series`) and `library_id`.
+        Paging is by cursor only: `has_more` says whether another page exists,
+        and there is no total. Sorts are `added_desc` (the default),
+        `release_desc`, `rating_desc` and `title`. There is no free-form query;
+        `q` is accepted only on a library's list.
+        Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+        request whose `If-None-Match` matches the `ETag` gets `304` with no
+        body and no title query. The tag changes whenever a library the user
+        may see changes, so a cached page is never older than the last change
+        to its libraries.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/TitleSort"
+        - $ref: "#/components/parameters/FilterKind"
+        - $ref: "#/components/parameters/FilterLibraryId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterGenre"
+        - $ref: "#/components/parameters/FilterYear"
+        - $ref: "#/components/parameters/FilterCollectionId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page, in the requested sort.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitlePage"
+        "304":
+          description: The client's copy is current. Sent with the same `ETag` and `Cache-Control`.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/me/shortcuts:
+    get:
+      operationId: listShortcuts
+      summary: List the signed-in user's shortcuts
+      description: |
+        The user's shortcuts in position order, then id. A shortcut is a saved
+        title filter; each one is shown with the same rows, as `getRow` with
+        the shortcut's filter. Every client sees the same list.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The shortcuts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Shortcut" }
+    post:
+      operationId: createShortcut
+      summary: Save a shortcut
+      description: |
+        Saves a shortcut for the signed-in user. `name` is required, 1 to 100
+        characters. `filter` takes the title filter parameters (`kind`,
+        `library_id`, `tag`, `genre`, `year`, `collection_id`) and is checked
+        the same way as a row's filter. A user may keep at most 50 shortcuts.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                filter: { $ref: "#/components/schemas/ShortcutFilter" }
+                pinned: { type: boolean }
+                position: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        "201":
+          description: The saved shortcut.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shortcut" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/me/shortcuts/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A shortcut id from `listShortcuts`.
+        schema: { type: string }
+    patch:
+      operationId: patchShortcut
+      summary: Change a shortcut
+      description: |
+        Changes the fields sent: `name`, `filter`, `pinned` or `position`. `id`,
+        when sent, must be the id in the path. Another user's shortcut answers
+        404, as a missing one does.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                id: { type: string }
+                name: { type: string }
+                filter: { $ref: "#/components/schemas/ShortcutFilter" }
+                pinned: { type: boolean }
+                position: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        "200":
+          description: The changed shortcut.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shortcut" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteShortcut
+      summary: Delete a shortcut
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/rows:
+    get:
+      operationId: listRows
+      summary: List the rows moss offers
+      description: |
+        The rows a client can show, in display order. Each is an `id`, a
+        `title` and the `sort` its titles are in. The list is the same for
+        every user; what a user sees in a row is decided by `getRow`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The offered rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RowTemplate" }
+  /api/v1/rows/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A row id from `listRows`.
+        schema: { type: string }
+    get:
+      operationId: getRow
+      summary: Fetch one row, optionally narrowed by filters
+      description: |
+        One page of a row's titles, in the row's own sort, across the libraries
+        the user may see. The title filters (`kind`, `library_id`, `tag`,
+        `genre`, `year`, `collection_id`) apply on top as an intersection, so
+        "Anime" plus "Just added" is `just_added` with `genre=Anime`. The row
+        fixes its sort: `sort` may only repeat it. Paging is by cursor, with
+        `has_more` and no total. `q` is not accepted here.
+        Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+        request whose `If-None-Match` matches the `ETag` gets `304` with no
+        body and no title query. The tag changes whenever a library the user
+        may see changes, so a cached page is never older than the last change
+        to its libraries.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/TitleSort"
+        - $ref: "#/components/parameters/FilterKind"
+        - $ref: "#/components/parameters/FilterLibraryId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterGenre"
+        - $ref: "#/components/parameters/FilterYear"
+        - $ref: "#/components/parameters/FilterCollectionId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page of the row, in its sort.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitlePage"
+        "304":
+          description: The client's copy is current. Sent with the same `ETag` and `Cache-Control`.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/libraries/{id}/titles:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1060,7 +1301,14 @@ paths:
         page never mixes the two. Each entry carries `kind` (`movie` or
         `series`); fetch the full record with `getMovie` or `getSeries`.
         Episodes are not titles; reach them through `getSeries` and
-        `listEpisodes`.
+        `listEpisodes`. The default sort is `title`; `added_desc`,
+        `release_desc` and `rating_desc` order by the same keys as the
+        cross-library list.
+        Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+        request whose `If-None-Match` matches the `ETag` gets `304` with no
+        body and no title query. The tag changes whenever a library the user
+        may see changes, so a cached page is never older than the last change
+        to its libraries.
       tags: [user, admin]
       security:
         - bearerAuth: []
@@ -1069,21 +1317,18 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/TitleSort"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200":
-          description: One page, ordered by sort title.
+          description: One page, in the requested sort.
           content:
             application/json:
               schema:
-                type: object
-                required: [items, next_cursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/Title" }
-                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+                $ref: "#/components/schemas/TitlePage"
+        "304":
+          description: The client's copy is current. Sent with the same `ETag` and `Cache-Control`.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -2482,6 +2727,52 @@ components:
       in: query
       description: Title search, at most 200 characters.
       schema: { type: string, maxLength: 200 }
+    TitleSort:
+      name: sort
+      in: query
+      description: |
+        The order of the page. `added_desc` (newest added first), `release_desc`
+        (newest release first; titles with no date last), `rating_desc` (best
+        first; titles with no rating last) or `title` (sort title, A to Z). Each
+        is a total order ending in the id, so cursors stay valid. A cursor made
+        for one sort does not work with another.
+      schema:
+        type: string
+        enum: [added_desc, release_desc, rating_desc, title]
+    FilterKind:
+      name: kind
+      in: query
+      description: Only movies or only series.
+      schema: { type: string, enum: [movie, series] }
+    FilterLibraryId:
+      name: library_id
+      in: query
+      description: |
+        Only titles in these libraries. Repeat the parameter for more than one;
+        at most 50. A library the user may not see matches nothing.
+      schema: { type: string, minLength: 1 }
+      style: form
+      explode: true
+    FilterTag:
+      name: tag
+      in: query
+      description: Only titles with this tag, exactly. At most 200 characters.
+      schema: { type: string, maxLength: 200 }
+    FilterGenre:
+      name: genre
+      in: query
+      description: Only titles with this genre, exactly. At most 200 characters.
+      schema: { type: string, maxLength: 200 }
+    FilterYear:
+      name: year
+      in: query
+      description: Only titles released in this year.
+      schema: { type: integer, minimum: 1, maximum: 9999 }
+    FilterCollectionId:
+      name: collection_id
+      in: query
+      description: Only movies in this collection. Series never match.
+      schema: { type: string }
   responses:
     BadRequest:
       description: |
@@ -3419,6 +3710,49 @@ components:
       properties:
         text: { type: string }
         match: { type: boolean, description: True for the words that matched the query. }
+    ShortcutFilter:
+      type: object
+      description: The title filter parameters, as one object. Unset fields match everything.
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: ["", movie, series] }
+        library_id:
+          type: array
+          maxItems: 50
+          items: { type: string, minLength: 1 }
+        tag: { type: string, maxLength: 200 }
+        genre: { type: string, maxLength: 200 }
+        year: { type: integer, minimum: 0, maximum: 9999 }
+        collection_id: { type: string }
+    Shortcut:
+      type: object
+      required: [id, name, filter, pinned, position]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        filter: { $ref: "#/components/schemas/ShortcutFilter" }
+        pinned: { type: boolean }
+        position: { type: integer }
+    RowTemplate:
+      type: object
+      required: [id, title, sort]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        sort:
+          type: string
+          enum: [added_desc, release_desc, rating_desc, title]
+    TitlePage:
+      type: object
+      required: [items, has_more, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Title" }
+        has_more:
+          type: boolean
+          description: True when another page follows; `next_cursor` is then set.
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
     Title:
       description: >-
         One entry of `listTitles`. `kind` says which list-item shape it is.
@@ -3436,6 +3770,7 @@ components:
       properties:
         kind: { type: string, const: movie }
         id: { type: string }
+        library_id: { type: string }
         title: { type: string }
         year: { type: integer }
         runtime_s: { type: integer }
@@ -3556,6 +3891,7 @@ components:
       properties:
         kind: { type: string, const: series }
         id: { type: string }
+        library_id: { type: string }
         title: { type: string }
         year: { type: integer }
         content_rating: { type: string }

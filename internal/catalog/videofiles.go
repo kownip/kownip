@@ -116,6 +116,9 @@ func (s *Store) SaveVideoFile(ctx context.Context, f *VideoFile, tracks []Track)
 	if err := s.reindex(ctx, tx, append(refs, fileOwnerRefs(f.OwnerKind, f.OwnerID)...)...); err != nil {
 		return err
 	}
+	if err := s.touchLibrary(ctx, tx, f.LibraryID); err != nil {
+		return err
+	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: save video file: %w", err)
 	}
@@ -210,6 +213,9 @@ func (s *Store) updateFile(ctx context.Context, id, stmt string, args ...any) er
 	}
 	defer tx.Rollback()
 	if _, err := tx.ExecContext(ctx, s.q(stmt), args...); err != nil {
+		return err
+	}
+	if err := s.touchRowLibrary(ctx, tx, "video_files", id); err != nil {
 		return err
 	}
 	if s.index != nil {
@@ -399,6 +405,9 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 		if err := s.index.PruneLibrary(ctx, tx, libraryID); err != nil {
 			return 0, fmt.Errorf("catalog: purge: search index: %w", err)
 		}
+	}
+	if err := s.touchLibrary(ctx, tx, libraryID); err != nil {
+		return 0, err
 	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("catalog: purge: %w", err)

@@ -281,6 +281,12 @@ func (s *Store) SetLibraryAccess(ctx context.Context, libraryID string, roleIDs,
 			return fmt.Errorf("access: insert grant: %w", err)
 		}
 	}
+	// A change of who may see the library moves its stamp, so the cached title
+	// lists of everyone who could see it revalidate.
+	if _, err := tx.ExecContext(ctx, s.q("UPDATE libraries SET updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END WHERE id = ?"),
+		now, now, libraryID); err != nil {
+		return fmt.Errorf("access: touch library: %w", err)
+	}
 	return commit(tx, "set library access")
 }
 

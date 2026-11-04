@@ -211,6 +211,14 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	} else if n > 0 {
 		logger.Info("search: linked titles to title metadata", "items", n)
 	}
+	// Catalogs from before migration 0010 get the numeric rating the title
+	// lists sort by.
+	if n, err := store.BackfillRatings(ctx); err != nil {
+		_ = database.Close()
+		return nil, err
+	} else if n > 0 {
+		logger.Info("titles: filled ratings", "items", n)
+	}
 	// Transcoding stays off unless MOSS_FFMPEG_PATH names a binary, so these
 	// are the settings every playback answer is decided by.
 	logger.Info("transcode settings",
