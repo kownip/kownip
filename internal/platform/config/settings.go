@@ -42,6 +42,10 @@ type Setting struct {
 	Default    string
 	HasDefault bool
 	Writable   bool
+	// Advanced marks a setting a settings screen hides until the person asks
+	// for advanced settings. Only the few an operator changes in normal use are
+	// basic.
+	Advanced bool
 	// Min is the smallest accepted value of an integer setting.
 	Min int
 	// Options are the accepted values of an enum setting.
@@ -71,37 +75,37 @@ type Resolved struct {
 
 var settingsRegistry = []Setting{
 	{
-		Key: "MOSS_HTTP_ADDR", Type: TypeString, Default: "127.0.0.1:8080", HasDefault: true,
+		Key: "MOSS_HTTP_ADDR", Advanced: true, Type: TypeString, Default: "127.0.0.1:8080", HasDefault: true,
 		Description: "The address the server listens on.",
 	},
 	{
-		Key: "MOSS_DATA_DIR", Type: TypePath, Default: "data", HasDefault: true,
+		Key: "MOSS_DATA_DIR", Advanced: true, Type: TypePath, Default: "data", HasDefault: true,
 		Description: "The directory for the database, artwork and transcoded segments.",
 	},
 	{
-		Key: "MOSS_DB_DRIVER", Type: TypeEnum, Default: "sqlite", HasDefault: true,
+		Key: "MOSS_DB_DRIVER", Advanced: true, Type: TypeEnum, Default: "sqlite", HasDefault: true,
 		Options:     []string{"sqlite", "postgres"},
 		Description: "The database driver.",
 	},
 	{
-		Key: "MOSS_DB_DSN", Type: TypeString,
+		Key: "MOSS_DB_DSN", Advanced: true, Type: TypeString,
 		Description: "The database connection string; defaults to <data dir>/moss.db for SQLite.",
 	},
 	{
-		Key: "MOSS_LOG_LEVEL", Type: TypeEnum, Default: "info", HasDefault: true, Writable: true,
+		Key: "MOSS_LOG_LEVEL", Advanced: true, Type: TypeEnum, Default: "info", HasDefault: true, Writable: true,
 		Options:     []string{"debug", "info", "warn", "error"},
 		Description: "The process log level.",
 	},
 	{
-		Key: "MOSS_SEGMENT_DURATION_MS", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
+		Key: "MOSS_SEGMENT_DURATION_MS", Advanced: true, Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
 		Description: "The transcoded segment length in milliseconds; 0 uses vod's default.",
 	},
 	{
-		Key: "MOSS_PLAYBACK_LINK_TTL", Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
+		Key: "MOSS_PLAYBACK_LINK_TTL", Advanced: true, Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
 		Description: "How long a signed playback link stays valid, as a duration such as 6h.",
 	},
 	{
-		Key: "MOSS_FFMPEG_PATH", Type: TypePath, Default: "", HasDefault: true,
+		Key: "MOSS_FFMPEG_PATH", Advanced: true, Type: TypePath, Default: "", HasDefault: true,
 		Description: "The ffmpeg binary; empty disables transcoding.",
 	},
 	{
@@ -109,11 +113,11 @@ var settingsRegistry = []Setting{
 		Description: "Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_CACHE_BYTES", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
+		Key: "MOSS_TRANSCODE_CACHE_BYTES", Advanced: true, Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
 		Description: "The finished-segment cache size in bytes; 0 uses vod's default.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Advanced: true, Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
 		Description: "Running ffmpeg processes; 0 means unlimited.",
 	},
 	{
@@ -121,31 +125,31 @@ var settingsRegistry = []Setting{
 		Description: "Playback viewers admitted to transcoding; 0 means unlimited.",
 	},
 	{
-		Key: "MOSS_JOB_CONCURRENCY", Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
+		Key: "MOSS_JOB_CONCURRENCY", Advanced: true, Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
 		Description: "Jobs of one kind (scan, metadata) that run at once.",
 	},
 	{
-		Key: "MOSS_JOB_LOG_ENTRIES", Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
+		Key: "MOSS_JOB_LOG_ENTRIES", Advanced: true, Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
 		Description: "Log entries kept per job; the oldest are dropped.",
 	},
 	{
-		Key: "MOSS_SESSION_TTL", Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
+		Key: "MOSS_SESSION_TTL", Advanced: true, Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
 		Description: "How long a sign-in session lasts without activity; activity renews it.",
 	},
 	{
-		Key: "MOSS_SESSION_MAX_AGE", Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
+		Key: "MOSS_SESSION_MAX_AGE", Advanced: true, Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
 		Description: "The longest a sign-in session lasts, counted from sign-in, however active.",
 	},
 	{
-		Key: "MOSS_COOKIE_SECURE", Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
+		Key: "MOSS_COOKIE_SECURE", Advanced: true, Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
 		Description: "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
 	},
 	{
-		Key: "MOSS_SIGNING_KEY", Type: TypeSecret,
+		Key: "MOSS_SIGNING_KEY", Advanced: true, Type: TypeSecret,
 		Description: "The HMAC key for signed playback links.",
 	},
 	{
-		Key: "MOSS_SETUP_CODE", Type: TypeSecret,
+		Key: "MOSS_SETUP_CODE", Advanced: true, Type: TypeSecret,
 		Description: "Presets the first-run setup code; otherwise moss logs a random one while no user exists.",
 	},
 	{

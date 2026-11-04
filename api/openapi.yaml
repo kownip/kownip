@@ -2272,7 +2272,7 @@ components:
     ConfigSetting:
       type: object
       description: One setting.
-      required: [key, type, source, writable, restart_required, description]
+      required: [key, type, source, writable, advanced, restart_required, description]
       properties:
         key:
           type: string
@@ -2308,6 +2308,14 @@ components:
         writable:
           type: boolean
           description: Whether `patchConfig` accepts this key.
+        advanced:
+          type: boolean
+          description: |
+            Whether a settings screen should hide this key until the person
+            asks for advanced settings. False for the few keys an operator
+            changes in normal use (the metadata key, the transcode work folder
+            and the stream limit); true for the rest. A client that does not
+            know a key should still follow this flag.
         restart_required:
           type: boolean
           description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today.

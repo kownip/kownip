@@ -198,3 +198,16 @@ func TestApplyStoredRejectsBadValue(t *testing.T) {
 		t.Fatal("expected an error for a stored concurrency of 0")
 	}
 }
+
+func TestSettingsAdvanced(t *testing.T) {
+	basic := map[string]bool{
+		"MOSS_TMDB_API_KEY":          true,
+		"MOSS_TRANSCODE_WORK_DIR":    true,
+		"MOSS_TRANSCODE_MAX_STREAMS": true,
+	}
+	for _, s := range Settings() {
+		if s.Advanced == basic[s.Key] {
+			t.Errorf("%s: Advanced = %v, want %v", s.Key, s.Advanced, !basic[s.Key])
+		}
+	}
+}

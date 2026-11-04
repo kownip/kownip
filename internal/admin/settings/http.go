@@ -36,6 +36,7 @@ type settingJSON struct {
 	Source          config.Source      `json:"source"`
 	Default         *any               `json:"default,omitempty"`
 	Writable        bool               `json:"writable"`
+	Advanced        bool               `json:"advanced"`
 	RestartRequired bool               `json:"restart_required"`
 	Minimum         *int               `json:"minimum,omitempty"`
 	Options         []string           `json:"options,omitempty"`
@@ -82,6 +83,7 @@ func toJSON(resolved []config.Resolved) configJSON {
 			Type:            r.Type,
 			Source:          r.Source,
 			Writable:        r.Writable,
+			Advanced:        r.Advanced,
 			RestartRequired: r.RestartRequired,
 			Description:     r.Description,
 		}
