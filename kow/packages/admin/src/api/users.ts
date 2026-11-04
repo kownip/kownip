@@ -12,8 +12,6 @@ type UserRoles = components['schemas']['UserRoles']
 type LibraryAccess = components['schemas']['LibraryAccess']
 
 export interface User extends AdminUser {
-  /** The newest session activity. The server does not report it yet, so it is usually absent. */
-  last_seen_at?: string
   role_ids: string[]
   /** Libraries granted to this user directly, apart from their roles. */
   library_ids: string[]

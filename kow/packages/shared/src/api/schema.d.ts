@@ -13,9 +13,35 @@ export interface paths {
         };
         /**
          * Health check
-         * @description Pings the database. Needs no credentials.
+         * @description Pings the database. Needs no credentials, and stays that way for the
+         *     life of v1: monitors and KOW may call it without signing in.
          */
         get: operations["getHealth"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/server": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Server name, version and spec version
+         * @description What a client shows before anyone signs in. `name` is the
+         *     `MOSS_SERVER_NAME` setting, an empty string when it is unset; a client
+         *     then shows `moss`. `version` is the moss build and `spec_version` the
+         *     version of this spec the server serves. Read-only: it says nothing
+         *     about libraries, users or the admin dashboard. It needs no credentials,
+         *     signed in or not.
+         */
+        get: operations["getServerInfo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -293,6 +319,78 @@ export interface paths {
          *     other library uses.
          */
         post: operations["createLibrary"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/import/preview": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Preview a bulk import of libraries from a folder
+         * @description Looks at the subfolders of `path`, one level down, and answers each as a
+         *     candidate library: its name (the folder name), its absolute `root_path`
+         *     (symlinks resolved, the value to send to `importLibraries`) and a guess
+         *     at its `kind`. Nothing is written.
+         *
+         *     The guess reads a bounded sample of the folder tree, never file
+         *     contents. Season folders and episode-numbered file names (`S01E02`,
+         *     `1x02`) mean `shows`; so do folders that hold only more folders with
+         *     video in them, and folders of many small video files. A folder of
+         *     folders that each hold a few video files is `movies`, and so are loose
+         *     large video files without episode numbers. `confidence` is `high`,
+         *     `medium` or `low` (a mixed folder is `low`), and `reason` says what the
+         *     guess rests on. `kind` is null when no video file was found.
+         *
+         *     `recommended` is false for folders an import should leave out by
+         *     default: hidden or `_`-prefixed folders, folders without video, and
+         *     folders already used as a library root (`existing_library`).
+         *
+         *     Like `listDirectories`, it names host directories, so it is
+         *     loopback-only (`403 loopback_only`) until accounts exist.
+         */
+        get: operations["previewLibraryImport"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/import": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Create several libraries at once
+         * @description Creates one library per item, each checked exactly as `createLibrary`
+         *     checks a single one. It is not all-or-nothing: a folder that fails does
+         *     not stop the others, and the answer holds one result per item, in
+         *     request order. `scan_interval_s` applies to every library created, with
+         *     the meaning it has on `createLibrary`.
+         *
+         *     A result is `created` (with the `library`), `exists` (another library
+         *     already uses the `root_path`) or `failed` (with an `error` code such as
+         *     `invalid_kind` or `invalid_root_path`). The status is 200 whatever the
+         *     mix of results, so a repeated import is safe. Nothing is scanned; start
+         *     scans with `startScan`.
+         *
+         *     The answer is 400 `invalid_items` when `items` is empty or holds more
+         *     than 200 folders.
+         */
+        post: operations["importLibraries"];
         delete?: never;
         options?: never;
         head?: never;
@@ -599,6 +697,57 @@ export interface paths {
          *     `listEpisodes`.
          */
         get: operations["listTitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{id}/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List the collections of a library
+         * @description Provider collections of a movies library (a film series), a page at a
+         *     time, ordered by name then id. Only collections holding at least
+         *     `min_items` movies are listed, so a one-film "collection" stays out.
+         *     A collection never spans libraries. The user must see the library; a
+         *     library they may not see answers 404.
+         */
+        get: operations["listCollections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a collection with its movies
+         * @description One collection and its members, oldest release first (movies without a
+         *     release date last). `items` lists the movies; `item_count` is their
+         *     number. A collection the user cannot see (its library is hidden from
+         *     them) answers 404.
+         */
+        get: operations["getCollection"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1037,11 +1186,34 @@ export interface paths {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
-                 *     registry names (`user.settings.subtitles.style`, ...; see
-                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference: `subtitle-style`, `appearance`
+                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
+                 *     in the same document), `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
+                 *     the playback document. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
+                 *
+                 *     `playback` is one document for the playback settings:
+                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
+                 *     It is opaque except for the three fields moss reads when it picks
+                 *     tracks for playback: `audio.language`, `subtitles.mode` and
+                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     other field, including `autoplay_next_episode`, is read by clients, not
+                 *     moss. Each field is optional.
+                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
+                 *       `original`, the language of the file's default audio track (no
+                 *       language when the file has none).
+                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
+                 *       chosen audio is not in `subtitles.language`; with no language they
+                 *       stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then this
+                 *     document field by field, then the older `audio-language` and
+                 *     `subtitle-language` keys for a language the document leaves out, then
+                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     field of the wrong type or value, or no `version` of at least 1) is
+                 *     ignored by playback, which uses the next source instead.
                  */
                 key: string;
             };
@@ -1057,9 +1229,12 @@ export interface paths {
          * Save one of the signed-in user's preferences
          * @description Replaces what was stored. `value` must be a JSON object with a
          *     whole-number `version` of at least 1, and no larger than 8 KiB for
-         *     `subtitle-style`. moss checks only that; the client that owns the
+         *     `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
+         *     for the language keys. moss checks only that; the client that owns the
          *     document defines the rest, so the shape can change without a moss
-         *     release.
+         *     release. The fields of `playback` that moss reads are described on the
+         *     `key` parameter; moss does not check their values when it stores them,
+         *     and playback ignores a document whose fields it cannot use.
          */
         put: operations["putPreference"];
         post?: never;
@@ -1382,7 +1557,14 @@ export interface components {
             display_name: string;
             is_admin: boolean;
         };
-        /** @description A user as an administrator sees it. Never carries credentials. */
+        /**
+         * @description A user as an administrator sees it. Never carries credentials.
+         *     `last_seen_at` is the newest `last_seen_at` of the user's sessions
+         *     (revoked ones included), null if the user never signed in. `role_ids`
+         *     and `library_ids` are the direct grants: a role's libraries reach the
+         *     user through the role, not here. A user with no role and no grant sees
+         *     no library (default deny).
+         */
         AdminUser: {
             id: string;
             username: string;
@@ -1393,12 +1575,22 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+            /** Format: date-time */
+            last_seen_at: string | null;
+            role_ids: string[];
+            library_ids: string[];
         };
+        /**
+         * @description A named group of users. `member_count` is the users holding the role;
+         *     `library_ids` are the libraries granted to it.
+         */
         Role: {
             id: string;
             name: string;
             /** Format: date-time */
             created_at: string;
+            member_count: number;
+            library_ids: string[];
         };
         UserRoles: {
             role_ids: string[];
@@ -1468,7 +1660,67 @@ export interface components {
             kind: "movies" | "shows";
             /** @description Absolute path to an existing directory. */
             root_path: string;
+            /**
+             * @description Left out, the library gets the server's default for new libraries
+             *     (`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).
+             *     Sent as 0, it gets manual scans whatever the default is.
+             */
             scan_interval_s?: components["schemas"]["ScanInterval"];
+        };
+        LibraryImportItem: {
+            name: string;
+            /** @enum {string} */
+            kind: "movies" | "shows";
+            /** @description Absolute path to an existing directory. */
+            root_path: string;
+        };
+        LibraryImport: {
+            items: components["schemas"]["LibraryImportItem"][];
+            /** @description Applies to every library created; see `LibraryCreate`. */
+            scan_interval_s?: components["schemas"]["ScanInterval"];
+        };
+        LibraryImportResult: {
+            results: {
+                name: string;
+                root_path: string;
+                /** @enum {string} */
+                status: "created" | "exists" | "failed";
+                library?: components["schemas"]["Library"];
+                error?: {
+                    code: string;
+                    message: string;
+                };
+            }[];
+        };
+        LibraryImportPreview: {
+            /** @description The folder, cleaned and symlink-resolved. */
+            path: string;
+            /** @description True when the folder has more subfolders than were listed. */
+            truncated: boolean;
+            items: {
+                /** @description The folder name, the suggested library name. */
+                name: string;
+                root_path: string;
+                /**
+                 * @description The guessed kind; null when no video file was found.
+                 * @enum {string|null}
+                 */
+                kind: "movies" | "shows" | null;
+                /**
+                 * @description Left out when `kind` is null.
+                 * @enum {string}
+                 */
+                confidence?: "high" | "medium" | "low";
+                /** @description What the guess rests on, for people. */
+                reason: string;
+                existing_library: {
+                    id: string;
+                    name: string;
+                } | null;
+                recommended: boolean;
+                /** @description Why the folder is not recommended. */
+                note?: string;
+            }[];
         };
         /**
          * @description Fields that can be changed after a library is created. `kind` and
@@ -1496,7 +1748,11 @@ export interface components {
          *     reported in `result.failed` / `result.failed_total` and do not change
          *     the state, so a scan in which every file failed is still `completed`;
          *     `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
-         *     the scan went. Only a fatal error fails a job. `failed` means the job
+         *     the scan went. `ok` means no failure; `partial` means some failed and
+         *     some succeeded; `all_failed` means `failed_total` is above zero and no
+         *     file succeeded. A scan that only hit walk errors and handled no file
+         *     is `all_failed` too. Clients show failed files from the result, not
+         *     from the state. Only a fatal error fails a job. `failed` means the job
          *     itself could not run to the end (an error such as a missing root, or a
          *     crash). `canceled` means the job was canceled before or while running.
          *
@@ -1665,10 +1921,21 @@ export interface components {
             default?: number | string;
             /** @description Whether `patchConfig` accepts this key. */
             writable: boolean;
+            /**
+             * @description Whether a settings screen should hide this key until the person
+             *     asks for advanced settings. False for the few keys an operator
+             *     changes in normal use (the metadata key, the transcode work folder,
+             *     the stream limit, the server name, the playback and metadata
+             *     defaults and the default scan interval); true for the rest. A client that does not
+             *     know a key should still follow this flag.
+             */
+            advanced: boolean;
             /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today. */
             restart_required: boolean;
             /** @description Only on `integer` rows. The smallest accepted value. */
             minimum?: number;
+            /** @description Only on `integer` rows that have a ceiling. The largest accepted value. */
+            maximum?: number;
             /** @description Only on `enum` rows. The accepted values. */
             options?: string[];
             /** @description One sentence for a settings screen. */
@@ -1677,6 +1944,19 @@ export interface components {
         /**
          * @description A partial set of writable settings. Send only the keys to change. `null`
          *     resets a key to its environment value or default.
+         *
+         *     The playback defaults (`MOSS_SUBTITLE_DEFAULT_LANGUAGE`,
+         *     `MOSS_SUBTITLE_DEFAULT_MODE`, `MOSS_AUDIO_DEFAULT_LANGUAGE`,
+         *     `MOSS_AUDIO_USE_DEFAULT_TRACK`, `MOSS_RESUME_MIN_PERCENT`,
+         *     `MOSS_RESUME_MAX_PERCENT`) apply at once. They are defaults only:
+         *     a playback request that names its own `preferences` (`subtitle_mode`,
+         *     `audio_languages`, `subtitle_languages`) overrides the track defaults,
+         *     and an omitted `subtitle_mode` takes `MOSS_SUBTITLE_DEFAULT_MODE`. The
+         *     resume and watched percentages change how `/items/{id}/progress` and
+         *     playback start read a title's saved position. A signed-in user's saved
+         *     `playback` document and their `audio-language` and `subtitle-language`
+         *     preferences (`/me/preferences/{key}`) override these defaults for that
+         *     user, field by field. A request's own `preferences` override both.
          */
         ConfigPatch: {
             /** @description Jobs of one kind (scan, metadata) that run at once. */
@@ -1691,6 +1971,33 @@ export interface components {
             MOSS_TRANSCODE_MAX_CONCURRENT?: number | null;
             /** @description How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change. */
             MOSS_PLAYBACK_LINK_TTL?: string | null;
+            /** @description ISO 639-1 language for subtitles when a request names none; `none` for no language. */
+            MOSS_SUBTITLE_DEFAULT_LANGUAGE?: string | null;
+            /**
+             * @description When subtitles show by default. `off`; `forced_only` for forced
+             *     subtitles in the audio language; `foreign_only` when the audio is not in
+             *     the subtitle language (no subtitle language means off); `always`.
+             * @enum {string|null}
+             */
+            MOSS_SUBTITLE_DEFAULT_MODE?: "off" | "forced_only" | "foreign_only" | "always" | null;
+            /** @description ISO 639-1 language for audio when a request names none; `none` for no language. */
+            MOSS_AUDIO_DEFAULT_LANGUAGE?: string | null;
+            /**
+             * @description When no preferred language matches, take the file's default audio track (`true`) or the first audio track (`false`).
+             * @enum {string|null}
+             */
+            MOSS_AUDIO_USE_DEFAULT_TRACK?: "true" | "false" | null;
+            /** @description A title resumes only from a saved position at least this percent of its length. 0 resumes any position. */
+            MOSS_RESUME_MIN_PERCENT?: number | null;
+            /** @description A position at or above this percent of the length counts as watched. */
+            MOSS_RESUME_MAX_PERCENT?: number | null;
+            /** @description The name of this server, shown on the admin dashboard. Empty for none. */
+            MOSS_SERVER_NAME?: string | null;
+            /**
+             * @description The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs.
+             * @enum {string|null}
+             */
+            MOSS_LIBRARY_SCAN_INTERVAL?: "manual" | "15m" | "1h" | "6h" | "24h" | null;
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
@@ -2012,6 +2319,32 @@ export interface components {
             /** Format: date-time */
             added_at: string;
         };
+        /**
+         * @description A provider's collection of movies within one library. `source` is
+         *     `provider` for now (manual collections are not built). Overview and
+         *     artwork are null until a provider supplies them; the TMDB collection
+         *     overview is not fetched yet.
+         */
+        Collection: {
+            id: string;
+            library_id: string;
+            /** @enum {string} */
+            source: "provider";
+            name: string;
+            overview: string | null;
+            poster_url: string | null;
+            backdrop_url: string | null;
+            item_count: number;
+        };
+        CollectionDetail: components["schemas"]["Collection"] & {
+            /** @description The movies, oldest release first. */
+            items: {
+                id: string;
+                title: string;
+                year: number | null;
+                release_date: string | null;
+            }[];
+        };
         Movie: {
             id: string;
             library_id: string;
@@ -2034,6 +2367,8 @@ export interface components {
             production_countries: components["schemas"]["StringList"];
             spoken_languages: components["schemas"]["StringList"];
             collection_name: string;
+            /** @description The id of the movie's collection (`getCollection`), null when the provider names none. */
+            collection_id?: string | null;
             /** @description How the metadata match was made. */
             match_status: string;
             external_ids: components["schemas"]["ExternalIds"];
@@ -2274,6 +2609,14 @@ export interface components {
             resume_position_ms: number | null;
             next_episode: null | components["schemas"]["NextEpisode"];
         };
+        ServerInfo: {
+            /** @description The `MOSS_SERVER_NAME` setting; empty when unset. */
+            name: string;
+            /** @description The moss build version, or `dev`. */
+            version: string;
+            /** @description info.version of the spec this server serves. */
+            spec_version: string;
+        };
         Preference: {
             key: string;
             /** @description The saved document. It has a `version`; everything else belongs to the client. */
@@ -2507,6 +2850,8 @@ export interface components {
             };
             /** @description The running binary. Always present. */
             server: {
+                /** @description The server name from `MOSS_SERVER_NAME`; empty when none is set. */
+                name: string;
                 /** @description Build version, or `dev`. */
                 version: string;
                 /** @description `info.version` of the OpenAPI spec this build serves. */
@@ -2830,6 +3175,26 @@ export interface operations {
             503: components["responses"]["Unhealthy"];
         };
     };
+    getServerInfo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The server information. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["ServerInfo"];
+                };
+            };
+        };
+    };
     getMetrics: {
         parameters: {
             query?: never;
@@ -3104,6 +3469,90 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
+        };
+    };
+    previewLibraryImport: {
+        parameters: {
+            query: {
+                /** @description Absolute path of the folder whose subfolders are offered. */
+                path: string;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The candidates, sorted by folder name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryImportPreview"];
+                };
+            };
+            /**
+             * @description The path is missing or invalid (`invalid_path`), or it is not a
+             *     directory (`not_a_directory`).
+             */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /**
+             * @description `permission_denied` when the folder cannot be read, or
+             *     `loopback_only` when the request comes from a non-loopback address.
+             */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The path does not exist (`path_not_found`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    importLibraries: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["LibraryImport"];
+            };
+        };
+        responses: {
+            /** @description One result per item. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryImportResult"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getLibrary: {
@@ -3582,6 +4031,64 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listCollections: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Collections with fewer movies are left out. */
+                min_items?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Collection"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getCollection: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The collection. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CollectionDetail"];
+                };
+            };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
         };
@@ -4167,11 +4674,34 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
-                 *     registry names (`user.settings.subtitles.style`, ...; see
-                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference: `subtitle-style`, `appearance`
+                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
+                 *     in the same document), `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
+                 *     the playback document. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
+                 *
+                 *     `playback` is one document for the playback settings:
+                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
+                 *     It is opaque except for the three fields moss reads when it picks
+                 *     tracks for playback: `audio.language`, `subtitles.mode` and
+                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     other field, including `autoplay_next_episode`, is read by clients, not
+                 *     moss. Each field is optional.
+                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
+                 *       `original`, the language of the file's default audio track (no
+                 *       language when the file has none).
+                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
+                 *       chosen audio is not in `subtitles.language`; with no language they
+                 *       stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then this
+                 *     document field by field, then the older `audio-language` and
+                 *     `subtitle-language` keys for a language the document leaves out, then
+                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     field of the wrong type or value, or no `version` of at least 1) is
+                 *     ignored by playback, which uses the next source instead.
                  */
                 key: string;
             };
@@ -4206,11 +4736,34 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
-                 *     registry names (`user.settings.subtitles.style`, ...; see
-                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference: `subtitle-style`, `appearance`
+                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
+                 *     in the same document), `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
+                 *     the playback document. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
+                 *
+                 *     `playback` is one document for the playback settings:
+                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
+                 *     It is opaque except for the three fields moss reads when it picks
+                 *     tracks for playback: `audio.language`, `subtitles.mode` and
+                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     other field, including `autoplay_next_episode`, is read by clients, not
+                 *     moss. Each field is optional.
+                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
+                 *       `original`, the language of the file's default audio track (no
+                 *       language when the file has none).
+                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
+                 *       chosen audio is not in `subtitles.language`; with no language they
+                 *       stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then this
+                 *     document field by field, then the older `audio-language` and
+                 *     `subtitle-language` keys for a language the document leaves out, then
+                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     field of the wrong type or value, or no `version` of at least 1) is
+                 *     ignored by playback, which uses the next source instead.
                  */
                 key: string;
             };
@@ -4258,11 +4811,34 @@ export interface operations {
             header?: never;
             path: {
                 /**
-                 * @description The preference: `subtitle-style`, `audio-language` or
-                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
-                 *     registry names (`user.settings.subtitles.style`, ...; see
-                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 * @description The preference: `subtitle-style`, `appearance`
+                 *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
+                 *     in the same document), `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
+                 *     the playback document. The user settings registry names
+                 *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+                 *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
+                 *
+                 *     `playback` is one document for the playback settings:
+                 *     `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
+                 *     It is opaque except for the three fields moss reads when it picks
+                 *     tracks for playback: `audio.language`, `subtitles.mode` and
+                 *     `subtitles.language`. Those are the only fields moss acts on. Every
+                 *     other field, including `autoplay_next_episode`, is read by clients, not
+                 *     moss. Each field is optional.
+                 *     - `audio.language` and `subtitles.language`: an ISO 639 code, or
+                 *       `original`, the language of the file's default audio track (no
+                 *       language when the file has none).
+                 *     - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
+                 *       chosen audio is not in `subtitles.language`; with no language they
+                 *       stay off) or `always`.
+                 *     Playback takes the request's own `preferences` first, then this
+                 *     document field by field, then the older `audio-language` and
+                 *     `subtitle-language` keys for a language the document leaves out, then
+                 *     the server defaults. A document moss cannot read (not an object, a
+                 *     field of the wrong type or value, or no `version` of at least 1) is
+                 *     ignored by playback, which uses the next source instead.
                  */
                 key: string;
             };

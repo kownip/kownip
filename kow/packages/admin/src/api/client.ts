@@ -3,6 +3,11 @@ import { ApiError, request, type components, type paths } from '@kow/shared'
 export type Library = components['schemas']['Library']
 export type LibraryCreate = components['schemas']['LibraryCreate']
 export type LibraryPatch = components['schemas']['LibraryPatch']
+export type DirectoryListing = components['schemas']['DirectoryListing']
+export type LibraryImport = components['schemas']['LibraryImport']
+export type LibraryImportPreview = components['schemas']['LibraryImportPreview']
+export type LibraryImportCandidate = LibraryImportPreview['items'][number]
+export type LibraryImportResults = components['schemas']['LibraryImportResult']
 
 type OkJson<T> = T extends { responses: { 200: { content: { 'application/json': infer B } } } }
   ? B
@@ -76,6 +81,14 @@ export function listTitles(library: Pick<Library, 'id'>, page: { q?: string; cur
 }
 export const createLibrary = (input: LibraryCreate) =>
   request<Library>('/api/v1/libraries', { method: 'POST', body: input })
+/** The subdirectories of a host folder; omit `path` for `/`. Loopback-only until accounts exist. */
+export const listDirectories = (path?: string) =>
+  request<DirectoryListing>(`/api/v1/admin/fs${path ? `?path=${encodeURIComponent(path)}` : ''}`)
+/** The subfolders of `path` as candidate libraries, each with a guessed kind. Writes nothing. */
+export const previewLibraryImport = (path: string) =>
+  request<LibraryImportPreview>(`/api/v1/libraries/import/preview?path=${encodeURIComponent(path)}`)
+export const importLibraries = (input: LibraryImport) =>
+  request<LibraryImportResults>('/api/v1/libraries/import', { method: 'POST', body: input })
 export const listJobs = () => request<JobList>('/api/v1/jobs')
 export const getJob = (id: string) => request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`)
 export const scanLibrary = (id: string) =>

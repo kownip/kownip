@@ -25,6 +25,7 @@ import {
   ErrorIcon,
   FilterIcon,
   GearIcon,
+  LibraryIcon,
   RefreshIcon,
   ScanIcon,
   SelectAllIcon,
@@ -40,6 +41,7 @@ import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { CreateLibraryDrawer } from './CreateLibraryDrawer'
+import { ImportLibrariesDrawer } from './ImportLibrariesDrawer'
 import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
 import { ActivityPanel, JobsPanel } from './LibraryPanels'
@@ -123,6 +125,7 @@ export function Libraries() {
   const [picked, setPicked] = useState<string | undefined>()
   const [open, setOpen] = useState<{ id: string; mode: DrawerMode } | null>(null)
   const [adding, setAdding] = useState(false)
+  const [importing, setImporting] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
   const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
   const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])
@@ -519,6 +522,15 @@ export function Libraries() {
             <AddIcon />
             <Tip>Add library</Tip>
           </button>
+          <button
+            type="button"
+            className="icon-btn add-btn"
+            aria-label="Import libraries from a folder"
+            onClick={() => setImporting(true)}
+          >
+            <LibraryIcon />
+            <Tip>Import libraries from a folder</Tip>
+          </button>
         </ToolGroup>
         <ToolDivider />
         <ToolGroup>
@@ -654,6 +666,13 @@ export function Libraries() {
             </div>
           )}
         </ConfirmDialog>
+      )}
+
+      {importing && (
+        <ImportLibrariesDrawer
+          onClose={() => setImporting(false)}
+          onImported={(n) => toast(`Added ${n} ${n === 1 ? 'library' : 'libraries'}.`)}
+        />
       )}
 
       {adding && (

@@ -65,4 +65,21 @@
 .list-page .saved { color: var(--positive); font-size: var(--fs-md); }
 .list-page .field-hint { color: var(--faint); font-size: var(--fs-sm); }
 .list-page .form-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
+/* folder picker and bulk import drawer */
+.list-page .folder-picker { display: grid; gap: 10px; }
+.list-page .folder-go { display: flex; gap: 8px; }
+.list-page .folder-go input { flex: 1; min-width: 0; height: var(--control-height); padding: 0 12px; border-radius: 10px; border: 1px solid var(--control); background: var(--surface); color: var(--text); }
+.list-page .folder-here { display: flex; align-items: center; gap: 10px; }
+.list-page .folder-path { overflow-wrap: anywhere; color: var(--muted); font-size: var(--fs-md); }
+.list-page .folder-list { list-style: none; display: grid; max-height: 320px; overflow-y: auto; border: 1px solid var(--rule); border-radius: var(--radius-nested); }
+.list-page .folder-list li { border-top: 1px solid var(--rule); }
+.list-page .folder-list li:first-child { border-top: 0; }
+.list-page .folder-list li.drawer-note { padding: 12px; }
+.list-page .folder-entry { width: 100%; padding: 9px 12px; text-align: left; background: none; border: 0; color: var(--text); cursor: pointer; }
+.list-page .folder-entry:hover, .list-page .folder-entry:focus-visible { background: var(--control); }
+.list-page .edit-form label.check { display: flex; align-items: center; gap: 10px; color: var(--text); }
+.list-page .edit-form label.check input[type="checkbox"] { height: auto; width: 16px; padding: 0; flex: none; }
+.list-page .edit-form label.check input:not([type="checkbox"]) { flex: 1; min-width: 0; }
+.list-page .import-rows { list-style: none; display: grid; gap: 8px; }
+.list-page .import-row { display: grid; gap: 8px; padding: 10px 12px; }
 }

@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useToast, ApiError } from '@kow/shared'
-import { type Library, type Title, type TitlesPage, cancelJob, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, listJobs, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { type Library, type Title, type TitlesPage, cancelJob, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 
@@ -126,6 +126,33 @@ export function useCreateLibrary() {
       void queryClient.invalidateQueries({ queryKey: ['libraries'] })
       void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
     },
+  })
+}
+
+/** Add many libraries at once. On success the libraries list and the dashboard refetch. */
+export function useImportLibraries() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: importLibraries,
+    onSuccess: () => {
+      void queryClient.invalidateQueries({ queryKey: ['libraries'] })
+      void queryClient.invalidateQueries({ queryKey: ['dashboard'] })
+    },
+  })
+}
+
+/** One host folder's subdirectories, for the folder picker. */
+export function useDirectories(path: string | undefined) {
+  return useQuery({ queryKey: ['directories', path ?? '/'], queryFn: () => listDirectories(path) })
+}
+
+/** The candidate libraries under `path`; idle until a folder is chosen. */
+export function useLibraryImportPreview(path: string | undefined) {
+  return useQuery({
+    queryKey: ['library-import-preview', path],
+    queryFn: () => previewLibraryImport(path as string),
+    enabled: path !== undefined,
+    gcTime: 0,
   })
 }
 
