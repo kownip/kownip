@@ -1,0 +1,21 @@
+/* A large glass panel over the page, like an image preview. Tokens only; content styles live with the page that fills it. */
+.preview-backdrop { position: fixed; inset: 0; z-index: 50; background: var(--scrim); animation: preview-fade var(--dur-fast) var(--ease-out); }
+.preview { position: fixed; z-index: 51; inset: var(--stage-inset-y) var(--stage-inset-x); display: flex; flex-direction: column; overflow: hidden; animation: preview-in var(--dur-base) var(--ease-out); }
+.preview:focus { outline: 0; }
+.preview:focus-visible { outline: 2px solid var(--text); outline-offset: -2px; }
+.preview-head { display: flex; align-items: center; justify-content: space-between; gap: 12px; min-height: 64px; padding: 12px 12px 12px 32px; flex: none; border-bottom: 1px solid var(--surface-line); }
+.preview-head h2 { margin: 0; font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -0.01em; overflow-wrap: anywhere; }
+.preview-close { flex: none; }
+.preview-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 16px 32px 32px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
+
+/* A phone has no room to float: the preview fills the screen and drops its frame. */
+@media (max-width: 520px) {
+  .preview { inset: 0; }
+  .preview[data-material="sheet"] { border-radius: 0; border-width: 0; }
+  .preview-head { padding-left: 16px; }
+  .preview-body { padding-inline: 16px; }
+}
+
+@keyframes preview-in { from { transform: scale(0.97); opacity: 0; } }
+@keyframes preview-fade { from { opacity: 0; } }
+@media (prefers-reduced-motion: reduce) { .preview, .preview-backdrop { animation: none; } }

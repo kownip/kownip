@@ -1,0 +1,229 @@
+:where(html[data-shell]) {
+.app { position: relative; z-index: 1; display: grid; grid-template-columns: var(--rail, var(--rail-w)) minmax(0, 1fr); grid-template-rows: auto minmax(0, 1fr); height: 100svh; }
+.app.anim { transition: grid-template-columns var(--dur-base) var(--ease-out); }
+.app[data-rail="open"] { --rail: var(--rail-w-open); }
+
+/* the page scrolls inside the canvas; the top 28px fades out so no text reaches the header */
+.canvas { grid-row: 2; grid-column: 2; min-width: 0; min-height: 0; overflow-y: auto; padding: 20px var(--pad) 40px; -webkit-mask-image: linear-gradient(#0000, #000 28px); mask-image: linear-gradient(#0000, #000 28px); } /* taste-skill-ignore: mask fade, not a fill */
+
+@media (max-width: 860px) {
+  .app { display: flex; flex-direction: column; }
+  /* The header floats over the canvas on a phone, so the canvas leaves room for it at the top. */
+  .canvas { flex: 1; padding: calc(var(--header-h) + 24px) var(--gap) calc(104px + env(safe-area-inset-bottom, 0px)); -webkit-mask-image: none; mask-image: none; overflow-x: hidden; scrollbar-width: none; }
+  .canvas::-webkit-scrollbar { display: none; }
+}
+@media (max-width: 480px) {
+  .canvas { padding-bottom: calc(92px + env(safe-area-inset-bottom, 0px)); }
+}
+
+.page { animation: page-in var(--dur-base) var(--ease-out); }
+
+
+/* boxless: items sit on the backdrop; the current page and the hovered item get a small glass box */
+.rail { grid-row: 2; grid-column: 1; position: relative; z-index: 2; min-width: 0; margin: 8px 0 0; padding: 12px 0 0; border-right: 1px solid var(--mat-rail-line); }
+.rail-list { list-style: none; margin: 0; padding: 0; display: flex; flex-direction: column; gap: 6px; width: 100%; }
+.rail-list li.gap { height: 1px; width: 20px; margin: 10px auto; background: var(--glass-line); }
+.rail-list a { position: relative; display: grid; place-items: center; height: 44px; margin: 0 12px 0 var(--pad); border: 1px solid transparent; border-radius: var(--radius-chrome); color: var(--muted); transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
+.rail-list a:hover { color: var(--text); background: var(--mat-chrome-live, var(--mat-control-fill)) var(--mat-chrome-solid, var(--mat-control-fallback)); -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none); backdrop-filter: var(--mat-chrome-live, var(--mat-control-blur)) var(--mat-chrome-solid, none); border-color: var(--mat-control-line); box-shadow: inset 0 1px 0 var(--mat-control-edge); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
+.rail-list a[aria-current="page"] { color: var(--accent); }
+/* A drag down the rail scrubs the lens, so it must not select text or start dragging a link. */
+.rail { -webkit-user-select: none; user-select: none; -webkit-touch-callout: none; }
+.rail-list a { -webkit-user-drag: none; }
+/* The current page is one capsule that slides down the rail to the chosen tab, as the phone bar's slides across. */
+.rail-pill { display: block; position: absolute; top: 0; left: 0; width: calc(100% - var(--pad) - 12px); height: var(--pill-h, 0); border: 1px solid var(--mat-rail-line); border-radius: var(--mat-rail-radius); background: var(--mat-chrome-live, rgba(255, 255, 255, 0.14)) var(--mat-chrome-solid, var(--mat-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-rail-edge); translate: var(--pad) var(--pill-y, 0); opacity: var(--pill-on, 0); scale: 1; pointer-events: none; }
+.rail[data-ready] .rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), height var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
+.rail-list svg { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.rail-list .lbl { display: none; }
+.rail-list li.more { display: none; }
+.rail-list .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft), visibility 0s var(--dur-fast); z-index: 30; }
+.rail-list a:hover .tip, .rail-list a:focus-visible .tip { opacity: 1; visibility: visible; transition-delay: 0s; }
+
+.app[data-rail="open"] .rail-list a { display: flex; justify-content: flex-start; gap: 12px; padding: 0 13px; }
+/* The label shrinks to fit the open rail (--len is its character count, set on the element) instead of clipping. The sum is the room beside the icon: the rail less the margins, padding, border, icon and gap. */
+.app[data-rail="open"] .rail-list .lbl { display: block; font-size: clamp(var(--fs-xs), calc((var(--rail-w-open) - var(--pad) - 52px - var(--icon)) / var(--len, 12) / 0.56), var(--fs-base)); font-weight: 500; white-space: nowrap; }
+.app[data-rail="open"] .rail-list .tip { display: none; }
+.app[data-rail="open"] .rail-list li.gap { width: calc(100% - var(--pad) - 12px); margin-left: var(--pad); margin-right: 12px; }
+
+/* Dragging down the rail with a mouse: the capsule is a lens (see Sidebar.tsx), placed per frame so it does
+   not ease, with each tab magnified and tinted by --mag, as on the phone. */
+@media (min-width: 861px) {
+  .rail { -webkit-user-select: none; user-select: none; }
+  .rail[data-scrub] { cursor: grabbing; }
+  .rail[data-scrub] .rail-pill { scale: 1.1 1.14; transform: scale(var(--pill-sx, 1), var(--pill-sy, 1)); transition: scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); } /* material-allow: the scrub lens, a lens over the rail, not a material role */
+  .rail[data-scrub] .rail-list a { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); scale: calc(1 + var(--mag, 0) * 0.14); transition: none; background: none; border-color: transparent; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+  .rail[data-scrub] .rail-list svg { scale: calc(1 + var(--mag, 0) * 0.16); }
+  .rail-list svg { transition: scale var(--dur-base) var(--ease-elastic); }
+}
+
+/* The toggle sits at the foot of the rail, in the same box as a destination. */
+@media (min-width: 861px) {
+  .rail { display: flex; flex-direction: column; }
+  /* The wide rail is a boxless column, not a floating bar: only the phone bar paints the rail role. */
+  .rail[data-material="rail"] { border: 0; border-right: 1px solid var(--mat-rail-line); border-radius: 0; background: none; box-shadow: none; -webkit-backdrop-filter: none; backdrop-filter: none; }
+}
+.rail-toggle { position: relative; display: grid; place-items: center; height: 44px; margin: auto 12px 16px var(--pad); padding: 0; border: 1px solid transparent; border-radius: var(--radius-chrome); background: none; color: var(--muted); font: inherit; cursor: pointer; transition: color var(--dur-fast) var(--ease-soft), background-color var(--dur-fast) var(--ease-soft); }
+.rail-toggle:hover { color: var(--text); background: var(--mat-control-fill); -webkit-backdrop-filter: var(--mat-control-blur); backdrop-filter: var(--mat-control-blur); border-color: var(--mat-control-line); box-shadow: inset 0 1px 0 var(--mat-control-edge); } /* material-allow: control's lit state, MATERIALS.md keeps it with the component */
+.rail-toggle:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+.rail-toggle svg { width: var(--icon); height: var(--icon); flex: none; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+/* The chevrons point left while the rail is wide ("collapse") and turn half a turn to point right when it is
+   narrow ("expand"), with a small overshoot so the turn lands softly. */
+.rail-toggle svg { transition: rotate var(--dur-slow) var(--ease-overshoot); }
+.rail-toggle[aria-expanded="false"] svg { rotate: 180deg; }
+.rail-toggle .tip { position: absolute; left: calc(100% + 8px); top: 50%; transform: translateY(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); }
+.rail-toggle:hover .tip, .rail-toggle:focus-visible .tip { opacity: 1; visibility: visible; }
+/* Wide rail: the same 13px inset as a destination, so the toggle lines up under the nav icons. No label, so
+   unlike a destination it keeps its tooltip in the wide state: that is the only visible wording it has. */
+.app[data-rail="open"] .rail-toggle { display: flex; align-items: center; justify-content: flex-start; gap: 12px; padding: 0 13px; }
+/* Wide rail: hovering or focusing the toggle fades in "Collapse" beside the chevrons, in the label type of a destination. */
+.rail-toggle .hint { font-size: var(--fs-base); font-weight: 500; white-space: nowrap; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.rail-toggle:hover .hint, .rail-toggle:focus-visible .hint { opacity: 1; }
+
+/* phone: a floating glass tab bar with five destinations; the current one in its own capsule */
+@media (max-width: 860px) {
+  .rail { position: fixed; left: 12px; right: 12px; bottom: calc(12px + env(safe-area-inset-bottom, 0px)); height: 68px; margin: 0; padding: 6px; z-index: 20; }
+  /* The phone bar is the one place the rail role paints a box; its shape is wider than the token. */
+  .rail[data-material="rail"] { border-radius: 34px; }
+  .rail-list { flex-direction: row; justify-content: space-around; align-items: stretch; gap: 2px; margin: 0; width: auto; flex: 1; }
+  .rail-list li { flex: 1; }
+  .rail-list li.gap, .rail-list li.secondary, .rail-list li.exit { display: none; }
+  .app .rail-toggle { display: none; }
+  .rail-list li.more { display: block; }
+  .app .rail-list a, .app[data-rail="open"] .rail-list a { display: grid; grid-template-columns: minmax(0, 1fr); place-items: initial; align-content: center; gap: 3px; width: 100%; height: 54px; margin: 0; padding: 0 0 3px; border: 1px solid transparent; border-radius: 27px; background: none; -webkit-backdrop-filter: none; backdrop-filter: none; box-shadow: none; }
+  /* The capsule is the .rail-pill, which Sidebar slides under the active link; the link itself only
+     brightens. */
+  .app .rail-list a[aria-current="page"], .app[data-rail="open"] .rail-list a[aria-current="page"] { color: var(--accent); }
+  .rail-pill { display: block; position: absolute; top: 6px; left: 0; width: var(--pill-w, 0); height: 54px; border: 1px solid var(--mat-control-edge); border-radius: 27px; background: var(--mat-chrome-live, rgba(255, 255, 255, 0.16)) var(--mat-chrome-solid, var(--mat-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-control-edge); translate: var(--pill-x, 0) 0; opacity: var(--pill-on, 0); pointer-events: none; }
+  .rail[data-ready] .rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
+  .rail-list a { transition: color var(--dur-base) var(--ease-soft); }
+  /* Scrubbing: the capsule becomes a lens. It rises out of the bar, follows the finger without easing
+     (only its size is animated), and the tab under it is magnified and the rest quiet down. */
+  .rail { touch-action: none; -webkit-touch-callout: none; -webkit-user-select: none; user-select: none; }
+  .rail-list a { -webkit-touch-callout: none; -webkit-user-drag: none; }
+  .rail-pill { scale: 1; }
+  .rail[data-ready] .rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
+  .rail[data-scrub] .rail-pill {
+    scale: 1.32 1.5;
+    transform: scale(var(--pill-sx, 1), var(--pill-sy, 1));
+    transition: scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft);
+    background: rgba(255, 255, 255, 0.1);
+    border-color: rgba(255, 255, 255, 0.4);
+    -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); /* material-allow: the scrub lens, a lens over the bar, not a material role */
+    backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); /* material-allow: the scrub lens, a lens over the bar, not a material role */
+    box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 14px 32px -10px rgba(0, 0, 0, 0.65);
+  }
+  .rail-list svg { transition: scale var(--dur-base) var(--ease-elastic); }
+  .rail-list a { transition: color var(--dur-base) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
+  /* While scrubbing, each tab is magnified and tinted by --mag (0 to 1, set per frame from how near the lens
+     is), so the size follows the lens smoothly instead of switching tab by tab. Letting go eases it back
+     with the same bounce. */
+  .rail[data-scrub] .rail-list a { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); scale: calc(1 + var(--mag, 0) * 0.32); transition: none; }
+  .rail[data-scrub] .rail-list a svg { scale: calc(1 + var(--mag, 0) * 0.12); transition: none; }
+  .rail-list svg { width: 24px; height: 24px; margin: 0 auto; }
+  .rail-list .lbl, .app[data-rail="open"] .rail-list .lbl { display: block; font-size: 13px; line-height: 12px; font-weight: 500; text-align: center; }
+  .rail-list .tip, .app[data-rail="open"] .rail-list .tip { display: none; }
+}
+
+/* Scrolling down fades the tab bar out with the header; scrolling up brings both back. It stays while
+   one of its tabs has focus. Hidden, it cannot be tapped. */
+@media (max-width: 860px) {
+  .rail { transition: opacity var(--dur-base) var(--ease-soft), visibility 0s; }
+  .app[data-header="hidden"] .rail:not(:focus-within) { opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-base) var(--ease-soft), visibility 0s var(--dur-base); }
+}
+@media (max-width: 860px) and (prefers-reduced-motion: reduce) { .rail { transition: none !important; } }
+
+/* A real phone: the same bar a step smaller. Wider mobile widths keep the sizes above. */
+@media (max-width: 480px) {
+  .rail { left: 10px; right: 10px; bottom: calc(10px + env(safe-area-inset-bottom, 0px)); height: 60px; padding: 5px; }
+  .rail[data-material="rail"] { border-radius: 30px; }
+  .app .rail-list a, .app[data-rail="open"] .rail-list a { height: 48px; padding-bottom: 2px; border-radius: 24px; gap: 2px; }
+  .rail-pill { top: 5px; height: 48px; border-radius: 24px; }
+  .rail-list svg { width: 21px; height: 21px; }
+  .rail-list .lbl, .app[data-rail="open"] .rail-list .lbl { font-size: 11.5px; line-height: 12px; }
+}
+
+/* Narrow phones (a 320 to 360px screen): the bar gives up its side margin and its label size so five
+   tabs fit without clipping "Dashboard". */
+@media (max-width: 360px) {
+  .rail { left: 6px; right: 6px; padding: 4px; }
+  .rail-pill { top: 4px; }
+  .rail-list svg { width: 20px; height: 20px; }
+  .rail-list .lbl, .app[data-rail="open"] .rail-list .lbl { font-size: 10.5px; letter-spacing: -0.01em; }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .rail-pill { transition: none !important; }
+  .rail-toggle svg, .rail-toggle .hint { transition: none !important; }
+}
+
+/* Wide rail: click a tab under the pointer and its hover box clears first (a quick fade); the capsule then waits
+   for that fade before it travels. Only translate and height wait (the first two of the capsule's transitions). */
+@media (min-width: 861px) {
+  .rail-list a[data-picked]:hover { background: none; -webkit-backdrop-filter: none; backdrop-filter: none; border-color: transparent; box-shadow: none; transition-duration: 70ms, 70ms, 320ms; }
+  .rail[data-picked] .rail-pill { transition-delay: 70ms, 70ms, 0s, 0s, 0s, 0s; }
+}
+
+/* While scrubbing, the page you are on gives up its green: only the tab under the lens is lit (--mag). */
+.app .rail[data-scrub] .rail-list a[aria-current="page"] { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); }
+
+/* The wide rail is a flush column: only its inner edge is a visible border, so the sheen stays off the
+   top and bottom (and the viewport side) and lights that edge alone. */
+@media (min-width: 861px) {
+  .rail::after { clip-path: inset(0 0 0 calc(100% - 2px)); }
+}
+
+/* sticky floating header. The bar's glass sits on ::before (materials/materials.css, role `bar`) so
+   the menus inside it get their own backdrop blur. */
+.topbar { grid-column: 1 / -1; position: sticky; top: var(--gap); z-index: 10; margin: var(--gap) calc(var(--pad) + var(--sb, 0px)) 0 var(--pad); height: var(--header-h); display: flex; align-items: center; gap: 8px; padding: 0 18px 0 var(--pad); }
+.brand { display: flex; align-items: center; gap: 10px; height: 44px; padding: 0; border-radius: 10px; color: var(--text); flex: none; }
+.brand svg { width: 26px; height: 26px; }
+.wm { font-weight: 600; font-size: var(--fs-base); letter-spacing: 0.06em; }
+.h-actions { display: flex; align-items: center; gap: 4px; margin-left: auto; flex: none; }
+
+/* phone: the header floats over the body (which carries matching top padding), so tucking it away moves
+   nothing else. It stays down while something inside it has focus. */
+@media (max-width: 860px) {
+  .topbar { padding: 0 12px; gap: 4px; }
+  .brand { padding: 0 4px; }
+  .topbar { position: fixed; top: var(--gap); left: var(--gap); right: var(--gap); transition: transform var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
+  .app[data-header="hidden"] .topbar:not(:focus-within) { transform: translateY(calc(-100% - 16px)); opacity: 0; pointer-events: none; }
+}
+@media (max-width: 860px) and (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
+}
+
+/* The root and body sit outside the wrapper above, so they are scoped here by the html attribute.
+   The page scrolls only inside the canvas. The body's 100vh is the tall viewport on iOS, taller than the
+   100svh shell, so without this the document itself scrolls and draws a second scroll indicator. */
+@media (max-width: 860px) {
+  html[data-shell], html[data-shell] body { overflow: hidden; min-height: 0; height: 100%; }
+}
+
+@keyframes page-in { from { opacity: 0; } to { opacity: 1; } }
+
+
+/* ---- between pages in the shell (preferences and the admin portal, see slide.ts): a swipe of the rail and a crossfade of
+   the page (`data-slide` is forward or back; `fade` is the page alone, for a move within one shell), under a header that stays put. ---- */
+.topbar { view-transition-name: shell-bar; }
+/* The pictures a transition lays over the page swallow clicks. They are only a show: the new page is already live under them,
+   so let every click through and nothing has to wait out the swipe. */
+::view-transition { pointer-events: none; }
+::view-transition-group(*), ::view-transition-image-pair(*), ::view-transition-old(*), ::view-transition-new(*) { pointer-events: none; }
+/* The page crossfades in place; the rail's list and pill swipe, and the rail box (so its divider) stays put. */
+.canvas > .page { view-transition-name: shell-page; }
+/* Only for a swipe: in a fade the rail stays live, so its pill still glides to the new item. */
+:root:is([data-slide='forward'], [data-slide='back']) .rail-list { view-transition-name: shell-rail; }
+:root:is([data-slide='forward'], [data-slide='back']) .rail-pill { view-transition-name: shell-pill; }
+/* The page's own fade-in would play on top of the crossfade, so it is made instant. Only its duration changes (never
+   `animation: none`), so clearing `data-slide` afterwards does not restart it as a flicker. */
+:root[data-slide] .page { animation-duration: 0s; }
+/* The parts that stay never dissolve. */
+:root[data-slide]::view-transition-old(root) { display: none; }
+:root[data-slide]::view-transition-new(root) { animation: none; mix-blend-mode: normal; }
+::view-transition-group(shell-bar) { animation-duration: 0s; }
+::view-transition-group(shell-page) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-soft); }
+::view-transition-group(shell-rail), ::view-transition-group(shell-pill) { overflow: hidden; animation-duration: var(--dur-slow); animation-timing-function: var(--ease-in-out); }
+::view-transition-image-pair(shell-rail), ::view-transition-image-pair(shell-pill) { isolation: auto; }
+:root:is([data-slide='forward'], [data-slide='back'])::view-transition-old(shell-rail), :root:is([data-slide='forward'], [data-slide='back'])::view-transition-old(shell-pill) { animation: swipe-out var(--dur-slow) var(--ease-in-out) both; mix-blend-mode: normal; opacity: 1; }
+:root:is([data-slide='forward'], [data-slide='back'])::view-transition-new(shell-rail), :root:is([data-slide='forward'], [data-slide='back'])::view-transition-new(shell-pill) { animation: swipe-in var(--dur-slow) var(--ease-in-out) both; mix-blend-mode: normal; opacity: 1; }
+@keyframes swipe-out { to { transform: translateX(calc(var(--slide, 1) * -100%)); } }
+@keyframes swipe-in { from { transform: translateX(calc(var(--slide, 1) * 100%)); } }
+:root[data-slide='back'] { --slide: -1; } /* forward pushes the rail left (into Administration), back pushes it right */

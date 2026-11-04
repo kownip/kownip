@@ -512,6 +512,82 @@ and changing how any admin page looks or behaves.
 - **Admin look regresses unnoticed.** Tests do not catch layout (see `AGENTS.md`), so
   after steps 11 and 12 check the Libraries page in a browser at 390px and desktop width.
 
+# Phase 4: one app, the admin portal as a lazy-loaded package
+
+Status: decided 2026-11-01 and built (not committed). It changes the layout Phase 3 produced; Phase 3
+above describes the two-app layout as it was built and is left as the record.
+
+## Goal
+
+KOW is one web app at `/app/`. The admin portal moves out of `apps/admin` into `packages/admin`
+(`@kow/admin`, consumed as source like shared) and is mounted by the app at `admin/*`, so its URLs
+are `/app/#/admin/...`. The app loads it with a dynamic `import()`, so a viewer never downloads it.
+
+## Why
+
+One dev server and one origin instead of two (ports, cross-links, a second `index.html` and
+`config.json`), while keeping the admin code in a separate package and a separate chunk. The package
+boundary is still one-way: the app may load admin lazily, admin never imports the app.
+
+## What changed
+
+- `apps/admin` became `packages/admin`; its `index.html`, `main.tsx`, `vite.config.ts` and
+  `public/config.json` were removed. It exports `AdminRoutes` (`src/index.ts`).
+- `apps/app/src/App.tsx` mounts `admin/*` with `lazy(() => import('@kow/admin'))`; sign-in is the app's
+  `/login` for everyone, and Home links admins to `/admin`.
+- Admin pages keep naming routes without the mount point; `packages/admin/src/router.tsx` wraps `Link`,
+  `NavLink`, `Navigate`, `useNavigate` and `useLocation` to add and strip `/admin`.
+- Admin CSS is scoped by `html[data-app="admin"]`, which `useAdminRoot` sets while the portal is
+  mounted (the CSS scoping itself was done the same week).
+- eslint: the app may not statically import `@kow/admin`; admin may not import the app.
+- Root scripts: `dev`, `dev:mock`, `preview` and `serve:mock` run the app. `gen:docs` is still admin's.
+- moss request 17 is now one mount at `/app/` and a redirect from `/admin` to `/app/#/admin/`.
+
+## Not done
+
+- A look at the pages in a browser at phone and desktop width after the move.
+- Admin's Home button still goes to the admin dashboard; it should go to the app's Home once the client
+  has more than an empty Home.
+- The client does not apply KOW's saved preferences (`applyPrefs`) itself; admin does when it mounts.
+
 ## Subtitle spike: done 2026-10-30
 Verdict in `spikes/subtitles/VERDICT.md`: JASSUB (ASS) and libpgs (PGS) both render in the
 browser; burn-in stays as the fallback. Fonts and PGS fetching are the caveats.
+
+## Player controls: revisit the glass design when the player work starts (H5)
+A prototype of the player controls was built and a look chosen (2026-10-30). It lives
+outside this repo in `../liquid-glass-player/` (open `picked.html`, `picked-mobile.html`,
+`tuner.html`, `tuner-mobile.html`). When the player starts, revisit it before building
+the controls, and decide whether to adopt it as is, rebuild it on the kow tokens, or change it.
+
+What was chosen: the original liquid-glass-js buttons, one circular glass pane per control
+floating over the video (never glass on glass), sampling the live playing video. Values:
+tint 0.2, blur 4.2, edge 0.02 / 0.15, rim 0.05 / 0.8, centre warp 0.01 / 0.1, corner 0.02,
+ripple 0.1, shadow 0.25. Mobile layout: back, play, forward in the middle of the picture;
+speed, mute, captions and fullscreen under the progress bar.
+
+Points to settle then:
+- **The library needs patches.** html2canvas cannot draw `<video>`, so `container-live.js`
+  feeds each video frame into the glass texture; the fullscreen case needed the texture to
+  grow and the blur and refraction to scale with the player size.
+- **Performance is undecided, and weak devices matter.** The prototype re-uploads a
+  page-sized texture to the GPU for each of the 7 buttons on every video frame (about
+  1.5GB/s windowed, about 4GB/s in fullscreen), and its shader does around 770 texture
+  reads per pixel (a 13x13 blur plus a 660-sample gradient loop). Measured 2026-10-30 on an
+  Apple M1 Pro only: 75 fps, no dropped frames, windowed and fullscreen. That machine is
+  far stronger than the devices to support, so it proves nothing about phones, integrated
+  GPUs or battery. GPU time could not be measured from the browser, and nothing was tested
+  on a low-end device.
+  Options to decide between when the player starts:
+  1. Keep the shader look but cut the cost: upload only a small video frame, share one WebGL
+     context for all buttons, drop the 660-sample loop and cut the blur taps.
+  2. Use the kow CSS recipe (`backdrop-filter`) as the baseline everywhere, and add the lens
+     only where the device can afford it (CSS and SVG displacement, Chromium only).
+  Whichever is picked, measure it on a real low-end phone before adopting it.
+- **Chromium and WebGL only**, no CSS fallback written yet. kow already needs a reduced
+  transparency fallback (`--glass-fallback`) for its glass.
+- **Fit with the kow material rules:** the buttons are nav-layer glass over content, which
+  `DESIGN.md` allows, but their look comes from the library, not `--glass` and `--glass-blur`.
+  Choose one and record it in `TOKENS.md` and `MATERIALS.md`.
+- Not built yet: button size scaling on a phone, keyboard and focus styles, reduced
+  transparency.

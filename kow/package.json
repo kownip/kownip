@@ -8,12 +8,11 @@
     "packages/*"
   ],
   "scripts": {
-    "dev": "npm run dev -w @kow/admin",
-    "dev:app": "npm run dev -w @kow/app",
-    "dev:mock": "npm run dev:mock -w @kow/admin",
+    "dev": "npm run dev -w @kow/app",
+    "dev:mock": "npm run dev:mock -w @kow/app",
     "build": "npm run build --workspaces --if-present",
-    "preview": "npm run preview -w @kow/admin",
-    "serve:mock": "npm run serve:mock -w @kow/admin",
+    "preview": "npm run preview -w @kow/app",
+    "serve:mock": "npm run serve:mock -w @kow/app",
     "typecheck": "npm run typecheck --workspaces --if-present",
     "lint": "eslint .",
     "test": "npm test --workspaces --if-present",

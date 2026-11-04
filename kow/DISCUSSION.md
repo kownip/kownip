@@ -620,6 +620,19 @@ Added 2026-10-29 after the `nip-webapp` project was folded into KOW.
 - Open: quality picker, audio and subtitle menus, shortcuts, fullscreen,
   picture-in-picture, autoplay next (after v1).
 
+### H6. One app, with the admin portal as a lazy-loaded package (agreed 2026-11-01)
+- Supersedes the two-bundle part of H1 and the `/admin/` prefix of H2. KOW is one web app at `/app/`;
+  the admin portal lives at `/app/#/admin/...` (hash routes, as H3). `/admin` becomes a redirect to it.
+- The portal stays a separate workspace package, `packages/admin` (`@kow/admin`), consumed as source,
+  and is loaded with a dynamic `import()`, so it is its own chunk and a viewer never downloads it. The
+  boundary is one-way: the app loads admin lazily and admin never imports the app. Shared is unchanged.
+- Why: one dev server and one origin, no cross-app links by port, a single `index.html` and
+  `config.json`; the cost of the old split (two bundles, two mounts) was larger than what it protected.
+- Admin CSS is scoped to `html[data-app="admin"]`, set while the portal is mounted, so none of its
+  global rules reach the client screens.
+- Sign-in is the app's one page for everyone; the portal still gates itself (`RequireAuth admin`)
+  and hosts first-run setup at `#/admin/setup`.
+
 ## Conflicts log
 
 Add entries as they come up.
@@ -635,6 +648,8 @@ Add entries as they come up.
 - H3 versus moss Phase 5: moss planned History API routes for the viewing
   client; KOW uses hash routes for both apps, so moss serves two static
   entries and needs no route fallback.
+- H6 versus H1, H2 and `MOSS-REQUESTS.md` 17: one bundle and one mount (`/app/`)
+  now, with `/admin` redirecting to `/app/#/admin/`.
 
 - A2 versus A6: no server logic in KOW, but aggregation needs a home.
 - A1 versus B5/B6: a viewing-free KOW, but an admin tool that plays files.

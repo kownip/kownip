@@ -1,0 +1,4 @@
+.avatar-disc { display: grid; place-items: center; width: 40px; height: 40px; overflow: hidden; border-radius: 50%; border: 1px solid var(--glass-edge); background: var(--control); color: var(--text); font-size: var(--fs-md); font-weight: 600; }
+.avatar-disc img { width: 100%; height: 100%; object-fit: cover; }
+.account-btn { display: grid; place-items: center; width: 40px; height: 40px; margin-left: 4px; padding: 0; border: 0; border-radius: 50%; background: none; cursor: pointer; transition: box-shadow var(--dur-fast) var(--ease-soft); }
+.account-btn:hover, .account-btn[aria-expanded="true"] { box-shadow: 0 0 0 2px var(--mat-control-line); }

@@ -10,8 +10,6 @@ export interface Chrome {
   Bar: (p: { children: ReactNode }) => ReactNode
   /** A floating panel (search, menus). */
   Pane: (p: { children: ReactNode; label: string; wide?: boolean }) => ReactNode
-  /** A labelled button. `primary` is the one filled action. */
-  Action: (p: { children: ReactNode; primary?: boolean; onClick?: () => void }) => ReactNode
   /** A round icon button. */
   Round: (p: { children: ReactNode; label: string; onClick?: () => void; expanded?: boolean; dot?: boolean }) => ReactNode
 }

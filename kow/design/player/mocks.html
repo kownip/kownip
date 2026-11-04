@@ -1,0 +1,115 @@
+<!doctype html>
+<html><head><meta charset="utf-8"><title>KOW player mocks</title>
+<style>
+:root{--accent:#9fd35c;--neg:#e5484d;--glass:rgba(255,255,255,.09);--edge:rgba(255,255,255,.36);--line:rgba(255,255,255,.16);--blur:blur(36px) saturate(1.5);--menu:rgba(18,18,18,.58)}
+*{box-sizing:border-box;margin:0}
+body{font:14.5px/1.4 Inter,system-ui,sans-serif;color:#fff;padding:4px 0}
+h3{font-size:13px;font-weight:600;margin:22px 0 4px;color:var(--foreground,#ddd)}
+p.n{font-size:12.5px;opacity:.7;margin-bottom:8px}
+.row{display:flex;gap:14px;align-items:flex-start}
+.scr{position:relative;overflow:hidden;background:#000;border-radius:14px;aspect-ratio:16/9;width:100%;
+ background:radial-gradient(120% 90% at 70% 30%,#c9803a 0,#6a3b2a 28%,#1e1a2e 62%,#07070c 100%)}
+.scr:before{content:"";position:absolute;inset:0;background:linear-gradient(115deg,transparent 40%,rgba(255,200,120,.18) 52%,transparent 60%),radial-gradient(40% 50% at 25% 75%,rgba(20,40,70,.8),transparent)}
+.ph{width:200px;aspect-ratio:9/19.5;flex:none;border-radius:26px;border:5px solid #222}
+.ph.land{aspect-ratio:19.5/9;width:420px}
+.fade{position:absolute;left:0;right:0;height:34%;pointer-events:none}
+.fade.t{top:0;background:linear-gradient(#000a,transparent)}.fade.b{bottom:0;background:linear-gradient(transparent,#000b)}
+.g{display:grid;place-items:center;border-radius:999px;color:#fff;background:var(--glass);backdrop-filter:var(--blur);border:1px solid var(--line);box-shadow:inset 0 1px 0 var(--edge),0 8px 24px rgba(0,0,0,.35)}
+.g svg{width:55%;height:55%;fill:none;stroke:currentColor;stroke-width:1.7;stroke-linecap:round;stroke-linejoin:round}
+.g svg .f{fill:currentColor;stroke:none}
+.abs{position:absolute}
+.title{left:14px;top:12px;display:flex;gap:10px;align-items:center}
+.title .g{width:34px;height:34px}
+.title b{font-size:15px;display:block;line-height:1.15}.title span{font-size:12px;opacity:.75}
+.centre{left:0;right:0;top:50%;transform:translateY(-50%);display:flex;justify-content:center;gap:28px;align-items:center}
+.centre .g{width:46px;height:46px}.centre .g.p{width:68px;height:68px}
+.bar{left:14px;right:14px;bottom:10px}
+.track{position:relative;height:4px;border-radius:9px;background:rgba(255,255,255,.28);margin:0 0 8px}
+.track i{position:absolute;left:0;top:0;bottom:0;border-radius:9px;background:#fff}
+.track u{position:absolute;left:0;top:0;bottom:0;border-radius:9px;background:rgba(255,255,255,.28)}
+.track em{position:absolute;top:50%;width:12px;height:12px;border-radius:50%;background:#fff;transform:translate(-50%,-50%);box-shadow:0 0 0 4px rgba(255,255,255,.2)}
+.tm{display:flex;justify-content:space-between;font-size:12px;font-variant-numeric:tabular-nums;margin-bottom:8px;opacity:.9}
+.tools{display:flex;gap:8px;align-items:center}.tools .g{height:34px;min-width:34px;padding:0 10px;font-size:12.5px;gap:6px;display:inline-flex}
+.tools .g svg{width:16px;height:16px}.sp{flex:1}
+.small .g{height:28px;min-width:28px;font-size:11px}.small .tools{gap:6px}
+.toast{left:50%;transform:translateX(-50%);top:14px;padding:8px 14px;border-radius:999px;background:var(--menu);backdrop-filter:var(--blur);border:1px solid var(--line);font-size:12.5px}
+.menu{right:14px;bottom:100px;width:200px;padding:6px;border-radius:16px;background:var(--menu);backdrop-filter:var(--blur);border:1px solid var(--line);box-shadow:0 24px 64px #0009}
+.menu div{padding:8px 10px;border-radius:8px;font-size:13px;display:flex;justify-content:space-between}
+.menu div.on{background:rgba(255,255,255,.12)}.menu small{opacity:.6;font-size:11px;padding:6px 10px 2px;display:block;letter-spacing:.04em}
+.card{position:absolute;right:14px;bottom:78px;width:230px;border-radius:16px;padding:10px;background:var(--menu);backdrop-filter:var(--blur);border:1px solid var(--line);display:flex;gap:10px}
+.card .th{width:84px;aspect-ratio:16/9;border-radius:8px;background:linear-gradient(135deg,#3b5a7a,#14202e);flex:none}
+.card b{font-size:12.5px;display:block}.card span{font-size:11.5px;opacity:.7}
+.card .btns{display:flex;gap:6px;margin-top:6px}.card .btns i{font-style:normal;font-size:11px;padding:3px 9px;border-radius:99px;background:#fff;color:#000}.card .btns i+i{background:rgba(255,255,255,.14);color:#fff}
+.panel{inset:0;display:grid;place-items:center;text-align:center;background:rgba(0,0,0,.55)}
+.panel h4{font-size:17px;margin-bottom:4px}.panel p{font-size:13px;opacity:.75;max-width:300px}
+.panel .btns{display:flex;gap:8px;justify-content:center;margin-top:12px}
+.btn{padding:7px 16px;border-radius:99px;font-size:13px;background:#fff;color:#000;font-weight:600}.btn.q{background:rgba(255,255,255,.14);color:#fff}
+.spin{left:50%;top:50%;width:54px;height:54px;margin:-27px;border-radius:50%;border:3px solid rgba(255,255,255,.25);border-top-color:#fff}
+.key{display:grid;grid-template-columns:auto 1fr auto 1fr;gap:4px 14px;font-size:12.5px;padding:12px 14px;border-radius:14px;background:rgba(255,255,255,.07);border:1px solid rgba(255,255,255,.1)}
+.key kbd{font:600 11px ui-monospace,monospace;padding:1px 6px;border-radius:5px;background:rgba(255,255,255,.12)}
+</style></head><body>
+
+<svg width="0" height="0" style="position:absolute"><defs>
+<symbol id="back" viewBox="0 0 20 20"><path d="M12 4 6 10l6 6"/></symbol>
+<symbol id="play" viewBox="0 0 20 20"><path class="f" d="M6.5 4.5v11l9-5.5z"/></symbol>
+<symbol id="pause" viewBox="0 0 20 20"><path class="f" d="M6 4.5h3v11H6zM11 4.5h3v11h-3z"/></symbol>
+<symbol id="b10" viewBox="0 0 20 20"><path d="M4 10a6 6 0 1 0 2-4.5M4 3.5v3h3"/><text x="10" y="13" font-size="6" text-anchor="middle" fill="currentColor" stroke="none">10</text></symbol>
+<symbol id="f10" viewBox="0 0 20 20"><path d="M16 10a6 6 0 1 1-2-4.5M16 3.5v3h-3"/><text x="10" y="13" font-size="6" text-anchor="middle" fill="currentColor" stroke="none">10</text></symbol>
+<symbol id="vol" viewBox="0 0 20 20"><path d="M3 8v4h3l4 3V5L6 8zM13 7.5a3.5 3.5 0 0 1 0 5"/></symbol>
+<symbol id="cc" viewBox="0 0 20 20"><rect x="2.5" y="4.5" width="15" height="11" rx="2.5"/><path d="M8 8.5a2 2 0 1 0 0 3M13.5 8.5a2 2 0 1 0 0 3"/></symbol>
+<symbol id="aud" viewBox="0 0 20 20"><path d="M3 11a7 7 0 0 1 14 0M3 11v3h2.5v-4H3zM17 11v3h-2.5v-4H17z"/></symbol>
+<symbol id="fs" viewBox="0 0 20 20"><path d="M4 8V4h4M16 8V4h-4M4 12v4h4M16 12v4h-4"/></symbol>
+<symbol id="nx" viewBox="0 0 20 20"><path class="f" d="M5 4.5v11l8-5.5zM14.5 4.5v11"/></symbol>
+</defs></svg>
+
+<h3>1 · Desktop, controls up (playing)</h3>
+<p class="n">Back and title top-left. Back 10 / play / forward 10 in the middle. Progress bar with elapsed and time left. Tools underneath: speed, volume, audio, subtitles, next episode, fullscreen. Every control is its own round glass pane.</p>
+<div class="scr"><div class="fade t"></div><div class="fade b"></div>
+ <div class="abs title"><span class="g"><svg><use href="#back"/></svg></span><div><b>The Long Harbour</b><span>S2 · E4 · The Tide Tables</span></div></div>
+ <div class="abs centre"><span class="g"><svg><use href="#b10"/></svg></span><span class="g p"><svg><use href="#pause"/></svg></span><span class="g"><svg><use href="#f10"/></svg></span></div>
+ <div class="abs bar"><div class="track"><u style="width:46%"></u><i style="width:31%"></i><em style="left:31%"></em></div>
+  <div class="tm"><span>14:22</span><span>−31:40</span></div>
+  <div class="tools"><span class="g">1×</span><span class="g"><svg><use href="#vol"/></svg></span><span class="sp"></span><span class="g"><svg><use href="#aud"/></svg>English 5.1</span><span class="g"><svg><use href="#cc"/></svg>EN</span><span class="g"><svg><use href="#nx"/></svg>Next</span><span class="g"><svg><use href="#fs"/></svg></span></div></div>
+</div>
+
+<h3>2 · Desktop, idle (3s with no movement) + resume toast</h3>
+<p class="n">Everything fades but a thin progress line. The toast shows once on open, then goes.</p>
+<div class="scr"><div class="abs toast">Resuming at 41:20</div><div class="abs" style="left:0;right:0;bottom:0;height:3px;background:rgba(255,255,255,.25)"><div style="width:31%;height:100%;background:#fff"></div></div></div>
+
+<h3>3 · Menus: audio and subtitles</h3>
+<p class="n">Same menu glass as the rest of kow, opens upward from its button. Controls stay up while a menu is open.</p>
+<div class="scr"><div class="fade b"></div>
+ <div class="abs menu"><small>SUBTITLES</small><div>Off</div><div class="on">English <span>✓</span></div><div>Japanese</div><div>Spanish (PGS)</div></div>
+ <div class="abs bar"><div class="track"><u style="width:46%"></u><i style="width:31%"></i><em style="left:31%"></em></div>
+ <div class="tools"><span class="g">1×</span><span class="g"><svg><use href="#vol"/></svg></span><span class="sp"></span><span class="g"><svg><use href="#aud"/></svg>English 5.1</span><span class="g" style="background:rgba(255,255,255,.22)"><svg><use href="#cc"/></svg>EN</span><span class="g"><svg><use href="#nx"/></svg>Next</span><span class="g"><svg><use href="#fs"/></svg></span></div></div>
+</div>
+
+<h3>4 · Up next (last 30s of an episode)</h3>
+<p class="n">A glass card above the tools with a countdown. "Play now" skips ahead; "Cancel" keeps watching the credits and stops autoplay.</p>
+<div class="scr"><div class="fade b"></div>
+ <div class="card"><div class="th"></div><div><b>S2 · E5</b><span>The Salt Road · starts in 8s</span><div class="btns"><i>Play now</i><i>Cancel</i></div></div></div>
+ <div class="abs bar"><div class="track"><u style="width:99%"></u><i style="width:97%"></i><em style="left:97%"></em></div>
+ <div class="tools"><span class="g">1×</span><span class="g"><svg><use href="#vol"/></svg></span><span class="sp"></span><span class="g"><svg><use href="#cc"/></svg>EN</span><span class="g"><svg><use href="#fs"/></svg></span></div></div>
+</div>
+
+<h3>5 · Buffering and 6 · Error</h3>
+<div class="row">
+ <div class="scr"><div class="abs spin"></div><div class="abs title"><span class="g"><svg><use href="#back"/></svg></span></div></div>
+ <div class="scr"><div class="abs panel"><div><h4>Can't play this</h4><p>The server stopped the stream. Check that moss is reachable.</p><div class="btns"><span class="btn">Retry</span><span class="btn q">Back to title</span></div></div></div></div>
+</div>
+
+<h3>7 · Phone, portrait-locked and landscape</h3>
+<p class="n">As picked: back, play, forward in the middle of the picture; speed, mute, captions and fullscreen under the progress bar. Smaller glass, same material.</p>
+<div class="row">
+ <div class="scr ph land small"><div class="fade t"></div><div class="fade b"></div>
+  <div class="abs title" style="left:10px;top:8px"><span class="g" style="width:28px;height:28px"><svg><use href="#back"/></svg></span><div><b style="font-size:12px">The Long Harbour</b><span style="font-size:10px">S2 · E4</span></div></div>
+  <div class="abs centre" style="gap:20px"><span class="g" style="width:36px;height:36px"><svg><use href="#b10"/></svg></span><span class="g" style="width:54px;height:54px"><svg><use href="#pause"/></svg></span><span class="g" style="width:36px;height:36px"><svg><use href="#f10"/></svg></span></div>
+  <div class="abs bar" style="left:10px;right:10px;bottom:7px"><div class="track" style="height:3px;margin-bottom:5px"><u style="width:46%"></u><i style="width:31%"></i><em style="left:31%;width:10px;height:10px"></em></div>
+  <div class="tools"><span class="g">1×</span><span class="g"><svg><use href="#vol"/></svg></span><span class="sp"></span><span class="g"><svg><use href="#cc"/></svg></span><span class="g"><svg><use href="#fs"/></svg></span></div></div>
+ </div>
+ <div class="scr ph small" style="aspect-ratio:9/19.5"><div class="abs panel" style="background:rgba(0,0,0,.35);place-items:end center;padding-bottom:30px"><p style="font-size:11px;opacity:.8;padding:0 12px">Portrait: the picture sits letterboxed on black; same controls, rotate for the full frame.</p></div></div>
+</div>
+
+<h3>Keys</h3>
+<div class="key"><kbd>Space</kbd><span>Play / pause</span><kbd>J / L</kbd><span>Back / forward 10s</span><kbd>← →</kbd><span>Seek 5s</span><kbd>↑ ↓</kbd><span>Volume</span><kbd>M</kbd><span>Mute</span><kbd>C</kbd><span>Captions</span><kbd>F</kbd><span>Fullscreen</span><kbd>Esc</kbd><span>Leave</span></div>
+</body></html>

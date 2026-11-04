@@ -12,9 +12,6 @@ export const tokensChrome: Chrome = {
     <Glass role="menu" className={`hm-pane${wide ? ' hm-pane--wide' : ''}`} aria-label={label}>{children}</Glass>
   ),
   /* eslint-enable jsx-a11y/aria-role */
-  Action: ({ children, primary, onClick }) => (
-    <button type="button" className={`btn hm-action${primary ? ' primary' : ''}`} onClick={onClick}>{children}</button>
-  ),
   Round: ({ children, label, onClick, expanded, dot }) => (
     <button type="button" className="icon-btn hm-round" aria-label={label} aria-expanded={expanded} onClick={onClick}>
       {children}

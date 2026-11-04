@@ -27,13 +27,13 @@
 
   /* menu: dropdowns and the confirmation dialog. Heavy glass, so the backdrop only tints it. The
      dialog migrates from its lighter glass (no blur, card radius) to this recipe. */
-  --mat-menu-fill: var(--glass-heavy);
-  --mat-menu-base: var(--glass-heavy-base);
-  --mat-menu-blur: var(--glass-heavy-blur);
+  --mat-menu-fill: var(--glass-menu);
+  --mat-menu-base: transparent;
+  --mat-menu-blur: var(--glass-blur);
   --mat-menu-line: var(--glass-line);
   --mat-menu-edge: var(--glass-edge);
-  --mat-menu-shadow: 0 20px 48px rgba(0, 0, 0, 0.6);
-  --mat-menu-radius: var(--radius-chrome);
+  --mat-menu-shadow: var(--shadow-float);
+  --mat-menu-radius: var(--radius-panel);
   --mat-menu-fallback: var(--glass-fallback);
 
   /* sheet: the side drawer. The menu's heavy glass at panel radius. */

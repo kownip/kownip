@@ -1,0 +1,28 @@
+:where(html[data-app="admin"]) {
+/* The outline: group titles over a column of section buttons. The current section is lit with the
+   same fill as a hovered row; the method badge is mono and fixed-width so the labels line up. */
+.kow-outline-group { margin-bottom: 16px; }
+.kow-outline-title { margin: 0 0 6px 10px; font-size: var(--fs-xs); font-weight: 500; color: var(--faint); }
+.kow-outline ul { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.kow-outline-item {
+  width: 100%;
+  display: flex;
+  align-items: baseline;
+  gap: 8px;
+  text-align: left;
+  padding: 6px 10px;
+  border: 0;
+  border-radius: var(--radius-item);
+  background: none;
+  color: var(--muted);
+  font: inherit;
+  font-size: var(--fs-sm);
+  cursor: pointer;
+  transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
+}
+.kow-outline-item:hover { background: var(--active); color: var(--text); }
+.kow-outline-item[aria-current='location'] { background: var(--active); color: var(--text); box-shadow: inset 0 0 0 1px var(--surface-line); }
+.kow-outline-item:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+.kow-outline-badge { flex: none; min-width: 46px; font-family: var(--mono); font-size: var(--fs-xs); color: var(--faint); }
+.kow-outline-label { min-width: 0; overflow-wrap: anywhere; }
+}

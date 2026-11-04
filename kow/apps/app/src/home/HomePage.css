@@ -1,8 +1,9 @@
-/* The Home page. Both skins share this file; a skin only changes how Bar, Pill, Pane, Action and Round are
+/* The Home page. Both skins share this file; a skin only changes how Bar, Pill, Pane and Round are
    drawn (see TokensChrome.tsx, GlassChrome.tsx). Tokens only. */
 .hm { --cs: 1; --gc: 2; position: relative; z-index: 1; min-height: 100vh; padding: 0 var(--pad) 96px; }
 .hm[data-size='compact'] { --cs: 0.8; }
-.hm[data-size='large'] { --cs: 1.25; }
+.hm[data-size='large'] { --cs: 1.4; }
+.hm[data-size='x-large'] { --cs: 1.8; }
 
 /* ---- header ---- */
 .hm-bar { position: sticky; top: var(--gap); z-index: 20; display: grid; grid-template-columns: auto 1fr auto; align-items: center; gap: var(--gap); min-height: var(--header-h); padding: 0 var(--gap) 0 var(--pad); margin-bottom: var(--gap); }
@@ -12,7 +13,7 @@
 .hm-nav-wrap { display: contents; }
 /* The page fades to the ground as it scrolls up under the bar, so content never meets the bar's edge hard. */
 .hm::before { content: ''; position: fixed; inset: 0 0 auto 0; z-index: 10; height: calc(var(--header-h) + var(--gap) * 2); background: linear-gradient(180deg, var(--ground) 45%, transparent); pointer-events: none; }
-.hm-nav { position: relative; justify-self: start; display: flex; align-items: center; gap: 2px; user-select: none; -webkit-user-select: none; }
+.hm-nav { position: relative; justify-self: start; display: flex; align-items: center; gap: 6px; user-select: none; -webkit-user-select: none; }
 .hm-nav .hm-pop { display: flex; }
 /* A thin divider sets the personal shortcuts apart as their own little section of the strip. */
 .hm-nav-sep { width: 1px; height: 22px; margin: 0 10px; background: var(--rule); flex: none; }
@@ -26,7 +27,7 @@
 .hm-nav-btn[aria-expanded='true'] .tip, .hm-nav[data-scrub] .tip { visibility: hidden; }
 /* The pinned shortcuts unroll to the right of the Personal shortcuts icon, out of the strip's flow so nothing beside it moves. */
 .hm-shortcuts { position: relative; display: flex; }
-.hm-shortcuts-more { position: absolute; left: 100%; top: 0; display: flex; gap: 2px; max-width: 0; overflow: hidden; opacity: 0; transition: max-width var(--dur-slow) var(--ease-out), opacity var(--dur-base) var(--ease-soft); }
+.hm-shortcuts-more { position: absolute; left: 100%; top: 0; display: flex; gap: 6px; max-width: 0; overflow: hidden; opacity: 0; transition: max-width var(--dur-slow) var(--ease-out), opacity var(--dur-base) var(--ease-soft); }
 .hm-shortcuts-more .hm-nav-btn { padding: 0 10px; }
 .hm-shortcuts-label { align-self: center; padding: 0 10px 0 18px; margin-right: 2px; border-right: 1px solid var(--rule); color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; white-space: nowrap; }
 .hm-shortcuts[data-open] .hm-shortcuts-more { max-width: min(580px, calc(50vw - 150px)); opacity: 1; }
@@ -67,11 +68,6 @@ a.hm-item { text-decoration: none; }
 .hm-pin[aria-pressed='true'] { color: var(--accent); }
 .hm-more { width: 100%; height: 36px; margin-top: 4px; border-top: 1px solid var(--rule); border-radius: 0; text-align: left; padding: 0 12px; }
 .hm-more:hover { color: var(--text); }
-.hm-sizeset { display: grid; gap: 6px; padding: 8px 12px; }
-.hm-sizeset > span { color: var(--muted); font-size: var(--fs-xs); }
-.hm-opts { display: grid; grid-template-columns: repeat(var(--n, 3), 1fr); gap: 4px; padding: 3px; border: 1px solid var(--rule); border-radius: var(--radius-control); }
-.hm-opts button { height: 28px; border: 0; border-radius: var(--radius-control); background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
-.hm-opts button[aria-pressed='true'] { background: var(--text); color: var(--ground); }
 
 /* ---- search ---- */
 .hm-field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-control); color: var(--muted); }
@@ -90,6 +86,12 @@ button.hm-hit:hover { background: var(--active); }
 .hm-mini--glyph { display: grid; place-items: center; background: var(--raised); color: var(--muted); }
 .hm-hit--online .hm-mini { border: 1px dashed var(--control); background: none; }
 .hm-mini svg { width: 18px; height: 18px; }
+.hm-mini--poster { background: var(--raised) center / cover no-repeat; }
+.hm-ht .hm-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.hm-lab--row { display: flex; align-items: baseline; }
+.hm-lab .hm-clear { margin-left: auto; padding: 0; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
+.hm-lab .hm-clear:hover { color: var(--text); }
+.hm-snip mark { background: none; color: var(--text); font-weight: 500; }
 .hm-ht { display: grid; gap: 1px; min-width: 0; }
 .hm-ht b { font-weight: 500; }
 .hm-ht span { color: var(--muted); font-size: var(--fs-xs); }
@@ -97,28 +99,10 @@ button.hm-hit:hover { background: var(--active); }
 .hm-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--positive); }
 .hm-state.is-off i { background: var(--warning); }
 
-/* ---- hero ---- */
-.hm-hero { position: relative; display: flex; align-items: flex-end; min-height: clamp(520px, 64vh, 720px); overflow: hidden; margin: var(--pad) 0 40px; border-radius: var(--radius-panel); }
-/* The top of the hero is the clear picture. From where the text begins it blurs and fades into the title's own colour, so the text on it reads. */
-.hm-hero-fill { position: absolute; inset: 0; animation: hm-hero-in var(--dur-slow) var(--ease-soft); }
-@keyframes hm-hero-in { from { opacity: 0; } }
-@media (prefers-reduced-motion: reduce) { .hm-hero-fill { animation: none; } }
-.hm-hero-art, .hm-hero-scrim { position: absolute; inset: 0; }
-.hm-hero-blur { filter: blur(28px); transform: scale(1.12); --from: calc(100% - var(--foot)); -webkit-mask-image: linear-gradient(180deg, transparent var(--from), #000 calc(100% - var(--foot) * 0.4)); mask-image: linear-gradient(180deg, transparent var(--from), #000 calc(100% - var(--foot) * 0.4)); }
-.hm-hero-scrim { background: linear-gradient(180deg, transparent calc(100% - var(--foot)), hsl(var(--hh) 40% 7% / 0.6) calc(100% - var(--foot) * 0.55), hsl(var(--hh) 45% 6% / 0.94)); }
-.hm-hero-copy { position: relative; display: grid; gap: 10px; padding: 40px; max-width: 640px; }
-.hm-eyebrow { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
-.hm-hero h1 { margin: 0; font-size: clamp(var(--fs-title), 6vw, 56px); line-height: 1.05; }
-.hm-meta { margin: 0; color: var(--muted); font-size: var(--fs-sm); }
+/* ---- hero: the shared Hero (packages/shared/src/components/Hero.css); only Home's own lines are here ---- */
 .hm-left { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .hm-left .hm-bar-progress { width: 168px; }
-.hm-actions { display: flex; align-items: center; gap: var(--gap); margin-top: 6px; }
-.hm-action { background: none; display: inline-flex; align-items: center; justify-content: center; gap: 10px; height: 52px; padding: 0 28px; border: 0; border-radius: 14px; color: var(--text); font: inherit; font-weight: 600; white-space: nowrap; cursor: pointer; }
-.hm-action svg { width: 20px; height: 20px; }
-.hm-action--primary { color: var(--ground); }
-.btn.hm-action { border: 1px solid var(--control); }
-.btn.hm-action.primary { border-color: transparent; }
-.hm-presence { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
+.btn.btn.hm-presence { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
 .hm-presence button { border: 0; background: none; color: var(--text); font: inherit; text-decoration: underline; cursor: pointer; }
 
 /* ---- rows and cards ---- */
@@ -127,10 +111,23 @@ button.hm-hit:hover { background: var(--active); }
 .hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168px * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 6px var(--pad) 14px; margin: -6px calc(-1 * var(--pad)) 0; scroll-padding: 0 var(--pad); scroll-snap-type: x proximity; scrollbar-width: none; }
 .hm-row::-webkit-scrollbar { display: none; }
 .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(300px * var(--cs)); }
-.hm-card { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; scroll-snap-align: start; }
+.hm-card { position: relative; scroll-snap-align: start; }
+.hm-open { display: grid; gap: 8px; align-content: start; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hm-card--all { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
+.hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
+.hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
+.hm-disc { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
+.hm-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
+.hm-card:has(.hm-art:hover) .hm-disc, .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; scale: 1; }
+.hm-disc:hover, .hm-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; }
+.hm-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
+@media (hover: none) { .hm-disc { opacity: 0.9; scale: 1; } }
 .hm-art { position: relative; display: block; aspect-ratio: 2 / 3; overflow: hidden; transition: transform var(--dur-base) var(--ease-soft); }
 .hm-card--wide .hm-art { aspect-ratio: 16 / 9; }
-.hm-card:hover .hm-art { transform: translateY(-2px); }
+.hm-open:hover .hm-art { transform: translateY(-2px); }
+/* Press: the card gives under the finger at once, then springs back as the page opens. */
+.hm-open:active .hm-art { transform: scale(0.97); transition-duration: var(--dur-fast); }
+.hm-open:not(:active) .hm-art { transition-timing-function: var(--ease-elastic); }
 .hm-art b { position: absolute; left: 12px; right: 12px; bottom: 14px; font-weight: 600; text-shadow: 0 1px 8px var(--scrim); }
 .hm-card--wide .hm-art b { bottom: 18px; }
 .hm-card.is-offline { opacity: 0.6; }
@@ -159,11 +156,7 @@ button.hm-hit:hover { background: var(--active); }
   .hm-bar { display: flex; gap: 8px; padding-right: 0; }
   .hm-tools { margin-left: auto; gap: 8px; }
   .hm-round { width: 40px; height: 40px; }
-  .hm-action { padding: 0 18px; }
-  .hm-actions { flex-wrap: wrap; }
-  .hm-hero { min-height: 480px; }
-  .hm-hero-copy { padding: 24px; }
-  .hm-pane--wide { width: calc(100vw - 2 * var(--gap)); }
+      .hm-pane--wide { width: calc(100vw - 2 * var(--gap)); }
   .hm-row { grid-auto-columns: calc(138px * var(--cs)); }
   .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(252px * var(--cs)); }
 }

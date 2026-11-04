@@ -1,46 +1,64 @@
-import { useEffect, useMemo, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useNavigate } from 'react-router'
 import {
-  Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon,
-  UserIcon, UsersIcon, mockMessage, placeOn, useAuth, useMagnifier, useToast,
+  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon,
+  UsersIcon, clearRecentSearches, getConfig, mockMessage, placeOn, posterSrc, recentSearches, rememberSearch, searchHitPath,
+  useAuth, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
+import { useCatalogSearch } from './useCatalogSearch'
 import { Popover } from './Popover'
 import {
   MAX_PINNED_SHORTCUTS, MAX_ROW, art, byId, collections, continueWatching, shortcuts, libraries, recent, titles, watching,
   type Title,
 } from './mock'
+import { readSize, type CardSize } from '../cardSize'
+import { openTitle, returnName } from '../title/transition'
+import { usePlay } from '../player/context'
 import './HomePage.css'
 
-type CardSize = 'compact' | 'medium' | 'large'
-const SIZES: CardSize[] = ['compact', 'medium', 'large']
-const SIZE_KEY = 'kow-card-size'
-const readSize = (): CardSize => {
-  const v = typeof localStorage === 'undefined' ? null : localStorage.getItem(SIZE_KEY)
-  return v === 'compact' || v === 'large' ? v : 'medium'
-}
-
-interface Prefs { size: CardSize; setSize: (s: CardSize) => void }
 
 const sub = (t: Title) => `${t.year} · ${t.meta}`
 
 type Preview = ReturnType<typeof useHeroIntent<Title>>
 
-function Card({ t, wide, preview }: { t: Title; wide?: boolean; preview?: Preview }) {
-  const toast = useToast()
-  const style = { background: art(t, wide) }
+/** What playing a title plays: a movie itself, a series at the episode it is on (or its first). Ids are the
+    Home mock's (`t1`, `t1-s2-e4`) until moss provides titles. */
+function usePlayTitle() {
+  const start = usePlay()
+  return (t: Title) => {
+    const at = /S(\d+) E(\d+)/.exec(t.resume?.label ?? '')
+    const id = t.kind === 'movie' ? t.id : `${t.id}-s${at?.[1] ?? 1}-e${at?.[2] ?? 1}`
+    start({ id, title: t.title, sub: t.resume?.label || undefined })
+  }
+}
+
+/** `reveal`: open the title page at the current episode instead of its top. Only the Continue watching shelf sets it. */
+function Card({ t, wide, preview, reveal, shelf }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string }) {
+  const navigate = useNavigate()
+  const playTitle = usePlayTitle()
+  const picture = useRef<HTMLSpanElement>(null)
+  const name = returnName(shelf, t.id)
+  const style = { background: art(t, wide), viewTransitionName: name }
+  // Back from this title: bring the card on screen before the browser takes its "after" snapshot, so the hero lands on it.
+  useLayoutEffect(() => { if (name) picture.current?.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'instant' }) }, [name])
   return (
-    <button type="button" className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onClick={() => toast(mockMessage(`Open ${t.title}`))} onPointerEnter={preview && ((e) => preview.enter(t, e))} onPointerLeave={preview?.leave} onFocus={preview && (() => preview.now(t))}>
-      <span className="hm-art" data-material="tile" style={style}>
-        {t.offline && <span className="hm-badge">Offline</span>}
-        <b>{t.title}</b>
-        {t.resume && <i className="hm-bar-progress"><i style={{ width: `${t.resume.pos * 100}%` }} /></i>}
-      </span>
-      <span className="hm-cap">
-        <span className="hm-t">{t.title}</span>
-        <span className="hm-d">{t.resume ? `${t.resume.label ? `${t.resume.label} · ` : ''}${t.resume.left}` : sub(t)}</span>
-      </span>
-    </button>
+    <div className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => preview.enter(t, e))} onPointerLeave={preview?.leave} onFocus={preview && (() => preview.now(t))}>
+      <button type="button" className="hm-open" onClick={(e) => openTitle(navigate, e.currentTarget, `/title/${t.id}${reveal && t.resume ? '?resume' : ''}`, { shelf, id: t.id })}>
+        <span ref={picture} className="hm-art" data-material="tile" style={style}>
+          {t.offline && <span className="hm-badge">Offline</span>}
+          <b>{t.title}</b>
+          {t.resume && <i className="hm-bar-progress"><i style={{ width: `${t.resume.pos * 100}%` }} /></i>}
+        </span>
+        <span className="hm-cap">
+          <span className="hm-t">{t.title}</span>
+          <span className="hm-d">{t.resume ? `${t.resume.label ? `${t.resume.label} · ` : ''}${t.resume.left}` : sub(t)}</span>
+        </span>
+      </button>
+      {/* Over the picture, not inside the open button: only the disc plays; the rest of the card opens the title. */}
+      {!t.offline && <span className="hm-disc-box"><button type="button" className="hm-disc" data-material="control" aria-label={`Play ${t.title}`} onClick={() => playTitle(t)}><PlayIcon /></button></span>}
+    </div>
   )
 }
 
@@ -54,12 +72,12 @@ function BrowseAll({ name }: { name: string }) {
   )
 }
 
-function Shelf({ name, items, all, wide, preview }: { name: string; items: Title[]; all?: boolean; wide?: boolean; preview?: Preview }) {
+function Shelf({ name, items, all, wide, preview, reveal }: { name: string; items: Title[]; all?: boolean; wide?: boolean; preview?: Preview; reveal?: boolean }) {
   return (
     <section className="hm-shelf">
       <h2>{name}</h2>
       <div className="hm-row">
-        {items.slice(0, MAX_ROW).map((t) => <Card key={t.id} t={t} wide={wide} preview={preview} />)}
+        {items.slice(0, MAX_ROW).map((t) => <Card key={t.id} t={t} wide={wide} preview={preview} reveal={reveal} shelf={name} />)}
         {all && <BrowseAll name={name} />}
       </div>
     </section>
@@ -67,60 +85,65 @@ function Shelf({ name, items, all, wide, preview }: { name: string; items: Title
 }
 
 function Billboard({ t, sectionRef }: { t: Title; sectionRef: RefObject<HTMLElement | null> }) {
-  const { Action, Round } = useChrome()
   const toast = useToast()
+  const navigate = useNavigate()
+  const playTitle = usePlayTitle()
   const r = t.resume!
-  const copy = useRef<HTMLDivElement>(null)
-  const [foot, setFoot] = useState(300) // the text block's height: the blur starts where the text does
-  useEffect(() => {
-    const el = copy.current
-    if (!el) return
-    setFoot(el.offsetHeight)
-    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => setFoot(el.offsetHeight))
-    watch?.observe(el)
-    return () => watch?.disconnect()
-  }, [])
   return (
-    <section ref={sectionRef} className="hm-hero" data-material="tile" style={{ '--foot': `${foot}px` } as CSSProperties} aria-label={`Resume ${t.title}`}>
-      <div key={t.id} className="hm-hero-fill" style={{ '--hh': t.hue } as CSSProperties}>
-        <div className="hm-hero-art" style={{ background: art(t, true) }} />
-        <div className="hm-hero-art hm-hero-blur" style={{ background: art(t, true) }} />
-        <div className="hm-hero-scrim" />
-      </div>
-      <div ref={copy} className="hm-hero-copy">
-        <p className="hm-eyebrow">Continue watching</p>
-        <h1>{t.title}</h1>
-        <p className="hm-meta">{r.label} · {t.year} · {t.genres.join(', ')}</p>
-        <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>
-        <div className="hm-actions">
-          <Action primary onClick={() => toast(mockMessage(`Resume ${r.label}`))}><PlayIcon />Resume {r.label}</Action>
-          <Action onClick={() => toast(mockMessage('Details'))}><InfoIcon />Details</Action>
-          <Round label="More actions" onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></Round>
-        </div>
-        <p className="hm-presence"><i className="hm-live" />{watching.who} is watching {watching.episode} <button type="button" onClick={() => toast(mockMessage('Join'))}>Join</button></p>
-      </div>
-    </section>
+    <Hero sectionRef={sectionRef} label={`Resume ${t.title}`} art={art(t, true)} hue={t.hue}>
+      <p className="hero-eyebrow">Continue watching</p>
+      <h1>{t.title}</h1>
+      <p className="hero-meta">{r.label} · {t.year} · {t.genres.join(', ')}</p>
+      <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>
+      <HeroActions>
+        <HeroButton primary onClick={() => playTitle(t)}><PlayIcon />Resume {r.label}</HeroButton>
+        <HeroButton onClick={() => navigate(`/title/${t.id}`)}><InfoIcon />Details</HeroButton>
+        <HeroIconButton label="More actions" onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
+      </HeroActions>
+      <p className="hm-presence"><i className="hm-live" />{watching.who} is watching {watching.episode} <button type="button" onClick={() => toast(mockMessage('Join'))}>Join</button></p>
+    </Hero>
   )
 }
 
 const CHIPS = ['All', 'Titles', 'Libraries', 'My requests', 'Settings'] as const
 const SETTINGS = ['Shortcuts and pins', 'Card size', 'Subtitles', 'Playback quality']
 
+/** One moss search hit: artwork, title, the second line moss composed, and the matched words of a field other
+    than the title. */
+function SearchResult({ hit, onOpen }: { hit: SearchHit; onOpen: () => void }) {
+  const poster = posterSrc(hit.poster_url, getConfig().apiBase)
+  return (
+    <button type="button" className="hm-hit" onClick={onOpen}>
+      {poster
+        ? <span className="hm-mini hm-mini--poster" style={{ backgroundImage: `url("${poster}")` }} />
+        : <span className="hm-mini hm-mini--glyph"><LibraryIcon /></span>}
+      <span className="hm-ht">
+        <b>{hit.title}</b>
+        <span>{hit.subtitle}</span>
+        {hit.snippet && <span className="hm-snip">{hit.snippet.map((seg, i) => (seg.match ? <mark key={i}>{seg.text}</mark> : seg.text))}</span>}
+      </span>
+    </button>
+  )
+}
+
 function Finder({ close }: { close: () => void }) {
   const { Pane } = useChrome()
-  const toast = useToast()
   const [q, setQ] = useState('')
   const field = useRef<HTMLInputElement>(null)
   useEffect(() => { field.current?.focus() }, [])
   const [chip, setChip] = useState<(typeof CHIPS)[number]>('All')
   const needle = q.trim().toLowerCase()
-  const hits = useMemo(
-    () => (needle ? titles.filter((t) => t.title.toLowerCase().includes(needle) || t.genres.some((g) => g.toLowerCase().includes(needle))) : recent.slice(0, 4)),
-    [needle],
-  )
-  const libs = libraries.filter((l) => !needle || l.name.toLowerCase().includes(needle))
-  const sets = SETTINGS.filter((s) => !needle || s.toLowerCase().includes(needle))
-  const exact = hits.some((t) => t.title.toLowerCase() === needle)
+  const navigate = useNavigate()
+  // Titles, libraries and user settings come from moss; the client's own pages are listed here.
+  const found = useCatalogSearch(q)
+  const pages = SETTINGS.filter((s) => needle && s.toLowerCase().includes(needle))
+  const [recents, setRecents] = useState(recentSearches)
+  const open = (hit: SearchHit) => {
+    rememberSearch(q)
+    const path = searchHitPath(hit)
+    if (path) navigate(path)
+    close()
+  }
   const showTitles = chip === 'All' || chip === 'Titles'
   // The wheel scrolls the results and stops at their ends, so it never carries on to scroll the page behind.
   const panel = useRef<HTMLDivElement>(null)
@@ -145,26 +168,31 @@ function Finder({ close }: { close: () => void }) {
         {CHIPS.map((c) => <button key={c} type="button" aria-pressed={chip === c} onClick={() => setChip(c)}>{c}</button>)}
       </div>
       <div className="hm-results">
-        {showTitles && <p className="hm-lab">Titles <span>{hits.length}</span></p>}
-        {showTitles && hits.slice(0, 5).map((t) => (
-          <button key={t.id} type="button" className="hm-hit" onClick={() => { toast(mockMessage(`Open ${t.title}`)); close() }}>
-            <span className="hm-mini" style={{ background: art(t) }} />
-            <span className="hm-ht"><b>{t.title}</b><span>{t.year} · {t.kind === 'movie' ? 'Movie' : 'TV'}</span><span className={t.offline ? 'hm-state is-off' : 'hm-state'}><i />{t.offline ? 'Offline' : 'In library'} · attic</span></span>
+        {!needle && recents.length > 0 && <p className="hm-lab hm-lab--row">Recent searches <button type="button" className="hm-clear" onClick={() => { clearRecentSearches(); setRecents([]) }}>Clear</button></p>}
+        {!needle && recents.map((r) => (
+          <button key={r} type="button" className="hm-hit hm-hit--recent" onClick={() => setQ(r)}>
+            <span className="hm-mini hm-mini--glyph"><SearchIcon /></span>
+            <span className="hm-ht"><b>{r}</b></span>
           </button>
         ))}
-        {showTitles && needle && !exact && (
-          <button type="button" className="hm-hit hm-hit--online" onClick={() => { toast(mockMessage(`Search online for “${q.trim()}”`)); close() }}>
+        {showTitles && needle && <p className="hm-lab" aria-live="polite">Titles <span>{found.failed ? 'unavailable' : found.loading && found.titles.length === 0 ? '…' : found.titles.length}</span></p>}
+        {showTitles && found.titles.slice(0, 5).map((h) => <SearchResult key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}
+        {showTitles && needle && (
+          <button type="button" className="hm-hit hm-hit--online" onClick={() => { rememberSearch(q); navigate(`/search/online?${new URLSearchParams({ q: q.trim() })}`); close() }}>
             <span className="hm-mini hm-mini--glyph"><GlobeIcon /></span>
             <span className="hm-ht"><b>Search online for “{q.trim()}”</b><span>Not in your libraries · look it up and request it</span></span>
           </button>
         )}
-        {(chip === 'All' || chip === 'Libraries') && libs.length > 0 && <p className="hm-lab">Libraries <span>{libs.length}</span></p>}
-        {(chip === 'All' || chip === 'Libraries') && libs.slice(0, chip === 'All' ? 2 : 5).map((l) => (
-          <div key={l.id} className="hm-hit hm-hit--static"><span className="hm-mini hm-mini--glyph"><LibrariesIcon /></span><span className="hm-ht"><b>{l.name}</b><span>{titles.filter((t) => t.lib === l.id).length} titles · {l.cluster}</span></span></div>
+        {(chip === 'All' || chip === 'Libraries') && found.libraries.length > 0 && <p className="hm-lab">Libraries <span>{found.libraries.length}</span></p>}
+        {(chip === 'All' || chip === 'Libraries') && found.libraries.slice(0, chip === 'All' ? 2 : 5).map((h) => (
+          <button key={h.id} type="button" className="hm-hit" onClick={() => open(h)}><span className="hm-mini hm-mini--glyph"><LibrariesIcon /></span><span className="hm-ht"><b>{h.title}</b><span>{h.subtitle}</span></span></button>
         ))}
-        {(chip === 'All' || chip === 'Settings') && sets.length > 0 && <p className="hm-lab">Settings <span>{sets.length}</span></p>}
-        {(chip === 'All' || chip === 'Settings') && sets.slice(0, chip === 'All' ? 2 : 4).map((s) => (
-          <div key={s} className="hm-hit hm-hit--static"><span className="hm-mini hm-mini--glyph"><SettingsIcon /></span><span className="hm-ht"><b>{s}</b><span>Settings</span></span></div>
+        {(chip === 'All' || chip === 'Settings') && (found.settings.length > 0 || pages.length > 0) && <p className="hm-lab">Pages and settings <span>{found.settings.length + pages.length}</span></p>}
+        {(chip === 'All' || chip === 'Settings') && found.settings.slice(0, chip === 'All' ? 2 : 4).map((h) => (
+          <button key={h.id} type="button" className="hm-hit" onClick={() => open(h)}><span className="hm-mini hm-mini--glyph"><SettingsIcon /></span><span className="hm-ht"><b>{h.title}</b><span>{h.subtitle}</span></span></button>
+        ))}
+        {(chip === 'All' || chip === 'Settings') && pages.slice(0, chip === 'All' ? 2 : 4).map((s) => (
+          <button key={s} type="button" className="hm-hit" onClick={() => { rememberSearch(q); navigate('/preferences'); close() }}><span className="hm-mini hm-mini--glyph"><SettingsIcon /></span><span className="hm-ht"><b>{s}</b><span>Page</span></span></button>
         ))}
         {chip === 'My requests' && <p className="hm-lab">No requests in this mock</p>}
       </div>
@@ -194,33 +222,6 @@ function BrowseMenu({ close }: { close: () => void }) {
         ))}
       </ul>
       <button type="button" className="hm-more" onClick={() => setAll((a) => !a)}>{all ? 'Show pinned only' : `Show all (${libraries.length})`}</button>
-    </Pane>
-  )
-}
-
-function AccountMenu({ size, setSize, close }: Prefs & { close: () => void }) {
-  const { Pane } = useChrome()
-  const toast = useToast()
-  const { state, signOut } = useAuth()
-  const go = (what: string) => { toast(mockMessage(what)); close() }
-  const user = state.status === 'signedIn' ? state.user : null
-  return (
-    <Pane label="Account">
-      {user && <p className="hm-who">{user.display_name || user.username}</p>}
-      <ul className="hm-list">
-        <li><button type="button" className="hm-item" onClick={() => go('Preferences')}><UserIcon /><span>Preferences</span></button></li>
-        <li><button type="button" className="hm-item" onClick={() => go('Shortcuts and pins')}><LibrariesIcon /><span>Shortcuts and pins</span></button></li>
-      </ul>
-      <div className="hm-sizeset">
-        <span>Card size</span>
-        <div className="hm-opts" role="group" aria-label="Card size">
-          {SIZES.map((s) => <button key={s} type="button" aria-pressed={size === s} onClick={() => setSize(s)}>{s[0]!.toUpperCase() + s.slice(1)}</button>)}
-        </div>
-      </div>
-      <ul className="hm-list">
-        {user?.is_admin && <li><a className="hm-item" href="../admin/">Admin</a></li>}
-        <li><button type="button" className="hm-item" onClick={() => void signOut()}><span>Sign out</span></button></li>
-      </ul>
     </Pane>
   )
 }
@@ -328,9 +329,11 @@ function NavBtn({ label, icon, ...rest }: { label: string; icon?: ReactNode } & 
   )
 }
 
-function TopBar({ size, setSize }: Prefs) {
+export function TopBar() {
   const { Bar, Round } = useChrome()
   const toast = useToast()
+  const { state } = useAuth()
+  const navigate = useNavigate()
   return (
     <Bar>
       <a className="hm-brand" href="#/" aria-label="KOW home"><KowMark /><span className="wm">KOW</span></a>
@@ -347,9 +350,11 @@ function TopBar({ size, setSize }: Prefs) {
       </NavStrip>
       <div className="hm-tools">
         <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>
-        <Popover align="end" trigger={({ toggle, open }) => <Round label="Account" expanded={open} onClick={toggle}><UserIcon /></Round>}>
-          {(close) => <AccountMenu size={size} setSize={setSize} close={close} />}
-        </Popover>
+        <AccountMenu
+          onPreferences={() => navigate('/preferences')}
+          onKeyboard={() => navigate('/preferences/keyboard')}
+          onSettings={state.status === 'signedIn' && state.user.is_admin ? () => navigate('/admin') : undefined}
+        />
       </div>
     </Bar>
   )
@@ -357,19 +362,18 @@ function TopBar({ size, setSize }: Prefs) {
 
 /** The post-sign-in front page, on placeholder data until moss provides it. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
-  const [size, setSizeState] = useState<CardSize>(readSize)
+  const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
   const [featured, setFeatured] = useState(continueWatching[0]!) // the hero follows the continue-watching card last hovered or focused
   const hero = useRef<HTMLElement>(null)
   const preview = useHeroIntent<Title>(hero, setFeatured)
-  const setSize = (s: CardSize) => { setSizeState(s); localStorage.setItem(SIZE_KEY, s) } // needs moss: a per-user preference
   return (
     <ChromeProvider value={chrome}>
       <Backdrop />
       <div className="hm" data-size={size} data-skin={chrome.skin}>
-        <TopBar size={size} setSize={setSize} />
+        <TopBar />
         <main>
           <Billboard t={featured} sectionRef={hero} />
-          <Shelf name="Continue watching" items={continueWatching} wide preview={preview} />
+          <Shelf name="Continue watching" items={continueWatching} wide preview={preview} reveal />
           <Shelf name="Just added" items={recent} />
           {collections.map((c) => <Shelf key={c.id} name={c.name} items={c.items.map((i) => byId[i]!)} all />)}
           {libraries.filter((l) => !l.personal).map((l) => <Shelf key={l.id} name={l.name} items={titles.filter((t) => t.lib === l.id)} all />)}

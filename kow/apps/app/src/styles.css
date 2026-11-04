@@ -1,1 +1,7 @@
 @import '@kow/shared/styles.css';
+
+/* ---- opening a title: the clicked card grows into the title page's hero (see title/transition.ts) ---- */
+::view-transition-group(title-art) { animation-duration: var(--dur-morph); animation-timing-function: var(--ease-in-out); }
+/* Card and hero differ in shape: crop both pictures to the moving frame instead of stretching them. */
+::view-transition-old(title-art), ::view-transition-new(title-art) { width: 100%; height: 100%; object-fit: cover; }
+::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-soft); }

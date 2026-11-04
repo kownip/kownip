@@ -8,14 +8,14 @@
   position: fixed;
   top: 0;
   left: 0;
-  z-index: 40;
+  z-index: 52; /* above a Drawer or Preview (51), so a menu opened inside one is not hidden behind it */
   width: max-content;
-  min-width: 248px;
+  min-width: 232px;
   max-width: min(400px, calc(100vw - 24px));
   max-height: min(72vh, 560px);
   overflow-y: auto;
   overscroll-behavior: contain;
-  padding: 8px;
+  padding: 6px;
   /* Rows are spaced, not flush, so a checklist with every entry on reads as separate rows rather
      than one block of colour. */
   display: grid;
@@ -39,14 +39,14 @@
 .menu [role="menuitemcheckbox"] {
   display: block;
   width: 100%;
-  height: 40px;
-  padding: 0 14px;
+  height: 38px;
+  padding: 0 12px;
   border: 0;
   border-radius: var(--radius-item);
   background: none;
-  color: var(--muted);
-  font-size: var(--fs-md);
-  line-height: 40px;
+  color: var(--text);
+  font-size: var(--fs-sm);
+  line-height: 38px;
   text-align: left;
   white-space: nowrap;
   overflow: hidden;
@@ -55,10 +55,12 @@
   transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft);
 }
 
+.menu .has-icon { display: flex; align-items: center; gap: 12px; }
+.menu .has-icon svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
 .menu [role="menuitem"]:hover,
 .menu [role="menuitemradio"]:hover,
 .menu [role="menuitemcheckbox"]:hover {
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   color: var(--text);
 }
 
@@ -67,7 +69,7 @@
 .menu [role="menuitemradio"]:focus-visible,
 .menu [role="menuitemcheckbox"]:focus-visible {
   outline: 0;
-  background: color-mix(in srgb, var(--text) 7%, transparent);
+  background: color-mix(in srgb, var(--text) 12%, transparent);
   box-shadow: inset 0 0 0 2px var(--text);
   color: var(--text);
 }
@@ -77,14 +79,14 @@
    quiet enough that a checklist with every box on does not turn into a block of colour. */
 .menu [role="menuitemradio"].selected,
 .menu [role="menuitemcheckbox"].selected {
-  background: color-mix(in srgb, var(--text) 12%, transparent);
+  background: color-mix(in srgb, var(--text) 16%, transparent);
   color: var(--text);
 }
 .menu [role="menuitemradio"].selected:hover,
 .menu [role="menuitemcheckbox"].selected:hover,
 .menu [role="menuitemradio"].selected:focus-visible,
 .menu [role="menuitemcheckbox"].selected:focus-visible {
-  background: color-mix(in srgb, var(--text) 17%, transparent);
+  background: color-mix(in srgb, var(--text) 20%, transparent);
 }
 
 .menu .menu-group {
@@ -96,10 +98,10 @@
   white-space: nowrap;
 }
 
-.menu .sep { height: 1px; margin: 4px 4px; background: var(--glass-line); }
+.menu .sep { height: 1px; margin: 6px 4px; background: var(--glass-line); }
 
 .menu .who { display: grid; gap: 2px; padding: 10px 10px 8px; font-weight: 500; white-space: nowrap; }
-.menu .who .mono { color: var(--muted); font-size: 12px; font-weight: 400; }
+.menu .who .role { color: var(--muted); font-size: var(--fs-xs); font-weight: 400; }
 
 /* A menu trigger that shows only an icon reads as one control everywhere on the page: flat fill on
    hover, a stronger fill while open, no blur borrowed from the header. */

@@ -34,9 +34,12 @@ rule. Those rules read the role's tokens (`--mat-control-fill`, `--mat-control-b
 copying a fill, and the `control` role's lit state is the one place a component still declares a
 `backdrop-filter` — it says so with a `material-allow:` comment, which the test recognises.
 
-**ConfirmDialog.** The confirmation dialog maps to `menu`, so it takes the menu's heavy glass,
-`blur(56px) saturate(1.6)` and `--radius-chrome` instead of its former lighter menu glass with no
-blur and `--radius-card`. That visual change is accepted.
+**ConfirmDialog.** The confirmation dialog maps to `sheet`: heavy glass, `blur(56px) saturate(1.6)` and
+`--radius-panel`. It used to map to `menu`, which is now the lighter dropdown glass below.
+
+**Menus.** The `menu` role is the dropdown styling from the title-page mock-ups: `--glass-menu` (18,18,18 at
+58%) with `--glass-blur`, no dim underneath, `--radius-panel` and `--shadow-float`. Rows are 38px at
+`--fs-sm` in full ink, hover is a white 12% wash, icons stay muted.
 
 **Tips.** The rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill, and every tip now
 uses it: the toolbar tip and the menu triggers gave up their menu glass over a menu dim (and their

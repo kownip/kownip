@@ -105,12 +105,17 @@
   --dur-fast: 150ms;   /* colour, opacity, hover */
   --dur-base: 220ms;   /* small movement, tips, toggles */
   --dur-slow: 380ms;   /* travelling pills, layout shifts */
+  --dur-morph: 700ms;  /* a picture travelling between two layouts: a card growing into a hero and back */
+  --dur-wash: 900ms;   /* a colour change across the whole screen: the backdrop moving to a new scheme */
+  --dur-loop: 1100ms;  /* one turn of a loading indicator, which loops while something is awaited (with --ease-in-out) */
   --control-height: 36px;
   --drawer-w: 460px;
+  --stage-inset-x: 10vw;     /* a stage panel (Preview) is 80% of the window wide and tall, so the page still shows around it */
+  --stage-inset-y: 10vh;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */
   --header-h: 68px;
-  --rail-w: 80px;            /* collapsed; 244px expanded */
-  --rail-w-open: 244px;
+  --rail-w: 80px;            /* collapsed; 268px expanded */
+  --rail-w-open: 268px;
   --icon: 20px;
   --gap: 14px;
   --pad: 24px;

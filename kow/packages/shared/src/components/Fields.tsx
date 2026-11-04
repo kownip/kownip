@@ -1,33 +1,81 @@
-import { useId, type ComponentProps } from 'react'
+import { useId, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent } from 'react'
+import { ChevronIcon } from '../icons'
+import { placeOn, useMagnifier } from '../hooks/useMagnifier'
+import { Menu, type MenuEntry } from './Menu'
 import './Fields.css'
+
+/** How far a drag must go before it scrubs; a plain click or tap is untouched. */
+const SLOP = 4
 
 /** A text or number field at the control height. Label it with `aria-label` or an outer label. */
 export function TextInput({ className, ...rest }: ComponentProps<'input'>) {
   return <input className={['kow-input', className].filter(Boolean).join(' ')} {...rest} />
 }
 
-/** A short set of exclusive choices drawn as one pill, with the chosen one filled. It is a radio group, so
-    arrows move and select. More than four options belong in a menu, not here. */
+/** A short set of exclusive choices drawn as one glass capsule, with the chosen one under a sliding lens. It is a
+    radio group, so arrows move and select. Press and drag across it to scrub the lens (see useMagnifier); the
+    option under the lens is chosen on release, and `onPreview` hears about each option the lens passes over
+    (and `null` when the drag ends), for a live preview. More than four options belong in a menu, not here. */
 export function Segmented({
-  label, options, value, disabled = false, onChange,
+  label, options, value, disabled = false, disabledOptions, onChange, onPreview,
 }: {
   label: string
   options: string[]
   value: string
   disabled?: boolean
+  /** Options that show but cannot be chosen; the rest of the control still works. */
+  disabledOptions?: string[]
   onChange: (value: string) => void
+  onPreview?: (value: string | null) => void
 }) {
   const name = useId()
+  const track = useRef<HTMLDivElement>(null)
+  const place = useRef<() => void>(() => undefined)
+  const labels = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('label'))
+  const magnifier = useMagnifier(track, {
+    items: labels,
+    prefix: 'seg',
+    stretchMax: 0.1,
+    current: (bar) => bar.querySelector<HTMLInputElement>('input:checked')?.parentElement ?? undefined,
+    gesture: () => (disabled ? null : { vertical: false, slop: SLOP }),
+    onPreview: (item) => onPreview?.(item ? (item.dataset.option ?? null) : null),
+    onPick: (item) => {
+      const option = item.dataset.option
+      if (option !== undefined && option !== value && !disabledOptions?.includes(option)) onChange(option)
+      else place.current()
+    },
+    onCancel: () => place.current(),
+  })
+  // Put the lens under the chosen option. Options differ in width, so it is measured, and again whenever the
+  // track resizes (a font loading, a narrower window). The first placement does not animate.
+  useLayoutEffect(() => {
+    const el = track.current
+    if (!el) return
+    place.current = () => {
+      const on = el.querySelector<HTMLInputElement>('input:checked')?.parentElement
+      if (on) placeOn(el, 'seg', on)
+    }
+    place.current()
+    const ready = requestAnimationFrame(() => el.setAttribute('data-ready', ''))
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(() => place.current())
+    watch?.observe(el)
+    void document.fonts?.ready.then(() => place.current())
+    return () => {
+      cancelAnimationFrame(ready)
+      watch?.disconnect()
+    }
+  }, [value, options])
   return (
-    <div className="kow-segmented" role="radiogroup" aria-label={label}>
+    <div className="kow-segmented" role="radiogroup" aria-label={label} ref={track} data-material="control" {...magnifier}>
+      <i className="kow-segmented-pill" aria-hidden="true" />
       {options.map((option) => (
-        <label key={option}>
+        <label key={option} data-option={option}>
           <input
             type="radio"
             name={name}
             value={option}
             checked={option === value}
-            disabled={disabled}
+            disabled={disabled || disabledOptions?.includes(option)}
             onChange={() => onChange(option)}
           />
           <span>{option}</span>
@@ -47,7 +95,7 @@ export function Switch({ label, checked, disabled = false, onChange }: { label: 
   )
 }
 
-export interface Choice { value: string; label: string; hint?: string; disabled?: boolean }
+export interface Choice { value: string; label: string; hint?: string; disabled?: boolean; /** Draws the label in its own face, e.g. `{ fontFamily }`. */ style?: CSSProperties }
 
 /** A vertical single-select list (radio group) for choices that need a hint or can be unavailable. Use Segmented for a short row. */
 export function ChoiceList({ label, choices, value, onChange }: { label: string; choices: Choice[]; value: string; onChange: (value: string) => void }) {
@@ -57,10 +105,186 @@ export function ChoiceList({ label, choices, value, onChange }: { label: string;
       {choices.map((c) => (
         <label key={c.value} className="kow-choice" data-disabled={c.disabled || undefined}>
           <input type="radio" name={name} value={c.value} checked={c.value === value} disabled={c.disabled} onChange={() => onChange(c.value)} />
-          <span className="kow-choice-label">{c.label}</span>
+          <span className="kow-choice-label" style={c.style}>{c.label}</span>
           {c.hint && <span className="kow-choice-hint">{c.hint}</span>}
         </label>
       ))}
+    </div>
+  )
+}
+
+/** A single-select list whose options may each render in their own typeface (a font picker). It is a
+    ChoiceList that scrolls past a few rows, so it is a radio group: arrows move and select. */
+export function OptionPicker({ label, options, value, onChange }: { label: string; options: Choice[]; value: string; onChange: (value: string) => void }) {
+  return (
+    <div className="kow-picker">
+      <ChoiceList label={label} choices={options} value={value} onChange={onChange} />
+    </div>
+  )
+}
+
+/** A labelled range slider that shows its value. `format` turns the number into the shown text. */
+export function Slider({
+  label, value, min, max, step = 1, unit = '', format, disabled = false, onChange,
+}: {
+  label: string
+  value: number
+  min: number
+  max: number
+  step?: number
+  /** Appended to the value when `format` is not given, e.g. "%". */
+  unit?: string
+  format?: (value: number) => string
+  disabled?: boolean
+  onChange: (value: number) => void
+}) {
+  const id = useId()
+  const text = format ? format(value) : `${value}${unit}`
+  const span = max - min
+  const fill = span > 0 ? Math.min(100, Math.max(0, ((value - min) / span) * 100)) : 0
+  return (
+    <div className="kow-slider" data-disabled={disabled || undefined}>
+      <label htmlFor={id} className="kow-slider-label">{label}</label>
+      <output htmlFor={id} className="kow-slider-value">{text}</output>
+      <input
+        id={id}
+        type="range"
+        className="kow-slider-input"
+        min={min}
+        max={max}
+        step={step}
+        value={value}
+        disabled={disabled}
+        aria-valuetext={text}
+        style={{ '--fill': `${fill}%` } as CSSProperties}
+        onChange={(e) => onChange(Number(e.target.value))}
+      />
+    </div>
+  )
+}
+
+const sameColor = (a: string, b: string) => a.toLowerCase() === b.toLowerCase()
+
+/** A row of colour swatches plus a custom colour. The value is a hex string like "#ffcc00". Swatches are a
+    radio group, so arrows move and select; the custom swatch is selected when the value is not a preset. */
+export function ColorField({
+  label, value, swatches, disabled = false, onChange,
+}: {
+  label: string
+  value: string
+  swatches: string[]
+  disabled?: boolean
+  onChange: (value: string) => void
+}) {
+  const name = useId()
+  const custom = !swatches.some((s) => sameColor(s, value))
+  return (
+    <div className="kow-colors" role="group" aria-label={label}>
+      <div className="kow-colors-row" role="radiogroup" aria-label={`${label} presets`}>
+        {swatches.map((color) => (
+          <label key={color} className="kow-swatch">
+            <input type="radio" name={name} value={color} aria-label={color} checked={sameColor(color, value)} disabled={disabled} onChange={() => onChange(color)} />
+            <span style={{ background: color }} />
+          </label>
+        ))}
+      </div>
+      <label className="kow-swatch kow-swatch-custom" data-selected={custom || undefined}>
+        <input type="color" aria-label={`${label} custom`} value={value} disabled={disabled} onChange={(e) => onChange(e.target.value)} />
+        <span style={custom ? { background: value } : undefined} />
+      </label>
+    </div>
+  )
+}
+
+/** The standard dropdown: a pill that shows `name` and the current `value` and opens a short list (a single-choice
+    `Menu`). With one choice or none it shows the value and does not open. `className` adds a variant to the pill.
+    `glass` draws the pill as a `control` glass button (for use over a backdrop). `field` is for a form: the pill fills its row and drops the name, because the form's own label sits above it. */
+export function Select({ name, value, items, className, field = false, glass = false }: { name: string; value: string; items: MenuEntry[]; className?: string; field?: boolean; glass?: boolean }) {
+  const cls = ['kow-select', field && 'is-field', className].filter(Boolean).join(' ')
+  const key = field ? null : <span className="kow-select-k">{name}</span>
+  if (items.length < 2) {
+    return <span className={`${cls} is-static`} role="group" aria-label={`${name}: ${value}`}>{key}<span className="kow-select-v">{value}</span></span>
+  }
+  return (
+    <Menu label={name} selection="single" items={items} alignStart triggerClassName={cls} triggerMaterial={glass ? 'control' : undefined} triggerLabel={`${name}: ${value}`}>
+      {key}<span className="kow-select-v">{value}</span><ChevronIcon />
+    </Menu>
+  )
+}
+
+const turn = (deg: number) => ((deg % 360) + 360) % 360
+
+/** The dial's drawing, in a 100 unit box: an accent ring with a white dot on it at the angle. */
+const DIAL_R = 40
+
+/** A slider bent into a circle, for a direction in degrees clockwise from the right (0 right, 90 down, 180 left,
+    270 up). It is an accent ring with a white dot circling on it where the angle points, and the value in the middle.
+    Press or drag anywhere on it to move the dot there; it snaps to `step`. It is a slider for the keyboard and screen readers:
+    arrows turn it by `step`, PageUp and PageDown by 45, Home goes to 0 and End to one step short of a full turn.
+    Dragging never selects text on the page. */
+export function AngleDial({
+  label, value, step = 5, disabled = false, onChange,
+}: {
+  label: string
+  value: number
+  step?: number
+  disabled?: boolean
+  onChange: (value: number) => void
+}) {
+  const dial = useRef<HTMLDivElement>(null)
+  const point = (e: PointerEvent<HTMLDivElement>) => {
+    const box = dial.current?.getBoundingClientRect()
+    if (!box) return
+    const deg = (Math.atan2(e.clientY - (box.top + box.height / 2), e.clientX - (box.left + box.width / 2)) * 180) / Math.PI
+    const next = turn(Math.round(deg / step) * step)
+    if (next !== turn(value)) onChange(next)
+  }
+  const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    const by: Record<string, number> = { ArrowRight: step, ArrowUp: step, ArrowLeft: -step, ArrowDown: -step, PageUp: 45, PageDown: -45 }
+    if (e.key in by) onChange(turn(value + by[e.key]!))
+    else if (e.key === 'Home') onChange(0)
+    else if (e.key === 'End') onChange(turn(360 - step))
+    else return
+    e.preventDefault()
+  }
+  // A drag must not select the text it passes over. Stopping the press default does most of it; the page-wide
+  // setting covers a pointer that leaves the dial mid-drag, and is always put back when the drag ends.
+  const release = () => document.body.style.removeProperty('user-select')
+  const rad = (value * Math.PI) / 180
+  return (
+    <div
+      ref={dial}
+      className="kow-dial"
+      role="slider"
+      tabIndex={disabled ? -1 : 0}
+      aria-label={label}
+      aria-orientation="horizontal"
+      aria-valuemin={0}
+      aria-valuemax={360}
+      aria-valuenow={value}
+      aria-valuetext={`${Math.round(value)}°`}
+      aria-disabled={disabled || undefined}
+      data-disabled={disabled || undefined}
+      onKeyDown={disabled ? undefined : onKeyDown}
+      onMouseDown={(e) => e.preventDefault()}
+      onPointerDown={(e) => {
+        if (disabled) return
+        e.preventDefault()
+        e.currentTarget.focus()
+        e.currentTarget.setPointerCapture(e.pointerId)
+        document.body.style.setProperty('user-select', 'none')
+        point(e)
+      }}
+      onPointerMove={(e) => { if (!disabled && e.currentTarget.hasPointerCapture(e.pointerId)) point(e) }}
+      onPointerUp={release}
+      onPointerCancel={release}
+      onLostPointerCapture={release}
+    >
+      <svg viewBox="0 0 100 100" aria-hidden="true">
+        <circle className="kow-dial-track" cx="50" cy="50" r={DIAL_R} />
+        <circle className="kow-dial-dot" cx={50 + DIAL_R * Math.cos(rad)} cy={50 + DIAL_R * Math.sin(rad)} r="8" />
+      </svg>
+      <output className="kow-dial-value">{Math.round(value)}°</output>
     </div>
   )
 }

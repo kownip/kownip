@@ -1,0 +1,70 @@
+:where(html[data-app="admin"]) {
+/* The dashboard. A status band over two columns: the wide one holds what needs a person and the
+   lists, the narrow one the totals, activity and what moss cannot give yet. On a phone the one
+   column runs in the order that matters, attention first. Only dashboard rules live here. */
+
+.dash { display: grid; gap: var(--gap); }
+.dash-muted { color: var(--muted); }
+.dash-calm { margin: 0; color: var(--muted); }
+.dash-heading { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
+.dash-row-link { color: var(--text); text-decoration: none; }
+.dash-row-link:hover { text-decoration: underline; }
+.dash-pills { display: inline-flex; flex-wrap: wrap; gap: 6px; }
+.dash-more-note { margin: 8px 0 0; color: var(--muted); font-size: var(--fs-xs); }
+.dash-more { display: inline-block; margin-top: 10px; color: var(--muted); font-size: var(--fs-xs); }
+.dash-more:hover { color: var(--text); }
+
+/* the status band: database tone, moss version and spec, uptime, and the age of the data */
+.dash-status { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; padding: 16px var(--pad); }
+.dash-status time { margin-left: auto; font-size: var(--fs-xs); }
+.dash-facts { display: flex; flex-wrap: wrap; gap: 12px 24px; margin: 0; }
+.dash-facts > div { display: flex; align-items: baseline; gap: 8px; }
+.dash-facts dt { color: var(--muted); font-size: var(--fs-xs); }
+.dash-facts dd { margin: 0; font-weight: 600; }
+
+.dash-body { display: grid; grid-template-columns: minmax(0, 1fr) minmax(260px, 340px); gap: var(--gap); align-items: start; }
+.dash-main, .dash-side { display: grid; gap: var(--gap); min-width: 0; align-content: start; }
+.dash-tiles { display: grid; grid-template-columns: repeat(2, minmax(0, 1fr)); gap: var(--gap); }
+.dash-totals .dash-heading { margin-bottom: 10px; }
+
+/* libraries: one aligned row each (name, counts, last scan, warning pills) */
+.dash-libs > li { display: grid; grid-template-columns: minmax(0, 1.2fr) minmax(0, 1.6fr) minmax(0, 1fr) auto; align-items: center; gap: 4px 16px; }
+
+/* a running job: its title over the shared progress bar */
+.dash-job { display: grid; gap: 8px; }
+
+/* resources: one label over its figure */
+.dash-figures { display: grid; gap: 10px; margin: 0; }
+.dash-figures dt { color: var(--muted); font-size: var(--fs-xs); }
+.dash-figures dd { margin: 0; font-weight: 600; }
+.dash-figures dd .dash-muted { font-weight: 400; }
+
+/* what moss cannot provide yet: dashed and quiet, one list, no ghost chart or table */
+.dash-na { padding: 16px var(--pad); }
+.dash-na .dash-heading { font-size: var(--fs-md); color: var(--muted); }
+
+/* loading: the page's real shape in flat grey bars */
+.dash-sk-pill { width: 140px; height: 24px; border-radius: var(--radius-control); }
+.dash-sk-line { display: block; width: 180px; }
+.dash-sk-tile { display: block; height: 84px; border-radius: var(--radius-tile); }
+.dash-sk-panel { display: grid; gap: 14px; padding: var(--pad); }
+.dash-sk-panel .dash-sk-line { width: 100%; }
+.dash-sk-panel .dash-sk-line:nth-child(2n) { width: 70%; }
+
+@media (max-width: 860px) {
+  .dash-body { display: flex; flex-direction: column; }
+  .dash-main, .dash-side { display: contents; }
+  .dash-attention { order: 1; }
+  .dash-totals { order: 2; }
+  .dash-running { order: 3; }
+  .dash-libraries { order: 4; }
+  .dash-jobs { order: 5; }
+  .dash-streams { order: 6; }
+  .dash-resources { order: 7; }
+  .dash-providers { order: 8; }
+  .dash-activity { order: 9; }
+  .dash-na { order: 10; }
+  .dash-status time { margin-left: 0; }
+  .dash-libs > li { display: flex; flex-wrap: wrap; gap: 4px 12px; }
+}
+}

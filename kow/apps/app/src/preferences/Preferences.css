@@ -1,0 +1,93 @@
+.pf-page { display: grid; gap: var(--gap); max-width: 720px; align-content: start; }
+.pf-page h1 { margin: 8px 0 4px; font-size: 32px; line-height: 38px; font-weight: 600; letter-spacing: -0.01em; }
+.pf-hint { margin: 0 0 12px; color: var(--muted); font-size: var(--fs-sm); }
+.pf-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 12px; }
+.pf-form { display: grid; gap: 14px; max-width: 420px; }
+.pf-form .btn { justify-self: start; }
+.pf-field { display: grid; gap: 6px; }
+.pf-field .pf-hint { margin: 0; }
+.pf-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
+.pf-keys { margin: 0; display: grid; gap: 10px; }
+.pf-keys > div { display: grid; grid-template-columns: 140px 1fr; align-items: center; gap: 12px; }
+.pf-keys dt { margin: 0; }
+.pf-keys dd { margin: 0; color: var(--muted); }
+.pf-keys kbd { display: inline-block; min-width: 24px; padding: 3px 8px; border: 1px solid var(--glass-edge); border-radius: 6px; font: 500 var(--fs-xs)/1 var(--font); color: var(--text); text-align: center; }
+
+/* Appearance and Playback: tabs along the top, then a note on the left saying what the page is for and the
+   settings on the right, as on the admin portal's Settings. */
+.pf-page[data-wide] { max-width: none; }
+.pf-tabbar { margin-bottom: 12px; }
+.pf-tabbar .kow-tabs { margin: 0; min-width: 0; }
+.pf-section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 32px; padding: 20px 0 28px; }
+.pf-intro { align-self: start; position: sticky; top: calc(var(--header-h) + 24px); }
+.pf-intro h2 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.005em; }
+.pf-intro p { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+.pf-groups { display: grid; gap: 12px; align-content: start; }
+.pf-group { display: grid; gap: 12px; }
+.pf-group + .pf-group { margin-top: 12px; }
+.pf-group-title { margin: 0; font-size: var(--fs-md); font-weight: 600; }
+.pf-rows { list-style: none; margin: 0; padding: 0; }
+.pf-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 28px; padding: 18px 22px; }
+.pf-row + .pf-row { border-top: 1px solid var(--surface-line); }
+.pf-row-text { display: grid; gap: 3px; min-width: 0; }
+.pf-row-namerow { display: flex; flex-wrap: wrap; align-items: baseline; gap: 2px 8px; }
+.pf-row-name { font-size: var(--fs-base); font-weight: 500; }
+.pf-row-desc { white-space: pre-line; color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
+.pf-row-control { display: flex; align-items: center; justify-content: flex-end; min-width: 0; }
+.pf-row[data-planned] .pf-row-name { color: var(--muted); }
+.pf-soon { padding: 0 6px; border-radius: var(--radius-item); box-shadow: inset 0 0 0 1px var(--surface-line); color: var(--faint); font-size: var(--fs-xs); }
+
+@media (max-width: 1100px) {
+  .pf-section { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 24px 0; }
+  .pf-intro { position: static; }
+}
+@media (max-width: 860px) {
+  .pf-row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px; }
+  .pf-row-control { justify-content: flex-start; flex-wrap: wrap; }
+}
+.pf-row-desc strong { color: var(--text); font-weight: 600; }
+/* The row already shows the setting's name; the switch keeps its label for screen readers only. */
+.pf-row-control .kow-switch-label { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+
+/* Subtitle design: one card holding a pretend player beside its controls. The player is sticky only inside it. */
+.pf-lead { grid-column: 1 / -1; }
+.pf-design { container-type: inline-size; display: grid; gap: 14px; padding: 18px 22px; }
+.pf-design-actions { display: flex; gap: 12px; padding-top: 18px; border-top: 1px solid var(--surface-line); }
+.pf-design-body { display: grid; grid-template-columns: minmax(0, 1fr); gap: 18px; align-items: start; }
+.pf-design-stage { position: sticky; top: calc(var(--header-h) + 12px); z-index: 1; }
+.pf-design-controls { display: grid; gap: 22px; min-width: 0; }
+.pf-sect { display: grid; gap: 16px; align-content: start; min-height: 200px; min-width: 0; }
+.pf-fld { display: grid; gap: 8px; min-width: 0; }
+.pf-fld-label { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.pf-help { margin: 0; padding-inline: 6px; color: var(--faint); font-size: var(--fs-sm); line-height: 1.5; }
+.pf-preview { display: grid; gap: 10px; }
+.pf-preview-frame { position: relative; container-type: size; aspect-ratio: 16 / 9; overflow: hidden; border-radius: var(--radius-item); background: var(--pf-scene); }
+.pf-preview-frame[data-scene='bright'] { --pf-scene: linear-gradient(180deg, #cfe8ff 0%, #f6efe0 62%, #d9c8a0 100%); }
+.pf-preview-frame[data-scene='dark'] { --pf-scene: linear-gradient(180deg, #05060a 0%, #10131c 100%); }
+.pf-preview-frame[data-scene='busy'] { --pf-scene: repeating-linear-gradient(45deg, #e8e2d0 0 14px, #2b3a55 14px 28px, #c96a3a 28px 40px, #f4f4f4 40px 52px); }
+.pf-preview-picks { display: flex; flex-wrap: wrap; align-items: flex-start; gap: 12px 24px; }
+.pf-preview-picks .pf-fld { width: max-content; max-width: 100%; }
+/* Wide card: the player beside its controls. Narrow card: the player on top, pinned while the controls scroll under it. */
+.pf-design-stage { padding: 10px; border-radius: var(--radius-panel); }
+@container (min-width: 760px) {
+  .pf-design-body { grid-template-columns: minmax(0, 1fr) 320px; gap: 24px; }
+}
+.pf-preview-picks .kow-segmented { max-width: 100%; }
+.pf-preview-picks .kow-segmented span { padding: 0 10px; white-space: nowrap; }
+/* A pill group that outgrows the narrow controls column wraps instead of pushing the page sideways. */
+.pf-design-controls .kow-segmented { flex-wrap: wrap; max-width: 100%; }
+.pf-design-controls .kow-segmented span { white-space: nowrap; }
+
+/* The editor (the rail and the fields under Custom) sits inset from the Style dropdown, so it reads as nested under it.
+   The rail fills the editor's width, its parts sharing it equally. */
+.pf-editor { display: grid; gap: 22px; min-width: 0; padding-inline: 6px; }
+.pf-editor > .kow-segmented { display: flex; width: 100%; }
+.pf-editor > .kow-segmented label { flex: 1 1 0; }
+.pf-editor > .kow-segmented span { justify-content: center; }
+.pf-design-actions .btn svg { flex: none; width: 16px; height: 16px; }
+.pf-style-now { color: var(--muted); font-size: var(--fs-sm); }
+.pf-row-control:has(.pf-style-now) { display: flex; align-items: center; gap: 12px; }
+.pf-preview-panel .pf-design { padding: 0; }
+.pf-preview-panel .pf-design-body { gap: 32px; }
+@container (min-width: 760px) { .pf-preview-panel .pf-design-body { grid-template-columns: minmax(0, 1fr) 360px; } }
+.pf-preview-panel .pf-design-stage { top: 0; }

@@ -1,8 +1,8 @@
 # Auth in KOW
 
-moss is the only authority. The client (`/app/`) and the admin portal (`/admin/`) are thin clients of the same moss
-endpoints and share one implementation, `@kow/shared`. They ship on one origin, so they share the `moss_session`
-cookie: signing in at either signs in at both.
+moss is the only authority. The client screens and the admin portal (`/app/#/admin/`) are one web app and thin clients
+of the same moss endpoints; they share one implementation, `@kow/shared`, and one sign-in page, so there is one
+`moss_session` cookie and one sign-in for both.
 
 ## The contract (what both apps rely on)
 
@@ -22,34 +22,34 @@ cookie: signing in at either signs in at both.
 ## KOW specifics
 
 - The client lets any signed-in user in (`RequireAuth`); what they may see is moss's call per library. Its Home
-  links to `/admin/` only for an admin.
+  links to the portal (`#/admin`) only for an admin.
 - The admin portal is admins only (`RequireAuth admin`). `is_admin: false` shows "Admins only" with a sign-out
-  button instead of the app, even at a direct `/admin/` URL.
+  button instead of the app, even at a direct `#/admin` URL.
 - KOW has no signup, forgot-password or invite flow. An admin creates and resets accounts on the Users page.
 - Code, shared (`packages/shared/src`): `api/auth.tsx` (client and `AuthProvider`), `components/RequireAuth.tsx`
   (the gate; `admin` makes it admins only), `components/AuthCard.tsx`, `components/Login.tsx` (`home` is where a
   sign-in lands, `setupPath` is the first-run page, omitted where there is none) and `api/request.ts`
-  (`ApiError`, the unauthenticated hook). Admin only: `apps/admin/src/pages/Setup.tsx` and `App.tsx` (`AuthRoutes`).
-  The client's routes are in `apps/app/src/App.tsx`.
-- Routes are hash routes under the app's path: `/admin/#/login?next=...`, `/app/#/login`. `next` is the part
-  after the `#`.
+  (`ApiError`, the unauthenticated hook). Admin only: `packages/admin/src/pages/Setup.tsx` and `AdminRoutes.tsx` (the admin gate).
+  The sign-in page and the route that mounts the portal are in `apps/app/src/App.tsx`.
+- Routes are hash routes under the app's path: `/app/#/login?next=...`, with the portal at `/app/#/admin/...`. `next`
+  is the part after the `#`, so a signed-out visit to `#/admin/jobs/7` signs in and returns there.
 - The cookie is `SameSite=Lax`, so it is not sent if `apiBase` in `config.json` points at another site.
 
 ## First run
 
 A server with no accounts has nobody to sign in. `GET /api/v1/auth/setup` answers `{needs_setup}`; while it is
-true the admin login page sends the visitor to `/setup` (the client has no setup page). The setup page takes the one-time setup code from the
+true the sign-in page sends the visitor to `#/admin/setup` (the one setup page lives in the portal package, outside its admin gate). The setup page takes the one-time setup code from the
 server's startup log (or the code the operator configured), a username, a display name and a password, and
 `POST /api/v1/auth/setup` creates the first administrator and signs them in. 403 `invalid_setup_code` is a wrong
 code; 409 `already_set_up` means someone finished first, so the page goes to `/login`. The page checks the
 username and password rules before sending anything. `/setup` and `/login` each send the visitor to the other
-when it does not apply.
+when it does not apply (`#/admin/setup` sends a finished server to `#/login`).
 
 ## Notes
 
 - The server enforces auth: every `/api/v1/*` route answers 401 `unauthenticated` without a session, and admin
   routes answer 403 `forbidden` to a non-admin.
-- Change password: the account menu opens `PasswordDrawer` (`apps/admin/src/components/PasswordDrawer.tsx`) for any signed-in
+- Change password: the account menu opens `PasswordDrawer` (`packages/admin/src/components/PasswordDrawer.tsx`) for any signed-in
   person. It posts `current_password` and `new_password` to `POST /api/v1/auth/password` after checking the new
   one (12 characters or more, matches the confirmation, differs from the current one). 401 `invalid_credentials`
   is a wrong current password and shows beside that field; wrong guesses count toward the same limit as sign-in

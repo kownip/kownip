@@ -10,6 +10,7 @@ import {
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
 } from 'react'
+import type { GlassRole } from '../materials/materials'
 import './Menu.css'
 
 export type MenuEntry =
@@ -19,6 +20,8 @@ export type MenuEntry =
   | {
       label: string
       onSelect: () => void
+      /** A 20px icon drawn before the label. */
+      icon?: ReactNode
       /** State of a single-choice or multi-choice entry; see `selection` on the menu. */
       checked?: boolean
     }
@@ -46,6 +49,8 @@ interface MenuProps {
   triggerTip?: ReactNode
   /** Right-align `triggerTip` to the trigger's edge, for a trigger near the viewport's right side. */
   triggerTipEnd?: boolean
+  /** Gives the trigger a chrome material role, for a trigger that shows glass (on hover, say) like other controls. */
+  triggerMaterial?: GlassRole
   /** Single-choice entries are menuitemradio, multi-choice entries are menuitemcheckbox. */
   selection?: MenuSelection
   items: MenuEntry[]
@@ -53,6 +58,8 @@ interface MenuProps {
   header?: ReactNode
   /** "start" aligns the panel to the trigger's left edge on a phone. */
   phoneAlign?: 'end' | 'start'
+  /** Open from the trigger's left edge at every width, for a trigger at the left of its page. */
+  alignStart?: boolean
   /** Keep the panel open after an item is chosen. Behaviour only, not semantics. */
   closeOnSelect?: boolean
 }
@@ -72,10 +79,12 @@ export function Menu({
   triggerTitle,
   triggerTip,
   triggerTipEnd = false,
+  triggerMaterial,
   selection,
   items,
   header,
   phoneAlign = 'end',
+  alignStart = false,
   closeOnSelect = true,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
@@ -141,7 +150,7 @@ export function Menu({
     const margin = 8
     // The fixed panel lives in the layout viewport, which excludes a classic scrollbar.
     const viewport = document.documentElement.clientWidth || window.innerWidth
-    const start = phoneAlign === 'start' && viewport <= 860
+    const start = alignStart || (phoneAlign === 'start' && viewport <= 860)
     let left = start ? rect.left : rect.right - width
     left = Math.min(Math.max(margin, left), Math.max(margin, viewport - width - margin))
     let top = rect.bottom + gap
@@ -154,7 +163,7 @@ export function Menu({
     menu.style.left = `${Math.round(left)}px`
     menu.style.top = `${Math.round(top)}px`
     menu.dataset.drop = drop
-  }, [phoneAlign])
+  }, [phoneAlign, alignStart])
 
   useLayoutEffect(() => {
     if (!open) return
@@ -229,6 +238,7 @@ export function Menu({
         ref={trigger}
         className={`${triggerClassName} menu-trigger`}
         type="button"
+        data-material={triggerMaterial}
         aria-label={triggerLabel}
         title={triggerTip === undefined ? (triggerTitle ?? triggerLabel ?? label) : undefined}
         aria-haspopup="menu"
@@ -252,7 +262,7 @@ export function Menu({
         <div
           ref={panel}
           id={id}
-          className={`menu menu-phone-${phoneAlign}`}
+          className={`menu menu-phone-${alignStart ? 'start' : phoneAlign}`}
           role="menu"
           aria-label={label}
           data-material="menu"
@@ -285,13 +295,14 @@ export function Menu({
               <button
                 key={`${role}-${entry.label}`}
                 type="button"
-                className={selected ? 'selected' : undefined}
+                className={[selected && 'selected', entry.icon && 'has-icon'].filter(Boolean).join(' ') || undefined}
                 role={role}
                 aria-checked={role === 'menuitem' ? undefined : Boolean(entry.checked)}
                 tabIndex={-1}
                 onClick={(event) => choose(event, entry)}
               >
-                {entry.label}
+                {entry.icon}
+                {entry.icon ? <span>{entry.label}</span> : entry.label}
               </button>
             )
           })}

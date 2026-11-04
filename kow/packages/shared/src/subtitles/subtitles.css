@@ -1,0 +1,32 @@
+.kow-subtitle {
+  position: absolute;
+  inset-inline: 5%;
+  bottom: var(--sub-offset);
+  display: flex;
+  flex-direction: column;
+  align-items: center;
+  font-family: var(--sub-font);
+  font-size: var(--sub-size);
+  line-height: 1.25;
+  color: var(--sub-color);
+  text-align: center;
+  pointer-events: none;
+}
+
+.kow-subtitle[data-align='top'] {
+  top: var(--sub-offset);
+  bottom: auto;
+}
+
+.kow-subtitle__line {
+  max-width: 100%;
+}
+
+.kow-subtitle__text {
+  padding: calc(var(--sub-pad) / 2) var(--sub-pad);
+  background: var(--sub-bg);
+  text-shadow: var(--sub-shadow);
+  -webkit-box-decoration-break: clone;
+  box-decoration-break: clone;
+  white-space: pre-wrap;
+}

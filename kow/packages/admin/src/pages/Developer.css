@@ -1,0 +1,30 @@
+:where(html[data-app="admin"]) {
+/* Developer: a label column beside a panel of rows, one section per tab, as Settings does. */
+.dev-page .dev-lead { margin: 0 0 24px; color: var(--faint); font-size: var(--fs-md); max-width: 62ch; }
+
+.dev-page .dev-rows { list-style: none; margin: 0; padding: 0; }
+.dev-page .dev-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 28px; padding: 16px 0; }
+.dev-page .dev-row + .dev-row { border-top: 1px solid var(--surface-line); }
+.dev-page .dev-text { display: grid; gap: 3px; min-width: 0; }
+.dev-page .dev-name { font-size: var(--fs-base); font-weight: 500; }
+.dev-page .dev-desc { color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
+.dev-page .dev-meta { color: var(--faint); font-family: var(--mono); font-size: var(--fs-xs); overflow-wrap: anywhere; }
+.dev-page .dev-control { display: flex; flex-wrap: wrap; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
+.dev-page .dev-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.dev-page .dev-value { color: var(--muted); font-family: var(--mono); font-size: var(--fs-sm); }
+.dev-page .dev-needs { color: var(--faint); font-size: var(--fs-xs); }
+.dev-page .dev-needs code { font-family: var(--mono); }
+
+.dev-page .dev-section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 32px; padding: 20px 0 28px; }
+.dev-page .dev-intro { align-self: start; position: sticky; top: calc(var(--header-h) + 24px); }
+.dev-page .dev-intro h2 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.005em; }
+.dev-page .dev-intro p { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+.dev-page .dev-section > .dev-panel { padding: 0 22px; }
+
+@media (max-width: 860px) {
+  .dev-page .dev-section { grid-template-columns: minmax(0, 1fr); gap: 12px; }
+  .dev-page .dev-intro { position: static; }
+  .dev-page .dev-row { grid-template-columns: minmax(0, 1fr); }
+  .dev-page .dev-control { justify-content: flex-start; }
+}
+}

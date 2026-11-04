@@ -1,0 +1,210 @@
+import type { ComponentType, ReactNode } from 'react'
+import { ColorScheme } from './ColorScheme'
+import { PosterSize } from './PosterSize'
+import { SubtitleStyleControl } from './SubtitleDesign'
+
+/** One setting a person can change. A row with a `control` is built and works; every other row is planned: it
+    shows its default, cannot be changed, and says "Coming soon" until the feature behind it exists.
+    Planned values are only a record of the default, nothing reads or saves them. */
+/** `desc` may hold line breaks (`\n`), `**bold**` for a choice and `_italic_` for a side note. */
+export type Row = { id: string; name: string; desc: string } & (
+  | { control: ReactNode }
+  | { kind: 'choice'; options: string[]; value: string }
+  | { kind: 'switch'; value: boolean }
+)
+
+export interface Group { title?: string; rows: Row[] }
+/** `lead` sits above the groups and stays in view; `Provider` wraps lead and groups so they can share state. */
+export interface Tab { id: string; label: string; about: string; groups: Group[]; lead?: ReactNode; Provider?: ComponentType<{ children: ReactNode }> }
+
+const choice = (id: string, name: string, desc: string, options: string[], value = options[0]!): Row =>
+  ({ id, name, desc, kind: 'choice', options, value })
+const toggle = (id: string, name: string, desc: string, value: boolean): Row =>
+  ({ id, name, desc, kind: 'switch', value })
+
+/** Appearance is everything outside the player: how Home, the library and the title pages look. */
+export const APPEARANCE: Tab[] = [
+  {
+    id: 'home',
+    label: 'Home',
+    about: 'What the Home screen shows and how its rows behave.',
+    groups: [
+      {
+        title: 'Rows',
+        rows: [
+          toggle('row-continue', 'Continue watching', 'Titles you have started and not finished.', true),
+          toggle('row-recent', 'Recently added', 'The newest titles in your libraries.', true),
+          toggle('row-shortcuts', 'Shortcuts', 'Your pinned shortcuts bar.', true),
+          choice('row-order', 'Row order', 'Drag rows into the order you like. Until then, rows keep their default order.', ['Default', 'Custom']),
+        ],
+      },
+      {
+        title: 'Style',
+        rows: [
+          toggle('hero', 'Hero banner', 'A large featured title at the top of Home.', true),
+          choice('scroll', 'Row scrolling', 'Move a row a page at a time, or scroll it freely.', ['Paged', 'Free']),
+          choice('row-length', 'Row length', 'How many titles a row holds before “See all”.', ['Short', 'Medium', 'Long'], 'Medium'),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'layout',
+    label: 'Layout',
+    about: 'How much fits on screen and where things sit.',
+    groups: [
+      {
+        rows: [
+          choice('density', 'Density', 'How tightly rows, menus and lists are spaced.', ['Compact', 'Comfortable', 'Spacious'], 'Comfortable'),
+          choice('sidebar', 'Sidebar', 'Whether the left rail stays open.', ['Expanded', 'Collapsed', 'Auto-hide']),
+          choice('nav', 'Navigation position', 'Where the main navigation lives.', ['Side', 'Top']),
+          choice('width', 'Content width', 'How wide pages are allowed to grow on large screens.', ['Narrow', 'Wide', 'Full'], 'Wide'),
+          toggle('sticky', 'Sticky header', 'Keep the header in view while you scroll.', true),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'library',
+    label: 'Library',
+    about: 'How posters and artwork look wherever you browse your titles.',
+    groups: [
+      {
+        title: 'Posters',
+        rows: [
+          { id: 'poster-size', name: 'Poster size', desc: 'How large the posters on Home are.', control: <PosterSize /> },
+          choice('aspect', 'Aspect ratio', 'The shape of each card.', ['Poster 2:3', 'Thumb 16:9', 'Square']),
+          choice('poster-radius', 'Poster corners', 'How round the corners of a poster are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
+          choice('titles', 'Titles under posters', 'When a poster shows its name.', ['Always', 'On hover', 'Never']),
+          toggle('logos', 'Prefer title logos', 'Show a title’s logo instead of plain text when it has one.', false),
+          choice('fallback', 'Missing artwork', 'What a title shows when it has no poster.', ['Initials', 'Gradient', 'Icon']),
+        ],
+      },
+      {
+        title: 'Overlays and hover',
+        rows: [
+          toggle('badges', 'Badges', 'Show unwatched counts, quality and “new” on posters.', true),
+          toggle('progress', 'Watched and progress overlay', 'Mark finished titles and draw a bar on ones you have started.', true),
+          choice('hover', 'Hover effect', 'What a poster does when you point at it.', ['None', 'Lift', 'Zoom', 'Preview'], 'Lift'),
+        ],
+      },
+      {
+        title: 'Browsing',
+        rows: [
+          choice('view', 'Library view', 'How a library lists its titles.', ['Grid', 'List', 'Table']),
+          choice('per-row', 'Items per row', 'Fit as many as the screen allows, or keep a fixed count.', ['Auto', 'Fixed']),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'theme',
+    label: 'Theme',
+    about: 'Colors, text and the overall look of KOW on this device.',
+    groups: [
+      {
+        title: 'Color',
+        rows: [
+          choice('mode', 'Mode', 'Light, dark, or whichever your device is using.', ['Light', 'Dark', 'System'], 'System'),
+          { id: 'accent', name: 'Color scheme', desc: 'The color of selections, links and progress, and the glow behind the glass.', control: <ColorScheme /> },
+          toggle('contrast', 'High contrast', 'Stronger text and borders so surfaces are easier to tell apart.', false),
+          choice('background', 'Background', 'What sits behind the glass.', ['Solid', 'Gradient', 'Artwork']),
+          choice('radius', 'Corner radius', 'How round buttons, panels and cards are.', ['Sharp', 'Soft', 'Round'], 'Soft'),
+        ],
+      },
+      {
+        title: 'Text',
+        rows: [
+          choice('font', 'Font', 'The typeface used across KOW.', ['System', 'Inter', 'Dyslexia-friendly'], 'Inter'),
+          choice('text-size', 'Text size', 'Scales all text in the app.', ['Small', 'Default', 'Large'], 'Default'),
+        ],
+      },
+    ],
+  },
+]
+
+/** The player's own settings. They are not appearance, so they get their own page in the left rail. */
+export const PLAYBACK: Tab[] = [
+  {
+    id: 'video',
+    label: 'Video',
+    about: 'How the picture and the player controls look and behave.',
+    groups: [
+      {
+        title: 'Picture',
+        rows: [
+          choice('quality', 'Preferred quality', 'The quality to start at when a title offers several.', ['Auto', '1080p', '720p', 'Data saver']),
+          choice('fit', 'Picture fit', 'How video fills the player when its shape differs from the screen.', ['Fit', 'Fill', 'Stretch']),
+          toggle('autoplay-next', 'Play next episode', 'Start the next episode when one ends.', true),
+          toggle('resume', 'Resume where you left off', 'Pick up a title from your last position.', true),
+        ],
+      },
+      {
+        title: 'Controls',
+        rows: [
+          choice('glass', 'Button style', 'The look of the player’s buttons.', ['Glass', 'Flat']),
+          choice('control-size', 'Control size', 'Buttons scale with the player; this nudges them up or down.', ['Small', 'Default', 'Large'], 'Default'),
+          choice('autohide', 'Hide controls after', 'How long the controls stay up when you stop moving.', ['2 s', '4 s', '8 s', 'Never'], '4 s'),
+          toggle('thumbs', 'Seek thumbnails', 'Preview frames when you hover the progress bar.', true),
+          toggle('skip-intro', 'Skip intro button', 'Offer a button to jump past a title’s intro.', true),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'audio',
+    label: 'Audio',
+    about: 'Which sound track plays and how it is mixed.',
+    groups: [
+      {
+        rows: [
+          choice('audio-lang', 'Preferred language', 'The audio track to pick when a title has more than one.', ['Original', 'My language', 'Ask']),
+          choice('audio-channels', 'Channels', 'Downmix surround sound if your speakers are stereo.', ['Auto', 'Stereo', 'Surround']),
+          toggle('night', 'Night mode', 'Even out loud and quiet parts so dialogue stays clear at low volume.', false),
+          toggle('normalize', 'Normalize volume', 'Keep different titles at a similar loudness.', false),
+          toggle('remember-volume', 'Remember volume', 'Start each title at the volume you last used.', true),
+        ],
+      },
+    ],
+  },
+  {
+    id: 'subtitles',
+    label: 'Subtitles',
+    about: 'Whether subtitles show, and how they are drawn.',
+    groups: [
+      {
+        title: 'Style',
+        rows: [
+          { id: 'sub-style', name: 'Subtitle style', desc: 'Font, size, color, edge and position. Pick a ready-made look or design your own, with a live preview.', control: <SubtitleStyleControl /> },
+        ],
+      },
+      {
+        title: 'Choosing',
+        rows: [
+          choice('sub-mode', 'Show subtitles', 'When subtitles turn on by themselves.', ['Off', 'Foreign audio', 'Always'], 'Foreign audio'),
+          choice('sub-lang', 'Preferred language', 'The subtitle track to pick when a title has more than one.', ['My language', 'Original', 'Ask']),
+        ],
+      },
+      {
+        title: 'Embedded subtitles',
+        rows: [
+          choice(
+            'sub-override', 'Override Embedded Styling',
+            'Some subtitle files (ASS and SSA) bring their own fonts, colors and positions.\n_Picture subtitles (PGS, VobSub) can’t be restyled._',
+            ['Your style', 'File’s own look'],
+          ),
+        ],
+      },
+      {
+        title: 'Rendering',
+        rows: [
+          choice(
+            'sub-burn', 'Burn subtitles into the video',
+            'The server draws the subtitles onto the picture, so they look the same on every device, whatever it can render.\nThe cost is on your server: the video is transcoded for that stream, which uses more CPU or hardware encoding and cannot play directly.\n**When needed** does this only if a device cannot draw your style exactly; a device that can will always draw it itself.',
+            ['Never', 'When needed', 'Always'], 'When needed',
+          ),
+        ],
+      },
+    ],
+  },
+]

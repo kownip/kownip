@@ -2,9 +2,10 @@
 
 **K**ownip **O**perations **W**ebportal. A web app for managing the moss media
 server and its server-side data (library, formats, metadata), in the style of
-sonarr, radarr and seerr. It has two apps in one repo: the viewing client at
-`/app/` (browse, title detail, player) and the admin portal at `/admin/` for the
-person running the server.
+sonarr, radarr and seerr. It is one web app served at `/app/`: the viewing screens
+(browse, title detail, player) and, under `/app/#/admin/`, the admin portal for the
+person running the server. The portal is its own package, loaded only when someone
+opens an admin route.
 
 ## Status
 
@@ -27,17 +28,17 @@ From the repo root: `npm install` (one install covers every workspace).
 
 <!-- Exact commands. These must match the ones in AGENTS.md. -->
 
-- Build: `npm run build` (output in `dist/app/` and `dist/admin/`)
+- Build: `npm run build` (output in `dist/app/`)
 - Test: `npm test`
-- Run: `npm run dev` (admin) or `npm run dev:app` (client)
+- Run: `npm run dev` (port 5174; the client is at `/`, the admin portal at `/#/admin`)
 
 All from the repo root. Lint is `npm run lint`; regenerate API types with `npm run gen:api`.
 
 ## Project layout
 
-- `apps/admin/`: the admin portal, served at `/admin/`
-- `apps/app/`: the viewing client, served at `/app/`
-- `packages/shared/`: components, tokens, styles and sign-in shared by both apps
+- `apps/app/`: the web app, served at `/app/`; it mounts the admin portal at `/app/#/admin/`
+- `packages/admin/`: the admin portal, loaded by the app as a separate chunk
+- `packages/shared/`: components, tokens, styles and sign-in shared by the app and the portal
 - `api/`: the pinned moss OpenAPI spec
 - `design/`: approved prototypes
 

@@ -41,5 +41,8 @@ settings, library items and other useful things, and KOW shows the results.
 What it indexes, how it ranks and what a result opens are not decided and need a
 discussion first.
 
-Until then the header search in `design/library-glass/` only filters libraries by
-name and path. Blocked on: an API contract for search (`API.md` has none).
+Unblocked 2026-11-03: moss built search (spec 0.27.0, `MOSS-REQUESTS.md` §16 reply).
+KOW now uses it in the client search pane, the online search, discovery, title and
+library pages, and under the admin header field. The 0.27.0 spec is pinned and the
+search types are generated. Still open: a real player (the title page uses the
+browser's own video element, which plays moss's HLS only in Safari and on iOS).

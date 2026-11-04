@@ -1,4 +1,4 @@
-import { readdirSync, readFileSync } from 'node:fs'
+import { existsSync, readdirSync, readFileSync } from 'node:fs'
 import { basename, dirname, join, relative } from 'node:path'
 import { fileURLToPath } from 'node:url'
 import { expect, test } from 'vitest'
@@ -8,12 +8,16 @@ import { CONTENT_ROLES, GLASS_ROLES, MATERIAL_PROPERTIES, MATERIAL_ROLES, materi
 const THEMES_DIR = join(dirname(fileURLToPath(import.meta.url)), '../tokens/themes')
 
 // The recipe, and the only file allowed to paint a blur: a component selects a role instead. The rule
-// covers every app as well as this package, so each app's `src` is scanned too.
+// covers every app and the admin package as well as this package, so their `src` is scanned too.
 const SRC_DIR = join(dirname(fileURLToPath(import.meta.url)), '..')
 const RECIPE = join(SRC_DIR, 'materials', 'materials.css')
 const REPO_DIR = join(SRC_DIR, '../../..')
 const APPS_DIR = join(REPO_DIR, 'apps')
-const SCAN_DIRS = [SRC_DIR, ...readdirSync(APPS_DIR).map((app) => join(APPS_DIR, app, 'src'))]
+const SCAN_DIRS = [
+  SRC_DIR,
+  join(REPO_DIR, 'packages/admin/src'),
+  ...readdirSync(APPS_DIR).map((app) => join(APPS_DIR, app, 'src')).filter((dir) => existsSync(dir)),
+]
 
 const DECLARATION = /(--mat-[a-z0-9-]+)\s*:/g
 

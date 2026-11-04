@@ -21,6 +21,9 @@ export interface MagnifierOptions {
   prefix: string
   /** Most the lens stretches along its motion, as a fraction (0.12 is 12%). */
   stretchMax: number
+  /** While scrubbing, the lens moved over a different item (a live preview of it), and then `undefined` when
+      the gesture ends, just before `onPick` or `onCancel`. */
+  onPreview?: (item: HTMLElement | undefined) => void
   /** The pointer was released over an item. */
   onPick: (item: HTMLElement) => void
   /** The gesture ended without a pick. */
@@ -118,6 +121,7 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
       best.setAttribute('data-pick', '')
       state.pick = best
       navigator.vibrate?.(5)
+      latest.current.onPreview?.(best)
     }
   }
 
@@ -184,7 +188,8 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     window.clearTimeout(state.timer)
     cancelAnimationFrame(state.raf)
     if (!state.active) return
-    const { prefix, items, onPick, onCancel } = latest.current
+    const { prefix, items, onPick, onCancel, onPreview } = latest.current
+    onPreview?.(undefined)
     bar.removeAttribute('data-scrub')
     for (const name of ['sx', 'sy']) bar.style.removeProperty(`--${prefix}-${name}`)
     items(bar).forEach((el) => el.style.removeProperty('--mag'))
@@ -238,6 +243,8 @@ export function useMagnifier(ref: RefObject<HTMLElement | null>, options: Magnif
     onPointerUp: () => end(true),
     onPointerCancel: () => end(false),
     onContextMenu: (event: React.MouseEvent) => { if (scrub.current) event.preventDefault() },
+    // A link dragged from the bar would start the browser's own drag instead of the lens.
+    onDragStart: (event: React.DragEvent) => event.preventDefault(),
     onClickCapture: (event: React.MouseEvent) => {
       if (!swallowClick.current) return
       event.preventDefault()

@@ -4,17 +4,16 @@ import tseslint from 'typescript-eslint'
 import reactHooks from 'eslint-plugin-react-hooks'
 import jsxA11y from 'eslint-plugin-jsx-a11y'
 
-/** `from` must not import the other app, by package name or by path. */
-const boundary = (from, other) => ({
-  files: [`${from}/**/*.{ts,tsx}`],
-  rules: {
-    'no-restricted-imports': ['error', {
-      patterns: [
-        { group: [`@kow/${other}`, `@kow/${other}/*`, `**/apps/${other}/**`, `**/${other}/src/**`], message: `${from} must not import apps/${other}.` },
-        { group: ['@kow/shared/*', '!@kow/shared/styles.css', '**/packages/shared/**', '**/shared/src/**'], message: 'Import from the @kow/shared barrel, not from a file under it.' },
-      ],
-    }],
-  },
+const sharedBarrel = {
+  group: ['@kow/shared/*', '!@kow/shared/styles.css', '**/packages/shared/**', '**/shared/src/**'],
+  message: 'Import from the @kow/shared barrel, not from a file under it.',
+}
+
+/** Files under `dir` must not import `banned`, by package name or by path. (This rule looks at import
+    declarations only, so a dynamic `import()` of a banned name is still allowed.) */
+const boundary = (dir, banned, message) => ({
+  files: [`${dir}/**/*.{ts,tsx}`],
+  rules: { 'no-restricted-imports': ['error', { patterns: [{ group: banned, message }, sharedBarrel] }] },
 })
 
 export default tseslint.config(
@@ -29,10 +28,19 @@ export default tseslint.config(
     ],
     languageOptions: { globals: globals.browser },
   },
-  // The package graph is the boundary: shared is reached through its barrel, and neither app nor
-  // shared reaches into another workspace. Each app refuses the other by name and by path.
-  boundary('apps/app', 'admin'),
-  boundary('apps/admin', 'app'),
+  // The package graph is the boundary: shared is reached through its barrel, and neither the app nor
+  // shared reaches into another workspace. The app reaches admin only through a dynamic import() (a
+  // static import would put the portal in the app's main bundle); admin never reaches the app.
+  boundary(
+    'apps/app',
+    ['@kow/admin', '@kow/admin/*', '**/packages/admin/**', '**/admin/src/**'],
+    'apps/app loads @kow/admin with a dynamic import(), so the admin code stays in its own chunk.',
+  ),
+  boundary(
+    'packages/admin',
+    ['@kow/app', '@kow/app/*', '**/apps/app/**', '**/app/src/**'],
+    'packages/admin must not import apps/app.',
+  ),
   {
     files: ['packages/shared/**/*.{ts,tsx}'],
     rules: {

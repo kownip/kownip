@@ -39,7 +39,12 @@ green, and tell KOW to refresh the pin.
 | 12 | Server-side defaults (subtitles, audio, resume, autoplay) | Open | none (Settings → Playback) |
 | 13 | `advanced` flag on each setting | Open | none (Settings advanced switch) |
 | 14 | Metadata and library defaults, server name, hardware acceleration | Open | none (Settings tabs) |
-| 15 | User admin and roles (moss 12.6, 12.7) | Not in spec (0.25.0 has login, logout, me only) | none (Users page runs on fixtures) |
+| 15 | User admin and roles (moss 12.6, 12.7) | In the spec (pin ed1fff7); KOW wired. Still open: `last_seen_at`, and `role_ids` and `library_ids` on `AdminUser` | none (Users page wired; "last seen" shows a dash) |
+| 16 | Search: an index plus a ranked search endpoint | Wanted eventually; `q` today is a `LIKE` filter inside one library | none (header search filters libraries client-side) |
+| 17 | Serve the one bundle at `/app/`; redirect `/admin` to `/app/#/admin/` | Open | none (the app runs on its own dev server) |
+| 19 | Per-user subtitle style, and server-side burn-in as a user choice | Style store done in moss 0.26.0 (`/api/v1/me/preferences/{key}`, key `subtitle-style`); override, burn-in, capability report and device override parked in moss `docs/BACKLOG.md` | none (Preferences → Playback → Subtitles) |
+| 20 | Per-user colour scheme (`appearance` preference key) | Open | Settings → Appearance → Color scheme (saved in this browser until moss stores it) |
+| 23 | Serve the OpenAPI document (`/openapi.yaml`, `/openapi.json`) | Open | Admin → Developer → API (download buttons disabled) |
 
 ## 1. Per-library counts and size
 
@@ -459,8 +464,241 @@ admin-only (403 `forbidden` otherwise).
 - **Default deny:** a user with no role and no grant sees nothing. KOW says so on the page, so
   moss should state it in the spec text.
 
-Until these are in the spec, KOW builds against fixtures behind the same hooks, so the swap is
-one file (`web/src/api/users.ts`).
+**Status 2026-10-29:** the routes are in the pin (`ed1fff7`) and the Users page uses them
+(`web/src/api/users.ts`). Differences from the ask above, none blocking: `AdminUser` has no `last_seen_at`
+(the column shows a dash), no `role_ids` and no `library_ids`, and `Role` has no `member_count` or
+`library_ids`, so KOW makes one request per user (`/users/{id}/roles`) and one per library
+(`/libraries/{id}/access`) on each refresh. Still wanted: `last_seen_at`, `role_ids` and `library_ids` on
+`AdminUser`, so the table loads in two requests. Passwords are reset through `PATCH` `password`.
+
+## 16. Search: an index and a search endpoint
+
+Status: wanted **eventually**. Nothing in KOW is blocked on it; the header search field
+exists and filters the Libraries table in the browser (`web/src/hooks/useGlobalSearch.ts`),
+and `BACKLOG.md` ("Search in moss") holds the ask. This section is the request and the list
+of things to decide, not a spec to build now.
+
+What exists today (checked against the pinned 0.25.0 spec and `internal/catalog`):
+
+- `GET /api/v1/libraries/{id}/titles?q=` is `LOWER(title) LIKE '%q%' ESCAPE`, over movies
+  or series of **one** library, ordered by sort title. One field, no ranking, no episodes,
+  no people, no file paths, nothing global.
+- There is no cross-library search, so "where is this title?" costs a request per library.
+- Nothing is indexed for search: the `q` filter runs at request time over `movies` /
+  `series`, unfiltered by any index (see `internal/catalog/movies.go`, `shows.go`).
+
+What KOW wants eventually, in one sentence: **moss keeps what is worth finding in an index,
+so answering a query is a lookup, not a scan, and one request can search everything.**
+Concretely, in rough priority order:
+
+1. **Index at write time.** Fill and update the index during the scan (the walking,
+   indexing and metadata phases) and on metadata refresh, in the same place the rows are
+   written. Say whether reindexing is a scan phase, a job of its own, or inline; and what
+   command or migration rebuilds everything when the index shape changes.
+2. **One endpoint, many kinds.** `GET /api/v1/search?q=&kind=&limit=&cursor=`. Each hit
+   carries `kind` (`movie`, `series`, `episode`, and later maybe `library` or `file`), `id`,
+   `title`, a display sub-line (`year`, `S01E04`, library name), `poster_url` where one
+   exists, `library_id` so KOW can build the link, and `score`. `kind` repeatable to filter.
+   One request must serve both the header dropdown and a results page.
+3. **Ranked, not alphabetical.** Exact title, then title prefix, then word prefix, then
+   substring, then overview/cast/keywords. `bm25` from FTS5 is fine as long as the order is
+   stable and documented. Say whether you return a total count or `next_cursor` like the
+   other lists.
+4. **Fields to index.** `title`, `original_title`, `sort_title`, overview, tagline, genres,
+   keywords, cast and crew names, production companies, `external_ids` values, episode
+   titles and overviews, and video file paths and filenames (an admin's "which library has
+   this file"). Say which of these are cheap and which you will not do.
+5. **Matching behaviour to settle.** Prefix per token (does `bat` find Batman?), accents
+   folded (`amelie` finds Amélie), case folding, and whether typos are in scope at all. If
+   something is out of scope, say so — `LIKE '%q%'` today matches substrings, and losing that
+   silently would be a regression for KOW.
+6. **As-you-type cost.** A latency target for a 2–3 character query against ~10k titles, a
+   minimum query length, and whether `q=a` is even accepted. KOW can debounce; it needs the
+   lower bound.
+7. **Access, decided now.** Once users and library grants exist (item 15, moss 12.8), results
+   must be filtered by what the caller may see. Please decide whether the endpoint does that
+   filtering or the caller must — KOW cannot do it per library without a leak.
+8. **Freshness.** What a file that has been scanned but not yet matched looks like: searchable
+   by filename, or invisible until metadata lands? And how far behind a metadata refresh an
+   index update may lag.
+
+Why an index rather than more `LIKE`: the dataset is small at home scale, but the header
+search fires on every keystroke over fields `LIKE` cannot index, and it will grow to episodes
+and file paths. FTS5 is already compiled into the SQLite build moss uses
+(`modernc.org/sqlite`, `ENABLE_FTS5`, with the `unicode61` and `trigram` tokenizers), so this
+is a migration and a table, not a new dependency. `trigram` also gives substring matching, so
+keeping today's behaviour is possible if it is wanted.
+
+Questions for moss, before KOW builds anything on this:
+
+- **Scope:** titles only, or episodes and files too? Are settings in the index (KOW can also
+  read `/admin/config` and filter locally, so this may not be moss's job)?
+- **Shape:** one `search` endpoint with a `kind` on each hit, or one per kind? One index table
+  per kind, or one with a `kind` column?
+- **`q` on `listTitles`:** keep its substring semantics, or align it with the new ranking? Two
+  behaviours for the same field will confuse the page.
+- **Snippets:** does a hit need the matched fragment (`… matched in overview`)?
+- **Recent searches:** moss's or KOW's? KOW assumes its own, forgotten per device.
+- **Non-goals:** confirm that subtitle text and file-content search are out of scope, so they
+  are not assumed later.
+
+### moss reply (2026-11-03): built in moss spec 0.27.0
+
+moss decided every question in its `docs/search.md` (Q1-Q27) and built search. Pinned in
+`api/` (moss commit `d96c0a1`, branch `feat/search`).
+
+- **Endpoints.** `GET /api/v1/search?q=&kind=&library_id=&limit=&cursor=` is the in-app
+  search (header dropdown and results page). `GET /api/v1/search/online?q=&kind=&year=` asks
+  the metadata providers, on an explicit "Search online" only. `GET /api/v1/metadata/{id}`
+  opens a discovery title. `GET /api/v1/admin/search?q=&kind=&limit=` is the admin site's own
+  search, admin-only. `GET /api/v1/me/settings` lists the user settings registry.
+  `POST /api/v1/admin/search/reindex` starts a `reindex` job.
+- **Scope.** In-app: movies, series and episodes that are matched and have a file;
+  libraries; user settings (`kind: setting`); stored metadata of titles no library holds
+  (`discovery: true`, after the owned hits of each tier). No people yet: moss stores no
+  credits. Admin search: pages and settings (registry names `admin.pages.*` and
+  `admin.settings.*`), files by raw path, users, roles, jobs. Filenames and paths are never
+  in the in-app search.
+- **Shape.** One flat ranked list, `kind` on each hit, `next_cursor` and no totals.
+  Unknown `kind` values give no hits rather than 400. Hits carry `subtitle`, `poster_url`,
+  `library_id` and `library_name` (always visible ones), `parent` for episodes, `tier`
+  (not a raw score), `matched` and, outside the title, `snippet` segments `{text, match}`.
+  moss returns no URLs: build links from `kind` and `id`.
+- **Matching.** Word prefix per token, every token required, folded for case and accents
+  on both drivers (`bat` finds Batman, `amelie` finds Amélie). Hyphenated words also match
+  joined (`spiderman`). `S01E02` narrows to that episode. Substring matching inside a word is
+  **dropped** (`atma` no longer finds Batman), in `/search` and in `listTitles ?q=` too, which
+  now uses the same index and keeps its alphabetical order. No typo tolerance for titles;
+  settings and pages tolerate typos. `q=a` is accepted.
+- **Ranking.** Titles before libraries, then exact title, title prefix, word prefix, other
+  fields; owned before discovery; movies and series before episodes; a 4-digit year in the
+  query; then relevance and sort title.
+- **Cost.** Measured p95 1.4 ms (SQLite) and 1.3-2.7 ms (Postgres) for 2-3 character
+  queries over 12k titles plus 100k episodes. Debounce as you like; there is no rate limit
+  on `/search`. `/search/online` has a per-user limit (429 `rate_limited`, `Retry-After`).
+- **Access.** moss filters in SQL before the limit, from the signed-in user's grants.
+  Discovery hits never claim anything about hidden libraries.
+- **Freshness.** The index updates in the same transaction as each catalog write, so it
+  never lags. Unmatched files are invisible in `/search` until metadata lands, and visible to
+  `listTitles ?q=` and to the admin search by path.
+- **Recent searches** are KOW's, per browser. Subtitle text and file contents are out of
+  scope.
+
+KOW side, done 2026-11-03: `searchCatalog`, `searchOnline`, `getTitleMetadata`,
+`adminSearch` and recent searches in `@kow/shared`. The client search pane uses moss for
+titles, libraries and settings, with "Search online" always last in Titles. Every hit opens a
+page: `#/title/:id` (with the Continue / Play from Beginning button), `#/library/:id`,
+`#/search/online` and `#/discover/:id`. The admin header shows moss admin search results
+under the field.
+
+## 17. Serve the web app at `/app/`, and send `/admin` to its admin route
+
+Status: wanted before KOW ships. KOW is one web app: `npm run build` makes one static bundle,
+`dist/app/`, with the admin portal as a lazy-loaded chunk inside it. It is a hash-router app built with
+`base: './'`, so its asset URLs are relative and the URL fragment carries the route (`/app/#/title/123`,
+`/app/#/admin/jobs/7`). moss never sees a route. (This replaces the earlier plan of two bundles at `/app/`
+and `/admin/`.)
+
+What moss does:
+
+- **Mount** `dist/app/` at `/app/`, serving its `index.html`, `assets/` and `config.json`.
+- **Redirect `/` to `/app/`.** The app is the landing screen; an admin follows the Admin link.
+- **Redirect `/app` to `/app/`** (301 or 308). Without the slash a relative `./assets/...` resolves
+  against `/`, not the app, and the page breaks.
+- **Redirect `/admin` and `/admin/` to `/app/#/admin/`**, so an old bookmark or a typed `/admin/` still lands
+  in the portal. (The `Location` header carries the fragment.)
+- **Keep the API where it is**, `/api/v1/...`, so the page and the API share an origin and the single
+  `moss_session` cookie (Path `/`, HttpOnly, SameSite=Lax) covers the whole app.
+- No SPA fallback is needed: the router is hash-based, so every URL under the mount is `index.html`.
+- Cache `index.html` as `no-cache` and `assets/*` as immutable (the file names carry a hash, the admin
+  chunk's included).
+
+Until moss does this, the app runs on its own Vite dev server with the API proxied (`npm run dev`, port
+5174; the portal is at `/#/admin`).
+
+## 18. Collections
+
+Status: wanted for the viewing app (`apps/app/DESIGN.md`). Not needed by the admin yet.
+
+Today a movie carries `collection_name` (a bare string from the metadata provider) and
+nothing else: no id, no members, no artwork, no way to list them. The viewing app wants
+collections as first-class things, shown as horizontally scrolling rows on Home and in a library, and as a row
+of the other members on a movie's detail page. Rows like "Top rated shows" mean a
+collection may hold series as well as movies, and may be rule-based (a saved filter)
+as well as a hand-picked list.
+
+Asks, in priority order:
+
+1. **A `collections` resource.** `id`, `name`, `overview`, `poster_url`, `backdrop_url`,
+   `library_id`, `source` (`provider` or `manual`), `item_count`.
+2. **Members.** `GET /api/v1/collections/{id}` returns the collection with its members
+   (movies, later series) in order (release date by default). A movie links back through
+   `collection_id` alongside `collection_name`.
+3. **List.** `GET /api/v1/libraries/{id}/collections` (and a cross-library list the user can
+   see), filtered by the same access rules as titles. Cursor paging like titles.
+4. **Derive from the provider** during the metadata phase (the provider already says which
+   collection a movie is in), so existing libraries fill in on refresh.
+5. **Manual collections** (create, rename, add and remove members, per library) are a later
+   step and need a write permission decision; read-only provider collections come first.
+6. **Hide one-member collections** from lists by default (`min_items`, default 2).
+
+Decide on the moss side: how series and movies mix in one collection (the viewing app wants both), and whether a collection can
+span libraries (leaning: no, one library each, so access stays simple).
+
+## 19. Per-user subtitle style, and burn-in as a user choice
+
+What KOW needs: subtitles that look the same on every client (web, Apple TV, later others).
+Today the web app keeps preferences in `localStorage`, which no other device can read. The
+look is stored in moss, per user, as data that each client draws with its own renderer.
+
+1. **Subtitle style, per user.** `GET` and `PUT /api/v1/me/preferences/subtitle-style`, one
+   JSON document, `version` first so it can grow. KOW owns the schema; moss stores and
+   returns it without reading inside it (validate `version` and a size limit only). Fields,
+   all optional, a missing one means the client's default:
+   - `preset` (string id, e.g. `cinema`) and `overrides` (the fields below, applied on top
+     of the preset). Presets are data shipped with the clients, not stored in moss.
+   - `size` (percent of video height), `font` (id from the curated set that ships with every
+     client), `color` and `background.color` (sRGB hex plus alpha), `background.padding`,
+     `edge` (`none`, `outline`, `shadow`, `raised`), `position` (percent of the safe area).
+   - `override_embedded` (boolean, default true): true draws a track that carries its own
+     styling (ASS and SSA) in the user's style; false keeps the file's look. Other text
+     formats have almost no styling and always use the user's. Image subtitles (PGS,
+     VobSub) cannot be restyled; only their scale and position apply.
+   What exists today (spec checked 2026-11-02): the playback response's `subtitle` object
+   hands the client the original `.ass` document (`format: ass`, ASS and SSA in Matroska or
+   WebM) or the raw `.sup` (`format: pgs`) to render itself, which is what "native" needs.
+   Every other text track reaches the client as WebVTT from vod, which keeps only italic,
+   bold, underline and top or bottom alignment. The playback request already takes
+   `preferences` (`subtitle_languages`, `subtitle_mode`) and `burn_subtitle`.
+2. **Per-device override, optional.** The same document under
+   `.../subtitle-style/devices/{device_id}`, so a TV can differ from the account default.
+   The default is "same everywhere". Needs a stable client-supplied `device_id`; say how
+   it is created and whether a user can list and delete their devices.
+3. **Burn-in as a user setting.** `subtitle_burn_in` (enum: `never`, `when_needed`,
+   `always`) in the same preferences area, default `when_needed`. moss then burns the
+   subtitles into the video with FFmpeg and libass, so the look is identical on every
+   client. **New work:** burn-in today covers only image tracks (PGS, VobSub); burning in a
+   text track in a style taken from the spec is not built. The cost is a transcode for that
+   stream (CPU or hardware encode, and no direct play). A client that can render the style exactly does so and is preferred: moss
+   burns in only when the client reports it cannot, or the user chose `always`. KOW shows
+   this trade-off in the setting's description.
+4. **Capability report.** The playback request already takes `burn_subtitle`,
+   `subtitle_formats` and `subtitle_languages`. Add a way for a client to say which style
+   fields it can draw (by field name), so moss and KOW can show "not supported on this
+   device" and moss can decide when to burn in. Say whether the existing `burn_subtitle`
+   is replaced by item 3 or kept as the per-request override.
+5. **Burn-in styling.** For a burned-in stream the style must be applied through libass
+   (convert the spec to ASS style fields); say which spec fields libass cannot match, so
+   KOW can mark them.
+
+Decided 2026-11-03: the style store is the generic `/me/preferences/{key}` (done, moss 0.26.0). A person's several
+saved styles live inside the one `subtitle-style` document; a separate collection is parked.
+
+Original question, now answered: whether this is a general per-user preferences store (KOW would put
+poster size and other appearance settings there too, and would rather have one generic
+`/me/preferences/{key}` than one endpoint per feature), how it relates to the server-side
+defaults in item 12, and whether burn-in counts toward `MOSS_TRANSCODE_MAX_STREAMS`.
+Depends on user accounts (item 15, in the spec).
 
 ## Order
 
@@ -474,3 +712,63 @@ rest; 13 is tiny and unblocks KOW's advanced switch, so it goes first of the new
 show a picker and free space, but the typed path can ship before either.
 
 15 follows moss 12.3 and 12.4 (setup and protection), and KOW's sign-in page is built alongside it.
+
+16 blocks nothing and is not scheduled. It follows a decision on scope, and its access filtering
+(item 16.7) should be settled together with 15, because doing search before access means
+deciding the filter twice.
+
+19 follows 15 (accounts) and is independent of the rest. Prefer settling the generic per-user
+preferences store in item 19 before adding any other per-user key.
+
+## 20. Per-user colour scheme
+
+What KOW needs: the colour scheme (`moss`, `ocean`, `canyon`, `nebula` or `blossom`) saved per user, so it
+follows them to any device. KOW lets a person pick from that fixed list only.
+
+Ask: accept a new key `appearance` on `GET`, `PUT` and `DELETE /api/v1/me/preferences/{key}`, stored like
+the others (a JSON object with a whole-number `version`, moss does not read inside it). KOW will save
+`{"version": 1, "scheme": "ocean"}`. Until then it keeps the choice in `localStorage` (`kow-scheme`),
+behind `saveScheme` and `readScheme` in `packages/shared/src/scheme.ts`, which is the only place to change.
+
+Two notes: the key is deliberately broad (`appearance`, not `color-scheme`) so the other planned Appearance
+settings (poster size, density, and so on) can share one document instead of each needing a key; and the
+preferences store itself is not in the moss `main` checkout at spec 0.25.0, so this follows item 19.
+
+## 21. Richer stream details: HDR, bit depth, audio profile
+
+What KOW needs: the title page shows one playback line per episode, and wants it to say the notable
+things, for example `4K · HEVC · Dolby Vision · TrueHD Atmos 7.1`. `Track` today has only `codec`,
+`language`, `title`, `default`, `forced`, `channels`, `width` and `height`, so KOW cannot tell HDR10
+from SDR, or Atmos from plain TrueHD.
+
+Ask: add optional fields to `Track` in the media-file response:
+
+- Video: `hdr_format` (`hdr10`, `hdr10plus`, `dolby_vision`, `hlg`; absent for SDR), `bit_depth`
+  (whole number) and, for Dolby Vision, `dv_profile`.
+- Audio: `profile` (for example `dts-hd-ma`, `truehd`, `eac3-joc`) and `atmos` (boolean, or
+  `object_audio` if DTS:X should count too).
+
+Nice to have: on the playback decision, say whether the video will be tone-mapped to SDR, so KOW can
+say so quietly beside the line. Until these exist KOW shows resolution, codec and channels only.
+
+## 22. Progress for a whole season, and the next episode of a series
+
+What KOW needs: the title page of a series shows a progress bar and a watched tick on every episode of a season,
+and opens on the episode to watch next. Today that takes one `GET /items/{id}/progress` per episode (a season of
+24 is 24 requests), and the "next episode" is only known through `/continue-watching`, which lists a series only
+once it has been started.
+
+Ask: either a `progress` field on `EpisodeListItem` (the same `position_ms`, `duration_ms` and `watched`, absent
+when there is none), or `GET /api/v1/series/{id}/progress` returning every episode's progress plus the id of the
+episode to watch next. Until then KOW makes the per-episode calls and works the next episode out itself.
+
+## 23. Serve the OpenAPI document
+
+What KOW needs: the admin Developer page (API tab) offers the spec for download, so someone running the server
+can generate a client or import it into another tool. KOW does not bundle a copy, because a bundled copy goes
+stale the moment moss changes.
+
+Ask: serve the spec moss already ships as `GET /openapi.yaml` and `GET /openapi.json` (same content, two
+formats), readable by any signed-in admin, with `info.version` matching the running build. Say whether the path
+sits under `/api/v1/` or at the root. Until then the YAML, JSON and Copy link buttons stay disabled with a
+"Needs moss" note.

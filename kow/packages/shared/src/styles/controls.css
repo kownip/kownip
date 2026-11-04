@@ -1,6 +1,8 @@
 /* Controls every screen uses: the button and the icon button. */
-.btn { display: inline-flex; align-items: center; gap: 8px; justify-content: center; height: var(--control-height); padding: 0 16px; border-radius: var(--radius-control); border: 1px solid var(--control); background: transparent; color: var(--text); font-weight: 500; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), transform var(--dur-fast) var(--ease-soft); }
-.btn:hover { background: var(--raised); }
+.btn { display: inline-flex; align-items: center; gap: 8px; justify-content: center; height: var(--control-height); padding: 0 16px; border-radius: var(--radius-control); color: var(--text); font-weight: 500; cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), transform var(--dur-fast) var(--ease-soft); }
+.btn:not([data-material]) { border: 1px solid var(--control); background: transparent; }
+.btn:not([data-material]):hover { background: var(--raised); }
+.btn[data-material='control']:hover { background-image: linear-gradient(color-mix(in srgb, var(--text) 10%, transparent), color-mix(in srgb, var(--text) 10%, transparent)); }
 .btn:active { transform: translateY(1px); }
 .btn.primary { background: #fff; color: #000; border-color: transparent; }
 .btn.primary:hover { background: #e6e6e6; }

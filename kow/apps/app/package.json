@@ -8,10 +8,12 @@
     "dev:mock": "KOW_HTTPS=1 KOW_API_TARGET=${MOSS_URL:-http://127.0.0.1:8081} vite",
     "build": "tsc -b && vite build",
     "preview": "vite preview",
+    "serve:mock": "npm run build && KOW_HTTPS=1 KOW_API_TARGET=${MOSS_URL:-http://127.0.0.1:8081} vite preview --port 4173",
     "typecheck": "tsc -b",
     "test": "vitest run"
   },
   "dependencies": {
+    "@kow/admin": "*",
     "@kow/shared": "*",
     "@tanstack/react-query": "^5.105.0",
     "react": "^19.3.1",

@@ -1,0 +1,11 @@
+:where(html[data-app="admin"]) {
+/* The page's own content. The poster wall itself is components/PosterGrid. */
+.library-page .title-stack { display: flex; flex-direction: column; align-items: flex-start; gap: 14px; min-width: 0; }
+.library-page .crumb { display: inline-flex; align-items: center; gap: 2px; margin-left: -4px; color: var(--faint); font-size: var(--fs-sm); text-decoration: none; }
+.library-page .crumb:hover { color: var(--text); }
+.library-page .crumb:focus-visible { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
+.library-page .crumb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
+.library-page .toolbar { margin-bottom: 24px; }
+.library-page .toolbar-note { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+.library-page .empty { margin: 24px 0; color: var(--faint); font-size: var(--fs-base); }
+}

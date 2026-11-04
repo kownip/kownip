@@ -5,15 +5,27 @@
 .kow-input[aria-invalid='true'] { border-color: var(--negative); }
 .kow-input:disabled { color: var(--faint); border-style: dashed; }
 
-.kow-segmented { display: inline-flex; padding: 3px; border-radius: var(--radius-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control); }
-.kow-segmented label { position: relative; display: block; }
+/* The segmented control is the tab capsule's material (role `control`): glass, with one lens that slides under
+   the chosen option and can be dragged (see Fields.tsx). Only the parts that move with an option live here. */
+.kow-segmented { position: relative; display: inline-flex; padding: 3px; overflow: clip; user-select: none; -webkit-user-select: none; touch-action: pan-y; }
+/* Dragging: the lens rises past the track, so the clip comes off. */
+.kow-segmented[data-scrub] { overflow: visible; }
+.kow-segmented label { position: relative; display: block; transition: scale var(--dur-slow) var(--ease-elastic); }
 .kow-segmented input { position: absolute; inset: 0; opacity: 0; margin: 0; cursor: pointer; }
-.kow-segmented span { display: flex; align-items: center; height: calc(var(--control-height) - 8px); padding: 0 14px; border-radius: var(--radius-control); color: var(--muted); font-size: var(--fs-sm); font-weight: 500; transition: background-color var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.kow-segmented span { display: flex; align-items: center; height: calc(var(--control-height) - 8px); padding: 0 14px; border-radius: var(--radius-control); color: var(--muted); font-size: var(--fs-sm); font-weight: 500; transition: color var(--dur-fast) var(--ease-soft); }
 .kow-segmented input:hover + span { color: var(--text); }
-.kow-segmented input:checked + span { background: var(--accent); color: var(--ground); }
+.kow-segmented input:checked + span { color: var(--text); }
 .kow-segmented input:focus-visible + span { box-shadow: 0 0 0 2px var(--text); }
 .kow-segmented input:disabled { cursor: default; }
 .kow-segmented input:disabled + span { opacity: 0.5; }
+/* The lit capsule under the chosen option, tinted by the accent. It overshoots a little and settles; the clip
+   at the track keeps the overshoot from showing past the ends. */
+.kow-segmented-pill { position: absolute; top: 3px; bottom: 3px; left: 0; width: var(--seg-w, 0); translate: var(--seg-x, 0) 0; border: 1px solid var(--mat-control-edge); border-radius: var(--radius-control); background: color-mix(in srgb, var(--accent) 34%, rgba(255, 255, 255, 0.12)); box-shadow: inset 0 1px 0 var(--mat-control-edge); pointer-events: none; }
+.kow-segmented[data-ready] .kow-segmented-pill { transition: translate var(--dur-slow) var(--ease-overshoot), width var(--dur-slow) var(--ease-overshoot), background-color var(--dur-wash) var(--ease-soft); }
+/* Scrubbing: the capsule is a lens, placed every frame, so it does not ease. */
+.kow-segmented[data-scrub] .kow-segmented-pill { transition: none; transform: scale(var(--seg-sx, 1), var(--seg-sy, 1)); scale: 1.08 1.16; background: color-mix(in srgb, var(--accent) 22%, rgba(255, 255, 255, 0.1)); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); } /* material-allow: the scrub lens, a lens over the bar, not a material role */
+.kow-segmented[data-scrub] label { scale: calc(1 + var(--mag, 0) * 0.14); transition: none; cursor: grabbing; }
+.kow-segmented[data-scrub] label span { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); transition: none; }
 
 .kow-switch { display: inline-flex; align-items: center; gap: 10px; height: var(--control-height); padding: 0 4px; border: 0; background: none; color: var(--muted); font: inherit; font-size: var(--fs-sm); font-weight: 500; cursor: pointer; }
 .kow-switch:hover { color: var(--text); }
@@ -34,3 +46,66 @@
 .kow-choice[data-disabled] { color: var(--faint); cursor: default; }
 .kow-choice[data-disabled]:hover { background: none; }
 .kow-choice-hint { margin-left: auto; color: var(--faint); font-size: var(--fs-xs); font-weight: 400; }
+
+.kow-picker { max-height: calc(var(--control-height) * 6); overflow-y: auto; overscroll-behavior: contain; }
+.kow-choice-label { min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+
+.kow-slider { display: grid; grid-template-columns: 1fr auto; align-items: center; column-gap: 12px; min-width: 0; }
+.kow-slider-label { color: var(--muted); font-size: var(--fs-sm); font-weight: 500; }
+.kow-slider-value { color: var(--text); font-size: var(--fs-sm); font-weight: 500; font-variant-numeric: tabular-nums; }
+.kow-slider-input { grid-column: 1 / -1; width: 100%; min-width: 0; height: var(--control-height); margin: 0; background: none; appearance: none; cursor: pointer; --track: 6px; --thumb: 20px; }
+.kow-slider-input::-webkit-slider-runnable-track { height: var(--track); border-radius: var(--radius-control); background: linear-gradient(to right, var(--accent) var(--fill), var(--well) var(--fill)); box-shadow: inset 0 0 0 1px var(--control); }
+.kow-slider-input::-moz-range-track { height: var(--track); border-radius: var(--radius-control); background: var(--well); box-shadow: inset 0 0 0 1px var(--control); }
+.kow-slider-input::-moz-range-progress { height: var(--track); border-radius: var(--radius-control); background: var(--accent); }
+.kow-slider-input::-webkit-slider-thumb { appearance: none; width: var(--thumb); height: var(--thumb); margin-top: calc((var(--track) - var(--thumb)) / 2); border: 0; border-radius: var(--radius-control); background: var(--text); transition: scale var(--dur-fast) var(--ease-soft); }
+.kow-slider-input::-moz-range-thumb { width: var(--thumb); height: var(--thumb); border: 0; border-radius: var(--radius-control); background: var(--text); transition: scale var(--dur-fast) var(--ease-soft); }
+.kow-slider-input:hover::-webkit-slider-thumb { scale: 1.1; }
+.kow-slider-input:hover::-moz-range-thumb { scale: 1.1; }
+.kow-slider-input:focus-visible { outline: 0; }
+.kow-slider-input:focus-visible::-webkit-slider-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
+.kow-slider-input:focus-visible::-moz-range-thumb { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
+.kow-slider[data-disabled] { opacity: 0.5; }
+.kow-slider-input:disabled { cursor: default; }
+@media (prefers-reduced-motion: reduce) { .kow-slider-input::-webkit-slider-thumb, .kow-slider-input::-moz-range-thumb { transition: none; } }
+
+.kow-colors { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; min-width: 0; }
+.kow-colors-row { display: flex; flex-wrap: wrap; gap: 8px; }
+.kow-swatch { position: relative; display: block; width: var(--control-height); height: var(--control-height); }
+.kow-swatch input { position: absolute; inset: 0; width: 100%; height: 100%; opacity: 0; margin: 0; padding: 0; cursor: pointer; }
+.kow-swatch span { display: block; width: 100%; height: 100%; border-radius: var(--radius-control); box-shadow: inset 0 0 0 1px var(--control); transition: box-shadow var(--dur-fast) var(--ease-soft); }
+.kow-swatch:hover span { box-shadow: inset 0 0 0 1px var(--faint); }
+.kow-swatch input:checked + span, .kow-swatch-custom[data-selected] span { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--text); }
+.kow-swatch input:focus-visible + span { box-shadow: 0 0 0 2px var(--ground), 0 0 0 4px var(--accent); }
+.kow-swatch input:disabled { cursor: default; }
+.kow-swatch:has(input:disabled) { opacity: 0.5; }
+.kow-swatch-custom span:empty { background: conic-gradient(var(--negative), var(--warning), var(--positive), var(--accent), var(--negative)); }
+@media (prefers-reduced-motion: reduce) { .kow-swatch span { transition: none; } }
+
+/* The standard dropdown (Select): a hairline pill, key in --muted, value in ink, a chevron when it opens. */
+.kow-select { display: inline-flex; align-items: center; gap: 8px; height: var(--control-height); padding: 0 10px 0 14px; border-radius: var(--radius-control); color: var(--text); font: inherit; font-size: var(--fs-sm); white-space: nowrap; cursor: pointer; }
+.kow-select:not([data-material]) { border: 1px solid var(--control); background: none; }
+.kow-select:not([data-material]):hover, .kow-select:not([data-material])[aria-expanded='true'] { background: var(--raised); }
+.kow-select[data-material]:hover, .kow-select[data-material][aria-expanded='true'] { background-image: linear-gradient(color-mix(in srgb, var(--text) 10%, transparent), color-mix(in srgb, var(--text) 10%, transparent)); }
+.kow-select-k { color: var(--muted); }
+.kow-select-v { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.kow-select svg { width: 16px; height: 16px; color: var(--muted); rotate: 90deg; }
+/* A box means you can choose. With one value there is nothing to choose, so it is plain text with no box. */
+.kow-select.is-static { padding: 0 8px; border-color: transparent; background: none; cursor: default; }
+.kow-select.is-static:hover { background: none; }
+.kow-select.is-field { display: flex; width: 100%; justify-content: space-between; padding: 0 12px 0 14px; border-color: var(--control); background: var(--well); }
+.kow-select.is-field:hover, .kow-select.is-field[aria-expanded='true'] { background: var(--well); border-color: var(--faint); }
+.kow-select.is-field .kow-select-v { max-width: none; }
+.kow-select.is-field:focus-visible { outline: 0; border-color: var(--text); }
+.kow-select.is-field.is-static { border-color: transparent; background: none; padding-inline: 0; }
+
+/* The angle dial: a slider bent into a circle. An accent ring, a white dot circling on it at the angle, the value in the middle. */
+.kow-dial { position: relative; display: grid; place-items: center; width: 112px; height: 112px; cursor: pointer; touch-action: none; user-select: none; -webkit-user-select: none; }
+.kow-dial svg { position: absolute; inset: 0; width: 100%; height: 100%; overflow: visible; }
+.kow-dial-track { fill: none; stroke: var(--accent); stroke-width: 6; }
+.kow-dial-dot { fill: var(--text); stroke: none; transition: scale var(--dur-fast) var(--ease-soft); transform-box: fill-box; transform-origin: center; }
+.kow-dial:hover .kow-dial-dot { scale: 1.1; }
+.kow-dial:focus-visible { outline: 0; }
+.kow-dial:focus-visible .kow-dial-dot { stroke: var(--ground); stroke-width: 2; paint-order: stroke; }
+.kow-dial-value { color: var(--text); font-size: var(--fs-md); font-weight: 500; font-variant-numeric: tabular-nums; pointer-events: none; }
+.kow-dial[data-disabled] { opacity: 0.5; cursor: default; }
+@media (prefers-reduced-motion: reduce) { .kow-dial-dot { transition: none; } }

@@ -25,3 +25,22 @@
 }
 /* vignette: darker toward the left edge, so the boxless sidebar sits on a quieter ground */
 .backdrop::after { content: ""; position: absolute; inset: 0; z-index: 1; background: linear-gradient(90deg, rgba(0, 0, 0, 0.75), rgba(0, 0, 0, 0.35) 160px, rgba(0, 0, 0, 0) 420px); } /* taste-skill-ignore: approved vignette, DESIGN.md */
+
+/* ---- variants, chosen with ?backdrop=<name> (see Backdrop.tsx) ---- */
+.backdrop[data-variant="gradient"] i, .backdrop[data-variant="mask"] i { filter: none; transform: none; will-change: auto; backface-visibility: visible; }
+.backdrop[data-variant="gradient"] i:nth-child(1) { background: radial-gradient(closest-side, var(--backdrop-1), transparent); }
+.backdrop[data-variant="gradient"] i:nth-child(2) { background: radial-gradient(closest-side, var(--backdrop-2), transparent); }
+.backdrop[data-variant="gradient"] i:nth-child(3) { background: radial-gradient(closest-side, var(--backdrop-3), transparent); }
+/* mask: each layer is its box grown by the blur reach, tinted by the token and shaped by blob.png */
+.backdrop[data-variant="mask"] i {
+  border-radius: 0; box-sizing: content-box; padding: 600px; margin: -600px;
+  -webkit-mask: url("./backdrop/blob.png") center / 100% 100% no-repeat; mask: url("./backdrop/blob.png") center / 100% 100% no-repeat;
+}
+.backdrop[data-variant="mask"] i:nth-child(1) { background: var(--backdrop-1); }
+.backdrop[data-variant="mask"] i:nth-child(2) { background: var(--backdrop-2); }
+.backdrop[data-variant="mask"] i:nth-child(3) { background: var(--backdrop-3); }
+@media (max-width: 1200px) { .backdrop[data-variant="mask"] i { padding: 450px; margin: -450px; } }
+.backdrop[data-variant="mask"]::before { content: ""; position: absolute; inset: 0; z-index: 2; background: url("./backdrop/noise.png"); }
+/* canvas: the bitmap already holds the glows, the vignette and the dither */
+.backdrop-canvas { position: absolute; inset: 0; width: 100%; height: 100%; z-index: 1; }
+.backdrop[data-variant="canvas"]::after { display: none; }

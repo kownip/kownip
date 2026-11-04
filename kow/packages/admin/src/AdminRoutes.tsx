@@ -1,0 +1,57 @@
+import { Route, Routes } from 'react-router'
+import { RequireAuth } from '@kow/shared'
+import { useAdminRoot } from './adminRoot'
+import { AppShell } from './components/AppShell'
+import { Dashboard } from './pages/Dashboard'
+import { Jobs } from './pages/Jobs'
+import { JobPage } from './pages/JobPage'
+import { Libraries } from './pages/Libraries'
+import { LibraryItems } from './pages/LibraryItems'
+import { More } from './pages/More'
+import { Settings } from './pages/Settings'
+import { Setup } from './pages/Setup'
+import { Users } from './pages/Users'
+import { Developer } from './pages/Developer'
+import { Placeholder } from './pages/Placeholder'
+import { Navigate } from './router'
+
+const PLACEHOLDERS: [path: string, title: string][] = [
+  ['acquisition', 'Acquisition'],
+  ['logs', 'Logs'],
+]
+
+/** The pages behind the shell, once the gate has let an admin in. */
+export function AdminPages() {
+  return (
+    <Routes>
+      <Route element={<AppShell />}>
+        <Route index element={<Navigate to="/dashboard" replace />} />
+        <Route path="dashboard" element={<Dashboard />} />
+        <Route path="libraries" element={<Libraries />} />
+        <Route path="libraries/:id" element={<LibraryItems />} />
+        <Route path="jobs" element={<Jobs />} />
+        <Route path="jobs/:id" element={<JobPage />} />
+        <Route path="settings" element={<Settings />} />
+        <Route path="users" element={<Users />} />
+        <Route path="developer" element={<Developer />} />
+        <Route path="more" element={<More />} />
+        {PLACEHOLDERS.map(([path, title]) => (
+          <Route key={path} path={path} element={<Placeholder title={title} />} />
+        ))}
+        <Route path="*" element={<Placeholder title="Not found" />} />
+      </Route>
+    </Routes>
+  )
+}
+
+/** The admin portal, for the app to mount at `admin/*`. Sign-in is the app's own page; first-run setup sits
+    outside the gate, and everything else needs an admin. */
+export function AdminRoutes() {
+  useAdminRoot()
+  return (
+    <Routes>
+      <Route path="setup" element={<Setup />} />
+      <Route path="*" element={<RequireAuth admin><AdminPages /></RequireAuth>} />
+    </Routes>
+  )
+}

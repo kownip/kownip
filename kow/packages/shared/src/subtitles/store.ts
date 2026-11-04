@@ -1,0 +1,116 @@
+import { useCallback, useEffect, useMemo, useState } from 'react'
+import { DEFAULT_SUBTITLE_STYLE, normalizeOverrides, resolveStyle, type SubtitleOverrides, type SubtitleStyle } from './style'
+
+/** What is stored: the preset and overrides of the account default, and an optional layer for this device. */
+export interface SubtitleStyleLayers {
+  version: 1
+  preset: string
+  account: SubtitleOverrides
+  /** `null` means this device follows the account default. */
+  device: SubtitleOverrides | null
+}
+
+export const EMPTY_LAYERS: SubtitleStyleLayers = { version: 1, preset: DEFAULT_SUBTITLE_STYLE.preset, account: {}, device: null }
+
+type MaybePromise<T> = T | Promise<T>
+
+/** Where the layers live. Either method may be async, so a server can back it later. */
+export interface SubtitleStyleStore {
+  get(): MaybePromise<SubtitleStyleLayers>
+  put(layers: SubtitleStyleLayers): MaybePromise<void>
+}
+
+export function normalizeLayers(raw: unknown): SubtitleStyleLayers {
+  if (typeof raw !== 'object' || raw === null || Array.isArray(raw)) return EMPTY_LAYERS
+  const r = raw as Record<string, unknown>
+  const preset = typeof r.preset === 'string' && r.preset.length > 0 && r.preset.length <= 64 ? r.preset : EMPTY_LAYERS.preset
+  return {
+    version: 1,
+    preset,
+    account: normalizeOverrides(r.account),
+    device: r.device == null ? null : normalizeOverrides(r.device),
+  }
+}
+
+export const SUBTITLE_STYLE_KEY = 'kow-subtitle-style'
+
+/**
+ * needs moss: the account layer becomes a per-user preference (request 19) and the device layer a
+ * per-device override. Until then both are kept in this browser; only this object changes.
+ */
+export const localSubtitleStyleStore: SubtitleStyleStore = {
+  get() {
+    try {
+      const v = typeof localStorage === 'undefined' ? null : localStorage.getItem(SUBTITLE_STYLE_KEY)
+      return v ? normalizeLayers(JSON.parse(v)) : EMPTY_LAYERS
+    } catch { return EMPTY_LAYERS } // blocked storage or broken JSON keeps the defaults
+  },
+  put(layers) {
+    try { localStorage.setItem(SUBTITLE_STYLE_KEY, JSON.stringify(layers)) } catch { /* blocked storage: the change lasts this visit */ }
+  },
+}
+
+/** The presets by id. Presets are designed later (plan part 8); until then only the default exists. */
+export type PresetTable = Readonly<Record<string, SubtitleStyle>>
+const DEFAULT_PRESETS: PresetTable = { [DEFAULT_SUBTITLE_STYLE.preset]: DEFAULT_SUBTITLE_STYLE }
+
+/** resolve = merge(preset, account overrides, device overrides). */
+export function resolveLayers(layers: SubtitleStyleLayers, presets: PresetTable = DEFAULT_PRESETS): SubtitleStyle {
+  const base = presets[layers.preset] ?? DEFAULT_SUBTITLE_STYLE
+  return { ...resolveStyle(base, layers.account, layers.device), preset: base.preset }
+}
+
+const isPromise = <T,>(v: MaybePromise<T>): v is Promise<T> => typeof (v as Promise<T>)?.then === 'function'
+
+export interface UseSubtitleStyle {
+  /** The style to draw: preset, account overrides and device overrides merged. */
+  style: SubtitleStyle
+  layers: SubtitleStyleLayers
+  /** False while an async store is still answering; `style` is the default until then. */
+  ready: boolean
+  /** Switch preset and drop the account overrides, so the preset shows as designed. */
+  setPreset(id: string): void
+  /** Change account-default fields (merged into the existing overrides). */
+  setAccount(patch: SubtitleOverrides): void
+  /** Change this device's fields; `null` goes back to following the account default. */
+  setDevice(patch: SubtitleOverrides | null): void
+  reset(): void
+}
+
+const mergeOverrides = (a: SubtitleOverrides, b: SubtitleOverrides): SubtitleOverrides => ({
+  ...a, ...b, ...(a.background || b.background ? { background: { ...a.background, ...b.background } } : {}),
+})
+
+export function useSubtitleStyle(store: SubtitleStyleStore = localSubtitleStyleStore, presets: PresetTable = DEFAULT_PRESETS): UseSubtitleStyle {
+  const [state, setState] = useState<{ layers: SubtitleStyleLayers; ready: boolean }>(() => {
+    const first = store.get()
+    return isPromise(first) ? { layers: EMPTY_LAYERS, ready: false } : { layers: normalizeLayers(first), ready: true }
+  })
+
+  useEffect(() => {
+    const first = store.get()
+    if (!isPromise(first)) return
+    let live = true
+    first.then((l) => live && setState({ layers: normalizeLayers(l), ready: true }), () => live && setState({ layers: EMPTY_LAYERS, ready: true }))
+    return () => { live = false }
+  }, [store])
+
+  const update = useCallback((next: (l: SubtitleStyleLayers) => SubtitleStyleLayers) => {
+    setState((s) => {
+      const layers = next(s.layers)
+      Promise.resolve().then(() => store.put(layers)).catch(() => { /* a failed save keeps the change for this visit */ })
+      return { layers, ready: true }
+    })
+  }, [store])
+
+  return useMemo(() => ({
+    style: resolveLayers(state.layers, presets),
+    layers: state.layers,
+    ready: state.ready,
+    // Choosing a preset replaces the tweaks made on the one before; changes made after it sit on top.
+    setPreset: (preset) => update((l) => ({ ...l, preset, account: {} })),
+    setAccount: (patch) => update((l) => ({ ...l, account: mergeOverrides(l.account, patch) })),
+    setDevice: (patch) => update((l) => ({ ...l, device: patch === null ? null : mergeOverrides(l.device ?? {}, patch) })),
+    reset: () => update(() => EMPTY_LAYERS),
+  }), [state, presets, update])
+}

@@ -2,6 +2,7 @@
    recipe and the shared controls. Component styles ride in with the components. */
 @import './tokens/kow.css';
 @import './tokens/themes/glass.css';
+@import './tokens/schemes.css';
 @import './styles/base.css';
 /* The recipe every `data-material` role paints from: see MATERIALS.md. */
 @import './materials/materials.css';

@@ -683,6 +683,191 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search titles, episodes and libraries
+         * @description Type-ahead and results-page search over what the caller may see:
+         *     movies, series and episodes that have been scanned and matched to
+         *     metadata and still have a file, plus libraries. Hits from libraries
+         *     the caller cannot see never appear, and neither cursors nor anything
+         *     else counts them. There are no totals; page with `next_cursor`.
+         *
+         *     Matching is by word prefix, folded for case and accents (`amelie`
+         *     finds Amélie, `bat` finds Batman but `atma` does not), and a title's
+         *     hyphenated or dotted words also match written together (`spiderman`
+         *     finds Spider-Man). Every word of `q` must match. Text is plain: no
+         *     operators, and quotes or symbols are ignored. `S02E03` (any case,
+         *     optional space) restricts the hits to that episode number, and the
+         *     remaining words then also match the series title. A 4-digit year in
+         *     `q` ranks titles of that year first. Typos are not tolerated.
+         *     CJK and Thai text matches only at the start of a run of characters.
+         *
+         *     Order: `tier` (`exact` title, `title_prefix`, `word_prefix` of the
+         *     title, then `other` fields), then movies and series before
+         *     episodes, then a matching year, then relevance, then sort title.
+         *     Libraries always come after every title. Relevance statistics are
+         *     computed over the whole index, including titles the caller cannot
+         *     see; this affects order only.
+         *
+         *     Stored metadata of titles no library holds (from `searchOnline`) is
+         *     searched too, as `discovery` hits after the owned hits of each tier. A
+         *     title held by a library the caller can see appears once, as that
+         *     library's hit; one held only by hidden libraries is a plain discovery
+         *     hit. `library_id` returns owned hits only.
+         *
+         *     Entries of the user settings registry (`listUserSettings`) come last,
+         *     as `kind: setting`, matched on name and label, then description, with
+         *     typos tolerated.
+         *
+         *     Build links from `kind` and `id` (and `parent.id` for an episode):
+         *     `getMovie`, `getSeries`, `getEpisode`, `getLibrary`,
+         *     `getTitleMetadata` for discovery hits.
+         */
+        get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/search/reindex": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Rebuild the search index
+         * @description Starts a job (kind `reindex`, key `search`) that rebuilds the search
+         *     index from the catalog and returns at once. The index is kept up to
+         *     date by every catalog write and rebuilt automatically when its
+         *     shape changes after an upgrade, so this is a repair tool. Searches
+         *     keep using the old index until the rebuild finishes. `progress` and
+         *     `result` are `{"done", "total"}` index entries.
+         */
+        post: operations["reindexSearch"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/online": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the metadata providers
+         * @description Asks every configured metadata provider (TMDB today) for `q`, stores
+         *     every result as a `titles_metadata` row, and answers once all of them
+         *     have replied. Type-ahead (`search`) never calls the providers; this
+         *     runs only when a user asks to search online. Results already held by a
+         *     library the caller can see come back as that library's hit; the rest
+         *     are `discovery` hits, which `search` finds afterwards without asking
+         *     the providers again.
+         *
+         *     The same query (per provider, kind and year) is answered from memory
+         *     for 10 minutes. Users who are not administrators need online search
+         *     allowed (`admin.settings.search.online_for_users`, on by default) and
+         *     are limited to `admin.settings.search.online_per_minute` provider
+         *     requests a minute; answers from memory do not count.
+         */
+        get: operations["searchOnline"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metadata/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get stored title metadata
+         * @description One `titles_metadata` row: a movie, series, season or episode as its
+         *     provider describes it, held by no library. Any signed-in user may open
+         *     it. `library_items` lists the library items linked to it in libraries
+         *     the caller can see, and nothing about hidden ones.
+         */
+        get: operations["getTitleMetadata"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/settings": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the user settings registry
+         * @description Every user setting (`user.settings.*`), with its label, description
+         *     and client page, and whether the signed-in user has stored a value.
+         *     Read and write values with `getPreference` and `putPreference`, by
+         *     `key` or by `name`.
+         */
+        get: operations["listUserSettings"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/search": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Search the admin site
+         * @description The admin site's search, separate from `search`. It finds admin pages
+         *     and settings (name and label, then description, typos tolerated;
+         *     values are never searched), files by their path in the library,
+         *     users, roles and jobs. Hits come grouped by kind in this order:
+         *     `page`, `setting`, `user`, `role`, `file`, `job`, at most `limit` of
+         *     each. There is no cursor.
+         */
+        get: operations["adminSearch"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/images/movies/{id}/poster": {
         parameters: {
             query?: never;
@@ -841,6 +1026,45 @@ export interface paths {
         post?: never;
         /** Clear watch progress */
         delete: operations["deleteProgress"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/preferences/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The preference: `subtitle-style`, `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
+                 *     registry names (`user.settings.subtitles.style`, ...; see
+                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 *     `unknown_preference`.
+                 */
+                key: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Get one of the signed-in user's preferences
+         * @description The document the user saved under `key`, so it follows them to any
+         *     device. moss returns it as it was saved and does not read inside it.
+         */
+        get: operations["getPreference"];
+        /**
+         * Save one of the signed-in user's preferences
+         * @description Replaces what was stored. `value` must be a JSON object with a
+         *     whole-number `version` of at least 1, and no larger than 8 KiB for
+         *     `subtitle-style`. moss checks only that; the client that owns the
+         *     document defines the rest, so the shape can change without a moss
+         *     release.
+         */
+        put: operations["putPreference"];
+        post?: never;
+        /** Clear one of the signed-in user's preferences */
+        delete: operations["deletePreference"];
         options?: never;
         head?: never;
         patch?: never;
@@ -1295,11 +1519,12 @@ export interface components {
         Job: {
             id: string;
             /**
-             * @description `scan` and `metadata` today. `progress` and `result` follow the kind.
+             * @description `scan`, `metadata` and `reindex` (search index rebuild).
+             *     `progress` and `result` follow the kind.
              * @enum {string}
              */
-            kind: "scan" | "metadata";
-            /** @description What the job runs on, the library id for both kinds. */
+            kind: "scan" | "metadata" | "reindex";
+            /** @description What the job runs on, the library id for `scan` and `metadata`, `search` for `reindex`. */
             key: string;
             /**
              * @description `queued` means accepted but not started yet, waiting for a running
@@ -1406,6 +1631,16 @@ export interface components {
              * @example MOSS_JOB_CONCURRENCY
              */
             key: string;
+            /**
+             * @description The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
+             *     accepts it as an alias of `key`; the admin search finds settings by it.
+             * @example admin.settings.jobs.concurrency
+             */
+            name: string;
+            /** @description The setting's short title. */
+            label: string;
+            /** @description The admin settings page it belongs to, for example `jobs`. */
+            page: string;
             /**
              * @description How to read and edit `value`. `duration` is a Go-style string such
              *     as `6h` or `30m`. `enum` values are listed in `options`. `secret`
@@ -1594,6 +1829,169 @@ export interface components {
         /** @description Provider name to id, for example `tmdb`. */
         ExternalIds: {
             [key: string]: string;
+        };
+        /**
+         * @description One search hit. `subtitle` is a ready-made second line (year and
+         *     library, or series and `S01E04`). `library_id` and `library_name`
+         *     are always a library the caller can see. `snippet` is present when
+         *     the match is outside the title (`matched` is not `title`): a short
+         *     excerpt of that field, split into segments with the matching words
+         *     marked.
+         */
+        SearchHit: {
+            /**
+             * @description More kinds may be added; skip hits of kinds you do not know.
+             *     `setting` hits are entries of the user settings registry: `id` is the
+             *     setting's `name`.
+             * @example movie
+             * @example series
+             * @example episode
+             * @example library
+             * @example setting
+             */
+            kind: string;
+            id: string;
+            title: string;
+            subtitle: string;
+            year?: number;
+            /** @description Episodes only. */
+            season_number?: number;
+            /** @description Episodes only. */
+            episode_number?: number;
+            library_id?: string;
+            library_name?: string;
+            /** @description The series of an episode. */
+            parent?: {
+                id: string;
+                title: string;
+            };
+            /**
+             * @description Artwork for the hit: the poster of a movie or series, the thumb of
+             *     an episode (or its series poster when it has none). Absent when
+             *     there is none.
+             */
+            poster_url?: string;
+            /**
+             * @description True for a title no library the caller can see holds (a stored
+             *     `titles_metadata` row): `id` is that row (`getTitleMetadata`), there
+             *     is no `library_id`, and `poster_url` is the provider's absolute URL.
+             *     It says nothing about what the server holds.
+             */
+            discovery?: boolean;
+            /** @description Discovery hits only, for example `tmdb`. */
+            provider?: string;
+            /** @description Discovery hits only. */
+            provider_id?: string;
+            /** @enum {string} */
+            tier: "exact" | "title_prefix" | "word_prefix" | "other";
+            /**
+             * @description The field the query matched: `title`, `original_title`, `alias`
+             *     (an alternative or translated title), `series`
+             *     (an episode's series, with `S01E02` queries), `tagline`,
+             *     `overview`, `genres`, `keywords`, `collection`, `companies`,
+             *     `networks` or `year`; for `setting` hits `label`, `name` or
+             *     `description`. More may be added.
+             */
+            matched: string;
+            snippet?: components["schemas"]["SnippetSegment"][];
+        };
+        ProviderStatus: {
+            /** @example tmdb */
+            name: string;
+            ok: boolean;
+            /** @description Answered from memory without asking the provider. */
+            cached: boolean;
+            results: number;
+            /** @description Why the provider did not answer, for example `not configured`. */
+            error?: string;
+        };
+        TitleMetadata: {
+            id: string;
+            /** @enum {string} */
+            kind: "movie" | "series" | "season" | "episode";
+            provider: string;
+            /** @description Seasons and episodes: `<series id>/s<n>` and `<series id>/s<n>e<m>`. */
+            provider_id: string;
+            /** @description The series row of a season or episode. */
+            parent_id?: string;
+            title: string;
+            original_title?: string;
+            original_language?: string;
+            year?: number;
+            /** @description Release, first air or air date. */
+            date?: string;
+            runtime_s?: number;
+            status?: string;
+            overview?: string;
+            tagline?: string;
+            content_rating?: string;
+            genres: string[];
+            keywords: string[];
+            production_companies: string[];
+            networks: string[];
+            collection_name?: string;
+            season_number?: number;
+            episode_number?: number;
+            /** @description The provider's absolute image URL. */
+            poster_url?: string;
+            /** @description Filled from a details call rather than a search result. */
+            detailed: boolean;
+            /** Format: date-time */
+            fetched_at: string;
+            aliases: {
+                /** @description Set for translated titles. */
+                language?: string;
+                /** @description Set for alternative titles. */
+                country?: string;
+                type?: string;
+                text: string;
+            }[];
+            library_items: {
+                /** @enum {string} */
+                kind: "movie" | "series" | "episode";
+                id: string;
+                library_id: string;
+            }[];
+        };
+        UserSetting: {
+            /** @example user.settings.playback.audio_language */
+            name: string;
+            /** @description The preference key, for example `audio-language`. */
+            key: string;
+            label: string;
+            description: string;
+            /** @description The client settings page that edits it. */
+            page: string;
+            /** @description The signed-in user has stored a value. */
+            set: boolean;
+        };
+        AdminSearchHit: {
+            /**
+             * @example page
+             * @example setting
+             * @example user
+             * @example role
+             * @example file
+             * @example job
+             */
+            kind: string;
+            /**
+             * @description The registry name for pages and settings (`admin.pages.users`,
+             *     `admin.settings.jobs.concurrency`), otherwise the record's id.
+             */
+            id: string;
+            title: string;
+            subtitle: string;
+            /** @description `label`, `name`, `description`, `path`. */
+            matched: string;
+            /** @description Pages and settings only. */
+            page?: string;
+            snippet?: components["schemas"]["SnippetSegment"][];
+        };
+        SnippetSegment: {
+            text: string;
+            /** @description True for the words that matched the query. */
+            match: boolean;
         };
         /** @description One entry of `listTitles`. `kind` says which list-item shape it is. */
         Title: components["schemas"]["MovieListItem"] | components["schemas"]["SeriesListItem"];
@@ -1875,6 +2273,24 @@ export interface components {
             /** Format: int64 */
             resume_position_ms: number | null;
             next_episode: null | components["schemas"]["NextEpisode"];
+        };
+        Preference: {
+            key: string;
+            /** @description The saved document. It has a `version`; everything else belongs to the client. */
+            value: {
+                version: number;
+            } & {
+                [key: string]: unknown;
+            };
+            /** Format: date-time */
+            updated_at: string;
+        };
+        PreferenceUpdate: {
+            value: {
+                version: number;
+            } & {
+                [key: string]: unknown;
+            };
         };
         Progress: {
             item_id: string;
@@ -3268,6 +3684,216 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    search: {
+        parameters: {
+            query: {
+                /** @description The search text, 1 to 200 characters; blank is `invalid_query`. */
+                q: string;
+                /**
+                 * @description Only return these kinds: repeat the parameter or separate with
+                 *     commas. Kinds this server does not know return no hits instead of
+                 *     an error, so a client may ask for kinds added later.
+                 */
+                kind?: string[];
+                /** @description Only return hits from this library. An unknown or hidden library returns no hits. */
+                library_id?: string;
+                limit?: number;
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of hits, best first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SearchHit"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    reindexSearch: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Rebuild started. */
+            202: {
+                headers: {
+                    /** @description URL of the job. */
+                    Location?: string;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["AlreadyRunning"];
+            503: components["responses"]["ShuttingDown"];
+        };
+    };
+    searchOnline: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description `movie`, `series` or both (repeat or comma separate). Default both. */
+                kind?: ("movie" | "series")[];
+                year?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The providers' results, most popular first. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["SearchHit"][];
+                        providers: components["schemas"]["ProviderStatus"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            /** @description Online search is turned off for users (`online_search_disabled`). */
+            403: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description The per-user limit is reached (`rate_limited`); wait `Retry-After` seconds. */
+            429: {
+                headers: {
+                    "Retry-After"?: number;
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description Every provider failed (`provider_error`); `details` lists them as `ProviderStatus`. */
+            502: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            /** @description No metadata provider is configured (`no_providers`). */
+            503: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getTitleMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The row. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitleMetadata"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listUserSettings: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The registry. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["UserSetting"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    adminSearch: {
+        parameters: {
+            query: {
+                q: string;
+                /** @description Only these kinds (repeat or comma separate); unknown kinds return nothing. */
+                kind?: string[];
+                /** @description Hits per kind. */
+                limit?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The hits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["AdminSearchHit"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
     getMoviePoster: {
         parameters: {
             query?: never;
@@ -3533,6 +4159,134 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    getPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The preference: `subtitle-style`, `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
+                 *     registry names (`user.settings.subtitles.style`, ...; see
+                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 *     `unknown_preference`.
+                 */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The stored preference. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Unknown key (`unknown_preference`) or nothing stored yet (`no_preference`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    putPreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The preference: `subtitle-style`, `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
+                 *     registry names (`user.settings.subtitles.style`, ...; see
+                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 *     `unknown_preference`.
+                 */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["PreferenceUpdate"];
+            };
+        };
+        responses: {
+            /** @description The stored preference. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Preference"];
+                };
+            };
+            /** @description Not a JSON object with a version (`invalid_preference`), too large, or malformed JSON. */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Unknown key (`unknown_preference`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    deletePreference: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /**
+                 * @description The preference: `subtitle-style`, `audio-language` or
+                 *     `subtitle-language` (`{"version": 1, "language": "en"}`). The user settings
+                 *     registry names (`user.settings.subtitles.style`, ...; see
+                 *     `listUserSettings`) are accepted as aliases. Any other key answers 404
+                 *     `unknown_preference`.
+                 */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Cleared, or nothing was stored. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            /** @description Unknown key (`unknown_preference`). */
+            404: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
         };
     };
     listContinueWatching: {

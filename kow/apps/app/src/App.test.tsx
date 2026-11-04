@@ -46,21 +46,21 @@ test('a signed-out visit lands on the sign-in page', async () => {
   expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
 })
 
-const openAccount = async () => fireEvent.click(await screen.findByRole('button', { name: 'Account' }))
+const openAccount = async () => fireEvent.click(await screen.findByRole('button', { name: 'Account menu' }))
 
 test('a regular user reaches Home and gets no link to the admin app', async () => {
   moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
   renderAt('/')
   await openAccount()
   expect(await screen.findByText('Bo')).toBeInTheDocument()
-  expect(screen.queryByRole('link', { name: 'Admin' })).not.toBeInTheDocument()
+  expect(screen.queryByRole('menuitem', { name: 'Administration' })).not.toBeInTheDocument()
 })
 
 test('an admin reaches Home with a link to the admin app', async () => {
   moss({ 'GET /api/v1/auth/me': () => json(200, admin) })
   renderAt('/')
   await openAccount()
-  expect(await screen.findByRole('link', { name: 'Admin' })).toHaveAttribute('href', '../admin/')
+  expect(await screen.findByRole('menuitem', { name: 'Administration' })).toBeInTheDocument()
 })
 
 test('signing out returns to the sign-in page', async () => {
@@ -70,6 +70,6 @@ test('signing out returns to the sign-in page', async () => {
   })
   renderAt('/')
   await openAccount()
-  fireEvent.click(await screen.findByRole('button', { name: 'Sign out' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Sign out' }))
   await waitFor(() => expect(screen.getByRole('heading', { name: 'Sign in' })).toBeInTheDocument())
 })
