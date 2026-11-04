@@ -103,6 +103,11 @@ func (s *Store) ApplyMovieMetadata(ctx context.Context, movieID string, u MovieU
 		sets = append(sets, c.name+" = ?")
 		args = append(args, c.value(u))
 	}
+	// The sort score follows ratings: a locked ratings field keeps its score.
+	if !slices.Contains(locked, "ratings") {
+		sets = append(sets, "rating = ?")
+		args = append(args, ratingScore(u.Ratings))
+	}
 	// The collection follows collection_name: a locked name keeps its
 	// collection too.
 	if !slices.Contains(locked, "collection_name") {
@@ -118,6 +123,9 @@ func (s *Store) ApplyMovieMetadata(ctx context.Context, movieID string, u MovieU
 		return fmt.Errorf("catalog: apply movie metadata: %w", err)
 	}
 	if err := s.reindex(ctx, tx, IndexRef{Kind: OwnerMovie, ID: movieID}); err != nil {
+		return err
+	}
+	if err := s.touchRowLibrary(ctx, tx, "movies", movieID); err != nil {
 		return err
 	}
 	if err := tx.Commit(); err != nil {

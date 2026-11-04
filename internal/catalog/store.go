@@ -148,7 +148,7 @@ func (s *Store) TouchScan(ctx context.Context, id string, at time.Time) error {
 	if err != nil {
 		return fmt.Errorf("catalog: touch scan: %w", err)
 	}
-	return nil
+	return s.touchLibrary(ctx, s.conn, id)
 }
 
 // --- movies ------------------------------------------------------------
@@ -193,6 +193,24 @@ func ratingsOrNil(r json.RawMessage) any {
 		return nil
 	}
 	return string(r)
+}
+
+// ratingScore is the number a title sorts by: the TMDB value when the list has
+// one, else the first value. nil when there is no usable rating.
+func ratingScore(r json.RawMessage) any {
+	var ratings []struct {
+		Source string  `json:"source"`
+		Value  float64 `json:"value"`
+	}
+	if len(r) == 0 || json.Unmarshal(r, &ratings) != nil || len(ratings) == 0 {
+		return nil
+	}
+	for _, x := range ratings {
+		if x.Source == "tmdb" {
+			return x.Value
+		}
+	}
+	return ratings[0].Value
 }
 
 func scanMovie(row scanner) (Movie, error) {
@@ -252,15 +270,18 @@ func (s *Store) CreateMovie(ctx context.Context, m *Movie) error {
 	m.UpdatedAt = m.AddedAt
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO movies
-		(`+movieCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+		(`+movieCols+`, rating) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			m.ID, m.LibraryID, m.Title, m.SortTitle, intOrNil(m.Year), m.MatchStatus,
 			m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
 			strOrNil(m.OriginalTitle), strOrNil(m.OriginalLanguage), strOrNil(m.ReleaseDate), intOrNil(m.RuntimeS),
 			strOrNil(m.Status), strOrNil(m.Overview), strOrNil(m.Tagline), strOrNil(m.Homepage),
 			strOrNil(m.ContentRating), m.Adult, ratingsOrNil(m.Ratings), listJSON(m.Genres), listJSON(m.Keywords),
 			listJSON(m.ProductionCompanies), listJSON(m.ProductionCountries), listJSON(m.SpokenLanguages),
-			strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt))
-		return err
+			strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt), ratingScore(m.Ratings))
+		if err != nil {
+			return err
+		}
+		return s.touchLibrary(ctx, tx, m.LibraryID)
 	}, IndexRef{Kind: OwnerMovie, ID: m.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create movie: %w", err)

@@ -151,6 +151,7 @@ type Movie struct {
 type MovieListItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
 	RuntimeS      int       `json:"runtime_s,omitempty"`
@@ -210,6 +211,7 @@ type Series struct {
 type SeriesListItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
 	ContentRating string    `json:"content_rating,omitempty"`

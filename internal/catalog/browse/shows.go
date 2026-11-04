@@ -15,6 +15,7 @@ import (
 type seriesListItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
 	ContentRating string    `json:"content_rating,omitempty"`
@@ -28,6 +29,7 @@ func toSeriesListItem(s catalog.SeriesListing) seriesListItem {
 	item := seriesListItem{
 		Kind:          "series",
 		ID:            s.ID,
+		LibraryID:     s.LibraryID,
 		Title:         s.Title,
 		Year:          s.Year,
 		ContentRating: s.ContentRating,
