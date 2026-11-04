@@ -4,4 +4,8 @@
 ::view-transition-group(title-art) { animation-duration: var(--dur-morph); animation-timing-function: var(--ease-in-out); }
 /* Card and hero differ in shape: crop both pictures to the moving frame instead of stretching them. */
 ::view-transition-old(title-art), ::view-transition-new(title-art) { width: 100%; height: 100%; object-fit: cover; }
+/* Opening only. The old picture is the poster, and it would grow with the morph: by 100ms it is several times its size.
+   So it is dropped from the first frame and the hero's own picture is the whole of the moving frame. */
+:root[data-opening]::view-transition-old(title-art) { display: none; }
+:root[data-opening]::view-transition-new(title-art) { animation: none; mix-blend-mode: normal; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-soft); }

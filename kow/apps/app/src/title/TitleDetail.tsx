@@ -9,7 +9,7 @@ import { TopBar } from '../home/HomePage'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { usePlay } from '../player/context'
-import { TITLE_ART, arrivedByCard, cardArt, closeTitle } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle } from './transition'
 import { loadContinue, loadEpisode, loadEpisodes, loadLibrary, loadMore } from './api'
 import { DemoError, isDemo } from './demo'
 import { clock, isPartial, loadProgress, resumeAt, setWatched } from './playback'
@@ -413,7 +413,7 @@ export function TitleLoading() {
         <TopBar />
         <main>
           <Hero
-            label="Loading title" art={cardArt() ?? art('loading', undefined)} hue={0} transitionName={TITLE_ART} still={arrivedByCard()}
+            label="Loading title" art={art('loading', undefined)} hue={0} transitionName={TITLE_ART} still={arrivedByCard()}
             top={<button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>}
           >
             <h1><SkeletonBar width="min(420px, 60%)" className="td-sk-title" /></h1>

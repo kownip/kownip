@@ -8,7 +8,6 @@ export const TITLE_ART = 'title-art'
 export interface Origin { shelf: string; id: string }
 
 let opened: Origin | null = null
-let openedArt: string | undefined
 let returning: Origin | null = null
 
 /** The name for the card at `origin`, only while Back is carrying the hero home; Home asks as it renders. */
@@ -31,9 +30,15 @@ const inTransition = (go: () => void) => {
 export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin) {
   opened = origin
   const art = card.querySelector<HTMLElement>('.hm-art')
-  openedArt = art?.style.background || undefined
+  // Two elements with one name abort the whole transition. Back leaves its name on a card until Home next renders, so clear any other.
+  document.querySelectorAll<HTMLElement>('.hm-art').forEach((el) => { if (el !== art) el.style.viewTransitionName = '' })
   if (art && canMorph()) art.style.viewTransitionName = TITLE_ART
-  inTransition(() => navigate(to))
+  const t = inTransition(() => navigate(to))
+  // Opening and going back style the pictures differently (see styles.css).
+  if (t) {
+    document.documentElement.setAttribute('data-opening', '')
+    void t.finished.finally(() => document.documentElement.removeAttribute('data-opening'))
+  }
 }
 
 /** Back from a title page: the hero shrinks into the card it grew from, if the page was opened from one. Home reads
@@ -49,6 +54,6 @@ export function closeTitle(navigate: NavigateFunction) {
 }
 
 /** The title page was reached by a card growing into it: its hero must already be on screen when the browser takes
-    the "after" snapshot (no fade-in from nothing), and while the title loads it wears the card's own picture. */
+    the "after" snapshot (no fade-in from nothing). While the title loads it wears no picture: the card's poster
+    would show as a giant crop of itself. */
 export const arrivedByCard = () => opened !== null
-export const cardArt = () => openedArt
