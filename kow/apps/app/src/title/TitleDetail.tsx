@@ -433,18 +433,20 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer()
   const [search] = useSearchParams()
   const focus = useEpisode(search.get('episode') ?? undefined).data
-  const reveal = search.has('resume') || search.has('episode')
-  // A poster opens the page at its top, whatever the page before was scrolled to; Continue watching scrolls down to the episode instead.
+  // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
+  const reveal = title.kind === 'series' && (search.has('resume') || search.has('episode'))
+  // A poster opens the page at its top, whatever the page before was scrolled to.
   useLayoutEffect(() => { if (!reveal) window.scrollTo(0, 0) }, [info.id, reveal])
   const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)), retry: false })
   const [showInfo, setShowInfo] = useState(false)
   const navigate = useNavigate()
-  // Escape leaves the page, which is Back. A menu, dialog or text field that wants the key keeps it.
+  // Escape leaves the page, which is Back. A menu, dialog or text field that wants the key keeps it; the selected
+  // episode's own title button is aria-expanded too, and (as with ?resume) is always there, so it does not count.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
       if (e.target instanceof Element && e.target.closest('input, textarea, select, video, [contenteditable]')) return
-      if (document.querySelector('[aria-expanded="true"], [role="menu"], [role="dialog"]')) return
+      if (document.querySelector('[aria-expanded="true"]:not(.td-pick), [role="menu"], [role="dialog"]')) return
       closeTitle(navigate)
     }
     document.addEventListener('keydown', onKey)
