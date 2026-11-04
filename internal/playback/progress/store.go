@@ -8,6 +8,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	mossdb "github.com/kownip/moss/internal/platform/db"
@@ -93,6 +94,46 @@ func (s *Store) Delete(ctx context.Context, user, kind, id string) error {
 		return fmt.Errorf("progress: delete: %w", err)
 	}
 	return nil
+}
+
+// ownerBatch bounds the ids sent in one IN list.
+const ownerBatch = 500
+
+// ListForOwners returns the stored progress of the given items of one kind,
+// in no particular order. Items without progress are left out.
+func (s *Store) ListForOwners(ctx context.Context, user, kind string, ids []string) ([]Entry, error) {
+	var out []Entry
+	for start := 0; start < len(ids); start += ownerBatch {
+		batch := ids[start:min(start+ownerBatch, len(ids))]
+		args := make([]any, 0, len(batch)+2)
+		args = append(args, user, kind)
+		marks := make([]string, len(batch))
+		for i, id := range batch {
+			args = append(args, id)
+			marks[i] = "?"
+		}
+		rows, err := s.conn.QueryContext(ctx, s.q(`SELECT
+			user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at
+			FROM watch_progress
+			WHERE user_id = ? AND owner_kind = ? AND owner_id IN (`+strings.Join(marks, ", ")+`)`), args...)
+		if err != nil {
+			return nil, fmt.Errorf("progress: list for owners: %w", err)
+		}
+		for rows.Next() {
+			e, err := scanEntry(rows)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("progress: list for owners: %w", err)
+			}
+			out = append(out, e)
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("progress: list for owners: %w", err)
+		}
+	}
+	return out, nil
 }
 
 // ListContinue returns unwatched entries with a non-zero position, newest

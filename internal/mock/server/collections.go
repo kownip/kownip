@@ -47,46 +47,88 @@ func collectionBodyOf(c *mockCollection) map[string]any {
 // listLibraryCollections mirrors GET /api/v1/libraries/{id}/collections: the
 // collections with at least min_items movies, by name then id, one page at a time.
 func (s *Server) listLibraryCollections(w http.ResponseWriter, r *http.Request) error {
-	query, err := url.ParseQuery(r.URL.RawQuery)
+	p, err := parseCollectionPage(r)
 	if err != nil {
-		return api.BadRequest("invalid_query_string", "the query string is malformed")
+		return err
 	}
-	limit, minItems := 50, 2
-	if raw := query.Get("limit"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 200 {
-			return api.BadRequest("invalid_limit", "limit must be between 1 and 200")
-		}
-		limit = n
-	}
-	if raw := query.Get("min_items"); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil || n < 1 || n > 1000 {
-			return api.BadRequest("invalid_min_items", "min_items must be between 1 and 1000")
-		}
-		minItems = n
-	}
-	afterName, afterID := "", ""
-	if raw := query.Get("cursor"); raw != "" {
-		decoded, err := base64.RawURLEncoding.DecodeString(raw)
-		if err != nil {
-			return api.BadRequest("invalid_cursor", "cursor is malformed")
-		}
-		var ok bool
-		if afterName, afterID, ok = strings.Cut(string(decoded), "\x00"); !ok {
-			return api.BadRequest("invalid_cursor", "cursor is malformed")
-		}
-	}
-
 	libraryID := r.PathValue("id")
 	s.mu.RLock()
 	defer s.mu.RUnlock()
 	if !s.canSeeLocked(r, libraryID) {
 		return api.NotFound("no such library")
 	}
+	writeCollectionPage(w, s.collectionsLocked(libraryID), p)
+	return nil
+}
+
+// listAllCollections mirrors GET /api/v1/collections: the collections of every
+// library the viewer may see, in one list.
+func (s *Server) listAllCollections(w http.ResponseWriter, r *http.Request) error {
+	p, err := parseCollectionPage(r)
+	if err != nil {
+		return err
+	}
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	all := map[string]*mockCollection{}
+	for _, lib := range s.state.Libraries {
+		if !s.canSeeLocked(r, lib.ID) {
+			continue
+		}
+		for id, c := range s.collectionsLocked(lib.ID) {
+			all[id] = c
+		}
+	}
+	writeCollectionPage(w, all, p)
+	return nil
+}
+
+// collectionPage is the paging the collection lists share.
+type collectionPage struct {
+	limit, minItems int
+	afterName       string
+	afterID         string
+}
+
+func parseCollectionPage(r *http.Request) (collectionPage, error) {
+	query, err := url.ParseQuery(r.URL.RawQuery)
+	if err != nil {
+		return collectionPage{}, api.BadRequest("invalid_query_string", "the query string is malformed")
+	}
+	p := collectionPage{limit: 50, minItems: 2}
+	if raw := query.Get("limit"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 200 {
+			return collectionPage{}, api.BadRequest("invalid_limit", "limit must be between 1 and 200")
+		}
+		p.limit = n
+	}
+	if raw := query.Get("min_items"); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 1 || n > 1000 {
+			return collectionPage{}, api.BadRequest("invalid_min_items", "min_items must be between 1 and 1000")
+		}
+		p.minItems = n
+	}
+	if raw := query.Get("cursor"); raw != "" {
+		decoded, err := base64.RawURLEncoding.DecodeString(raw)
+		if err != nil {
+			return collectionPage{}, api.BadRequest("invalid_cursor", "cursor is malformed")
+		}
+		var ok bool
+		if p.afterName, p.afterID, ok = strings.Cut(string(decoded), "\x00"); !ok {
+			return collectionPage{}, api.BadRequest("invalid_cursor", "cursor is malformed")
+		}
+	}
+	return p, nil
+}
+
+// writeCollectionPage answers one page of the collections in by, sorted by name
+// then id, after the cursor and with at least min_items movies.
+func writeCollectionPage(w http.ResponseWriter, by map[string]*mockCollection, p collectionPage) {
 	var list []*mockCollection
-	for _, c := range s.collectionsLocked(libraryID) {
-		if len(c.Movies) >= minItems && (c.Name > afterName || (c.Name == afterName && c.ID > afterID)) {
+	for _, c := range by {
+		if len(c.Movies) >= p.minItems && (c.Name > p.afterName || (c.Name == p.afterName && c.ID > p.afterID)) {
 			list = append(list, c)
 		}
 	}
@@ -97,9 +139,9 @@ func (s *Server) listLibraryCollections(w http.ResponseWriter, r *http.Request) 
 		return list[i].ID < list[j].ID
 	})
 	var next *string
-	if len(list) > limit {
-		list = list[:limit]
-		c := base64.RawURLEncoding.EncodeToString([]byte(list[limit-1].Name + "\x00" + list[limit-1].ID))
+	if len(list) > p.limit {
+		list = list[:p.limit]
+		c := base64.RawURLEncoding.EncodeToString([]byte(list[p.limit-1].Name + "\x00" + list[p.limit-1].ID))
 		next = &c
 	}
 	items := make([]map[string]any, 0, len(list))
@@ -107,7 +149,6 @@ func (s *Server) listLibraryCollections(w http.ResponseWriter, r *http.Request) 
 		items = append(items, collectionBodyOf(c))
 	}
 	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items, "next_cursor": next})
-	return nil
 }
 
 // getCollection mirrors GET /api/v1/collections/{id}: the collection with its

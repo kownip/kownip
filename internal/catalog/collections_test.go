@@ -138,3 +138,35 @@ func TestCollectionsPageMinItemsAndCursor(t *testing.T) {
 		t.Fatalf("missing collection = %v", err)
 	}
 }
+
+// The overview comes with the provider's collection and survives a later
+// update that has none, such as a failed lookup.
+func TestCollectionOverviewIsStoredAndKept(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	lib := mustLibrary(t, s)
+	m := mustMovie(t, s, lib, "Batman Begins", 2005)
+
+	withOverview := &CollectionRef{Provider: "tmdb", ProviderID: "263", Name: "Batman Collection", Overview: "Gotham's knight."}
+	applyCollection(t, s, m, withOverview)
+	got, err := s.GetMovie(ctx, m.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c, err := s.CollectionByID(ctx, got.CollectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Overview != "Gotham's knight." {
+		t.Fatalf("overview = %q, want the provider's", c.Overview)
+	}
+
+	applyCollection(t, s, m, collectionRef("263", "Batman Collection"))
+	c, err = s.CollectionByID(ctx, got.CollectionID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if c.Overview != "Gotham's knight." {
+		t.Errorf("overview after an update without one = %q, want it kept", c.Overview)
+	}
+}

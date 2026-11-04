@@ -47,6 +47,7 @@ func (h *Handler) WithAccess(a identity.Access) *Handler {
 func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/collections/{id}", api.Handle(h.get, h.log))
 	r.Handle("GET /api/v1/libraries/{id}/collections", api.Handle(h.list, h.log))
+	r.Handle("GET /api/v1/collections", api.Handle(h.listAll, h.log))
 }
 
 // collectionBody is the wire shape of a collection. Artwork and overview are
@@ -128,35 +129,72 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 	if err := h.guardLibrary(ctx, libraryID); err != nil {
 		return err
 	}
+	p, err := parsePage(r)
+	if err != nil {
+		return err
+	}
+	page, err := h.store.CollectionsPage(ctx, libraryID, p.minItems, p.afterName, p.afterID, p.limit+1)
+	if err != nil {
+		return err
+	}
+	writePage(w, page, p.limit)
+	return nil
+}
+
+// listAll answers GET /api/v1/collections: the collections of every library the
+// user may see, in one name-ordered list. The library filter is applied in SQL.
+func (h *Handler) listAll(w http.ResponseWriter, r *http.Request) error {
+	ctx := r.Context()
+	p, err := parsePage(r)
+	if err != nil {
+		return err
+	}
+	all, ids, err := identity.VisibleLibraries(ctx, h.access)
+	if err != nil {
+		return err
+	}
+	page, err := h.store.CollectionsAcross(ctx, ids, all, p.minItems, p.afterName, p.afterID, p.limit+1)
+	if err != nil {
+		return err
+	}
+	writePage(w, page, p.limit)
+	return nil
+}
+
+// pageParams are the query parameters every collection list takes.
+type pageParams struct {
+	limit, minItems int
+	afterName       string
+	afterID         string
+}
+
+func parsePage(r *http.Request) (pageParams, error) {
 	query, err := url.ParseQuery(r.URL.RawQuery)
 	if err != nil {
-		return api.BadRequest("invalid_query_string", "the query string is malformed")
+		return pageParams{}, api.BadRequest("invalid_query_string", "the query string is malformed")
 	}
-	limit := defaultLimit
+	p := pageParams{limit: defaultLimit, minItems: defaultMinItems}
 	if raw := query.Get("limit"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > maxLimit {
-			return api.BadRequest("invalid_limit", "limit must be between 1 and %d", maxLimit)
+			return pageParams{}, api.BadRequest("invalid_limit", "limit must be between 1 and %d", maxLimit)
 		}
-		limit = n
+		p.limit = n
 	}
-	minItems := defaultMinItems
 	if raw := query.Get("min_items"); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil || n < 1 || n > maxMinItems {
-			return api.BadRequest("invalid_min_items", "min_items must be between 1 and %d", maxMinItems)
+			return pageParams{}, api.BadRequest("invalid_min_items", "min_items must be between 1 and %d", maxMinItems)
 		}
-		minItems = n
+		p.minItems = n
 	}
-	afterName, afterID, err := decodeCursor(query.Get("cursor"))
-	if err != nil {
-		return err
-	}
+	p.afterName, p.afterID, err = decodeCursor(query.Get("cursor"))
+	return p, err
+}
 
-	page, err := h.store.CollectionsPage(ctx, libraryID, minItems, afterName, afterID, limit+1)
-	if err != nil {
-		return err
-	}
+// writePage answers one page. page holds up to limit+1 collections; the extra
+// one only tells whether there is a next page.
+func writePage(w http.ResponseWriter, page []catalog.Collection, limit int) {
 	resp := struct {
 		Items      []collectionBody `json:"items"`
 		NextCursor *string          `json:"next_cursor"`
@@ -170,7 +208,6 @@ func (h *Handler) list(w http.ResponseWriter, r *http.Request) error {
 		resp.Items = append(resp.Items, toBody(c))
 	}
 	api.WriteJSON(w, http.StatusOK, resp)
-	return nil
 }
 
 // guardLibrary answers 404 when the user may not see the library.

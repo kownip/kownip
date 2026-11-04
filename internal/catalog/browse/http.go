@@ -405,16 +405,18 @@ type ratingJSON struct {
 }
 
 type trackJSON struct {
-	Type     string `json:"type"`
-	Number   int    `json:"number"`
-	Codec    string `json:"codec,omitempty"`
-	Language string `json:"language,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Default  bool   `json:"default"`
-	Forced   bool   `json:"forced"`
-	Channels int    `json:"channels,omitempty"`
-	Width    int    `json:"width,omitempty"`
-	Height   int    `json:"height,omitempty"`
+	Type      string `json:"type"`
+	Number    int    `json:"number"`
+	Codec     string `json:"codec,omitempty"`
+	Language  string `json:"language,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Default   bool   `json:"default"`
+	Forced    bool   `json:"forced"`
+	Channels  int    `json:"channels,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	HDRFormat string `json:"hdr_format,omitempty"`
+	Profile   string `json:"profile,omitempty"`
 }
 
 type fileJSON struct {
@@ -575,16 +577,18 @@ func (h *Handler) filesFrom(ctx context.Context, files []catalog.VideoFile) ([]f
 		ts := make([]trackJSON, 0, len(tracks))
 		for _, t := range tracks {
 			ts = append(ts, trackJSON{
-				Type:     t.Type,
-				Number:   t.Number,
-				Codec:    t.Codec,
-				Language: t.Language,
-				Title:    t.Title,
-				Default:  t.Default,
-				Forced:   t.Forced,
-				Channels: t.Channels,
-				Width:    t.Width,
-				Height:   t.Height,
+				Type:      t.Type,
+				Number:    t.Number,
+				Codec:     t.Codec,
+				Language:  t.Language,
+				Title:     t.Title,
+				Default:   t.Default,
+				Forced:    t.Forced,
+				Channels:  t.Channels,
+				Width:     t.Width,
+				Height:    t.Height,
+				HDRFormat: t.HDRFormat,
+				Profile:   t.Profile,
 			})
 		}
 		out = append(out, fileJSON{

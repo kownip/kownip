@@ -43,7 +43,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.30.0"
+const SpecVersion = "0.31.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -52,6 +52,8 @@ func New(a *app.App) *Server {
 
 	mux.Handle("GET /healthz", api.Handle(health(a), log))
 	mux.Handle("GET /api/v1/server", api.Handle(serverInfo(a), log))
+	gated.Handle("GET /openapi.yaml", serveSpec(log, "application/yaml; charset=utf-8", specYAML))
+	gated.Handle("GET /openapi.json", serveSpec(log, "application/json; charset=utf-8", specJSON))
 	mux.Handle("GET /metrics", a.Metrics.Handler())
 	libraries.New(a.Store, log).WithDelete(a, a.Engine, a.Config.DataDir).WithAccess(a.Access).
 		WithDefaultScanInterval(a.LibraryScanIntervalDefault).Routes(gated)
@@ -138,6 +140,8 @@ func New(a *app.App) *Server {
 		return api.NotFound("no such endpoint")
 	}, log))
 
+	mountWebApp(mux, a.Config.WebDir)
+
 	// Metrics wraps everything, recoverer included, so a panic answered with a
 	// 500 is counted as a 500.
 	return &Server{mux: mux, handler: a.Metrics.Middleware(recoverer(log, accessLog(log, authHandler.Authenticate(mux))))}
@@ -197,6 +201,8 @@ var adminRoutes = map[string]bool{
 	"POST /api/v1/jobs/{id}/pause":                 true,
 	"POST /api/v1/jobs/{id}/resume":                true,
 	"GET /api/v1/jobs/{id}/logs":                   true,
+	"GET /openapi.yaml":                            true,
+	"GET /openapi.json":                            true,
 }
 
 // gate wraps each route a feature registers with the access its pattern

@@ -91,16 +91,18 @@ type Rating struct {
 
 // Track is one audio, video or subtitle track of a file.
 type Track struct {
-	Type     string `json:"type"`
-	Number   int    `json:"number"`
-	Codec    string `json:"codec,omitempty"`
-	Language string `json:"language,omitempty"`
-	Title    string `json:"title,omitempty"`
-	Default  bool   `json:"default"`
-	Forced   bool   `json:"forced"`
-	Channels int    `json:"channels,omitempty"`
-	Width    int    `json:"width,omitempty"`
-	Height   int    `json:"height,omitempty"`
+	Type      string `json:"type"`
+	Number    int    `json:"number"`
+	Codec     string `json:"codec,omitempty"`
+	Language  string `json:"language,omitempty"`
+	Title     string `json:"title,omitempty"`
+	Default   bool   `json:"default"`
+	Forced    bool   `json:"forced"`
+	Channels  int    `json:"channels,omitempty"`
+	Width     int    `json:"width,omitempty"`
+	Height    int    `json:"height,omitempty"`
+	HDRFormat string `json:"hdr_format,omitempty"`
+	Profile   string `json:"profile,omitempty"`
 }
 
 // VideoFile is one file of a movie or episode.

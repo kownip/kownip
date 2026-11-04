@@ -100,6 +100,7 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("DELETE /api/v1/items/{id}/progress", api.Handle(h.delete, h.log))
 	r.Handle("GET /api/v1/items/{id}/progress", api.Handle(h.get, h.log))
 	r.Handle("GET /api/v1/continue-watching", api.Handle(h.continueWatching, h.log))
+	r.Handle("GET /api/v1/series/{id}/progress", api.Handle(h.seriesProgress, h.log))
 }
 
 type putBody struct {

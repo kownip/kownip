@@ -15,6 +15,7 @@ import (
 var allEnv = []string{
 	"MOSS_HTTP_ADDR",
 	"MOSS_DATA_DIR",
+	"MOSS_WEB_DIR",
 	"MOSS_DB_DRIVER",
 	"MOSS_DB_DSN",
 	"MOSS_LOG_LEVEL",
@@ -351,6 +352,8 @@ func TestValidate(t *testing.T) {
 		}, wantErr: "MOSS_SESSION_DROP must not be shorter"},
 		{name: "listen address without port", mutate: func(c *Config) { c.HTTPAddr = "localhost" }, wantErr: "host:port"},
 		{name: "empty data dir", mutate: func(c *Config) { c.DataDir = "" }, wantErr: "MOSS_DATA_DIR"},
+		{name: "web dir missing", mutate: func(c *Config) { c.WebDir = filepath.Join(t.TempDir(), "missing") }, wantErr: "MOSS_WEB_DIR"},
+		{name: "web dir without index.html", mutate: func(c *Config) { c.WebDir = t.TempDir() }, wantErr: "index.html"},
 		{name: "empty driver", mutate: func(c *Config) { c.DBDriver = "" }, wantErr: "MOSS_DB_DRIVER"},
 		{name: "empty DSN", mutate: func(c *Config) { c.DBDSN = "" }, wantErr: "MOSS_DB_DSN"},
 		{name: "empty log level", mutate: func(c *Config) { c.LogLevel = "" }, wantErr: "MOSS_LOG_LEVEL"},

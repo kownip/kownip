@@ -443,6 +443,16 @@ func (s *Scanner) probeOne(ctx context.Context, f catalog.VideoFile) (err error)
 	return s.store.SaveVideoFile(ctx, &f, tracksFrom(info))
 }
 
+// audioProfile names the audio profile the probe can see. Only a codec whose
+// name is itself the profile is named today: TrueHD. DTS-HD MA, E-AC-3 JOC and
+// Atmos need data the probe does not report yet, so those stay empty.
+func audioProfile(t vodengine.Track) string {
+	if t.Type == vodengine.TrackAudio && t.CodecName == "truehd" {
+		return "truehd"
+	}
+	return ""
+}
+
 func tracksFrom(info *vodengine.MediaInfo) []catalog.Track {
 	tracks := make([]catalog.Track, 0, len(info.Tracks))
 	for _, t := range info.Tracks {
@@ -452,10 +462,12 @@ func tracksFrom(info *vodengine.MediaInfo) []catalog.Track {
 		}
 		if t.Video != nil {
 			track.Width, track.Height = t.Video.Width, t.Video.Height
+			track.HDRFormat = t.Video.HDR
 		}
 		if t.Audio != nil {
 			track.Channels = t.Audio.Channels
 		}
+		track.Profile = audioProfile(t)
 		tracks = append(tracks, track)
 	}
 	return tracks

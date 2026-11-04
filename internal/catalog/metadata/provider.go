@@ -141,6 +141,7 @@ type CollectionRef struct {
 	Provider   string // the provider's name, for example "tmdb"
 	ProviderID string
 	Name       string
+	Overview   string // "" when the provider has none or the lookup failed
 }
 
 type ImageRef struct {

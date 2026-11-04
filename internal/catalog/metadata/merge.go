@@ -224,7 +224,8 @@ func buildUpdate(cur catalog.Movie, m MovieInfo) (catalog.MovieUpdate, error) {
 		MatchStatus:         catalog.MatchMatched,
 	}
 	if m.Collection != nil {
-		u.Collection = &catalog.CollectionRef{Provider: m.Collection.Provider, ProviderID: m.Collection.ProviderID, Name: m.Collection.Name}
+		u.Collection = &catalog.CollectionRef{Provider: m.Collection.Provider, ProviderID: m.Collection.ProviderID,
+			Name: m.Collection.Name, Overview: m.Collection.Overview}
 	}
 	if u.Title == "" {
 		u.Title = cur.Title

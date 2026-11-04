@@ -30,6 +30,10 @@ type Items interface {
 	Summary(ctx context.Context, kind, id string) (Summary, error)
 	// NextEpisode returns the episode that follows episodeID.
 	NextEpisode(ctx context.Context, episodeID string) (playback.NextEpisode, bool, error)
+	// SeriesEpisodes returns the ids of every episode of a series in watch
+	// order: seasons by number, then episodes by number. ok is false when the
+	// series does not exist.
+	SeriesEpisodes(ctx context.Context, seriesID string) (ids []string, ok bool, err error)
 }
 
 // CatalogItems adapts the catalog store to Items.
@@ -104,4 +108,27 @@ func (c catalogItems) Summary(ctx context.Context, kind, id string) (Summary, er
 
 func (c catalogItems) NextEpisode(ctx context.Context, episodeID string) (playback.NextEpisode, bool, error) {
 	return playback.FindNextEpisode(ctx, c.store, episodeID)
+}
+
+func (c catalogItems) SeriesEpisodes(ctx context.Context, seriesID string) ([]string, bool, error) {
+	if _, err := c.store.GetSeries(ctx, seriesID); errors.Is(err, catalog.ErrNotFound) {
+		return nil, false, nil
+	} else if err != nil {
+		return nil, false, fmt.Errorf("progress: series episodes: %w", err)
+	}
+	seasons, err := c.store.ListSeasons(ctx, seriesID)
+	if err != nil {
+		return nil, false, fmt.Errorf("progress: series episodes: %w", err)
+	}
+	ids := make([]string, 0)
+	for _, season := range seasons {
+		episodes, err := c.store.ListEpisodes(ctx, season.ID)
+		if err != nil {
+			return nil, false, fmt.Errorf("progress: series episodes: %w", err)
+		}
+		for _, ep := range episodes {
+			ids = append(ids, ep.ID)
+		}
+	}
+	return ids, true, nil
 }

@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.30.0
+  version: 0.31.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -28,6 +28,17 @@ info:
     are `{"items": [...]}` and are `[]`, never `null`. Pagination is cursor
     based. Ids are opaque UUID strings. Within v1 only additive changes are
     made.
+
+    **Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec
+    itself, the same content in two formats, at the root and not under
+    `/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator
+    needs one, and a non-administrator gets 403 `forbidden`. `info.version`
+    in the served copy is the version of the running build.
+
+    **Web app.** When `MOSS_WEB_DIR` is set, `/app/` serves that directory
+    (the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`
+    redirect to `/app/#/admin/`. Those are browser pages, not operations, so
+    they are not listed here. Without `MOSS_WEB_DIR` none of them exist.
   # The license is undecided; this placeholder only completes the info object.
   license: { name: "Unlicensed (placeholder)" }
 servers:
@@ -99,6 +110,49 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServerInfo" }
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPIYAML
+      summary: The API spec, as YAML
+      description: |
+        This spec, byte for byte as the server was built with it, for a client
+        generator or an import into another tool. It sits at the root, not under
+        `/api/v1/`. The same content as `/openapi.json`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The OpenAPI document in YAML.
+          content:
+            application/yaml:
+              schema: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /openapi.json:
+    get:
+      operationId: getOpenAPIJSON
+      summary: The API spec, as JSON
+      description: |
+        The same document as `/openapi.yaml`, converted to JSON when the server
+        starts. Root path, not under `/api/v1/`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The OpenAPI document in JSON.
+          content:
+            application/json:
+              schema: { type: object }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /metrics:
     get:
       operationId: getMetrics
@@ -1375,6 +1429,44 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/collections:
+    get:
+      operationId: listAllCollections
+      summary: List the collections of every library the user may see
+      description: |
+        The same collections as `listCollections`, across libraries, in one list
+        ordered by name then id, a page at a time. Libraries the user may not
+        see contribute nothing, and a user with no visible library gets an empty
+        list (never 404). Collections still never span libraries; each item
+        carries its `library_id`. Same `min_items` default as the library list.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: min_items
+          in: query
+          description: Collections with fewer movies are left out.
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 2 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Collection" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/collections/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1438,6 +1530,43 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Series" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/series/{id}/progress:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getSeriesProgress
+      summary: The signed-in user's progress for every episode of a series
+      description: |
+        One call for a series page: the progress of each episode the user has
+        any progress on, in season then episode order (`items`), and the episode
+        to watch next (`next_episode_id`). Episodes with no progress are left
+        out of `items`, so an empty list means nothing has been watched.
+
+        `next_episode_id` is the first unwatched episode after the last watched
+        one, in the same order. When nothing follows the last watched episode,
+        it is the first unwatched episode of the series, so an episode skipped
+        earlier is not lost. With nothing watched it is the first episode. The
+        key is absent when every episode is watched or the series has no
+        episodes. "Watched" is the stored flag, set by the watched threshold
+        (`items/{id}/progress`) or explicitly. An episode without a playable
+        file still counts here; check `playable` on the episode list.
+
+        A series in a library the user may not see answers 404 `not_found`, as
+        for a missing series.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The series progress.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesProgress" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/seasons/{id}/episodes:
@@ -2874,6 +3003,24 @@ components:
         image/png: { schema: { type: string, format: binary } }
         image/webp: { schema: { type: string, format: binary } }
   schemas:
+    SeriesProgress:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Episodes with progress, in season then episode order.
+          items:
+            type: object
+            required: [episode_id, position_ms, duration_ms, watched]
+            properties:
+              episode_id: { type: string }
+              position_ms: { type: integer, format: int64 }
+              duration_ms: { type: integer, format: int64 }
+              watched: { type: boolean }
+        next_episode_id:
+          type: string
+          description: The episode to watch next. Absent when there is none (see the operation).
     Error:
       description: |
         Every non-2xx JSON response. Internal errors are `internal` with a
@@ -3538,6 +3685,22 @@ components:
         channels: { type: integer }
         width: { type: integer }
         height: { type: integer }
+        hdr_format:
+          type: string
+          enum: [hdr10, hlg, dolby_vision]
+          description: |
+            Video only. The HDR format of the track. Absent for SDR. `hdr10plus`
+            is not reported yet. Files probed before this field existed have
+            no `hdr_format` until they are probed again (a re-probe, or the
+            file changing on disk).
+        profile:
+          type: string
+          examples: [truehd]
+          description: |
+            Audio only. The codec profile when the probe names one. Today that
+            is `truehd`. Absent when unknown, for example `dts-hd-ma` or
+            `eac3-joc`, which the probe does not report yet. Like `hdr_format`,
+            it is absent on files probed before it existed, until a re-probe.
     VideoFile:
       type: object
       required: [id, playable, tracks]
@@ -3785,9 +3948,10 @@ components:
       type: object
       description: |
         A provider's collection of movies within one library. `source` is
-        `provider` for now (manual collections are not built). Overview and
-        artwork are null until a provider supplies them; the TMDB collection
-        overview is not fetched yet.
+        `provider` for now (manual collections are not built). `overview` is the
+        TMDB collection overview, null until it is fetched (a movie refresh
+        fetches it). Artwork (`poster_url`, `backdrop_url`) is still null: it is
+        not downloaded yet.
       required: [id, library_id, source, name, overview, poster_url, backdrop_url, item_count]
       properties:
         id: { type: string }

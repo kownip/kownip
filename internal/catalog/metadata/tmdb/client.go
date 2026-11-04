@@ -51,6 +51,9 @@ type Client struct {
 
 	cfgMu sync.Mutex
 	imgs  *imageConfig // cached /configuration; only set on success
+
+	collMu    sync.Mutex
+	overviews map[int]string // collection id -> overview, cached on success
 }
 
 var _ metadata.Provider = (*Client)(nil)
@@ -58,12 +61,13 @@ var _ metadata.Provider = (*Client)(nil)
 // New applies defaults to cfg and returns a Client.
 func New(cfg Config) *Client {
 	c := &Client{
-		key:      cfg.APIKey,
-		base:     strings.TrimRight(cfg.BaseURL, "/"),
-		hc:       cfg.HTTPClient,
-		language: cfg.Language,
-		region:   cfg.Region,
-		backoff:  defaultBackoff,
+		key:       cfg.APIKey,
+		base:      strings.TrimRight(cfg.BaseURL, "/"),
+		hc:        cfg.HTTPClient,
+		language:  cfg.Language,
+		region:    cfg.Region,
+		backoff:   defaultBackoff,
+		overviews: map[int]string{},
 	}
 	if c.base == "" {
 		c.base = defaultBaseURL

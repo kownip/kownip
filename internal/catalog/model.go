@@ -114,6 +114,7 @@ type CollectionRef struct {
 	Provider   string
 	ProviderID string
 	Name       string
+	Overview   string
 }
 
 // Collection is a provider's collection within one library.
@@ -282,4 +283,10 @@ type Track struct {
 	Channels    int
 	Width       int
 	Height      int
+	// HDRFormat is the video track's HDR format: hdr10, hlg or dolby_vision.
+	// Empty for SDR and for files probed before the field existed.
+	HDRFormat string
+	// Profile is the audio track's codec profile when the probe names one,
+	// such as truehd. Empty when unknown.
+	Profile string
 }

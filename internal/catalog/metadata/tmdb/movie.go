@@ -216,6 +216,11 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 			mi.Collection = &metadata.CollectionRef{
 				Provider: mi.Provider, ProviderID: strconv.Itoa(d.Collection.ID), Name: d.Collection.Name,
 			}
+			// The overview is optional: a failed lookup leaves it empty
+			// and the movie still refreshes.
+			if overview, err := c.collectionOverview(ctx, d.Collection.ID); err == nil {
+				mi.Collection.Overview = overview
+			}
 		}
 	}
 

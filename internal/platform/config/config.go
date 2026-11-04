@@ -20,8 +20,11 @@ const DefaultTitleMetadataMaxAge = 3600 * time.Hour
 
 // Config is the process configuration.
 type Config struct {
-	HTTPAddr          string // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
-	DataDir           string // MOSS_DATA_DIR, "data"
+	HTTPAddr string // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
+	DataDir  string // MOSS_DATA_DIR, "data"
+	// WebDir is the directory of the built web app (MOSS_WEB_DIR, empty for
+	// none). When set, moss serves it at /app/; see internal/server/webapp.go.
+	WebDir            string
 	DBDriver          string // MOSS_DB_DRIVER, "sqlite" | "postgres"
 	DBDSN             string // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
 	LogLevel          string // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
@@ -167,6 +170,7 @@ func Load() (Config, error) {
 	cfg := Config{
 		HTTPAddr:             env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
 		DataDir:              env("MOSS_DATA_DIR", "data"),
+		WebDir:               env("MOSS_WEB_DIR", ""),
 		DBDriver:             env("MOSS_DB_DRIVER", "sqlite"),
 		DBDSN:                env("MOSS_DB_DSN", ""),
 		LogLevel:             strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
@@ -408,6 +412,11 @@ func (c Config) Validate() error {
 	if c.DataDir == "" {
 		errs = append(errs, errors.New("config: MOSS_DATA_DIR is required"))
 	}
+	if c.WebDir != "" {
+		if err := checkWebDir(c.WebDir); err != nil {
+			errs = append(errs, err)
+		}
+	}
 
 	switch c.DBDriver {
 	case "sqlite", "postgres":
@@ -462,4 +471,20 @@ func env(key, fallback string) string {
 		return v
 	}
 	return fallback
+}
+
+// checkWebDir reports why dir cannot be the web app: it must be a directory
+// holding the app's index.html.
+func checkWebDir(dir string) error {
+	info, err := os.Stat(dir)
+	if err != nil {
+		return fmt.Errorf("config: MOSS_WEB_DIR %q: %w", dir, err)
+	}
+	if !info.IsDir() {
+		return fmt.Errorf("config: MOSS_WEB_DIR %q is not a directory", dir)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "index.html")); err != nil {
+		return fmt.Errorf("config: MOSS_WEB_DIR %q has no index.html: %w", dir, err)
+	}
+	return nil
 }

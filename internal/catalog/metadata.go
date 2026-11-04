@@ -145,10 +145,12 @@ func upsertCollection(ctx context.Context, tx *sql.Tx, s *Store, movieID string,
 	if err := tx.QueryRowContext(ctx, s.q("SELECT library_id FROM movies WHERE id = ?"), movieID).Scan(&libraryID); err != nil {
 		return nil, fmt.Errorf("catalog: collection library: %w", err)
 	}
+	// An empty overview (none, or a failed lookup) keeps the stored one.
 	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO collections
-		(id, library_id, provider, provider_id, name, created_at) VALUES (?, ?, ?, ?, ?, ?)
-		ON CONFLICT (library_id, provider, provider_id) DO UPDATE SET name = excluded.name`),
-		newID(), libraryID, ref.Provider, ref.ProviderID, ref.Name, now); err != nil {
+		(id, library_id, provider, provider_id, name, overview, created_at) VALUES (?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (library_id, provider, provider_id) DO UPDATE SET name = excluded.name,
+			overview = CASE WHEN excluded.overview IS NULL THEN collections.overview ELSE excluded.overview END`),
+		newID(), libraryID, ref.Provider, ref.ProviderID, ref.Name, strOrNil(ref.Overview), now); err != nil {
 		return nil, fmt.Errorf("catalog: upsert collection: %w", err)
 	}
 	var id string

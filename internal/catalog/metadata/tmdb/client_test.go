@@ -42,6 +42,7 @@ func newFake(t *testing.T) *fake {
 	f := &fake{t: t}
 	movie, search, cfg := fixture(t, "movie.json"), fixture(t, "search.json"), fixture(t, "configuration.json")
 	tv, tvSearch, tvSeason := fixture(t, "tv.json"), fixture(t, "tv_search.json"), fixture(t, "tv_season.json")
+	collection := fixture(t, "collection.json")
 	f.srv = httptest.NewServer(http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		f.mu.Lock()
 		f.reqs = append(f.reqs, r)
@@ -61,6 +62,8 @@ func newFake(t *testing.T) *fake {
 			w.Write(tv)
 		case "/tv/1399/season/1":
 			w.Write(tvSeason)
+		case "/collection/2344":
+			w.Write(collection)
 		case "/configuration":
 			w.Write(cfg)
 		default:
@@ -183,7 +186,8 @@ func TestMovieMapping(t *testing.T) {
 		ProductionCountries: []string{"United States of America"},
 		SpokenLanguages:     []string{"English", "French"},
 		CollectionName:      "The Matrix Collection",
-		Collection:          &metadata.CollectionRef{Provider: "tmdb", ProviderID: "2344", Name: "The Matrix Collection"},
+		Collection: &metadata.CollectionRef{Provider: "tmdb", ProviderID: "2344", Name: "The Matrix Collection",
+			Overview: "Neo and the rebels fight the machines."},
 	}
 	if !reflect.DeepEqual(got, want) {
 		t.Errorf("got  %+v\nwant %+v", got, want)
@@ -529,5 +533,41 @@ func TestLiveSearch(t *testing.T) {
 	}
 	if mi.Title != "The Matrix" || mi.Year != 1999 || len(mi.Posters) == 0 {
 		t.Errorf("unexpected movie: %+v", mi)
+	}
+}
+
+// A movie's collection gets its overview from the collection endpoint. The
+// answer is cached per client, so a second movie of the same film series does
+// not ask again.
+func TestCollectionOverviewIsCachedPerClient(t *testing.T) {
+	f := newFake(t)
+	c := f.client(keyed())
+	for range 2 {
+		if _, err := c.Movie(context.Background(), "603"); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if n := f.count("/collection/2344"); n != 1 {
+		t.Errorf("collection requests = %d, want 1", n)
+	}
+}
+
+// The overview is optional: when the collection endpoint fails, the movie
+// still maps, with the overview left empty.
+func TestCollectionOverviewFailureDoesNotFailTheMovie(t *testing.T) {
+	f := newFake(t)
+	f.override = func(w http.ResponseWriter, r *http.Request) bool {
+		if r.URL.Path == "/collection/2344" {
+			http.Error(w, "boom", http.StatusNotFound)
+			return true
+		}
+		return false
+	}
+	got, err := f.client(keyed()).Movie(context.Background(), "603")
+	if err != nil {
+		t.Fatalf("Movie: %v", err)
+	}
+	if got.Collection == nil || got.Collection.ProviderID != "2344" || got.Collection.Overview != "" {
+		t.Errorf("collection = %+v, want the ref with no overview", got.Collection)
 	}
 }

@@ -93,6 +93,10 @@ var settingsRegistry = []Setting{
 		Description: "The directory for the database, artwork and transcoded segments.",
 	},
 	{
+		Key: "MOSS_WEB_DIR", Advanced: true, Name: "admin.settings.server.web_dir", Label: "Web app directory", Page: "server", Type: TypePath, Default: "", HasDefault: true,
+		Description: "The built web app to serve at /app/. Empty serves no web app. Set at start-up only.",
+	},
+	{
 		Key: "MOSS_DB_DRIVER", Advanced: true, Name: "admin.settings.server.db_driver", Label: "Database driver", Page: "server", Type: TypeEnum, Default: "sqlite", HasDefault: true,
 		Options:     []string{"sqlite", "postgres"},
 		Description: "The database driver.",
@@ -468,6 +472,8 @@ func configValue(cfg Config, key string) SettingValue {
 		return SettingValue{String: cfg.SearchAliasCountries}
 	case "MOSS_DATA_DIR":
 		return SettingValue{String: cfg.DataDir}
+	case "MOSS_WEB_DIR":
+		return SettingValue{String: cfg.WebDir}
 	case "MOSS_DB_DRIVER":
 		return SettingValue{String: cfg.DBDriver}
 	case "MOSS_DB_DSN":

@@ -23,6 +23,12 @@ type fakeItems struct {
 	episodes map[string]Summary
 	files    map[string]map[string]bool // item id -> file ids
 	next     map[string]playback.NextEpisode
+	series   map[string][]string // series id -> episode ids in watch order
+}
+
+func (f *fakeItems) SeriesEpisodes(_ context.Context, id string) ([]string, bool, error) {
+	ids, ok := f.series[id]
+	return ids, ok, nil
 }
 
 func (f *fakeItems) ItemKind(_ context.Context, id string) (string, bool, error) {

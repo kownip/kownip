@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 )
 
 // CollectionMember is a movie in a collection, as the collection detail lists it.
@@ -79,6 +80,45 @@ func (s *Store) CollectionsPage(ctx context.Context, libraryID string, minItems 
 	rows, err := s.conn.QueryContext(ctx, query, libraryID, minItems, afterName, afterName, afterID, limit)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: collections page: %w", err)
+	}
+	defer rows.Close()
+	out := []Collection{}
+	for rows.Next() {
+		c, err := scanCollection(rows)
+		if err != nil {
+			return nil, fmt.Errorf("catalog: scan collection: %w", err)
+		}
+		out = append(out, c)
+	}
+	return out, rows.Err()
+}
+
+// CollectionsAcross is CollectionsPage over several libraries: the collections
+// of the libraries in libraryIDs, or of every library when all is true. The
+// library filter is part of the query, so a page never holds a collection the
+// caller may not see.
+func (s *Store) CollectionsAcross(ctx context.Context, libraryIDs []string, all bool, minItems int, afterName, afterID string, limit int) ([]Collection, error) {
+	where := "1 = 1"
+	args := []any{}
+	if !all {
+		if len(libraryIDs) == 0 {
+			return []Collection{}, nil
+		}
+		marks := make([]string, len(libraryIDs))
+		for i, id := range libraryIDs {
+			marks[i] = "?"
+			args = append(args, id)
+		}
+		where = "c.library_id IN (" + strings.Join(marks, ", ") + ")"
+	}
+	args = append(args, minItems, afterName, afterName, afterID, limit)
+	query := s.q("SELECT " + collectionCols + ` FROM collections c
+		WHERE ` + where + ` AND (SELECT COUNT(*) FROM movies m WHERE m.collection_id = c.id) >= ?
+		AND (c.name > ? OR (c.name = ? AND c.id > ?))
+		ORDER BY c.name, c.id LIMIT ?`)
+	rows, err := s.conn.QueryContext(ctx, query, args...)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: collections across libraries: %w", err)
 	}
 	defer rows.Close()
 	out := []Collection{}

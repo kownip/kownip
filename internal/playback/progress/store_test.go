@@ -3,6 +3,7 @@ package progress
 import (
 	"context"
 	"errors"
+	"strconv"
 	"testing"
 	"time"
 
@@ -124,5 +125,35 @@ func TestDeleteIdempotent(t *testing.T) {
 	}
 	if _, err := s.Get(ctx, "local", KindMovie, "m1"); !errors.Is(err, ErrNotFound) {
 		t.Fatalf("err = %v, want ErrNotFound", err)
+	}
+}
+
+func TestListForOwnersReturnsOnlyRequestedProgress(t *testing.T) {
+	store, _ := newTestStore(t)
+	ctx := context.Background()
+	for _, id := range []string{"e1", "e3", "other"} {
+		if err := store.Upsert(ctx, Entry{UserID: "u1", OwnerKind: KindEpisode, OwnerID: id, PositionMS: 5, DurationMS: 10}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := store.Upsert(ctx, Entry{UserID: "u2", OwnerKind: KindEpisode, OwnerID: "e2", PositionMS: 5, DurationMS: 10}); err != nil {
+		t.Fatal(err)
+	}
+
+	// More ids than one batch, so the lookup must span several queries.
+	ids := []string{"e1", "e2", "e3"}
+	for i := range 1200 {
+		ids = append(ids, "pad-"+strconv.Itoa(i))
+	}
+	got, err := store.ListForOwners(ctx, "u1", KindEpisode, ids)
+	if err != nil {
+		t.Fatal(err)
+	}
+	found := map[string]bool{}
+	for _, e := range got {
+		found[e.OwnerID] = true
+	}
+	if len(got) != 2 || !found["e1"] || !found["e3"] {
+		t.Errorf("ListForOwners = %v, want e1 and e3 only", found)
 	}
 }

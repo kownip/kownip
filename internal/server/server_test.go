@@ -63,13 +63,22 @@ func (e *env) Write(p []byte) (int, error) {
 }
 
 func newEnv(t *testing.T, engine vodengine.Engine) *env {
+	return newEnvWith(t, engine, nil)
+}
+
+// newEnvWith is newEnv with the configuration adjusted by tweak first.
+func newEnvWith(t *testing.T, engine vodengine.Engine, tweak func(*config.Config)) *env {
 	t.Helper()
 	e := &env{t: t, logs: &bytes.Buffer{}}
 	dataDir := t.TempDir()
-	a, err := app.New(context.Background(), config.Config{
+	cfg := config.Config{
 		HTTPAddr: "127.0.0.1:0", DataDir: dataDir, DBDriver: "sqlite", DBDSN: ":memory:",
 		LogLevel: "info", SigningKey: secrets.New("k"),
-	}, app.Deps{Engine: engine, Logger: slog.New(slog.NewTextHandler(e, nil))})
+	}
+	if tweak != nil {
+		tweak(&cfg)
+	}
+	a, err := app.New(context.Background(), cfg, app.Deps{Engine: engine, Logger: slog.New(slog.NewTextHandler(e, nil))})
 	if err != nil {
 		t.Fatal(err)
 	}
@@ -225,15 +234,16 @@ func TestRoutes(t *testing.T) {
 	want := []string{
 		"/api/", "/video/",
 		"GET /healthz", "GET /metrics", "GET /api/v1/server",
+		"GET /openapi.json", "GET /openapi.yaml",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
 		"GET /api/v1/jobs/{id}/logs", "POST /api/v1/jobs/{id}/pause", "POST /api/v1/jobs/{id}/resume",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "POST /api/v1/libraries/import", "GET /api/v1/libraries/import/preview", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/titles", "GET /api/v1/rows", "GET /api/v1/rows/{id}",
 		"GET /api/v1/me/shortcuts", "POST /api/v1/me/shortcuts",
 		"PATCH /api/v1/me/shortcuts/{id}", "DELETE /api/v1/me/shortcuts/{id}",
-		"GET /api/v1/libraries/{id}/titles", "GET /api/v1/libraries/{id}/collections",
+		"GET /api/v1/libraries/{id}/titles", "GET /api/v1/libraries/{id}/collections", "GET /api/v1/collections",
 		"GET /api/v1/collections/{id}", "GET /api/v1/movies/{id}",
-		"GET /api/v1/series/{id}",
+		"GET /api/v1/series/{id}", "GET /api/v1/series/{id}/progress",
 		"GET /api/v1/seasons/{id}/episodes", "GET /api/v1/episodes/{id}",
 		"GET /api/v1/search", "POST /api/v1/admin/search/reindex", "GET /api/v1/search/online",
 		"GET /api/v1/metadata/{id}", "GET /api/v1/admin/search", "GET /api/v1/me/settings",
@@ -277,8 +287,9 @@ func TestRoutesStayInsideReservedPrefixes(t *testing.T) {
 			path = after
 		}
 		if !strings.HasPrefix(path, "/api/") && !strings.HasPrefix(path, "/video/") &&
-			!strings.HasPrefix(path, "/images/") && path != "/healthz" && path != "/metrics" {
-			t.Errorf("route %q is outside /api/, /video/, /images/, /healthz and /metrics", route)
+			!strings.HasPrefix(path, "/images/") && path != "/healthz" && path != "/metrics" &&
+			path != "/openapi.yaml" && path != "/openapi.json" {
+			t.Errorf("route %q is outside /api/, /video/, /images/, /healthz, /metrics and the spec documents", route)
 		}
 	}
 }

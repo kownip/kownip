@@ -105,10 +105,11 @@ func (s *Store) SaveVideoFile(ctx context.Context, f *VideoFile, tracks []Track)
 		t.ID = newID()
 		t.VideoFileID = f.ID
 		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO tracks
-			(id, video_file_id, type, number, codec, language, title, is_default, is_forced, channels, width, height)
-			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
+			(id, video_file_id, type, number, codec, language, title, is_default, is_forced, channels, width, height, hdr_format, profile)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
 			t.ID, t.VideoFileID, t.Type, t.Number, strOrNil(t.Codec), strOrNil(t.Language),
-			strOrNil(t.Title), t.Default, t.Forced, intOrNil(t.Channels), intOrNil(t.Width), intOrNil(t.Height))
+			strOrNil(t.Title), t.Default, t.Forced, intOrNil(t.Channels), intOrNil(t.Width), intOrNil(t.Height),
+			strOrNil(t.HDRFormat), strOrNil(t.Profile))
 		if err != nil {
 			return fmt.Errorf("catalog: insert track: %w", err)
 		}
@@ -159,7 +160,7 @@ func (s *Store) ListVideoFiles(ctx context.Context, libraryID string) ([]VideoFi
 
 func (s *Store) ListTracks(ctx context.Context, videoFileID string) ([]Track, error) {
 	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT id, video_file_id, type, number, codec,
-		language, title, is_default, is_forced, channels, width, height
+		language, title, is_default, is_forced, channels, width, height, hdr_format, profile
 		FROM tracks WHERE video_file_id = ? ORDER BY type, number`), videoFileID)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list tracks: %w", err)
@@ -171,13 +172,15 @@ func (s *Store) ListTracks(ctx context.Context, videoFileID string) ([]Track, er
 			t                       Track
 			codec, language, title  sql.NullString
 			channels, width, height sql.NullInt64
+			hdrFormat, profile      sql.NullString
 		)
 		err := rows.Scan(&t.ID, &t.VideoFileID, &t.Type, &t.Number, &codec, &language, &title,
-			&t.Default, &t.Forced, &channels, &width, &height)
+			&t.Default, &t.Forced, &channels, &width, &height, &hdrFormat, &profile)
 		if err != nil {
 			return nil, fmt.Errorf("catalog: list tracks: %w", err)
 		}
 		t.Codec, t.Language, t.Title = codec.String, language.String, title.String
+		t.HDRFormat, t.Profile = hdrFormat.String, profile.String
 		t.Channels, t.Width, t.Height = int(channels.Int64), int(width.Int64), int(height.Int64)
 		out = append(out, t)
 	}

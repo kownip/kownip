@@ -21,7 +21,7 @@ import (
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this mock
 // serves.
-const SpecVersion = "0.30.0"
+const SpecVersion = "0.31.0"
 
 // Server is the mock HTTP handler.
 type Server struct {
@@ -123,6 +123,8 @@ func (s *Server) Close() { s.runner.Close() }
 func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /healthz", api.Handle(s.health, s.log))
 	r.Handle("GET /api/v1/server", api.Handle(s.serverInfo, s.log))
+	r.Handle("GET /openapi.yaml", s.specDocument("application/yaml; charset=utf-8", specYAML))
+	r.Handle("GET /openapi.json", s.specDocument("application/json; charset=utf-8", specJSON))
 	r.Handle("GET /metrics", http.HandlerFunc(s.metrics))
 	r.Handle("GET /api/v1/admin/dashboard", api.Handle(s.dashboard, s.log))
 	r.Handle("GET /api/v1/admin/config", api.Handle(s.getConfig, s.log))
@@ -165,8 +167,10 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(s.listTitles, s.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(s.getMovie, s.log))
 	r.Handle("GET /api/v1/libraries/{id}/collections", api.Handle(s.listLibraryCollections, s.log))
+	r.Handle("GET /api/v1/collections", api.Handle(s.listAllCollections, s.log))
 	r.Handle("GET /api/v1/collections/{id}", api.Handle(s.getCollection, s.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(s.getSeries, s.log))
+	r.Handle("GET /api/v1/series/{id}/progress", api.Handle(s.getSeriesProgress, s.log))
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(s.listEpisodes, s.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(s.getEpisode, s.log))
 	r.Handle("GET /api/v1/search", api.Handle(s.search, s.log))
