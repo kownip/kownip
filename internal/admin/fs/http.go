@@ -77,3 +77,7 @@ func peerLoopback(addr string) bool {
 	ip := net.ParseIP(host)
 	return ip != nil && ip.IsLoopback()
 }
+
+// PeerLoopback reports whether addr (an http.Request RemoteAddr) is a loopback
+// peer, for endpoints that name host directories until accounts exist.
+func PeerLoopback(addr string) bool { return peerLoopback(addr) }

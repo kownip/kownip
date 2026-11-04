@@ -63,27 +63,40 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	name := strings.TrimSpace(req.Name)
-	if name == "" || utf8.RuneCountInString(name) > maxNameLen {
-		return api.BadRequest("invalid_name", "name is required and at most %d characters", maxNameLen)
-	}
-	if req.Kind != "movies" && req.Kind != "shows" {
-		return api.BadRequest("invalid_kind", `kind must be "movies" or "shows"`)
-	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	scanInterval, err := s.libraryScanIntervalDefault()
+	lib, err := s.addLibraryLocked(req)
 	if err != nil {
 		return err
+	}
+	w.Header().Set("Location", "/api/v1/libraries/"+lib.ID)
+	api.WriteJSON(w, http.StatusCreated, lib)
+	return nil
+}
+
+// addLibraryLocked validates req and adds the library; s.mu must be held for
+// writing. Both createLibrary and the folder import use it, as the real
+// handlers share one validate.
+func (s *Server) addLibraryLocked(req createLibraryRequest) (fixtures.Library, error) {
+	name := strings.TrimSpace(req.Name)
+	if name == "" || utf8.RuneCountInString(name) > maxNameLen {
+		return fixtures.Library{}, api.BadRequest("invalid_name", "name is required and at most %d characters", maxNameLen)
+	}
+	if req.Kind != "movies" && req.Kind != "shows" {
+		return fixtures.Library{}, api.BadRequest("invalid_kind", `kind must be "movies" or "shows"`)
+	}
+	scanInterval, err := s.libraryScanIntervalDefault()
+	if err != nil {
+		return fixtures.Library{}, err
 	}
 	if req.ScanIntervalS != nil {
 		scanInterval = *req.ScanIntervalS
 	}
 	if err := validateScanInterval(scanInterval); err != nil {
-		return err
+		return fixtures.Library{}, err
 	}
 	if !filepath.IsAbs(req.RootPath) {
-		return api.BadRequest("invalid_root_path", "root_path must be an absolute path")
+		return fixtures.Library{}, api.BadRequest("invalid_root_path", "root_path must be an absolute path")
 	}
 	root := filepath.Clean(req.RootPath)
 
@@ -91,7 +104,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 		if s.state.Libraries[i].RootPath != root {
 			continue
 		}
-		return api.Conflict("library_exists", "library %q already uses this root_path", s.state.Libraries[i].Name).
+		return fixtures.Library{}, api.Conflict("library_exists", "library %q already uses this root_path", s.state.Libraries[i].Name).
 			WithDetails(map[string]string{"library_id": s.state.Libraries[i].ID})
 	}
 	lib := fixtures.Library{
@@ -106,9 +119,7 @@ func (s *Server) createLibrary(w http.ResponseWriter, r *http.Request) error {
 	s.state.Libraries = append(s.state.Libraries, lib)
 	s.state.Rebuild()
 	s.state.RefreshCounts()
-	w.Header().Set("Location", "/api/v1/libraries/"+lib.ID)
-	api.WriteJSON(w, http.StatusCreated, *s.state.LibraryByID[lib.ID])
-	return nil
+	return *s.state.LibraryByID[lib.ID], nil
 }
 
 func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) error {

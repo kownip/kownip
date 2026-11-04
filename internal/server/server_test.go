@@ -227,7 +227,7 @@ func TestRoutes(t *testing.T) {
 		"GET /healthz", "GET /metrics", "GET /api/v1/server",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
 		"GET /api/v1/jobs/{id}/logs", "POST /api/v1/jobs/{id}/pause", "POST /api/v1/jobs/{id}/resume",
-		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
+		"GET /api/v1/libraries", "POST /api/v1/libraries", "POST /api/v1/libraries/import", "GET /api/v1/libraries/import/preview", "GET /api/v1/libraries/{id}",
 		"GET /api/v1/libraries/{id}/titles", "GET /api/v1/libraries/{id}/collections",
 		"GET /api/v1/collections/{id}", "GET /api/v1/movies/{id}",
 		"GET /api/v1/series/{id}",

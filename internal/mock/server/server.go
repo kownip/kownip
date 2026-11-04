@@ -21,7 +21,7 @@ import (
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this mock
 // serves.
-const SpecVersion = "0.28.0"
+const SpecVersion = "0.29.0"
 
 // Server is the mock HTTP handler.
 type Server struct {
@@ -128,6 +128,8 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/admin/metrics", api.Handle(s.metricsHistory, s.log))
 	r.Handle("GET /api/v1/admin/streams", api.Handle(s.getStreams, s.log))
 	r.Handle("GET /api/v1/admin/fs", api.Handle(s.listDirectories, s.log))
+	r.Handle("GET /api/v1/libraries/import/preview", api.Handle(s.previewLibraryImport, s.log))
+	r.Handle("POST /api/v1/libraries/import", api.Handle(s.importLibraries, s.log))
 	r.Handle("PATCH /api/v1/admin/config", api.Handle(s.patchConfig, s.log))
 
 	r.Handle("GET /api/v1/libraries", api.Handle(s.listLibraries, s.log))

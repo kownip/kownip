@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.28.0
+  version: 0.29.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -479,6 +479,108 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/libraries/import/preview:
+    get:
+      operationId: previewLibraryImport
+      summary: Preview a bulk import of libraries from a folder
+      description: |
+        Looks at the subfolders of `path`, one level down, and answers each as a
+        candidate library: its name (the folder name), its absolute `root_path`
+        (symlinks resolved, the value to send to `importLibraries`) and a guess
+        at its `kind`. Nothing is written.
+
+        The guess reads a bounded sample of the folder tree, never file
+        contents. Season folders and episode-numbered file names (`S01E02`,
+        `1x02`) mean `shows`; so do folders that hold only more folders with
+        video in them, and folders of many small video files. A folder of
+        folders that each hold a few video files is `movies`, and so are loose
+        large video files without episode numbers. `confidence` is `high`,
+        `medium` or `low` (a mixed folder is `low`), and `reason` says what the
+        guess rests on. `kind` is null when no video file was found.
+
+        `recommended` is false for folders an import should leave out by
+        default: hidden or `_`-prefixed folders, folders without video, and
+        folders already used as a library root (`existing_library`).
+
+        Like `listDirectories`, it names host directories, so it is
+        loopback-only (`403 loopback_only`) until accounts exist.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: path
+          in: query
+          required: true
+          description: Absolute path of the folder whose subfolders are offered.
+          schema: { type: string, maxLength: 4096 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The candidates, sorted by folder name.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryImportPreview" }
+        "400":
+          description: |
+            The path is missing or invalid (`invalid_path`), or it is not a
+            directory (`not_a_directory`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "403":
+          description: |
+            `permission_denied` when the folder cannot be read, or
+            `loopback_only` when the request comes from a non-loopback address.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: The path does not exist (`path_not_found`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/libraries/import:
+    post:
+      operationId: importLibraries
+      summary: Create several libraries at once
+      description: |
+        Creates one library per item, each checked exactly as `createLibrary`
+        checks a single one. It is not all-or-nothing: a folder that fails does
+        not stop the others, and the answer holds one result per item, in
+        request order. `scan_interval_s` applies to every library created, with
+        the meaning it has on `createLibrary`.
+
+        A result is `created` (with the `library`), `exists` (another library
+        already uses the `root_path`) or `failed` (with an `error` code such as
+        `invalid_kind` or `invalid_root_path`). The status is 200 whatever the
+        mix of results, so a repeated import is safe. Nothing is scanned; start
+        scans with `startScan`.
+
+        The answer is 400 `invalid_items` when `items` is empty or holds more
+        than 200 folders.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/LibraryImport" }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: One result per item.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryImportResult" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/libraries/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2622,6 +2724,78 @@ components:
             (`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).
             Sent as 0, it gets manual scans whatever the default is.
           allOf: [{ $ref: "#/components/schemas/ScanInterval" }]
+    LibraryImportItem:
+      type: object
+      additionalProperties: false
+      required: [name, kind, root_path]
+      properties:
+        name: { type: string, minLength: 1, maxLength: 200 }
+        kind: { type: string, enum: [movies, shows] }
+        root_path: { type: string, description: Absolute path to an existing directory. }
+    LibraryImport:
+      type: object
+      additionalProperties: false
+      required: [items]
+      properties:
+        items:
+          type: array
+          minItems: 1
+          maxItems: 200
+          items: { $ref: "#/components/schemas/LibraryImportItem" }
+        scan_interval_s:
+          description: Applies to every library created; see `LibraryCreate`.
+          allOf: [{ $ref: "#/components/schemas/ScanInterval" }]
+    LibraryImportResult:
+      type: object
+      required: [results]
+      properties:
+        results:
+          type: array
+          items:
+            type: object
+            required: [name, root_path, status]
+            properties:
+              name: { type: string }
+              root_path: { type: string }
+              status: { type: string, enum: [created, exists, failed] }
+              library: { $ref: "#/components/schemas/Library" }
+              error:
+                type: object
+                required: [code, message]
+                properties:
+                  code: { type: string }
+                  message: { type: string }
+    LibraryImportPreview:
+      type: object
+      required: [path, items, truncated]
+      properties:
+        path: { type: string, description: "The folder, cleaned and symlink-resolved." }
+        truncated: { type: boolean, description: "True when the folder has more subfolders than were listed." }
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, root_path, kind, reason, existing_library, recommended]
+            properties:
+              name: { type: string, description: "The folder name, the suggested library name." }
+              root_path: { type: string }
+              kind:
+                type: [string, "null"]
+                enum: [movies, shows, null]
+                description: The guessed kind; null when no video file was found.
+              confidence:
+                type: string
+                enum: [high, medium, low]
+                description: Left out when `kind` is null.
+              reason: { type: string, description: "What the guess rests on, for people." }
+              existing_library:
+                type: [object, "null"]
+                required: [id, name]
+                properties:
+                  id: { type: string }
+                  name: { type: string }
+              recommended: { type: boolean }
+              note: { type: string, description: "Why the folder is not recommended." }
     LibraryPatch:
       type: object
       description: |

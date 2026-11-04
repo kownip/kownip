@@ -13,6 +13,7 @@ import (
 	"time"
 	"unicode/utf8"
 
+	"github.com/kownip/moss/internal/admin/fs"
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/platform/identity"
@@ -30,6 +31,8 @@ type Handler struct {
 	// defaultScanInterval is the scan interval a create request gets when it
 	// names none. Nil means manual scans.
 	defaultScanInterval func() int
+	// dirs lists the folders an import offers.
+	dirs *fs.Service
 }
 
 // WithDefaultScanInterval sets the scan interval, in seconds, that a new
@@ -47,12 +50,14 @@ func (h *Handler) WithAccess(a identity.Access) *Handler {
 }
 
 func New(store *catalog.Store, log *slog.Logger) *Handler {
-	return &Handler{store: store, log: log}
+	return &Handler{store: store, log: log, dirs: fs.NewService(fs.MaxEntries)}
 }
 
 func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries", api.Handle(h.list, h.log))
 	r.Handle("POST /api/v1/libraries", api.Handle(h.create, h.log))
+	r.Handle("GET /api/v1/libraries/import/preview", api.Handle(h.importPreview, h.log))
+	r.Handle("POST /api/v1/libraries/import", api.Handle(h.importLibraries, h.log))
 	r.Handle("GET /api/v1/libraries/{id}", api.Handle(h.get, h.log))
 	r.Handle("DELETE /api/v1/libraries/{id}", api.Handle(h.delete, h.log))
 	r.Handle("PATCH /api/v1/libraries/{id}", api.Handle(h.patch, h.log))

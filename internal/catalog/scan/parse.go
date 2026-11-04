@@ -237,3 +237,13 @@ func IsVideoFile(name string) bool {
 	base := path.Base(name)
 	return !strings.HasPrefix(base, ".") && videoExts[strings.ToLower(path.Ext(base))]
 }
+
+// IsSeasonDir reports whether name is a season folder ("Season 1", "S02",
+// "Specials").
+func IsSeasonDir(name string) bool { return seasonDir.MatchString(name) }
+
+// HasEpisodeMarker reports whether name carries an episode number the show
+// parser reads: S01E02 or 1x02.
+func HasEpisodeMarker(name string) bool {
+	return seasonEpisodes.MatchString(name) || crossEpisode.MatchString(name)
+}
