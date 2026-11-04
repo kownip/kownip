@@ -10,10 +10,12 @@ import (
 	"fmt"
 	"log/slog"
 	"os"
+	"strings"
 	"sync/atomic"
 	"time"
 
 	"github.com/kownip/moss/internal/accounts/access"
+	"github.com/kownip/moss/internal/accounts/preferences"
 	"github.com/kownip/moss/internal/accounts/users"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
@@ -21,6 +23,7 @@ import (
 	"github.com/kownip/moss/internal/catalog/metadata"
 	"github.com/kownip/moss/internal/catalog/metadata/tmdb"
 	"github.com/kownip/moss/internal/catalog/scan"
+	"github.com/kownip/moss/internal/catalog/search"
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
 	"github.com/kownip/moss/internal/platform/jobs"
@@ -29,6 +32,7 @@ import (
 	"github.com/kownip/moss/internal/playback/admission"
 	"github.com/kownip/moss/internal/playback/mediabytes"
 	"github.com/kownip/moss/internal/playback/progress"
+	"github.com/kownip/moss/internal/playback/selection"
 	"github.com/kownip/moss/internal/playback/sessions"
 	"github.com/kownip/moss/internal/playback/signedlink"
 	"github.com/kownip/moss/internal/storage/local"
@@ -58,15 +62,30 @@ type App struct {
 	// Users holds accounts and sign-in sessions.
 	Users *users.Service
 	// Access holds roles and library grants.
-	Access   *access.Service
-	Engine   vodengine.Engine
-	Jobs     *jobs.Runner
+	Access *access.Service
+	Engine vodengine.Engine
+	Jobs   *jobs.Runner
+	// Search is the in-app search index over the catalog; Online asks the
+	// metadata providers for titles no library holds.
+	Search   *search.Index
+	Online   *search.Online
 	Scans    *scan.Manager
 	Metadata *metadata.Manager
 	// Signer issues and verifies the tokens in /video links; the link lifetime
 	// is read at issue time from playbackTTL.
 	Signer   *signedlink.Signer
 	Progress *progress.Store
+	// Thresholds are the resume minimum and watched threshold, and
+	// PlaybackDefaults the track defaults for requests that leave them open.
+	// Settings changes update both live.
+	Thresholds       *progress.Thresholds
+	PlaybackDefaults *selection.DefaultsHolder
+	// serverName and libraryScanInterval hold the live server name and the
+	// new-library scan interval; ServerName and LibraryScanIntervalDefault read them.
+	serverName          *atomic.Pointer[string]
+	libraryScanInterval *atomic.Int64
+	// Preferences holds per-user preferences such as the subtitle style.
+	Preferences *preferences.Store
 	// Activity records what the vod engine serves and loads. It is always set,
 	// even when the engine is injected and produces no events.
 	Activity *activity.Recorder
@@ -99,6 +118,7 @@ type App struct {
 	ownsEngine    bool
 	stopScheduler func()
 	stopSampler   func()
+	stopSweep     func()
 	playbackTTL   atomic.Int64 // nanoseconds; read at link issue time
 }
 
@@ -170,6 +190,27 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		logger = slog.Default()
 	}
 	logger = slog.New(&levelHandler{next: logger.Handler(), level: levelVar})
+
+	// The search index is derived from the catalog: built on first start and
+	// whenever its schema changes, then kept in step by every catalog write.
+	searchIndex := search.New(database)
+	rebuilt, err := searchIndex.EnsureSchema(ctx)
+	if err != nil {
+		_ = database.Close()
+		return nil, err
+	}
+	if rebuilt {
+		logger.Info("search: index built from the catalog")
+	}
+	searchIndex.SetAliasFilter(splitList(cfg.SearchAliasLanguages), splitList(cfg.SearchAliasCountries))
+	store.SetIndexer(searchIndex)
+	// Catalogs from before migration 0008 get their titles_metadata rows.
+	if n, err := store.BackfillTitleMetadata(ctx, "tmdb"); err != nil {
+		_ = database.Close()
+		return nil, err
+	} else if n > 0 {
+		logger.Info("search: linked titles to title metadata", "items", n)
+	}
 	// Transcoding stays off unless MOSS_FFMPEG_PATH names a binary, so these
 	// are the settings every playback answer is decided by.
 	logger.Info("transcode settings",
@@ -238,7 +279,16 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 	// The provider is always registered: without a key it answers
 	// ErrNotConfigured and the service skips it, so no request is ever made.
-	provider := tmdb.New(tmdb.Config{APIKey: cfg.TMDBAPIKey, BaseURL: deps.TMDBBaseURL})
+	tmdbBase := deps.TMDBBaseURL
+	if tmdbBase == "" {
+		tmdbBase = cfg.TMDBBaseURL
+	}
+	provider := tmdb.New(tmdb.Config{
+		APIKey:   cfg.TMDBAPIKey,
+		BaseURL:  tmdbBase,
+		Language: cfg.MetadataLanguage,
+		Region:   cfg.MetadataCountry,
+	})
 	svc := metadata.NewService(store, []metadata.Provider{provider}, metadata.Config{
 		DataDir: cfg.DataDir,
 		Logger:  logger,
@@ -257,12 +307,36 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		return nil, fmt.Errorf("app: %w", err)
 	}
 
+	searchPolicy := &atomic.Pointer[search.OnlinePolicy]{}
+	searchPolicy.Store(&search.OnlinePolicy{UsersAllowed: !cfg.SearchOnlineUsersDenied, PerMinute: cfg.SearchOnlinePerMinute})
+	online := search.NewOnline(searchIndex, store, onlineProviders([]metadata.Provider{provider}),
+		func() search.OnlinePolicy { return *searchPolicy.Load() })
+
 	scans := scan.NewManager(scanner, runner)
 
 	// Periodic rescans only start scans; a metadata refresh stays manual.
 	stopScheduler := scan.NewScheduler(store, scans, logger).Start(context.Background())
 
 	stopSampler := sampler.Start(context.Background())
+
+	// Provider data in titles_metadata is fetched again or deleted before it
+	// outlives TMDB's cache limit; the setting applies at the next sweep.
+	metadataMaxAge := &atomic.Int64{}
+	metadataMaxAge.Store(int64(cfg.TitleMetadataMaxAge))
+	stopSweep := startTitleSweep(svc, metadataMaxAge, logger)
+
+	// A zero watched threshold is unset, as in a Config built by hand: the
+	// settings registry never stores 0 there (its minimum is 1).
+	resumeMax := cfg.ResumeMaxPercent
+	if resumeMax == 0 {
+		resumeMax = progress.DefaultResumeMaxPercent
+	}
+	thresholds := progress.NewThresholds(cfg.ResumeMinPercent, resumeMax)
+	playbackDefaults := selection.NewDefaultsHolder(selectionDefaults(cfg))
+	serverName := &atomic.Pointer[string]{}
+	serverName.Store(&cfg.ServerName)
+	libraryScanInterval := &atomic.Int64{}
+	libraryScanInterval.Store(int64(config.ScanIntervalSeconds(cfg.LibraryScanInterval)))
 
 	a := &App{
 		Config:   cfg,
@@ -273,16 +347,23 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		Access:   accessService,
 		Engine:   engine,
 		Jobs:     runner,
+		Search:   searchIndex,
+		Online:   online,
 		Scans:    scans,
 		Metadata: metadata.NewManager(svc, runner),
 
-		Signer:     signer,
-		Progress:   progress.NewStore(database, nil),
-		Activity:   recorder,
-		Metrics:    registry,
-		MediaBytes: mediaBytes,
-		History:    history,
-		Sessions:   sessionReg,
+		Signer:              signer,
+		Progress:            progress.NewStore(database, nil),
+		Thresholds:          thresholds,
+		PlaybackDefaults:    playbackDefaults,
+		serverName:          serverName,
+		libraryScanInterval: libraryScanInterval,
+		Preferences:         preferences.NewStore(database, nil),
+		Activity:            recorder,
+		Metrics:             registry,
+		MediaBytes:          mediaBytes,
+		History:             history,
+		Sessions:            sessionReg,
 
 		TranscodeLimit:    limit,
 		MetadataProviders: providerInfos,
@@ -291,6 +372,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		ownsEngine:    ownsEngine,
 		stopScheduler: stopScheduler,
 		stopSampler:   stopSampler,
+		stopSweep:     stopSweep,
 	}
 	a.playbackTTL.Store(int64(ttl))
 	a.Settings = settings.NewService(envCfg, settingsStore, settingsApplier{
@@ -298,6 +380,15 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		limiter: limit,
 		level:   levelVar,
 		ttl:     &a.playbackTTL,
+		search:  searchIndex,
+		policy:  searchPolicy,
+		maxAge:  metadataMaxAge,
+
+		thresholds: thresholds,
+		defaults:   playbackDefaults,
+
+		serverName:          serverName,
+		libraryScanInterval: libraryScanInterval,
 	}, settings.Options{
 		RunningWorkDir: cfg.TranscodeWorkDir,
 		IgnoredWorkDir: ignoredWorkDir,
@@ -314,6 +405,162 @@ type settingsApplier struct {
 	limiter *admission.Limiter
 	level   *slog.LevelVar
 	ttl     *atomic.Int64
+	search  *search.Index
+	policy  *atomic.Pointer[search.OnlinePolicy]
+	maxAge  *atomic.Int64
+
+	thresholds *progress.Thresholds
+	defaults   *selection.DefaultsHolder
+
+	serverName          *atomic.Pointer[string]
+	libraryScanInterval *atomic.Int64
+}
+
+// SetServerSetting applies a server or library default change: the dashboard
+// name at once, and the scan interval for libraries created from now on.
+func (a settingsApplier) SetServerSetting(key string, v config.SettingValue) {
+	switch key {
+	case "MOSS_SERVER_NAME":
+		name := v.String
+		a.serverName.Store(&name)
+	case "MOSS_LIBRARY_SCAN_INTERVAL":
+		a.libraryScanInterval.Store(int64(config.ScanIntervalSeconds(v.String)))
+	}
+}
+
+// ServerName returns the name the admin dashboard shows, empty for none.
+func (a *App) ServerName() string {
+	if name := a.serverName.Load(); name != nil {
+		return *name
+	}
+	return ""
+}
+
+// LibraryScanIntervalDefault returns the scan interval, in seconds, that a new
+// library gets when its create request names none.
+func (a *App) LibraryScanIntervalDefault() int {
+	return int(a.libraryScanInterval.Load())
+}
+
+// selectionDefaults maps the playback settings in cfg to the track defaults.
+func selectionDefaults(cfg config.Config) selection.Defaults {
+	return selection.Defaults{
+		AudioLanguage:       cfg.AudioDefaultLanguage,
+		AudioNoDefaultTrack: !cfg.AudioUseDefaultTrack,
+		SubtitleLanguage:    cfg.SubtitleDefaultLanguage,
+		SubtitleMode:        cfg.SubtitleDefaultMode,
+	}
+}
+
+// SetPlaybackSetting applies a playback default change. The next playback
+// request and the next progress update see it.
+func (a settingsApplier) SetPlaybackSetting(key string, v config.SettingValue) {
+	switch key {
+	case "MOSS_RESUME_MIN_PERCENT":
+		a.thresholds.SetMin(v.Integer)
+	case "MOSS_RESUME_MAX_PERCENT":
+		a.thresholds.SetMax(v.Integer)
+	default:
+		d := a.defaults.Get()
+		switch key {
+		case "MOSS_SUBTITLE_DEFAULT_LANGUAGE":
+			d.SubtitleLanguage = v.String
+		case "MOSS_SUBTITLE_DEFAULT_MODE":
+			d.SubtitleMode = v.String
+		case "MOSS_AUDIO_DEFAULT_LANGUAGE":
+			d.AudioLanguage = v.String
+		case "MOSS_AUDIO_USE_DEFAULT_TRACK":
+			d.AudioNoDefaultTrack = v.String != "true"
+		}
+		a.defaults.Set(d)
+	}
+}
+
+// SetSearchSetting applies a MOSS_SEARCH_* change: the online search policy
+// at once, the alias filter to entries written from now on.
+func (a settingsApplier) SetSearchSetting(key string, v config.SettingValue) {
+	switch key {
+	case "MOSS_SEARCH_ONLINE_FOR_USERS", "MOSS_SEARCH_ONLINE_PER_MINUTE":
+		p := *a.policy.Load()
+		if key == "MOSS_SEARCH_ONLINE_FOR_USERS" {
+			p.UsersAllowed = v.String == "true"
+		} else {
+			p.PerMinute = v.Integer
+		}
+		a.policy.Store(&p)
+	case "MOSS_SEARCH_METADATA_MAX_AGE":
+		if d, err := time.ParseDuration(v.String); err == nil {
+			a.maxAge.Store(int64(d))
+		}
+	case "MOSS_SEARCH_ALIAS_LANGUAGES", "MOSS_SEARCH_ALIAS_COUNTRIES":
+		langs, countries := a.search.AliasFilter()
+		if key == "MOSS_SEARCH_ALIAS_LANGUAGES" {
+			langs = splitList(v.String)
+		} else {
+			countries = splitList(v.String)
+		}
+		a.search.SetAliasFilter(langs, countries)
+	}
+}
+
+// splitList splits a comma-separated setting into its trimmed parts.
+func splitList(s string) []string {
+	var out []string
+	for _, p := range strings.Split(s, ",") {
+		if p = strings.TrimSpace(p); p != "" {
+			out = append(out, p)
+		}
+	}
+	return out
+}
+
+// onlineProvider adapts a metadata provider to search.OnlineProvider.
+type onlineProvider struct{ p metadata.Provider }
+
+func onlineProviders(ps []metadata.Provider) []search.OnlineProvider {
+	out := make([]search.OnlineProvider, 0, len(ps))
+	for _, p := range ps {
+		out = append(out, onlineProvider{p})
+	}
+	return out
+}
+
+func (o onlineProvider) Name() string { return o.p.Name() }
+
+func (o onlineProvider) Search(ctx context.Context, kind, query string, year int) ([]search.OnlineResult, error) {
+	q := metadata.Query{Title: query, Year: year}
+	var (
+		cands []metadata.Candidate
+		err   error
+	)
+	switch kind {
+	case search.KindMovie:
+		cands, err = o.p.SearchMovie(ctx, q)
+	case search.KindSeries:
+		sp, ok := o.p.(metadata.SeriesProvider)
+		if !ok {
+			return nil, nil
+		}
+		cands, err = sp.SearchSeries(ctx, q)
+	}
+	if errors.Is(err, metadata.ErrNotConfigured) {
+		return nil, search.ErrProviderNotConfigured
+	}
+	if err != nil {
+		return nil, err
+	}
+	resolver, _ := o.p.(metadata.PosterResolver)
+	out := make([]search.OnlineResult, 0, len(cands))
+	for _, c := range cands {
+		r := search.OnlineResult{ProviderID: c.ExternalID, Title: c.Title, OriginalTitle: c.OriginalTitle,
+			OriginalLanguage: c.OriginalLanguage, Year: c.Year, Date: c.Date, Overview: c.Overview, Popularity: c.Popularity}
+		if resolver != nil && c.PosterPath != "" {
+			// A missing poster costs the result nothing.
+			r.PosterURL, _ = resolver.PosterURL(ctx, c.PosterPath)
+		}
+		out = append(out, r)
+	}
+	return out, nil
 }
 
 func (a settingsApplier) SetJobConcurrency(n int) { a.runner.SetMaxRunningPerKind(n) }
@@ -420,6 +667,7 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 // the engine so hooks fired during engine shutdown still land.
 func (a *App) Close() error {
 	a.stopSampler()
+	a.stopSweep()
 	a.stopScheduler()
 	a.Jobs.Close()
 	var engineErr error
@@ -443,4 +691,41 @@ func (a *App) Busy(libraryID string) bool {
 
 func activeState(state jobs.State) bool {
 	return state == jobs.StateQueued || state == jobs.StateRunning || state == jobs.StatePaused
+}
+
+// titleSweepEvery is how often expired provider data is swept; the first
+// sweep waits titleSweepDelay so start-up stays quick.
+const (
+	titleSweepEvery = 24 * time.Hour
+	titleSweepDelay = time.Minute
+)
+
+// startTitleSweep runs svc.SweepTitles on a timer until the returned stop is
+// called.
+func startTitleSweep(svc *metadata.Service, maxAge *atomic.Int64, log *slog.Logger) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		wait := titleSweepDelay
+		for {
+			select {
+			case <-ctx.Done():
+				return
+			case <-time.After(wait):
+			}
+			wait = titleSweepEvery
+			res, err := svc.SweepTitles(ctx, time.Duration(maxAge.Load()))
+			if err != nil {
+				if ctx.Err() == nil {
+					log.Warn("metadata: sweep of stored provider data failed", "error", err)
+				}
+				continue
+			}
+			if res.Refreshed+res.Deleted+res.Failed > 0 {
+				log.Info("metadata: swept stored provider data", "refreshed", res.Refreshed, "deleted", res.Deleted, "failed", res.Failed)
+			}
+		}
+	}()
+	return func() { cancel(); <-done }
 }

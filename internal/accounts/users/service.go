@@ -119,6 +119,12 @@ func (s *Service) List(ctx context.Context) ([]User, error) { return s.store.Lis
 // Count returns how many users exist.
 func (s *Service) Count(ctx context.Context) (int, error) { return s.store.CountUsers(ctx) }
 
+// LastSeen returns, per user id, when that user last used a session. A user
+// who never signed in has no entry.
+func (s *Service) LastSeen(ctx context.Context) (map[string]time.Time, error) {
+	return s.store.LastSeenByUser(ctx)
+}
+
 // ListPage returns up to limit users after afterUsername ("" for the first
 // page), ordered by username.
 func (s *Service) ListPage(ctx context.Context, afterUsername string, limit int) ([]User, error) {
@@ -136,7 +142,7 @@ type Update struct {
 
 // Update validates and applies u to user id and returns the result. Input is
 // validated before anything is written. Disabling the user or resetting the
-// password revokes all of the user's sessions. A change that would leave no
+// password, or demoting an administrator, revokes all of the user's sessions. A change that would leave no
 // enabled administrator reports ErrLastAdmin.
 func (s *Service) Update(ctx context.Context, id string, u Update) (User, error) {
 	if u.DisplayName != nil {
@@ -193,7 +199,9 @@ func (s *Service) Update(ctx context.Context, id string, u Update) (User, error)
 			return User{}, err
 		}
 	}
-	revoke := u.Disabled != nil && *u.Disabled
+	// Demoting an administrator signs them out everywhere, so no session keeps
+	// the admin flag it was opened with (search decision Q9).
+	revoke := u.Disabled != nil && *u.Disabled || u.IsAdmin != nil && !*u.IsAdmin && user.IsAdmin
 	if u.Password != nil {
 		hash, err := hashPassword(*u.Password)
 		if err != nil {

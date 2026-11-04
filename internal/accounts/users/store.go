@@ -145,6 +145,32 @@ func (s *Store) ListUsersPage(ctx context.Context, afterUsername string, limit i
 	return out, nil
 }
 
+// LastSeenByUser returns, per user id, the newest last_seen_at of that user's
+// sessions, revoked ones included. A user who never signed in has no entry.
+func (s *Store) LastSeenByUser(ctx context.Context) (map[string]time.Time, error) {
+	rows, err := s.db.QueryContext(ctx, "SELECT user_id, MAX(last_seen_at) FROM auth_sessions GROUP BY user_id")
+	if err != nil {
+		return nil, fmt.Errorf("users: last seen: %w", err)
+	}
+	defer rows.Close()
+
+	out := map[string]time.Time{}
+	for rows.Next() {
+		var (
+			userID string
+			seenAt int64
+		)
+		if err := rows.Scan(&userID, &seenAt); err != nil {
+			return nil, fmt.Errorf("users: scan last seen: %w", err)
+		}
+		out[userID] = time.UnixMilli(seenAt).UTC()
+	}
+	if err := rows.Err(); err != nil {
+		return nil, fmt.Errorf("users: last seen: %w", err)
+	}
+	return out, nil
+}
+
 // CountEnabledAdmins returns how many users are administrators and not disabled.
 func (s *Store) CountEnabledAdmins(ctx context.Context) (int, error) {
 	var n int

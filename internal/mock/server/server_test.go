@@ -356,3 +356,17 @@ func TestPlaybackClientName(t *testing.T) {
 		})
 	}
 }
+
+func TestMockServerInfoNeedsNoSignIn(t *testing.T) {
+	srv, _ := newServer(t)
+	rec, body := do(t, srv, "GET", "/api/v1/server", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("GET /api/v1/server = %d %s", rec.Code, rec.Body.String())
+	}
+	if body["spec_version"] != server.SpecVersion || body["name"] != "" || body["version"] == nil {
+		t.Errorf("body = %v", body)
+	}
+	if len(body) != 3 {
+		t.Errorf("body has %d keys, want name, version and spec_version: %v", len(body), body)
+	}
+}

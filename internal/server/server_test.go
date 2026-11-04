@@ -224,16 +224,20 @@ func TestRoutes(t *testing.T) {
 	e := newEnv(t, &fakeEngine{})
 	want := []string{
 		"/api/", "/video/",
-		"GET /healthz", "GET /metrics",
+		"GET /healthz", "GET /metrics", "GET /api/v1/server",
 		"GET /api/v1/jobs", "GET /api/v1/jobs/{id}", "POST /api/v1/jobs/{id}/cancel",
 		"GET /api/v1/jobs/{id}/logs", "POST /api/v1/jobs/{id}/pause", "POST /api/v1/jobs/{id}/resume",
 		"GET /api/v1/libraries", "POST /api/v1/libraries", "GET /api/v1/libraries/{id}",
-		"GET /api/v1/libraries/{id}/titles", "GET /api/v1/movies/{id}",
+		"GET /api/v1/libraries/{id}/titles", "GET /api/v1/libraries/{id}/collections",
+		"GET /api/v1/collections/{id}", "GET /api/v1/movies/{id}",
 		"GET /api/v1/series/{id}",
 		"GET /api/v1/seasons/{id}/episodes", "GET /api/v1/episodes/{id}",
+		"GET /api/v1/search", "POST /api/v1/admin/search/reindex", "GET /api/v1/search/online",
+		"GET /api/v1/metadata/{id}", "GET /api/v1/admin/search", "GET /api/v1/me/settings",
 		"POST /api/v1/items/{id}/playback",
 		"PUT /api/v1/items/{id}/progress", "GET /api/v1/items/{id}/progress", "DELETE /api/v1/items/{id}/progress",
 		"GET /api/v1/continue-watching",
+		"GET /api/v1/me/preferences/{key}", "PUT /api/v1/me/preferences/{key}", "DELETE /api/v1/me/preferences/{key}",
 		"POST /api/v1/auth/login", "POST /api/v1/auth/logout", "GET /api/v1/auth/me",
 		"GET /api/v1/auth/setup", "POST /api/v1/auth/setup", "POST /api/v1/auth/password",
 		"GET /api/v1/admin/users", "POST /api/v1/admin/users",
@@ -284,6 +288,36 @@ func TestHealth(t *testing.T) {
 	e.app.DB.Close()
 	if status, body, _ := e.call("GET", "/healthz", nil); status != 503 || str(body, "error", "code") != "unhealthy" {
 		t.Errorf("healthz with a closed database = %d %v", status, body)
+	}
+}
+
+func TestServerInfoNeedsNoSignIn(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	// Signed out, the server still answers: this is the public info the
+	// client reads before it asks the user to sign in.
+	status, body, _ := e.callWith("", "GET", "/api/v1/server", nil)
+	if status != 200 {
+		t.Fatalf("GET /api/v1/server signed out = %d %v", status, body)
+	}
+	if str(body, "name") != "" || str(body, "version") == "" || str(body, "spec_version") != SpecVersion {
+		t.Errorf("body = %v, want an empty name, the build version and spec %s", body, SpecVersion)
+	}
+	if len(body) != 3 {
+		t.Errorf("body has %d keys, want exactly name, version and spec_version: %v", len(body), body)
+	}
+}
+
+func TestServerInfoNameFollowsSetting(t *testing.T) {
+	e := newEnv(t, &fakeEngine{})
+	if status, body, _ := e.call("PATCH", "/api/v1/admin/config", map[string]any{"MOSS_SERVER_NAME": "Living room"}); status != 200 {
+		t.Fatalf("PATCH config = %d %v", status, body)
+	}
+	if _, body, _ := e.callWith("", "GET", "/api/v1/server", nil); str(body, "name") != "Living room" {
+		t.Errorf("name = %v, want Living room", body["name"])
+	}
+	// The admin dashboard keeps its own copy of the name.
+	if _, body, _ := e.call("GET", "/api/v1/admin/dashboard", nil); str(body, "server", "name") != "Living room" {
+		t.Errorf("dashboard server.name = %v", body["server"])
 	}
 }
 

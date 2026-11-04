@@ -14,8 +14,9 @@ import (
 
 // Store reads and writes the catalog tables.
 type Store struct {
-	conn *sql.DB
-	now  func() time.Time
+	conn  *sql.DB
+	now   func() time.Time
+	index Indexer // nil = no search index
 }
 
 func NewStore(database *sql.DB) *Store {
@@ -99,10 +100,13 @@ func (s *Store) CreateLibrary(ctx context.Context, l *Library) error {
 		l.StorageType = "local"
 	}
 	l.CreatedAt = s.now()
-	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO libraries
-		(`+libraryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
-		l.ID, l.Name, l.Kind, l.StorageType, l.RootPath, l.ScanIntervalS,
-		msOrNil(l.LastScanAt), l.CreatedAt.UnixMilli())
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO libraries
+			(`+libraryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+			l.ID, l.Name, l.Kind, l.StorageType, l.RootPath, l.ScanIntervalS,
+			msOrNil(l.LastScanAt), l.CreatedAt.UnixMilli())
+		return err
+	}, IndexRef{Kind: IndexLibrary, ID: l.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create library: %w", err)
 	}
@@ -149,11 +153,16 @@ func (s *Store) TouchScan(ctx context.Context, id string, at time.Time) error {
 
 // --- movies ------------------------------------------------------------
 
-// movieCols lists every movies column read by scanMovie, in scan order.
+// movieCols lists the movies columns written with the movie row, in insert
+// order. Reads use movieSelectCols.
 const movieCols = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, " +
 	"original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, " +
 	"content_rating, adult, ratings, genres, keywords, production_companies, production_countries, " +
 	"spoken_languages, collection_name, locked_fields, metadata_updated_at"
+
+// movieSelectCols is movieCols plus the columns that are never written with
+// the movie row: collection_id is set by ApplyMovieMetadata.
+const movieSelectCols = movieCols + ", collection_id"
 
 // listJSON encodes a list for a TEXT column; an empty list is NULL.
 func listJSON(l []string) any {
@@ -195,12 +204,12 @@ func scanMovie(row scanner) (Movie, error) {
 		overview, tagline, homepage        sql.NullString
 		rating, ratings, genres, keywords  sql.NullString
 		companies, countries, languages    sql.NullString
-		collection, locked                 sql.NullString
+		collection, locked, collectionID   sql.NullString
 	)
 	err := row.Scan(&m.ID, &m.LibraryID, &m.Title, &m.SortTitle, &year, &m.MatchStatus, &added, &updated,
 		&origTitle, &origLang, &release, &runtime, &stat, &overview, &tagline, &homepage,
 		&rating, &m.Adult, &ratings, &genres, &keywords, &companies, &countries,
-		&languages, &collection, &locked, &meta)
+		&languages, &collection, &locked, &meta, &collectionID)
 	if err != nil {
 		return m, err
 	}
@@ -215,6 +224,7 @@ func scanMovie(row scanner) (Movie, error) {
 		m.Ratings = json.RawMessage(ratings.String)
 	}
 	m.CollectionName = collection.String
+	m.CollectionID = collectionID.String
 	m.MetadataUpdatedAt = fromMs(meta)
 	for _, f := range []struct {
 		src sql.NullString
@@ -240,15 +250,18 @@ func (s *Store) CreateMovie(ctx context.Context, m *Movie) error {
 	}
 	m.AddedAt = s.now()
 	m.UpdatedAt = m.AddedAt
-	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO movies
+	err := s.inTx(ctx, func(tx *sql.Tx) error {
+		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO movies
 		(`+movieCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`),
-		m.ID, m.LibraryID, m.Title, m.SortTitle, intOrNil(m.Year), m.MatchStatus,
-		m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
-		strOrNil(m.OriginalTitle), strOrNil(m.OriginalLanguage), strOrNil(m.ReleaseDate), intOrNil(m.RuntimeS),
-		strOrNil(m.Status), strOrNil(m.Overview), strOrNil(m.Tagline), strOrNil(m.Homepage),
-		strOrNil(m.ContentRating), m.Adult, ratingsOrNil(m.Ratings), listJSON(m.Genres), listJSON(m.Keywords),
-		listJSON(m.ProductionCompanies), listJSON(m.ProductionCountries), listJSON(m.SpokenLanguages),
-		strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt))
+			m.ID, m.LibraryID, m.Title, m.SortTitle, intOrNil(m.Year), m.MatchStatus,
+			m.AddedAt.UnixMilli(), m.UpdatedAt.UnixMilli(),
+			strOrNil(m.OriginalTitle), strOrNil(m.OriginalLanguage), strOrNil(m.ReleaseDate), intOrNil(m.RuntimeS),
+			strOrNil(m.Status), strOrNil(m.Overview), strOrNil(m.Tagline), strOrNil(m.Homepage),
+			strOrNil(m.ContentRating), m.Adult, ratingsOrNil(m.Ratings), listJSON(m.Genres), listJSON(m.Keywords),
+			listJSON(m.ProductionCompanies), listJSON(m.ProductionCountries), listJSON(m.SpokenLanguages),
+			strOrNil(m.CollectionName), listJSON(m.LockedFields), msOrNil(m.MetadataUpdatedAt))
+		return err
+	}, IndexRef{Kind: OwnerMovie, ID: m.ID})
 	if err != nil {
 		return fmt.Errorf("catalog: create movie: %w", err)
 	}
@@ -257,7 +270,7 @@ func (s *Store) CreateMovie(ctx context.Context, m *Movie) error {
 
 func (s *Store) GetMovie(ctx context.Context, id string) (Movie, error) {
 	m, err := scanMovie(s.conn.QueryRowContext(ctx,
-		s.q("SELECT "+movieCols+" FROM movies WHERE id = ?"), id))
+		s.q("SELECT "+movieSelectCols+" FROM movies WHERE id = ?"), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Movie{}, ErrNotFound
 	}
@@ -270,7 +283,7 @@ func (s *Store) GetMovie(ctx context.Context, id string) (Movie, error) {
 // FindMovie returns the oldest movie in the library with the same title
 // (case-insensitive) and year; year 0 matches movies without a year.
 func (s *Store) FindMovie(ctx context.Context, libraryID, title string, year int) (Movie, error) {
-	query := "SELECT " + movieCols + " FROM movies WHERE library_id = ? AND LOWER(title) = LOWER(?)"
+	query := "SELECT " + movieSelectCols + " FROM movies WHERE library_id = ? AND LOWER(title) = LOWER(?)"
 	args := []any{libraryID, title}
 	if year == 0 {
 		query += " AND year IS NULL"

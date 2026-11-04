@@ -99,7 +99,11 @@ func (s *Service) RefreshSeries(ctx context.Context, seriesID string) (Outcome, 
 		}
 	}
 
-	if err := s.refreshSeasons(ctx, seriesID, matches[0].provider, matches[0].info); err != nil {
+	seriesMeta, err := s.linkTitle(ctx, catalog.OwnerSeries, seriesID, seriesTitle(matches[0].info))
+	if err != nil {
+		return OutcomeMatched, err
+	}
+	if err := s.refreshSeasons(ctx, seriesID, seriesMeta, matches[0].provider, matches[0].info); err != nil {
 		return OutcomeMatched, err
 	}
 	if err := s.refreshImagesFor(ctx, catalog.OwnerSeries, seriesID, []imageKinds{
@@ -168,7 +172,7 @@ func (s *Service) completeSeries(in *SeriesInfo, p Provider, id string) *SeriesI
 // refreshSeasons applies each stored season's provider details, matching
 // episodes by season and episode number. Episodes the provider does not know
 // are left untouched; a season the provider does not know is skipped.
-func (s *Service) refreshSeasons(ctx context.Context, seriesID string, sp SeriesProvider, info *SeriesInfo) error {
+func (s *Service) refreshSeasons(ctx context.Context, seriesID, seriesMeta string, sp SeriesProvider, info *SeriesInfo) error {
 	seasons, err := s.store.ListSeasons(ctx, seriesID)
 	if err != nil {
 		return fmt.Errorf("metadata: list seasons: %w", err)
@@ -189,15 +193,32 @@ func (s *Service) refreshSeasons(ctx context.Context, seriesID string, sp Series
 		if err != nil {
 			return fmt.Errorf("metadata: list episodes: %w", err)
 		}
-		if err := s.applySeason(ctx, season, si, episodes); err != nil {
+		if err := s.applySeason(ctx, season, si, episodes, titleParent{seriesMeta, info.Provider, info.ExternalID}); err != nil {
 			return err
 		}
 	}
 	return nil
 }
 
+// titleParent names the series' titles_metadata row, under which season and
+// episode rows are stored; id is "" when the store keeps no title metadata.
+type titleParent struct{ id, provider, externalID string }
+
 // applySeason applies one provider season to a stored season and its episodes.
-func (s *Service) applySeason(ctx context.Context, season catalog.Season, si *SeasonInfo, episodes []catalog.Episode) error {
+func (s *Service) applySeason(ctx context.Context, season catalog.Season, si *SeasonInfo, episodes []catalog.Episode, parent titleParent) error {
+	if parent.id != "" {
+		title := si.Title
+		if title == "" {
+			title = fmt.Sprintf("Season %d", season.Number)
+		}
+		if _, err := s.linkTitle(ctx, catalog.OwnerSeason, season.ID, catalog.TitleMetadata{
+			Kind: catalog.TitleSeason, Provider: parent.provider, ProviderID: seasonProviderID(parent.externalID, season.Number),
+			ParentID: parent.id, Title: title, Overview: si.Overview, Date: si.AirDate, Year: yearOfDate(si.AirDate),
+			SeasonNumber: season.Number, PosterURL: firstURL(si.Posters),
+		}); err != nil {
+			return err
+		}
+	}
 	if err := s.refreshImagesFor(ctx, catalog.OwnerSeason, season.ID, []imageKinds{
 		{catalog.ImagePoster, si.Posters},
 	}); err != nil {
@@ -217,6 +238,16 @@ func (s *Service) applySeason(ctx context.Context, season catalog.Season, si *Se
 		u := buildEpisodeUpdate(ep, pe)
 		if err := s.store.ApplyEpisodeMetadata(ctx, ep.ID, u); err != nil {
 			return fmt.Errorf("metadata: apply episode %d: %w", ep.Number, err)
+		}
+		if parent.id != "" && pe.Title != "" {
+			if _, err := s.linkTitle(ctx, catalog.OwnerEpisode, ep.ID, catalog.TitleMetadata{
+				Kind: catalog.TitleEpisode, Provider: parent.provider,
+				ProviderID: episodeProviderID(parent.externalID, season.Number, pe.Number), ParentID: parent.id,
+				Title: pe.Title, Overview: pe.Overview, Date: pe.AirDate, Year: yearOfDate(pe.AirDate),
+				RuntimeS: pe.RuntimeS, SeasonNumber: season.Number, EpisodeNumber: pe.Number, PosterURL: firstURL(pe.Stills),
+			}); err != nil {
+				return err
+			}
 		}
 		if err := s.refreshImagesFor(ctx, catalog.OwnerEpisode, ep.ID, []imageKinds{
 			{catalog.ImageThumb, pe.Stills},

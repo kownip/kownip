@@ -40,21 +40,29 @@ func newMockSettings() mockSettings {
 		"MOSS_TRANSCODE_MAX_CONCURRENT": "2",
 	}
 	cfg := config.Config{
-		HTTPAddr:               "127.0.0.1:8081",
-		DataDir:                "mock-data",
-		DBDriver:               "sqlite",
-		DBDSN:                  "mock-data/moss.db",
-		LogLevel:               "info",
-		FFmpegPath:             env["MOSS_FFMPEG_PATH"],
-		TranscodeWorkDir:       "mock-data/transcode",
-		TranscodeMaxConcurrent: 2,
-		TranscodeMaxStreams:    4,
-		JobConcurrency:         config.DefaultJobConcurrency,
-		JobLogEntries:          config.DefaultJobLogEntries,
-		SigningKey:             secrets.New(env["MOSS_SIGNING_KEY"]),
-		PlaybackLinkTTL:        config.DefaultPlaybackLinkTTL,
-		AuthSessionTTL:         config.DefaultAuthSessionTTL,
-		AuthSessionMaxAge:      config.DefaultAuthSessionMaxAge,
+		HTTPAddr:                "127.0.0.1:8081",
+		DataDir:                 "mock-data",
+		DBDriver:                "sqlite",
+		DBDSN:                   "mock-data/moss.db",
+		LogLevel:                "info",
+		FFmpegPath:              env["MOSS_FFMPEG_PATH"],
+		TranscodeWorkDir:        "mock-data/transcode",
+		TranscodeMaxConcurrent:  2,
+		TranscodeMaxStreams:     4,
+		JobConcurrency:          config.DefaultJobConcurrency,
+		JobLogEntries:           config.DefaultJobLogEntries,
+		SigningKey:              secrets.New(env["MOSS_SIGNING_KEY"]),
+		PlaybackLinkTTL:         config.DefaultPlaybackLinkTTL,
+		AuthSessionTTL:          config.DefaultAuthSessionTTL,
+		AuthSessionMaxAge:       config.DefaultAuthSessionMaxAge,
+		SubtitleDefaultLanguage: "none",
+		SubtitleDefaultMode:     "off",
+		AudioDefaultLanguage:    "none",
+		AudioUseDefaultTrack:    true,
+		ResumeMaxPercent:        90,
+		LibraryScanInterval:     "manual",
+		MetadataLanguage:        "en-US",
+		MetadataCountry:         "US",
 	}
 	return mockSettings{cfg: cfg, env: env, stored: map[string]string{}, running: cfg.TranscodeWorkDir}
 }
@@ -84,6 +92,9 @@ func (m mockSettings) resolve() ([]config.Resolved, error) {
 // settings handler and api/openapi.yaml.
 type settingJSON struct {
 	Key             string             `json:"key"`
+	Name            string             `json:"name"`
+	Label           string             `json:"label"`
+	Page            string             `json:"page"`
 	Type            config.SettingType `json:"type"`
 	Value           *any               `json:"value,omitempty"`
 	Set             *bool              `json:"set,omitempty"`
@@ -106,6 +117,9 @@ func toConfigJSON(resolved []config.Resolved) configJSON {
 	for _, r := range resolved {
 		item := settingJSON{
 			Key:             r.Key,
+			Name:            r.Name,
+			Label:           r.Label,
+			Page:            r.Page,
 			Type:            r.Type,
 			Source:          r.Source,
 			Writable:        r.Writable,
@@ -148,6 +162,23 @@ func toConfigJSON(resolved []config.Resolved) configJSON {
 		items = append(items, item)
 	}
 	return configJSON{Items: items}
+}
+
+// libraryScanIntervalDefault returns the scan interval, in seconds, that a new
+// library gets when its create request names none: the effective
+// MOSS_LIBRARY_SCAN_INTERVAL, read the way the real app reads it. Callers hold
+// s.mu.
+func (s *Server) libraryScanIntervalDefault() (int, error) {
+	resolved, err := s.settings.resolve()
+	if err != nil {
+		return 0, err
+	}
+	for _, r := range resolved {
+		if r.Key == "MOSS_LIBRARY_SCAN_INTERVAL" {
+			return config.ScanIntervalSeconds(r.Value.String), nil
+		}
+	}
+	return 0, nil
 }
 
 func (s *Server) getConfig(w http.ResponseWriter, _ *http.Request) error {

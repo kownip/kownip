@@ -30,6 +30,9 @@ type Accounts struct {
 	Roles []Role
 	// UserRoles maps a user id to its role ids.
 	UserRoles map[string][]string
+	// LastSeen maps a user id to when it last signed in. A missing key is a
+	// user who never did.
+	LastSeen map[string]time.Time
 	// LibraryRoles and LibraryUsers map a library id to the roles and users
 	// granted it.
 	LibraryRoles map[string][]string
@@ -69,6 +72,11 @@ func (s *State) seedAccounts() {
 		"mock-user-bob":   {"mock-role-family"},
 		"mock-user-carol": {"mock-role-kids"},
 		"mock-user-dave":  {"mock-role-family"},
+	}
+	a.LastSeen = map[string]time.Time{
+		AdminUserID:      base.Add(72 * time.Hour),
+		"mock-user-bob":  base.Add(30 * time.Hour),
+		"mock-user-dave": base.Add(5 * time.Hour),
 	}
 	a.LibraryRoles = map[string][]string{}
 	a.LibraryUsers = map[string][]string{}

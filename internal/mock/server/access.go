@@ -3,6 +3,7 @@ package server
 import (
 	"net/http"
 	"regexp"
+	"slices"
 	"sort"
 	"time"
 
@@ -57,9 +58,37 @@ func (s *Server) nameTakenLocked(name, except string) bool {
 	return false
 }
 
+// roleView is the wire shape of a role: the role plus its member count and
+// the libraries granted to it.
+type roleView struct {
+	fixtures.Role
+	MemberCount int      `json:"member_count"`
+	LibraryIDs  []string `json:"library_ids"`
+}
+
+// roleViewLocked builds the wire shape of role. Callers hold s.mu.
+func (s *Server) roleViewLocked(role fixtures.Role) roleView {
+	v := roleView{Role: role, LibraryIDs: []string{}}
+	for _, u := range s.state.Users {
+		if slices.Contains(s.state.UserRoles[u.ID], role.ID) {
+			v.MemberCount++
+		}
+	}
+	for _, lib := range s.state.Libraries {
+		if slices.Contains(s.state.LibraryRoles[lib.ID], role.ID) {
+			v.LibraryIDs = append(v.LibraryIDs, lib.ID)
+		}
+	}
+	sort.Strings(v.LibraryIDs)
+	return v
+}
+
 func (s *Server) listRoles(w http.ResponseWriter, _ *http.Request) error {
 	s.mu.RLock()
-	items := append([]fixtures.Role{}, s.state.Roles...)
+	items := make([]roleView, 0, len(s.state.Roles))
+	for _, role := range s.state.Roles {
+		items = append(items, s.roleViewLocked(role))
+	}
 	s.mu.RUnlock()
 	sort.Slice(items, func(i, j int) bool { return items[i].Name < items[j].Name })
 	api.WriteJSON(w, http.StatusOK, map[string]any{"items": items})
@@ -83,7 +112,7 @@ func (s *Server) createRole(w http.ResponseWriter, r *http.Request) error {
 	}
 	role := fixtures.Role{ID: fixtures.NewID(), Name: req.Name, CreatedAt: time.Now().UTC()}
 	s.state.Roles = append(s.state.Roles, role)
-	api.WriteJSON(w, http.StatusCreated, role)
+	api.WriteJSON(w, http.StatusCreated, s.roleViewLocked(role))
 	return nil
 }
 
@@ -107,7 +136,7 @@ func (s *Server) renameRole(w http.ResponseWriter, r *http.Request) error {
 		return api.Conflict("role_name_taken", "that role name is already in use")
 	}
 	role.Name = req.Name
-	api.WriteJSON(w, http.StatusOK, *role)
+	api.WriteJSON(w, http.StatusOK, s.roleViewLocked(*role))
 	return nil
 }
 

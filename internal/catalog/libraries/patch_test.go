@@ -199,3 +199,27 @@ func TestCreateLibraryScanInterval(t *testing.T) {
 		})
 	}
 }
+
+func TestCreateLibraryDefaultScanInterval(t *testing.T) {
+	database := dbtest.Open(t)
+	store := catalog.NewStore(database)
+	mux := api.NewMux()
+	New(store, slog.New(slog.NewTextHandler(io.Discard, nil))).
+		WithDefaultScanInterval(func() int { return 3600 }).Routes(mux)
+	ts := httptest.NewServer(mux)
+	t.Cleanup(ts.Close)
+
+	// Omitted takes the default; an explicit 0 still means manual scans.
+	status, body := callJSON(t, ts, "POST", "/api/v1/libraries", map[string]any{
+		"name": "Films", "kind": "movies", "root_path": t.TempDir(),
+	})
+	if status != http.StatusCreated || int(body["scan_interval_s"].(float64)) != 3600 {
+		t.Fatalf("omitted = %d %v, want the 3600 default", status, body)
+	}
+	status, body = callJSON(t, ts, "POST", "/api/v1/libraries", map[string]any{
+		"name": "Shows", "kind": "shows", "root_path": t.TempDir(), "scan_interval_s": 0,
+	})
+	if status != http.StatusCreated || int(body["scan_interval_s"].(float64)) != 0 {
+		t.Fatalf("explicit 0 = %d %v, want manual", status, body)
+	}
+}

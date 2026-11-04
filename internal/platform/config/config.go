@@ -14,6 +14,10 @@ import (
 	"github.com/kownip/moss/internal/platform/secrets"
 )
 
+// DefaultTitleMetadataMaxAge is 150 days: provider data is fetched again
+// well inside TMDB's 6-month cache limit even with a day between sweeps.
+const DefaultTitleMetadataMaxAge = 3600 * time.Hour
+
 // Config is the process configuration.
 type Config struct {
 	HTTPAddr          string // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
@@ -52,6 +56,19 @@ type Config struct {
 	SigningKey    secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
 	SetupCode     secrets.Secret // MOSS_SETUP_CODE or MOSS_SETUP_CODE_FILE, presets the first-run setup code
 	TMDBAPIKey    secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// TMDBBaseURL overrides the TMDB API address (MOSS_TMDB_BASE_URL), for a
+	// stand-in such as cmd/tmdb-stub; empty means the real API.
+	TMDBBaseURL string
+
+	// Search settings (writable at runtime; see settings.go). The zero
+	// value allows online search for users, as the setting's default does.
+	SearchOnlineUsersDenied bool
+	SearchOnlinePerMinute   int
+	SearchAliasLanguages    string
+	SearchAliasCountries    string
+	// TitleMetadataMaxAge is how long titles_metadata rows are kept before
+	// they are fetched again or deleted (MOSS_SEARCH_METADATA_MAX_AGE).
+	TitleMetadataMaxAge time.Duration
 	// PlaybackLinkTTL is how long a signed /video link stays valid, MOSS_PLAYBACK_LINK_TTL
 	// ("6h"). It must outlast a viewing session: segments reuse the same link. Zero means
 	// DefaultPlaybackLinkTTL.
@@ -78,6 +95,45 @@ type Config struct {
 	// ("true"|"false", default false). Set it when a TLS proxy sits in front
 	// of moss.
 	CookieSecure bool
+
+	// Playback defaults (writable at runtime). They apply when a playback
+	// request leaves the choice open; a request's own preferences win.
+	// SubtitleDefaultLanguage and AudioDefaultLanguage are ISO 639-1 codes or
+	// "none". SubtitleDefaultMode is off, forced_only, foreign_only or always.
+	SubtitleDefaultLanguage string // MOSS_SUBTITLE_DEFAULT_LANGUAGE
+	SubtitleDefaultMode     string // MOSS_SUBTITLE_DEFAULT_MODE
+	AudioDefaultLanguage    string // MOSS_AUDIO_DEFAULT_LANGUAGE
+	// AudioUseDefaultTrack takes the file's default audio track when no
+	// preferred language matches (MOSS_AUDIO_USE_DEFAULT_TRACK, default true).
+	AudioUseDefaultTrack bool
+	// ResumeMinPercent and ResumeMaxPercent are the resume minimum and the
+	// watched threshold, in percent of the item's length
+	// (MOSS_RESUME_MIN_PERCENT, default 0; MOSS_RESUME_MAX_PERCENT, default 90).
+	ResumeMinPercent int
+	ResumeMaxPercent int
+
+	// ServerName is the name shown on the admin dashboard (MOSS_SERVER_NAME,
+	// writable; empty for none).
+	ServerName string
+	// LibraryScanInterval is the scan interval a new library gets when its
+	// create request names none: manual, 15m, 1h, 6h or 24h
+	// (MOSS_LIBRARY_SCAN_INTERVAL, writable, default manual).
+	LibraryScanInterval string
+	// MetadataLanguage and MetadataCountry are the TMDB language (BCP 47) and
+	// the country whose certification is used (MOSS_METADATA_LANGUAGE, default
+	// en-US; MOSS_METADATA_COUNTRY, default US). They are read at start only.
+	MetadataLanguage string
+	MetadataCountry  string
+}
+
+// ScanIntervalSeconds returns the seconds a LibraryScanInterval option stands
+// for. manual, and any value that is not a duration, is 0 (manual scans).
+func ScanIntervalSeconds(option string) int {
+	d, err := time.ParseDuration(option)
+	if err != nil {
+		return 0
+	}
+	return int(d / time.Second)
 }
 
 // DefaultPlaybackLinkTTL covers a long film plus pauses.
@@ -109,14 +165,28 @@ const DefaultJobLogEntries = 500
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
-		HTTPAddr:       env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
-		DataDir:        env("MOSS_DATA_DIR", "data"),
-		DBDriver:       env("MOSS_DB_DRIVER", "sqlite"),
-		DBDSN:          env("MOSS_DB_DSN", ""),
-		LogLevel:       strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
-		FFmpegPath:     env("MOSS_FFMPEG_PATH", ""),
-		JobConcurrency: DefaultJobConcurrency,
-		JobLogEntries:  DefaultJobLogEntries,
+		HTTPAddr:             env("MOSS_HTTP_ADDR", "127.0.0.1:8080"),
+		DataDir:              env("MOSS_DATA_DIR", "data"),
+		DBDriver:             env("MOSS_DB_DRIVER", "sqlite"),
+		DBDSN:                env("MOSS_DB_DSN", ""),
+		LogLevel:             strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
+		FFmpegPath:           env("MOSS_FFMPEG_PATH", ""),
+		TMDBBaseURL:          env("MOSS_TMDB_BASE_URL", ""),
+		SearchAliasLanguages: env("MOSS_SEARCH_ALIAS_LANGUAGES", "en"),
+		SearchAliasCountries: env("MOSS_SEARCH_ALIAS_COUNTRIES", "US"),
+		JobConcurrency:       DefaultJobConcurrency,
+		JobLogEntries:        DefaultJobLogEntries,
+
+		SubtitleDefaultLanguage: env("MOSS_SUBTITLE_DEFAULT_LANGUAGE", "none"),
+		SubtitleDefaultMode:     env("MOSS_SUBTITLE_DEFAULT_MODE", "off"),
+		AudioDefaultLanguage:    env("MOSS_AUDIO_DEFAULT_LANGUAGE", "none"),
+		AudioUseDefaultTrack:    true,
+		ResumeMaxPercent:        90,
+
+		ServerName:          env("MOSS_SERVER_NAME", ""),
+		LibraryScanInterval: env("MOSS_LIBRARY_SCAN_INTERVAL", "manual"),
+		MetadataLanguage:    env("MOSS_METADATA_LANGUAGE", "en-US"),
+		MetadataCountry:     env("MOSS_METADATA_COUNTRY", "US"),
 	}
 	var err error
 	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
@@ -207,6 +277,29 @@ func Load() (Config, error) {
 		}
 		cfg.TranscodeMaxStreams = n
 	}
+	cfg.SearchOnlinePerMinute = 10
+	cfg.TitleMetadataMaxAge = DefaultTitleMetadataMaxAge
+	if raw := env("MOSS_SEARCH_METADATA_MAX_AGE", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("config: MOSS_SEARCH_METADATA_MAX_AGE %q: must be a positive duration such as 3600h", raw)
+		}
+		cfg.TitleMetadataMaxAge = d
+	}
+	if raw := env("MOSS_SEARCH_ONLINE_FOR_USERS", ""); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_SEARCH_ONLINE_FOR_USERS %q: %w", raw, err)
+		}
+		cfg.SearchOnlineUsersDenied = !b
+	}
+	if raw := env("MOSS_SEARCH_ONLINE_PER_MINUTE", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil || n < 0 {
+			return Config{}, fmt.Errorf("config: MOSS_SEARCH_ONLINE_PER_MINUTE %q: must be a whole number, 0 or more", raw)
+		}
+		cfg.SearchOnlinePerMinute = n
+	}
 	if raw := env("MOSS_JOB_CONCURRENCY", ""); raw != "" {
 		n, err := strconv.Atoi(raw)
 		if err != nil {
@@ -221,7 +314,49 @@ func Load() (Config, error) {
 		}
 		cfg.JobLogEntries = n
 	}
+	if raw := env("MOSS_AUDIO_USE_DEFAULT_TRACK", ""); raw != "" {
+		b, err := strconv.ParseBool(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_AUDIO_USE_DEFAULT_TRACK %q: %w", raw, err)
+		}
+		cfg.AudioUseDefaultTrack = b
+	}
+	if err := loadCheckedSettings(&cfg); err != nil {
+		return Config{}, err
+	}
 	return cfg, nil
+}
+
+// loadCheckedSettings reads the playback percentages and the enum settings from
+// the environment, rejecting values the settings registry would refuse.
+func loadCheckedSettings(cfg *Config) error {
+	for _, key := range []string{"MOSS_SUBTITLE_DEFAULT_MODE", "MOSS_LIBRARY_SCAN_INTERVAL"} {
+		raw := env(key, "")
+		if raw == "" {
+			continue
+		}
+		s, _ := LookupSetting(key)
+		if _, err := s.Parse(raw); err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+	}
+	for _, key := range []string{"MOSS_RESUME_MIN_PERCENT", "MOSS_RESUME_MAX_PERCENT"} {
+		raw := env(key, "")
+		if raw == "" {
+			continue
+		}
+		s, _ := LookupSetting(key)
+		v, err := s.Parse(raw)
+		if err != nil {
+			return fmt.Errorf("config: %w", err)
+		}
+		if key == "MOSS_RESUME_MIN_PERCENT" {
+			cfg.ResumeMinPercent = v.Integer
+		} else {
+			cfg.ResumeMaxPercent = v.Integer
+		}
+	}
+	return nil
 }
 
 // Validate reports every invalid setting in one error.

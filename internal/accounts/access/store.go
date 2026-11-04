@@ -302,3 +302,45 @@ func (s *Store) GrantedLibraryIDs(ctx context.Context, userID string) ([]string,
 func (s *Store) AllLibraryIDs(ctx context.Context) ([]string, error) {
 	return column(ctx, s.db, "SELECT id FROM libraries ORDER BY id")
 }
+
+// pairMap reads two text columns of query into a map from the first to the
+// sorted list of the second. Rows whose key has no entry are simply absent.
+func (s *Store) pairMap(ctx context.Context, query string, args ...any) (map[string][]string, error) {
+	rows, err := s.db.QueryContext(ctx, s.q(query), args...)
+	if err != nil {
+		return nil, fmt.Errorf("access: query: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]string{}
+	for rows.Next() {
+		var key, value string
+		if err := rows.Scan(&key, &value); err != nil {
+			return nil, fmt.Errorf("access: scan: %w", err)
+		}
+		out[key] = append(out[key], value)
+	}
+	return out, rows.Err()
+}
+
+// UserRoleMap returns, per user id, the ids of the roles the user holds.
+func (s *Store) UserRoleMap(ctx context.Context) (map[string][]string, error) {
+	return s.pairMap(ctx, "SELECT user_id, role_id FROM user_roles WHERE user_id IN (SELECT id FROM users) ORDER BY user_id, role_id")
+}
+
+// RoleMemberMap returns, per role id, the ids of the users who hold the role.
+func (s *Store) RoleMemberMap(ctx context.Context) (map[string][]string, error) {
+	return s.pairMap(ctx, "SELECT role_id, user_id FROM user_roles WHERE user_id IN (SELECT id FROM users) ORDER BY role_id, user_id")
+}
+
+// UserLibraryMap returns, per user id, the libraries granted to that user
+// directly, not through a role.
+func (s *Store) UserLibraryMap(ctx context.Context) (map[string][]string, error) {
+	return s.pairMap(ctx, "SELECT principal_id, scope_id FROM access_grants WHERE scope_type = 'library' AND principal_type = 'user' "+
+		"AND scope_id IN (SELECT id FROM libraries) ORDER BY principal_id, scope_id")
+}
+
+// RoleLibraryMap returns, per role id, the libraries granted to that role.
+func (s *Store) RoleLibraryMap(ctx context.Context) (map[string][]string, error) {
+	return s.pairMap(ctx, "SELECT principal_id, scope_id FROM access_grants WHERE scope_type = 'library' AND principal_type = 'role' "+
+		"AND scope_id IN (SELECT id FROM libraries) ORDER BY principal_id, scope_id")
+}

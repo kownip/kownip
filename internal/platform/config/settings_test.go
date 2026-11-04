@@ -9,11 +9,16 @@ func TestSettingsRegistryCoversConfig(t *testing.T) {
 	want := []string{
 		"MOSS_HTTP_ADDR", "MOSS_DATA_DIR", "MOSS_DB_DRIVER", "MOSS_DB_DSN",
 		"MOSS_LOG_LEVEL", "MOSS_SEGMENT_DURATION_MS", "MOSS_PLAYBACK_LINK_TTL",
+		"MOSS_SUBTITLE_DEFAULT_LANGUAGE", "MOSS_SUBTITLE_DEFAULT_MODE", "MOSS_AUDIO_DEFAULT_LANGUAGE",
+		"MOSS_AUDIO_USE_DEFAULT_TRACK", "MOSS_RESUME_MIN_PERCENT", "MOSS_RESUME_MAX_PERCENT",
+		"MOSS_SERVER_NAME", "MOSS_LIBRARY_SCAN_INTERVAL", "MOSS_METADATA_LANGUAGE", "MOSS_METADATA_COUNTRY",
 		"MOSS_FFMPEG_PATH", "MOSS_TRANSCODE_WORK_DIR", "MOSS_TRANSCODE_CACHE_BYTES",
 		"MOSS_TRANSCODE_MAX_CONCURRENT", "MOSS_TRANSCODE_MAX_STREAMS",
 		"MOSS_JOB_CONCURRENCY", "MOSS_JOB_LOG_ENTRIES",
 		"MOSS_SESSION_TTL", "MOSS_SESSION_MAX_AGE", "MOSS_COOKIE_SECURE",
 		"MOSS_SIGNING_KEY", "MOSS_SETUP_CODE", "MOSS_TMDB_API_KEY",
+		"MOSS_SEARCH_ONLINE_FOR_USERS", "MOSS_SEARCH_ONLINE_PER_MINUTE",
+		"MOSS_SEARCH_METADATA_MAX_AGE", "MOSS_SEARCH_ALIAS_LANGUAGES", "MOSS_SEARCH_ALIAS_COUNTRIES",
 	}
 	got := Settings()
 	if len(got) != len(want) {
@@ -200,14 +205,19 @@ func TestApplyStoredRejectsBadValue(t *testing.T) {
 }
 
 func TestSettingsAdvanced(t *testing.T) {
-	basic := map[string]bool{
-		"MOSS_TMDB_API_KEY":          true,
-		"MOSS_TRANSCODE_WORK_DIR":    true,
-		"MOSS_TRANSCODE_MAX_STREAMS": true,
+	advanced := map[string]bool{}
+	for _, k := range []string{
+		"MOSS_HTTP_ADDR", "MOSS_DATA_DIR", "MOSS_DB_DRIVER", "MOSS_DB_DSN", "MOSS_LOG_LEVEL",
+		"MOSS_SEGMENT_DURATION_MS", "MOSS_PLAYBACK_LINK_TTL", "MOSS_FFMPEG_PATH",
+		"MOSS_TRANSCODE_CACHE_BYTES", "MOSS_TRANSCODE_MAX_CONCURRENT", "MOSS_JOB_CONCURRENCY",
+		"MOSS_JOB_LOG_ENTRIES", "MOSS_SESSION_TTL", "MOSS_SESSION_MAX_AGE", "MOSS_COOKIE_SECURE",
+		"MOSS_SIGNING_KEY", "MOSS_SETUP_CODE",
+	} {
+		advanced[k] = true
 	}
 	for _, s := range Settings() {
-		if s.Advanced == basic[s.Key] {
-			t.Errorf("%s: Advanced = %v, want %v", s.Key, s.Advanced, !basic[s.Key])
+		if s.Advanced != advanced[s.Key] {
+			t.Errorf("%s: Advanced = %v, want %v", s.Key, s.Advanced, advanced[s.Key])
 		}
 	}
 }

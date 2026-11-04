@@ -58,6 +58,21 @@ type Candidate struct {
 	Title      string
 	Year       int // 0 = unknown
 	Popularity float64
+
+	// What the search result says besides, for online search results that
+	// are stored as discovery rows. PosterPath is provider-relative; see
+	// PosterResolver.
+	OriginalTitle    string
+	OriginalLanguage string
+	Date             string // release or first air date, ISO
+	Overview         string
+	PosterPath       string
+}
+
+// PosterResolver turns a Candidate's PosterPath into an absolute image URL.
+// Providers whose search results carry posters implement it.
+type PosterResolver interface {
+	PosterURL(ctx context.Context, path string) (string, error)
 }
 
 // MovieInfo is the provider-neutral description of a movie. A zero value
@@ -90,6 +105,12 @@ type MovieInfo struct {
 	ProductionCountries []string
 	SpokenLanguages     []string
 	CollectionName      string
+	// Collection is the collection the movie belongs to, nil when the provider
+	// names none. CollectionName carries the same name.
+	Collection *CollectionRef
+
+	// Alternative titles and translations, from the same details call.
+	Aliases []Alias
 
 	// Candidate images, best first.
 	Posters   []ImageRef
@@ -100,10 +121,26 @@ type MovieInfo struct {
 	Raw []byte
 }
 
+// Alias is an alternative title (Country set) or a translated title
+// (Language set) of a movie or series.
+type Alias struct {
+	Language string // ISO 639-1
+	Country  string // ISO 3166-1
+	Type     string
+	Title    string
+}
+
 type Rating struct {
 	Source string // "tmdb", "imdb", ...
 	Value  float64
 	Votes  int
+}
+
+// CollectionRef is a provider's collection, identified by the provider's own id.
+type CollectionRef struct {
+	Provider   string // the provider's name, for example "tmdb"
+	ProviderID string
+	Name       string
 }
 
 type ImageRef struct {
@@ -141,6 +178,9 @@ type SeriesInfo struct {
 	ProductionCountries []string
 	SpokenLanguages     []string
 	Networks            []string
+
+	// Alternative titles and translations, from the same details call.
+	Aliases []Alias
 
 	// Candidate images, best first.
 	Posters   []ImageRef

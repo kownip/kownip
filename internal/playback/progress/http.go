@@ -31,6 +31,17 @@ type Handler struct {
 
 	access identity.Access
 	owners OwnerLibraries
+	// thresholds decide what counts as watched and what resumes. Nil means
+	// the built-in thresholds.
+	thresholds *Thresholds
+}
+
+// WithThresholds sets the resume and watched percentages. A heartbeat at or
+// above the watched percentage marks the item watched unless the client says
+// otherwise; continue-watching leaves out positions below the resume minimum.
+func (h *Handler) WithThresholds(t *Thresholds) *Handler {
+	h.thresholds = t
+	return h
 }
 
 // OwnerLibraries maps an item to the library that holds it. *catalog.Store
@@ -151,9 +162,9 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
-	// A heartbeat is idempotent: reaching 90% marks the item watched unless
-	// the client says otherwise.
-	watched := position*10 >= duration*9
+	// A heartbeat is idempotent: reaching the watched percentage marks the
+	// item watched unless the client says otherwise.
+	watched := thresholdsOrDefault(h.thresholds).watched(position, duration)
 	if body.Watched != nil {
 		watched = *body.Watched
 	}
@@ -271,6 +282,9 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 			break
 		}
 		if e.OwnerKind != KindMovie && e.OwnerKind != KindEpisode {
+			continue
+		}
+		if !thresholdsOrDefault(h.thresholds).resumable(e.PositionMS, e.DurationMS) {
 			continue
 		}
 		if h.access != nil {

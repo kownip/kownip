@@ -12,7 +12,7 @@ import (
 
 // ListMovies returns every movie of the library ordered by sort title, then id.
 func (s *Store) ListMovies(ctx context.Context, libraryID string) ([]Movie, error) {
-	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+movieCols+
+	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+movieSelectCols+
 		" FROM movies WHERE library_id = ? ORDER BY "+s.sortCol()+", id"), libraryID)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list movies: %w", err)
@@ -103,14 +103,53 @@ func (s *Store) ApplyMovieMetadata(ctx context.Context, movieID string, u MovieU
 		sets = append(sets, c.name+" = ?")
 		args = append(args, c.value(u))
 	}
+	// The collection follows collection_name: a locked name keeps its
+	// collection too.
+	if !slices.Contains(locked, "collection_name") {
+		collectionID, err := upsertCollection(ctx, tx, s, movieID, u.Collection, now)
+		if err != nil {
+			return err
+		}
+		sets = append(sets, "collection_id = ?")
+		args = append(args, collectionID)
+	}
 	args = append(args, movieID)
 	if _, err := tx.ExecContext(ctx, s.q("UPDATE movies SET "+strings.Join(sets, ", ")+" WHERE id = ?"), args...); err != nil {
 		return fmt.Errorf("catalog: apply movie metadata: %w", err)
+	}
+	if err := s.reindex(ctx, tx, IndexRef{Kind: OwnerMovie, ID: movieID}); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: apply movie metadata: %w", err)
 	}
 	return nil
+}
+
+// upsertCollection writes the provider's collection of the movie's library and
+// returns its id, or nil when the provider names none. A collection that
+// already exists keeps its id; its name is refreshed.
+func upsertCollection(ctx context.Context, tx *sql.Tx, s *Store, movieID string, ref *CollectionRef, now int64) (any, error) {
+	if ref == nil || ref.ProviderID == "" {
+		return nil, nil
+	}
+	var libraryID string
+	if err := tx.QueryRowContext(ctx, s.q("SELECT library_id FROM movies WHERE id = ?"), movieID).Scan(&libraryID); err != nil {
+		return nil, fmt.Errorf("catalog: collection library: %w", err)
+	}
+	if _, err := tx.ExecContext(ctx, s.q(`INSERT INTO collections
+		(id, library_id, provider, provider_id, name, created_at) VALUES (?, ?, ?, ?, ?, ?)
+		ON CONFLICT (library_id, provider, provider_id) DO UPDATE SET name = excluded.name`),
+		newID(), libraryID, ref.Provider, ref.ProviderID, ref.Name, now); err != nil {
+		return nil, fmt.Errorf("catalog: upsert collection: %w", err)
+	}
+	var id string
+	err := tx.QueryRowContext(ctx, s.q("SELECT id FROM collections WHERE library_id = ? AND provider = ? AND provider_id = ?"),
+		libraryID, ref.Provider, ref.ProviderID).Scan(&id)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: read collection: %w", err)
+	}
+	return id, nil
 }
 
 func validMatchStatus(status string) bool {
@@ -129,9 +168,17 @@ func (s *Store) SetMatchStatus(ctx context.Context, movieID, status string) erro
 	if !validMatchStatus(status) {
 		return fmt.Errorf("catalog: set match status: invalid status %q", status)
 	}
-	res, err := s.conn.ExecContext(ctx, s.q("UPDATE movies SET match_status = ?, updated_at = ? WHERE id = ?"),
-		status, s.now().UnixMilli(), movieID)
-	return expectOne(res, err, "set match status")
+	return s.setMatchStatus(ctx, "movies", OwnerMovie, movieID, status, "set match status")
+}
+
+// setMatchStatus sets match_status on one row of table and reindexes it, since
+// an unmatched title is left out of search.
+func (s *Store) setMatchStatus(ctx context.Context, table, ownerKind, id, status, what string) error {
+	return s.inTx(ctx, func(tx *sql.Tx) error {
+		res, err := tx.ExecContext(ctx, s.q("UPDATE "+table+" SET match_status = ?, updated_at = ? WHERE id = ?"),
+			status, s.now().UnixMilli(), id)
+		return expectOne(res, err, what)
+	}, IndexRef{Kind: ownerKind, ID: id})
 }
 
 func expectOne(res sql.Result, err error, what string) error {

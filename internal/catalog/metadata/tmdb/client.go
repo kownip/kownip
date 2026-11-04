@@ -212,6 +212,22 @@ func (c *Client) images(ctx context.Context) (*imageConfig, error) {
 	return c.imgs, nil
 }
 
+// searchPosterSize is the poster size of a search result: a list thumbnail.
+const searchPosterSize = "w185"
+
+// PosterURL implements metadata.PosterResolver for the poster_path of a
+// search result.
+func (c *Client) PosterURL(ctx context.Context, path string) (string, error) {
+	if path == "" {
+		return "", nil
+	}
+	ic, err := c.images(ctx)
+	if err != nil {
+		return "", err
+	}
+	return strings.TrimRight(ic.baseURL, "/") + "/" + pickSize(ic.posterSizes, searchPosterSize) + "/" + strings.TrimLeft(path, "/"), nil
+}
+
 // pickSize returns want if TMDB advertises it, else "original".
 func pickSize(sizes []string, want string) string {
 	for _, s := range sizes {

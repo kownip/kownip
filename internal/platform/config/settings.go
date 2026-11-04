@@ -34,8 +34,16 @@ const (
 // list the settings API renders, so adding a setting there adds it to the
 // screen without a client release.
 type Setting struct {
-	Key  string
-	Type SettingType
+	Key string
+	// Name is the dotted registry key (admin.settings.<page>.<name>); the
+	// settings API accepts it as an alias of Key, and the admin search finds
+	// settings by it (search decision Q2).
+	Name string
+	// Label is the setting's short title and Page the admin settings page it
+	// belongs to.
+	Label string
+	Page  string
+	Type  SettingType
 	// Default is the textual value used when neither a stored value nor the
 	// environment supplies one. HasDefault is false for a default computed
 	// from other settings (the database DSN and the transcode work dir).
@@ -46,8 +54,10 @@ type Setting struct {
 	// for advanced settings. Only the few an operator changes in normal use are
 	// basic.
 	Advanced bool
-	// Min is the smallest accepted value of an integer setting.
+	// Min is the smallest accepted value of an integer setting. Max is the
+	// largest, when it is above zero.
 	Min int
+	Max int
 	// Options are the accepted values of an enum setting.
 	Options     []string
 	Description string
@@ -75,86 +85,153 @@ type Resolved struct {
 
 var settingsRegistry = []Setting{
 	{
-		Key: "MOSS_HTTP_ADDR", Advanced: true, Type: TypeString, Default: "127.0.0.1:8080", HasDefault: true,
+		Key: "MOSS_HTTP_ADDR", Advanced: true, Name: "admin.settings.server.http_addr", Label: "Listen address", Page: "server", Type: TypeString, Default: "127.0.0.1:8080", HasDefault: true,
 		Description: "The address the server listens on.",
 	},
 	{
-		Key: "MOSS_DATA_DIR", Advanced: true, Type: TypePath, Default: "data", HasDefault: true,
+		Key: "MOSS_DATA_DIR", Advanced: true, Name: "admin.settings.server.data_dir", Label: "Data directory", Page: "server", Type: TypePath, Default: "data", HasDefault: true,
 		Description: "The directory for the database, artwork and transcoded segments.",
 	},
 	{
-		Key: "MOSS_DB_DRIVER", Advanced: true, Type: TypeEnum, Default: "sqlite", HasDefault: true,
+		Key: "MOSS_DB_DRIVER", Advanced: true, Name: "admin.settings.server.db_driver", Label: "Database driver", Page: "server", Type: TypeEnum, Default: "sqlite", HasDefault: true,
 		Options:     []string{"sqlite", "postgres"},
 		Description: "The database driver.",
 	},
 	{
-		Key: "MOSS_DB_DSN", Advanced: true, Type: TypeString,
+		Key: "MOSS_DB_DSN", Advanced: true, Name: "admin.settings.server.db_dsn", Label: "Database connection", Page: "server", Type: TypeString,
 		Description: "The database connection string; defaults to <data dir>/moss.db for SQLite.",
 	},
 	{
-		Key: "MOSS_LOG_LEVEL", Advanced: true, Type: TypeEnum, Default: "info", HasDefault: true, Writable: true,
+		Key: "MOSS_LOG_LEVEL", Advanced: true, Name: "admin.settings.server.log_level", Label: "Log level", Page: "server", Type: TypeEnum, Default: "info", HasDefault: true, Writable: true,
 		Options:     []string{"debug", "info", "warn", "error"},
 		Description: "The process log level.",
 	},
 	{
-		Key: "MOSS_SEGMENT_DURATION_MS", Advanced: true, Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
+		Key: "MOSS_SEGMENT_DURATION_MS", Advanced: true, Name: "admin.settings.transcode.segment_duration_ms", Label: "Segment length", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
 		Description: "The transcoded segment length in milliseconds; 0 uses vod's default.",
 	},
 	{
-		Key: "MOSS_PLAYBACK_LINK_TTL", Advanced: true, Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
+		Key: "MOSS_PLAYBACK_LINK_TTL", Advanced: true, Name: "admin.settings.playback.link_ttl", Label: "Playback link lifetime", Page: "playback", Type: TypeDuration, Default: "6h", HasDefault: true, Writable: true,
 		Description: "How long a signed playback link stays valid, as a duration such as 6h.",
 	},
 	{
-		Key: "MOSS_FFMPEG_PATH", Advanced: true, Type: TypePath, Default: "", HasDefault: true,
+		Key: "MOSS_SUBTITLE_DEFAULT_LANGUAGE", Name: "admin.settings.playback.subtitle_default_language", Label: "Default subtitle language", Page: "playback", Type: TypeString, Default: "none", HasDefault: true, Writable: true,
+		Description: "ISO 639-1 language for subtitles when a playback request does not choose; none for no language. A request's own languages win.",
+	},
+	{
+		Key: "MOSS_SUBTITLE_DEFAULT_MODE", Name: "admin.settings.playback.subtitle_default_mode", Label: "Default subtitle mode", Page: "playback", Type: TypeEnum, Default: "off", HasDefault: true, Writable: true,
+		Options:     []string{"off", "forced_only", "foreign_only", "always"},
+		Description: "When subtitles show by default: off; forced_only for forced subtitles in the audio language; foreign_only when the audio is not in the subtitle language; always. A request's own subtitle_mode wins.",
+	},
+	{
+		Key: "MOSS_AUDIO_DEFAULT_LANGUAGE", Name: "admin.settings.playback.audio_default_language", Label: "Default audio language", Page: "playback", Type: TypeString, Default: "none", HasDefault: true, Writable: true,
+		Description: "ISO 639-1 language for audio when a playback request names none; none for no language. A request's own languages win.",
+	},
+	{
+		Key: "MOSS_AUDIO_USE_DEFAULT_TRACK", Name: "admin.settings.playback.audio_use_default_track", Label: "Use the file's default audio track", Page: "playback", Type: TypeEnum, Default: "true", HasDefault: true, Writable: true, Options: []string{"true", "false"},
+		Description: "When no preferred language matches, take the track the file marks as default (true) or the first audio track (false).",
+	},
+	{
+		Key: "MOSS_RESUME_MIN_PERCENT", Name: "admin.settings.playback.resume_min_percent", Label: "Resume minimum", Page: "playback", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Max: 100, Writable: true,
+		Description: "A title resumes only when its saved position is at least this percent of its length; 0 resumes any position.",
+	},
+	{
+		Key: "MOSS_RESUME_MAX_PERCENT", Name: "admin.settings.playback.resume_max_percent", Label: "Watched threshold", Page: "playback", Type: TypeInteger, Default: "90", HasDefault: true, Min: 1, Max: 100, Writable: true,
+		Description: "A position at or above this percent of the length counts as watched.",
+	},
+	{
+		Key: "MOSS_SERVER_NAME", Name: "admin.settings.server.name", Label: "Server name", Page: "server", Type: TypeString, Default: "", HasDefault: true, Writable: true,
+		Description: "The name of this server, shown on the admin dashboard. Empty for no name.",
+	},
+	{
+		Key: "MOSS_LIBRARY_SCAN_INTERVAL", Name: "admin.settings.libraries.default_scan_interval", Label: "Default scan interval for new libraries", Page: "libraries", Type: TypeEnum, Default: "manual", HasDefault: true, Writable: true,
+		Options:     []string{"manual", "15m", "1h", "6h", "24h"},
+		Description: "How often a new library is scanned automatically; manual means only when asked. Libraries that already exist keep their own interval.",
+	},
+	{
+		Key: "MOSS_METADATA_LANGUAGE", Name: "admin.settings.metadata.language", Label: "Metadata language", Page: "metadata", Type: TypeString, Default: "en-US", HasDefault: true,
+		Description: "The language TMDB titles and overviews are fetched in, as a BCP 47 tag such as en-US. Read at start; restart to change it.",
+	},
+	{
+		Key: "MOSS_METADATA_COUNTRY", Name: "admin.settings.metadata.country", Label: "Metadata country", Page: "metadata", Type: TypeString, Default: "US", HasDefault: true,
+		Description: "The ISO 3166-1 country whose content rating TMDB matches are shown with. Read at start; restart to change it.",
+	},
+	{
+		Key: "MOSS_FFMPEG_PATH", Advanced: true, Name: "admin.settings.transcode.ffmpeg_path", Label: "ffmpeg binary", Page: "transcode", Type: TypePath, Default: "", HasDefault: true,
 		Description: "The ffmpeg binary; empty disables transcoding.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_WORK_DIR", Type: TypePath, Writable: true,
+		Key: "MOSS_TRANSCODE_WORK_DIR", Name: "admin.settings.transcode.work_dir", Label: "Transcode work directory", Page: "transcode", Type: TypePath, Writable: true,
 		Description: "Where vod keeps transcoded segments; defaults to <data dir>/transcode. vod owns the contents. Applies at the next restart.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_CACHE_BYTES", Advanced: true, Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
+		Key: "MOSS_TRANSCODE_CACHE_BYTES", Advanced: true, Name: "admin.settings.transcode.cache_bytes", Label: "Segment cache size", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0,
 		Description: "The finished-segment cache size in bytes; 0 uses vod's default.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Advanced: true, Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Advanced: true, Name: "admin.settings.transcode.max_concurrent", Label: "Concurrent transcodes", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
 		Description: "Running ffmpeg processes; 0 means unlimited.",
 	},
 	{
-		Key: "MOSS_TRANSCODE_MAX_STREAMS", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Key: "MOSS_TRANSCODE_MAX_STREAMS", Name: "admin.settings.transcode.max_streams", Label: "Transcoded viewers", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
 		Description: "Playback viewers admitted to transcoding; 0 means unlimited.",
 	},
 	{
-		Key: "MOSS_JOB_CONCURRENCY", Advanced: true, Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
+		Key: "MOSS_JOB_CONCURRENCY", Advanced: true, Name: "admin.settings.jobs.concurrency", Label: "Jobs at once", Page: "jobs", Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
 		Description: "Jobs of one kind (scan, metadata) that run at once.",
 	},
 	{
-		Key: "MOSS_JOB_LOG_ENTRIES", Advanced: true, Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
+		Key: "MOSS_JOB_LOG_ENTRIES", Advanced: true, Name: "admin.settings.jobs.log_entries", Label: "Job log length", Page: "jobs", Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
 		Description: "Log entries kept per job; the oldest are dropped.",
 	},
 	{
-		Key: "MOSS_SESSION_TTL", Advanced: true, Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
+		Key: "MOSS_SESSION_TTL", Advanced: true, Name: "admin.settings.accounts.session_ttl", Label: "Session idle lifetime", Page: "accounts", Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
 		Description: "How long a sign-in session lasts without activity; activity renews it.",
 	},
 	{
-		Key: "MOSS_SESSION_MAX_AGE", Advanced: true, Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
+		Key: "MOSS_SESSION_MAX_AGE", Advanced: true, Name: "admin.settings.accounts.session_max_age", Label: "Session maximum age", Page: "accounts", Type: TypeDuration, Default: "2160h0m0s", HasDefault: true,
 		Description: "The longest a sign-in session lasts, counted from sign-in, however active.",
 	},
 	{
-		Key: "MOSS_COOKIE_SECURE", Advanced: true, Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
+		Key: "MOSS_COOKIE_SECURE", Advanced: true, Name: "admin.settings.accounts.cookie_secure", Label: "Secure sign-in cookie", Page: "accounts", Type: TypeEnum, Default: "false", HasDefault: true, Options: []string{"true", "false"},
 		Description: "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
 	},
 	{
-		Key: "MOSS_SIGNING_KEY", Advanced: true, Type: TypeSecret,
+		Key: "MOSS_SIGNING_KEY", Advanced: true, Name: "admin.settings.playback.signing_key", Label: "Playback signing key", Page: "playback", Type: TypeSecret,
 		Description: "The HMAC key for signed playback links.",
 	},
 	{
-		Key: "MOSS_SETUP_CODE", Advanced: true, Type: TypeSecret,
+		Key: "MOSS_SETUP_CODE", Advanced: true, Name: "admin.settings.accounts.setup_code", Label: "First-run setup code", Page: "accounts", Type: TypeSecret,
 		Description: "Presets the first-run setup code; otherwise moss logs a random one while no user exists.",
 	},
 	{
-		Key: "MOSS_TMDB_API_KEY", Type: TypeSecret,
+		Key: "MOSS_TMDB_API_KEY", Name: "admin.settings.metadata.tmdb_api_key", Label: "TMDB API key", Page: "metadata", Type: TypeSecret,
 		Description: "The TMDB API key; metadata lookups are skipped without it.",
+	},
+	{
+		Key: "MOSS_SEARCH_ONLINE_FOR_USERS", Name: "admin.settings.search.online_for_users", Label: "Online search for users", Page: "search",
+		Type: TypeEnum, Default: "true", HasDefault: true, Writable: true, Options: []string{"true", "false"},
+		Description: "Whether users who are not administrators may search the metadata providers online; administrators always may.",
+	},
+	{
+		Key: "MOSS_SEARCH_ONLINE_PER_MINUTE", Name: "admin.settings.search.online_per_minute", Label: "Online searches per minute", Page: "search",
+		Type: TypeInteger, Default: "10", HasDefault: true, Min: 0, Writable: true,
+		Description: "Online searches one user may send to the providers per minute; cached answers do not count. 0 means no limit.",
+	},
+	{
+		Key: "MOSS_SEARCH_METADATA_MAX_AGE", Name: "admin.settings.search.metadata_max_age", Label: "Provider data lifetime", Page: "search",
+		Type: TypeDuration, Default: "3600h0m0s", HasDefault: true, Writable: true,
+		Description: "How long stored provider metadata is kept before it is fetched again, or deleted when no library holds it. TMDB allows at most 6 months (4320h); longer values are capped.",
+	},
+	{
+		Key: "MOSS_SEARCH_ALIAS_LANGUAGES", Name: "admin.settings.search.alias_languages", Label: "Searchable title languages", Page: "search",
+		Type: TypeString, Default: "en", HasDefault: true, Writable: true,
+		Description: "Comma-separated ISO 639-1 languages whose translated titles are searchable, besides each title's original language. Reindex search to apply it to existing titles.",
+	},
+	{
+		Key: "MOSS_SEARCH_ALIAS_COUNTRIES", Name: "admin.settings.search.alias_countries", Label: "Searchable alternative-title countries", Page: "search",
+		Type: TypeString, Default: "US", HasDefault: true, Writable: true,
+		Description: "Comma-separated ISO 3166-1 countries whose alternative titles are searchable. Reindex search to apply it to existing titles.",
 	},
 }
 
@@ -172,7 +249,7 @@ func Settings() []Setting {
 // LookupSetting returns the setting with key.
 func LookupSetting(key string) (Setting, bool) {
 	for _, s := range settingsRegistry {
-		if s.Key == key {
+		if s.Key == key || s.Name == key {
 			return s, true
 		}
 	}
@@ -190,6 +267,9 @@ func (s Setting) Parse(raw string) (SettingValue, error) {
 		}
 		if n < s.Min {
 			return SettingValue{}, fmt.Errorf("%s must be at least %d", s.Key, s.Min)
+		}
+		if s.Max > 0 && n > s.Max {
+			return SettingValue{}, fmt.Errorf("%s must be at most %d", s.Key, s.Max)
 		}
 		return SettingValue{Integer: n}, nil
 	case TypeDuration:
@@ -288,6 +368,16 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 		switch key {
 		case "MOSS_JOB_CONCURRENCY":
 			cfg.JobConcurrency = v.Integer
+		case "MOSS_SEARCH_ONLINE_FOR_USERS":
+			cfg.SearchOnlineUsersDenied = v.String != "true"
+		case "MOSS_SEARCH_ONLINE_PER_MINUTE":
+			cfg.SearchOnlinePerMinute = v.Integer
+		case "MOSS_SEARCH_ALIAS_LANGUAGES":
+			cfg.SearchAliasLanguages = v.String
+		case "MOSS_SEARCH_METADATA_MAX_AGE":
+			cfg.TitleMetadataMaxAge, _ = time.ParseDuration(v.String) // Parse already checked it
+		case "MOSS_SEARCH_ALIAS_COUNTRIES":
+			cfg.SearchAliasCountries = v.String
 		case "MOSS_JOB_LOG_ENTRIES":
 			cfg.JobLogEntries = v.Integer
 		case "MOSS_LOG_LEVEL":
@@ -304,6 +394,22 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 				d = DefaultPlaybackLinkTTL
 			}
 			cfg.PlaybackLinkTTL = d
+		case "MOSS_SUBTITLE_DEFAULT_LANGUAGE":
+			cfg.SubtitleDefaultLanguage = v.String
+		case "MOSS_SUBTITLE_DEFAULT_MODE":
+			cfg.SubtitleDefaultMode = v.String
+		case "MOSS_AUDIO_DEFAULT_LANGUAGE":
+			cfg.AudioDefaultLanguage = v.String
+		case "MOSS_AUDIO_USE_DEFAULT_TRACK":
+			cfg.AudioUseDefaultTrack = v.String == "true"
+		case "MOSS_RESUME_MIN_PERCENT":
+			cfg.ResumeMinPercent = v.Integer
+		case "MOSS_RESUME_MAX_PERCENT":
+			cfg.ResumeMaxPercent = v.Integer
+		case "MOSS_SERVER_NAME":
+			cfg.ServerName = v.String
+		case "MOSS_LIBRARY_SCAN_INTERVAL":
+			cfg.LibraryScanInterval = v.String
 		}
 	}
 	return cfg, nil
@@ -350,6 +456,16 @@ func configValue(cfg Config, key string) SettingValue {
 	switch key {
 	case "MOSS_HTTP_ADDR":
 		return SettingValue{String: cfg.HTTPAddr}
+	case "MOSS_SEARCH_ONLINE_FOR_USERS":
+		return SettingValue{String: strconv.FormatBool(!cfg.SearchOnlineUsersDenied)}
+	case "MOSS_SEARCH_ONLINE_PER_MINUTE":
+		return SettingValue{Integer: cfg.SearchOnlinePerMinute}
+	case "MOSS_SEARCH_ALIAS_LANGUAGES":
+		return SettingValue{String: cfg.SearchAliasLanguages}
+	case "MOSS_SEARCH_METADATA_MAX_AGE":
+		return SettingValue{String: cfg.TitleMetadataMaxAge.String()}
+	case "MOSS_SEARCH_ALIAS_COUNTRIES":
+		return SettingValue{String: cfg.SearchAliasCountries}
 	case "MOSS_DATA_DIR":
 		return SettingValue{String: cfg.DataDir}
 	case "MOSS_DB_DRIVER":
@@ -393,6 +509,26 @@ func configValue(cfg Config, key string) SettingValue {
 		return SettingValue{String: maxAge.String()}
 	case "MOSS_COOKIE_SECURE":
 		return SettingValue{String: strconv.FormatBool(cfg.CookieSecure)}
+	case "MOSS_SUBTITLE_DEFAULT_LANGUAGE":
+		return SettingValue{String: cfg.SubtitleDefaultLanguage}
+	case "MOSS_SUBTITLE_DEFAULT_MODE":
+		return SettingValue{String: cfg.SubtitleDefaultMode}
+	case "MOSS_AUDIO_DEFAULT_LANGUAGE":
+		return SettingValue{String: cfg.AudioDefaultLanguage}
+	case "MOSS_AUDIO_USE_DEFAULT_TRACK":
+		return SettingValue{String: strconv.FormatBool(cfg.AudioUseDefaultTrack)}
+	case "MOSS_RESUME_MIN_PERCENT":
+		return SettingValue{Integer: cfg.ResumeMinPercent}
+	case "MOSS_RESUME_MAX_PERCENT":
+		return SettingValue{Integer: cfg.ResumeMaxPercent}
+	case "MOSS_SERVER_NAME":
+		return SettingValue{String: cfg.ServerName}
+	case "MOSS_LIBRARY_SCAN_INTERVAL":
+		return SettingValue{String: cfg.LibraryScanInterval}
+	case "MOSS_METADATA_LANGUAGE":
+		return SettingValue{String: cfg.MetadataLanguage}
+	case "MOSS_METADATA_COUNTRY":
+		return SettingValue{String: cfg.MetadataCountry}
 	default:
 		return SettingValue{}
 	}

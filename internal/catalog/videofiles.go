@@ -5,6 +5,7 @@ import (
 	"database/sql"
 	"errors"
 	"fmt"
+	"strings"
 	"time"
 
 	"github.com/kownip/moss/internal/vodengine"
@@ -54,6 +55,7 @@ func (s *Store) SaveVideoFile(ctx context.Context, f *VideoFile, tracks []Track)
 	}
 	defer tx.Rollback()
 
+	var refs []IndexRef
 	if f.ID == "" {
 		f.ID = newID()
 		f.AddedAt = s.now()
@@ -63,6 +65,20 @@ func (s *Store) SaveVideoFile(ctx context.Context, f *VideoFile, tracks []Track)
 			f.Version, strOrNil(f.Edition), strOrNil(f.Container), intOrNil(int(f.DurationMS)),
 			mediaInfoOrNil(f.MediaInfo), msOrNil(f.ProbedAt), f.AddedAt.UnixMilli(), msOrNil(f.RemovedAt))
 	} else {
+		// The file may move to another owner; the old one is refreshed too,
+		// since it may have lost its last live file.
+		var oldKind, oldID string
+		err = tx.QueryRowContext(ctx, s.q("SELECT owner_kind, owner_id FROM video_files WHERE id = ?"), f.ID).
+			Scan(&oldKind, &oldID)
+		if errors.Is(err, sql.ErrNoRows) {
+			return ErrNotFound
+		}
+		if err != nil {
+			return fmt.Errorf("catalog: save video file: %w", err)
+		}
+		if oldKind != f.OwnerKind || oldID != f.OwnerID {
+			refs = fileOwnerRefs(oldKind, oldID)
+		}
 		var res sql.Result
 		res, err = tx.ExecContext(ctx, s.q(`UPDATE video_files SET
 			owner_kind = ?, owner_id = ?, rel_path = ?, size = ?, mtime_ms = ?, version = ?,
@@ -96,6 +112,9 @@ func (s *Store) SaveVideoFile(ctx context.Context, f *VideoFile, tracks []Track)
 		if err != nil {
 			return fmt.Errorf("catalog: insert track: %w", err)
 		}
+	}
+	if err := s.reindex(ctx, tx, append(refs, fileOwnerRefs(f.OwnerKind, f.OwnerID)...)...); err != nil {
+		return err
 	}
 	if err := tx.Commit(); err != nil {
 		return fmt.Errorf("catalog: save video file: %w", err)
@@ -165,8 +184,7 @@ func (s *Store) ListTracks(ctx context.Context, videoFileID string) ([]Track, er
 // MarkFileRemoved flags a file as gone from disk. The row, its tracks and its
 // movie stay, so a returning file (or a remounted drive) loses nothing.
 func (s *Store) MarkFileRemoved(ctx context.Context, id string, at time.Time) error {
-	_, err := s.conn.ExecContext(ctx,
-		s.q("UPDATE video_files SET removed_at = ? WHERE id = ? AND removed_at IS NULL"), at.UnixMilli(), id)
+	err := s.updateFile(ctx, id, "UPDATE video_files SET removed_at = ? WHERE id = ? AND removed_at IS NULL", at.UnixMilli(), id)
 	if err != nil {
 		return fmt.Errorf("catalog: mark file removed: %w", err)
 	}
@@ -176,12 +194,36 @@ func (s *Store) MarkFileRemoved(ctx context.Context, id string, at time.Time) er
 // MarkFileRestored clears the removed flag of a file that is back on disk
 // unchanged, keeping its probe result and tracks.
 func (s *Store) MarkFileRestored(ctx context.Context, id string) error {
-	_, err := s.conn.ExecContext(ctx,
-		s.q("UPDATE video_files SET removed_at = NULL WHERE id = ?"), id)
+	err := s.updateFile(ctx, id, "UPDATE video_files SET removed_at = NULL WHERE id = ?", id)
 	if err != nil {
 		return fmt.Errorf("catalog: mark file restored: %w", err)
 	}
 	return nil
+}
+
+// updateFile runs stmt on file id and reindexes the file's owner, whose
+// visibility in search follows its live files.
+func (s *Store) updateFile(ctx context.Context, id, stmt string, args ...any) error {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return err
+	}
+	defer tx.Rollback()
+	if _, err := tx.ExecContext(ctx, s.q(stmt), args...); err != nil {
+		return err
+	}
+	if s.index != nil {
+		var kind, owner string
+		err := tx.QueryRowContext(ctx, s.q("SELECT owner_kind, owner_id FROM video_files WHERE id = ?"), id).
+			Scan(&kind, &owner)
+		if err != nil && !errors.Is(err, sql.ErrNoRows) {
+			return err
+		}
+		if err := s.reindex(ctx, tx, fileOwnerRefs(kind, owner)...); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // Locate resolves a vod id to its library root and relative path. It makes
@@ -353,8 +395,60 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 			}
 		}
 	}
+	if s.index != nil && len(ids) > 0 {
+		if err := s.index.PruneLibrary(ctx, tx, libraryID); err != nil {
+			return 0, fmt.Errorf("catalog: purge: search index: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return 0, fmt.Errorf("catalog: purge: %w", err)
 	}
 	return len(ids), nil
+}
+
+// FileMatch is a video file found by SearchFiles.
+type FileMatch struct {
+	ID          string
+	LibraryID   string
+	LibraryName string
+	RootPath    string
+	RelPath     string
+	OwnerKind   string
+	OwnerID     string
+	Removed     bool
+}
+
+// SearchFiles finds live and removed files whose path relative to the library
+// root contains every word of query, case-insensitively (the admin search,
+// decision Q3: raw paths are for administrators only). Ordered by path.
+func (s *Store) SearchFiles(ctx context.Context, query string, limit int) ([]FileMatch, error) {
+	terms := strings.Fields(strings.ToLower(query))
+	if len(terms) == 0 || limit <= 0 {
+		return nil, nil
+	}
+	where := make([]string, 0, len(terms))
+	args := make([]any, 0, len(terms)+1)
+	for _, t := range terms {
+		where = append(where, `LOWER(f.rel_path) LIKE ? ESCAPE '\'`)
+		args = append(args, "%"+escapeLike(t)+"%")
+	}
+	args = append(args, limit)
+	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT f.id, f.library_id, l.name, l.root_path, f.rel_path,
+		f.owner_kind, f.owner_id, f.removed_at IS NOT NULL
+		FROM video_files f JOIN libraries l ON l.id = f.library_id
+		WHERE `+strings.Join(where, " AND ")+` ORDER BY f.rel_path, f.id LIMIT ?`), args...)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: search files: %w", err)
+	}
+	defer rows.Close()
+	var out []FileMatch
+	for rows.Next() {
+		var m FileMatch
+		if err := rows.Scan(&m.ID, &m.LibraryID, &m.LibraryName, &m.RootPath, &m.RelPath,
+			&m.OwnerKind, &m.OwnerID, &m.Removed); err != nil {
+			return nil, fmt.Errorf("catalog: search files: %w", err)
+		}
+		out = append(out, m)
+	}
+	return out, rows.Err()
 }

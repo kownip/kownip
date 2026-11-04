@@ -66,3 +66,24 @@ func CanSee(ctx context.Context, a Access, libraryID string) (bool, error) {
 	}
 	return visible(libraryID), nil
 }
+
+// VisibleLibraries is Visible as data, for callers that filter in SQL: all is
+// true when every library is visible, otherwise ids lists the visible ones
+// (none for a request with no signed-in user).
+func VisibleLibraries(ctx context.Context, a Access) (all bool, ids []string, err error) {
+	if a == nil {
+		return true, nil, nil
+	}
+	u, ok := UserFrom(ctx)
+	if !ok {
+		return false, nil, nil
+	}
+	if u.IsAdmin {
+		return true, nil, nil
+	}
+	ids, err = a.Libraries(ctx, u.ID)
+	if err != nil {
+		return false, nil, err
+	}
+	return false, ids, nil
+}

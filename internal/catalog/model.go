@@ -70,6 +70,8 @@ type Movie struct {
 	ProductionCountries []string
 	SpokenLanguages     []string
 	CollectionName      string
+	// CollectionID is the collection the movie belongs to, "" for none.
+	CollectionID string
 
 	// LockedFields names movies-table columns ("title", "overview", ...) that
 	// metadata refreshes must not overwrite.
@@ -100,7 +102,32 @@ type MovieUpdate struct {
 	ProductionCountries []string
 	SpokenLanguages     []string
 	CollectionName      string
-	MatchStatus         string
+	// Collection is the provider's collection for the movie, nil when the
+	// provider names none.
+	Collection  *CollectionRef
+	MatchStatus string
+}
+
+// CollectionRef names a collection as a provider does. ApplyMovieMetadata
+// turns it into a collections row of the movie's library.
+type CollectionRef struct {
+	Provider   string
+	ProviderID string
+	Name       string
+}
+
+// Collection is a provider's collection within one library.
+type Collection struct {
+	ID          string
+	LibraryID   string
+	Provider    string
+	ProviderID  string
+	Name        string
+	Overview    string
+	PosterURL   string
+	BackdropURL string
+	// ItemCount is the number of movies in the collection.
+	ItemCount int
 }
 
 // Series is a show. Seasons and episodes hang off it, and its provider-derived

@@ -251,9 +251,15 @@ var transcodeOrder = []struct {
 // transcodeVideoCodec is the only output codec vod's build accepts.
 const transcodeVideoCodec = "h264"
 
-// Select picks tracks and a packaging for info. canServe is usually the method
-// value of a vodengine.Engine, so the aliased types keep this package free of a
-// direct vod import.
+// Select picks tracks and a packaging for info, with no server-wide defaults.
+// See SelectWithDefaults for the arguments.
+func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, quality Quality, burn int, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) (Selection, error) {
+	return SelectWithDefaults(info, caps, profile, prefs, quality, burn, canServe, Defaults{})
+}
+
+// SelectWithDefaults picks tracks and a packaging for info. canServe is usually
+// the method value of a vodengine.Engine, so the aliased types keep this package
+// free of a direct vod import. d fills in what prefs leaves open: see Defaults.
 //
 // quality is the client's request: original tries a remux first and only
 // transcodes when no remux target is playable; a preset transcodes at that
@@ -265,7 +271,7 @@ const transcodeVideoCodec = "h264"
 // transcoded picture. Zero burns nothing. A burn always forces a transcode and,
 // unlike a quality preset, has no remux fallback: dropping the subtitle
 // silently is worse than a refusal. Unknown track numbers are ErrInvalidSubtitle.
-func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, quality Quality, burn int, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)) (Selection, error) {
+func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile ClientProfile, prefs Preferences, quality Quality, burn int, canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error), d Defaults) (Selection, error) {
 	if info == nil {
 		return Selection{}, errors.New("selection: nil MediaInfo")
 	}
@@ -278,6 +284,7 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 	if err := prefs.Validate(); err != nil {
 		return Selection{}, err
 	}
+	prefs = d.apply(prefs)
 	preset, forced, err := qualityPreset(quality)
 	if err != nil {
 		return Selection{}, err
@@ -287,7 +294,7 @@ func Select(info *vodengine.MediaInfo, caps vodengine.Capabilities, profile Clie
 	}
 
 	video := chooseVideo(info.Tracks, profile)
-	audio := chooseAudio(info.Tracks, prefs.AudioLanguages)
+	audio := chooseAudio(info.Tracks, prefs.AudioLanguages, !d.AudioNoDefaultTrack)
 	subtitle := chooseSubtitle(info.Tracks, audio, prefs)
 	if burn > 0 {
 		// The burned track is the selected subtitle, but vod refuses a Target
@@ -576,9 +583,9 @@ func chooseVideo(tracks []vodengine.Track, profile ClientProfile) int {
 }
 
 // chooseAudio tries the preferred languages in order, then the container's
-// default, then the first track. It intentionally ignores the codec: the
+// default when useDefault is set, then the first track. It intentionally ignores the codec: the
 // engine's verdict, not the client profile, decides whether audio is servable.
-func chooseAudio(tracks []vodengine.Track, languages []string) int {
+func chooseAudio(tracks []vodengine.Track, languages []string, useDefault bool) int {
 	var first, defaultTrack int
 	for i := range tracks {
 		t := &tracks[i]
@@ -601,7 +608,7 @@ func chooseAudio(tracks []vodengine.Track, languages []string) int {
 			}
 		}
 	}
-	if defaultTrack != 0 {
+	if useDefault && defaultTrack != 0 {
 		return defaultTrack
 	}
 	return first
@@ -619,6 +626,20 @@ func chooseSubtitle(tracks []vodengine.Track, audio int, prefs Preferences) int 
 		return 0
 	}
 	audioLanguage := languageOf(tracks, vodengine.TrackAudio, audio)
+
+	if mode == "foreign_only" {
+		// Subtitles only when the audio is not in a subtitle language. With no
+		// subtitle language there is nothing to match, so foreign_only stays off.
+		if len(prefs.SubtitleLanguages) == 0 {
+			return 0
+		}
+		for _, want := range prefs.SubtitleLanguages {
+			if normalizeLanguage(want) == audioLanguage {
+				return 0
+			}
+		}
+		mode = "on"
+	}
 
 	if mode == "forced" {
 		return firstSubtitle(tracks, func(t *vodengine.Track) bool {

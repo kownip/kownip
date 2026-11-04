@@ -110,6 +110,37 @@ func TestConfigListsEverySettingInRegistryOrder(t *testing.T) {
 	}
 }
 
+// TestNewLibraryFollowsScanIntervalSetting checks that a create request without
+// scan_interval_s takes MOSS_LIBRARY_SCAN_INTERVAL, and that an explicit value
+// still wins.
+func TestNewLibraryFollowsScanIntervalSetting(t *testing.T) {
+	srv, _ := newServer(t)
+
+	create := func(root, body string) float64 {
+		t.Helper()
+		rec, got := do(t, srv, "POST", "/api/v1/libraries", body)
+		if rec.Code != http.StatusCreated {
+			t.Fatalf("create %s = %d: %s", root, rec.Code, rec.Body.String())
+		}
+		return got["scan_interval_s"].(float64)
+	}
+
+	if got := create("/mock/manual", `{"name":"A","kind":"movies","root_path":"/mock/manual"}`); got != 0 {
+		t.Errorf("default scan_interval_s = %v, want 0 (manual)", got)
+	}
+
+	rec, _ := do(t, srv, "PATCH", "/api/v1/admin/config", `{"MOSS_LIBRARY_SCAN_INTERVAL":"1h"}`)
+	if rec.Code != http.StatusOK {
+		t.Fatalf("PATCH config = %d: %s", rec.Code, rec.Body.String())
+	}
+	if got := create("/mock/hourly", `{"name":"B","kind":"movies","root_path":"/mock/hourly"}`); got != 3600 {
+		t.Errorf("scan_interval_s after 1h setting = %v, want 3600", got)
+	}
+	if got := create("/mock/explicit", `{"name":"C","kind":"movies","root_path":"/mock/explicit","scan_interval_s":900}`); got != 900 {
+		t.Errorf("explicit scan_interval_s = %v, want 900", got)
+	}
+}
+
 func TestPatchConfigStoresAndResets(t *testing.T) {
 	srv, _ := newServer(t)
 

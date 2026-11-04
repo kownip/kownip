@@ -161,6 +161,11 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 	if _, err := tx.ExecContext(ctx, s.q("DELETE FROM libraries WHERE id = ?"), id); err != nil {
 		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 	}
+	if s.index != nil {
+		if err := s.index.DropLibrary(ctx, tx, id); err != nil {
+			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: search index: %w", err)
+		}
+	}
 	if err := tx.Commit(); err != nil {
 		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 	}

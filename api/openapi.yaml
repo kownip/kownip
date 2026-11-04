@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.25.0
+  version: 0.28.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -17,8 +17,9 @@ info:
 
     **Auth.** Every operation needs a signed-in user (`bearerAuth` or
     `cookieAuth`) and answers 401 `unauthenticated` without one, except those
-    marked `security: []`: the health check, `login`, `logout`, the setup
-    operations and the signed `/video/` link. `/metrics` keeps its own
+    marked `security: []`: the health check, the server information
+    (`/api/v1/server`), `login`, `logout`, the setup operations and the signed
+    `/video/` link. `/metrics` keeps its own
     `adminToken`, which is not enforced yet. Operations tagged only `admin`
     also need an administrator and answer 403 `forbidden` otherwise.
 
@@ -34,7 +35,8 @@ servers:
     description: |
       The address of this moss server. It is a deployment choice (`MOSS_HTTP_ADDR`
       and whatever sits in front of it), so set `scheme` and `host` for the
-      server you call.
+      server you call. No public host is known, so the default is the local
+      address; it is not a guess at where a server runs.
     variables:
       scheme:
         default: http
@@ -49,8 +51,10 @@ tags:
     description: Browsing and playback. For `nip-*` clients.
   - name: ops
     description: |
-      Unauthenticated or token-only endpoints for monitors. `/healthz` needs no
-      credentials; `/metrics` needs the `adminToken`.
+      Grouping for monitors, not a surface: the `admin` and `user` rule above
+      does not apply to it. It marks the endpoints a monitor calls without a
+      user session: `/healthz`, which needs no credentials, and `/metrics`,
+      which needs the `adminToken` (not enforced yet).
 security:
   - bearerAuth: []
   - cookieAuth: []
@@ -59,7 +63,9 @@ paths:
     get:
       operationId: getHealth
       summary: Health check
-      description: Pings the database. Needs no credentials.
+      description: |
+        Pings the database. Needs no credentials, and stays that way for the
+        life of v1: monitors and KOW may call it without signing in.
       tags: [admin, ops]
       security: []
       responses:
@@ -74,6 +80,25 @@ paths:
                   status: { type: string, const: ok }
         "503":
           $ref: "#/components/responses/Unhealthy"
+  /api/v1/server:
+    get:
+      operationId: getServerInfo
+      summary: Server name, version and spec version
+      description: |
+        What a client shows before anyone signs in. `name` is the
+        `MOSS_SERVER_NAME` setting, an empty string when it is unset; a client
+        then shows `moss`. `version` is the moss build and `spec_version` the
+        version of this spec the server serves. Read-only: it says nothing
+        about libraries, users or the admin dashboard. It needs no credentials,
+        signed in or not.
+      tags: [admin, user]
+      security: []
+      responses:
+        "200":
+          description: The server information.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/ServerInfo" }
   /metrics:
     get:
       operationId: getMetrics
@@ -961,6 +986,73 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/libraries/{id}/collections:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listCollections
+      summary: List the collections of a library
+      description: |
+        Provider collections of a movies library (a film series), a page at a
+        time, ordered by name then id. Only collections holding at least
+        `min_items` movies are listed, so a one-film "collection" stays out.
+        A collection never spans libraries. The user must see the library; a
+        library they may not see answers 404.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: min_items
+          in: query
+          description: Collections with fewer movies are left out.
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 2 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Collection" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/collections/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getCollection
+      summary: Get a collection with its movies
+      description: |
+        One collection and its members, oldest release first (movies without a
+        release date last). `items` lists the movies; `item_count` is their
+        number. A collection the user cannot see (its library is hidden from
+        them) answers 404.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The collection.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CollectionDetail" }
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/movies/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1047,6 +1139,304 @@ paths:
               schema: { $ref: "#/components/schemas/Episode" }
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/search:
+    get:
+      operationId: search
+      summary: Search titles, episodes and libraries
+      description: |
+        Type-ahead and results-page search over what the caller may see:
+        movies, series and episodes that have been scanned and matched to
+        metadata and still have a file, plus libraries. Hits from libraries
+        the caller cannot see never appear, and neither cursors nor anything
+        else counts them. There are no totals; page with `next_cursor`.
+
+        Matching is by word prefix, folded for case and accents (`amelie`
+        finds Amélie, `bat` finds Batman but `atma` does not), and a title's
+        hyphenated or dotted words also match written together (`spiderman`
+        finds Spider-Man). Every word of `q` must match. Text is plain: no
+        operators, and quotes or symbols are ignored. `S02E03` (any case,
+        optional space) restricts the hits to that episode number, and the
+        remaining words then also match the series title. A 4-digit year in
+        `q` ranks titles of that year first. Typos are not tolerated.
+        CJK and Thai text matches only at the start of a run of characters.
+
+        Order: `tier` (`exact` title, `title_prefix`, `word_prefix` of the
+        title, then `other` fields), then movies and series before
+        episodes, then a matching year, then relevance, then sort title.
+        Libraries always come after every title. Relevance statistics are
+        computed over the whole index, including titles the caller cannot
+        see; this affects order only.
+
+        Stored metadata of titles no library holds (from `searchOnline`) is
+        searched too, as `discovery` hits after the owned hits of each tier. A
+        title held by a library the caller can see appears once, as that
+        library's hit; one held only by hidden libraries is a plain discovery
+        hit. `library_id` returns owned hits only.
+
+        Entries of the user settings registry (`listUserSettings`) come last,
+        as `kind: setting`, matched on name and label, then description, with
+        typos tolerated.
+
+        Build links from `kind` and `id` (and `parent.id` for an episode):
+        `getMovie`, `getSeries`, `getEpisode`, `getLibrary`,
+        `getTitleMetadata` for discovery hits.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          description: The search text, 1 to 200 characters; blank is `invalid_query`.
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: kind
+          in: query
+          description: |
+            Only return these kinds: repeat the parameter or separate with
+            commas. Kinds this server does not know return no hits instead of
+            an error, so a client may ask for kinds added later.
+          style: form
+          explode: true
+          schema:
+            type: array
+            items: { type: string, examples: [movie, series, episode, library, setting] }
+        - name: library_id
+          in: query
+          description: Only return hits from this library. An unknown or hidden library returns no hits.
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 50, default: 20 }
+        - $ref: "#/components/parameters/Cursor"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page of hits, best first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SearchHit" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/admin/search/reindex:
+    post:
+      operationId: reindexSearch
+      summary: Rebuild the search index
+      description: |
+        Starts a job (kind `reindex`, key `search`) that rebuilds the search
+        index from the catalog and returns at once. The index is kept up to
+        date by every catalog write and rebuilt automatically when its
+        shape changes after an upgrade, so this is a repair tool. Searches
+        keep using the old index until the rebuild finishes. `progress` and
+        `result` are `{"done", "total"}` index entries.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Rebuild started.
+          headers:
+            Location:
+              description: URL of the job.
+              schema: { type: string }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "409":
+          $ref: "#/components/responses/AlreadyRunning"
+        "503":
+          $ref: "#/components/responses/ShuttingDown"
+  /api/v1/search/online:
+    get:
+      operationId: searchOnline
+      summary: Search the metadata providers
+      description: |
+        Asks every configured metadata provider (TMDB today) for `q`, stores
+        every result as a `titles_metadata` row, and answers once all of them
+        have replied. Type-ahead (`search`) never calls the providers; this
+        runs only when a user asks to search online. Results already held by a
+        library the caller can see come back as that library's hit; the rest
+        are `discovery` hits, which `search` finds afterwards without asking
+        the providers again.
+
+        The same query (per provider, kind and year) is answered from memory
+        for 10 minutes. Users who are not administrators need online search
+        allowed (`admin.settings.search.online_for_users`, on by default) and
+        are limited to `admin.settings.search.online_per_minute` provider
+        requests a minute; answers from memory do not count.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: kind
+          in: query
+          description: "`movie`, `series` or both (repeat or comma separate). Default both."
+          style: form
+          explode: true
+          schema: { type: array, items: { type: string, enum: [movie, series] } }
+        - name: year
+          in: query
+          schema: { type: integer, minimum: 1800, maximum: 2200 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The providers' results, most popular first.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, providers]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/SearchHit" }
+                  providers:
+                    type: array
+                    items: { $ref: "#/components/schemas/ProviderStatus" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "403":
+          description: Online search is turned off for users (`online_search_disabled`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: The per-user limit is reached (`rate_limited`); wait `Retry-After` seconds.
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "502":
+          description: Every provider failed (`provider_error`); `details` lists them as `ProviderStatus`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "503":
+          description: No metadata provider is configured (`no_providers`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/metadata/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getTitleMetadata
+      summary: Get stored title metadata
+      description: |
+        One `titles_metadata` row: a movie, series, season or episode as its
+        provider describes it, held by no library. Any signed-in user may open
+        it. `library_items` lists the library items linked to it in libraries
+        the caller can see, and nothing about hidden ones.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The row.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TitleMetadata" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/me/settings:
+    get:
+      operationId: listUserSettings
+      summary: List the user settings registry
+      description: |
+        Every user setting (`user.settings.*`), with its label, description
+        and client page, and whether the signed-in user has stored a value.
+        Read and write values with `getPreference` and `putPreference`, by
+        `key` or by `name`.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The registry.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/UserSetting" }
+  /api/v1/admin/search:
+    get:
+      operationId: adminSearch
+      summary: Search the admin site
+      description: |
+        The admin site's search, separate from `search`. It finds admin pages
+        and settings (name and label, then description, typos tolerated;
+        values are never searched), files by their path in the library,
+        users, roles and jobs. Hits come grouped by kind in this order:
+        `page`, `setting`, `user`, `role`, `file`, `job`, at most `limit` of
+        each. There is no cursor.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: q
+          in: query
+          required: true
+          schema: { type: string, minLength: 1, maxLength: 200 }
+        - name: kind
+          in: query
+          description: Only these kinds (repeat or comma separate); unknown kinds return nothing.
+          style: form
+          explode: true
+          schema: { type: array, items: { type: string, examples: [page, setting, user, role, file, job] } }
+        - name: limit
+          in: query
+          description: Hits per kind.
+          schema: { type: integer, minimum: 1, maximum: 50, default: 8 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The hits.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/AdminSearchHit" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /images/movies/{id}/poster:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1268,6 +1658,120 @@ paths:
           description: Cleared, or nothing was stored.
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/me/preferences/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: |
+          The preference: `subtitle-style`, `appearance`
+          (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
+          in the same document), `audio-language` or
+          `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
+          the playback document. The user settings registry names
+          (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
+          see `listUserSettings`) are accepted as aliases. Any other key answers 404
+          `unknown_preference`.
+
+          `playback` is one document for the playback settings:
+          `{"version": 1, "audio": {"language": "ja"}, "subtitles": {"mode": "foreign_only", "language": "en"}, "autoplay_next_episode": true}`.
+          It is opaque except for the three fields moss reads when it picks
+          tracks for playback: `audio.language`, `subtitles.mode` and
+          `subtitles.language`. Those are the only fields moss acts on. Every
+          other field, including `autoplay_next_episode`, is read by clients, not
+          moss. Each field is optional.
+          - `audio.language` and `subtitles.language`: an ISO 639 code, or
+            `original`, the language of the file's default audio track (no
+            language when the file has none).
+          - `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the
+            chosen audio is not in `subtitles.language`; with no language they
+            stay off) or `always`.
+          Playback takes the request's own `preferences` first, then this
+          document field by field, then the older `audio-language` and
+          `subtitle-language` keys for a language the document leaves out, then
+          the server defaults. A document moss cannot read (not an object, a
+          field of the wrong type or value, or no `version` of at least 1) is
+          ignored by playback, which uses the next source instead.
+        schema: { type: string, examples: [subtitle-style, audio-language, playback, user.settings.playback.audio_language] }
+    get:
+      operationId: getPreference
+      summary: Get one of the signed-in user's preferences
+      description: |
+        The document the user saved under `key`, so it follows them to any
+        device. moss returns it as it was saved and does not read inside it.
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The stored preference.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preference" }
+        "404":
+          description: Unknown key (`unknown_preference`) or nothing stored yet (`no_preference`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    put:
+      operationId: putPreference
+      summary: Save one of the signed-in user's preferences
+      description: |
+        Replaces what was stored. `value` must be a JSON object with a
+        whole-number `version` of at least 1, and no larger than 8 KiB for
+        `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
+        for the language keys. moss checks only that; the client that owns the
+        document defines the rest, so the shape can change without a moss
+        release. The fields of `playback` that moss reads are described on the
+        `key` parameter; moss does not check their values when it stores them,
+        and playback ignores a document whose fields it cannot use.
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/PreferenceUpdate" }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The stored preference.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Preference" }
+        "400":
+          description: Not a JSON object with a version (`invalid_preference`), too large, or malformed JSON.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "404":
+          description: Unknown key (`unknown_preference`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+    delete:
+      operationId: deletePreference
+      summary: Clear one of the signed-in user's preferences
+      tags: [admin, user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "204":
+          description: Cleared, or nothing was stored.
+        "404":
+          description: Unknown key (`unknown_preference`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/continue-watching:
     get:
       operationId: listContinueWatching
@@ -2006,8 +2510,14 @@ components:
         is_admin: { type: boolean }
     AdminUser:
       type: object
-      description: A user as an administrator sees it. Never carries credentials.
-      required: [id, username, display_name, is_admin, disabled, created_at, updated_at]
+      description: |
+        A user as an administrator sees it. Never carries credentials.
+        `last_seen_at` is the newest `last_seen_at` of the user's sessions
+        (revoked ones included), null if the user never signed in. `role_ids`
+        and `library_ids` are the direct grants: a role's libraries reach the
+        user through the role, not here. A user with no role and no grant sees
+        no library (default deny).
+      required: [id, username, display_name, is_admin, disabled, created_at, updated_at, last_seen_at, role_ids, library_ids]
       properties:
         id: { type: string }
         username: { type: string }
@@ -2016,13 +2526,21 @@ components:
         disabled: { type: boolean }
         created_at: { type: string, format: date-time }
         updated_at: { type: string, format: date-time }
+        last_seen_at: { type: [string, "null"], format: date-time }
+        role_ids: { type: array, items: { type: string } }
+        library_ids: { type: array, items: { type: string } }
     Role:
       type: object
-      required: [id, name, created_at]
+      description: |
+        A named group of users. `member_count` is the users holding the role;
+        `library_ids` are the libraries granted to it.
+      required: [id, name, created_at, member_count, library_ids]
       properties:
         id: { type: string }
         name: { type: string }
         created_at: { type: string, format: date-time }
+        member_count: { type: integer, minimum: 0 }
+        library_ids: { type: array, items: { type: string } }
     UserRoles:
       type: object
       required: [role_ids]
@@ -2098,7 +2616,12 @@ components:
         name: { type: string, minLength: 1, maxLength: 200 }
         kind: { type: string, enum: [movies, shows] }
         root_path: { type: string, description: Absolute path to an existing directory. }
-        scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
+        scan_interval_s:
+          description: |
+            Left out, the library gets the server's default for new libraries
+            (`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).
+            Sent as 0, it gets manual scans whatever the default is.
+          allOf: [{ $ref: "#/components/schemas/ScanInterval" }]
     LibraryPatch:
       type: object
       description: |
@@ -2132,7 +2655,11 @@ components:
         reported in `result.failed` / `result.failed_total` and do not change
         the state, so a scan in which every file failed is still `completed`;
         `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
-        the scan went. Only a fatal error fails a job. `failed` means the job
+        the scan went. `ok` means no failure; `partial` means some failed and
+        some succeeded; `all_failed` means `failed_total` is above zero and no
+        file succeeded. A scan that only hit walk errors and handled no file
+        is `all_failed` too. Clients show failed files from the result, not
+        from the state. Only a fatal error fails a job. `failed` means the job
         itself could not run to the end (an error such as a missing root, or a
         crash). `canceled` means the job was canceled before or while running.
 
@@ -2157,11 +2684,12 @@ components:
         kind:
           type: string
           description: |
-            `scan` and `metadata` today. `progress` and `result` follow the kind.
-          enum: [scan, metadata]
+            `scan`, `metadata` and `reindex` (search index rebuild).
+            `progress` and `result` follow the kind.
+          enum: [scan, metadata, reindex]
         key:
           type: string
-          description: What the job runs on, the library id for both kinds.
+          description: What the job runs on, the library id for `scan` and `metadata`, `search` for `reindex`.
         state:
           type: string
           description: |
@@ -2272,12 +2800,20 @@ components:
     ConfigSetting:
       type: object
       description: One setting.
-      required: [key, type, source, writable, advanced, restart_required, description]
+      required: [key, name, label, page, type, source, writable, advanced, restart_required, description]
       properties:
         key:
           type: string
           description: The environment variable name, for example `MOSS_JOB_CONCURRENCY`. It is also the key in `ConfigPatch`.
           examples: [MOSS_JOB_CONCURRENCY]
+        name:
+          type: string
+          description: |
+            The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
+            accepts it as an alias of `key`; the admin search finds settings by it.
+          examples: [admin.settings.jobs.concurrency]
+        label: { type: string, description: The setting's short title. }
+        page: { type: string, description: "The admin settings page it belongs to, for example `jobs`." }
         type:
           type: string
           enum: [integer, string, duration, enum, path, secret]
@@ -2313,8 +2849,9 @@ components:
           description: |
             Whether a settings screen should hide this key until the person
             asks for advanced settings. False for the few keys an operator
-            changes in normal use (the metadata key, the transcode work folder
-            and the stream limit); true for the rest. A client that does not
+            changes in normal use (the metadata key, the transcode work folder,
+            the stream limit, the server name, the playback and metadata
+            defaults and the default scan interval); true for the rest. A client that does not
             know a key should still follow this flag.
         restart_required:
           type: boolean
@@ -2322,6 +2859,9 @@ components:
         minimum:
           type: integer
           description: Only on `integer` rows. The smallest accepted value.
+        maximum:
+          type: integer
+          description: Only on `integer` rows that have a ceiling. The largest accepted value.
         options:
           type: array
           items: { type: string }
@@ -2334,6 +2874,19 @@ components:
       description: |
         A partial set of writable settings. Send only the keys to change. `null`
         resets a key to its environment value or default.
+
+        The playback defaults (`MOSS_SUBTITLE_DEFAULT_LANGUAGE`,
+        `MOSS_SUBTITLE_DEFAULT_MODE`, `MOSS_AUDIO_DEFAULT_LANGUAGE`,
+        `MOSS_AUDIO_USE_DEFAULT_TRACK`, `MOSS_RESUME_MIN_PERCENT`,
+        `MOSS_RESUME_MAX_PERCENT`) apply at once. They are defaults only:
+        a playback request that names its own `preferences` (`subtitle_mode`,
+        `audio_languages`, `subtitle_languages`) overrides the track defaults,
+        and an omitted `subtitle_mode` takes `MOSS_SUBTITLE_DEFAULT_MODE`. The
+        resume and watched percentages change how `/items/{id}/progress` and
+        playback start read a title's saved position. A signed-in user's saved
+        `playback` document and their `audio-language` and `subtitle-language`
+        preferences (`/me/preferences/{key}`) override these defaults for that
+        user, field by field. A request's own `preferences` override both.
       additionalProperties: false
       minProperties: 1
       properties:
@@ -2359,6 +2912,40 @@ components:
         MOSS_PLAYBACK_LINK_TTL:
           type: [string, "null"]
           description: How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change.
+        MOSS_SUBTITLE_DEFAULT_LANGUAGE:
+          type: [string, "null"]
+          description: ISO 639-1 language for subtitles when a request names none; `none` for no language.
+        MOSS_SUBTITLE_DEFAULT_MODE:
+          type: [string, "null"]
+          enum: [off, forced_only, foreign_only, always, null]
+          description: |
+            When subtitles show by default. `off`; `forced_only` for forced
+            subtitles in the audio language; `foreign_only` when the audio is not in
+            the subtitle language (no subtitle language means off); `always`.
+        MOSS_AUDIO_DEFAULT_LANGUAGE:
+          type: [string, "null"]
+          description: ISO 639-1 language for audio when a request names none; `none` for no language.
+        MOSS_AUDIO_USE_DEFAULT_TRACK:
+          type: [string, "null"]
+          enum: ["true", "false", null]
+          description: When no preferred language matches, take the file's default audio track (`true`) or the first audio track (`false`).
+        MOSS_RESUME_MIN_PERCENT:
+          type: [integer, "null"]
+          minimum: 0
+          maximum: 100
+          description: A title resumes only from a saved position at least this percent of its length. 0 resumes any position.
+        MOSS_RESUME_MAX_PERCENT:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 100
+          description: A position at or above this percent of the length counts as watched.
+        MOSS_SERVER_NAME:
+          type: [string, "null"]
+          description: The name of this server, shown on the admin dashboard. Empty for none.
+        MOSS_LIBRARY_SCAN_INTERVAL:
+          type: [string, "null"]
+          enum: [manual, 15m, 1h, 6h, 24h, null]
+          description: The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs.
     ScanResult:
       type: object
       description: |
@@ -2505,6 +3092,159 @@ components:
       type: object
       description: Provider name to id, for example `tmdb`.
       additionalProperties: { type: string }
+    SearchHit:
+      type: object
+      description: |
+        One search hit. `subtitle` is a ready-made second line (year and
+        library, or series and `S01E04`). `library_id` and `library_name`
+        are always a library the caller can see. `snippet` is present when
+        the match is outside the title (`matched` is not `title`): a short
+        excerpt of that field, split into segments with the matching words
+        marked.
+      required: [kind, id, title, subtitle, tier, matched]
+      properties:
+        kind:
+          type: string
+          description: |
+            More kinds may be added; skip hits of kinds you do not know.
+            `setting` hits are entries of the user settings registry: `id` is the
+            setting's `name`.
+          examples: [movie, series, episode, library, setting]
+        id: { type: string }
+        title: { type: string }
+        subtitle: { type: string }
+        year: { type: integer }
+        season_number: { type: integer, description: Episodes only. }
+        episode_number: { type: integer, description: Episodes only. }
+        library_id: { type: string }
+        library_name: { type: string }
+        parent:
+          type: object
+          description: The series of an episode.
+          required: [id, title]
+          properties:
+            id: { type: string }
+            title: { type: string }
+        poster_url:
+          type: string
+          description: |
+            Artwork for the hit: the poster of a movie or series, the thumb of
+            an episode (or its series poster when it has none). Absent when
+            there is none.
+        discovery:
+          type: boolean
+          description: |
+            True for a title no library the caller can see holds (a stored
+            `titles_metadata` row): `id` is that row (`getTitleMetadata`), there
+            is no `library_id`, and `poster_url` is the provider's absolute URL.
+            It says nothing about what the server holds.
+        provider: { type: string, description: "Discovery hits only, for example `tmdb`." }
+        provider_id: { type: string, description: Discovery hits only. }
+        tier:
+          type: string
+          enum: [exact, title_prefix, word_prefix, other]
+        matched:
+          type: string
+          description: |
+            The field the query matched: `title`, `original_title`, `alias`
+            (an alternative or translated title), `series`
+            (an episode's series, with `S01E02` queries), `tagline`,
+            `overview`, `genres`, `keywords`, `collection`, `companies`,
+            `networks` or `year`; for `setting` hits `label`, `name` or
+            `description`. More may be added.
+        snippet:
+          type: array
+          items: { $ref: "#/components/schemas/SnippetSegment" }
+    ProviderStatus:
+      type: object
+      required: [name, ok, cached, results]
+      properties:
+        name: { type: string, examples: [tmdb] }
+        ok: { type: boolean }
+        cached: { type: boolean, description: Answered from memory without asking the provider. }
+        results: { type: integer }
+        error: { type: string, description: "Why the provider did not answer, for example `not configured`." }
+    TitleMetadata:
+      type: object
+      required: [id, kind, provider, provider_id, title, genres, keywords, production_companies, networks, detailed, fetched_at, aliases, library_items]
+      properties:
+        id: { type: string }
+        kind: { type: string, enum: [movie, series, season, episode] }
+        provider: { type: string }
+        provider_id: { type: string, description: "Seasons and episodes: `<series id>/s<n>` and `<series id>/s<n>e<m>`." }
+        parent_id: { type: string, description: The series row of a season or episode. }
+        title: { type: string }
+        original_title: { type: string }
+        original_language: { type: string }
+        year: { type: integer }
+        date: { type: string, description: "Release, first air or air date." }
+        runtime_s: { type: integer }
+        status: { type: string }
+        overview: { type: string }
+        tagline: { type: string }
+        content_rating: { type: string }
+        genres: { type: array, items: { type: string } }
+        keywords: { type: array, items: { type: string } }
+        production_companies: { type: array, items: { type: string } }
+        networks: { type: array, items: { type: string } }
+        collection_name: { type: string }
+        season_number: { type: integer }
+        episode_number: { type: integer }
+        poster_url: { type: string, description: The provider's absolute image URL. }
+        detailed: { type: boolean, description: Filled from a details call rather than a search result. }
+        fetched_at: { type: string, format: date-time }
+        aliases:
+          type: array
+          items:
+            type: object
+            required: [text]
+            properties:
+              language: { type: string, description: Set for translated titles. }
+              country: { type: string, description: Set for alternative titles. }
+              type: { type: string }
+              text: { type: string }
+        library_items:
+          type: array
+          items:
+            type: object
+            required: [kind, id, library_id]
+            properties:
+              kind: { type: string, enum: [movie, series, episode] }
+              id: { type: string }
+              library_id: { type: string }
+    UserSetting:
+      type: object
+      required: [name, key, label, description, page, set]
+      properties:
+        name: { type: string, examples: [user.settings.playback.audio_language] }
+        key: { type: string, description: "The preference key, for example `audio-language`." }
+        label: { type: string }
+        description: { type: string }
+        page: { type: string, description: The client settings page that edits it. }
+        set: { type: boolean, description: The signed-in user has stored a value. }
+    AdminSearchHit:
+      type: object
+      required: [kind, id, title, subtitle, matched]
+      properties:
+        kind: { type: string, examples: [page, setting, user, role, file, job] }
+        id:
+          type: string
+          description: |
+            The registry name for pages and settings (`admin.pages.users`,
+            `admin.settings.jobs.concurrency`), otherwise the record's id.
+        title: { type: string }
+        subtitle: { type: string }
+        matched: { type: string, description: "`label`, `name`, `description`, `path`." }
+        page: { type: string, description: Pages and settings only. }
+        snippet:
+          type: array
+          items: { $ref: "#/components/schemas/SnippetSegment" }
+    SnippetSegment:
+      type: object
+      required: [text, match]
+      properties:
+        text: { type: string }
+        match: { type: boolean, description: True for the words that matched the query. }
     Title:
       description: >-
         One entry of `listTitles`. `kind` says which list-item shape it is.
@@ -2532,6 +3272,40 @@ components:
         poster_url: { type: string }
         playable: { type: boolean }
         added_at: { type: string, format: date-time }
+    Collection:
+      type: object
+      description: |
+        A provider's collection of movies within one library. `source` is
+        `provider` for now (manual collections are not built). Overview and
+        artwork are null until a provider supplies them; the TMDB collection
+        overview is not fetched yet.
+      required: [id, library_id, source, name, overview, poster_url, backdrop_url, item_count]
+      properties:
+        id: { type: string }
+        library_id: { type: string }
+        source: { type: string, enum: [provider] }
+        name: { type: string }
+        overview: { type: [string, "null"] }
+        poster_url: { type: [string, "null"] }
+        backdrop_url: { type: [string, "null"] }
+        item_count: { type: integer, minimum: 0 }
+    CollectionDetail:
+      allOf:
+        - $ref: "#/components/schemas/Collection"
+        - type: object
+          required: [items]
+          properties:
+            items:
+              type: array
+              description: The movies, oldest release first.
+              items:
+                type: object
+                required: [id, title, year, release_date]
+                properties:
+                  id: { type: string }
+                  title: { type: string }
+                  year: { type: [integer, "null"] }
+                  release_date: { type: [string, "null"] }
     Movie:
       type: object
       required:
@@ -2584,6 +3358,9 @@ components:
         production_countries: { $ref: "#/components/schemas/StringList" }
         spoken_languages: { $ref: "#/components/schemas/StringList" }
         collection_name: { type: string }
+        collection_id:
+          type: [string, "null"]
+          description: The id of the movie's collection (`getCollection`), null when the provider names none.
         match_status: { type: string, description: How the metadata match was made. }
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
@@ -2912,6 +3689,39 @@ components:
           oneOf:
             - type: "null"
             - $ref: "#/components/schemas/NextEpisode"
+    ServerInfo:
+      type: object
+      required: [name, version, spec_version]
+      properties:
+        name:
+          type: string
+          description: The `MOSS_SERVER_NAME` setting; empty when unset.
+        version: { type: string, description: "The moss build version, or `dev`." }
+        spec_version: { type: string, description: "info.version of the spec this server serves." }
+    Preference:
+      type: object
+      required: [key, value, updated_at]
+      properties:
+        key: { type: string }
+        value:
+          type: object
+          description: The saved document. It has a `version`; everything else belongs to the client.
+          required: [version]
+          properties:
+            version: { type: integer, minimum: 1 }
+          additionalProperties: true
+        updated_at: { type: string, format: date-time }
+    PreferenceUpdate:
+      type: object
+      additionalProperties: false
+      required: [value]
+      properties:
+        value:
+          type: object
+          required: [version]
+          properties:
+            version: { type: integer, minimum: 1 }
+          additionalProperties: true
     Progress:
       type: object
       required: [item_id, position_ms, duration_ms, watched, updated_at]
@@ -3145,8 +3955,11 @@ components:
         server:
           type: object
           description: The running binary. Always present.
-          required: [version, spec_version, uptime_s, started_at]
+          required: [name, version, spec_version, uptime_s, started_at]
           properties:
+            name:
+              type: string
+              description: "The server name from `MOSS_SERVER_NAME`; empty when none is set."
             version: { type: string, description: "Build version, or `dev`." }
             spec_version:
               type: string

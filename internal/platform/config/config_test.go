@@ -32,6 +32,16 @@ var allEnv = []string{
 	"MOSS_TRANSCODE_MAX_STREAMS",
 	"MOSS_JOB_CONCURRENCY",
 	"MOSS_JOB_LOG_ENTRIES",
+	"MOSS_SUBTITLE_DEFAULT_LANGUAGE",
+	"MOSS_SUBTITLE_DEFAULT_MODE",
+	"MOSS_AUDIO_DEFAULT_LANGUAGE",
+	"MOSS_AUDIO_USE_DEFAULT_TRACK",
+	"MOSS_RESUME_MIN_PERCENT",
+	"MOSS_RESUME_MAX_PERCENT",
+	"MOSS_SERVER_NAME",
+	"MOSS_LIBRARY_SCAN_INTERVAL",
+	"MOSS_METADATA_LANGUAGE",
+	"MOSS_METADATA_COUNTRY",
 	"MOSS_SIGNING_KEY",
 	"MOSS_SIGNING_KEY_FILE",
 	"MOSS_TMDB_API_KEY",
@@ -66,14 +76,17 @@ func TestLoad(t *testing.T) {
 				LogLevel:   "info",
 				SigningKey: secrets.New("secret"),
 
-				PlaybackLinkTTL:   DefaultPlaybackLinkTTL,
-				SessionIdle:       DefaultSessionIdle,
-				SessionDrop:       DefaultSessionDrop,
-				AuthSessionTTL:    DefaultAuthSessionTTL,
-				AuthSessionMaxAge: DefaultAuthSessionMaxAge,
-				TranscodeWorkDir:  filepath.Join("data", "transcode"),
-				JobConcurrency:    DefaultJobConcurrency,
-				JobLogEntries:     DefaultJobLogEntries,
+				PlaybackLinkTTL:       DefaultPlaybackLinkTTL,
+				SessionIdle:           DefaultSessionIdle,
+				SessionDrop:           DefaultSessionDrop,
+				AuthSessionTTL:        DefaultAuthSessionTTL,
+				AuthSessionMaxAge:     DefaultAuthSessionMaxAge,
+				TranscodeWorkDir:      filepath.Join("data", "transcode"),
+				JobConcurrency:        DefaultJobConcurrency,
+				JobLogEntries:         DefaultJobLogEntries,
+				SearchOnlinePerMinute: 10, SearchAliasLanguages: "en", SearchAliasCountries: "US", TitleMetadataMaxAge: DefaultTitleMetadataMaxAge,
+				SubtitleDefaultLanguage: "none", SubtitleDefaultMode: "off", AudioDefaultLanguage: "none", AudioUseDefaultTrack: true, ResumeMaxPercent: 90,
+				ServerName: "", LibraryScanInterval: "manual", MetadataLanguage: "en-US", MetadataCountry: "US",
 			},
 		},
 		{
@@ -116,7 +129,10 @@ func TestLoad(t *testing.T) {
 				TranscodeMaxStreams:    3,
 				JobConcurrency:         3,
 				JobLogEntries:          1000,
-				SigningKey:             secrets.New("secret"),
+				SearchOnlinePerMinute:  10, SearchAliasLanguages: "en", SearchAliasCountries: "US", TitleMetadataMaxAge: DefaultTitleMetadataMaxAge,
+				SubtitleDefaultLanguage: "none", SubtitleDefaultMode: "off", AudioDefaultLanguage: "none", AudioUseDefaultTrack: true, ResumeMaxPercent: 90,
+				ServerName: "", LibraryScanInterval: "manual", MetadataLanguage: "en-US", MetadataCountry: "US",
+				SigningKey: secrets.New("secret"),
 			},
 		},
 		{
@@ -128,21 +144,24 @@ func TestLoad(t *testing.T) {
 				"MOSS_COOKIE_SECURE":   "true",
 			},
 			want: Config{
-				HTTPAddr:          "127.0.0.1:8080",
-				DataDir:           "data",
-				DBDriver:          "sqlite",
-				DBDSN:             filepath.Join("data", "moss.db"),
-				LogLevel:          "info",
-				SigningKey:        secrets.New("secret"),
-				PlaybackLinkTTL:   DefaultPlaybackLinkTTL,
-				SessionIdle:       DefaultSessionIdle,
-				SessionDrop:       DefaultSessionDrop,
-				AuthSessionTTL:    time.Hour,
-				AuthSessionMaxAge: 2 * time.Hour,
-				CookieSecure:      true,
-				TranscodeWorkDir:  filepath.Join("data", "transcode"),
-				JobConcurrency:    DefaultJobConcurrency,
-				JobLogEntries:     DefaultJobLogEntries,
+				HTTPAddr:              "127.0.0.1:8080",
+				DataDir:               "data",
+				DBDriver:              "sqlite",
+				DBDSN:                 filepath.Join("data", "moss.db"),
+				LogLevel:              "info",
+				SigningKey:            secrets.New("secret"),
+				PlaybackLinkTTL:       DefaultPlaybackLinkTTL,
+				SessionIdle:           DefaultSessionIdle,
+				SessionDrop:           DefaultSessionDrop,
+				AuthSessionTTL:        time.Hour,
+				AuthSessionMaxAge:     2 * time.Hour,
+				CookieSecure:          true,
+				TranscodeWorkDir:      filepath.Join("data", "transcode"),
+				JobConcurrency:        DefaultJobConcurrency,
+				JobLogEntries:         DefaultJobLogEntries,
+				SearchOnlinePerMinute: 10, SearchAliasLanguages: "en", SearchAliasCountries: "US", TitleMetadataMaxAge: DefaultTitleMetadataMaxAge,
+				SubtitleDefaultLanguage: "none", SubtitleDefaultMode: "off", AudioDefaultLanguage: "none", AudioUseDefaultTrack: true, ResumeMaxPercent: 90,
+				ServerName: "", LibraryScanInterval: "manual", MetadataLanguage: "en-US", MetadataCountry: "US",
 			},
 		},
 		{
@@ -490,5 +509,51 @@ func TestSecretFileErrorsDoNotRevealContents(t *testing.T) {
 	}
 	if strings.Contains(err.Error(), "env-secret-value") || strings.Contains(err.Error(), "file-secret-value") {
 		t.Errorf("error leaked a secret: %v", err)
+	}
+}
+
+func TestLoadPlaybackDefaults(t *testing.T) {
+	base := map[string]string{"MOSS_SIGNING_KEY": "k"}
+	load := func(t *testing.T, env map[string]string) (Config, error) {
+		t.Helper()
+		for k, v := range base {
+			t.Setenv(k, v)
+		}
+		for k, v := range env {
+			t.Setenv(k, v)
+		}
+		return Load()
+	}
+
+	cfg, err := load(t, map[string]string{
+		"MOSS_SUBTITLE_DEFAULT_MODE": "always", "MOSS_SUBTITLE_DEFAULT_LANGUAGE": "fr",
+		"MOSS_AUDIO_USE_DEFAULT_TRACK": "false", "MOSS_RESUME_MIN_PERCENT": "5", "MOSS_RESUME_MAX_PERCENT": "95",
+	})
+	if err != nil {
+		t.Fatalf("Load: %v", err)
+	}
+	if cfg.SubtitleDefaultMode != "always" || cfg.SubtitleDefaultLanguage != "fr" || cfg.AudioUseDefaultTrack ||
+		cfg.ResumeMinPercent != 5 || cfg.ResumeMaxPercent != 95 {
+		t.Fatalf("playback defaults = %+v", cfg)
+	}
+
+	for _, env := range []map[string]string{
+		{"MOSS_SUBTITLE_DEFAULT_MODE": "sometimes"},
+		{"MOSS_AUDIO_USE_DEFAULT_TRACK": "maybe"},
+		{"MOSS_RESUME_MAX_PERCENT": "0"},
+		{"MOSS_RESUME_MAX_PERCENT": "101"},
+		{"MOSS_RESUME_MIN_PERCENT": "-1"},
+	} {
+		if _, err := load(t, env); err == nil {
+			t.Errorf("Load(%v) accepted an invalid value", env)
+		}
+	}
+}
+
+func TestScanIntervalSeconds(t *testing.T) {
+	for option, want := range map[string]int{"manual": 0, "15m": 900, "1h": 3600, "6h": 21600, "24h": 86400, "": 0} {
+		if got := ScanIntervalSeconds(option); got != want {
+			t.Errorf("ScanIntervalSeconds(%q) = %d, want %d", option, got, want)
+		}
 	}
 }

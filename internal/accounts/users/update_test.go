@@ -86,6 +86,51 @@ func TestUpdateRevokesSessions(t *testing.T) {
 	}
 }
 
+// TestDemotionEndsSessions: a demoted administrator is signed out at once, so
+// no session (cached or not) keeps the admin flag (search decision Q9).
+func TestDemotionEndsSessions(t *testing.T) {
+	ctx := context.Background()
+	service, _ := newService(t)
+	if _, err := service.Create(ctx, "root", "", testPassword, true); err != nil {
+		t.Fatal(err)
+	}
+	alice, err := service.Create(ctx, "alice", "", testPassword, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	s, err := service.CreateSession(ctx, alice.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, u, err := service.LookupSession(ctx, s.Token); err != nil || !u.IsAdmin {
+		t.Fatalf("session before demotion = %+v, %v", u, err)
+	}
+	// Changing something else keeps the session.
+	if _, err := service.Update(ctx, alice.ID, users.Update{IsAdmin: ptr(true), DisplayName: ptr("Alice")}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.LookupSession(ctx, s.Token); err != nil {
+		t.Fatalf("session after a no-op admin update = %v", err)
+	}
+	if _, err := service.Update(ctx, alice.ID, users.Update{IsAdmin: ptr(false)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.LookupSession(ctx, s.Token); !errors.Is(err, users.ErrNotFound) {
+		t.Errorf("session after demotion = %v, want ErrNotFound", err)
+	}
+	// Promotion does not sign anyone out.
+	s2, err := service.CreateSession(ctx, alice.ID, time.Hour)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err := service.Update(ctx, alice.ID, users.Update{IsAdmin: ptr(true)}); err != nil {
+		t.Fatal(err)
+	}
+	if _, _, err := service.LookupSession(ctx, s2.Token); err != nil {
+		t.Errorf("session after promotion = %v, want kept", err)
+	}
+}
+
 func TestChangePasswordKeepsOnlyTheCurrentSession(t *testing.T) {
 	ctx := context.Background()
 	service, _ := newService(t)

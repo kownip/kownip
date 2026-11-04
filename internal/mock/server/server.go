@@ -21,7 +21,7 @@ import (
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this mock
 // serves.
-const SpecVersion = "0.14.0"
+const SpecVersion = "0.28.0"
 
 // Server is the mock HTTP handler.
 type Server struct {
@@ -42,6 +42,11 @@ type Server struct {
 
 	// settings is the fake settings state, rebuilt when the scenario changes.
 	settings mockSettings
+
+	// prefs holds the saved preferences by key. The mock has one person, so
+	// there is no per-user split; it lives for the process, not the scenario.
+	prefMu sync.Mutex
+	prefs  map[string]storedPreference
 
 	// Jobs run on the real runner with fake functions, so queueing, pausing
 	// and streaming behave exactly as in moss.
@@ -116,6 +121,7 @@ func (s *Server) Close() { s.runner.Close() }
 // can pin the whole surface.
 func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /healthz", api.Handle(s.health, s.log))
+	r.Handle("GET /api/v1/server", api.Handle(s.serverInfo, s.log))
 	r.Handle("GET /metrics", http.HandlerFunc(s.metrics))
 	r.Handle("GET /api/v1/admin/dashboard", api.Handle(s.dashboard, s.log))
 	r.Handle("GET /api/v1/admin/config", api.Handle(s.getConfig, s.log))
@@ -148,9 +154,17 @@ func (s *Server) Routes(r api.Router) {
 
 	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(s.listTitles, s.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(s.getMovie, s.log))
+	r.Handle("GET /api/v1/libraries/{id}/collections", api.Handle(s.listLibraryCollections, s.log))
+	r.Handle("GET /api/v1/collections/{id}", api.Handle(s.getCollection, s.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(s.getSeries, s.log))
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(s.listEpisodes, s.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(s.getEpisode, s.log))
+	r.Handle("GET /api/v1/search", api.Handle(s.search, s.log))
+	r.Handle("POST /api/v1/admin/search/reindex", api.Handle(s.reindexSearch, s.log))
+	r.Handle("GET /api/v1/search/online", api.Handle(s.searchOnline, s.log))
+	r.Handle("GET /api/v1/metadata/{id}", api.Handle(s.getTitleMetadata, s.log))
+	r.Handle("GET /api/v1/me/settings", api.Handle(s.listUserSettings, s.log))
+	r.Handle("GET /api/v1/admin/search", s.adminSearch())
 
 	r.Handle("GET /images/movies/{id}/poster", api.Handle(s.movieImage("poster"), s.log))
 	r.Handle("GET /images/movies/{id}/backdrop", api.Handle(s.movieImage("backdrop"), s.log))
@@ -164,6 +178,9 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("PUT /api/v1/items/{id}/progress", api.Handle(s.putProgress, s.log))
 	r.Handle("DELETE /api/v1/items/{id}/progress", api.Handle(s.deleteProgress, s.log))
 	r.Handle("GET /api/v1/continue-watching", api.Handle(s.listContinueWatching, s.log))
+	r.Handle("GET /api/v1/me/preferences/{key}", api.Handle(s.getPreference, s.log))
+	r.Handle("PUT /api/v1/me/preferences/{key}", api.Handle(s.putPreference, s.log))
+	r.Handle("DELETE /api/v1/me/preferences/{key}", api.Handle(s.deletePreference, s.log))
 	r.Handle("POST /api/v1/auth/login", api.Handle(s.login, s.log))
 	r.Handle("POST /api/v1/auth/logout", api.Handle(s.logout, s.log))
 	r.Handle("GET /api/v1/auth/me", api.Handle(s.me, s.log))
@@ -205,6 +222,13 @@ func (s *Server) Mux() *api.Mux { return s.handler.(*api.Mux) }
 
 func (s *Server) health(w http.ResponseWriter, _ *http.Request) error {
 	api.WriteJSON(w, http.StatusOK, map[string]string{"status": "ok"})
+	return nil
+}
+
+// serverInfo mirrors GET /api/v1/server. The mock has no MOSS_SERVER_NAME, so
+// the name is empty, as the mock dashboard reports it.
+func (s *Server) serverInfo(w http.ResponseWriter, _ *http.Request) error {
+	api.WriteJSON(w, http.StatusOK, map[string]string{"name": "", "version": "mock", "spec_version": SpecVersion})
 	return nil
 }
 
