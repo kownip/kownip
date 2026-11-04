@@ -1,7 +1,7 @@
 import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { useNavigate } from 'react-router'
 import {
-  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon,
+  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon,
   UsersIcon, clearRecentSearches, getConfig, mockMessage, placeOn, posterSrc, recentSearches, rememberSearch, searchHitPath,
   useAuth, useMagnifier, useToast, type SearchHit,
 } from '@kow/shared'
@@ -308,7 +308,7 @@ function ShortcutsGroup() {
       onPointerEnter={enter}
       onPointerLeave={leave}
     >
-      <NavBtn label="Personal shortcuts" icon={<CategoriesIcon on={locked} />} aria-pressed={locked} aria-expanded={open} onClick={() => setLocked((v) => !v)} />
+      <NavBtn label="Personal shortcuts" icon={<ShortcutsIcon on={locked} />} aria-pressed={locked} aria-expanded={open} onClick={() => setLocked((v) => !v)} />
       <div className="hm-shortcuts-more" inert={!open}>
         <span className="hm-shortcuts-label">Shortcuts</span>
         {shortcuts.filter((h) => h.pinned).slice(0, MAX_PINNED_SHORTCUTS).map((h) => (
@@ -342,7 +342,7 @@ export function TopBar() {
           {(close) => <Finder close={close} />}
         </Popover>
         <NavBtn label="Home" icon={<HomeIcon />} aria-current="page" />
-        <Popover trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<LibraryIcon />} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}>
+        <Popover trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<CategoriesIcon />} aria-haspopup="menu" aria-expanded={open} onClick={toggle} />}>
           {(close) => <BrowseMenu close={close} />}
         </Popover>
         <span className="hm-nav-sep" aria-hidden="true" />

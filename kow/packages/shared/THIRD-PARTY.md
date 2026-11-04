@@ -9,7 +9,10 @@ Some icons in `src/icons/` are copied from, or traced from, open icon sets and c
   `MiniPlayerIcon`, `PauseIcon`, `VolumeIcon`, `MutedIcon`, `FullscreenIcon`, `OpenPlayerIcon`.
 - **Tabler Icons** (MIT licence), https://tabler.io/icons. Copyright (c) 2020-2026 Paweł Kuna. Used for
   `SkipBackIcon`, `SkipForwardIcon`.
+- **Iconoir** (MIT licence), https://iconoir.com. Copyright (c) 2021 Luca Burgio. Used for `ShortcutsIcon`
+  (`apple-shortcuts`).
 
 ISC and MIT permit use, copying and modification, provided the copyright notice and the licence text stay with
 substantial copies. The full texts are at https://github.com/lucide-icons/lucide/blob/main/LICENSE and
-https://github.com/tabler/tabler-icons/blob/main/LICENSE.
+https://github.com/tabler/tabler-icons/blob/main/LICENSE and
+https://github.com/iconoir-icons/iconoir/blob/main/LICENSE.

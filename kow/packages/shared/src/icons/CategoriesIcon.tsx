@@ -1,7 +1,7 @@
 import { Icon, type IconProps } from './Icon'
 
-/** Four slightly rounded squares in a grid. Personal shortcuts, the saved groupings of titles. With `on`, the bottom right
-    square fills in (it grows from its centre; style `.cat-fill[data-on]` to animate). */
+/** Four slightly rounded squares in a grid. Browsing the libraries. With `on`, the bottom right square fills in
+    (it grows from its centre; style `.cat-fill[data-on]` to animate). */
 export function CategoriesIcon({ on = false, ...props }: IconProps & { on?: boolean }) {
   return (
     <Icon {...props}>
