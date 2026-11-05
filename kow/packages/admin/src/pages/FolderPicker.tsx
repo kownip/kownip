@@ -110,7 +110,14 @@ export function FolderPicker({ onChange, onPick, pickLabel }: FolderPickerProps)
           {listing.data.entries.length === 0 && <li className="drawer-note">No folders in here.</li>}
         </ul>
       )}
-      {listing.isPending && <p className="drawer-note">Loading…</p>}
+      {listing.isPending && (
+        // Placeholder rows instead of a word: they only fade in if the listing is slow, so a quick folder opens without a flash.
+        <ul className="folder-list folder-skeleton" aria-busy="true" aria-label="Loading folders">
+          {[62, 44, 54, 38].map((w) => (
+            <li key={w}><span style={{ width: `${w}%` }} /></li>
+          ))}
+        </ul>
+      )}
       {listing.data?.truncated && <p className="drawer-note">Only the first folders are listed. Type a path to go deeper.</p>}
       {onPick && pickLabel && (
         <div className="edit-actions">
