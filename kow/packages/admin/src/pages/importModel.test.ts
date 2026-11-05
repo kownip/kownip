@@ -1,6 +1,6 @@
 import { expect, test } from 'vitest'
 import type { LibraryImportCandidate } from '../api/client'
-import { DEFAULT_OPTIONS, confidenceLabel, finalName, importRequest, rowFor } from './importModel'
+import { DEFAULT_OPTIONS, confidenceLabel, foundText, finalName, importRequest, rowFor } from './importModel'
 
 const cand = (extra: Partial<LibraryImportCandidate> = {}): LibraryImportCandidate => ({
   name: 'tv', root_path: '/mnt/media/tv', kind: 'shows', confidence: 'high', reason: 'x',
@@ -44,4 +44,11 @@ test('confidence reads as words, and nothing without a guess', () => {
   expect(confidenceLabel(cand())).toBe('Sure')
   expect(confidenceLabel(cand({ confidence: 'low' }))).toBe('Unsure')
   expect(confidenceLabel(cand({ kind: null, confidence: undefined }))).toBeUndefined()
+})
+
+test('foundText says in a few words what a folder looks like', () => {
+  expect(foundText(cand({ kind: 'movies' }))).toBe('Folder matches Movies structure.')
+  expect(foundText(cand({ kind: 'shows', confidence: 'medium' }))).toBe('Probably Series structure.')
+  expect(foundText(cand({ confidence: 'low' }))).toBe('Mixed structure, so check the type.')
+  expect(foundText(cand({ kind: null, confidence: undefined, note: 'no video files found' }))).toBe('No video files found.')
 })

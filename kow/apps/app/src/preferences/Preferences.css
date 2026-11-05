@@ -91,3 +91,24 @@
 .pf-preview-panel .pf-design-body { gap: 32px; }
 @container (min-width: 760px) { .pf-preview-panel .pf-design-body { grid-template-columns: minmax(0, 1fr) 360px; } }
 .pf-preview-panel .pf-design-stage { top: 0; }
+
+/* The rail: the main tabs, and after a divider a second slider for the open tab's sub tabs. It widens to make room
+   (the sub part grows from nothing) and is only clipped while it moves, so the scrub lens is not cut off at rest. */
+.pf-rail { display: flex; width: max-content; max-width: 100%; border-radius: 999px; }
+.pf-rail-sub { display: grid; grid-template-columns: 0fr; min-width: 0; overflow: hidden; transition: grid-template-columns var(--dur-slow) var(--ease-in-out); }
+.pf-rail[data-open] .pf-rail-sub { grid-template-columns: 1fr; }
+.pf-rail[data-settled] .pf-rail-sub { overflow: visible; }
+.pf-rail-sub-in { display: flex; align-items: center; min-width: 0; }
+.pf-rail-div { flex: none; align-self: stretch; width: 1px; margin: 12px 4px; background: var(--mat-control-edge); }
+.pf-rail .kow-tabs { min-width: 0; }
+@media (max-width: 860px) {
+  .pf-rail { width: 100%; }
+  .pf-rail-sub { flex: 1 1 0; }
+  .pf-rail > .kow-tabs { width: auto; flex: none; }
+  .pf-rail .pf-rail-sub .kow-tabs { width: auto; flex: 1 1 0; }
+}
+@media (prefers-reduced-motion: reduce) { .pf-rail-sub { transition: none; overflow: visible; } }
+
+/* The body fades out and back in when the page changes (see SettingsTabs). Leaving is quicker and quieter than arriving. */
+.pf-fade { transition: opacity var(--dur-base) var(--ease-out), translate var(--dur-base) var(--ease-out); }
+.pf-fade[data-leaving] { opacity: 0; translate: 0 4px; transition-duration: var(--dur-fast); transition-timing-function: var(--ease-soft); }

@@ -25,6 +25,7 @@ export type SortKey =
   | 'size'
   | 'unmatched'
   | 'unprobed'
+  | 'added'
   | 'last'
   | 'progress'
   | 'state'
@@ -67,6 +68,10 @@ export function librarySortValue(row: LibraryRow, counts: Map<string, LibraryCou
       return row.lib.kind === 'shows' ? c?.seasons : undefined
     case 'size':
       return c?.size_bytes
+    case 'added': {
+      const t = Date.parse(row.lib.created_at)
+      return Number.isNaN(t) ? undefined : t
+    }
     case 'last': {
       if (!row.lib.last_scan_at) return undefined
       const t = Date.parse(row.lib.last_scan_at)

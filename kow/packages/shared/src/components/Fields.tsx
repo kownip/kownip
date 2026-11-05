@@ -66,7 +66,7 @@ export function Segmented({
     }
   }, [value, options])
   return (
-    <div className="kow-segmented" role="radiogroup" aria-label={label} ref={track} data-material="control" {...magnifier}>
+    <div className="kow-segmented" role="radiogroup" aria-label={label} ref={track} data-material="control" data-disabled={disabled || undefined} {...magnifier}>
       <i className="kow-segmented-pill" aria-hidden="true" />
       {options.map((option) => (
         <label key={option} data-option={option}>
@@ -83,6 +83,26 @@ export function Segmented({
       ))}
     </div>
   )
+}
+
+/** A tick box. It is a native checkbox (so Space, forms and screen readers work) with the drawn box on top: `--well`
+    with a `--control` hairline at rest, `--accent` with a `--ground` tick when checked or mixed. Pass `label` for a
+    box with text beside it (the whole row is the target); without it, give `aria-label` and wrap it in your own
+    label or row. `indeterminate` is for a parent of a partly chosen set. */
+export function Checkbox({
+  label, indeterminate = false, className, ...rest
+}: Omit<ComponentProps<'input'>, 'type' | 'children'> & { label?: string; indeterminate?: boolean }) {
+  const ref = useRef<HTMLInputElement>(null)
+  useLayoutEffect(() => { if (ref.current) ref.current.indeterminate = indeterminate }, [indeterminate])
+  const box = (
+    <span className={['kow-check', className].filter(Boolean).join(' ')}>
+      <input ref={ref} type="checkbox" {...rest} />
+      <span className="kow-check-box" aria-hidden="true">
+        <svg viewBox="0 0 16 16"><path className="kow-check-tick" d="M3.75 8.5l3 3 5.5-6.5" /><path className="kow-check-dash" d="M4.5 8h7" /></svg>
+      </span>
+    </span>
+  )
+  return label ? <label className="kow-check-row">{box}<span>{label}</span></label> : box
 }
 
 /** An on/off switch with its label. A button, so Space and Enter work natively. */

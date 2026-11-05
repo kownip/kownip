@@ -15,7 +15,10 @@ const GLIDE_MS = 560
     renders the panel and gives it `role="tabpanel"` with `id={tabPanelId(id)}`. Arrows, Home and End move. */
 export const tabPanelId = (id: string) => `tabpanel-${id}`
 
-export function Tabs({ label, tabs, value, onChange }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void }) {
+/** `onPreview`: while the capsule is dragged across the bar (press and hold, then move), the id of the tab it is over, and
+    `undefined` when the gesture ends, just before `onChange` for the tab it was released on.
+    `bare`: no capsule of its own (fill, border, margin), for a bar that sits inside a rail someone else draws. */
+export function Tabs({ label, tabs, value, onChange, onPreview, bare }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; onPreview?: (id: string | undefined) => void; bare?: boolean }) {
   const place = useRef<() => void>(() => undefined)
   const tabEls = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('[role="tab"]'))
   const list = useRef<HTMLDivElement>(null)
@@ -25,6 +28,7 @@ export function Tabs({ label, tabs, value, onChange }: { label: string; tabs: Ta
     stretchMax: 0.1,
     current: (bar) => bar.querySelector<HTMLElement>('[aria-selected="true"]') ?? undefined,
     gesture: (event) => (event.pointerType === 'touch' ? null : { vertical: false, slop: SLOP }),
+    onPreview: (tab) => onPreview?.(tab?.dataset.tab),
     onPick: (tab) => {
       if (tab.dataset.tab && tab.dataset.tab !== value) onChange(tab.dataset.tab)
       else place.current()
@@ -38,7 +42,8 @@ export function Tabs({ label, tabs, value, onChange }: { label: string; tabs: Ta
     if (!bar) return
     const place_ = () => {
       const tab = bar.querySelector<HTMLElement>('[aria-selected="true"]')
-      if (!tab) return
+      // While the lens is being dragged it owns these variables (a preview re-renders the page, and this runs again).
+      if (!tab || bar.hasAttribute('data-scrub')) return
       bar.style.setProperty('--tab-x', `${tab.offsetLeft}px`)
       bar.style.setProperty('--tab-w', `${tab.offsetWidth}px`)
       requestAnimationFrame(() => bar.setAttribute('data-ready', ''))
@@ -129,7 +134,7 @@ export function Tabs({ label, tabs, value, onChange }: { label: string; tabs: Ta
   }
 
   return (
-    <div className="kow-tabs" role="tablist" aria-label={label} ref={list} data-material="control"
+    <div className="kow-tabs" role="tablist" aria-label={label} ref={list} data-material={bare ? undefined : 'control'} data-bare={bare || undefined}
       {...magnifier}
     >
       <span className="kow-tab-pill" aria-hidden="true" />

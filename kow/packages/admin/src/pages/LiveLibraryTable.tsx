@@ -94,6 +94,13 @@ export const LIBRARY_COLUMNS: readonly LibraryColumnInfo[] = [
   { id: 'unmatched', header: 'Unmatched', defaultHidden: true, numeric: true, defaultWidth: 88, cellClassName: 'dim' },
   { id: 'unprobed', header: 'Not probed', defaultHidden: true, numeric: true, defaultWidth: 88, cellClassName: 'dim' },
   {
+    id: 'added',
+    header: 'Date added',
+    defaultWidth: 124,
+    cellClassName: 'last dim',
+    cellTitle: (row) => row.lib.created_at,
+  },
+  {
     id: 'last',
     header: 'Last scan',
     defaultWidth: 158,
@@ -211,6 +218,13 @@ const CELLS: Record<LiveColumnId, (ctx: ColumnContext) => Pick<LibraryColumn, 'r
   unprobed: ({ counts }) => ({
     sortValue: by(counts, 'unprobed'),
     render: (row) => <CountCell value={counts.get(row.lib.id)?.unprobed} />,
+  }),
+  added: ({ counts }) => ({
+    sortValue: by(counts, 'added'),
+    render: (row) => {
+      const d = new Date(row.lib.created_at)
+      return Number.isNaN(d.getTime()) ? <Dash /> : d.toLocaleDateString(undefined, { year: 'numeric', month: 'short', day: 'numeric' })
+    },
   }),
   last: ({ counts, now }) => ({
     sortValue: by(counts, 'last'),

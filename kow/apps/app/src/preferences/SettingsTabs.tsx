@@ -1,4 +1,4 @@
-import { Fragment } from 'react'
+import { Fragment, useEffect, useState } from 'react'
 import { useSearchParams } from 'react-router'
 import { Segmented, Surface, Switch, Tabs, tabPanelId } from '@kow/shared'
 import type { Row, Tab } from './plan'
@@ -62,18 +62,67 @@ export function SettingsSection({ tab }: { tab: Tab }) {
   )
 }
 
+/** How long the old body takes to fade out before the new one is drawn; keep in step with `--dur-fast`. */
+const FADE_MS = 150
+
 /** Tabs along the top, one section under them. The open tab is kept in the address (`?tab=subtitles`), so a refresh
-    or a shared link lands on it instead of the first tab. */
+    or a shared link lands on it instead of the first tab.
+    A tab with `sub` opens a second slider in the same rail, after a divider (`?tab=layout&sub=layout-home`): the main
+    tabs choose the area, the sub tabs choose the page type inside it. The rail widens to make room and narrows again
+    for a tab with none. */
 export function SettingsTabs({ label, tabs }: { label: string; tabs: Tab[] }) {
   const [params, setParams] = useSearchParams()
   const open = tabs.find((t) => t.id === params.get('tab')) ?? tabs[0]!
-  const setId = (id: string) => setParams((p) => { const next = new URLSearchParams(p); next.set('tab', id); return next }, { replace: true })
+  // Holding the pointer down and dragging over a slider previews what is under it before anything is chosen: over the main
+  // tabs the rail opens for that tab (and shuts over one with no sub tabs), over the sub tabs the page changes to that
+  // one. Letting go chooses it; a gesture that is cancelled leaves what was chosen.
+  const [over, setOver] = useState<string>()
+  const [overSub, setOverSub] = useState<string>()
+  const shown = (over ? tabs.find((t) => t.id === over) : undefined) ?? open
+  const subs = shown.sub
+  // What the slider rests on is what was chosen, not what is previewed: releasing on the previewed tab must still read as a change.
+  const rest = subs?.find((t) => t.id === (shown === open ? params.get('sub') : undefined)) ?? subs?.[0]
+  const sub = subs?.find((t) => t.id === overSub && shown === open) ?? rest
+  // The sub slider stays drawn while the rail narrows, so it can slide shut instead of vanishing.
+  const [last, setLast] = useState(subs)
+  if (subs && subs !== last) setLast(subs)
+  const [settled, setSettled] = useState(false)
+  const set = (key: 'tab' | 'sub') => (id: string) => setParams((p) => {
+    const next = new URLSearchParams(p)
+    next.set(key, id)
+    if (key === 'tab') next.delete('sub')
+    return next
+  }, { replace: true })
+  const panel = sub ?? shown
+  const [drawn, setDrawn] = useState(panel)
+  const calm = typeof window.matchMedia !== 'function' || window.matchMedia('(prefers-reduced-motion: reduce)').matches
+  // The body fades out, swaps while it is clear, and fades back in. A newer choice before it has swapped restarts the wait.
+  useEffect(() => {
+    if (calm || panel.id === drawn.id) return
+    const id = window.setTimeout(() => setDrawn(panel), FADE_MS)
+    return () => window.clearTimeout(id)
+  }, [panel, drawn.id, calm])
+  const body = calm ? panel : drawn
+  const leaving = body.id !== panel.id
+  const section = <div className="pf-fade" data-leaving={leaving || undefined}><SettingsSection key={body.id} tab={body} /></div>
   return (
     <>
       <div className="pf-tabbar">
-        <Tabs label={label} tabs={tabs.map((t) => ({ id: t.id, label: t.label }))} value={open.id} onChange={setId} />
+        <div className="pf-rail" data-material={last ? 'control' : undefined} data-open={subs ? '' : undefined} data-settled={subs && settled ? '' : undefined}>
+          <Tabs label={label} tabs={tabs.map((t) => ({ id: t.id, label: t.label }))} value={open.id} onChange={set('tab')} onPreview={setOver} bare={!!last} />
+          {last && (
+            <div className="pf-rail-sub" inert={!subs} onTransitionEnd={(e) => { if (e.target === e.currentTarget) setSettled(!!subs) }}>
+              <div className="pf-rail-sub-in" onTransitionStart={() => setSettled(false)}>
+                <span className="pf-rail-div" aria-hidden="true" />
+                <Tabs label={`${shown.label} pages`} tabs={last.map((t) => ({ id: t.id, label: t.label }))} value={rest?.id ?? last[0]!.id} onChange={set('sub')} onPreview={setOverSub} bare />
+              </div>
+            </div>
+          )}
+        </div>
       </div>
-      <SettingsSection key={open.id} tab={open} />
+      {open.sub ? (
+        <div role="tabpanel" id={tabPanelId(open.id)} aria-labelledby={`tab-${open.id}`}>{section}</div>
+      ) : section}
     </>
   )
 }

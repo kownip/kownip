@@ -16,11 +16,14 @@ export interface ConfirmDialogProps {
   pending?: boolean
   /** The confirm label while pending; defaults to the label followed by an ellipsis. */
   pendingLabel?: string
+  /** Keeps the confirm button (and Enter) inert until a second confirmation is given. */
+  confirmDisabled?: boolean
   /** Where focus goes when the opener is no longer in the page as the dialog closes. */
   returnFocus?: RefObject<HTMLElement | null>
 }
 
-/** A small centred dialog over the page or the drawer, with Cancel first and the confirm action last.
+/** A small centred dialog over the page or the drawer, with Cancel first and the confirm action last. Enter confirms and
+    Escape cancels while focus is on the dialog itself, which is where it opens.
     Block content is allowed (a list of names), so the body is a div, not a p. */
 export function ConfirmDialog({
   title,
@@ -32,6 +35,7 @@ export function ConfirmDialog({
   tone = 'default',
   pending = false,
   pendingLabel,
+  confirmDisabled = false,
   returnFocus,
 }: ConfirmDialogProps) {
   const dialog = useRef<HTMLDivElement>(null)
@@ -41,17 +45,21 @@ export function ConfirmDialog({
   const bodyId = useId()
   const returnTo = useRef<HTMLElement | null>(null)
   const cancelNow = useRef(onCancel)
+  const onConfirmNow = useRef(onConfirm)
   const fallbackTo = useRef(returnFocus)
 
   useEffect(() => {
     cancelNow.current = onCancel
+    onConfirmNow.current = onConfirm
     fallbackTo.current = returnFocus
   })
 
   useEffect(() => {
     const active = document.activeElement
     returnTo.current = active instanceof HTMLElement ? active : null
-    cancel.current?.focus()
+    // Focus rests on the dialog, not on Cancel: Enter then means yes and Escape means no, and a button the
+    // person Tabs to still does its own thing on Enter.
+    dialog.current?.focus()
     return () => {
       const back = returnTo.current
       // The opener can be gone by the time the dialog closes: a bulk remove clears the selection,
@@ -73,6 +81,13 @@ export function ConfirmDialog({
     if (e.key === 'Escape') {
       e.preventDefault()
       if (!pending) cancelNow.current()
+      return
+    }
+    if (e.key === 'Enter') {
+      if (!pending && !confirmDisabled && e.target === dialog.current) {
+        e.preventDefault()
+        onConfirmNow.current()
+      }
       return
     }
     if (e.key !== 'Tab') return
@@ -130,7 +145,7 @@ export function ConfirmDialog({
             ref={confirm}
             type="button"
             className={`btn${tone === 'danger' ? ' danger' : ' primary'}`}
-            disabled={pending}
+            disabled={pending || confirmDisabled}
             aria-busy={pending || undefined}
             onClick={onConfirm}
           >

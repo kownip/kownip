@@ -114,7 +114,7 @@ test('the recipe flips to opaque for the attribute and respects Off', () => {
   expect(css).toContain(':root[data-reduce-transparency="on"]')
   expect(css).toContain(':root:not([data-reduce-transparency="off"])')
   expect(css).not.toContain('@media (prefers-reduced-transparency: reduce) {\n  [data-material')
-  const chrome = SCAN_DIRS.flatMap(cssFiles).filter((file) => ['Backdrop.css', 'Header.css', 'Sidebar.css'].includes(basename(file)))
+  const chrome = SCAN_DIRS.flatMap(cssFiles).filter((file) => ['Backdrop.css', 'Header.css', 'Shell.css'].includes(basename(file)))
   expect(chrome.length, 'the chrome stylesheets are found').toBeGreaterThanOrEqual(3)
   for (const path of chrome) {
     const name = basename(path)

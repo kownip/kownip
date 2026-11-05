@@ -5,6 +5,23 @@ dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
 
 ## Contract
 
+> Update 2026-11-04: the library write scope (request 4 in `MOSS-REQUESTS.md`) is answered
+> in the pinned spec: `kind` and `root_path` are immutable (delete and recreate), deleting a
+> library removes its catalog rows and downloaded images but never files in the root, a
+> second scan or refresh answers 409 `already_running` with the active job in `details`, and
+> deleting while a job is active answers 409 `library_busy`. Finished jobs of a deleted
+> library may stay in the in-memory history.
+>
+> `ConfigSetting.advanced` (the basic/advanced split for Settings) is built
+> in moss and not yet in the pin (0.31.0); KOW can now drop its own list of basic keys.
+> Moss has built everything in requests 1 to 5 and 7 below
+> (spec 0.23.0, with `/admin/streams` and `/admin/metrics`) and search (0.27.0). KOW has
+> not yet wired disk free, metadata providers, Playing now or the CPU and bandwidth graph. The moss branch
+> `feat/kow-requests-batch` (0.28.0) adds user summary fields, playback and server defaults, per-user `playback` preferences (`foreign_only` subtitles, an autoplay field), the public `GET /api/v1/server`, collections, and (branch `feat/rows-24`, 0.29.0) cross-library titles, rows, ETag caching and
+> per-user shortcuts. All of it is merged to moss `main` (now 0.31.0), which also adds `/openapi.yaml`, `/openapi.json`,
+> `GET /api/v1/series/{id}/progress`, HDR and TrueHD details on tracks, `MOSS_WEB_DIR` (serves the app at `/app/`),
+> `GET /api/v1/admin/fs` and `GET /api/v1/collections`. KOW's pin was refreshed to 0.31.0 on 2026-11-04; typecheck, lint, tests and build pass.
+>
 > Update 2026-10-28: the pinned spec (`api/moss-openapi.yaml`, see `api/PIN.md`) is
 > `info.version` 0.6.0. `GET /api/v1/admin/dashboard` is implemented in moss,
 > including the `server` section (version, spec version, uptime, start time) and
@@ -57,12 +74,12 @@ Mark: **spec** (an operation exists today), **proposed** (only in the
 | Current activity (vod requests and loads) | `GET /api/v1/activity?limit=` | spec |
 | Everything above in one call | `GET /api/v1/admin/dashboard` | spec (implemented, 0.6.0) |
 | Library item counts (movies, series, files) | `library_counts` in the dashboard | spec (0.6.0) |
-| Resource figures (CPU, memory, disk free) | none; `/metrics` has only HTTP and job counters | missing |
+| Resource figures (memory, disk free) | `resources` in the dashboard | spec (0.23.0); KOW not wired |
 | Server version, uptime | `server` in the dashboard | spec (0.6.0) |
-| Metadata provider state (key set, last error) | none | missing |
+| Metadata provider state (key set, last error) | `metadata_providers` in the dashboard | spec (0.23.0); KOW not wired |
 | Items not yet matched or probed | `library_counts[].unmatched`, `unprobed` | spec (0.6.0) |
-| Playing now (who, what, direct play or transcode) | none; only recent request events | missing |
-| CPU and bandwidth over time | none; `/metrics` has no CPU or byte counter, and no history | missing |
+| Playing now (who, what, direct play or transcode) | `GET /api/v1/admin/streams` | spec (0.23.0); KOW not wired |
+| CPU and bandwidth over time | `GET /api/v1/admin/metrics` | spec (0.23.0); KOW not wired |
 
 `/metrics` is Prometheus text. The names found in moss are
 `moss_http_requests_total`, `moss_http_requests_in_flight`,
@@ -72,30 +89,13 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
 
 ## Requests to moss
 
-1. **Item counts. Done in 0.6.0** (`library_counts` in the dashboard, not on `Library`; the size aggregate, `queued` and scan-phase totals below are still open). Add `libraries[].counts` to the dashboard (and to
-   `Library`): movies or series, episodes, files, files not yet probed, items
-   with no metadata match. Why: the first thing an admin looks at is "is my
-   library there". The moss agent said the store has no count queries; they
-   need adding.
-   Also a **size aggregate** per library (total bytes), a **`queued` value for
-   `Job.state`**, and a **total for every scan phase** (`found` is the only count
-   while walking files), so the screen can show size, Queued and "x of y".
-2. **Version and uptime. Done in 0.6.0** (`server` section of the dashboard). `GET /api/v1/system` (or a `server` section of the
-   dashboard) with the moss version, the spec version it serves and uptime.
-   Why: KOW can show which moss it talks to and warn when the pinned spec is
-   older.
-3. **Resource figures.** A small `resources` section: process memory, data
-   directory disk free and total, and whether moss can see its library roots.
-   Say if moss cannot provide CPU. Why: disk full is the failure an admin most
-   needs to see. Do not invent these in KOW.
-4. **Metadata provider state.** Per provider: configured, last success, last
-   error. Why: "metadata refresh failed" has no explanation in the spec today.
-5. **Active streams.** A count and list of playback sessions currently open:
-   who is watching, what, and whether it is direct play (`mode: remux`) or a
-   transcode with its reason. Or a statement that moss cannot know. Why:
-   "current activity" from a 256-event ring is history, not "now". Auth is not
-   implemented, so "who" is `local` for everyone until users exist. Shape and
-   questions are in `MOSS-REQUESTS.md`, section 8.
+1. **Item counts, size, `queued`, phase totals. Done.** `library_counts` in the dashboard
+   (0.6.0), then `size_bytes`, `Job.state` `queued` and `phase_done` and `phase_total` on
+   progress (0.23.0). `listLibraries` still has no counts.
+2. **Version and uptime. Done in 0.6.0** (`server` section of the dashboard).
+3. **Resource figures. Done in 0.23.0** (`resources`, listed in `unavailable` when it fails).
+4. **Metadata provider state. Done in 0.23.0** (`metadata_providers`).
+5. **Active streams. Done in 0.23.0** (`/admin/streams`). "Who" is `local` until auth exists.
 6. **Spec fixes.**
    - `ActivityEvent.time` now declares `date-time` (done in 0.6.0).
    - `/healthz` is tagged `admin` and `ops`; say whether `ops` is a surface
@@ -105,17 +105,14 @@ browser is possible but is the wrong tool for a dashboard; prefer a JSON field.
    - Persisting jobs across restarts, or a field telling the client the
      history was cleared (`started_at` of moss), so the screen can say so.
 
-7. **Metrics history.** A ring of CPU and media-bandwidth samples served as
-   JSON (`GET /api/v1/admin/metrics?window=&step=`), for a line graph. Moss has
-   no CPU figure and no byte counter today, and `/metrics` is a single reading.
-   Shape and limits are in `MOSS-REQUESTS.md`, section 9.
+7. **Metrics history. Done in 0.23.0** (`/admin/metrics`).
 
 8. **Directory browser for the library root.** KOW's Add library drawer needs a
    directory on the server's filesystem, and the browser cannot see it.
    Proposed `GET /api/v1/admin/fs?path=`, directories only and read-only.
    Why: `POST /api/v1/libraries` requires an absolute path to an existing
    directory, so a typed path fails only after submit. Shape, errors and the
-   confinement decision are in `MOSS-REQUESTS.md`, section 10.
+   confinement decision are in `MOSS-REQUESTS.md`, section 10. Still open.
 
 ## Proposed dashboard endpoint: checks
 
@@ -133,11 +130,11 @@ health, libraries, jobs and activity.
 - **Size: bounded, except one field.** `jobs` and `activity` are capped at 50
   each by query parameter. `libraries` is unbounded but small. `Job.result.failed`
   in a scan result is a list of path and message with no cap, so a bad scan of a
-  big library could make the response large. Ask moss to cap it and add a
-  `failed_total`.
+  big library could make the response large. Moss now caps it
+  and reports `failed_total` (0.23.0).
 - **Cost on the server.** It does a database ping, a library query and two
   in-memory reads. Cheap enough to poll every few seconds. Moss should say the
-  minimum poll interval it expects.
+  minimum poll interval it expects. Still unanswered.
 
 ## Open
 

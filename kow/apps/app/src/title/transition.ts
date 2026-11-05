@@ -45,7 +45,7 @@ export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: str
     `returnName` as it renders, scrolls that card into view, and the browser morphs the hero into it. */
 export function closeTitle(navigate: NavigateFunction) {
   const to = () => (history.length > 1 ? navigate(-1) : navigate('/'))
-  if (!opened) { to(); return }
+  if (!opened) { inTransition(to); return } // no card to shrink into: still a transition, a fade, not a bare swap
   returning = opened
   opened = null
   const t = inTransition(to)

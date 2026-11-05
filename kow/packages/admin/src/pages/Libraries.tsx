@@ -18,6 +18,7 @@ import {
 } from '../api/hooks'
 import {
   ConfirmDialog,
+  Checkbox,
   AddIcon,
   ChevronIcon,
   CloseIcon,
@@ -25,7 +26,6 @@ import {
   ErrorIcon,
   FilterIcon,
   GearIcon,
-  LibraryIcon,
   RefreshIcon,
   ScanIcon,
   SelectAllIcon,
@@ -40,8 +40,7 @@ import {
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
-import { CreateLibraryDrawer } from './CreateLibraryDrawer'
-import { ImportLibrariesDrawer } from './ImportLibrariesDrawer'
+import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
 import { ActivityPanel, JobsPanel } from './LibraryPanels'
@@ -125,10 +124,10 @@ export function Libraries() {
   const [picked, setPicked] = useState<string | undefined>()
   const [open, setOpen] = useState<{ id: string; mode: DrawerMode } | null>(null)
   const [adding, setAdding] = useState(false)
-  const [importing, setImporting] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
   const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
   const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])
+  const [deleteFiles, setDeleteFiles] = useState(false)
   /** The row a shift range starts from, and the displayed order the table last reported. */
   const anchor = useRef<string | undefined>(undefined)
   const order = useRef<string[]>([])
@@ -287,10 +286,11 @@ export function Libraries() {
   const closeRemove = () => {
     setRemoveFailures([])
     setRemoveTargets([])
+    setDeleteFiles(false)
   }
 
   const confirmRemove = () => {
-    removeSelected.mutate(removeTargets, {
+    removeSelected.mutate({ ids: removeTargets, deleteFiles }, {
       onSuccess: (outcome) => {
         if (outcome.failed.length === 0) {
           closeRemove()
@@ -368,10 +368,15 @@ export function Libraries() {
     name: libs.find((lib) => lib.id === id)?.name ?? id,
   }))
   const removeCount = removeTargets.length
+  // Files can only be deleted where moss can write; one read-only library in the batch turns the option off.
+  const canDeleteFiles = removeTargets.every((id) => libs.find((lib) => lib.id === id)?.can_delete_files === true)
+  const deletingFiles = deleteFiles && canDeleteFiles
   const removeWord = libraryCount(removeCount)
   const removeSingle = removeScope === 'one' && removeCount === 1 ? removeItems[0]?.name : undefined
   const removeTitle = removeSingle ? `Remove ${removeSingle}?` : `Remove ${removeWord}?`
-  const removeLabel = removeSingle ? 'Remove library' : `Remove ${removeWord}`
+  const removeLabel = deletingFiles
+    ? 'Delete library and files'
+    : removeSingle ? 'Remove library' : `Remove ${removeWord}`
 
   const table = (items: LibraryRow[], skeleton = false) => (
     <LiveLibraryTable
@@ -522,15 +527,6 @@ export function Libraries() {
             <AddIcon />
             <Tip>Add library</Tip>
           </button>
-          <button
-            type="button"
-            className="icon-btn add-btn"
-            aria-label="Import libraries from a folder"
-            onClick={() => setImporting(true)}
-          >
-            <LibraryIcon />
-            <Tip>Import libraries from a folder</Tip>
-          </button>
         </ToolGroup>
         <ToolDivider />
         <ToolGroup>
@@ -652,7 +648,34 @@ export function Libraries() {
           <ul className="confirm-names">
             {removeItems.map((item) => <li key={item.id}>{item.name}</li>)}
           </ul>
-          <p>The libraries leave KOW and their files stop being tracked. The files on disk stay where they are.</p>
+          <p>
+            {deletingFiles
+              ? 'The library will be removed, and the files below it deleted from disk.'
+              : removeTargets.length === 1
+                ? 'The library will be removed, but its files on disk are not touched.'
+                : 'The libraries will be removed, but their files on disk are not touched.'}
+          </p>
+          <div className="confirm-option">
+            <Checkbox
+              checked={deletingFiles}
+              disabled={!canDeleteFiles || removeSelected.isPending}
+              onChange={(e) => setDeleteFiles(e.target.checked)}
+              label="Also delete the files from disk"
+            />
+            {!canDeleteFiles && (
+              <span className="field-hint">
+                {removeTargets.length === 1
+                  ? "Kownip can't write to this folder, so it can't delete the files."
+                  : "Kownip can't write to one of these folders, so it can't delete the files."}
+              </span>
+            )}
+          </div>
+          {deletingFiles && (
+            <div className="confirm-warning" role="alert">
+              <p>This can't be undone.</p>
+              <p>The video files Kownip has found in {removeTargets.length === 1 ? 'this library' : 'these libraries'} are deleted from disk, along with any folders they leave empty. Other files stay.</p>
+            </div>
+          )}
           {removeFailures.length > 0 && (
             <div className="confirm-error" role="alert">
               <p>Not removed:</p>
@@ -668,16 +691,10 @@ export function Libraries() {
         </ConfirmDialog>
       )}
 
-      {importing && (
-        <ImportLibrariesDrawer
-          onClose={() => setImporting(false)}
-          onImported={(n) => toast(`Added ${n} ${n === 1 ? 'library' : 'libraries'}.`)}
-        />
-      )}
-
       {adding && (
-        <CreateLibraryDrawer
+        <CreateLibraryWizard
           onClose={() => setAdding(false)}
+          onImported={(n) => toast(`Added ${n} ${n === 1 ? 'library' : 'libraries'}.`)}
           onCreated={(lib: Library) => {
             setAdding(false)
             toast(`Added ${lib.name}.`)

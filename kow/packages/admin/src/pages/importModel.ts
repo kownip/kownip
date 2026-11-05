@@ -33,7 +33,8 @@ export function rowFor(candidate: LibraryImportCandidate, edit: RowEdit | undefi
   const guessed = options.detect ? candidate.kind : null
   return {
     candidate,
-    selected: edit?.selected ?? candidate.recommended,
+    // A folder that is already a library cannot be added again.
+    selected: !candidate.existing_library && (edit?.selected ?? candidate.recommended),
     name: edit?.name ?? candidate.name,
     kind: edit?.kind ?? guessed ?? options.defaultKind,
   }
@@ -52,8 +53,22 @@ export function importRequest(rows: Row[], options: ImportOptions, scanIntervalS
   }
 }
 
-/** Short label for how sure moss is: nothing when it has no guess. */
-export function confidenceLabel(candidate: LibraryImportCandidate): string | undefined {
-  if (!candidate.kind || !candidate.confidence) return undefined
-  return candidate.confidence === 'high' ? 'Sure' : candidate.confidence === 'medium' ? 'Likely' : 'Unsure'
+/** Short word for how sure moss is: nothing when it has no guess. */
+export function confidenceWord(confidence: 'high' | 'medium' | 'low' | undefined): string | undefined {
+  return confidence === 'high' ? 'Sure' : confidence === 'medium' ? 'Likely' : confidence === 'low' ? 'Unsure' : undefined
+}
+
+export const confidenceLabel = (candidate: LibraryImportCandidate): string | undefined =>
+  candidate.kind ? confidenceWord(candidate.confidence) : undefined
+
+/** One short sentence on what moss found in a folder, for its row. The detector's own wording is the tooltip. */
+export function foundText(candidate: LibraryImportCandidate): string {
+  if (!candidate.kind) {
+    const note = candidate.note?.trim() || 'no video files found'
+    return `${note[0]!.toUpperCase()}${note.slice(1)}${/[.!?]$/.test(note) ? '' : '.'}`
+  }
+  const type = candidate.kind === 'shows' ? 'Series' : 'Movies'
+  if (candidate.confidence === 'high') return `Folder matches ${type} structure.`
+  if (candidate.confidence === 'medium') return `Probably ${type} structure.`
+  return 'Mixed structure, so check the type.'
 }

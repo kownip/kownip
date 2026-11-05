@@ -7,3 +7,9 @@ export type PlayFn = (item: { id: string; title: string; sub?: string; startMs?:
 export const PlayContext = createContext<PlayFn>(() => {})
 
 export const usePlay = () => useContext(PlayContext)
+
+/** The id of the stream the corner player is still loading (before its first picture), else null. Lets the button
+    that started it show the same ring the player shows. */
+export const PlayLoadingContext = createContext<string | null>(null)
+
+export const useLoadingId = () => useContext(PlayLoadingContext)

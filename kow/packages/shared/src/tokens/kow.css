@@ -53,6 +53,8 @@
   --glass-edge: rgba(255, 255, 255, 0.36);
   --sheen-rim: rgba(255, 255, 255, 0.34);     /* the pointer's light on a lit edge (materials/sheen.ts); kept subtle */
   --sheen-radius: 200px;                      /* how far the light reaches from the pointer */
+  --glass-row-hover: rgba(255, 255, 255, 0.07);     /* the pane under the pointer on an unpicked list row */
+  --sheen-rim-row: rgba(255, 255, 255, 0.28);   /* the brightest rim on a list row: dimmer than a large surface, so a stack of rows stays calm */
   --sheen-rim-large: rgba(255, 255, 255, 0.45); /* same, on large surfaces (tile, panel, sheet), where a thin faint edge goes unseen */
   --sheen-radius-large: 480px;
   --sheen-edge-large: 2px;
@@ -66,6 +68,18 @@
   --glass-heavy: rgba(18, 18, 18, 0.8);
   --glass-heavy-base: rgba(0, 0, 0, 0.72);
   --glass-heavy-blur: blur(56px) saturate(1.6);
+  /* the Preview is 80% of the window, so the drawer's near-black reads as a hole: lighter fill and dim, same blur */
+  --glass-stage: rgba(58, 58, 58, 0.36);
+  --glass-stage-base: rgba(0, 0, 0, 0.06);
+  /* Fills for components inside a stage panel (Preview): lit, see-through glass instead of dark wells. */
+  --stage-fill: rgba(255, 255, 255, 0.07);
+  --stage-fill-hover: rgba(255, 255, 255, 0.13);
+  --glass-select: rgba(255, 255, 255, 0.14);        /* a picked piece of glass inside a stage panel */
+  --glass-select-hover: rgba(255, 255, 255, 0.17);
+  --glass-edge-hover: rgba(255, 255, 255, 0.34);    /* the filled edge of glass that can be clicked */
+  --stage-well: rgba(255, 255, 255, 0.04);
+  --stage-ring: inset 0 0 0 1px rgba(255, 255, 255, 0.10), inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  --scrim-stage: rgba(0, 0, 0, 0.4);
   --scrim: rgba(0, 0, 0, 0.78);       /* the dim behind a drawer or a dialog: the page stays a shape, not a distraction */
   --shadow-float: 0 24px 64px rgba(0, 0, 0, 0.6);  /* a panel floating over the scrim */
   --well: rgba(0, 0, 0, 0.4);         /* nested row inside glass */

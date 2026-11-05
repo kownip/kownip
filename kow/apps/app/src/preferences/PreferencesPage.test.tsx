@@ -21,9 +21,9 @@ const renderAt = (path: string) => render(
   </QueryClientProvider>,
 )
 
-test('Appearance has Home, Layout, Library and Theme tabs, and Playback is its own page', () => {
+test('Appearance has Layout and Theme tabs, Layout has General, Home, Library and Title sub tabs, and Playback is its own page', () => {
   renderAt('/preferences/appearance')
-  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Home', 'Layout', 'Library', 'Theme'])
+  expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Layout', 'Theme', 'General', 'Home', 'Library', 'Title'])
   expect(screen.getAllByRole('link', { name: 'Playback' }).length).toBeGreaterThan(0)
 })
 
@@ -37,6 +37,8 @@ test('planned settings are disabled and marked Coming soon; poster size works', 
   fireEvent.click(screen.getByRole('tab', { name: 'Library' }))
   expect(screen.getAllByText('Coming soon').length).toBeGreaterThan(0)
   expect(screen.getByRole('radio', { name: 'Square' })).toBeDisabled()
+  fireEvent.click(screen.getByRole('tab', { name: 'Home' }))
+  expect(screen.getByRole('switch', { name: 'Just added' })).toBeDisabled()
   const large = screen.getByRole('radio', { name: 'Large' })
   expect(large).toBeEnabled()
   fireEvent.click(large)

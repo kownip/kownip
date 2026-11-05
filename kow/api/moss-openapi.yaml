@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.29.0
+  version: 0.33.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -28,6 +28,17 @@ info:
     are `{"items": [...]}` and are `[]`, never `null`. Pagination is cursor
     based. Ids are opaque UUID strings. Within v1 only additive changes are
     made.
+
+    **Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec
+    itself, the same content in two formats, at the root and not under
+    `/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator
+    needs one, and a non-administrator gets 403 `forbidden`. `info.version`
+    in the served copy is the version of the running build.
+
+    **Web app.** When `MOSS_WEB_DIR` is set, `/app/` serves that directory
+    (the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`
+    redirect to `/app/#/admin/`. Those are browser pages, not operations, so
+    they are not listed here. Without `MOSS_WEB_DIR` none of them exist.
   # The license is undecided; this placeholder only completes the info object.
   license: { name: "Unlicensed (placeholder)" }
 servers:
@@ -99,6 +110,49 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/ServerInfo" }
+  /openapi.yaml:
+    get:
+      operationId: getOpenAPIYAML
+      summary: The API spec, as YAML
+      description: |
+        This spec, byte for byte as the server was built with it, for a client
+        generator or an import into another tool. It sits at the root, not under
+        `/api/v1/`. The same content as `/openapi.json`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The OpenAPI document in YAML.
+          content:
+            application/yaml:
+              schema: { type: string }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /openapi.json:
+    get:
+      operationId: getOpenAPIJSON
+      summary: The API spec, as JSON
+      description: |
+        The same document as `/openapi.yaml`, converted to JSON when the server
+        starts. Root path, not under `/api/v1/`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The OpenAPI document in JSON.
+          content:
+            application/json:
+              schema: { type: object }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /metrics:
     get:
       operationId: getMetrics
@@ -482,10 +536,17 @@ paths:
   /api/v1/libraries/import/preview:
     get:
       operationId: previewLibraryImport
-      summary: Preview a bulk import of libraries from a folder
+      summary: Detect what a folder is, and preview a bulk import from it
       description: |
-        Looks at the subfolders of `path`, one level down, and answers each as a
-        candidate library: its name (the folder name), its absolute `root_path`
+        Says what `path` is. `shape` is `library` for one library (a folder of
+        films, or of shows), `collection` for a media root whose subfolders are
+        each a library (Movies, TV, Anime), and `empty` when no video file was
+        found. `kind`, `confidence` and `reason` are the guess for `path` itself
+        as a library, and `existing_library` is set when it already is one.
+
+        For a `collection`, `items` looks at the subfolders of `path`, one level
+        down, and answers each as a candidate library; otherwise `items` is
+        empty. A candidate holds: its name (the folder name), its absolute `root_path`
         (symlinks resolved, the value to send to `importLibraries`) and a guess
         at its `kind`. Nothing is written.
 
@@ -640,13 +701,30 @@ paths:
         Deletes the library in one transaction: its movies, shows, seasons,
         episodes, files, tracks, images, external ids and watch progress. The
         downloaded images under the data directory are removed after the
-        commit. Files in the library root are never touched.
+        commit. Files in the library root are not touched unless `delete_files`
+        is `true`.
+
+        With `delete_files=true`, after the commit the library's tracked video
+        files are also deleted from disk, and so are the folders they leave
+        empty. Only files the catalog recorded are removed, each must stay
+        inside the library root (a path that leaves it, by `..` or a symlinked
+        folder, is skipped and counted as failed), and the root itself is never
+        removed. This cannot be undone. A root at the top of the disk is
+        refused with 400 `unsafe_root`, and a folder the server cannot write to
+        (see `can_delete_files` on the library) with 403 `files_not_writable`. The answer is 200 with the counts
+        instead of 204.
 
         Refused with 409 `library_busy` while a scan or metadata refresh is
         queued, running or paused for it. A job that finished stays in the
         in-memory job history until the history limit prunes it, so a deleted
         library's finished jobs may still be listed.
       tags: [admin]
+      parameters:
+        - name: delete_files
+          in: query
+          required: false
+          description: Also delete the library's tracked video files (and the folders they leave empty) from disk. Irreversible.
+          schema: { type: boolean, default: false }
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -655,6 +733,16 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "400":
+          description: The library root is unsafe for deleting files (`unsafe_root`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "200":
+          description: Deleted, and the files too (only with `delete_files=true`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryFilesDeleted" }
         "204":
           description: Deleted.
         "404":
@@ -1048,6 +1136,247 @@ paths:
                   dropped: { type: integer, format: int64 }
         "400":
           $ref: "#/components/responses/BadRequest"
+  /api/v1/titles:
+    get:
+      operationId: listAllTitles
+      summary: List the movies and series across the libraries the user may see
+      description: |
+        A page of titles from every library the user may see, in one sort,
+        narrowed by a flat AND of the filter parameters. Access is applied in
+        the query before the page is cut, so a page never holds a title the
+        user may not see. A `library_id` the user may not see matches nothing.
+        Each entry carries `kind` (`movie` or `series`) and `library_id`.
+        Paging is by cursor only: `has_more` says whether another page exists,
+        and there is no total. Sorts are `added_desc` (the default),
+        `release_desc`, `rating_desc` and `title`. There is no free-form query;
+        `q` is accepted only on a library's list.
+        Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+        request whose `If-None-Match` matches the `ETag` gets `304` with no
+        body and no title query. The tag changes whenever a library the user
+        may see changes, so a cached page is never older than the last change
+        to its libraries.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/TitleSort"
+        - $ref: "#/components/parameters/FilterKind"
+        - $ref: "#/components/parameters/FilterLibraryId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterGenre"
+        - $ref: "#/components/parameters/FilterYear"
+        - $ref: "#/components/parameters/FilterCollectionId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page, in the requested sort.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitlePage"
+        "304":
+          description: The client's copy is current. Sent with the same `ETag` and `Cache-Control`.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/me/shortcuts:
+    get:
+      operationId: listShortcuts
+      summary: List the signed-in user's shortcuts
+      description: |
+        The user's shortcuts in position order, then id. A shortcut is a saved
+        title filter; each one is shown with the same rows, as `getRow` with
+        the shortcut's filter. Every client sees the same list.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The shortcuts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Shortcut" }
+    post:
+      operationId: createShortcut
+      summary: Save a shortcut
+      description: |
+        Saves a shortcut for the signed-in user. `name` is required, 1 to 100
+        characters. `filter` takes the title filter parameters (`kind`,
+        `library_id`, `tag`, `genre`, `year`, `collection_id`) and is checked
+        the same way as a row's filter. A user may keep at most 50 shortcuts.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              additionalProperties: false
+              properties:
+                name: { type: string }
+                filter: { $ref: "#/components/schemas/ShortcutFilter" }
+                pinned: { type: boolean }
+                position: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        "201":
+          description: The saved shortcut.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shortcut" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+  /api/v1/me/shortcuts/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A shortcut id from `listShortcuts`.
+        schema: { type: string }
+    patch:
+      operationId: patchShortcut
+      summary: Change a shortcut
+      description: |
+        Changes the fields sent: `name`, `filter`, `pinned` or `position`. `id`,
+        when sent, must be the id in the path. Another user's shortcut answers
+        404, as a missing one does.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                id: { type: string }
+                name: { type: string }
+                filter: { $ref: "#/components/schemas/ShortcutFilter" }
+                pinned: { type: boolean }
+                position: { type: integer, minimum: 0, maximum: 10000 }
+      responses:
+        "200":
+          description: The changed shortcut.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Shortcut" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteShortcut
+      summary: Delete a shortcut
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/rows:
+    get:
+      operationId: listRows
+      summary: List the rows moss offers
+      description: |
+        The rows a client can show, in display order. Each is an `id`, a
+        `title` and the `sort` its titles are in. The list is the same for
+        every user; what a user sees in a row is decided by `getRow`.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: The offered rows.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/RowTemplate" }
+  /api/v1/rows/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        description: A row id from `listRows`.
+        schema: { type: string }
+    get:
+      operationId: getRow
+      summary: Fetch one row, optionally narrowed by filters
+      description: |
+        One page of a row's titles, in the row's own sort, across the libraries
+        the user may see. The title filters (`kind`, `library_id`, `tag`,
+        `genre`, `year`, `collection_id`) apply on top as an intersection, so
+        "Anime" plus "Just added" is `just_added` with `genre=Anime`. The row
+        fixes its sort: `sort` may only repeat it. Paging is by cursor, with
+        `has_more` and no total. `q` is not accepted here.
+        Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+        request whose `If-None-Match` matches the `ETag` gets `304` with no
+        body and no title query. The tag changes whenever a library the user
+        may see changes, so a cached page is never older than the last change
+        to its libraries.
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - $ref: "#/components/parameters/TitleSort"
+        - $ref: "#/components/parameters/FilterKind"
+        - $ref: "#/components/parameters/FilterLibraryId"
+        - $ref: "#/components/parameters/FilterTag"
+        - $ref: "#/components/parameters/FilterGenre"
+        - $ref: "#/components/parameters/FilterYear"
+        - $ref: "#/components/parameters/FilterCollectionId"
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page of the row, in its sort.
+          content:
+            application/json:
+              schema:
+                $ref: "#/components/schemas/TitlePage"
+        "304":
+          description: The client's copy is current. Sent with the same `ETag` and `Cache-Control`.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/libraries/{id}/titles:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1060,7 +1389,14 @@ paths:
         page never mixes the two. Each entry carries `kind` (`movie` or
         `series`); fetch the full record with `getMovie` or `getSeries`.
         Episodes are not titles; reach them through `getSeries` and
-        `listEpisodes`.
+        `listEpisodes`. The default sort is `title`; `added_desc`,
+        `release_desc` and `rating_desc` order by the same keys as the
+        cross-library list.
+        Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+        request whose `If-None-Match` matches the `ETag` gets `304` with no
+        body and no title query. The tag changes whenever a library the user
+        may see changes, so a cached page is never older than the last change
+        to its libraries.
       tags: [user, admin]
       security:
         - bearerAuth: []
@@ -1069,21 +1405,18 @@ paths:
         - $ref: "#/components/parameters/Limit"
         - $ref: "#/components/parameters/Cursor"
         - $ref: "#/components/parameters/Search"
+        - $ref: "#/components/parameters/TitleSort"
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
         "200":
-          description: One page, ordered by sort title.
+          description: One page, in the requested sort.
           content:
             application/json:
               schema:
-                type: object
-                required: [items, next_cursor]
-                properties:
-                  items:
-                    type: array
-                    items: { $ref: "#/components/schemas/Title" }
-                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+                $ref: "#/components/schemas/TitlePage"
+        "304":
+          description: The client's copy is current. Sent with the same `ETag` and `Cache-Control`.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -1130,6 +1463,44 @@ paths:
           $ref: "#/components/responses/BadRequest"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/collections:
+    get:
+      operationId: listAllCollections
+      summary: List the collections of every library the user may see
+      description: |
+        The same collections as `listCollections`, across libraries, in one list
+        ordered by name then id, a page at a time. Libraries the user may not
+        see contribute nothing, and a user with no visible library gets an empty
+        list (never 404). Collections still never span libraries; each item
+        carries its `library_id`. Same `min_items` default as the library list.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - $ref: "#/components/parameters/Limit"
+        - $ref: "#/components/parameters/Cursor"
+        - name: min_items
+          in: query
+          description: Collections with fewer movies are left out.
+          schema: { type: integer, minimum: 1, maximum: 1000, default: 2 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, next_cursor]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Collection" }
+                  next_cursor: { $ref: "#/components/schemas/NextCursor" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/collections/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -1193,6 +1564,43 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Series" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/series/{id}/progress:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getSeriesProgress
+      summary: The signed-in user's progress for every episode of a series
+      description: |
+        One call for a series page: the progress of each episode the user has
+        any progress on, in season then episode order (`items`), and the episode
+        to watch next (`next_episode_id`). Episodes with no progress are left
+        out of `items`, so an empty list means nothing has been watched.
+
+        `next_episode_id` is the first unwatched episode after the last watched
+        one, in the same order. When nothing follows the last watched episode,
+        it is the first unwatched episode of the series, so an episode skipped
+        earlier is not lost. With nothing watched it is the first episode. The
+        key is absent when every episode is watched or the series has no
+        episodes. "Watched" is the stored flag, set by the watched threshold
+        (`items/{id}/progress`) or explicitly. An episode without a playable
+        file still counts here; check `playable` on the episode list.
+
+        A series in a library the user may not see answers 404 `not_found`, as
+        for a missing series.
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The series progress.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/SeriesProgress" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
         "404":
           $ref: "#/components/responses/NotFound"
   /api/v1/seasons/{id}/episodes:
@@ -2482,6 +2890,52 @@ components:
       in: query
       description: Title search, at most 200 characters.
       schema: { type: string, maxLength: 200 }
+    TitleSort:
+      name: sort
+      in: query
+      description: |
+        The order of the page. `added_desc` (newest added first), `release_desc`
+        (newest release first; titles with no date last), `rating_desc` (best
+        first; titles with no rating last) or `title` (sort title, A to Z). Each
+        is a total order ending in the id, so cursors stay valid. A cursor made
+        for one sort does not work with another.
+      schema:
+        type: string
+        enum: [added_desc, release_desc, rating_desc, title]
+    FilterKind:
+      name: kind
+      in: query
+      description: Only movies or only series.
+      schema: { type: string, enum: [movie, series] }
+    FilterLibraryId:
+      name: library_id
+      in: query
+      description: |
+        Only titles in these libraries. Repeat the parameter for more than one;
+        at most 50. A library the user may not see matches nothing.
+      schema: { type: string, minLength: 1 }
+      style: form
+      explode: true
+    FilterTag:
+      name: tag
+      in: query
+      description: Only titles with this tag, exactly. At most 200 characters.
+      schema: { type: string, maxLength: 200 }
+    FilterGenre:
+      name: genre
+      in: query
+      description: Only titles with this genre, exactly. At most 200 characters.
+      schema: { type: string, maxLength: 200 }
+    FilterYear:
+      name: year
+      in: query
+      description: Only titles released in this year.
+      schema: { type: integer, minimum: 1, maximum: 9999 }
+    FilterCollectionId:
+      name: collection_id
+      in: query
+      description: Only movies in this collection. Series never match.
+      schema: { type: string }
   responses:
     BadRequest:
       description: |
@@ -2583,6 +3037,31 @@ components:
         image/png: { schema: { type: string, format: binary } }
         image/webp: { schema: { type: string, format: binary } }
   schemas:
+    LibraryFilesDeleted:
+      type: object
+      required: [files_deleted, files_failed, directories_removed]
+      properties:
+        files_deleted: { type: integer, description: Files removed from disk. }
+        files_failed: { type: integer, description: Files that could not be removed or were outside the library root. }
+        directories_removed: { type: integer, description: Folders removed because the deletion left them empty. }
+    SeriesProgress:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          description: Episodes with progress, in season then episode order.
+          items:
+            type: object
+            required: [episode_id, position_ms, duration_ms, watched]
+            properties:
+              episode_id: { type: string }
+              position_ms: { type: integer, format: int64 }
+              duration_ms: { type: integer, format: int64 }
+              watched: { type: boolean }
+        next_episode_id:
+          type: string
+          description: The episode to watch next. Absent when there is none (see the operation).
     Error:
       description: |
         Every non-2xx JSON response. Internal errors are `internal` with a
@@ -2668,7 +3147,7 @@ components:
       description: Pass as `cursor` for the next page; null on the last page.
     Library:
       type: object
-      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at]
+      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at, can_delete_files]
       properties:
         id: { type: string }
         name: { type: string }
@@ -2683,6 +3162,13 @@ components:
           format: date-time
           description: Omitted until a scan has finished.
         created_at: { type: string, format: date-time }
+        can_delete_files:
+          type: boolean
+          description: |
+            Whether the server can write to the library's folder, which is what
+            deleting the library's files (`delete_files` on `deleteLibrary`) needs.
+            False for a read-only mount or a folder the server's user does not own.
+            Checked each time the library is served, on its root folder only.
         counts:
           $ref: "#/components/schemas/LibraryCounts"
         size_bytes:
@@ -2767,9 +3253,29 @@ components:
                   message: { type: string }
     LibraryImportPreview:
       type: object
-      required: [path, items, truncated]
+      required: [path, name, shape, kind, reason, existing_library, items, truncated]
       properties:
         path: { type: string, description: "The folder, cleaned and symlink-resolved." }
+        name: { type: string, description: "The folder name, the suggested library name." }
+        shape:
+          type: string
+          enum: [library, collection, empty]
+          description: One library, a media root of libraries, or nothing to go on.
+        kind:
+          type: [string, "null"]
+          enum: [movies, shows, null]
+          description: The guessed kind of the folder as one library; null when no video file was found.
+        confidence:
+          type: string
+          enum: [high, medium, low]
+          description: Left out when `kind` is null.
+        reason: { type: string, description: "What the guess rests on, for people." }
+        existing_library:
+          type: [object, "null"]
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
         truncated: { type: boolean, description: "True when the folder has more subfolders than were listed." }
         items:
           type: array
@@ -3247,6 +3753,22 @@ components:
         channels: { type: integer }
         width: { type: integer }
         height: { type: integer }
+        hdr_format:
+          type: string
+          enum: [hdr10, hlg, dolby_vision]
+          description: |
+            Video only. The HDR format of the track. Absent for SDR. `hdr10plus`
+            is not reported yet. Files probed before this field existed have
+            no `hdr_format` until they are probed again (a re-probe, or the
+            file changing on disk).
+        profile:
+          type: string
+          examples: [truehd]
+          description: |
+            Audio only. The codec profile when the probe names one. Today that
+            is `truehd`. Absent when unknown, for example `dts-hd-ma` or
+            `eac3-joc`, which the probe does not report yet. Like `hdr_format`,
+            it is absent on files probed before it existed, until a re-probe.
     VideoFile:
       type: object
       required: [id, playable, tracks]
@@ -3419,6 +3941,49 @@ components:
       properties:
         text: { type: string }
         match: { type: boolean, description: True for the words that matched the query. }
+    ShortcutFilter:
+      type: object
+      description: The title filter parameters, as one object. Unset fields match everything.
+      additionalProperties: false
+      properties:
+        kind: { type: string, enum: ["", movie, series] }
+        library_id:
+          type: array
+          maxItems: 50
+          items: { type: string, minLength: 1 }
+        tag: { type: string, maxLength: 200 }
+        genre: { type: string, maxLength: 200 }
+        year: { type: integer, minimum: 0, maximum: 9999 }
+        collection_id: { type: string }
+    Shortcut:
+      type: object
+      required: [id, name, filter, pinned, position]
+      properties:
+        id: { type: string }
+        name: { type: string }
+        filter: { $ref: "#/components/schemas/ShortcutFilter" }
+        pinned: { type: boolean }
+        position: { type: integer }
+    RowTemplate:
+      type: object
+      required: [id, title, sort]
+      properties:
+        id: { type: string }
+        title: { type: string }
+        sort:
+          type: string
+          enum: [added_desc, release_desc, rating_desc, title]
+    TitlePage:
+      type: object
+      required: [items, has_more, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Title" }
+        has_more:
+          type: boolean
+          description: True when another page follows; `next_cursor` is then set.
+        next_cursor: { $ref: "#/components/schemas/NextCursor" }
     Title:
       description: >-
         One entry of `listTitles`. `kind` says which list-item shape it is.
@@ -3436,6 +4001,7 @@ components:
       properties:
         kind: { type: string, const: movie }
         id: { type: string }
+        library_id: { type: string }
         title: { type: string }
         year: { type: integer }
         runtime_s: { type: integer }
@@ -3450,9 +4016,10 @@ components:
       type: object
       description: |
         A provider's collection of movies within one library. `source` is
-        `provider` for now (manual collections are not built). Overview and
-        artwork are null until a provider supplies them; the TMDB collection
-        overview is not fetched yet.
+        `provider` for now (manual collections are not built). `overview` is the
+        TMDB collection overview, null until it is fetched (a movie refresh
+        fetches it). Artwork (`poster_url`, `backdrop_url`) is still null: it is
+        not downloaded yet.
       required: [id, library_id, source, name, overview, poster_url, backdrop_url, item_count]
       properties:
         id: { type: string }
@@ -3556,6 +4123,7 @@ components:
       properties:
         kind: { type: string, const: series }
         id: { type: string }
+        library_id: { type: string }
         title: { type: string }
         year: { type: integer }
         content_rating: { type: string }

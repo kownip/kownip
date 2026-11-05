@@ -48,8 +48,8 @@ key and where the value comes from on the left, and the control on the right (un
 - **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
   Off, only basic rows show and Transcoding, Server and Maintenance are usually hidden. On, every tab and
   row shows, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
-  small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides once it
-  exists (`MOSS-REQUESTS.md` section 13); until then `settingsModel.ts` holds the list of basic keys.
+  small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides (built in
+  moss, `GET /admin/config` items carry `advanced`); until the pin includes it, `settingsModel.ts` holds the list of basic keys.
 - **Theme** is a single-select row in General, Appearance. It sets `data-theme` on `<html>`. Only Glass
   exists, so other themes are listed as "Coming soon" and disabled.
 - **Reduce transparency** sets `data-reduce-transparency` on `<html>`: "Follow system" removes the

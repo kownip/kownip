@@ -6,7 +6,7 @@ Some icons in `src/icons/` are copied from, or traced from, open icon sets and c
 (redrawn on a 24px grid with a heavier stroke so they match). Each file names its source icon.
 
 - **Lucide** (ISC licence), https://lucide.dev. Copyright (c) Lucide Icons and Contributors. Used for `CastIcon`,
-  `MiniPlayerIcon`, `PauseIcon`, `VolumeIcon`, `MutedIcon`, `FullscreenIcon`, `OpenPlayerIcon`.
+  `MiniPlayerIcon`, `PauseIcon`, `VolumeIcon`, `MutedIcon`, `FullscreenIcon`, `OpenPlayerIcon`, `ResizeIcon` (`minimize-2`).
 - **Tabler Icons** (MIT licence), https://tabler.io/icons. Copyright (c) 2020-2026 Paweł Kuna. Used for
   `SkipBackIcon`, `SkipForwardIcon`.
 - **Iconoir** (MIT licence), https://iconoir.com. Copyright (c) 2021 Luca Burgio. Used for `ShortcutsIcon`

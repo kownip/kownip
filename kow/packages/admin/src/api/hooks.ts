@@ -146,14 +146,11 @@ export function useDirectories(path: string | undefined) {
   return useQuery({ queryKey: ['directories', path ?? '/'], queryFn: () => listDirectories(path) })
 }
 
-/** The candidate libraries under `path`; idle until a folder is chosen. */
-export function useLibraryImportPreview(path: string | undefined) {
-  return useQuery({
-    queryKey: ['library-import-preview', path],
-    queryFn: () => previewLibraryImport(path as string),
-    enabled: path !== undefined,
-    gcTime: 0,
-  })
+/** Looks inside a folder and says what it is: one library, or a media root of libraries. Cached per folder. */
+export function useDetectFolder() {
+  const queryClient = useQueryClient()
+  return (path: string) =>
+    queryClient.fetchQuery({ queryKey: ['library-import-preview', path], queryFn: () => previewLibraryImport(path), staleTime: 0 })
 }
 
 export function useDashboard() {
@@ -183,6 +180,10 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
         return op === 'delete'
           ? 'That library no longer exists.'
           : 'moss could not find that library or job.'
+      case 'files_not_writable':
+        return "Kownip can't delete files in that folder. Remove the library without deleting its files."
+      case 'unsafe_root':
+        return 'That folder is too broad to delete files from. Remove the library without deleting its files.'
       case 'shutting_down':
         return 'moss is shutting down. Try again once it is back.'
       default:
@@ -291,8 +292,8 @@ export function useDeleteLibrary() {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: deleteLibrary,
-    onSuccess: (_result, libraryId) => {
+    mutationFn: ({ id, deleteFiles }: { id: string; deleteFiles?: boolean }) => deleteLibrary(id, deleteFiles),
+    onSuccess: (_result, { id: libraryId }) => {
       toast('Library removed.')
       invalidateLibraryData(queryClient, libraryId)
     },
@@ -385,8 +386,9 @@ export function useDeleteLibraries() {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
-    mutationFn: (ids: string[]) => bulkAll(ids, deleteLibrary),
-    onSuccess: (outcome, ids) => {
+    mutationFn: ({ ids, deleteFiles }: { ids: string[]; deleteFiles?: boolean }) =>
+      bulkAll(ids, (id) => deleteLibrary(id, deleteFiles)),
+    onSuccess: (outcome, { ids }) => {
       toast(batchToast(outcome, 'delete'))
       invalidateBatch(queryClient, ids)
     },

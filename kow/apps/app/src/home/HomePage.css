@@ -116,9 +116,15 @@ button.hm-hit:hover { background: var(--active); }
 .hm-card--all { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
-.hm-disc { display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
+.hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
 .hm-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
 .hm-card:has(.hm-art:hover) .hm-disc, .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; scale: 1; }
+.hm-disc[aria-busy] { opacity: 1; scale: 1; cursor: progress; }
+/* The ring the player shows while it loads (its keyframes), on the disc's edge. */
+.hm-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); overflow: visible; animation: pl-spin var(--dur-loop) var(--ease-in-out) infinite; }
+.hm-ring circle { fill: none; stroke-width: 2; stroke-linecap: round; }
+.hm-ring-track { stroke: color-mix(in srgb, var(--text) 22%, transparent); }
+.hm-ring-arc { stroke: var(--text); stroke-dasharray: 3 97; animation: pl-arc var(--dur-loop) var(--ease-in-out) infinite; }
 .hm-disc:hover, .hm-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; }
 .hm-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (hover: none) { .hm-disc { opacity: 0.9; scale: 1; } }

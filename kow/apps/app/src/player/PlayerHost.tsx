@@ -1,10 +1,10 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
-import { BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, SkipBackIcon, SkipForwardIcon, StopIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
 import { isDemo } from '../title/demo'
 import { requestPlayback, saveProgress } from '../title/playback'
-import { PlayContext, type PlayFn } from './context'
-import { DEFAULT, clampBox, clampWidth, maxWidth, type Box } from './mini'
+import { PlayContext, PlayLoadingContext, type PlayFn } from './context'
+import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
 import { fraction, nextSpeed, seekTo, stamp } from './time'
 import './PlayerHost.css'
@@ -119,7 +119,7 @@ function useCast(video: RefObject<HTMLVideoElement | null>) {
 /** Where the corner card sits and how big it is; remembered for the rest of the visit. `null` is the default corner. */
 let remembered: Box | null = null
 
-/** Dragging the card by its picture and resizing it by its corner. A drag past a few pixels is not a click, so the
+/** Dragging the card by its picture, and stepping it through its three sizes. A drag past a few pixels is not a click, so the
     picture's click (open the player page) checks `moved` first. */
 function useMiniBox(root: RefObject<HTMLDivElement | null>, on: boolean) {
   const [box, setBoxState] = useState<Box | null>(remembered)
@@ -134,9 +134,9 @@ function useMiniBox(root: RefObject<HTMLDivElement | null>, on: boolean) {
     return () => window.removeEventListener('resize', fit)
   }, [on])
 
-  const start = (e: ReactPointerEvent, kind: 'move' | 'size') => {
+  const start = (e: ReactPointerEvent) => {
     if (e.button !== 0 || !root.current) return
-    if (kind === 'move' && (e.target as HTMLElement).closest('button, .pl-size')) return
+    if ((e.target as HTMLElement).closest('button')) return
     const r = root.current.getBoundingClientRect()
     const from: Box = { x: r.left, y: r.top, w: r.width }
     const x0 = e.clientX, y0 = e.clientY
@@ -145,7 +145,7 @@ function useMiniBox(root: RefObject<HTMLDivElement | null>, on: boolean) {
       const dx = m.clientX - x0, dy = m.clientY - y0
       if (!moved.current && Math.hypot(dx, dy) < 4) return
       moved.current = true
-      setBox(clampBox(kind === 'move' ? { ...from, x: from.x + dx, y: from.y + dy } : { ...from, w: clampWidth(from.w + dx, innerWidth, innerHeight) }, innerWidth, innerHeight))
+      setBox(clampBox({ ...from, x: from.x + dx, y: from.y + dy }, innerWidth, innerHeight))
     }
     const onUp = () => {
       window.removeEventListener('pointermove', onMove)
@@ -155,10 +155,17 @@ function useMiniBox(root: RefObject<HTMLDivElement | null>, on: boolean) {
     }
     window.addEventListener('pointermove', onMove)
     window.addEventListener('pointerup', onUp)
-    if (kind === 'size') e.preventDefault()
+  }
+  const size = sizeIndex(box?.w ?? sizes(innerWidth, innerHeight)[1], innerWidth, innerHeight)
+  /** Small, medium, large, then back to small. The bottom-right corner stays where it is, so the card grows up and left. */
+  const cycle = () => {
+    const r = root.current?.getBoundingClientRect()
+    if (!r) return
+    const w = sizes(innerWidth, innerHeight)[(size + 1) % 3]!
+    setBox(clampBox({ w, x: r.right - w, y: r.bottom - heightOf(w) }, innerWidth, innerHeight))
   }
   const style: CSSProperties | undefined = box ? { left: box.x, top: box.y, right: 'auto', bottom: 'auto', width: box.w } : undefined
-  return { style, moved, start, width: box?.w ?? Math.min(DEFAULT, maxWidth(innerWidth, innerHeight)), setBox }
+  return { style, moved, start, size, cycle }
 }
 
 interface PlayerProps {
@@ -168,13 +175,15 @@ interface PlayerProps {
   onMinimize: () => void
   /** End the stream. */
   onStop: () => void
+  /** Told whether this stream is waiting for its first picture. */
+  onLoading: (loading: boolean) => void
   /** Open the player page again from the corner. */
   onExpand: (atMs: number) => void
 }
 
 /** One stream. Mounted for as long as something is playing, on the player page or in the corner: the video element
     never moves in the tree, so changing mode never reloads it. */
-function Player({ session, full, onMinimize, onStop, onExpand }: PlayerProps) {
+function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: PlayerProps) {
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
@@ -188,16 +197,18 @@ function Player({ session, full, onMinimize, onStop, onExpand }: PlayerProps) {
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
   const [started, setStarted] = useState(false) // the first picture has arrived
+  const loading = !started && !failed
+  useEffect(() => { onLoading(loading); return () => onLoading(false) }, [loading]) // eslint-disable-line react-hooks/exhaustive-deps -- onLoading only sets state
   // Every way into the player page (a click on Play, or opening it from the corner) starts with the loading screen:
   // droplets of water orbit where the play button will be, and once the stream is ready (and they have had a moment) they
   // pour together into a ring on the button's edge and the glass button rises out of it. The picture waits behind the
   // screen and starts when it is gone.
-  const [intro, setIntro] = useState(full)
+  const [intro, setIntro] = useState(true)
   const [settled, setSettled] = useState(false) // the droplets have orbited their minimum
   // After the loading screen the page is bare: just the play button over the picture, which fades in and starts, and then
   // the button bounces out. 'in' = the button is up, 'out' = it is bouncing out, 'gone' = for a frame, so the controls'
   // own fade does not show it again; the controls come with the next mouse move.
-  const [opening, setOpening] = useState<'in' | 'out' | 'gone' | false>(full ? 'in' : false)
+  const [opening, setOpening] = useState<'in' | 'out' | 'gone' | false>('in')
   const [rolling, setRolling] = useState(false) // the picture is moving (the video's own `playing` event)
   const [wasFull, setWasFull] = useState(full)
   if (full !== wasFull) { setWasFull(full); if (full) { setIntro(true); setSettled(false); setOpening('in'); setRolling(false) } }
@@ -392,7 +403,7 @@ function Player({ session, full, onMinimize, onStop, onExpand }: PlayerProps) {
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
     <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-late={late || undefined} data-boot={started && !intro ? undefined : ''} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
-      style={full ? undefined : mini.style} onPointerDown={full ? undefined : (e) => mini.start(e, 'move')}
+      style={full ? undefined : mini.style} onPointerDown={full ? undefined : mini.start}
       onPointerMove={full ? wake : undefined} onKeyDown={full ? key : undefined} tabIndex={-1} aria-label="Player">
       {/* Captions come with the stream when moss serves them. */}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
@@ -470,18 +481,18 @@ function Player({ session, full, onMinimize, onStop, onExpand }: PlayerProps) {
       ) : (
         <div className="pl-corner" style={{ '--played': `${pct}%` } as CSSProperties}>
           <div className="pl-corner-top">
-            <Btn label="Open player" onClick={() => onExpand(time * 1000)}><OpenPlayerIcon /></Btn>
+            <Btn label={['Medium window', 'Large window', 'Small window'][mini.size]!} onClick={mini.cycle} className="pl-size"><ResizeIcon level={(['small', 'medium', 'large'] as const)[mini.size]} /></Btn>
             <span className="pl-sp" />
-            <Btn label="Stop" onClick={stop}><StopIcon /></Btn>
+            <Btn label="Close" onClick={stop}><CloseIcon /></Btn>
           </div>
           <div className="pl-corner-mid">
             <Btn label={`Back ${SKIP} seconds`} onClick={() => skip(-SKIP)} className="pl-more"><SkipBackIcon /></Btn>
-            <Btn label={playing ? 'Pause' : 'Play'} onClick={toggle}>{playing ? <PauseIcon /> : <PlayIcon />}</Btn>
+            <Btn label={playing && !opening ? 'Pause' : 'Play'} onClick={toggle} className="pl-play">{playing && !opening ? <PauseIcon /> : <PlayIcon />}</Btn>
             <Btn label={`Forward ${SKIP} seconds`} onClick={() => skip(SKIP)} className="pl-more"><SkipForwardIcon /></Btn>
           </div>
           <div className="pl-corner-title">{session.title}</div>
+          <div className="pl-corner-open"><Btn label="Open player" onClick={() => onExpand(time * 1000)}><OpenPlayerIcon /></Btn></div>
           <div className="pl-corner-line"><i /></div>
-          <div className="pl-size" role="presentation" title="Resize" onPointerDown={(e) => mini.start(e, 'size')} />
         </div>
       )}
 
@@ -508,6 +519,7 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const navigate = useNavigate()
   const [session, setSession] = useState<Session | null>(null)
   const [stopped, setStopped] = useState<string | null>(null) // stopped on a watch route that is still showing
+  const [loadingId, setLoadingId] = useState<string | null>(null)
 
   const watch = matchPath('/watch/:id', pathname)
   const q = new URLSearchParams(search)
@@ -529,10 +541,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   const leave = () => { if (history.length > 1) void navigate(-1); else void navigate('/') }
   return (
     <PlayContext.Provider value={play}>
-      {children}
+      <PlayLoadingContext.Provider value={loadingId}>{children}</PlayLoadingContext.Provider>
       {session && (
         <Player key={session.id} session={session} full={!!watch}
           onMinimize={leave}
+          onLoading={(on) => setLoadingId(on ? session.id : null)}
           onStop={() => { setSession(null); if (watch) { setStopped(session.id); leave() } }}
           onExpand={(at) => void open({ ...session, start: at })} />
       )}

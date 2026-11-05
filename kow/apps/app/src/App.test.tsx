@@ -16,7 +16,7 @@ function moss(routes: Record<string, () => Response>) {
     'fetch',
     vi.fn(async (url: string, init?: RequestInit) => {
       const make = routes[`${init?.method ?? 'GET'} ${url}`]
-      return make ? make() : json(200, {})
+      return make ? make() : json(200, { items: [] }) // an empty list is what moss answers for rows and shortcuts
     }),
   )
 }

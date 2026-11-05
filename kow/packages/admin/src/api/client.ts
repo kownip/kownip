@@ -62,7 +62,7 @@ export interface ServerSetting {
   minimum?: number
   options?: string[]
   description: string
-  /** moss's own judgement (MOSS-REQUESTS.md section 13). Absent today: settingsModel.ts decides. */
+  /** moss's own judgement; every item carries it since spec 0.28.0. settingsModel.ts is the fallback for an older moss. */
   advanced?: boolean
 }
 export interface ServerSettings { items: ServerSetting[] }
@@ -102,8 +102,13 @@ export const getJobLogs = (id: string, q: { after?: number; limit?: number } = {
   request<JobLogs>(`/api/v1/jobs/${encodeURIComponent(id)}/logs?after=${q.after ?? 0}&limit=${q.limit ?? 500}`)
 export const updateLibrary = (id: string, patch: LibraryPatch) =>
   request<Library>(`/api/v1/libraries/${encodeURIComponent(id)}`, { method: 'PATCH', body: patch })
-export const deleteLibrary = (id: string) =>
-  request<void>(`/api/v1/libraries/${encodeURIComponent(id)}`, { method: 'DELETE' })
+export type LibraryFilesDeleted = components['schemas']['LibraryFilesDeleted']
+/** Removes the library; with `deleteFiles` moss also deletes the media it tracks and answers with the counts. */
+export const deleteLibrary = (id: string, deleteFiles = false) =>
+  request<LibraryFilesDeleted | undefined>(
+    `/api/v1/libraries/${encodeURIComponent(id)}${deleteFiles ? '?delete_files=true' : ''}`,
+    { method: 'DELETE' },
+  )
 export const getDashboard = (q: { jobs: number; activity: number }) =>
   request<Dashboard>(`/api/v1/admin/dashboard?jobs=${q.jobs}&activity=${q.activity}`)
 export const getSettings = () => request<ServerSettings>('/api/v1/admin/config')

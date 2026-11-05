@@ -15,6 +15,10 @@ export interface Title {
   variant: 0 | 1 | 2 | 3
   meta: string
   offline?: boolean
+  /** From moss: the poster URL (resolve with posterSrc). Without it the card paints `art()`. */
+  poster?: string
+  /** From moss: a movie with a file. Mock titles leave it out and are playable. */
+  playable?: boolean
   resume?: { label: string; pos: number; left: string }
 }
 export interface Shortcut { id: string; name: string; pinned: boolean; kind?: 'movie' | 'series'; tags: string[] }

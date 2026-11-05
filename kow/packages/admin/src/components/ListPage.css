@@ -82,4 +82,129 @@
 .list-page .edit-form label.check input:not([type="checkbox"]) { flex: 1; min-width: 0; }
 .list-page .import-rows { list-style: none; display: grid; gap: 8px; }
 .list-page .import-row { display: grid; gap: 8px; padding: 10px 12px; }
+/* the add wizard's rows for a folder of libraries, and its prompt to switch between one library and many */
+.lib-preview .wiz-banner { display: flex; align-items: center; justify-content: space-between; gap: 16px; padding: 12px 14px 12px 16px; border-radius: 14px; background: var(--active); color: var(--muted); }
+.lib-preview .sr-only { position: absolute; width: 1px; height: 1px; overflow: hidden; clip: rect(0 0 0 0); white-space: nowrap; }
+/* The folder list: one glass tile per row. Nothing at rest but the pointer's edge shimmer (it can be interacted with),
+   a pane with a filled edge on hover (it can be clicked), a brighter pane once picked. Rows for folders that are
+   already libraries stay flat and grey. */
+.lib-preview .lib-table { display: grid; gap: 6px; width: 100%; }
+.lib-preview .lib-row { display: grid; grid-template-columns: minmax(0, 1fr) 200px 196px; align-items: center; padding: 0; transition: scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft); }
+.lib-preview .lib-row > * { padding: 10px 14px; min-width: 0; overflow: hidden; }
+.lib-preview .lib-head { display: grid; grid-template-columns: minmax(0, 1fr) 200px 196px; padding: 0; color: var(--faint); font-size: var(--fs-md); line-height: 20px; }
+.lib-preview .lib-head > * { padding: 4px 14px 2px; font-weight: 400; }
+.lib-preview .lib-row[data-material="tile"] { background: transparent; box-shadow: none; border-radius: 12px; }
+.lib-preview .lib-row[data-material="tile"]::before { display: none; }
+.lib-preview .lib-row[data-pickable] { cursor: pointer; }
+.lib-preview .lib-row[data-pickable]:hover { background: var(--glass-row-hover); }
+.lib-preview .lib-row[data-selected] { background: var(--glass-select); box-shadow: inset 0 0 0 1px var(--glass-edge-hover); }
+.lib-preview .lib-row[data-selected][data-pickable]:hover { background: var(--glass-select-hover); }
+.lib-preview .lib-row[data-pickable]:hover::before, .lib-preview .lib-row[data-selected]::before { display: block; }
+/* Only a row that is picked or under the pointer shimmers; an unpicked row has no edge, and a disabled one never does. A dim light, so it reads as a hint. */
+.lib-preview .lib-row:not([data-selected]):not(:hover)::after, .lib-preview .lib-row:not([data-pickable])::after { display: none; }
+.lib-preview .lib-row.lib-row[data-material="tile"]::after { --sheen-light: color-mix(in srgb, var(--sheen-rim-row) 60%, transparent); }
+/* Under the pointer the whole rim lights to the shimmer's highest value: it can be clicked. */
+.lib-preview .lib-row.lib-row[data-material="tile"][data-pickable]:hover::after { --sheen-light: var(--sheen-rim-row); --sheen-base: 1; --sheen-o: 1; opacity: 1; }
+/* An unselected row shows no pane in its fields either; they take the glass once the row does. */
+.lib-preview .lib-row input:not([type]) { width: 100%; height: 38px; padding: 0 12px; border: 0; box-shadow: none; border-radius: 10px; background: var(--active); color: var(--text); }
+.lib-preview .lib-row:not([data-pickable]) input:not([type]), .lib-preview .lib-row:not([data-selected]):not(:hover) input:not([type]) { background: transparent; }
+.lib-preview .lib-row:not([data-pickable]) .kow-segmented, .lib-preview .lib-row:not([data-selected]):not(:hover) .kow-segmented { background: transparent; border-color: transparent; box-shadow: none; }
+.lib-preview .lib-row:has(input[type="checkbox"]:focus-visible) { outline: 2px solid var(--text); outline-offset: -2px; }
+/* Pressed, the row dips inward; on release it springs back out past rest and settles, as the glass pane lights. */
+.lib-preview .lib-row[data-pickable]:active:not(:has(.kow-segmented:active, input:not([type]):active)) { scale: 0.97; transition-duration: var(--dur-fast); }
+.lib-preview .lib-row:not([data-pickable]) { pointer-events: none; user-select: none; -webkit-user-select: none; }
+.lib-preview .lib-row:not([data-pickable]) > * { opacity: 0.4; filter: grayscale(1); }
+.lib-preview .lib-cols { display: grid; gap: 24px; align-items: start; }
+.lib-preview .lib-side { display: grid; gap: 16px; align-content: start; }
+.lib-preview .folder-peek { margin: -8px 0 0; min-height: 22px; color: var(--accent); font-size: var(--fs-md); }
+.lib-preview .folder-peek em { font-style: italic; color: inherit; }
+.lib-preview .lib-main { min-width: 0; }
+.lib-preview .lib-count { margin: 0; color: var(--faint); font-size: var(--fs-md); font-variant-numeric: tabular-nums; }
+@container (min-width: 880px) {
+  .lib-preview .lib-cols { grid-template-columns: 240px minmax(0, 1fr); gap: 24px; }
 }
+/* The chip is a control: its glass, edge shimmer and a filled rim on hover come from the material. */
+.lib-preview .lib-all { justify-self: start; display: inline-flex; align-items: center; height: 34px; padding: 0 16px; color: var(--muted); cursor: pointer; transition: background-color var(--dur-fast) var(--ease-soft), border-color var(--dur-fast) var(--ease-soft); }
+.lib-preview .lib-all:hover:not([data-disabled]) { border-color: var(--glass-edge-hover); color: var(--text); }
+.lib-preview .lib-all[data-on] { background: var(--glass-select); color: var(--text); }
+.lib-preview .lib-all[data-disabled] { cursor: default; opacity: 0.6; }
+.lib-preview .lib-all[data-disabled]::after { display: none; }
+.lib-preview .lib-all:has(input:focus-visible) { outline: 2px solid var(--text); outline-offset: 2px; }
+.lib-preview .lib-path { display: block; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--text); font-size: var(--fs-md); }
+.lib-preview .lib-found { margin: 6px 2px 0; white-space: normal; overflow-wrap: anywhere; display: -webkit-box; -webkit-box-orient: vertical; -webkit-line-clamp: 2; overflow: hidden; color: var(--muted); font-size: var(--fs-md); line-height: 20px; }
+@media (max-width: 759px) {
+  .lib-preview .lib-head { display: none; }
+  .lib-preview .lib-row { grid-template-columns: minmax(0, 1fr); gap: 0; }
+  .lib-preview .lib-row > * { padding: 6px 14px; }
+}
+.lib-preview .lib-pair { display: grid; grid-template-columns: 1fr 1fr; gap: 12px; }
+.lib-preview .import-row { display: grid; grid-template-columns: auto minmax(0, 1fr) 112px; align-items: center; gap: 8px 10px; padding: 10px 12px; }
+.lib-preview .import-row .field-hint { grid-column: 2 / -1; }
+/* the add-library wizard: the steps down the left with what each one holds, the current one on the right.
+   Content sits on the glass with tone steps (--active, --well) and space, no outlines. */
+.lib-preview .wiz { display: grid; gap: 40px; align-items: stretch; min-height: 100%; }
+@media (min-width: 860px) { .lib-preview .wiz { grid-template-columns: 260px minmax(0, 1fr); } }
+.lib-preview .wiz-steps ol { list-style: none; display: grid; padding: 0; margin: 0; }
+.lib-preview .wiz-steps li { position: relative; }
+.lib-preview .wiz-steps li:not(:last-child)::after { content: ""; position: absolute; left: 25px; top: 52px; bottom: -4px; width: 2px; border-radius: 1px; background: var(--active); }
+.lib-preview .wiz-steps li[data-state="done"]:not(:last-child)::after { background: var(--control); }
+.lib-preview .wiz-step { display: flex; align-items: flex-start; gap: 14px; width: 100%; padding: 12px; border: 0; border-radius: 14px; background: none; color: var(--muted); text-align: left; cursor: pointer; }
+.lib-preview .wiz-step:hover:not(:disabled) { background: var(--active); }
+.lib-preview .wiz-step[aria-current="step"] { color: var(--text); }
+.lib-preview .wiz-step:disabled { cursor: default; opacity: 0.6; }
+.lib-preview .wiz-num { display: inline-grid; place-items: center; width: 28px; height: 28px; flex: none; border-radius: 50%; background: var(--active); font-size: var(--fs-md); font-weight: 600; }
+.lib-preview li[data-state="current"] .wiz-num { background: var(--text); color: var(--ground); }
+.lib-preview li[data-state="done"] .wiz-num { background: var(--control); color: var(--text); }
+.lib-preview .wiz-step-text { display: grid; gap: 2px; min-width: 0; padding-top: 3px; }
+.lib-preview .wiz-step-label { font-size: var(--fs-base); font-weight: 600; }
+.lib-preview .wiz-step-sum { font-size: var(--fs-md); color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+@media (max-width: 859px) {
+  .lib-preview .wiz-steps ol { grid-auto-flow: column; grid-auto-columns: 1fr; }
+  .lib-preview .wiz-steps li::after { display: none; }
+  .lib-preview .wiz-step { flex-direction: column; align-items: center; gap: 6px; padding: 8px 4px; text-align: center; }
+  .lib-preview .wiz-step-sum { display: none; }
+  .lib-preview .wiz-step-label { font-size: var(--fs-md); }
+}
+
+.lib-preview .wiz-body { display: flex; flex-direction: column; gap: 24px; min-width: 0; max-width: 720px; }
+.lib-preview .wiz-body.wide { max-width: none; container-type: inline-size; }
+.lib-preview .wiz-main { display: grid; gap: 20px; align-content: start; flex: 1; }
+.lib-preview .wiz-head h3 { margin: 0; font-size: 26px; line-height: 32px; font-weight: 600; letter-spacing: -0.015em; }
+.lib-preview .wiz-head p { margin: 6px 0 0; color: var(--muted); font-size: var(--fs-base); line-height: 22px; max-width: 56ch; }
+.lib-preview .wiz-field { display: grid; gap: 8px; }
+.lib-preview .wiz-field > span:first-child { font-weight: 500; }
+.lib-preview .wiz-field input, .lib-preview .wiz-field select { height: 44px; padding: 0 14px; border-radius: 12px; border: 0; background: var(--active); color: var(--text); }
+.lib-preview .wiz-field input:focus-visible, .lib-preview .wiz-field select:focus-visible { outline: 2px solid var(--text); outline-offset: 0; }
+.lib-preview .wiz-kinds { display: grid; gap: 10px; border: 0; padding: 0; margin: 0; }
+.lib-preview .wiz-kinds legend { padding: 0; margin-bottom: 10px; font-weight: 500; }
+.lib-preview .wiz-kind-grid { display: grid; gap: 12px; }
+@media (min-width: 560px) { .lib-preview .wiz-kind-grid { grid-template-columns: 1fr 1fr; } }
+.lib-preview .wiz-kind { position: relative; display: grid; gap: 4px; align-content: start; padding: 20px 20px 22px; min-height: 108px; border-radius: 16px; background: var(--active); color: var(--text); cursor: pointer; }
+.lib-preview .wiz-kind:hover { background: var(--control); }
+.lib-preview .wiz-kind:has(input:checked) { background: var(--text); color: var(--ground); }
+.lib-preview .wiz-kind:has(input:checked) .field-hint { color: var(--ground); }
+.lib-preview .wiz-kind:has(input:focus-visible) { outline: 2px solid var(--text); outline-offset: 3px; }
+.lib-preview .wiz-kind > .kow-check { position: absolute; top: 18px; right: 18px; }
+.lib-preview .wiz-kind > .kow-check input { cursor: inherit; }
+.lib-preview .wiz-kind strong { font-size: var(--fs-lg); font-weight: 600; }
+.lib-preview .wiz-kinds:disabled .wiz-kind { opacity: 0.6; cursor: default; }
+.lib-preview .wiz-tabs { display: inline-flex; gap: 4px; padding: 4px; border-radius: 999px; background: var(--active); justify-self: start; }
+.lib-preview .wiz-tab { padding: 7px 18px; border: 0; border-radius: 999px; background: none; color: var(--muted); cursor: pointer; }
+.lib-preview .wiz-tab[aria-selected="true"] { background: var(--text); color: var(--ground); font-weight: 600; }
+.lib-preview .wiz-foot { display: grid; gap: 12px; padding-top: 4px; }
+.lib-preview .wiz-actions { display: flex; justify-content: space-between; gap: 12px; }
+
+/* the folder browser: breadcrumb to jump up, folders as rows, the choice stated under the list */
+.lib-preview .folder-picker { gap: 14px; }
+.lib-preview .folder-here { display: flex; align-items: center; gap: 12px; padding: 6px; border-radius: 14px; background: var(--active); }
+.lib-preview .folder-path-input { flex: 1; min-width: 0; height: 40px; padding: 0 12px; border: 0; border-radius: 10px; background: transparent; color: var(--text); font-weight: 600; }
+.lib-preview .folder-path-input:focus-visible { outline: 2px solid var(--text); outline-offset: 0; background: var(--active); }
+.lib-preview .folder-list { border: 0; border-radius: 16px; background: var(--well); padding: 6px; gap: 2px; max-height: 340px; }
+.lib-preview .folder-list li { border: 0; }
+.lib-preview .folder-entry { display: flex; align-items: center; gap: 12px; min-height: 44px; border-radius: 10px; padding: 0 12px; }
+.lib-preview .folder-glyph { flex: none; color: var(--muted); }
+.lib-preview .folder-entry.up { color: var(--muted); }
+.lib-preview .folder-dots { display: inline-block; width: 18px; text-align: center; font-weight: 600; letter-spacing: 0.1em; }
+.lib-preview .folder-picker .edit-actions { align-items: center; }
+}
+

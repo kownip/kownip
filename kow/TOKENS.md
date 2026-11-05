@@ -146,7 +146,8 @@ that base; it does not add a base token. The AA floor pairs this base with
   header, menus, drawers and toasts stay darker than the rail for legibility.
   Drawers and dialogs (`sheet`) use the heavy glass: `--glass-heavy` (18,18,18 at 80%) over
   `--glass-heavy-base` (black 72%) with `--glass-heavy-blur`. Menus use the lighter
-  `--glass-menu` with `--glass-blur` and no dim layer (see MATERIALS.md).
+  `--glass-menu` with `--glass-blur` and no dim layer (see MATERIALS.md). `Preview`, `ConfirmDialog` and `Drawer` are the exception: at 80% of the window the heavy fill reads as a hole, so it lightens the sheet to `--glass-stage` over `--glass-stage-base` (36% grey 58 / 6% black) with the same blur, and dims the page with `--scrim-stage` (black 40%).
+  Components inside a `Preview` use the glass fills `--stage-fill`, `--stage-fill-hover` and `--stage-well` (translucent white, with the `--stage-ring` hairline); the rim of a hovered list row is `--sheen-rim-row` and its pane `--glass-row-hover`; a picked row or chip is `--glass-select` (`--glass-select-hover` on hover); `Preview.css` remaps `--active`, `--well` and `--control` to them.
 - The list pages' lower Activity and Jobs sections are not a panel material: they
   sit on the page ground with a `--rule` hairline, by design.
 
@@ -162,7 +163,7 @@ window each way and the page still shows around it, like an image preview, with 
 screen. Escape, the close button and the backdrop close it; focus goes in and returns to the opener. Used by the
 subtitle designer.
 
-**Sheen** — `--sheen-rim` (white 34%) is the colour of the pointer-lit edge and `--sheen-radius` (200px; 480px and a gentler fade for large surfaces) is how far
+**Sheen** — the shimmer on a glass edge says "you can interact with this" and the whole edge lighting says "you can click it"; a disabled control shows neither (MATERIALS.md, Sheen). `--sheen-rim` (white 34%) is the colour of the pointer-lit edge and `--sheen-radius` (200px; 480px and a gentler fade for large surfaces) is how far
 the light reaches. Both are read by the recipe in `materials.css`; see MATERIALS.md, Sheen. The `-large` variants (`--sheen-rim-large`, `--sheen-radius-large`, `--sheen-edge-large`) apply to tile, panel and sheet.
 
 Components on top:
@@ -201,7 +202,9 @@ Components on top:
 - **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
 - **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
   line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
-  on `--accent` with `--ground` ink), `Switch` (a `role="switch"` button; the track
+  on `--accent` with `--ground` ink), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
+  hairline, `--accent` with a `--ground` tick when on, a dash when mixed; the tick draws in with
+  `--dur-base`; pass `label` for a row, or `aria-label` for a bare box in a table or tile), `Switch` (a `role="switch"` button; the track
   is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
   `--accent`-side `--ground`), and `ChoiceList` (a vertical radio list where a
   choice can carry a hint, e.g. "Coming soon", or be disabled), and `Select` (the

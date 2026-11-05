@@ -20,7 +20,7 @@ const notFound = () => json({ error: { code: 'not_found', message: 'x' } }, 404)
 
 const lib = (id: string, name: string, extra: object = {}) => ({
   id, name, kind: 'movies', storage_type: 'local', root_path: `/media/${id}`,
-  scan_interval_s: 21600, created_at: '2026-01-01T00:00:00Z', ...extra,
+  scan_interval_s: 21600, created_at: '2026-01-01T00:00:00Z', can_delete_files: true, ...extra,
 })
 const hoursAgo = (h: number) => new Date(Date.now() - h * 36e5).toISOString()
 
@@ -167,6 +167,8 @@ test('the column headers sort, ascending first and then the other way', async ()
   const header = (name: string) => within(table).getByRole('columnheader', { name })
 
   expect(header('Library')).toHaveAttribute('aria-sort', 'ascending')
+  expect(header('Date added')).toBeInTheDocument()
+  expect(within(table).getAllByText(/(Dec 31, 2025|Jan 1, 2026)/).length).toBeGreaterThan(0)
   expect(rows()).toEqual(['Films', 'Home videos', 'Series'])
 
   fireEvent.click(within(header('Library')).getByRole('button', { name: 'Library' }))
@@ -218,10 +220,10 @@ test('Table settings keeps the checklist open, applies several toggles and remem
   expect(items).toHaveAttribute('aria-checked', 'false')
 
   // The trigger reads the changed state out loud, not only the panel.
-  const busy = screen.getByRole('button', { name: /^Table settings: 6 of 10 columns hidden/ })
+  const busy = screen.getByRole('button', { name: /^Table settings: 6 of 11 columns hidden/ })
   expect(busy).toHaveClass('on')
   expect(busy).not.toHaveAttribute('title')
-  expect(busy.querySelector('.tip')).toHaveTextContent('Table settings: 6 of 10 columns hidden')
+  expect(busy.querySelector('.tip')).toHaveTextContent('Table settings: 6 of 11 columns hidden')
 
   fireEvent.click(document.body)
   expect(screen.queryByRole('menu')).toBeNull()
@@ -237,7 +239,7 @@ test('Table settings keeps the checklist open, applies several toggles and remem
   expect(header('Kind')).toBeInTheDocument()
   expect(header('Items')).toBeInTheDocument()
   // Every column on is a change from the defaults (four start hidden), so the marker stays.
-  expect(screen.getByRole('button', { name: 'Table settings: 0 of 10 columns hidden' })).toHaveClass('on')
+  expect(screen.getByRole('button', { name: 'Table settings: 0 of 11 columns hidden' })).toHaveClass('on')
 })
 
 test('the filter icon narrows by kind or state and shows the active filter', async () => {
@@ -346,7 +348,7 @@ test('the edit drawer holds only the editable form, with no details, counts, job
 
   const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
   expect(within(dialog).getByLabelText('Name')).toHaveValue('Films')
-  expect(within(dialog).getByLabelText('Scan interval')).toHaveValue('21600')
+  expect(within(dialog).getByLabelText(/Scan interval/)).toHaveValue('21600')
   expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
   expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
   expect(within(dialog).getByText(/moss fixes the kind and root path at creation/)).toBeInTheDocument()
@@ -790,7 +792,7 @@ test('the toolbar icons carry a quiet tip that matches their accessible name, no
   fireEvent.click(button('Table settings'))
   fireEvent.click(within(screen.getByRole('menu', { name: 'Table settings' })).getByRole('menuitemcheckbox', { name: 'Kind' }))
   fireEvent.click(document.body)
-  hasTip(button('Table settings: 5 of 10 columns hidden'), 'Table settings: 5 of 10 columns hidden')
+  hasTip(button('Table settings: 5 of 11 columns hidden'), 'Table settings: 5 of 11 columns hidden')
 })
 
 test('double-click opens the edit drawer without navigating or toggling the selection twice', async () => {
@@ -957,7 +959,7 @@ test('the remove dialog lists the selected names and Cancel deletes nothing', as
 
   const dialog = await screen.findByRole('alertdialog', { name: 'Remove 2 libraries?' })
   expect(within(dialog).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Films', 'Home videos'])
-  expect(within(dialog).getByText(/files on disk stay where they are/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/files on disk are not touched/)).toBeInTheDocument()
 
   fireEvent.click(within(dialog).getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -1246,7 +1248,7 @@ test('Remove library opens a centred page dialog with its name and deletes only 
   const confirm = await screen.findByRole('alertdialog', { name: 'Remove Films?' })
   expect(confirm.closest('.confirm-layer')).toHaveClass('page')
   expect(within(confirm).getAllByRole('listitem').map((item) => item.textContent)).toEqual(['Films'])
-  expect(within(confirm).getByText(/The files on disk stay where they are/)).toBeInTheDocument()
+  expect(within(confirm).getByText(/files on disk are not touched/)).toBeInTheDocument()
 
   fireEvent.click(within(confirm).getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByRole('alertdialog')).toBeNull()
@@ -1262,6 +1264,59 @@ test('Remove library opens a centred page dialog with its name and deletes only 
   await waitFor(() => expect(deleted).toEqual(['a']))
   await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
   expect(await screen.findByText('Removed 1 library.')).toBeInTheDocument()
+})
+
+function stubDelete(libs: object[], urls: string[]) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const method = init?.method ?? 'GET'
+    if (method === 'DELETE') {
+      urls.push(String(url))
+      return json({ files_deleted: 3, files_failed: 0, directories_removed: 1 })
+    }
+    const path = String(url).split('?')[0]
+    if (path === '/api/v1/libraries') return json({ items: libs })
+    if (path === '/api/v1/jobs') return json({ items: [] })
+    return notFound()
+  }))
+}
+
+async function openRemove(name: string) {
+  await screen.findByText(name)
+  fireEvent.click(screen.getByRole('button', { name: `Actions for ${name}` }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Remove library' }))
+  return screen.findByRole('alertdialog', { name: `Remove ${name}?` })
+}
+
+test('ticking delete files shows a red warning and sends the flag', async () => {
+  const urls: string[] = []
+  stubDelete([lib('a', 'Films', { last_scan_at: hoursAgo(3) })], urls)
+  renderLibraries()
+  const dialog = await openRemove('Films')
+
+  const box = within(dialog).getByRole('checkbox', { name: 'Also delete the files from disk' })
+  expect(box).toBeEnabled()
+  expect(within(dialog).queryByRole('alert')).toBeNull()
+
+  fireEvent.click(box)
+  expect(within(dialog).getByRole('alert')).toHaveTextContent("This can't be undone.")
+  const confirm = within(dialog).getByRole('button', { name: 'Delete library and files' })
+  expect(confirm).toBeEnabled()
+  fireEvent.click(confirm)
+
+  await waitFor(() => expect(urls).toEqual(['/api/v1/libraries/a?delete_files=true']))
+})
+
+test('the delete-files option is off when moss cannot write to the folder', async () => {
+  const urls: string[] = []
+  stubDelete([lib('a', 'Films', { last_scan_at: hoursAgo(3), can_delete_files: false })], urls)
+  renderLibraries()
+  const dialog = await openRemove('Films')
+
+  expect(within(dialog).getByRole('checkbox', { name: 'Also delete the files from disk' })).toBeDisabled()
+  expect(within(dialog).getByText(/can't write to this folder/)).toBeInTheDocument()
+
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Remove library' }))
+  await waitFor(() => expect(urls).toEqual(['/api/v1/libraries/a']))
 })
 
 test('a busy library keeps the page confirmation open and explains why it cannot be removed', async () => {
@@ -1314,7 +1369,7 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
   expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
   fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Films renamed' } })
-  fireEvent.change(within(dialog).getByLabelText('Scan interval'), { target: { value: '86400' } })
+  fireEvent.change(within(dialog).getByLabelText(/Scan interval/), { target: { value: '86400' } })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
@@ -1363,12 +1418,39 @@ async function openAddForm() {
   return screen.getByRole('dialog', { name: 'Add library' })
 }
 
-function fillAddForm(dialog: HTMLElement, values: { name?: string; path?: string; interval?: string } = {}) {
-  if (values.name !== undefined) fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: values.name } })
-  if (values.path !== undefined) fireEvent.change(within(dialog).getByLabelText('Root path'), { target: { value: values.path } })
-  if (values.interval !== undefined) fireEvent.change(within(dialog).getByLabelText('Scan interval'), { target: { value: values.interval } })
+const next = (dialog: HTMLElement) => fireEvent.click(within(dialog).getByRole('button', { name: 'Next' }))
+function fsAt(path: string) {
+  return () => json({ path, parent: '/', entries: [], truncated: false })
 }
-
+const candidate = (name: string, extra: object = {}) => ({
+  name, root_path: `/mnt/media/${name}`, kind: 'movies', confidence: 'high', reason: `${name} looks right`,
+  existing_library: null, recommended: true, ...extra,
+})
+/** What moss answers when it looks inside the chosen folder. */
+function detection(shape: 'library' | 'collection' | 'empty', extra: object = {}) {
+  return () => json({
+    path: '/srv/media/documentaries', name: 'documentaries', shape, kind: shape === 'empty' ? null : 'shows', confidence: 'high',
+    reason: '3 of 3 sampled folders hold Season folders', existing_library: null,
+    items: shape === 'collection' ? [candidate('movies'), candidate('tv', { kind: 'shows' }), candidate('lost+found', { kind: null, confidence: undefined, recommended: false, note: 'no video files found' })] : [],
+    truncated: false, ...extra,
+  })
+}
+const PREVIEW = '/api/v1/libraries/import/preview'
+/** The folder stage: wait for the listing, then Next, which looks inside the folder and moves on. */
+async function chooseFolder(dialog: HTMLElement) {
+  await within(dialog).findByRole('button', { name: 'Parent folder' })
+  next(dialog)
+  await within(dialog).findByRole('heading', { level: 3, name: /What do you want to call it\?|libraries/ })
+}
+/** Walk the single-library wizard: folder, name and type, access, options. Stops before submitting. */
+async function walkAddForm(dialog: HTMLElement, values: { name?: string; kind?: 'Movies' | 'Series'; interval?: string } = {}) {
+  await chooseFolder(dialog)
+  if (values.name !== undefined) fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: values.name } })
+  if (values.kind) fireEvent.click(within(dialog).getByRole('radio', { name: new RegExp(values.kind) }))
+  next(dialog)
+  next(dialog)
+  if (values.interval !== undefined) fireEvent.change(within(dialog).getByLabelText(/Scan interval/), { target: { value: values.interval } })
+}
 const lastPost = () => {
   const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST')
   return call ? JSON.parse(String(call[1]?.body)) : undefined
@@ -1379,6 +1461,8 @@ test('adding a library posts it to moss, closes the form and confirms', async ()
   let posted = false
   stub(
     {
+      '/api/v1/admin/fs': fsAt('/srv/media/documentaries'),
+      [PREVIEW]: detection('library', { kind: 'shows' }),
       '/api/v1/libraries': () => json({ items: [] }),
       '/api/v1/jobs': () => json({ items: [] }),
     },
@@ -1388,12 +1472,12 @@ test('adding a library posts it to moss, closes the form and confirms', async ()
   expect(await screen.findByText(/No libraries yet/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Add your first library' }))
   const dialog = screen.getByRole('dialog', { name: 'Add library' })
-  fillAddForm(dialog, { name: '  Documentaries  ', path: '  /srv/media/documentaries  ', interval: '86400' })
+  await walkAddForm(dialog, { name: '  Documentaries  ', interval: '86400' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add library' }))
   await waitFor(() => expect(posted).toBe(true))
   expect(lastPost()).toEqual({
     name: 'Documentaries',
-    kind: 'movies',
+    kind: 'shows',
     root_path: '/srv/media/documentaries',
     scan_interval_s: 86400,
   })
@@ -1404,6 +1488,8 @@ test('adding a library posts it to moss, closes the form and confirms', async ()
 test('a folder another library uses shows the moss error and keeps the form open', async () => {
   stub(
     {
+      '/api/v1/admin/fs': fsAt('/media/a'),
+      [PREVIEW]: detection('library', { path: '/media/a', name: 'a' }),
       '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
       '/api/v1/jobs': () => json({ items: [] }),
       '/api/v1/libraries/a/scan': notFound,
@@ -1415,16 +1501,18 @@ test('a folder another library uses shows the moss error and keeps the form open
   )
   renderLibraries()
   const dialog = await openAddForm()
-  fillAddForm(dialog, { name: 'Films again', path: '/media/a' })
+  await walkAddForm(dialog, { name: 'Films again' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add library' }))
   expect(await within(dialog).findByRole('alert')).toHaveTextContent('Another library already uses that folder.')
   expect(screen.getByRole('dialog', { name: 'Add library' })).toBeInTheDocument()
 })
 
-test('the add form rejects a relative root path without calling moss', async () => {
+test('the add wizard needs a real folder before it looks inside, and a name before it moves on', async () => {
   let posted = false
   stub(
     {
+      '/api/v1/admin/fs': fsAt('/media/shows'),
+      [PREVIEW]: detection('library', { path: '/media/shows', name: 'shows' }),
       '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
       '/api/v1/jobs': () => json({ items: [] }),
       '/api/v1/libraries/a/scan': notFound,
@@ -1433,10 +1521,141 @@ test('the add form rejects a relative root path without calling moss', async () 
   )
   renderLibraries()
   const dialog = await openAddForm()
-  fillAddForm(dialog, { name: 'Shows', path: 'media/shows' })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Add library' }))
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('The root path must be absolute, starting with /.')
+  await within(dialog).findByRole('button', { name: 'Parent folder' })
+  fireEvent.change(within(dialog).getByLabelText('Folder'), { target: { value: 'not/absolute' } })
+  next(dialog)
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Type or open a folder')
+  fireEvent.change(within(dialog).getByLabelText('Folder'), { target: { value: '/media/shows' } })
+  // typing moves the list after a short pause; Next works once moss has confirmed the typed folder
+  await waitFor(() => {
+    const button = within(dialog).queryByRole('button', { name: 'Next' })
+    if (button && !within(dialog).queryByRole('heading', { name: 'What do you want to call it?' })) fireEvent.click(button)
+    expect(within(dialog).getByRole('heading', { name: 'What do you want to call it?' })).toBeInTheDocument()
+  })
+  expect(within(dialog).getByLabelText('Name')).toHaveValue('shows')
+  fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: '  ' } })
+  next(dialog)
+  expect(await within(dialog).findByRole('alert')).toHaveTextContent('Give the library a name.')
   expect(posted).toBe(false)
+})
+
+test('the name and type arrive filled in from what moss found in the folder', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media/documentaries'),
+    [PREVIEW]: detection('library', { kind: 'shows', reason: '3 of 3 sampled folders hold Season folders' }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  expect(within(dialog).getByLabelText('Name')).toHaveValue('documentaries')
+  expect(within(dialog).getByRole('radio', { name: /Series/ })).toBeChecked()
+  expect(within(dialog).getByText(/3 of 3 sampled folders hold Season folders/)).toBeInTheDocument()
+})
+
+test('a folder of mixed libraries offers each one and no way to make them a single library', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/media'),
+    [PREVIEW]: detection('collection', { path: '/mnt/media', name: 'media' }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  expect(within(dialog).getByRole('heading', { name: 'This folder holds 3 libraries' })).toBeInTheDocument()
+  expect(within(dialog).getByRole('checkbox', { name: 'Add movies' })).toBeChecked()
+  expect(within(dialog).getByRole('checkbox', { name: 'Add lost+found' })).not.toBeChecked()
+  expect(within(within(dialog).getByRole('radiogroup', { name: 'Kind for tv' })).getByRole('radio', { name: 'Series' })).toBeChecked()
+  expect(within(dialog).getByRole('button', { name: 'Next' })).toBeEnabled()
+  expect(within(dialog).queryByRole('button', { name: 'Add as one library' })).not.toBeInTheDocument()
+  expect(within(dialog).getByText(/both movies and series/)).toBeInTheDocument()
+})
+
+test('a folder of same-kind libraries can still be added as one library', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/media'),
+    [PREVIEW]: detection('collection', {
+      path: '/mnt/media', name: 'media',
+      items: [candidate('films'), candidate('classics')],
+    }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add as one library' }))
+  expect(await within(dialog).findByRole('heading', { name: 'What do you want to call it?' })).toBeInTheDocument()
+  expect(within(dialog).getByLabelText('Name')).toHaveValue('media')
+})
+
+test('stepper checks only the steps before the current one', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media'),
+    [PREVIEW]: detection('library'),
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  next(dialog)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Back' }))
+  await within(dialog).findByRole('heading', { name: 'What do you want to call it?' })
+  expect(within(dialog).queryAllByText('✓')).toHaveLength(1)
+})
+
+test('importing a folder of libraries sends the chosen ones, renamed, and starts their scans', async () => {
+  let body: { items: { name: string; kind: string; root_path: string }[]; scan_interval_s: number } | undefined
+  let scanned = false
+  stub(
+    {
+      '/api/v1/admin/fs': fsAt('/mnt/media'),
+      [PREVIEW]: detection('collection', { path: '/mnt/media', name: 'media' }),
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+      '/api/v1/libraries/a/scan': notFound,
+    },
+    {
+      'POST /api/v1/libraries/import': () => {
+        const call = vi.mocked(fetch).mock.calls.find(([u]) => String(u).endsWith('/libraries/import'))
+        body = JSON.parse(String(call?.[1]?.body))
+        return json({ results: body!.items.map((it, i) => ({ name: it.name, root_path: it.root_path, status: 'created', library: lib(`n${i}`, it.name) })) })
+      },
+      'POST /api/v1/libraries/n0/scan': () => { scanned = true; return json({ id: 'job', kind: 'scan', state: 'queued' }, 202) },
+    },
+  )
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  fireEvent.change(within(dialog).getByRole('textbox', { name: 'Name for tv' }), { target: { value: 'TV Shows' } })
+  fireEvent.click(within(dialog).getByRole('checkbox', { name: 'Add movies' }))
+  next(dialog)
+  next(dialog)
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 library' }))
+  await within(dialog).findByText('Added 1 library')
+  expect(body).toEqual({ scan_interval_s: 21600, items: [{ name: 'TV Shows', kind: 'shows', root_path: '/mnt/media/tv' }] })
+  await waitFor(() => expect(scanned).toBe(true))
+})
+
+test('a folder that has no video yet still asks for a name and type', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/new'),
+    [PREVIEW]: detection('empty', { path: '/mnt/new', name: 'new' }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  expect(within(dialog).getByText(/no video files in there yet/)).toBeInTheDocument()
+  expect(within(dialog).getByRole('radio', { name: /Movies/ })).toBeChecked()
 })
 
 test('the header search filters by name and path', async () => {
@@ -1446,4 +1665,123 @@ test('the header search filters by name and path', async () => {
   fireEvent.change(within(screen.getByRole('search')).getByRole('searchbox'), { target: { value: '/media/c' } })
   expect(screen.queryByText('Films')).toBeNull()
   expect(screen.getByText('Home videos')).toBeInTheDocument()
+})
+
+test('the wizard folder step lists a ".." row and a Back button that returns to the previous folder', async () => {
+  stub({
+    '/api/v1/admin/fs': () => json({ path: '/mnt/media', parent: '/mnt', entries: [{ name: 'anime', path: '/mnt/media/anime' }], truncated: false }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/libraries/a/scan': notFound,
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  expect(await within(dialog).findByRole('button', { name: 'Parent folder' })).toHaveTextContent('..')
+  fireEvent.click(within(dialog).getByRole('button', { name: 'anime' }))
+  fireEvent.click(within(dialog).getByRole('button', { name: '← Back' }))
+  expect(within(dialog).getByLabelText('Folder')).toHaveValue('/')
+})
+
+test('a folder that is already a library cannot be added again', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media'),
+    [PREVIEW]: detection('library', { existing_library: { id: 'a', name: 'Films' } }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await within(dialog).findByRole('button', { name: 'Parent folder' })
+  next(dialog)
+  expect(await within(dialog).findByText(/already the library “Films”/)).toBeInTheDocument()
+  expect(within(dialog).queryByLabelText('Name')).not.toBeInTheDocument()
+})
+
+test('a library folder inside a collection is shown but cannot be chosen', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/media'),
+    [PREVIEW]: detection('collection', {
+      path: '/mnt/media', name: 'media',
+      items: [candidate('films', { existing_library: { id: 'a', name: 'Films' } }), candidate('classics')],
+    }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  const box = within(dialog).getByRole('checkbox', { name: 'Add films' })
+  expect(box).toBeDisabled()
+  expect(box).not.toBeChecked()
+  expect(within(dialog).getByText(/Already the library “Films”/)).toBeInTheDocument()
+  expect(within(dialog).getByRole('checkbox', { name: 'Add classics' })).toBeChecked()
+})
+
+test('one checkbox at the top of the list selects and clears every folder that can be added', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/media'),
+    [PREVIEW]: detection('collection', {
+      path: '/mnt/media', name: 'media',
+      items: [candidate('films', { existing_library: { id: 'a', name: 'Films' } }), candidate('classics'), candidate('docs', { recommended: false })],
+    }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  const all = within(dialog).getByRole('checkbox', { name: 'Select all' }) as HTMLInputElement
+  expect(all.indeterminate).toBe(true)
+  fireEvent.click(all)
+  expect(within(dialog).getByRole('checkbox', { name: 'Add docs' })).toBeChecked()
+  expect(within(dialog).getByRole('checkbox', { name: 'Add films' })).not.toBeChecked()
+  expect(all).toBeChecked()
+  fireEvent.click(all)
+  expect(within(dialog).getByRole('checkbox', { name: 'Add classics' })).not.toBeChecked()
+})
+
+test('the folder stage says so, unprompted, when the open folder holds several libraries', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/media'),
+    [PREVIEW]: detection('collection', { path: '/mnt/media', name: 'media' }),
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  expect(await within(dialog).findByText(/A folder of 3 libraries detected/)).toBeInTheDocument()
+})
+
+test('clicking the empty part of a folder row ticks its box, but not on a disabled row', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/mnt/media'),
+    [PREVIEW]: detection('collection', {
+      path: '/mnt/media', name: 'media',
+      items: [candidate('films', { existing_library: { id: 'a', name: 'Films' } }), candidate('docs', { recommended: false })],
+    }),
+    '/api/v1/libraries': () => json({ items: [lib('a', 'Films')] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  fireEvent.click(within(dialog).getByText('/mnt/media/docs'))
+  expect(within(dialog).getByRole('checkbox', { name: 'Add docs' })).toBeChecked()
+  fireEvent.click(within(dialog).getByText('/mnt/media/docs'))
+  expect(within(dialog).getByRole('checkbox', { name: 'Add docs' })).not.toBeChecked()
+  fireEvent.click(within(dialog).getByText('/mnt/media/films'))
+  expect(within(dialog).getByRole('checkbox', { name: 'Add films' })).not.toBeChecked()
+})
+
+test('the naming stage says what was detected, in plain words', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media'),
+    [PREVIEW]: detection('library', { kind: 'movies', reason: '38 of 40 sampled folders hold only a few video files each (one folder per film)' }),
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  expect(within(dialog).getByText(/We looked inside and detected that it's a Movie library\. 38 of 40 sampled folders hold only a few video files each \(one folder per film\)\. Change anything that is not right\./)).toBeInTheDocument()
 })

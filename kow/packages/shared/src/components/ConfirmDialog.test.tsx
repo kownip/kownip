@@ -1,4 +1,4 @@
-import { afterEach, expect, test } from 'vitest'
+import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, fireEvent, render, screen } from '@testing-library/react'
 import { useEffect, useRef, useState } from 'react'
 import { ConfirmDialog } from './ConfirmDialog'
@@ -33,7 +33,7 @@ test('after a pending confirmation ends, Tab stays inside the dialog', () => {
   const cancel = screen.getByRole('button', { name: 'Cancel' })
   const confirm = screen.getByRole('button', { name: 'Remove 2 libraries' })
 
-  expect(cancel).toHaveFocus()
+  expect(dialog).toHaveFocus()
   fireEvent.click(confirm)
   expect(dialog).toHaveFocus()
   expect(confirm).toBeDisabled()
@@ -119,4 +119,23 @@ test('without a fallback, a closed dialog whose opener is gone does not steal fo
 
   expect(screen.queryByRole('alertdialog')).toBeNull()
   expect(screen.getByRole('button', { name: 'Select all 3 libraries' })).not.toHaveFocus()
+})
+
+test('Enter confirms and Escape cancels, from the dialog as it opens', () => {
+  const onConfirm = vi.fn()
+  const onCancel = vi.fn()
+  render(<ConfirmDialog layer="page" title="Remove?" confirmLabel="Remove" onConfirm={onConfirm} onCancel={onCancel}>Body</ConfirmDialog>)
+  const dialog = screen.getByRole('alertdialog')
+  expect(dialog).toHaveFocus()
+  fireEvent.keyDown(dialog, { key: 'Enter' })
+  expect(onConfirm).toHaveBeenCalledTimes(1)
+  fireEvent.keyDown(dialog, { key: 'Escape' })
+  expect(onCancel).toHaveBeenCalledTimes(1)
+})
+
+test('Enter on the Cancel button is left to the button, not taken as yes', () => {
+  const onConfirm = vi.fn()
+  render(<ConfirmDialog layer="page" title="Remove?" confirmLabel="Remove" onConfirm={onConfirm} onCancel={() => undefined}>Body</ConfirmDialog>)
+  fireEvent.keyDown(screen.getByRole('button', { name: 'Cancel' }), { key: 'Enter' })
+  expect(onConfirm).not.toHaveBeenCalled()
 })

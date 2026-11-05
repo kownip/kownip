@@ -6,19 +6,24 @@
 /* A page-level confirmation (a bulk remove with no drawer open) portals to the body and covers the
    viewport, above the header and any rails. */
 .confirm-layer.page { position: fixed; z-index: 60; }
-.confirm-backdrop { position: absolute; inset: 0; background: var(--scrim); }
-.confirm { position: relative; width: min(380px, 100%); padding: 20px; }
+.confirm-backdrop { position: absolute; inset: 0; background: var(--scrim-stage); }
+.confirm { position: relative; width: min(440px, 100%); padding: 28px; }
+/* Like the preview: the sheet material lightened and more see-through, so it sits on the page instead of cutting a hole in it. */
+.confirm[data-material="sheet"] { --mat-sheet-fill: var(--glass-stage); --mat-sheet-base: var(--glass-stage-base); }
 .confirm:focus { outline: 0; }
-.confirm h2 { margin: 0 0 8px; font-size: var(--fs-lg); font-weight: 600; }
+.confirm h2 { margin: 0 0 16px; font-size: var(--fs-lg); line-height: 26px; font-weight: 600; letter-spacing: -0.01em; }
 .confirm-body { color: var(--muted); font-size: var(--fs-md); overflow-wrap: anywhere; }
 .confirm-body p { margin: 0; }
-.confirm-names { list-style: none; max-height: 232px; overflow-y: auto; margin: 10px 0 12px; padding: 0; border-top: 1px solid var(--glass-line); border-bottom: 1px solid var(--glass-line); }
-.confirm-names li { padding: 6px 2px; color: var(--text); font-size: var(--fs-md); line-height: 20px; overflow-wrap: anywhere; }
-.confirm-names li + li { border-top: 1px solid color-mix(in srgb, var(--glass-line) 60%, transparent); }
+.confirm-names { list-style: none; display: grid; gap: 6px; max-height: 232px; overflow-y: auto; margin: 0 0 16px; padding: 0; }
+.confirm-names li { padding: 10px 14px; border-radius: var(--radius-nested); background: var(--well); color: var(--text); font-size: var(--fs-md); line-height: 20px; overflow-wrap: anywhere; }
 .confirm-error { margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-item); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: var(--fs-sm); }
 .confirm-error p { margin: 0 0 4px; font-weight: 500; }
 .confirm-error ul { list-style: none; margin: 0; padding: 0; }
 .confirm-error li { overflow-wrap: anywhere; }
-.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 20px; }
+.confirm-actions { display: flex; justify-content: flex-end; gap: 10px; margin-top: 24px; }
 .btn.danger { background: var(--negative); border-color: transparent; color: #fff; }
 .btn.danger:hover { background: #f05a5f; }
+.confirm-option { display: grid; gap: 6px; margin-top: 16px; color: var(--text); }
+.confirm-option .field-hint { color: var(--faint); font-size: var(--fs-sm); padding-left: 28px; }
+.confirm-warning { display: grid; gap: 8px; margin-top: 14px; padding: 10px 12px; border-radius: var(--radius-item); background: var(--pill-negative-bg); color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.confirm-warning p:first-child { font-weight: 500; }

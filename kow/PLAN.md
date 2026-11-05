@@ -591,3 +591,62 @@ Points to settle then:
   Choose one and record it in `TOKENS.md` and `MATERIALS.md`.
 - Not built yet: button size scaling on a phone, keyboard and focus styles, reduced
   transparency.
+
+## Preferences: planned settings to store in moss
+
+Requested from moss as section 25 of `MOSS-REQUESTS.md` (`appearance` and `playback` documents). Until
+moss stores them, each setting keeps its value in `localStorage`, through the one helper per document.
+Build the controls now; move the storage when moss lands.
+
+- Appearance → Theme → Text: **Font** and **Text size** (`font`, `text_size`).
+- Appearance → Layout → Home → Rows: **Continue watching** (`rows.continue_watching`).
+- Appearance → Layout → Home → Collections: **Just added** and **Top rated** (`collections.just_added`,
+  `collections.top_rated`).
+- Appearance → Layout → Home → Style: **Hero banner** (`style.hero_banner`), **Row scrolling**
+  (`style.row_scrolling`), **Row length** (`style.row_length`).
+- Appearance → Layout → Title → Page: **Prefer title logos** (`title.prefer_logos`).
+
+Not planned for KOW yet (requested from moss only): Playback → Audio → Preferred language and Remember
+volume; Playback → Subtitles → Choosing (show subtitles, preferred language).
+
+## Playback defaults from the user's settings (planned 2026-11-04)
+
+Goal: the person sets a preferred audio language, a subtitle mode and a subtitle language once, and
+every way of starting playback uses them. Opening a title page preselects those tracks. The Play
+button on a poster opens the player with them, with no choice asked. A track picked by hand on the
+title page or in the player wins for that one play.
+
+Decided:
+
+- Storage is moss's `user_preferences` table: one row per user and key, `value` a JSON document
+  (`PRIMARY KEY (user_id, key)`). The settings live as fields inside the `playback` document
+  (`MOSS-REQUESTS.md` section 25), not as one row per setting.
+- Fields in `playback`: `audio.language` (an ISO 639 code, or `original`), `audio.remember_volume`,
+  `subtitles.mode` (`off`, `foreign_only`, `always`), `subtitles.language` (a code, or `original`),
+  `autoplay_next_episode` (boolean). `my_language` in the controls is resolved by KOW to a code when it
+  saves; moss never sees it. A missing field falls through to the server default (section 12).
+- Order of precedence when moss picks tracks: the playback request's own `preferences`, then the
+  user's `playback` document, then the server default.
+- `foreign_only` replaces the working name `smart`/`foreign_audio`: show subtitles only when the
+  chosen audio is not in the subtitle language.
+- Autoplay is read by the player (KOW), not by moss. It is a user setting so every client reads the
+  same value.
+
+Steps:
+
+1. **Moss** (branch `feat/kow-requests-batch`, spec 0.28.0): playback start reads the signed-in user's
+   `playback` document; `autoplay_next_episode` and the other fields are in the user settings registry;
+   `smart` becomes `foreign_only`; a public server info endpoint. Done by a Haiku agent, 2026-11-04.
+2. **Pin**: after the moss branch merges, `api/sync.sh` and `npm run gen:api`.
+3. **Settings → Playback** (app): controls for the five fields, saved through `/me/preferences/playback`
+   behind one helper (as `saveScheme` does), `localStorage` until the pin lands.
+4. **Title page**: read the document, preselect the audio and subtitle track, and let the person
+   change them for this play.
+5. **Poster Play button**: start playback with no `preferences` in the request, so moss applies the
+   user's document.
+6. **Player**: on episode end, if `autoplay_next_episode` is on, ask for the next episode and start it
+   (series progress and next episode: `MOSS-REQUESTS.md` section 22).
+7. **Header and sign-in**: show the server name from the server info endpoint.
+
+Checks: a user with `audio.language: ja` and `subtitles.mode: foreign_only` plays an English film
+with English audio and no subtitles, and a Japanese film with Japanese audio and English subtitles.

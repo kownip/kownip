@@ -138,3 +138,9 @@ give it a role; there is nothing else to add.
 Under the pointer a clickable item's whole edge lights (`data-sheen-in`, set by `installSheen()`) to the same level as the
 spot's peak; the spot gives way to it so the edge never goes brighter than that. A tile inside a button or link counts
 the whole control, caption included. Things that are not clickable (the hero, panels) only get the spot.
+
+**What the light says.** The shimmer (the spot of light moving along a glass edge) means the component can be
+interacted with. The whole edge lighting (`data-sheen-in`) means it can be clicked. A disabled control is neither,
+so it has no shimmer, no edge highlight and no hover wash: it turns the pointer off and drops the sheen
+(`.kow-segmented[data-disabled]` and `.kow-check` in `Fields.css` are the pattern). Never leave the shimmer on
+something that does nothing.

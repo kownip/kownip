@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { cleanup, fireEvent, render, screen } from '@testing-library/react'
-import { AngleDial, ChoiceList, ColorField, OptionPicker, Slider, Switch } from './Fields'
+import { AngleDial, Checkbox, ChoiceList, ColorField, OptionPicker, Slider, Switch } from './Fields'
 
 afterEach(cleanup)
 
@@ -136,4 +136,16 @@ test('a disabled AngleDial ignores keys', () => {
   render(<AngleDial label="Edge angle" value={90} disabled onChange={onChange} />)
   fireEvent.keyDown(screen.getByRole('slider', { name: 'Edge angle' }), { key: 'ArrowRight' })
   expect(onChange).not.toHaveBeenCalled()
+})
+
+test('Checkbox is a native checkbox that toggles, takes a label, and can be mixed', () => {
+  const onChange = vi.fn()
+  const { rerender } = render(<Checkbox label="Scan now" checked={false} onChange={onChange} />)
+  const box = screen.getByRole('checkbox', { name: 'Scan now' }) as HTMLInputElement
+  fireEvent.click(box)
+  expect(onChange).toHaveBeenCalledTimes(1)
+  rerender(<Checkbox aria-label="All" checked={false} indeterminate onChange={onChange} />)
+  expect((screen.getByRole('checkbox', { name: 'All' }) as HTMLInputElement).indeterminate).toBe(true)
+  rerender(<Checkbox label="Off" disabled checked={false} onChange={onChange} />)
+  expect(screen.getByRole('checkbox', { name: 'Off' })).toBeDisabled()
 })

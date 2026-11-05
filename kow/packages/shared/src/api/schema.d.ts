@@ -50,6 +50,49 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/openapi.yaml": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The API spec, as YAML
+         * @description This spec, byte for byte as the server was built with it, for a client
+         *     generator or an import into another tool. It sits at the root, not under
+         *     `/api/v1/`. The same content as `/openapi.json`.
+         */
+        get: operations["getOpenAPIYAML"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/openapi.json": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The API spec, as JSON
+         * @description The same document as `/openapi.yaml`, converted to JSON when the server
+         *     starts. Root path, not under `/api/v1/`.
+         */
+        get: operations["getOpenAPIJSON"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/metrics": {
         parameters: {
             query?: never;
@@ -333,9 +376,16 @@ export interface paths {
             cookie?: never;
         };
         /**
-         * Preview a bulk import of libraries from a folder
-         * @description Looks at the subfolders of `path`, one level down, and answers each as a
-         *     candidate library: its name (the folder name), its absolute `root_path`
+         * Detect what a folder is, and preview a bulk import from it
+         * @description Says what `path` is. `shape` is `library` for one library (a folder of
+         *     films, or of shows), `collection` for a media root whose subfolders are
+         *     each a library (Movies, TV, Anime), and `empty` when no video file was
+         *     found. `kind`, `confidence` and `reason` are the guess for `path` itself
+         *     as a library, and `existing_library` is set when it already is one.
+         *
+         *     For a `collection`, `items` looks at the subfolders of `path`, one level
+         *     down, and answers each as a candidate library; otherwise `items` is
+         *     empty. A candidate holds: its name (the folder name), its absolute `root_path`
          *     (symlinks resolved, the value to send to `importLibraries`) and a guess
          *     at its `kind`. Nothing is written.
          *
@@ -415,7 +465,18 @@ export interface paths {
          * @description Deletes the library in one transaction: its movies, shows, seasons,
          *     episodes, files, tracks, images, external ids and watch progress. The
          *     downloaded images under the data directory are removed after the
-         *     commit. Files in the library root are never touched.
+         *     commit. Files in the library root are not touched unless `delete_files`
+         *     is `true`.
+         *
+         *     With `delete_files=true`, after the commit the library's tracked video
+         *     files are also deleted from disk, and so are the folders they leave
+         *     empty. Only files the catalog recorded are removed, each must stay
+         *     inside the library root (a path that leaves it, by `..` or a symlinked
+         *     folder, is skipped and counted as failed), and the root itself is never
+         *     removed. This cannot be undone. A root at the top of the disk is
+         *     refused with 400 `unsafe_root`, and a folder the server cannot write to
+         *     (see `can_delete_files` on the library) with 403 `files_not_writable`. The answer is 200 with the counts
+         *     instead of 204.
          *
          *     Refused with 409 `library_busy` while a scan or metadata refresh is
          *     queued, running or paused for it. A job that finished stays in the
@@ -678,6 +739,149 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/titles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the movies and series across the libraries the user may see
+         * @description A page of titles from every library the user may see, in one sort,
+         *     narrowed by a flat AND of the filter parameters. Access is applied in
+         *     the query before the page is cut, so a page never holds a title the
+         *     user may not see. A `library_id` the user may not see matches nothing.
+         *     Each entry carries `kind` (`movie` or `series`) and `library_id`.
+         *     Paging is by cursor only: `has_more` says whether another page exists,
+         *     and there is no total. Sorts are `added_desc` (the default),
+         *     `release_desc`, `rating_desc` and `title`. There is no free-form query;
+         *     `q` is accepted only on a library's list.
+         *     Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+         *     request whose `If-None-Match` matches the `ETag` gets `304` with no
+         *     body and no title query. The tag changes whenever a library the user
+         *     may see changes, so a cached page is never older than the last change
+         *     to its libraries.
+         */
+        get: operations["listAllTitles"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/shortcuts": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the signed-in user's shortcuts
+         * @description The user's shortcuts in position order, then id. A shortcut is a saved
+         *     title filter; each one is shown with the same rows, as `getRow` with
+         *     the shortcut's filter. Every client sees the same list.
+         */
+        get: operations["listShortcuts"];
+        put?: never;
+        /**
+         * Save a shortcut
+         * @description Saves a shortcut for the signed-in user. `name` is required, 1 to 100
+         *     characters. `filter` takes the title filter parameters (`kind`,
+         *     `library_id`, `tag`, `genre`, `year`, `collection_id`) and is checked
+         *     the same way as a row's filter. A user may keep at most 50 shortcuts.
+         */
+        post: operations["createShortcut"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/me/shortcuts/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shortcut id from `listShortcuts`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        post?: never;
+        /** Delete a shortcut */
+        delete: operations["deleteShortcut"];
+        options?: never;
+        head?: never;
+        /**
+         * Change a shortcut
+         * @description Changes the fields sent: `name`, `filter`, `pinned` or `position`. `id`,
+         *     when sent, must be the id in the path. Another user's shortcut answers
+         *     404, as a missing one does.
+         */
+        patch: operations["patchShortcut"];
+        trace?: never;
+    };
+    "/api/v1/rows": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the rows moss offers
+         * @description The rows a client can show, in display order. Each is an `id`, a
+         *     `title` and the `sort` its titles are in. The list is the same for
+         *     every user; what a user sees in a row is decided by `getRow`.
+         */
+        get: operations["listRows"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/rows/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A row id from `listRows`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        /**
+         * Fetch one row, optionally narrowed by filters
+         * @description One page of a row's titles, in the row's own sort, across the libraries
+         *     the user may see. The title filters (`kind`, `library_id`, `tag`,
+         *     `genre`, `year`, `collection_id`) apply on top as an intersection, so
+         *     "Anime" plus "Just added" is `just_added` with `genre=Anime`. The row
+         *     fixes its sort: `sort` may only repeat it. Paging is by cursor, with
+         *     `has_more` and no total. `q` is not accepted here.
+         *     Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+         *     request whose `If-None-Match` matches the `ETag` gets `304` with no
+         *     body and no title query. The tag changes whenever a library the user
+         *     may see changes, so a cached page is never older than the last change
+         *     to its libraries.
+         */
+        get: operations["getRow"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/libraries/{id}/titles": {
         parameters: {
             query?: never;
@@ -694,7 +898,14 @@ export interface paths {
          *     page never mixes the two. Each entry carries `kind` (`movie` or
          *     `series`); fetch the full record with `getMovie` or `getSeries`.
          *     Episodes are not titles; reach them through `getSeries` and
-         *     `listEpisodes`.
+         *     `listEpisodes`. The default sort is `title`; `added_desc`,
+         *     `release_desc` and `rating_desc` order by the same keys as the
+         *     cross-library list.
+         *     Responses carry an `ETag` and `Cache-Control: private, max-age=60`. A
+         *     request whose `If-None-Match` matches the `ETag` gets `304` with no
+         *     body and no title query. The tag changes whenever a library the user
+         *     may see changes, so a cached page is never older than the last change
+         *     to its libraries.
          */
         get: operations["listTitles"];
         put?: never;
@@ -723,6 +934,30 @@ export interface paths {
          *     library they may not see answers 404.
          */
         get: operations["listCollections"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/collections": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the collections of every library the user may see
+         * @description The same collections as `listCollections`, across libraries, in one list
+         *     ordered by name then id, a page at a time. Libraries the user may not
+         *     see contribute nothing, and a user with no visible library gets an empty
+         *     list (never 404). Collections still never span libraries; each item
+         *     carries its `library_id`. Same `min_items` default as the library list.
+         */
+        get: operations["listAllCollections"];
         put?: never;
         post?: never;
         delete?: never;
@@ -786,6 +1021,43 @@ export interface paths {
         };
         /** Get a series with its seasons */
         get: operations["getSeries"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/series/{id}/progress": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * The signed-in user's progress for every episode of a series
+         * @description One call for a series page: the progress of each episode the user has
+         *     any progress on, in season then episode order (`items`), and the episode
+         *     to watch next (`next_episode_id`). Episodes with no progress are left
+         *     out of `items`, so an empty list means nothing has been watched.
+         *
+         *     `next_episode_id` is the first unwatched episode after the last watched
+         *     one, in the same order. When nothing follows the last watched episode,
+         *     it is the first unwatched episode of the series, so an episode skipped
+         *     earlier is not lost. With nothing watched it is the first episode. The
+         *     key is absent when every episode is watched or the series has no
+         *     episodes. "Watched" is the stored flag, set by the watched threshold
+         *     (`items/{id}/progress`) or explicitly. An episode without a playable
+         *     file still counts here; check `playable` on the episode list.
+         *
+         *     A series in a library the user may not see answers 404 `not_found`, as
+         *     for a missing series.
+         */
+        get: operations["getSeriesProgress"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1537,6 +1809,27 @@ export interface paths {
 export type webhooks = Record<string, never>;
 export interface components {
     schemas: {
+        LibraryFilesDeleted: {
+            /** @description Files removed from disk. */
+            files_deleted: number;
+            /** @description Files that could not be removed or were outside the library root. */
+            files_failed: number;
+            /** @description Folders removed because the deletion left them empty. */
+            directories_removed: number;
+        };
+        SeriesProgress: {
+            /** @description Episodes with progress, in season then episode order. */
+            items: {
+                episode_id: string;
+                /** Format: int64 */
+                position_ms: number;
+                /** Format: int64 */
+                duration_ms: number;
+                watched: boolean;
+            }[];
+            /** @description The episode to watch next. Absent when there is none (see the operation). */
+            next_episode_id?: string;
+        };
         /**
          * @description Every non-2xx JSON response. Internal errors are `internal` with a
          *     generic message; details stay in the server log.
@@ -1624,6 +1917,13 @@ export interface components {
             last_scan_at?: string;
             /** Format: date-time */
             created_at: string;
+            /**
+             * @description Whether the server can write to the library's folder, which is what
+             *     deleting the library's files (`delete_files` on `deleteLibrary`) needs.
+             *     False for a read-only mount or a folder the server's user does not own.
+             *     Checked each time the library is served, on its root folder only.
+             */
+            can_delete_files: boolean;
             counts?: components["schemas"]["LibraryCounts"];
             /**
              * Format: int64
@@ -1695,6 +1995,29 @@ export interface components {
         LibraryImportPreview: {
             /** @description The folder, cleaned and symlink-resolved. */
             path: string;
+            /** @description The folder name, the suggested library name. */
+            name: string;
+            /**
+             * @description One library, a media root of libraries, or nothing to go on.
+             * @enum {string}
+             */
+            shape: "library" | "collection" | "empty";
+            /**
+             * @description The guessed kind of the folder as one library; null when no video file was found.
+             * @enum {string|null}
+             */
+            kind: "movies" | "shows" | null;
+            /**
+             * @description Left out when `kind` is null.
+             * @enum {string}
+             */
+            confidence?: "high" | "medium" | "low";
+            /** @description What the guess rests on, for people. */
+            reason: string;
+            existing_library: {
+                id: string;
+                name: string;
+            } | null;
             /** @description True when the folder has more subfolders than were listed. */
             truncated: boolean;
             items: {
@@ -2120,6 +2443,22 @@ export interface components {
             channels?: number;
             width?: number;
             height?: number;
+            /**
+             * @description Video only. The HDR format of the track. Absent for SDR. `hdr10plus`
+             *     is not reported yet. Files probed before this field existed have
+             *     no `hdr_format` until they are probed again (a re-probe, or the
+             *     file changing on disk).
+             * @enum {string}
+             */
+            hdr_format?: "hdr10" | "hlg" | "dolby_vision";
+            /**
+             * @description Audio only. The codec profile when the probe names one. Today that
+             *     is `truehd`. Absent when unknown, for example `dts-hd-ma` or
+             *     `eac3-joc`, which the probe does not report yet. Like `hdr_format`,
+             *     it is absent on files probed before it existed, until a re-probe.
+             * @example truehd
+             */
+            profile?: string;
         };
         VideoFile: {
             id: string;
@@ -2300,6 +2639,35 @@ export interface components {
             /** @description True for the words that matched the query. */
             match: boolean;
         };
+        /** @description The title filter parameters, as one object. Unset fields match everything. */
+        ShortcutFilter: {
+            /** @enum {string} */
+            kind?: "" | "movie" | "series";
+            library_id?: string[];
+            tag?: string;
+            genre?: string;
+            year?: number;
+            collection_id?: string;
+        };
+        Shortcut: {
+            id: string;
+            name: string;
+            filter: components["schemas"]["ShortcutFilter"];
+            pinned: boolean;
+            position: number;
+        };
+        RowTemplate: {
+            id: string;
+            title: string;
+            /** @enum {string} */
+            sort: "added_desc" | "release_desc" | "rating_desc" | "title";
+        };
+        TitlePage: {
+            items: components["schemas"]["Title"][];
+            /** @description True when another page follows; `next_cursor` is then set. */
+            has_more: boolean;
+            next_cursor: components["schemas"]["NextCursor"];
+        };
         /** @description One entry of `listTitles`. `kind` says which list-item shape it is. */
         Title: components["schemas"]["MovieListItem"] | components["schemas"]["SeriesListItem"];
         MovieListItem: {
@@ -2309,6 +2677,7 @@ export interface components {
              */
             kind: "movie";
             id: string;
+            library_id?: string;
             title: string;
             year?: number;
             runtime_s?: number;
@@ -2321,9 +2690,10 @@ export interface components {
         };
         /**
          * @description A provider's collection of movies within one library. `source` is
-         *     `provider` for now (manual collections are not built). Overview and
-         *     artwork are null until a provider supplies them; the TMDB collection
-         *     overview is not fetched yet.
+         *     `provider` for now (manual collections are not built). `overview` is the
+         *     TMDB collection overview, null until it is fetched (a movie refresh
+         *     fetches it). Artwork (`poster_url`, `backdrop_url`) is still null: it is
+         *     not downloaded yet.
          */
         Collection: {
             id: string;
@@ -2391,6 +2761,7 @@ export interface components {
              */
             kind: "series";
             id: string;
+            library_id?: string;
             title: string;
             year?: number;
             content_rating?: string;
@@ -3144,6 +3515,29 @@ export interface components {
         Cursor: string;
         /** @description Title search, at most 200 characters. */
         Search: string;
+        /**
+         * @description The order of the page. `added_desc` (newest added first), `release_desc`
+         *     (newest release first; titles with no date last), `rating_desc` (best
+         *     first; titles with no rating last) or `title` (sort title, A to Z). Each
+         *     is a total order ending in the id, so cursors stay valid. A cursor made
+         *     for one sort does not work with another.
+         */
+        TitleSort: "added_desc" | "release_desc" | "rating_desc" | "title";
+        /** @description Only movies or only series. */
+        FilterKind: "movie" | "series";
+        /**
+         * @description Only titles in these libraries. Repeat the parameter for more than one;
+         *     at most 50. A library the user may not see matches nothing.
+         */
+        FilterLibraryId: string;
+        /** @description Only titles with this tag, exactly. At most 200 characters. */
+        FilterTag: string;
+        /** @description Only titles with this genre, exactly. At most 200 characters. */
+        FilterGenre: string;
+        /** @description Only titles released in this year. */
+        FilterYear: number;
+        /** @description Only movies in this collection. Series never match. */
+        FilterCollectionId: string;
     };
     requestBodies: never;
     headers: never;
@@ -3193,6 +3587,50 @@ export interface operations {
                     "application/json": components["schemas"]["ServerInfo"];
                 };
             };
+        };
+    };
+    getOpenAPIYAML: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The OpenAPI document in YAML. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/yaml": string;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getOpenAPIJSON: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The OpenAPI document in JSON. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": Record<string, never>;
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getMetrics: {
@@ -3581,7 +4019,10 @@ export interface operations {
     };
     deleteLibrary: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Also delete the library's tracked video files (and the folders they leave empty) from disk. Irreversible. */
+                delete_files?: boolean;
+            };
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
@@ -3590,12 +4031,30 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
+            /** @description Deleted, and the files too (only with `delete_files=true`). */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["LibraryFilesDeleted"];
+                };
+            };
             /** @description Deleted. */
             204: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content?: never;
+            };
+            /** @description The library root is unsafe for deleting files (`unsafe_root`). */
+            400: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
@@ -4001,6 +4460,258 @@ export interface operations {
             403: components["responses"]["Forbidden"];
         };
     };
+    listAllTitles: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /**
+                 * @description The order of the page. `added_desc` (newest added first), `release_desc`
+                 *     (newest release first; titles with no date last), `rating_desc` (best
+                 *     first; titles with no rating last) or `title` (sort title, A to Z). Each
+                 *     is a total order ending in the id, so cursors stay valid. A cursor made
+                 *     for one sort does not work with another.
+                 */
+                sort?: components["parameters"]["TitleSort"];
+                /** @description Only movies or only series. */
+                kind?: components["parameters"]["FilterKind"];
+                /**
+                 * @description Only titles in these libraries. Repeat the parameter for more than one;
+                 *     at most 50. A library the user may not see matches nothing.
+                 */
+                library_id?: components["parameters"]["FilterLibraryId"];
+                /** @description Only titles with this tag, exactly. At most 200 characters. */
+                tag?: components["parameters"]["FilterTag"];
+                /** @description Only titles with this genre, exactly. At most 200 characters. */
+                genre?: components["parameters"]["FilterGenre"];
+                /** @description Only titles released in this year. */
+                year?: components["parameters"]["FilterYear"];
+                /** @description Only movies in this collection. Series never match. */
+                collection_id?: components["parameters"]["FilterCollectionId"];
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page, in the requested sort. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitlePage"];
+                };
+            };
+            /** @description The client's copy is current. Sent with the same `ETag` and `Cache-Control`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    listShortcuts: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The shortcuts. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Shortcut"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    createShortcut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    name: string;
+                    filter?: components["schemas"]["ShortcutFilter"];
+                    pinned?: boolean;
+                    position?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The saved shortcut. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shortcut"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    deleteShortcut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shortcut id from `listShortcuts`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    patchShortcut: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description A shortcut id from `listShortcuts`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    id?: string;
+                    name?: string;
+                    filter?: components["schemas"]["ShortcutFilter"];
+                    pinned?: boolean;
+                    position?: number;
+                };
+            };
+        };
+        responses: {
+            /** @description The changed shortcut. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Shortcut"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listRows: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The offered rows. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["RowTemplate"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    getRow: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /**
+                 * @description The order of the page. `added_desc` (newest added first), `release_desc`
+                 *     (newest release first; titles with no date last), `rating_desc` (best
+                 *     first; titles with no rating last) or `title` (sort title, A to Z). Each
+                 *     is a total order ending in the id, so cursors stay valid. A cursor made
+                 *     for one sort does not work with another.
+                 */
+                sort?: components["parameters"]["TitleSort"];
+                /** @description Only movies or only series. */
+                kind?: components["parameters"]["FilterKind"];
+                /**
+                 * @description Only titles in these libraries. Repeat the parameter for more than one;
+                 *     at most 50. A library the user may not see matches nothing.
+                 */
+                library_id?: components["parameters"]["FilterLibraryId"];
+                /** @description Only titles with this tag, exactly. At most 200 characters. */
+                tag?: components["parameters"]["FilterTag"];
+                /** @description Only titles with this genre, exactly. At most 200 characters. */
+                genre?: components["parameters"]["FilterGenre"];
+                /** @description Only titles released in this year. */
+                year?: components["parameters"]["FilterYear"];
+                /** @description Only movies in this collection. Series never match. */
+                collection_id?: components["parameters"]["FilterCollectionId"];
+            };
+            header?: never;
+            path: {
+                /** @description A row id from `listRows`. */
+                id: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page of the row, in its sort. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TitlePage"];
+                };
+            };
+            /** @description The client's copy is current. Sent with the same `ETag` and `Cache-Control`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listTitles: {
         parameters: {
             query?: {
@@ -4009,6 +4720,14 @@ export interface operations {
                 cursor?: components["parameters"]["Cursor"];
                 /** @description Title search, at most 200 characters. */
                 q?: components["parameters"]["Search"];
+                /**
+                 * @description The order of the page. `added_desc` (newest added first), `release_desc`
+                 *     (newest release first; titles with no date last), `rating_desc` (best
+                 *     first; titles with no rating last) or `title` (sort title, A to Z). Each
+                 *     is a total order ending in the id, so cursors stay valid. A cursor made
+                 *     for one sort does not work with another.
+                 */
+                sort?: components["parameters"]["TitleSort"];
             };
             header?: never;
             path: {
@@ -4018,17 +4737,21 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description One page, ordered by sort title. */
+            /** @description One page, in the requested sort. */
             200: {
                 headers: {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": {
-                        items: components["schemas"]["Title"][];
-                        next_cursor: components["schemas"]["NextCursor"];
-                    };
+                    "application/json": components["schemas"]["TitlePage"];
                 };
+            };
+            /** @description The client's copy is current. Sent with the same `ETag` and `Cache-Control`. */
+            304: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
             };
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
@@ -4067,6 +4790,37 @@ export interface operations {
             400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listAllCollections: {
+        parameters: {
+            query?: {
+                limit?: components["parameters"]["Limit"];
+                /** @description The opaque `next_cursor` of the previous page. */
+                cursor?: components["parameters"]["Cursor"];
+                /** @description Collections with fewer movies are left out. */
+                min_items?: number;
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description One page. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Collection"][];
+                        next_cursor: components["schemas"]["NextCursor"];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
         };
     };
     getCollection: {
@@ -4135,6 +4889,30 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Series"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSeriesProgress: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The series progress. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["SeriesProgress"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

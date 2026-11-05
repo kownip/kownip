@@ -8,14 +8,15 @@ import {
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
+import { useHomeRows, usePinnedShortcuts } from './useHomeRows'
 import { Popover } from './Popover'
 import {
-  MAX_PINNED_SHORTCUTS, MAX_ROW, art, byId, collections, continueWatching, shortcuts, libraries, recent, titles, watching,
+  MAX_PINNED_SHORTCUTS, MAX_ROW, art, byId, collections, continueWatching, libraries, titles, watching,
   type Title,
 } from './mock'
 import { readSize, type CardSize } from '../cardSize'
 import { openTitle, returnName } from '../title/transition'
-import { usePlay } from '../player/context'
+import { useLoadingId, usePlay } from '../player/context'
 import './HomePage.css'
 
 
@@ -27,25 +28,30 @@ type Preview = ReturnType<typeof useHeroIntent<Title>>
     Home mock's (`t1`, `t1-s2-e4`) until moss provides titles. */
 function usePlayTitle() {
   const start = usePlay()
-  return (t: Title) => {
+  const loadingId = useLoadingId()
+  const idOf = (t: Title) => {
     const at = /S(\d+) E(\d+)/.exec(t.resume?.label ?? '')
-    const id = t.kind === 'movie' ? t.id : `${t.id}-s${at?.[1] ?? 1}-e${at?.[2] ?? 1}`
-    start({ id, title: t.title, sub: t.resume?.label || undefined })
+    return t.kind === 'movie' ? t.id : `${t.id}-s${at?.[1] ?? 1}-e${at?.[2] ?? 1}`
   }
+  const play = (t: Title) => start({ id: idOf(t), title: t.title, sub: t.resume?.label || undefined })
+  return { play, loading: (t: Title) => loadingId === idOf(t) }
 }
 
-/** `reveal`: open the title page at the current episode instead of its top. Only the Continue watching shelf sets it. */
+/** `reveal`: open a series' title page at the current episode instead of its top. Only the Continue watching shelf
+    sets it, and only for series: a movie has nothing to reveal, so it always opens at the top of its page. */
 function Card({ t, wide, preview, reveal, shelf }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string }) {
   const navigate = useNavigate()
-  const playTitle = usePlayTitle()
+  const { play: playTitle, loading } = usePlayTitle()
+  const to = `/title/${t.id}${reveal && t.resume && t.kind === 'series' ? '?resume' : ''}`
   const picture = useRef<HTMLSpanElement>(null)
   const name = returnName(shelf, t.id)
-  const style = { background: art(t, wide), viewTransitionName: name }
+  const poster = posterSrc(t.poster, getConfig().apiBase)
+  const style = { background: poster ? undefined : art(t, wide), backgroundImage: poster ? `url("${poster}")` : undefined, backgroundSize: 'cover', viewTransitionName: name }
   // Back from this title: bring the card on screen before the browser takes its "after" snapshot, so the hero lands on it.
   useLayoutEffect(() => { if (name) picture.current?.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'instant' }) }, [name])
   return (
     <div className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => preview.enter(t, e))} onPointerLeave={preview?.leave} onFocus={preview && (() => preview.now(t))}>
-      <button type="button" className="hm-open" onClick={(e) => openTitle(navigate, e.currentTarget, `/title/${t.id}${reveal && t.resume ? '?resume' : ''}`, { shelf, id: t.id })}>
+      <button type="button" className="hm-open" onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id })}>
         <span ref={picture} className="hm-art" data-material="tile" style={style}>
           {t.offline && <span className="hm-badge">Offline</span>}
           <b>{t.title}</b>
@@ -57,7 +63,10 @@ function Card({ t, wide, preview, reveal, shelf }: { t: Title; wide?: boolean; p
         </span>
       </button>
       {/* Over the picture, not inside the open button: only the disc plays; the rest of the card opens the title. */}
-      {!t.offline && <span className="hm-disc-box"><button type="button" className="hm-disc" data-material="control" aria-label={`Play ${t.title}`} onClick={() => playTitle(t)}><PlayIcon /></button></span>}
+      {!t.offline && t.playable !== false && (t.kind === 'movie' || !t.poster) && <span className="hm-disc-box"><button type="button" className="hm-disc" data-material="control" aria-label={`Play ${t.title}`} aria-busy={loading(t) || undefined} onClick={() => { if (!loading(t)) playTitle(t) }}>
+          <PlayIcon />
+          {loading(t) && <svg className="hm-ring" viewBox="0 0 48 48" aria-hidden="true"><circle className="hm-ring-track" cx="24" cy="24" r="23" pathLength="100" /><circle className="hm-ring-arc" cx="24" cy="24" r="23" pathLength="100" /></svg>}
+        </button></span>}
     </div>
   )
 }
@@ -87,7 +96,7 @@ function Shelf({ name, items, all, wide, preview, reveal }: { name: string; item
 function Billboard({ t, sectionRef }: { t: Title; sectionRef: RefObject<HTMLElement | null> }) {
   const toast = useToast()
   const navigate = useNavigate()
-  const playTitle = usePlayTitle()
+  const { play: playTitle } = usePlayTitle()
   const r = t.resume!
   return (
     <Hero sectionRef={sectionRef} label={`Resume ${t.title}`} art={art(t, true)} hue={t.hue}>
@@ -284,6 +293,7 @@ function NavStrip({ children }: { children: ReactNode }) {
     icons beside it stay where they are. Clicking it locks the row open (the icon's bottom right square fills in); click again to unlock. */
 function ShortcutsGroup() {
   const toast = useToast()
+  const shortcuts = usePinnedShortcuts()
   const [hover, setHover] = useState(false)
   const [locked, setLocked] = useState(false)
   const open = hover || locked
@@ -311,7 +321,7 @@ function ShortcutsGroup() {
       <NavBtn label="Personal shortcuts" icon={<ShortcutsIcon on={locked} />} aria-pressed={locked} aria-expanded={open} onClick={() => setLocked((v) => !v)} />
       <div className="hm-shortcuts-more" inert={!open}>
         <span className="hm-shortcuts-label">Shortcuts</span>
-        {shortcuts.filter((h) => h.pinned).slice(0, MAX_PINNED_SHORTCUTS).map((h) => (
+        {shortcuts.slice(0, MAX_PINNED_SHORTCUTS).map((h) => (
           <NavBtn key={h.id} label={h.name} onClick={() => { toast(mockMessage(`Open shortcut ${h.name}`)); setHover(false); setLocked(false) }} />
         ))}
       </div>
@@ -366,6 +376,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const [featured, setFeatured] = useState(continueWatching[0]!) // the hero follows the continue-watching card last hovered or focused
   const hero = useRef<HTMLElement>(null)
   const preview = useHeroIntent<Title>(hero, setFeatured)
+  const rows = useHomeRows()
   return (
     <ChromeProvider value={chrome}>
       <Backdrop />
@@ -374,7 +385,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
         <main>
           <Billboard t={featured} sectionRef={hero} />
           <Shelf name="Continue watching" items={continueWatching} wide preview={preview} reveal />
-          <Shelf name="Just added" items={recent} />
+          {rows.map((row) => <Shelf key={row.id} name={row.name} items={row.items} />)}
           {collections.map((c) => <Shelf key={c.id} name={c.name} items={c.items.map((i) => byId[i]!)} all />)}
           {libraries.filter((l) => !l.personal).map((l) => <Shelf key={l.id} name={l.name} items={titles.filter((t) => t.lib === l.id)} all />)}
         </main>
