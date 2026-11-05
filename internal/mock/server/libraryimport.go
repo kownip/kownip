@@ -41,8 +41,26 @@ func (s *Server) previewLibraryImport(w http.ResponseWriter, r *http.Request) er
 
 	s.mu.RLock()
 	defer s.mu.RUnlock()
+	self := map[string]any{"kind": nil, "reason": "no video files found", "existing_library": nil}
+	shape := "empty"
+	if g, ok := mockKinds[p]; ok {
+		shape = "library"
+		self["kind"], self["confidence"], self["reason"] = g.kind, g.confidence, g.reason
+	}
+	if p == "/srv/media" {
+		shape = "collection"
+		self["kind"], self["confidence"], self["reason"] = "shows", "low", "mixed: 2 of 3 sampled folders look like shows, but the rest do not"
+	}
+	for i := range s.state.Libraries {
+		if l := s.state.Libraries[i]; l.RootPath == p {
+			self["existing_library"] = map[string]string{"id": l.ID, "name": l.Name}
+		}
+	}
 	items := make([]map[string]any, 0, len(children))
 	for _, name := range children {
+		if shape != "collection" {
+			break
+		}
 		full := path.Join(p, name)
 		it := map[string]any{
 			"name": name, "root_path": full, "kind": nil, "reason": "no video files found",
@@ -60,7 +78,9 @@ func (s *Server) previewLibraryImport(w http.ResponseWriter, r *http.Request) er
 		}
 		items = append(items, it)
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{"path": p, "items": items, "truncated": false})
+	self["path"], self["name"], self["shape"] = p, path.Base(p), shape
+	self["items"], self["truncated"] = items, false
+	api.WriteJSON(w, http.StatusOK, self)
 	return nil
 }
 

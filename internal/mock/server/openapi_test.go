@@ -51,7 +51,7 @@ func TestMockSpecDocumentsAreAdminOnly(t *testing.T) {
 		if rec := get(signedInAs(t, srv, member)); rec.Code != http.StatusForbidden {
 			t.Errorf("member %s = %d, want 403", path, rec.Code)
 		}
-		if rec := get(signedInAs(t, srv, admin)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "0.31.0") {
+		if rec := get(signedInAs(t, srv, admin)); rec.Code != http.StatusOK || !strings.Contains(rec.Body.String(), "0.33.0") {
 			t.Errorf("admin %s = %d, want 200 with the spec", path, rec.Code)
 		}
 	}

@@ -170,6 +170,18 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 	if s.activeJob("scan", id) != nil || s.activeJob("metadata", id) != nil {
 		return api.Conflict("library_busy", "a scan or metadata refresh is queued, running or paused")
 	}
+	// Count the library's files first; the mock has no disk, so delete_files only reports the figure.
+	files := 0
+	for _, m := range s.state.Movies {
+		if m.LibraryID == id {
+			files += len(m.Files)
+		}
+	}
+	for _, ep := range s.state.EpisodeByID {
+		if ep.LibraryID == id {
+			files += len(ep.Files)
+		}
+	}
 	// Drop the library's catalog entries; files on disk are irrelevant here.
 	keptLibraries := s.state.Libraries[:0]
 	for _, l := range s.state.Libraries {
@@ -207,6 +219,10 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 	}
 	s.state.Rebuild()
 	s.state.RefreshCounts()
+	if r.URL.Query().Get("delete_files") == "true" {
+		api.WriteJSON(w, http.StatusOK, map[string]int{"files_deleted": files, "files_failed": 0, "directories_removed": 0})
+		return nil
+	}
 	w.WriteHeader(http.StatusNoContent)
 	return nil
 }

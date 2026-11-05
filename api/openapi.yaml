@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.31.0
+  version: 0.33.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -536,10 +536,17 @@ paths:
   /api/v1/libraries/import/preview:
     get:
       operationId: previewLibraryImport
-      summary: Preview a bulk import of libraries from a folder
+      summary: Detect what a folder is, and preview a bulk import from it
       description: |
-        Looks at the subfolders of `path`, one level down, and answers each as a
-        candidate library: its name (the folder name), its absolute `root_path`
+        Says what `path` is. `shape` is `library` for one library (a folder of
+        films, or of shows), `collection` for a media root whose subfolders are
+        each a library (Movies, TV, Anime), and `empty` when no video file was
+        found. `kind`, `confidence` and `reason` are the guess for `path` itself
+        as a library, and `existing_library` is set when it already is one.
+
+        For a `collection`, `items` looks at the subfolders of `path`, one level
+        down, and answers each as a candidate library; otherwise `items` is
+        empty. A candidate holds: its name (the folder name), its absolute `root_path`
         (symlinks resolved, the value to send to `importLibraries`) and a guess
         at its `kind`. Nothing is written.
 
@@ -694,13 +701,30 @@ paths:
         Deletes the library in one transaction: its movies, shows, seasons,
         episodes, files, tracks, images, external ids and watch progress. The
         downloaded images under the data directory are removed after the
-        commit. Files in the library root are never touched.
+        commit. Files in the library root are not touched unless `delete_files`
+        is `true`.
+
+        With `delete_files=true`, after the commit the library's tracked video
+        files are also deleted from disk, and so are the folders they leave
+        empty. Only files the catalog recorded are removed, each must stay
+        inside the library root (a path that leaves it, by `..` or a symlinked
+        folder, is skipped and counted as failed), and the root itself is never
+        removed. This cannot be undone. A root at the top of the disk is
+        refused with 400 `unsafe_root`, and a folder the server cannot write to
+        (see `can_delete_files` on the library) with 403 `files_not_writable`. The answer is 200 with the counts
+        instead of 204.
 
         Refused with 409 `library_busy` while a scan or metadata refresh is
         queued, running or paused for it. A job that finished stays in the
         in-memory job history until the history limit prunes it, so a deleted
         library's finished jobs may still be listed.
       tags: [admin]
+      parameters:
+        - name: delete_files
+          in: query
+          required: false
+          description: Also delete the library's tracked video files (and the folders they leave empty) from disk. Irreversible.
+          schema: { type: boolean, default: false }
       security:
         - bearerAuth: []
         - cookieAuth: []
@@ -709,6 +733,16 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "403":
           $ref: "#/components/responses/Forbidden"
+        "400":
+          description: The library root is unsafe for deleting files (`unsafe_root`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "200":
+          description: Deleted, and the files too (only with `delete_files=true`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LibraryFilesDeleted" }
         "204":
           description: Deleted.
         "404":
@@ -3003,6 +3037,13 @@ components:
         image/png: { schema: { type: string, format: binary } }
         image/webp: { schema: { type: string, format: binary } }
   schemas:
+    LibraryFilesDeleted:
+      type: object
+      required: [files_deleted, files_failed, directories_removed]
+      properties:
+        files_deleted: { type: integer, description: Files removed from disk. }
+        files_failed: { type: integer, description: Files that could not be removed or were outside the library root. }
+        directories_removed: { type: integer, description: Folders removed because the deletion left them empty. }
     SeriesProgress:
       type: object
       required: [items]
@@ -3106,7 +3147,7 @@ components:
       description: Pass as `cursor` for the next page; null on the last page.
     Library:
       type: object
-      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at]
+      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at, can_delete_files]
       properties:
         id: { type: string }
         name: { type: string }
@@ -3121,6 +3162,13 @@ components:
           format: date-time
           description: Omitted until a scan has finished.
         created_at: { type: string, format: date-time }
+        can_delete_files:
+          type: boolean
+          description: |
+            Whether the server can write to the library's folder, which is what
+            deleting the library's files (`delete_files` on `deleteLibrary`) needs.
+            False for a read-only mount or a folder the server's user does not own.
+            Checked each time the library is served, on its root folder only.
         counts:
           $ref: "#/components/schemas/LibraryCounts"
         size_bytes:
@@ -3205,9 +3253,29 @@ components:
                   message: { type: string }
     LibraryImportPreview:
       type: object
-      required: [path, items, truncated]
+      required: [path, name, shape, kind, reason, existing_library, items, truncated]
       properties:
         path: { type: string, description: "The folder, cleaned and symlink-resolved." }
+        name: { type: string, description: "The folder name, the suggested library name." }
+        shape:
+          type: string
+          enum: [library, collection, empty]
+          description: One library, a media root of libraries, or nothing to go on.
+        kind:
+          type: [string, "null"]
+          enum: [movies, shows, null]
+          description: The guessed kind of the folder as one library; null when no video file was found.
+        confidence:
+          type: string
+          enum: [high, medium, low]
+          description: Left out when `kind` is null.
+        reason: { type: string, description: "What the guess rests on, for people." }
+        existing_library:
+          type: [object, "null"]
+          required: [id, name]
+          properties:
+            id: { type: string }
+            name: { type: string }
         truncated: { type: boolean, description: "True when the folder has more subfolders than were listed." }
         items:
           type: array

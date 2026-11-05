@@ -2,6 +2,7 @@ package libraries
 
 import (
 	"net/http"
+	"path/filepath"
 	"strings"
 
 	"github.com/kownip/moss/internal/admin/fs"
@@ -37,8 +38,9 @@ type candidateJSON struct {
 	Note        string `json:"note,omitempty"`
 }
 
-// importPreview serves GET /api/v1/libraries/import/preview: the immediate
-// subfolders of a folder, each with a guess at its kind. It writes nothing.
+// importPreview serves GET /api/v1/libraries/import/preview: what a folder is
+// (one library or a media root) and, for a media root, each subfolder with a
+// guess at its kind. It writes nothing.
 func (h *Handler) importPreview(w http.ResponseWriter, r *http.Request) error {
 	if !fs.PeerLoopback(r.RemoteAddr) {
 		return api.Errorf(http.StatusForbidden, "loopback_only",
@@ -61,8 +63,12 @@ func (h *Handler) importPreview(w http.ResponseWriter, r *http.Request) error {
 		byRoot[l.RootPath] = l
 	}
 
+	shape, self := DetectShape(listing.Path)
 	items := make([]candidateJSON, 0, len(listing.Entries))
 	for _, e := range listing.Entries {
+		if shape != ShapeCollection {
+			break
+		}
 		c := candidateJSON{Name: e.Name, RootPath: e.Path, Recommended: true}
 		if l, ok := byRoot[e.Path]; ok {
 			c.ExistingLibrary = &existingJSON{ID: l.ID, Name: l.Name}
@@ -84,9 +90,18 @@ func (h *Handler) importPreview(w http.ResponseWriter, r *http.Request) error {
 		}
 		items = append(items, c)
 	}
-	api.WriteJSON(w, http.StatusOK, map[string]any{
-		"path": listing.Path, "items": items, "truncated": listing.Truncated,
-	})
+	out := map[string]any{
+		"path": listing.Path, "name": filepath.Base(listing.Path), "shape": shape,
+		"kind": nil, "reason": self.Reason, "existing_library": nil,
+		"items": items, "truncated": listing.Truncated,
+	}
+	if self.Kind != "" {
+		out["kind"], out["confidence"] = self.Kind, self.Confidence
+	}
+	if l, ok := byRoot[listing.Path]; ok {
+		out["existing_library"] = existingJSON{ID: l.ID, Name: l.Name}
+	}
+	api.WriteJSON(w, http.StatusOK, out)
 	return nil
 }
 

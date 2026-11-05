@@ -196,3 +196,91 @@ func TestDeleteNotConfigured(t *testing.T) {
 		t.Errorf("code = %q, want not_implemented", code)
 	}
 }
+
+func TestMediaPathStaysInsideRoot(t *testing.T) {
+	root := t.TempDir()
+	realRoot, _ := filepath.EvalSymlinks(root)
+	outside := t.TempDir()
+	if err := os.MkdirAll(filepath.Join(root, "a"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Symlink(outside, filepath.Join(root, "link")); err != nil {
+		t.Fatal(err)
+	}
+	for _, rel := range []string{"../x.mkv", "a/../../x.mkv", "/etc/passwd", "", "link/x.mkv"} {
+		if _, err := mediaPath(realRoot, rel); err == nil {
+			t.Errorf("mediaPath accepted %q", rel)
+		}
+	}
+	if p, err := mediaPath(realRoot, "a/film.mkv"); err != nil || p != filepath.Join(realRoot, "a", "film.mkv") {
+		t.Errorf("mediaPath(a/film.mkv) = %q, %v", p, err)
+	}
+}
+
+func TestSafeRoot(t *testing.T) {
+	for root, want := range map[string]bool{"/": false, "": false, "media": false, "/media": true, "/srv/media/": true} {
+		if got := safeRoot(root); got != want {
+			t.Errorf("safeRoot(%q) = %v, want %v", root, got, want)
+		}
+	}
+}
+
+func TestRemoveMediaDeletesTrackedFilesAndEmptyFolders(t *testing.T) {
+	root := t.TempDir()
+	realRoot, _ := filepath.EvalSymlinks(root)
+	film := filepath.Join(realRoot, "Film (2020)")
+	keep := filepath.Join(realRoot, "Other")
+	for _, d := range []string{film, keep} {
+		if err := os.MkdirAll(d, 0o755); err != nil {
+			t.Fatal(err)
+		}
+	}
+	tracked := filepath.Join(film, "film.mkv")
+	extra := filepath.Join(keep, "notes.txt")
+	untracked := filepath.Join(keep, "film2.mkv")
+	for _, f := range []string{tracked, extra, untracked} {
+		if err := os.WriteFile(f, []byte("x"), 0o644); err != nil {
+			t.Fatal(err)
+		}
+	}
+	e := newDeleteEnv(t)
+	h := New(e.store, slog.New(slog.NewTextHandler(io.Discard, nil)))
+	got := h.removeMedia(root, []string{"Film (2020)/film.mkv", "Other/film2.mkv", "../escape.mkv", "Missing/gone.mkv"})
+	if got.FilesDeleted != 2 || got.FilesFailed != 1 || got.DirectoriesRemoved != 1 {
+		t.Fatalf("removeMedia = %+v", got)
+	}
+	if _, err := os.Stat(tracked); !os.IsNotExist(err) {
+		t.Error("tracked file still exists")
+	}
+	if _, err := os.Stat(film); !os.IsNotExist(err) {
+		t.Error("emptied folder still exists")
+	}
+	if _, err := os.Stat(extra); err != nil {
+		t.Error("an untracked file in a shared folder was removed")
+	}
+	if _, err := os.Stat(realRoot); err != nil {
+		t.Error("the library root was removed")
+	}
+}
+
+func TestCanDeleteFiles(t *testing.T) {
+	if !canDeleteFiles(t.TempDir()) {
+		t.Error("a writable folder reported as not deletable")
+	}
+	if canDeleteFiles(filepath.Join(t.TempDir(), "missing")) {
+		t.Error("a missing folder reported as deletable")
+	}
+	if canDeleteFiles("/") {
+		t.Error("the top of the disk reported as deletable")
+	}
+	if os.Geteuid() != 0 {
+		ro := t.TempDir()
+		if err := os.Chmod(ro, 0o555); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { _ = os.Chmod(ro, 0o755) })
+		if canDeleteFiles(ro) {
+			t.Error("a read-only folder reported as deletable")
+		}
+	}
+}

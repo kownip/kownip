@@ -59,16 +59,18 @@ type State struct {
 
 // Library is the wire shape of GET /api/v1/libraries.
 type Library struct {
-	ID            string         `json:"id"`
-	Name          string         `json:"name"`
-	Kind          string         `json:"kind"`
-	StorageType   string         `json:"storage_type"`
-	RootPath      string         `json:"root_path"`
-	ScanIntervalS int            `json:"scan_interval_s"`
-	LastScanAt    *time.Time     `json:"last_scan_at,omitempty"`
-	CreatedAt     time.Time      `json:"created_at"`
-	Counts        *LibraryCounts `json:"counts,omitempty"`
-	SizeBytes     *int64         `json:"size_bytes,omitempty"`
+	ID            string     `json:"id"`
+	Name          string     `json:"name"`
+	Kind          string     `json:"kind"`
+	StorageType   string     `json:"storage_type"`
+	RootPath      string     `json:"root_path"`
+	ScanIntervalS int        `json:"scan_interval_s"`
+	LastScanAt    *time.Time `json:"last_scan_at,omitempty"`
+	CreatedAt     time.Time  `json:"created_at"`
+	// CanDeleteFiles is whether the server may delete the library's files from disk.
+	CanDeleteFiles bool           `json:"can_delete_files"`
+	Counts         *LibraryCounts `json:"counts,omitempty"`
+	SizeBytes      *int64         `json:"size_bytes,omitempty"`
 }
 
 // LibraryCounts is the kind-specific count object of a library.
@@ -379,6 +381,8 @@ func Generate(cfg Config) *State {
 			RootPath:      "/mock/" + kind + "/" + slug(name),
 			ScanIntervalS: 0,
 			CreatedAt:     base.Add(time.Duration(i) * time.Hour),
+			// The third library plays a read-only mount, so the UI has a disabled case to show.
+			CanDeleteFiles: i != 2,
 		}
 		s.Libraries = append(s.Libraries, lib)
 	}

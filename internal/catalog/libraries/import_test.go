@@ -147,3 +147,59 @@ func realPath(t *testing.T, p string) string {
 	}
 	return r
 }
+
+// detect calls the preview and returns the whole body.
+func detect(t *testing.T, ts *httptest.Server, path string) map[string]any {
+	t.Helper()
+	status, body := callJSON(t, ts, "GET", "/api/v1/libraries/import/preview?path="+url.QueryEscape(path), nil)
+	if status != http.StatusOK {
+		t.Fatalf("preview = %d %v", status, body)
+	}
+	return body
+}
+
+func TestDetectShape(t *testing.T) {
+	_, ts := newTestServer(t)
+	root := t.TempDir()
+	tree(t, root, 1,
+		"Media/Movies/Heat/Heat.mkv", "Media/Movies/Alien/Alien.mkv", "Media/Movies/Se7en/Se7en.mkv",
+		"Media/TV/Lupin/Season 1/e.mkv", "Media/TV/Rome/Season 1/e.mkv",
+		"OnlyMovies/Movies/Heat/Heat.mkv", "OnlyMovies/Movies/Alien/Alien.mkv",
+		"Films/Heat/Heat.mkv", "Films/Alien/Alien.mkv", "Films/Se7en/Se7en.mkv",
+		"TV/Lupin/Season 1/e.mkv", "TV/Rome/Season 1/e.mkv", "TV/Dexter/Season 1/e.mkv",
+		"Show/Season 1/e.mkv", "Show/Season 2/e.mkv",
+		"Empty/")
+	cases := []struct{ dir, shape, kind string }{
+		{"Media", ShapeCollection, "shows"},
+		{"OnlyMovies", ShapeCollection, "shows"},
+		{"Films", ShapeLibrary, "movies"},
+		{"TV", ShapeLibrary, "shows"},
+		{"Show", ShapeLibrary, "shows"},
+		{"Empty", ShapeEmpty, ""},
+	}
+	for _, c := range cases {
+		b := detect(t, ts, filepath.Join(root, c.dir))
+		if b["shape"] != c.shape {
+			t.Errorf("%s shape = %v, want %s", c.dir, b["shape"], c.shape)
+		}
+		if c.kind != "" && b["kind"] != c.kind {
+			t.Errorf("%s kind = %v, want %s", c.dir, b["kind"], c.kind)
+		}
+		if b["name"] != c.dir {
+			t.Errorf("%s name = %v", c.dir, b["name"])
+		}
+		items := b["items"].([]any)
+		if (c.shape == ShapeCollection) != (len(items) > 0) {
+			t.Errorf("%s items = %v", c.dir, items)
+		}
+	}
+	media := detect(t, ts, filepath.Join(root, "Media"))
+	kinds := map[string]any{}
+	for _, it := range media["items"].([]any) {
+		m := it.(map[string]any)
+		kinds[m["name"].(string)] = m["kind"]
+	}
+	if kinds["Movies"] != "movies" || kinds["TV"] != "shows" {
+		t.Errorf("media items = %v", kinds)
+	}
+}

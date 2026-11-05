@@ -9,7 +9,7 @@ import (
 // YAML turns a bare 200 key into an int and an untagged date into a time;
 // JSON needs both as strings.
 func TestYAMLToJSONHandlesNonStringKeysAndDates(t *testing.T) {
-	raw := []byte("openapi: 3.1.0\ninfo:\n  version: 0.31.0\n  released: 2026-11-04\npaths:\n  /x:\n    get:\n      responses:\n        200:\n          description: ok\n")
+	raw := []byte("openapi: 3.1.0\ninfo:\n  version: 0.33.0\n  released: 2026-11-04\npaths:\n  /x:\n    get:\n      responses:\n        200:\n          description: ok\n")
 	out, err := yamlToJSON(raw)
 	if err != nil {
 		t.Fatal(err)
@@ -19,7 +19,7 @@ func TestYAMLToJSONHandlesNonStringKeysAndDates(t *testing.T) {
 		t.Fatalf("output is not JSON: %v", err)
 	}
 	info := doc["info"].(map[string]any)
-	if info["version"] != "0.31.0" {
+	if info["version"] != "0.33.0" {
 		t.Errorf("info.version = %v", info["version"])
 	}
 	if !strings.HasPrefix(info["released"].(string), "2026-11-04") {

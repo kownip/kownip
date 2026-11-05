@@ -78,16 +78,18 @@ type CountsJSON struct {
 // LibraryJSON is the wire shape of a library. The dashboard reuses it so both
 // endpoints stay in step.
 type LibraryJSON struct {
-	ID            string      `json:"id"`
-	Name          string      `json:"name"`
-	Kind          string      `json:"kind"`
-	StorageType   string      `json:"storage_type"`
-	RootPath      string      `json:"root_path"`
-	ScanIntervalS int         `json:"scan_interval_s"`
-	LastScanAt    time.Time   `json:"last_scan_at,omitzero"`
-	CreatedAt     time.Time   `json:"created_at"`
-	Counts        *CountsJSON `json:"counts,omitempty"`
-	SizeBytes     *int64      `json:"size_bytes,omitempty"`
+	ID            string    `json:"id"`
+	Name          string    `json:"name"`
+	Kind          string    `json:"kind"`
+	StorageType   string    `json:"storage_type"`
+	RootPath      string    `json:"root_path"`
+	ScanIntervalS int       `json:"scan_interval_s"`
+	LastScanAt    time.Time `json:"last_scan_at,omitzero"`
+	CreatedAt     time.Time `json:"created_at"`
+	// CanDeleteFiles is whether the server can write to the library's folder, which deleting its files needs.
+	CanDeleteFiles bool        `json:"can_delete_files"`
+	Counts         *CountsJSON `json:"counts,omitempty"`
+	SizeBytes      *int64      `json:"size_bytes,omitempty"`
 }
 
 // ToJSON renders l for the wire. counts may be nil, in which case counts and
@@ -97,6 +99,7 @@ func ToJSON(l catalog.Library, counts *catalog.LibraryCounts) LibraryJSON {
 	out := LibraryJSON{
 		ID: l.ID, Name: l.Name, Kind: l.Kind, StorageType: l.StorageType, RootPath: l.RootPath,
 		ScanIntervalS: l.ScanIntervalS, LastScanAt: l.LastScanAt, CreatedAt: l.CreatedAt,
+		CanDeleteFiles: canDeleteFiles(l.RootPath),
 	}
 	if counts == nil {
 		return out

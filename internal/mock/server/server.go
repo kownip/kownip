@@ -21,7 +21,7 @@ import (
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this mock
 // serves.
-const SpecVersion = "0.31.0"
+const SpecVersion = "0.33.0"
 
 // Server is the mock HTTP handler.
 type Server struct {

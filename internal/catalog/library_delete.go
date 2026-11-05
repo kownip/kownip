@@ -13,6 +13,9 @@ import (
 type DeletedLibrary struct {
 	FileIDs    []string
 	ImagePaths []string
+	// FilePaths are the library's video files, relative to its root. Nothing in the
+	// store touches them; the caller decides whether to delete them from disk.
+	FilePaths []string
 }
 
 // DeleteLibrary permanently deletes a library with its movies, shows, files,
@@ -43,17 +46,18 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 	}
 
 	var out DeletedLibrary
-	rows, err := tx.QueryContext(ctx, s.q("SELECT id FROM video_files WHERE library_id = ?"), id)
+	rows, err := tx.QueryContext(ctx, s.q("SELECT id, rel_path FROM video_files WHERE library_id = ?"), id)
 	if err != nil {
 		return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 	}
 	for rows.Next() {
-		var fileID string
-		if err := rows.Scan(&fileID); err != nil {
+		var fileID, rel string
+		if err := rows.Scan(&fileID, &rel); err != nil {
 			rows.Close()
 			return DeletedLibrary{}, fmt.Errorf("catalog: delete library: %w", err)
 		}
 		out.FileIDs = append(out.FileIDs, fileID)
+		out.FilePaths = append(out.FilePaths, rel)
 	}
 	rows.Close()
 	if err := rows.Err(); err != nil {
