@@ -70,7 +70,7 @@ function Log({ jobId, running }: { jobId: string; running: boolean }) {
                 {hasFields && (
                   <span className="fields">
                     {Object.entries(fields).map(([key, value]) => (
-                      <span className="field" key={key}>
+                      <span className="log-field" key={key}>
                         <span className="k">{key}</span>=<span className="v">{fieldText(value)}</span>
                       </span>
                     ))}

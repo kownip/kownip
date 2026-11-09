@@ -19,8 +19,8 @@
 /* The log is the wide, scrollable block; structured fields render as quiet key=value runs. */
 .job-page .job-log { max-height: 480px; }
 .job-page .job-log .fields { display: block; color: var(--faint); font-family: var(--mono); font-size: var(--fs-sm); }
-.job-page .job-log .field { white-space: nowrap; }
-.job-page .job-log .field + .field { margin-left: 8px; }
+.job-page .job-log .log-field { white-space: nowrap; }
+.job-page .job-log .log-field + .log-field { margin-left: 8px; }
 .job-page .job-log .k { color: var(--muted); }
 
 @media (max-width: 860px) {
