@@ -325,6 +325,13 @@ type Target struct {
     // It requires Video > 0, and Audio == 0 then means "no audio" rather than
     // "default audio".
     Transcode *TranscodeSpec `json:"transcode,omitempty"`
+    // AudioTranscode, when non-nil, converts the selected audio track and keeps
+    // the video on the remux path (video and subtitles Mode "remux", that audio
+    // "transcode"). hls+fmp4 only; cannot be combined with Transcode. The
+    // converted track is its own audio rendition. Location adds a -qa<c><N>r<K>
+    // token (e.g. -qaac6r384). Serving is not wired yet (backlog B7, slice 4):
+    // CanServe and Location answer, the handler does not.
+    AudioTranscode *AudioTranscodeSpec `json:"audio_transcode,omitempty"`
     // On the wire (Location, §6): OnlySelected uses master-v<V>-a<A>-t<T>; with
     // OnlySelected false, Audio/Subtitle become the da<N>/dt<N> default tokens.
     // A transcode appends the -q token and always spells audio -a<N>.
@@ -389,6 +396,7 @@ type TranscodeCapabilities struct {
     Targets     []Target `json:"targets"`      // protocol+packager pairs: hls+mpegts, hls+fmp4
     VideoCodecs []string `json:"video_codecs"` // output, e.g. ["h264"]
     AudioCodecs []string `json:"audio_codecs"` // output, e.g. ["aac"]
+    AudioOnly   []string `json:"audio_only,omitempty"` // codecs AudioTranscode writes: "aac", plus "eac3" if ffmpeg has the encoder
     BurnIn      []string `json:"burn_in"`      // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
     MaxHeight   int      `json:"max_height"`   // 2160
     HDR         bool     `json:"hdr"`          // false: HDR sources are refused

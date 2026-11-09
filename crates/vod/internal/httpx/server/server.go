@@ -201,7 +201,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Transcoding disabled: a -q route is not servable at all. The check runs
 	// after the authorizer (which must answer a denial before any engine work)
 	// and before the source is opened.
-	if route.Transcode != nil && s.config.Transcode == nil {
+	if (route.Transcode != nil || route.AudioTranscode != nil) && s.config.Transcode == nil {
 		err := httpx.UnsupportedTranscode("transcoding is not enabled")
 		code := s.writeError(w, r, err)
 		emit(code, int64(len(err.Error())+1), nil, err)
@@ -217,7 +217,7 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// available, so it does not go through the in-memory response contract; the
 	// init is a small complete body but shares the Manager's cache and its
 	// error mapping, so it has its own streaming handler too (B6c).
-	if route.Transcode != nil {
+	if route.Transcode != nil || route.AudioTranscode != nil {
 		switch route.Kind {
 		case httpx.KindHLSTS, httpx.KindHLSFMP4:
 			s.handleTranscodeSegment(w, r, route, asset, emit)
@@ -553,6 +553,14 @@ func (s *Server) handle(route *httpx.Route, asset *httpx.Asset) (*response, erro
 			return s.handleTranscodeMaster(route, asset)
 		case httpx.KindHLSIndex:
 			return s.handleTranscodeIndex(route, asset)
+		}
+	}
+	if route.AudioTranscode != nil {
+		switch route.Kind {
+		case httpx.KindHLSMaster:
+			return s.handleAudioTranscodeMaster(route, asset)
+		case httpx.KindHLSIndex:
+			return s.handleAudioTranscodeIndex(route, asset)
 		}
 	}
 	switch route.Kind {

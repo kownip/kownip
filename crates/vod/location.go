@@ -19,6 +19,9 @@ package vod
 // subtitle N as the rendition default; the container's own flags apply when no
 // default token is present.
 //
+// An audio-transcode Target (AudioTranscode set) adds the -qa token in the same
+// place, after the selection tokens, and also always spells audio -a<N>.
+//
 // A transcode Target (Transcode set) adds the -q token after the selection
 // tokens, and always spells audio -a<N>: a transcode makes the selection
 // explicit (plan D13), so the default-audio spelling never applies.
@@ -49,7 +52,15 @@ func Location(id string, t Target) (string, error) {
 		}
 	}
 	if t.Transcode != nil {
+		if t.AudioTranscode != nil {
+			return "", errAudioAndVideoTranscode
+		}
 		if err := checkTranscodeTarget(t); err != nil {
+			return "", err
+		}
+	}
+	if t.AudioTranscode != nil {
+		if err := checkAudioTranscodeTarget(t); err != nil {
 			return "", err
 		}
 	}
@@ -68,7 +79,7 @@ func Location(id string, t Target) (string, error) {
 		name += fmt.Sprintf("-v%d", t.Video)
 	}
 	if t.Audio > 0 {
-		if t.OnlySelected || t.Transcode != nil {
+		if t.OnlySelected || t.Transcode != nil || t.AudioTranscode != nil {
 			name += fmt.Sprintf("-a%d", t.Audio)
 		} else {
 			name += fmt.Sprintf("-da%d", t.Audio)
@@ -77,7 +88,7 @@ func Location(id string, t Target) (string, error) {
 	if t.Subtitle > 0 {
 		// OnlySelected narrows the manifest with t<N>; otherwise the track
 		// stays listed and dt<N> makes it the default (task B1b).
-		if t.OnlySelected {
+		if t.OnlySelected || t.AudioTranscode != nil {
 			name += fmt.Sprintf("-t%d", t.Subtitle)
 		} else {
 			name += fmt.Sprintf("-dt%d", t.Subtitle)
@@ -85,6 +96,9 @@ func Location(id string, t Target) (string, error) {
 	}
 	if t.Transcode != nil {
 		name += "-" + t.Transcode.toSpec().Token()
+	}
+	if t.AudioTranscode != nil {
+		name += "-" + t.AudioTranscode.toSpec().AudioToken()
 	}
 	return dir + "/" + url.PathEscape(id) + "/" + name + ext, nil
 }

@@ -206,7 +206,7 @@ func (s *Server) handleTranscodeSegment(w http.ResponseWriter, r *http.Request, 
 		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
-	plan, err := s.transcodePlan(route, asset)
+	plan, err := s.streamPlan(route, asset)
 	if err != nil {
 		code := s.writeError(w, r, err)
 		emit(code, int64(len(err.Error())+1), nil, err)
@@ -249,7 +249,7 @@ func (s *Server) handleTranscodeInit(w http.ResponseWriter, r *http.Request, rou
 		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
-	plan, err := s.transcodePlan(route, asset)
+	plan, err := s.streamPlan(route, asset)
 	if err != nil {
 		code := s.writeError(w, r, err)
 		emit(code, int64(len(err.Error())+1), nil, err)

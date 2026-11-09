@@ -193,6 +193,28 @@ type Target struct {
 	// The packager selects the HLS output container: mpegts or fmp4. Any
 	// other protocol or packager (DASH, webm) is ErrUnsupportedFormat.
 	Transcode *TranscodeSpec `json:"transcode,omitempty"`
+
+	// AudioTranscode, when non-nil, converts the selected audio track and leaves
+	// the video on the remux path (Mode "remux" for video and subtitles,
+	// "transcode" for that audio). Use it when the client decodes the video but
+	// not the audio (DTS or TrueHD in a browser). It is HLS with the fMP4
+	// packager only, it cannot be combined with Transcode, and the manifest
+	// lists the converted track as its own audio rendition. See docs/backlog.md
+	// B7.
+	AudioTranscode *AudioTranscodeSpec `json:"audio_transcode,omitempty"`
+}
+
+// AudioTranscodeSpec asks for one audio track converted to another codec. The
+// media server chooses all three values from what the client decodes; vod does
+// not see the client.
+type AudioTranscodeSpec struct {
+	// Codec is the output audio codec: "aac" or "eac3".
+	Codec string `json:"codec"`
+	// Channels is the output channel count, 1 to 6 (6 keeps 5.1).
+	Channels int `json:"channels"`
+	// BitrateBPS is the output bitrate. It must be a multiple of 1000 in
+	// [32_000, 1_024_000], so that the URL token is canonical.
+	BitrateBPS uint64 `json:"bitrate_bps"`
 }
 
 // TranscodeSpec asks for a re-encoded stream instead of a remux. The media
@@ -277,11 +299,14 @@ type TranscodeCapabilities struct {
 	Targets     []Target `json:"targets"`      // protocol+packager pairs, e.g. hls+mpegts and hls+fmp4
 	VideoCodecs []string `json:"video_codecs"` // output, e.g. ["h264"]
 	AudioCodecs []string `json:"audio_codecs"` // output, e.g. ["aac"]
-	BurnIn      []string `json:"burn_in"`      // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
-	MaxHeight   int      `json:"max_height"`   // 2160
-	HDR         bool     `json:"hdr"`          // false: HDR sources are refused
-	HWAccel     string   `json:"hwaccel"`      // "" = software
-	FFmpeg      string   `json:"ffmpeg"`       // version line, for diagnostics
+	// AudioOnly lists the codecs Target.AudioTranscode can convert a track to,
+	// on the same Targets: the audio is converted and the video is remuxed.
+	AudioOnly []string `json:"audio_only,omitempty"`
+	BurnIn    []string `json:"burn_in"`    // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
+	MaxHeight int      `json:"max_height"` // 2160
+	HDR       bool     `json:"hdr"`        // false: HDR sources are refused
+	HWAccel   string   `json:"hwaccel"`    // "" = software
+	FFmpeg    string   `json:"ffmpeg"`     // version line, for diagnostics
 }
 
 // CapabilityEntry is one row of the capability matrix.

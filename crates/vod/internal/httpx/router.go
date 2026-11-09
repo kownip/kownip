@@ -238,6 +238,13 @@ type Route struct {
 	// .ts (and .vtt) on ProtoHLS, .m4s, init and .vtt on ProtoHLSFMP4 (B6c).
 	// Elsewhere the token is a 404 wrapping ErrUnsupportedFormat.
 	Transcode *spec.Spec
+	// AudioTranscode is the -qa token's spec (backlog B7): one audio track
+	// converted to fMP4 while the video and subtitles stay a remux. Only the
+	// fMP4 HLS location carries one, on the master, the audio's own media
+	// playlist, and its init and segments. It never clears the track masks:
+	// the request names its tracks, and the video and subtitle URLs of the same
+	// master carry no token at all.
+	AudioTranscode *spec.AudioSpec
 	// tracksExplicit reports that the request named at least one v/a/t track
 	// token, which clears the descriptor's default masks. A -q request makes
 	// the A/V selection explicit (plan D13), so an un-tokened request selects
@@ -582,7 +589,21 @@ func tokenize(rest string, flags uint32, route *Route) error {
 	// tokens and precedes the -x<N> version token. A bad or non-canonical
 	// token is a 400 like every other tokenize failure; a valid token on a
 	// protocol or artifact that cannot transcode is a 404.
-	if strings.HasPrefix(s, "q") {
+	if strings.HasPrefix(s, "qa") {
+		tok, next := s, ""
+		if i := strings.IndexByte(tok, '-'); i >= 0 {
+			tok, next = tok[:i], tok[i:]
+		}
+		as, err := spec.ParseAudioToken(tok)
+		if err != nil {
+			return BadRequest("failed to parse audio transcode spec in %q: %v", rest, err)
+		}
+		if !audioTranscodeKind(route.Proto, route.Kind) {
+			return unsupportedFormat("audio transcoding is not supported for this request")
+		}
+		route.AudioTranscode = &as
+		s = skipDash(next)
+	} else if strings.HasPrefix(s, "q") {
 		tok, next := s, ""
 		if i := strings.IndexByte(tok, '-'); i >= 0 {
 			tok, next = tok[:i], tok[i:]
@@ -774,6 +795,21 @@ func transcodeKind(proto Proto, k Kind) bool {
 		return proto == ProtoHLS
 	case KindHLSFMP4, KindHLSInit:
 		return proto == ProtoHLSFMP4
+	}
+	return false
+}
+
+// audioTranscodeKind reports the artifacts a -qa token may name: the master, the
+// audio rendition's media playlist, and its init and segments, all on the fMP4
+// HLS location (an audio rendition is always fMP4, so MPEG-TS and DASH are a
+// 404).
+func audioTranscodeKind(proto Proto, k Kind) bool {
+	if proto != ProtoHLSFMP4 {
+		return false
+	}
+	switch k {
+	case KindHLSMaster, KindHLSIndex, KindHLSFMP4, KindHLSInit:
+		return true
 	}
 	return false
 }

@@ -112,12 +112,24 @@ func transcodeCapabilitiesFor(info ffargs.Info) *TranscodeCapabilities {
 		Targets:     transcodeTargets(),
 		VideoCodecs: []string{"h264"},
 		AudioCodecs: []string{"aac"},
+		AudioOnly:   audioOnlyCodecs(info),
 		BurnIn:      []string{"pgs", "vobsub"},
 		MaxHeight:   2160,
 		HDR:         false,
 		HWAccel:     "",
 		FFmpeg:      info.Version,
 	}
+}
+
+// audioOnlyCodecs are the codecs AudioTranscode can write with the detected
+// ffmpeg: AAC is required of every transcoding engine, E-AC-3 is listed when
+// the binary has its encoder.
+func audioOnlyCodecs(info ffargs.Info) []string {
+	out := []string{"aac"}
+	if info.Encoders["eac3"] {
+		out = append(out, "eac3")
+	}
+	return out
 }
 
 // missingTranscodeDecoders names the codecs of transcodeVideoInputs that the
@@ -181,7 +193,13 @@ func canServe(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
 		}
 	}
 	if t.Transcode != nil {
+		if t.AudioTranscode != nil {
+			return Verdict{}, errAudioAndVideoTranscode
+		}
 		return canServeTranscode(info, t, transcodeOn)
+	}
+	if t.AudioTranscode != nil {
+		return canServeAudioTranscode(info, t, transcodeOn)
 	}
 
 	hasAV := false
@@ -228,6 +246,16 @@ func canServe(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
 // the installed ffmpeg has these decoders.
 var transcodeVideoInputs = map[string]bool{
 	"h264": true, "hevc": true, "av1": true, "vp8": true, "vp9": true,
+}
+
+// audioConvertInputs are the audio codec names AudioTranscode decodes. Like
+// transcodeVideoInputs it is the static answer for CanServe; the media files
+// that matter here are the ones a browser cannot play (DTS, TrueHD), plus the
+// common ones so a file with any of them can be converted when asked.
+var audioConvertInputs = map[string]bool{
+	"aac": true, "ac3": true, "eac3": true, "dts": true, "truehd": true,
+	"flac": true, "opus": true, "vorbis": true, "mp3": true, "mp2": true,
+	"pcm_s16le": true, "pcm_s24le": true, "pcm_s32le": true, "alac": true,
 }
 
 // burnInFormats are the image subtitle formats the filter graph can draw into
@@ -315,6 +343,100 @@ func canServeTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, er
 	}
 	verdict.OK = ok
 	return verdict, nil
+}
+
+// errAudioAndVideoTranscode refuses a Target that asks for both transcodes: a
+// video transcode already converts the selected audio.
+var errAudioAndVideoTranscode = errors.New("vod: a target cannot set both Transcode and AudioTranscode")
+
+// canServeAudioTranscode decides a Target with AudioTranscode set (backlog B7).
+// The selected audio is converted (Mode transcode); video and subtitles follow
+// the remux rules for the target, and the other audio tracks are not_selected,
+// because the manifest carries only the converted rendition.
+func canServeAudioTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
+	if err := checkAudioTranscodeTarget(t); err != nil {
+		return Verdict{}, err
+	}
+	audioIdx := pickTrack(info, TrackAudio, t.Audio)
+	if audioIdx < 0 {
+		return Verdict{}, errors.New("vod: audio transcode target needs an audio track to convert")
+	}
+	// Narrow the other tracks to the selection, as OnlySelected does; the
+	// converted audio is decided below.
+	narrow := t
+	narrow.OnlySelected = true
+	inSelection := selectedIndexes(info, narrow)
+
+	verdict := Verdict{Mode: ModeTranscode, Tracks: make([]TrackVerdict, 0, len(info.Tracks))}
+	hasVideo := false
+	ok := true
+	for i := range info.Tracks {
+		tr := &info.Tracks[i]
+		var (
+			served bool
+			reason Reason
+			mode   Mode
+		)
+		switch {
+		case i == audioIdx:
+			mode = ModeTranscode
+			switch {
+			case !transcodeOn:
+				reason = ReasonTranscodeUnavailable
+			case !audioConvertInputs[tr.CodecName]:
+				reason = ReasonCodecUnsupportedForTarget
+			default:
+				served = true
+			}
+		case tr.Type == TrackAudio:
+			reason = ReasonNotSelected
+		case tr.Type == TrackSubtitle && capability.ImageBasedSubtitle(subtitleFormatOf(tr)):
+			reason = ReasonSubtitleImageBased
+		default:
+			served, reason = trackVerdict(tr, t.Protocol, t.Packager, true)
+			mode = ModeRemux
+		}
+		if tr.Type == TrackVideo && served && inSelection[i] {
+			hasVideo = true
+		}
+		tv := TrackVerdict{Index: tr.Index, Served: served, Reason: reason}
+		if served {
+			tv.Mode = mode
+		}
+		if (i == audioIdx || inSelection[i]) && !served {
+			ok = false
+		}
+		verdict.Tracks = append(verdict.Tracks, tv)
+	}
+	verdict.OK = ok && hasVideo
+	return verdict, nil
+}
+
+// checkAudioTranscodeTarget holds the input rules that need no MediaInfo, so
+// Location and CanServe refuse the same Targets.
+func checkAudioTranscodeTarget(t Target) error {
+	if t.Transcode != nil {
+		return errAudioAndVideoTranscode
+	}
+	if t.Protocol != ProtocolHLS || t.Packager != PackagerFMP4 {
+		return fmt.Errorf("%w: audio transcode needs hls+fmp4, not %s+%s",
+			ErrUnsupportedFormat, t.Protocol, t.Packager)
+	}
+	// The URL names the tracks, so the request must too: an un-tokened video or
+	// audio would fall back to the default masks, which the -qa token clears.
+	if t.Video == 0 || t.Audio == 0 {
+		return errors.New("vod: audio transcode target needs Video and Audio track numbers")
+	}
+	if err := t.AudioTranscode.toSpec().Validate(); err != nil {
+		return fmt.Errorf("vod: audio transcode target: %w", err)
+	}
+	return nil
+}
+
+// toSpec converts the public spec to the internal one that owns the rules and the
+// URL token.
+func (s *AudioTranscodeSpec) toSpec() spec.AudioSpec {
+	return spec.AudioSpec{Codec: s.Codec, Channels: s.Channels, BitrateBPS: s.BitrateBPS}
 }
 
 // checkTranscodeTarget holds the input rules that need no MediaInfo, so Location

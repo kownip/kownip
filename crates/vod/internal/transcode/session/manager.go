@@ -361,7 +361,7 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 		r.waiters = 1
 	}
 	lr, unregister := m.cfg.Loopback.Register(f, modTime, m.uploadFunc(r))
-	argv := ffargs.Build(m.jobFor(key, k, lr.InputURL, lr.OutputBase))
+	argv := m.argvFor(key, k, lr.InputURL, lr.OutputBase)
 	p, err := m.cfg.Starter.Start(context.Background(), argv, "")
 	if err != nil {
 		unregister()
@@ -406,6 +406,25 @@ func (m *Manager) jobFor(key StreamKey, start int, inputURL, outputBase string) 
 	}
 }
 
+// argvFor is the ffmpeg argv of a run: the video transcode, or for an
+// audio-only key (backlog B7) the audio rendition. Both the run and the init
+// fingerprint go through it.
+func (m *Manager) argvFor(key StreamKey, start int, inputURL, outputBase string) []string {
+	if key.AudioOnly() {
+		return ffargs.BuildAudio(ffargs.AudioJob{
+			FFmpeg:       m.cfg.FFmpeg,
+			InputURL:     inputURL,
+			StartSegment: start,
+			SegmentMS:    key.SegmentMS,
+			AudioPos:     key.AudioPos,
+			Spec:         key.Audio,
+			Threads:      m.cfg.Threads,
+			OutputBase:   outputBase,
+		})
+	}
+	return ffargs.Build(m.jobFor(key, start, inputURL, outputBase))
+}
+
 // initKey names the stream's init row: the stream hash, the ffmpeg build and the
 // arguments that do not depend on the start segment (plan T10). An ffmpeg
 // upgrade or a changed encoder setting therefore misses an older row instead of
@@ -414,8 +433,18 @@ func (m *Manager) initKey(key StreamKey, hash string) initcache.Key {
 	return initcache.Key{
 		Stream: hash,
 		FFmpeg: m.cfg.FFmpegVersion,
-		Args:   ffargs.Fingerprint(m.jobFor(key, 0, "in", "out")),
+		Args:   m.fingerprintFor(key),
 	}
+}
+
+// fingerprintFor is ffargs.Fingerprint for the key's kind of run.
+func (m *Manager) fingerprintFor(key StreamKey) string {
+	if key.AudioOnly() {
+		return ffargs.FingerprintAudio(ffargs.AudioJob{
+			FFmpeg: m.cfg.FFmpeg, SegmentMS: key.SegmentMS, AudioPos: key.AudioPos, Spec: key.Audio, Threads: m.cfg.Threads,
+		})
+	}
+	return ffargs.Fingerprint(m.jobFor(key, 0, "in", "out"))
 }
 
 // Touch refreshes the idle clock of the stream's runs. The playlist request calls

@@ -29,13 +29,21 @@ and therefore **parity is not yet claimed** for them:
 
 | Shape | Status |
 |---|---|
-| TTML / `smpte-tt` | **still unprobed**: no fixture; H2 skips the form |
-| `encryption.key` with a key configured | probed only with no key (both 400); untested with encryption enabled |
+| TTML / `smpte-tt` | **probed 2026-10-29, a real gap**: `dash/subs_en.vtt/fragment-N-x3.ttml` is 200 `video/mp4` on the reference (481 B for fragment 1) and 404 on the port (`subtitles are not implemented yet (T9)`). Recorded as 9 rows (`SUBTITLE_SHAPES` in `tests/parity/probe_matrix.py`). The route exists (`KindDASHTTML`, `internal/httpx/router.go`) but has no handler. This is feature work: B table, TTML row. H2 still skips the form |
+| `encryption.key` with a key configured | probed only with no key (both 400); untested with encryption enabled. Cannot be probed until a reference container runs with encryption configured |
 
 - **Cost**: small for the probes (add them to `tests/parity/probe_matrix.py`),
   medium for anything that turns out to need real work.
 - **Gate**: every row either matches the reference or is explicitly registered as
   a non-goal with a reason.
+- **Side finding (2026-10-29)**: `make check-parity` against the current port reports 44
+  differences of 177. 39 are on the original rows: the port emits relative URIs in HLS and DASH
+  manifests where the reference emits absolute ones, and one `hevc_aac.mp4` fragment
+  (`fragment-1-i1-v1-x3.m4s`) differs in body at the same length. The "128/128" figure in
+  `docs/parity-report.md` and the README predates this and is stale (the matrix had 168 rows
+  before this change). The other 5 differences are new subtitle rows: 3 TTML
+  fragments (404 vs 200, see the table), plus the text-only MPD and the HLS subtitle playlist
+  (URL style, as above).
 
 ## B. Reference features not ported (each optional, each with its own gate)
 
@@ -402,6 +410,47 @@ one storage location for all of them. Segments are a cache in both tiers, never 
 - **Not started.**
 
 ---
+
+### B7. Audio-only transcode: remux the video, convert one audio track (added 2026-11-09, requested by moss)
+
+Today a file whose selected audio the client cannot decode (DTS, TrueHD, AC-3 outside Safari) can only be served by
+`Target.Transcode`, which re-encodes the video to h264 as well (`internal/transcode/ffargs`, always `-c:v libx264`).
+That costs CPU and quality to change one track. Wanted: video and subtitles stay on the remux path, and only the
+selected audio is converted, served as its own audio rendition in the HLS master (`EXT-X-MEDIA TYPE=AUDIO`).
+
+Evidence (2026-11-09, `docs/audio-only-transcode.md` in the workspace `docs/`): with ffmpeg and AVPlayer, a video-only
+remux plus an AAC 5.1 audio playlist cut on its own fixed 6 s grid played, seeked and showed no stalls. A single ffmpeg
+run with `-c:v copy` cannot be used: its HLS cut points depend on its start time, so a run restarted at segment K does
+not land on the same grid and writes a different `init.mp4`. Audio segments need not line up with the video's.
+
+Status 2026-11-09: slices 1 to 4 are done (`spec/audio.go`, `ffargs/audio.go`, `Target.AudioTranscode` with `CanServe`,
+`Location` and `TranscodeCapabilities.AudioOnly`; the `-qa` token in the router, `session.StreamKey.Audio`, and the
+server's master, audio index, init and segment handlers in `internal/httpx/server/audio_transcode.go`, with a real-ffmpeg
+test on `avc_ac3.mp4`). Still open: the rest of slice 5 (`ffargs/detect.go` requiring the audio encoders), `make -C tests
+ci` (not run: it needs the nginx reference in Docker on :8001; `go test ./...` and `go vet ./...` pass), a mid-stream
+restart join check, and playback in a real browser. Found on the way: the remux table already refuses DTS on hls+fmp4,
+so there is no cheap path today without this item.
+
+Plan, in slices (each lands with its tests; the remux goldens do not change):
+
+1. `internal/transcode/spec`: an `AudioSpec` (codec `aac` or `eac3`, channels, bitrate) with `Validate` and a canonical
+   URL token (`qa...`), separate from the video token.
+2. `internal/transcode/ffargs`: `BuildAudio`, the argv for an audio-only run (`-vn`, one mapped track, fMP4 HLS).
+3. Public API: an audio-transcode field on `Target`, `CanServe` verdicts (the audio track `served` with Mode `transcode`,
+   video and subtitles still `remux`), a capabilities row, and `Location`.
+4. Serving: a session keyed by the audio token, the router and the master/media playlists that list the rendition.
+5. Detection: `ffargs/detect.go` requires the audio encoders it uses.
+
+- **Cost**: medium. Slices 1 to 3 are pure and cheap; slice 4 touches the session manager, router and master builder.
+- **Gate (written first)**: (a) token round-trip and rejection tests for `AudioSpec`; (b) ffargs golden tests for the argv at
+  start 0 and at start K; (c) `CanServe` for an h264 + DTS file with an audio-transcode target returns OK with video
+  `remux` and audio `transcode`, and the same file without it still fails as before; (d) `make -C tests ci` green with the
+  remux goldens unchanged; (e) an end-to-end run on an h264 + DTS fixture where the HLS master lists a video playlist and an
+  audio rendition and ffprobe of the served segments shows h264 copied and aac with the requested channels; (f) a seek and
+  a restart at segment K leave no gap or overlap in the audio timestamps beyond one AAC frame.
+- **Open risks**: AAC frame phase differs between a restarted run and a full run, so segments are not byte-identical (the
+  init must be); gapless joins are not yet proven with a mid-stream restart; the init cache and fingerprint logic may assume
+  video.
 
 ## G. Findings from the 2026-10-21 audits (port behaviour, not yet triaged against the reference)
 

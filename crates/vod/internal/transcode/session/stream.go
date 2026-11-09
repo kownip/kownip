@@ -13,8 +13,13 @@ import (
 // changes the bytes ffmpeg writes. Requests with the same key share segments and
 // runs (plan D8).
 type StreamKey struct {
-	ID, Version         string
-	Spec                spec.Spec
+	ID, Version string
+	Spec        spec.Spec
+	// Audio, when set, makes this an audio-only stream (backlog B7): one audio
+	// track converted to fMP4 on the fixed grid, with no video, no burn-in and
+	// no Spec. The zero value means a video transcode, and leaves every
+	// existing hash as it was.
+	Audio               spec.AudioSpec
 	VideoPos            int // ContainerIndex of the video track (plan D7)
 	AudioPos            int // -1 = none
 	BurnPos             int // -1 = none
@@ -36,8 +41,15 @@ func (k StreamKey) Hash() string {
 	if k.FMP4 {
 		fmt.Fprint(h, " fmp4")
 	}
+	if k.AudioOnly() {
+		fmt.Fprintf(h, " audio %q %d %d", k.Audio.Codec, k.Audio.Channels, k.Audio.BitrateBPS)
+	}
 	return hex.EncodeToString(h.Sum(nil)[:16])
 }
+
+// AudioOnly reports whether the stream converts one audio track and carries no
+// video.
+func (k StreamKey) AudioOnly() bool { return k.Audio.Codec != "" }
 
 // Segments is the number of segments on the fixed grid: ceil(DurationMS /
 // SegmentMS). The subtraction keeps the division from overflowing.
