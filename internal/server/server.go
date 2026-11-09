@@ -44,7 +44,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.34.0"
+const SpecVersion = "0.35.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -71,6 +71,7 @@ func New(a *app.App) *Server {
 		start.WithDefaults(a.PlaybackDefaults),
 		start.WithUserPreferences(start.StoredPreferences(a.Preferences)),
 		start.WithAccess(a.Access, a.Store),
+		start.WithProber(a.Scanner, start.DefaultProbeTimeout),
 		start.WithAdmission(a.TranscodeLimit),
 		start.WithTTLProvider(a.PlaybackLinkTTL),
 		start.WithSessions(startSessions{a.Sessions})).Routes(gated)

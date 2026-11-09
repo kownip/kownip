@@ -62,6 +62,17 @@ type Engine interface {
 	Location(id string, t vodengine.Target) (string, error)
 }
 
+// Prober probes a file right away and returns the saved row. The start uses it
+// for a file the scan has not probed yet. *scan.Scanner implements it. A
+// returned file with no probe result means the file changed or went away
+// meanwhile.
+type Prober interface {
+	ProbeNow(ctx context.Context, fileID string) (catalog.VideoFile, error)
+}
+
+// DefaultProbeTimeout is how long a start waits for an on-demand probe.
+const DefaultProbeTimeout = 30 * time.Second
+
 // Signer issues one signed URL path segment per playback.
 type Signer interface {
 	IssueSession(fileID, sessionID string, ttl time.Duration, now time.Time) string
@@ -139,12 +150,15 @@ type Handler struct {
 	progress  Progress
 	admission Admission
 	sessions  Sessions
-	access    identity.Access
-	owners    OwnerLibraries
-	ttlFn     func() time.Duration
-	now       func() time.Time
-	defaults  *selection.DefaultsHolder
-	prefs     UserPreferences
+	prober    Prober
+
+	probeTimeout time.Duration
+	access       identity.Access
+	owners       OwnerLibraries
+	ttlFn        func() time.Duration
+	now          func() time.Time
+	defaults     *selection.DefaultsHolder
+	prefs        UserPreferences
 }
 
 // Option configures optional Handler collaborators.
@@ -166,6 +180,19 @@ func WithDefaults(d *selection.DefaultsHolder) Option {
 // alone.
 func WithUserPreferences(p UserPreferences) Option {
 	return func(h *Handler) { h.prefs = p }
+}
+
+// WithProber lets a start probe an un-probed file on demand instead of
+// answering 409 not_probed. Every start of such a file probes again, so a
+// file whose probe failed gets a fresh attempt each time. A timeout of zero or
+// less means DefaultProbeTimeout. A nil Prober keeps the 409.
+func WithProber(p Prober, timeout time.Duration) Option {
+	return func(h *Handler) {
+		h.prober = p
+		if timeout > 0 {
+			h.probeTimeout = timeout
+		}
+	}
 }
 
 // OwnerLibraries maps an item to the library that holds it. *catalog.Store
@@ -221,6 +248,8 @@ func New(items Items, engine Engine, signer Signer, ttl time.Duration, log *slog
 		ttl:    ttl,
 		log:    log,
 		now:    time.Now,
+
+		probeTimeout: DefaultProbeTimeout,
 	}
 	for _, opt := range opts {
 		opt(h)
@@ -397,9 +426,14 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		return api.Conflict("no_playable_file", "%s has no files", kindName(item.OwnerKind))
 	}
 
-	file, err := chooseFile(item.Files, req.FileID)
+	file, err := chooseFile(item.Files, req.FileID, h.prober != nil)
 	if err != nil {
 		return err
+	}
+	if !probed(file) {
+		if file, err = h.probeNow(r.Context(), file); err != nil {
+			return err
+		}
 	}
 
 	var info vodengine.MediaInfo
@@ -546,13 +580,13 @@ func kindName(kind string) string {
 // and ties go to the lowest rel_path. The Store already returns the list in
 // rel_path order, so the first probed empty-edition file wins; if every
 // eligible file has an edition, the first probed file wins.
-func chooseFile(files []catalog.VideoFile, fileID string) (catalog.VideoFile, error) {
+func chooseFile(files []catalog.VideoFile, fileID string, probeable bool) (catalog.VideoFile, error) {
 	if fileID != "" {
 		for _, f := range files {
 			if f.ID != fileID {
 				continue
 			}
-			if !probed(f) {
+			if !probed(f) && !probeable {
 				return catalog.VideoFile{}, api.Conflict("not_probed", "file %s has not been probed", f.ID)
 			}
 			return f, nil
@@ -560,9 +594,15 @@ func chooseFile(files []catalog.VideoFile, fileID string) (catalog.VideoFile, er
 		return catalog.VideoFile{}, api.Errorf(http.StatusNotFound, "file_not_found", "file %s not found", fileID)
 	}
 
-	var first catalog.VideoFile
+	var first, firstUnprobed, plainUnprobed catalog.VideoFile
 	for _, f := range files {
 		if !probed(f) {
+			if firstUnprobed.ID == "" {
+				firstUnprobed = f
+			}
+			if plainUnprobed.ID == "" && f.Edition == "" {
+				plainUnprobed = f
+			}
 			continue
 		}
 		if first.ID == "" {
@@ -572,10 +612,40 @@ func chooseFile(files []catalog.VideoFile, fileID string) (catalog.VideoFile, er
 			return f, nil
 		}
 	}
-	if first.ID == "" {
+	if first.ID != "" {
+		return first, nil
+	}
+	if !probeable {
 		return catalog.VideoFile{}, api.Conflict("not_probed", "no file has been probed")
 	}
-	return first, nil
+	if plainUnprobed.ID != "" {
+		return plainUnprobed, nil
+	}
+	return firstUnprobed, nil
+}
+
+// probeNow probes f and returns the saved row. It waits at most the probe
+// timeout. A failure is reported as 422 probe_failed and a timeout as 503
+// probe_timeout; the cause goes to the log, not to the client.
+func (h *Handler) probeNow(ctx context.Context, f catalog.VideoFile) (catalog.VideoFile, error) {
+	pctx, cancel := context.WithTimeout(ctx, h.probeTimeout)
+	defer cancel()
+	got, err := h.prober.ProbeNow(pctx, f.ID)
+	if err == nil && probed(got) {
+		return got, nil
+	}
+	if ctx.Err() != nil {
+		return catalog.VideoFile{}, ctx.Err()
+	}
+	if h.log != nil {
+		h.log.Warn("start: probe failed", "file", f.ID, "err", err)
+	}
+	if errors.Is(err, context.DeadlineExceeded) || errors.Is(pctx.Err(), context.DeadlineExceeded) {
+		return catalog.VideoFile{}, api.Errorf(http.StatusServiceUnavailable, "probe_timeout",
+			"probing file %s took too long; try again", f.ID)
+	}
+	return catalog.VideoFile{}, api.Errorf(http.StatusUnprocessableEntity, "probe_failed",
+		"failed to probe file %s", f.ID)
 }
 
 // probed reports whether the file has usable probe data. MediaInfo is stored
