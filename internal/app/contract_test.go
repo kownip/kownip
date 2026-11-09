@@ -13,12 +13,13 @@ import (
 	"regexp"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/catalog/scan"
 	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/secrets"
+	"github.com/kownip/moss/internal/platform/tasks"
 	"github.com/kownip/moss/internal/vodengine"
 	"github.com/kownip/moss/internal/vodengine/stub"
 )
@@ -73,18 +74,37 @@ func realAppWith(t *testing.T, corpusFile string, mutate func(*config.Config)) (
 	return a, lib, path
 }
 
-func scanOnce(t *testing.T, a *App, libraryID string) scan.Job {
+// scanOnce scans the library through the app's scheduler and waits for the job
+// (the walk and every probe) to finish.
+func scanOnce(t *testing.T, a *App, libraryID string) scan.Result {
 	t.Helper()
-	j, err := a.Scans.Start(context.Background(), libraryID)
+	ctx := context.Background()
+	job, _, err := a.Scans.Start(ctx, libraryID, "")
 	if err != nil {
 		t.Fatal(err)
 	}
-	waitUntil(t, "scan", func() bool { g, _ := a.Scans.Get(j.ID); return g.State != jobs.StateRunning })
-	done, _ := a.Scans.Get(j.ID)
-	if done.State != jobs.StateCompleted {
-		t.Fatalf("scan job = %+v", done)
+	deadline := time.Now().Add(30 * time.Second)
+	for {
+		job, err = a.Tasks.Store().GetJob(ctx, job.ID)
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !job.State.Active() {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("scan job still %s after 30s", job.State)
+		}
+		time.Sleep(5 * time.Millisecond)
 	}
-	return done
+	if job.State != tasks.JobCompleted {
+		t.Fatalf("scan job %s: %s", job.State, job.Error)
+	}
+	res, err := scan.JobResult(ctx, a.Tasks.Store(), job)
+	if err != nil {
+		t.Fatal(err)
+	}
+	return res
 }
 
 func httpGet(t *testing.T, u string) (int, []byte) {
@@ -136,9 +156,9 @@ func TestRealEngineServesScannedFiles(t *testing.T) {
 			a, lib, path := realApp(t, file)
 
 			// Scan: the file is probed by the real engine and stored.
-			job := scanOnce(t, a, lib.ID)
-			if job.Result.Added != 1 || len(job.Result.Failed) != 0 {
-				t.Fatalf("scan result = %+v", job.Result)
+			res := scanOnce(t, a, lib.ID)
+			if res.Added != 1 || len(res.Failed) != 0 {
+				t.Fatalf("scan result = %+v", res)
 			}
 			files, err := a.Store.ListVideoFiles(ctx, lib.ID)
 			if err != nil || len(files) != 1 {
@@ -214,8 +234,8 @@ func TestRealEngineServesScannedFiles(t *testing.T) {
 			}
 
 			// Unchanged on disk: a rescan does nothing.
-			if again := scanOnce(t, a, lib.ID); again.Result.Unchanged != 1 {
-				t.Errorf("rescan result = %+v, want 1 unchanged", again.Result)
+			if again := scanOnce(t, a, lib.ID); again.Unchanged != 1 {
+				t.Errorf("rescan result = %+v, want 1 unchanged", again)
 			}
 
 			// Removed from disk: the rescan flags it and invalidates vod's
@@ -224,8 +244,8 @@ func TestRealEngineServesScannedFiles(t *testing.T) {
 			if err := os.Remove(path); err != nil {
 				t.Fatal(err)
 			}
-			if gone := scanOnce(t, a, lib.ID); gone.Result.Removed != 1 {
-				t.Fatalf("rescan after removal = %+v, want 1 removed", gone.Result)
+			if gone := scanOnce(t, a, lib.ID); gone.Removed != 1 {
+				t.Fatalf("rescan after removal = %+v, want 1 removed", gone)
 			}
 			if status, _ := httpGet(t, manifest); status != http.StatusNotFound {
 				t.Errorf("GET after removal = %d, want 404", status)

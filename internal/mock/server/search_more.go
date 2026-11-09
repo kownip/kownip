@@ -79,7 +79,36 @@ func (s *Server) searchOnline(w http.ResponseWriter, r *http.Request) error {
 }
 
 func (s *Server) getTitleMetadata(w http.ResponseWriter, r *http.Request) error {
+	if _, ok := s.viewer(r); !ok {
+		return api.Errorf(http.StatusUnauthorized, "unauthenticated", "sign in required")
+	}
 	id := r.PathValue("id")
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	for _, m := range s.state.Movies {
+		if mockMetadataID("movie", m.ID) == id && s.canSeeLocked(r, m.LibraryID) {
+			api.WriteJSON(w, http.StatusOK, map[string]any{
+				"id": id, "kind": "movie", "provider": "tmdb", "provider_id": m.ExternalIDs["tmdb"],
+				"title": m.Title, "genres": nonNil(m.Genres), "keywords": nonNil(m.Keywords),
+				"production_companies": nonNil(m.ProductionCompanies), "networks": []string{},
+				"detailed": true, "fetched_at": m.MetadataUpdatedAt, "aliases": []any{},
+				"library_items": []any{map[string]any{"kind": "movie", "id": m.ID, "library_id": m.LibraryID}},
+			})
+			return nil
+		}
+	}
+	for _, ser := range s.state.Series {
+		if mockMetadataID("series", ser.ID) == id && s.canSeeLocked(r, ser.LibraryID) {
+			api.WriteJSON(w, http.StatusOK, map[string]any{
+				"id": id, "kind": "series", "provider": "tmdb", "provider_id": ser.ExternalIDs["tmdb"],
+				"title": ser.Title, "genres": nonNil(ser.Genres), "keywords": nonNil(ser.Keywords),
+				"production_companies": nonNil(ser.ProductionCompanies), "networks": nonNil(ser.Networks),
+				"detailed": true, "fetched_at": ser.MetadataUpdatedAt, "aliases": []any{},
+				"library_items": []any{map[string]any{"kind": "series", "id": ser.ID, "library_id": ser.LibraryID}},
+			})
+			return nil
+		}
+	}
 	for _, raw := range tmdbstub.Default() {
 		if discoveryID(raw) != id {
 			continue
@@ -163,13 +192,6 @@ func (s *Server) adminSearch() http.Handler {
 				out = append(out, adminsearch.Role{ID: ro.ID, Name: ro.Name})
 			}
 			return out, nil
-		},
-		Jobs: func() []adminsearch.Job {
-			var out []adminsearch.Job
-			for _, j := range s.runner.List() {
-				out = append(out, adminsearch.Job{ID: j.ID, Kind: j.Kind, Key: j.Key, State: string(j.State), CreatedAt: j.CreatedAt})
-			}
-			return out
 		},
 		LibraryName: func(_ context.Context, id string) string {
 			s.mu.RLock()

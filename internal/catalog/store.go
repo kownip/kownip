@@ -77,15 +77,17 @@ type scanner interface{ Scan(dest ...any) error }
 
 // --- libraries ---------------------------------------------------------
 
-const libraryCols = "id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at"
+const libraryCols = "id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at, auto_metadata"
 
 func scanLibrary(row scanner) (Library, error) {
 	var (
 		l       Library
 		last    sql.NullInt64
 		created int64
+		auto    int
 	)
-	err := row.Scan(&l.ID, &l.Name, &l.Kind, &l.StorageType, &l.RootPath, &l.ScanIntervalS, &last, &created)
+	err := row.Scan(&l.ID, &l.Name, &l.Kind, &l.StorageType, &l.RootPath, &l.ScanIntervalS, &last, &created, &auto)
+	l.AutoMetadata = auto != 0
 	l.LastScanAt = fromMs(last)
 	l.CreatedAt = time.UnixMilli(created)
 	return l, err
@@ -100,9 +102,11 @@ func (s *Store) CreateLibrary(ctx context.Context, l *Library) error {
 		l.StorageType = "local"
 	}
 	l.CreatedAt = s.now()
+	l.AutoMetadata = true // the column's default
 	err := s.inTx(ctx, func(tx *sql.Tx) error {
 		_, err := tx.ExecContext(ctx, s.q(`INSERT INTO libraries
-			(`+libraryCols+`) VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
+			(id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at)
+			VALUES (?, ?, ?, ?, ?, ?, ?, ?)`),
 			l.ID, l.Name, l.Kind, l.StorageType, l.RootPath, l.ScanIntervalS,
 			msOrNil(l.LastScanAt), l.CreatedAt.UnixMilli())
 		return err
@@ -162,7 +166,7 @@ const movieCols = "id, library_id, title, sort_title, year, match_status, added_
 
 // movieSelectCols is movieCols plus the columns that are never written with
 // the movie row: collection_id is set by ApplyMovieMetadata.
-const movieSelectCols = movieCols + ", collection_id"
+const movieSelectCols = movieCols + ", collection_id, metadata_id"
 
 // listJSON encodes a list for a TEXT column; an empty list is NULL.
 func listJSON(l []string) any {
@@ -215,19 +219,19 @@ func ratingScore(r json.RawMessage) any {
 
 func scanMovie(row scanner) (Movie, error) {
 	var (
-		m                                  Movie
-		year, runtime, meta                sql.NullInt64
-		added, updated                     int64
-		origTitle, origLang, release, stat sql.NullString
-		overview, tagline, homepage        sql.NullString
-		rating, ratings, genres, keywords  sql.NullString
-		companies, countries, languages    sql.NullString
-		collection, locked, collectionID   sql.NullString
+		m                                            Movie
+		year, runtime, meta                          sql.NullInt64
+		added, updated                               int64
+		origTitle, origLang, release, stat           sql.NullString
+		overview, tagline, homepage                  sql.NullString
+		rating, ratings, genres, keywords            sql.NullString
+		companies, countries, languages              sql.NullString
+		collection, locked, collectionID, metadataID sql.NullString
 	)
 	err := row.Scan(&m.ID, &m.LibraryID, &m.Title, &m.SortTitle, &year, &m.MatchStatus, &added, &updated,
 		&origTitle, &origLang, &release, &runtime, &stat, &overview, &tagline, &homepage,
 		&rating, &m.Adult, &ratings, &genres, &keywords, &companies, &countries,
-		&languages, &collection, &locked, &meta, &collectionID)
+		&languages, &collection, &locked, &meta, &collectionID, &metadataID)
 	if err != nil {
 		return m, err
 	}
@@ -243,6 +247,7 @@ func scanMovie(row scanner) (Movie, error) {
 	}
 	m.CollectionName = collection.String
 	m.CollectionID = collectionID.String
+	m.MetadataID = metadataID.String
 	m.MetadataUpdatedAt = fromMs(meta)
 	for _, f := range []struct {
 		src sql.NullString

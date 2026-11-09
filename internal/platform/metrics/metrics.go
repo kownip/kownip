@@ -83,6 +83,13 @@ func (r *Registry) NewGauge(name, help string) *Gauge {
 	return g
 }
 
+// NewGaugeFunc registers a gauge family with one label whose samples are read
+// from fn at each scrape: a value another component already holds, such as a
+// lane's slots in use. Samples are written sorted by label value.
+func (r *Registry) NewGaugeFunc(name, help, label string, fn func() map[string]float64) {
+	r.register(&gaugeFunc{desc: desc{name, help, "gauge", []string{label}}, fn: fn})
+}
+
 // NewFloatCounter registers an unlabelled counter that holds a float, for a
 // total kept by another source in fractional units such as CPU seconds.
 func (r *Registry) NewFloatCounter(name, help string) *FloatCounter {
@@ -264,6 +271,26 @@ func (g *Gauge) describe() desc { return g.desc }
 
 func (g *Gauge) write(b *bytes.Buffer) {
 	fmt.Fprintf(b, "%s %d\n", g.name, g.v.Load())
+}
+
+// gaugeFunc is a labelled gauge family computed at scrape time.
+type gaugeFunc struct {
+	desc
+	fn func() map[string]float64
+}
+
+func (g *gaugeFunc) describe() desc { return g.desc }
+
+func (g *gaugeFunc) write(b *bytes.Buffer) {
+	samples := g.fn()
+	values := make([]string, 0, len(samples))
+	for v := range samples {
+		values = append(values, v)
+	}
+	sort.Strings(values)
+	for _, v := range values {
+		fmt.Fprintf(b, "%s%s %s\n", g.name, braces(renderPairs(g.labels, []string{v})), formatFloat(samples[v]))
+	}
 }
 
 // FloatCounter is a counter that holds a float. Set replaces the value and

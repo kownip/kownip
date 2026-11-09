@@ -115,6 +115,7 @@ type fakeStore struct {
 	seriesData     map[string]map[string]providerData
 	seriesApplied  []catalog.SeriesUpdate
 	episodeApplied []catalog.EpisodeUpdate
+	sync           map[string]time.Time
 }
 
 func newFakeStore(movies ...catalog.Movie) *fakeStore {
@@ -359,4 +360,41 @@ func (s *fakeStore) ApplyEpisodeMetadata(_ context.Context, id string, u catalog
 		}
 	}
 	return catalog.ErrNotFound
+}
+
+func (s *fakeStore) FindByExternalID(_ context.Context, kind, provider, externalID string) (string, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	var found []string
+	for owner, m := range s.ids {
+		if m[provider] != externalID {
+			continue
+		}
+		_, isMovie := s.movies[owner]
+		if (kind == catalog.OwnerMovie) == isMovie {
+			found = append(found, owner)
+		}
+	}
+	if len(found) == 0 {
+		return "", catalog.ErrNotFound
+	}
+	sort.Strings(found)
+	return found[0], nil
+}
+
+func (s *fakeStore) ProviderSyncAt(_ context.Context, provider, scope string) (time.Time, bool, error) {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	at, ok := s.sync[provider+"/"+scope]
+	return at, ok, nil
+}
+
+func (s *fakeStore) SetProviderSyncAt(_ context.Context, provider, scope string, at time.Time) error {
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if s.sync == nil {
+		s.sync = map[string]time.Time{}
+	}
+	s.sync[provider+"/"+scope] = at
+	return nil
 }

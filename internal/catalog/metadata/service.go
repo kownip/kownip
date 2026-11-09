@@ -11,7 +11,6 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/catalog"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 // Config configures a Service.
@@ -248,11 +247,6 @@ func (s *Service) RefreshLibrary(ctx context.Context, libraryID string, report f
 	if report == nil {
 		report = func(Progress) {}
 	}
-	// Per-item lines go to the job's log ring; outside a job they are dropped.
-	log := jobs.Logger(ctx)
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
 	movies, err := s.store.ListMovies(ctx, libraryID)
 	if err != nil {
 		return res, fmt.Errorf("metadata: list movies: %w", err)
@@ -273,25 +267,16 @@ func (s *Service) RefreshLibrary(ctx context.Context, libraryID string, report f
 		case err != nil:
 			res.Failed++
 			res.addError(fmt.Sprintf("%s (%s): %v", m.Title, m.ID, err))
-			if jobs.Sample(i) {
-				log.Warn("metadata: refresh failed", "title", m.Title, "id", m.ID, "error", err)
-			}
 		case out == OutcomeMatched:
 			res.Matched++
-			if jobs.Sample(i) {
-				log.Info("metadata: matched", "title", m.Title, "id", m.ID)
-			}
 		case out == OutcomeUnmatched:
 			res.Unmatched++
-			if jobs.Sample(i) {
-				log.Info("metadata: no match", "title", m.Title, "id", m.ID)
-			}
 		default:
 			res.Skipped++
 		}
 		report(Progress{i + 1, total})
 	}
-	log.Info("metadata: finished",
+	s.log.Info("metadata: finished",
 		"matched", res.Matched, "unmatched", res.Unmatched,
 		"skipped", res.Skipped, "failed", res.Failed)
 	return res, nil

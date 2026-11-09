@@ -2,6 +2,7 @@ package scan
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -15,6 +16,7 @@ import (
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/db/dbtest"
+	"github.com/kownip/moss/internal/platform/tasks"
 	"github.com/kownip/moss/internal/vodengine"
 )
 
@@ -78,13 +80,17 @@ func (e *fakeEngine) Invalidate(id string) {
 }
 
 type fixture struct {
-	t       *testing.T
-	store   *catalog.Store
-	engine  *fakeEngine
-	scanner *Scanner
-	lib     catalog.Library
-	root    string
-	clock   time.Time
+	t        *testing.T
+	database *sql.DB
+	store    *catalog.Store
+	engine   *fakeEngine
+	scanner  *Scanner
+	sched    *tasks.Scheduler
+	starter  *Starter
+	tclock   *fakeClock // the scheduler's clock: moves only in Advance
+	lib      catalog.Library
+	root     string
+	clock    time.Time // the scanner's clock (removal and probe times)
 }
 
 func newFixture(t *testing.T) *fixture {
@@ -107,10 +113,37 @@ func newKindFixture(t *testing.T, kind, name string) *fixture {
 		t.Fatal(err)
 	}
 	engine := &fakeEngine{store: store, failPaths: map[string]bool{}}
-	f := &fixture{t: t, store: store, engine: engine, lib: lib, root: root, clock: time.Now()}
+	f := &fixture{t: t, store: store, engine: engine, lib: lib, root: root, clock: time.Now(),
+		tclock: newFakeClock(time.Now())}
 	f.scanner = New(store, engine)
 	f.scanner.now = func() time.Time { return f.clock }
+	f.database = database
+	f.runScheduler()
 	return f
+}
+
+// runScheduler builds a scheduler over the fixture's database, registers the
+// scan kinds and runs it until the test ends. Calling it again, after closing
+// the old one, is a restart.
+func (f *fixture) runScheduler() {
+	f.t.Helper()
+	f.sched = tasks.New(tasks.Options{Store: tasks.NewStore(f.database), Clock: f.tclock, FlushInterval: 5 * time.Millisecond})
+	Register(f.sched, f.scanner)
+	f.starter = NewStarter(f.sched, f.store)
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	sched := f.sched
+	go func() {
+		defer close(done)
+		if err := sched.Run(ctx); err != nil {
+			f.t.Errorf("Run: %v", err)
+		}
+	}()
+	f.t.Cleanup(func() {
+		sched.Close()
+		cancel()
+		<-done
+	})
 }
 
 func (f *fixture) write(rel, content string) {
@@ -124,13 +157,72 @@ func (f *fixture) write(rel, content string) {
 	}
 }
 
+// scan starts a scan of the fixture's library and waits for its job (the walk
+// and every probe, retries included) to complete.
 func (f *fixture) scan() Result {
 	f.t.Helper()
-	res, err := f.scanner.Scan(context.Background(), f.lib.ID)
-	if err != nil {
-		f.t.Fatalf("Scan: %v", err)
+	res, job := f.scanJob(f.lib.ID)
+	if job.State != tasks.JobCompleted {
+		f.t.Fatalf("scan job %s: %s", job.State, job.Error)
 	}
 	return res
+}
+
+// scanJob is scan for any library, returning the finished job whatever its state.
+func (f *fixture) scanJob(libraryID string) (Result, tasks.Job) {
+	f.t.Helper()
+	job, _, err := f.starter.Start(context.Background(), libraryID, "")
+	if err != nil {
+		f.t.Fatalf("Start: %v", err)
+	}
+	job = f.finish(job.ID)
+	res, err := JobResult(context.Background(), f.sched.Store(), job)
+	if err != nil {
+		f.t.Fatal(err)
+	}
+	return res, job
+}
+
+// backingOff reports whether the job has pending tasks and every one of them
+// waits for a future run_after: nothing is running or due, so moving the clock
+// cannot race a claim or fire a task timeout.
+func (f *fixture) backingOff(jobID string) bool {
+	ctx := context.Background()
+	if running, _ := f.sched.Store().JobTasks(ctx, jobID, tasks.TaskRunning, 1); len(running) > 0 {
+		return false
+	}
+	pending, _ := f.sched.Store().JobTasks(ctx, jobID, tasks.TaskPending, 0)
+	for _, p := range pending {
+		if !p.RunAfter.After(f.tclock.Now()) {
+			return false
+		}
+	}
+	return len(pending) > 0
+}
+
+// finish waits for the job to leave the active states. When nothing is running
+// and the rest is waiting out a retry backoff, it moves the scheduler's clock
+// past it.
+func (f *fixture) finish(jobID string) tasks.Job {
+	f.t.Helper()
+	ctx := context.Background()
+	deadline := time.Now().Add(10 * time.Second)
+	for {
+		job, err := f.sched.Store().GetJob(ctx, jobID)
+		if err != nil {
+			f.t.Fatal(err)
+		}
+		if !job.State.Active() {
+			return job
+		}
+		if time.Now().After(deadline) {
+			f.t.Fatalf("job %s still %s", jobID, job.State)
+		}
+		if f.backingOff(jobID) {
+			f.tclock.Advance(10 * time.Minute)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 func (f *fixture) file(rel string) catalog.VideoFile {
@@ -300,7 +392,10 @@ func TestScanLifecycle(t *testing.T) {
 	}
 }
 
-func TestScanProbeFailureIsRetried(t *testing.T) {
+// A file whose probe fails for good is reported by its scan, is not asked again
+// by later scans (the failed task blocks a new one), and is picked up by the
+// automatic idle retry once the cause is fixed (Q20).
+func TestScanProbeFailureIsNotRescannedButIdleRetried(t *testing.T) {
 	f := newFixture(t)
 	f.write("Broken (2000).mkv", "xx")
 	f.write("Fine (2001).mkv", "yy")
@@ -308,28 +403,39 @@ func TestScanProbeFailureIsRetried(t *testing.T) {
 
 	res := f.scan()
 	expect(t, "first", res, Result{Outcome: OutcomePartial, Found: 2, Added: 2, Failed: []FileError{{}}, FailedTotal: 1})
-	if res.Failed[0].RelPath != "Broken (2000).mkv" {
-		t.Errorf("failed path = %q", res.Failed[0].RelPath)
+	if res.Failed[0].RelPath != "Broken (2000).mkv" || res.Failed[0].Message == "" {
+		t.Errorf("failed = %+v", res.Failed)
 	}
 	if !f.file("Broken (2000).mkv").ProbedAt.IsZero() || f.file("Fine (2001).mkv").ProbedAt.IsZero() {
 		t.Error("probe state wrong after a partial failure")
 	}
-
-	// Still broken: retried, still reported, the good file untouched.
 	probes := f.probes()
-	res = f.scan()
-	expect(t, "retry", res, Result{Outcome: OutcomePartial, Found: 2, Updated: 1, Unchanged: 1, Failed: []FileError{{}}, FailedTotal: 1})
-	if f.probes() != probes+1 {
-		t.Errorf("probes = %d, want %d", f.probes(), probes+1)
+
+	// A rescan asks again, but the failed task of this version blocks the new
+	// one: no probe runs, and the good file is untouched.
+	expect(t, "rescan", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Updated: 1, Unchanged: 1})
+	if f.probes() != probes {
+		t.Errorf("rescan probed again: %d -> %d", probes, f.probes())
 	}
 
-	// Fixed: the next scan succeeds and stops retrying.
+	// Fixed, and a day later the idle retry probes it without any scan.
 	delete(f.engine.failPaths, "Broken (2000).mkv")
-	expect(t, "fixed", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Updated: 1, Unchanged: 1})
-	if f.file("Broken (2000).mkv").ProbedAt.IsZero() {
-		t.Error("file still unprobed after a successful retry")
-	}
+	f.tclock.Advance(25 * time.Hour)
+	waitFor(t, "the idle retry to probe the file", func() bool {
+		return !f.file("Broken (2000).mkv").ProbedAt.IsZero()
+	})
 	expect(t, "settled", f.scan(), Result{Outcome: OutcomeOK, Found: 2, Unchanged: 2})
+}
+
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(5 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(2 * time.Millisecond)
+	}
 }
 
 func TestScanUnreadableDirectoryKeepsItsFiles(t *testing.T) {
@@ -355,7 +461,6 @@ func TestScanUnreadableDirectoryKeepsItsFiles(t *testing.T) {
 }
 
 func TestScanUnavailableRootRemovesNothing(t *testing.T) {
-	ctx := context.Background()
 	f := newFixture(t)
 	f.write("Dune (2021).mkv", "aa")
 	f.scan()
@@ -364,8 +469,8 @@ func TestScanUnavailableRootRemovesNothing(t *testing.T) {
 	if err := os.Rename(f.root, gone); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := f.scanner.Scan(ctx, f.lib.ID); err == nil {
-		t.Fatal("Scan succeeded on a missing root")
+	if _, job := f.scanJob(f.lib.ID); job.State != tasks.JobFailed || job.Error == "" {
+		t.Fatalf("scan of a missing root: job %s %q, want failed with a message", job.State, job.Error)
 	}
 	if f.file("Dune (2021).mkv").Removed() {
 		t.Error("an unavailable root flagged files as removed")
@@ -401,6 +506,8 @@ func TestScanPurgesAfterGracePeriod(t *testing.T) {
 	}
 }
 
+// A panic in the engine fails that file's task (after its attempts), not the
+// process, and the other file is probed.
 func TestScanSurvivesProbePanic(t *testing.T) {
 	f := newFixture(t)
 	f.write("Evil (2000).mkv", "xx")
@@ -416,116 +523,21 @@ func TestScanSurvivesProbePanic(t *testing.T) {
 	}
 }
 
-func TestScanReportsProgress(t *testing.T) {
+func TestScanReportsWalkProgress(t *testing.T) {
 	f := newFixture(t)
 	f.write("Dune (2021).mkv", "aa")
-	f.write("Arrival (2016).mkv", "bb")
+	f.write("Sub/Arrival (2016).mkv", "bb")
+	_, job := f.scanJob(f.lib.ID)
 
-	var mu sync.Mutex
-	var seen []Progress
-	_, err := f.scanner.ScanWithProgress(context.Background(), f.lib.ID, func(p Progress) {
-		mu.Lock()
-		seen = append(seen, p)
-		mu.Unlock()
-	})
-	if err != nil {
-		t.Fatal(err)
+	var p Progress
+	if err := json.Unmarshal(job.Progress, &p); err != nil {
+		t.Fatalf("job progress %q: %v", job.Progress, err)
 	}
-	phases := []string{}
-	for _, p := range seen {
-		if len(phases) == 0 || phases[len(phases)-1] != p.Phase {
-			phases = append(phases, p.Phase)
-		}
+	if p.Phase != "walked" || p.Found != 2 {
+		t.Errorf("final progress = %+v, want walked with 2 found", p)
 	}
-	if want := []string{"walking", "indexing", "probing", "cleaning"}; !reflect.DeepEqual(phases, want) {
-		t.Errorf("phases = %v, want %v", phases, want)
-	}
-	last := seen[len(seen)-1]
-	if last.Found != 2 || last.ToProbe != 2 || last.Probed != 2 {
-		t.Errorf("final progress = %+v", last)
-	}
-}
-
-func TestScanProgressPhaseCounters(t *testing.T) {
-	f := newFixture(t)
-	f.write("Dune (2021).mkv", "aa")
-	f.write("Arrival (2016).mkv", "bb")
-	f.scan() // seed two rows, so cleaning has something to consider
-
-	f.write("Heat (1995).mkv", "cc")
-	f.write("Up (2009).mkv", "dd")
-
-	var mu sync.Mutex
-	var seen []Progress
-	_, err := f.scanner.ScanWithProgress(context.Background(), f.lib.ID, func(p Progress) {
-		mu.Lock()
-		seen = append(seen, p)
-		mu.Unlock()
-	})
-	if err != nil {
-		t.Fatal(err)
-	}
-	byPhase := map[string][]Progress{}
-	for _, p := range seen {
-		byPhase[p.Phase] = append(byPhase[p.Phase], p)
-	}
-	lastOf := func(phase string) Progress {
-		ps := byPhase[phase]
-		if len(ps) == 0 {
-			t.Fatalf("no %s progress reported", phase)
-		}
-		return ps[len(ps)-1]
-	}
-
-	// Walking has no known total, but counts the files found so far.
-	for _, p := range byPhase["walking"] {
-		if p.PhaseTotal != 0 {
-			t.Errorf("walking progress %+v has a total, want none", p)
-		}
-	}
-	if got := lastOf("walking").PhaseDone; got != 4 {
-		t.Errorf("walking phase_done = %d, want 4", got)
-	}
-
-	// Indexing counts files indexed out of the files found.
-	if got := lastOf("indexing"); got.PhaseDone != 4 || got.PhaseTotal != 4 {
-		t.Errorf("final indexing progress = %+v, want 4 of 4", got)
-	}
-
-	// Probing counts probed files out of the new files that need probing.
-	for _, p := range byPhase["probing"] {
-		if p.PhaseTotal != 2 {
-			t.Errorf("probing progress %+v has total %d, want 2", p, p.PhaseTotal)
-		}
-	}
-	if got := lastOf("probing"); got.PhaseDone != 2 || got.Probed != 2 {
-		t.Errorf("final probing progress = %+v, want 2 done", got)
-	}
-
-	// Cleaning counts the two catalog rows it has to consider.
-	if got := lastOf("cleaning"); got.PhaseDone != 2 || got.PhaseTotal != 2 {
-		t.Errorf("final cleaning progress = %+v, want 2 of 2", got)
-	}
-}
-
-func TestProgressJSONOmitsUnknownTotals(t *testing.T) {
-	b, err := json.Marshal(Progress{Phase: "walking", Found: 2, PhaseDone: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if strings.Contains(string(b), "phase_total") {
-		t.Errorf("walking progress = %s, want no phase_total", b)
-	}
-	if !strings.Contains(string(b), `"phase_done":2`) {
-		t.Errorf("walking progress = %s, want phase_done", b)
-	}
-
-	b, err = json.Marshal(Progress{Phase: "probing", PhaseDone: 1, PhaseTotal: 2})
-	if err != nil {
-		t.Fatal(err)
-	}
-	if !strings.Contains(string(b), `"phase_done":1`) || !strings.Contains(string(b), `"phase_total":2`) {
-		t.Errorf("probing progress = %s, want phase_done and phase_total", b)
+	if job.TasksFailed != 0 || job.TasksDone != 3 { // the walk and two probes
+		t.Errorf("task counters: done %d failed %d, want 3 and 0", job.TasksDone, job.TasksFailed)
 	}
 }
 
@@ -562,7 +574,7 @@ func TestScanAcceptsShowsLibraries(t *testing.T) {
 	f := newShowFixture(t)
 	f.write("Show (2020)/Season 1/Show - S01E01.mkv", "aa")
 	expect(t, "shows", f.scan(), Result{Outcome: OutcomeOK, Found: 1, Added: 1})
-	if _, err := f.scanner.Scan(ctx, "nope"); !errors.Is(err, catalog.ErrNotFound) {
+	if _, _, err := f.starter.Start(ctx, "nope", ""); !errors.Is(err, catalog.ErrNotFound) {
 		t.Errorf("unknown library err = %v, want ErrNotFound", err)
 	}
 }

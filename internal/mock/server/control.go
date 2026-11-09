@@ -1,14 +1,16 @@
 package server
 
 import (
-	"errors"
 	"fmt"
-	"math"
 	"net/http"
 	"time"
 
+	"github.com/kownip/moss/internal/admin/jobsapi"
+	"github.com/kownip/moss/internal/catalog/metadata"
+	"github.com/kownip/moss/internal/catalog/scan"
+	"github.com/kownip/moss/internal/catalog/search"
 	"github.com/kownip/moss/internal/platform/api"
-	"github.com/kownip/moss/internal/platform/jobs"
+	"github.com/kownip/moss/internal/platform/tasks"
 )
 
 // The /__mock/ endpoints are the mock's own control surface. They are not part
@@ -18,21 +20,6 @@ import (
 type scenarioRequest struct {
 	Name string `json:"name"`
 }
-
-type speedRequest struct {
-	Speed float64 `json:"speed"`
-}
-
-type jobRequest struct {
-	Kind       string  `json:"kind"`
-	LibraryID  string  `json:"library_id"`
-	Outcome    Outcome `json:"outcome"`
-	DurationMS int64   `json:"duration_ms"`
-	FailEvery  int     `json:"fail_every"`
-}
-
-// maxControlJobDurationMS caps a scripted job at six hours at speed 1.
-const maxControlJobDurationMS = 6 * 60 * 60 * 1000
 
 func (s *Server) setScenarioControl(w http.ResponseWriter, r *http.Request) error {
 	var req scenarioRequest
@@ -49,84 +36,163 @@ func (s *Server) setScenarioControl(w http.ResponseWriter, r *http.Request) erro
 	return nil
 }
 
-func (s *Server) setSpeedControl(w http.ResponseWriter, r *http.Request) error {
-	var req speedRequest
-	if err := api.DecodeJSON(w, r, &req); err != nil {
-		return err
-	}
-	if req.Speed <= 0 || math.IsNaN(req.Speed) || math.IsInf(req.Speed, 0) || req.Speed > 1e6 {
-		return api.BadRequest("invalid_speed", "speed must be greater than 0 and at most 1000000")
-	}
-	s.SetSpeed(req.Speed)
-	api.WriteJSON(w, http.StatusOK, map[string]any{"speed": s.Speed()})
-	return nil
-}
-
 func (s *Server) resetControl(w http.ResponseWriter, _ *http.Request) error {
 	s.Reset()
-	api.WriteJSON(w, http.StatusOK, map[string]any{
-		"scenario": s.CurrentScenario(),
-		"speed":    s.Speed(),
-	})
+	api.WriteJSON(w, http.StatusOK, map[string]any{"scenario": s.CurrentScenario()})
 	return nil
 }
 
-// startControlJob runs a one-off scripted job without changing the scenario's
-// scripts, so a caller can provoke any outcome on demand.
+type startJobRequest struct {
+	Kind      string `json:"kind"`
+	LibraryID string `json:"library_id"`
+	Priority  string `json:"priority"`
+}
+
+// startControlJob starts a job at any priority, which the real start routes
+// cannot do (they always use requested). Like them it answers 202 with the job
+// and whether it already existed and was raised.
 func (s *Server) startControlJob(w http.ResponseWriter, r *http.Request) error {
-	var req jobRequest
+	var req startJobRequest
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if req.Kind != "scan" && req.Kind != "metadata" {
-		return api.BadRequest("invalid_kind", `kind must be "scan" or "metadata"`)
+	p := tasks.PriorityNormal
+	if req.Priority != "" {
+		var err error
+		if p, err = tasks.ParsePriority(req.Priority); err != nil {
+			return api.BadRequest("invalid_priority", "priority must be one of idle, background, normal, requested")
+		}
 	}
-	switch req.Outcome {
-	case "", OutcomeOK, OutcomePartial, OutcomeAllFailed:
+	be := s.backendNow()
+	var (
+		job      tasks.Job
+		promoted bool
+		err      error
+	)
+	switch req.Kind {
+	case "scan", "metadata":
+		libraryID := req.LibraryID
+		if libraryID == "" {
+			s.mu.RLock()
+			if len(s.state.Libraries) > 0 {
+				libraryID = s.state.Libraries[0].ID
+			}
+			s.mu.RUnlock()
+		}
+		if _, ok := be.library(libraryID); !ok {
+			return api.NotFound("library not found")
+		}
+		if req.Kind == "scan" {
+			job, promoted, err = be.startScan(r.Context(), libraryID, p, "", false)
+		} else {
+			job, promoted, err = be.startMetadata(r.Context(), libraryID, p, "")
+		}
+	case "reindex":
+		job, promoted, err = be.startReindex(r.Context(), p, "")
 	default:
-		return api.BadRequest("invalid_outcome", `outcome must be "ok", "partial" or "all_failed"`)
-	}
-	if req.DurationMS < 0 || req.DurationMS > maxControlJobDurationMS {
-		return api.BadRequest("invalid_duration_ms", "duration_ms must be between 0 and %d", maxControlJobDurationMS)
-	}
-	if req.FailEvery < 0 {
-		return api.BadRequest("invalid_fail_every", "fail_every must not be negative")
-	}
-	if req.LibraryID == "" {
-		return api.BadRequest("invalid_library_id", "library_id is required")
-	}
-
-	script := Script{
-		Outcome:   req.Outcome,
-		FailEvery: req.FailEvery,
-	}
-	if req.DurationMS > 0 {
-		script.Duration = time.Duration(req.DurationMS) * time.Millisecond
-	}
-
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	lib := s.state.LibraryByID[req.LibraryID]
-	if lib == nil {
-		return api.NotFound("library not found")
-	}
-	items := s.libraryItemsLocked(*lib)
-	var fn jobs.Func
-	if req.Kind == "scan" {
-		fn = s.newScanJob(*lib, items, script)
-	} else {
-		fn = s.newMetadataJob(*lib, items, script)
-	}
-	job, err := s.runner.Start(req.Kind, lib.ID, fn)
-	if errors.Is(err, jobs.ErrAlreadyRunning) {
-		return api.Conflict("already_running", "a %s is already queued, running or paused for this library", req.Kind).
-			WithDetails(jobSnapshot(job))
+		return api.BadRequest("invalid_kind", "kind must be scan, metadata or reindex")
 	}
 	if err != nil {
-		return fmt.Errorf("mock: start %s job: %w", req.Kind, err)
+		return fmt.Errorf("mock: start job: %w", err)
+	}
+	out, err := be.jobs.Job(r.Context(), job)
+	if err != nil {
+		return err
 	}
 	w.Header().Set("Location", "/api/v1/jobs/"+job.ID)
-	api.WriteJSON(w, http.StatusAccepted, jobSnapshot(job))
+	api.WriteJSON(w, http.StatusAccepted, struct {
+		jobsapi.JobJSON
+		Promoted bool `json:"promoted"`
+	}{out, promoted})
+	return nil
+}
+
+type failRequest struct {
+	Kind   string `json:"kind"`
+	Key    string `json:"key"`
+	TaskID string `json:"task_id"`
+	// Count is how many matching tasks fail: 0 means one, -1 every one.
+	Count int `json:"count"`
+	// Permanent is true when the task fails at once and for good; false makes it
+	// fail an attempt, so the kind's retries and backoff apply. Default true.
+	Permanent *bool  `json:"permanent"`
+	Message   string `json:"message"`
+	// Clear drops every rule instead of adding one.
+	Clear bool `json:"clear"`
+}
+
+// failControl makes tasks fail: the next Count tasks that match kind, key or
+// task id fail with Message, as a probe of a broken file or a provider error
+// would. Failed tasks are retried with POST /api/v1/tasks/{id}/retry.
+func (s *Server) failControl(w http.ResponseWriter, r *http.Request) error {
+	var req failRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	be := s.backendNow()
+	be.mu.Lock()
+	defer be.mu.Unlock()
+	if req.Clear {
+		be.rules = nil
+		api.WriteJSON(w, http.StatusOK, map[string]any{"rules": []failRule{}})
+		return nil
+	}
+	switch req.Kind {
+	case "", scan.KindWalk, scan.KindProbe, metadata.KindMovie, metadata.KindSeries, search.KindReindex:
+	default:
+		return api.BadRequest("invalid_kind", "kind must be one of %s, %s, %s, %s, %s or empty",
+			scan.KindWalk, scan.KindProbe, metadata.KindMovie, metadata.KindSeries, search.KindReindex)
+	}
+	if req.Count < -1 {
+		return api.BadRequest("invalid_count", "count must be -1 (every task), 0 or 1 (one task), or more")
+	}
+	rule := failRule{Kind: req.Kind, Key: req.Key, TaskID: req.TaskID, Remaining: req.Count, Permanent: req.Permanent == nil || *req.Permanent,
+		Message: req.Message}
+	if rule.Remaining == 0 {
+		rule.Remaining = 1
+	}
+	if rule.Message == "" {
+		rule.Message = "mock: failure injected with /__mock/fail"
+	}
+	be.rules = append(be.rules, rule)
+	api.WriteJSON(w, http.StatusOK, map[string]any{"rules": append([]failRule(nil), be.rules...)})
+	return nil
+}
+
+type paceRequest struct {
+	WalkMS    *int `json:"walk_ms"`
+	TaskMS    *int `json:"task_ms"`
+	ReindexMS *int `json:"reindex_ms"`
+}
+
+// paceControl sets how long the fake work takes: a scan's walk, one probe or
+// metadata task, and an index rebuild. It applies to work that starts later.
+func (s *Server) paceControl(w http.ResponseWriter, r *http.Request) error {
+	var req paceRequest
+	if err := api.DecodeJSON(w, r, &req); err != nil {
+		return err
+	}
+	if req.WalkMS == nil && req.TaskMS == nil && req.ReindexMS == nil {
+		return api.BadRequest("empty_pace", "set walk_ms, task_ms or reindex_ms")
+	}
+	be := s.backendNow()
+	be.mu.Lock()
+	defer be.mu.Unlock()
+	for _, f := range []struct {
+		ms  *int
+		set *time.Duration
+	}{{req.WalkMS, &be.pace.walk}, {req.TaskMS, &be.pace.task}, {req.ReindexMS, &be.pace.reindex}} {
+		if f.ms == nil {
+			continue
+		}
+		if *f.ms < 0 {
+			return api.BadRequest("invalid_pace", "durations must not be negative")
+		}
+		*f.set = time.Duration(*f.ms) * time.Millisecond
+	}
+	api.WriteJSON(w, http.StatusOK, map[string]any{
+		"walk_ms": be.pace.walk.Milliseconds(), "task_ms": be.pace.task.Milliseconds(), "reindex_ms": be.pace.reindex.Milliseconds(),
+	})
 	return nil
 }
 
@@ -139,19 +205,23 @@ const controlPage = `<!doctype html>
 <table>
 <tr><th>Endpoint</th><th>Body</th></tr>
 <tr><td><code>POST /__mock/scenario</code></td><td><code>{"name":"slow-scan"}</code></td></tr>
-<tr><td><code>POST /__mock/speed</code></td><td><code>{"speed":20}</code></td></tr>
 <tr><td><code>POST /__mock/reset</code></td><td>none</td></tr>
-<tr><td><code>POST /__mock/jobs</code></td><td><code>{"kind":"scan","library_id":"&lt;id&gt;","outcome":"partial","duration_ms":200}</code></td></tr>
+<tr><td><code>POST /__mock/jobs</code></td><td><code>{"kind":"scan","library_id":"…","priority":"background"}</code>
+(kind scan, metadata or reindex; priority idle, background, normal or requested, default normal)</td></tr>
+<tr><td><code>POST /__mock/fail</code></td><td><code>{"kind":"probe","count":1,"permanent":true,"message":"…"}</code>
+(also key, task_id; count -1 fails every match; <code>{"clear":true}</code> drops the rules)</td></tr>
+<tr><td><code>POST /__mock/pace</code></td><td><code>{"walk_ms":1500,"task_ms":400,"reindex_ms":3000}</code> (how long fake work takes)</td></tr>
 </table>
 <h2>curl examples</h2>
 <pre>
 curl -s localhost:8081/__mock/
 curl -s -X POST localhost:8081/__mock/scenario -d '{"name":"slow-scan"}'
-curl -s -X POST localhost:8081/__mock/speed -d '{"speed":20}'
 curl -s -X POST localhost:8081/__mock/reset
+curl -s -X POST localhost:8081/__mock/jobs -d '{"kind":"scan","priority":"idle"}'
+curl -s -X POST localhost:8081/__mock/fail -d '{"kind":"probe","count":3}'
+curl -s -X POST localhost:8081/__mock/pace -d '{"task_ms":2000}'
+curl -s localhost:8081/api/v1/admin/queue
 curl -s localhost:8081/api/v1/libraries | jq -r '.items[0].id'
-curl -s -X POST localhost:8081/__mock/jobs \
-  -d '{"kind":"scan","library_id":"<id>","outcome":"all_failed","duration_ms":100}'
 </pre>
 <p>Scenarios: healthy, slow-scan, scan-fails, metadata-provider-down,
 disk-nearly-full, many-streams, empty-server, first-run.</p>

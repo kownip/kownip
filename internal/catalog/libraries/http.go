@@ -86,6 +86,8 @@ type LibraryJSON struct {
 	ScanIntervalS int       `json:"scan_interval_s"`
 	LastScanAt    time.Time `json:"last_scan_at,omitzero"`
 	CreatedAt     time.Time `json:"created_at"`
+	// AutoMetadata is the automatic-lookup switch: whether a scan hands new titles to the metadata lookup.
+	AutoMetadata bool `json:"auto_metadata"`
 	// CanDeleteFiles is whether the server can write to the library's folder, which deleting its files needs.
 	CanDeleteFiles bool        `json:"can_delete_files"`
 	Counts         *CountsJSON `json:"counts,omitempty"`
@@ -98,7 +100,7 @@ type LibraryJSON struct {
 func ToJSON(l catalog.Library, counts *catalog.LibraryCounts) LibraryJSON {
 	out := LibraryJSON{
 		ID: l.ID, Name: l.Name, Kind: l.Kind, StorageType: l.StorageType, RootPath: l.RootPath,
-		ScanIntervalS: l.ScanIntervalS, LastScanAt: l.LastScanAt, CreatedAt: l.CreatedAt,
+		ScanIntervalS: l.ScanIntervalS, LastScanAt: l.LastScanAt, CreatedAt: l.CreatedAt, AutoMetadata: l.AutoMetadata,
 		CanDeleteFiles: canDeleteFiles(l.RootPath),
 	}
 	if counts == nil {

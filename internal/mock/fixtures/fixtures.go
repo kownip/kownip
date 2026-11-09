@@ -20,8 +20,7 @@ type Config struct {
 	Libraries       int
 	ItemsPerLibrary int
 	Scenario        string
-	Speed           float64
-	// Empty builds a server with no libraries, items or seeded jobs. It is
+	// Empty builds a server with no libraries or items. It is
 	// the empty-server scenario; the other fields are ignored.
 	Empty bool
 	// NoUsers leaves the server with no accounts, so first-run setup is
@@ -42,7 +41,6 @@ type State struct {
 	Accounts
 
 	Progress map[string]Progress
-	Jobs     []Job
 	Activity []ActivityEvent
 
 	LibraryByID map[string]*Library
@@ -67,6 +65,9 @@ type Library struct {
 	ScanIntervalS int        `json:"scan_interval_s"`
 	LastScanAt    *time.Time `json:"last_scan_at,omitempty"`
 	CreatedAt     time.Time  `json:"created_at"`
+	// AutoMetadata is the automatic-lookup switch: whether a scan hands the
+	// titles it creates to the metadata lookup.
+	AutoMetadata bool `json:"auto_metadata"`
 	// CanDeleteFiles is whether the server may delete the library's files from disk.
 	CanDeleteFiles bool           `json:"can_delete_files"`
 	Counts         *LibraryCounts `json:"counts,omitempty"`
@@ -155,6 +156,7 @@ type Movie struct {
 type MovieListItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	MetadataID    *string   `json:"metadata_id"`
 	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -215,6 +217,7 @@ type Series struct {
 type SeriesListItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	MetadataID    *string   `json:"metadata_id"`
 	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -294,36 +297,6 @@ type ContinueItem struct {
 	NextEpisode *NextEpisode `json:"next_episode"`
 }
 
-// Job is one in-memory background job.
-type Job struct {
-	ID         string     `json:"id"`
-	Kind       string     `json:"kind"`
-	Key        string     `json:"key"`
-	State      string     `json:"state"`
-	CreatedAt  time.Time  `json:"created_at"`
-	StartedAt  *time.Time `json:"started_at,omitempty"`
-	FinishedAt *time.Time `json:"finished_at,omitempty"`
-	Progress   any        `json:"progress,omitempty"`
-	Result     any        `json:"result,omitempty"`
-	Error      string     `json:"error,omitempty"`
-}
-
-// JobLogEntry is one line of a job's log.
-type JobLogEntry struct {
-	Seq     int64     `json:"seq"`
-	Time    time.Time `json:"time"`
-	Level   string    `json:"level"`
-	Message string    `json:"message"`
-	Fields  any       `json:"fields,omitempty"`
-}
-
-// JobLogs is a page of a job's log.
-type JobLogs struct {
-	Items   []JobLogEntry `json:"items"`
-	Next    int64         `json:"next"`
-	Dropped int64         `json:"dropped"`
-}
-
 // ActivityEvent is one recent media-engine event.
 type ActivityEvent struct {
 	Time       time.Time `json:"time"`
@@ -336,16 +309,6 @@ type ActivityEvent struct {
 	Range      bool      `json:"range,omitempty"`
 	DurationMS int64     `json:"duration_ms"`
 }
-
-// Job states.
-const (
-	StateQueued    = "queued"
-	StateRunning   = "running"
-	StatePaused    = "paused"
-	StateCompleted = "completed"
-	StateFailed    = "failed"
-	StateCanceled  = "canceled"
-)
 
 // Generate builds a deterministic state from cfg. A zero or negative
 // ItemsPerLibrary falls back to 50, and Libraries falls back to 3, unless
@@ -381,6 +344,7 @@ func Generate(cfg Config) *State {
 			RootPath:      "/mock/" + kind + "/" + slug(name),
 			ScanIntervalS: 0,
 			CreatedAt:     base.Add(time.Duration(i) * time.Hour),
+			AutoMetadata:  true,
 			// The third library plays a read-only mount, so the UI has a disabled case to show.
 			CanDeleteFiles: i != 2,
 		}
@@ -400,12 +364,11 @@ func Generate(cfg Config) *State {
 		}
 	}
 	s.seedProgress(r, base)
-	s.seedJobs(base)
+	s.seedLastScans(base)
 	s.seedActivity(base)
 	if cfg.Empty {
 		// A fresh server has no history to show.
 		s.Progress = map[string]Progress{}
-		s.Jobs = nil
 		s.Activity = nil
 	}
 	s.seedAccounts()
@@ -806,31 +769,15 @@ func (s *State) seedProgress(r *rand.Rand, base time.Time) {
 	}
 }
 
-func (s *State) seedJobs(base time.Time) {
+// seedLastScans gives every other library a finished scan, so the library
+// list has both a scanned and a never-scanned case. The mock scheduler runs
+// the jobs themselves.
+func (s *State) seedLastScans(base time.Time) {
 	for i := range s.Libraries {
-		lib := &s.Libraries[i]
-		if i%2 != 0 {
-			continue
+		if i%2 == 0 {
+			finished := base.Add(-time.Duration(i)*time.Hour + time.Second + time.Minute)
+			s.Libraries[i].LastScanAt = &finished
 		}
-		created := base.Add(-time.Duration(i) * time.Hour)
-		started := created.Add(time.Second)
-		finished := started.Add(time.Minute)
-		lib.LastScanAt = &finished
-		s.Jobs = append(s.Jobs, Job{
-			ID:         newUUID(rand.New(rand.NewSource(s.Config.Seed + int64(i)))),
-			Kind:       "scan",
-			Key:        lib.ID,
-			State:      StateCompleted,
-			CreatedAt:  created,
-			StartedAt:  &started,
-			FinishedAt: &finished,
-			Progress:   map[string]any{"phase": "cleaning", "found": 10, "to_probe": 10, "probed": 10},
-			Result: map[string]any{
-				"found": 10, "added": 10, "updated": 0, "unchanged": 0,
-				"restored": 0, "removed": 0, "purged": 0,
-				"failed": []any{}, "failed_total": 0,
-			},
-		})
 	}
 }
 

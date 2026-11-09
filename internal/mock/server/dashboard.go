@@ -72,22 +72,6 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 		roots = append(roots, map[string]any{"library_id": lib.ID, "readable": true})
 	}
 
-	jobs := s.allJobsSince(s.stateSince)
-	running, paused, queued := 0, 0, 0
-	for _, job := range jobs {
-		switch job.State {
-		case fixtures.StateRunning:
-			running++
-		case fixtures.StatePaused:
-			paused++
-		case fixtures.StateQueued:
-			queued++
-		}
-	}
-	if len(jobs) > jobCount {
-		jobs = jobs[:jobCount]
-	}
-
 	activity := append([]fixtures.ActivityEvent(nil), s.state.Activity...)
 	for i, j := 0, len(activity)-1; i < j; i, j = i+1, j-1 {
 		activity[i], activity[j] = activity[j], activity[i]
@@ -131,16 +115,17 @@ func (s *Server) dashboard(w http.ResponseWriter, r *http.Request) error {
 			"uptime_s":     uptime,
 			"started_at":   s.startedAt.UTC(),
 		},
-		"jobs": map[string]any{
-			"running": running,
-			"paused":  paused,
-			"queued":  queued,
-			"recent":  nonNil(jobs),
-		},
 		"activity": map[string]any{
 			"dropped": 0,
 			"recent":  nonNil(activity),
 		},
+	}
+	if !omitted("jobs") {
+		running, paused, queued, recent, err := s.be.jobs.Summary(r.Context(), jobCount)
+		if err != nil {
+			return err
+		}
+		body["jobs"] = map[string]any{"running": running, "paused": paused, "queued": queued, "recent": recent}
 	}
 	if !omitted("libraries") {
 		body["libraries"] = libraries

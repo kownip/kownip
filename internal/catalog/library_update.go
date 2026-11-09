@@ -12,6 +12,7 @@ import (
 type LibraryPatch struct {
 	Name          *string
 	ScanIntervalS *int
+	AutoMetadata  *bool
 }
 
 // UpdateLibrary applies patch to the library with the given id and returns the
@@ -28,6 +29,14 @@ func (s *Store) UpdateLibrary(ctx context.Context, id string, patch LibraryPatch
 	if patch.ScanIntervalS != nil {
 		sets = append(sets, "scan_interval_s = ?")
 		args = append(args, *patch.ScanIntervalS)
+	}
+	if patch.AutoMetadata != nil {
+		v := 0
+		if *patch.AutoMetadata {
+			v = 1
+		}
+		sets = append(sets, "auto_metadata = ?")
+		args = append(args, v)
 	}
 	if len(sets) > 0 {
 		args = append(args, id)

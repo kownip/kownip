@@ -32,6 +32,9 @@ type showIndex struct {
 	series   map[string]string // ParsedShow.Key() -> series id
 	seasons  map[string]string // series id | season number -> season id
 	episodes map[string]string // season id | episode number -> episode id
+
+	// created, when set, is called for every series this index creates.
+	created func(kind, id string)
 }
 
 func newShowIndex(store *catalog.Store, libraryID string) *showIndex {
@@ -89,6 +92,9 @@ func (x *showIndex) seriesFor(ctx context.Context, p ParsedShow) (string, error)
 			Year:      p.Year,
 		}
 		err = x.store.CreateSeries(ctx, &ser)
+		if err == nil && x.created != nil {
+			x.created(catalog.OwnerSeries, ser.ID)
+		}
 	}
 	if err != nil {
 		return "", fmt.Errorf("scan: %w", err)

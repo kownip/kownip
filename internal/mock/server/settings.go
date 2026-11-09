@@ -49,8 +49,6 @@ func newMockSettings() mockSettings {
 		TranscodeWorkDir:        "mock-data/transcode",
 		TranscodeMaxConcurrent:  2,
 		TranscodeMaxStreams:     4,
-		JobConcurrency:          config.DefaultJobConcurrency,
-		JobLogEntries:           config.DefaultJobLogEntries,
 		SigningKey:              secrets.New(env["MOSS_SIGNING_KEY"]),
 		PlaybackLinkTTL:         config.DefaultPlaybackLinkTTL,
 		AuthSessionTTL:          config.DefaultAuthSessionTTL,
@@ -203,6 +201,7 @@ func (s *Server) patchConfig(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	s.be.setSizes(resolved)
 	api.WriteJSON(w, http.StatusOK, toConfigJSON(resolved))
 	return nil
 }

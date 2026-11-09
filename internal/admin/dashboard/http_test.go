@@ -13,7 +13,6 @@ import (
 	"time"
 
 	"github.com/kownip/moss/internal/catalog"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 func sources() Sources {
@@ -38,13 +37,14 @@ func sources() Sources {
 				StartedAt:   time.Date(2026, 10, 23, 11, 0, 0, 0, time.UTC),
 			}
 		},
-		Jobs: func() []jobs.Job {
-			return []jobs.Job{
-				{ID: "j4", State: jobs.StateQueued},
-				{ID: "j3", State: jobs.StateRunning},
-				{ID: "j2", State: jobs.StatePaused},
-				{ID: "j1", State: jobs.StateRunning},
+		Jobs: func(_ context.Context, recent int) (JobsSummary, error) {
+			all := []any{
+				map[string]any{"id": "j4", "state": "queued"},
+				map[string]any{"id": "j3", "state": "running"},
+				map[string]any{"id": "j2", "state": "paused"},
+				map[string]any{"id": "j1", "state": "running"},
 			}
+			return JobsSummary{Running: 2, Paused: 1, Queued: 1, Recent: all[:min(recent, len(all))]}, nil
 		},
 		Activity: func(limit int) ([]any, int64) { return nil, 4 },
 		Resources: func(context.Context) (Resources, error) {
@@ -268,9 +268,6 @@ func TestDashboardPartialFailure(t *testing.T) {
 	if _, ok := body["libraries"]; ok {
 		t.Error("libraries present although unavailable")
 	}
-	if _, ok := body["jobs"]; !ok {
-		t.Error("jobs missing")
-	}
 }
 
 func TestDashboardBadCounts(t *testing.T) {
@@ -332,15 +329,44 @@ func TestDashboardResourcesPartial(t *testing.T) {
 
 func TestDashboardQueuedZeroIsSent(t *testing.T) {
 	src := sources()
-	src.Jobs = func() []jobs.Job {
-		return []jobs.Job{{ID: "j1", State: jobs.StateRunning}}
+	src.Jobs = func(context.Context, int) (JobsSummary, error) {
+		return JobsSummary{Running: 1}, nil
 	}
 	status, raw := getRaw(t, src, "")
 	if status != 200 {
 		t.Fatalf("status = %d", status)
 	}
-	if !bytes.Contains(raw, []byte(`"queued":0`)) {
-		t.Errorf("queued 0 is not sent: %s", raw)
+	for _, want := range []string{`"queued":0`, `"paused":0`, `"recent":[]`} {
+		if !bytes.Contains(raw, []byte(want)) {
+			t.Errorf("%s is not sent: %s", want, raw)
+		}
+	}
+}
+
+func TestDashboardJobsFailListsTheSectionUnavailable(t *testing.T) {
+	src := sources()
+	src.Jobs = func(context.Context, int) (JobsSummary, error) { return JobsSummary{}, errors.New("db down") }
+	status, body := get(t, src, "")
+	if status != 200 {
+		t.Fatalf("status = %d %v", status, body)
+	}
+	if _, ok := body["jobs"]; ok {
+		t.Error("jobs present although unavailable")
+	}
+	if un, _ := body["unavailable"].([]any); len(un) != 1 || un[0] != "jobs" {
+		t.Errorf("unavailable = %v, want [jobs]", body["unavailable"])
+	}
+	if _, ok := body["libraries"]; !ok {
+		t.Error("a failing jobs source took the other sections down")
+	}
+}
+
+func TestDashboardWithoutJobsSourceOmitsTheSection(t *testing.T) {
+	src := sources()
+	src.Jobs = nil
+	_, body := get(t, src, "")
+	if _, ok := body["jobs"]; ok {
+		t.Error("jobs present with no source")
 	}
 }
 

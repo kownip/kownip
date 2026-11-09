@@ -296,3 +296,51 @@ func TestPurgeRemoved(t *testing.T) {
 		t.Errorf("files of shared movie = %d, want 1", got)
 	}
 }
+
+func TestUnprobedFilesListsLiveUnprobedFilesByPath(t *testing.T) {
+	ctx := context.Background()
+	s := newTestStore(t)
+	lib := mustLibrary(t, s)
+	other := Library{Name: "Other", Kind: KindMovies, RootPath: "/media/other"}
+	if err := s.CreateLibrary(ctx, &other); err != nil {
+		t.Fatal(err)
+	}
+	m := mustMovie(t, s, lib, "Dune", 2021)
+	om := mustMovie(t, s, other, "Heat", 1995)
+
+	c := mustFile(t, s, lib, m, "c.mkv", nil)
+	a := mustFile(t, s, lib, m, "a.mkv", nil)
+	mustFile(t, s, lib, m, "b.mkv", nil)
+	mustFile(t, s, other, om, "z.mkv", nil)
+	probed := mustFile(t, s, lib, m, "probed.mkv", nil)
+	probed.ProbedAt = time.UnixMilli(2000)
+	if err := s.SaveVideoFile(ctx, &probed, nil); err != nil {
+		t.Fatal(err)
+	}
+	if err := s.MarkFileRemoved(ctx, c.ID, time.UnixMilli(3000)); err != nil {
+		t.Fatal(err)
+	}
+
+	got, total, err := s.UnprobedFiles(ctx, lib.ID, "", 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var paths []string
+	for _, f := range got {
+		paths = append(paths, f.RelPath)
+	}
+	if total != 2 || len(paths) != 2 || paths[0] != "a.mkv" || paths[1] != "b.mkv" {
+		t.Fatalf("unprobed = %v of %d, want a.mkv and b.mkv only (not probed, removed or other-library files)", paths, total)
+	}
+	if got[0].ID != a.ID || got[0].Size != 100 || got[0].Version != "v1" {
+		t.Errorf("first file = %+v, want id, size and version filled", got[0])
+	}
+
+	page, total, err := s.UnprobedFiles(ctx, lib.ID, "a.mkv", 1)
+	if err != nil || total != 2 || len(page) != 1 || page[0].RelPath != "b.mkv" {
+		t.Errorf("page after a.mkv = %+v, %d, %v; want b.mkv with the total unchanged", page, total, err)
+	}
+	if page, _, _ = s.UnprobedFiles(ctx, lib.ID, "b.mkv", 10); len(page) != 0 {
+		t.Errorf("page after the last = %+v, want empty", page)
+	}
+}

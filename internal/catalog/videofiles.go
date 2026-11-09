@@ -464,3 +464,111 @@ func (s *Store) SearchFiles(ctx context.Context, query string, limit int) ([]Fil
 	}
 	return out, rows.Err()
 }
+
+// fileBatch is how many ids or paths one statement of the scan helpers
+// carries: well under every driver's bound-variable limit.
+const fileBatch = 500
+
+// FilesByPath returns the library's files (removed ones included) at the given
+// slash-separated relative paths, keyed by path. A path with no row is absent.
+// The walk looks files up a batch at a time instead of loading the library.
+func (s *Store) FilesByPath(ctx context.Context, libraryID string, rels []string) (map[string]VideoFile, error) {
+	out := make(map[string]VideoFile, len(rels))
+	for start := 0; start < len(rels); start += fileBatch {
+		batch := rels[start:min(start+fileBatch, len(rels))]
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, libraryID)
+		for _, r := range batch {
+			args = append(args, r)
+		}
+		rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+fileCols+" FROM video_files WHERE library_id = ? AND rel_path IN ("+
+			strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+")"), args...)
+		if err != nil {
+			return nil, fmt.Errorf("catalog: files by path: %w", err)
+		}
+		for rows.Next() {
+			f, err := scanFile(rows)
+			if err != nil {
+				rows.Close()
+				return nil, fmt.Errorf("catalog: files by path: %w", err)
+			}
+			out[f.RelPath] = f
+		}
+		err = rows.Err()
+		rows.Close()
+		if err != nil {
+			return nil, fmt.Errorf("catalog: files by path: %w", err)
+		}
+	}
+	return out, nil
+}
+
+// StampFiles records scanID as the last scan that saw each file.
+func (s *Store) StampFiles(ctx context.Context, ids []string, scanID string) error {
+	for start := 0; start < len(ids); start += fileBatch {
+		batch := ids[start:min(start+fileBatch, len(ids))]
+		args := make([]any, 0, len(batch)+1)
+		args = append(args, scanID)
+		for _, id := range batch {
+			args = append(args, id)
+		}
+		_, err := s.conn.ExecContext(ctx, s.q("UPDATE video_files SET scan_id = ? WHERE id IN ("+
+			strings.TrimSuffix(strings.Repeat("?,", len(batch)), ",")+")"), args...)
+		if err != nil {
+			return fmt.Errorf("catalog: stamp files: %w", err)
+		}
+	}
+	return nil
+}
+
+// UnstampedFiles lists the library's live (not removed) files that scanID did
+// not stamp: the files a finished walk did not see. Only ID and RelPath are
+// filled.
+func (s *Store) UnstampedFiles(ctx context.Context, libraryID, scanID string) ([]VideoFile, error) {
+	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT id, rel_path FROM video_files
+		WHERE library_id = ? AND removed_at IS NULL AND (scan_id IS NULL OR scan_id <> ?)
+		ORDER BY rel_path`), libraryID, scanID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: unstamped files: %w", err)
+	}
+	defer rows.Close()
+	var out []VideoFile
+	for rows.Next() {
+		var f VideoFile
+		if err := rows.Scan(&f.ID, &f.RelPath); err != nil {
+			return nil, fmt.Errorf("catalog: unstamped files: %w", err)
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
+// UnprobedFiles lists the library's live files that have never been probed,
+// ordered by path, starting after the path `after` (empty for the first page),
+// at most limit of them (limit <= 0 means all), with the count of all of them.
+// Only ID, RelPath, Size and Version are filled.
+func (s *Store) UnprobedFiles(ctx context.Context, libraryID, after string, limit int) (files []VideoFile, total int, err error) {
+	const live = "library_id = ? AND removed_at IS NULL AND probed_at IS NULL"
+	if err := s.conn.QueryRowContext(ctx, s.q("SELECT COUNT(*) FROM video_files WHERE "+live), libraryID).Scan(&total); err != nil {
+		return nil, 0, fmt.Errorf("catalog: count unprobed files: %w", err)
+	}
+	query := "SELECT id, rel_path, size, version FROM video_files WHERE " + live + " AND rel_path > ? ORDER BY rel_path"
+	args := []any{libraryID, after}
+	if limit > 0 {
+		query += " LIMIT ?"
+		args = append(args, limit)
+	}
+	rows, err := s.conn.QueryContext(ctx, s.q(query), args...)
+	if err != nil {
+		return nil, 0, fmt.Errorf("catalog: unprobed files: %w", err)
+	}
+	defer rows.Close()
+	for rows.Next() {
+		var f VideoFile
+		if err := rows.Scan(&f.ID, &f.RelPath, &f.Size, &f.Version); err != nil {
+			return nil, 0, fmt.Errorf("catalog: unprobed files: %w", err)
+		}
+		files = append(files, f)
+	}
+	return files, total, rows.Err()
+}

@@ -101,6 +101,7 @@ func (h *Handler) Routes(r api.Router) {
 type listItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	MetadataID    *string   `json:"metadata_id"`
 	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -389,6 +390,9 @@ func toListItem(l catalog.MovieListing) listItem {
 		Genres:        nonNil(l.Genres),
 		Playable:      l.Playable,
 		AddedAt:       l.AddedAt,
+	}
+	if l.MetadataID != "" {
+		item.MetadataID = &l.MetadataID
 	}
 	if l.HasPoster {
 		item.PosterURL = posterURL(l.ID)

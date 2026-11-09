@@ -177,7 +177,7 @@ func TestAdminSearch(t *testing.T) {
 		t.Errorf("usres = %v", hits)
 	}
 	_, body, _ = e.call("GET", "/api/v1/admin/search?q=concurrency&kind=setting", nil)
-	if hits := items(body); len(hits) == 0 || hits[0]["id"] != "admin.settings.jobs.concurrency" {
+	if hits := items(body); len(hits) == 0 || hits[0]["id"] != "admin.settings.transcode.max_concurrent" {
 		t.Errorf("concurrency = %v", hits)
 	}
 	_, body, _ = e.call("GET", "/api/v1/admin/search?q=car&kind=user", nil)

@@ -97,7 +97,7 @@ func useTempDataDir() (string, error) {
 }
 
 // serve builds the app and serves HTTP until ctx ends, then shuts down in
-// order: stop taking requests, then stop jobs, the engine and the database. If
+// order: stop taking requests, then stop the engine and the database. If
 // ln is nil it listens on cfg.HTTPAddr.
 func serve(ctx context.Context, cfg config.Config, logger *slog.Logger, ln net.Listener) error {
 	a, err := app.New(ctx, cfg, app.Deps{Logger: logger})

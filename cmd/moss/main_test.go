@@ -169,6 +169,7 @@ func TestBinary(t *testing.T) {
 		cmd := exec.Command(bin)
 		cmd.Env = []string{
 			"MOSS_HTTP_ADDR=" + addr, "MOSS_DATA_DIR=" + dataDir, "MOSS_SIGNING_KEY=k",
+			"MOSS_SETUP_CODE=binary-test-setup",
 			"PATH=" + os.Getenv("PATH"),
 		}
 		cmd.Stderr = stderr
@@ -189,12 +190,31 @@ func TestBinary(t *testing.T) {
 			return resp.StatusCode == 200
 		})
 
-		resp, err := http.Post(base+"/api/v1/libraries", "application/json",
-			strings.NewReader(fmt.Sprintf(`{"name":"Films","kind":"movies","root_path":%q}`, root)))
+		resp, err := http.Post(base+"/api/v1/auth/setup", "application/json",
+			strings.NewReader(`{"setup_code":"binary-test-setup","username":"admin","display_name":"Binary test","password":"correct horse battery"}`))
 		if err != nil {
 			t.Fatal(err)
 		}
 		body, _ := io.ReadAll(resp.Body)
+		resp.Body.Close()
+		var session struct {
+			Token string `json:"token"`
+		}
+		if err := json.Unmarshal(body, &session); err != nil || resp.StatusCode != http.StatusOK || session.Token == "" {
+			t.Fatalf("setup = %d %s (decode: %v)", resp.StatusCode, body, err)
+		}
+		req, err := http.NewRequest(http.MethodPost, base+"/api/v1/libraries",
+			strings.NewReader(fmt.Sprintf(`{"name":"Films","kind":"movies","root_path":%q}`, root)))
+		if err != nil {
+			t.Fatal(err)
+		}
+		req.Header.Set("Content-Type", "application/json")
+		req.Header.Set("Authorization", "Bearer "+session.Token)
+		resp, err = http.DefaultClient.Do(req)
+		if err != nil {
+			t.Fatal(err)
+		}
+		body, _ = io.ReadAll(resp.Body)
 		resp.Body.Close()
 		var lib map[string]any
 		if json.Unmarshal(body, &lib); resp.StatusCode != 201 || lib["id"] == "" {

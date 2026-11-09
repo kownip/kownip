@@ -26,9 +26,13 @@ type Library struct {
 	Kind          string // KindMovies or KindShows
 	StorageType   string // "local"
 	RootPath      string
-	ScanIntervalS int       // 0 = manual scans only
-	LastScanAt    time.Time // zero if never scanned
-	CreatedAt     time.Time
+	ScanIntervalS int // 0 = manual scans only
+	// AutoMetadata is the automatic-lookup switch: when off, a scan does not
+	// hand its new titles to metadata (an admin refresh still works). New
+	// libraries start with it on; turn it off with UpdateLibrary.
+	AutoMetadata bool
+	LastScanAt   time.Time // zero if never scanned
+	CreatedAt    time.Time
 }
 
 const (
@@ -43,6 +47,7 @@ const (
 
 type Movie struct {
 	ID          string
+	MetadataID  string
 	LibraryID   string
 	Title       string
 	SortTitle   string
@@ -135,6 +140,7 @@ type Collection struct {
 // fields mirror Movie's.
 type Series struct {
 	ID          string
+	MetadataID  string
 	LibraryID   string
 	Title       string
 	SortTitle   string

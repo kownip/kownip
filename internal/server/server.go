@@ -20,6 +20,7 @@ import (
 	"github.com/kownip/moss/internal/admin/adminsearch"
 	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/admin/fs"
+	"github.com/kownip/moss/internal/admin/jobsapi"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
 	"github.com/kownip/moss/internal/admin/streams"
@@ -43,7 +44,7 @@ type Server struct {
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this binary
 // serves. openapi_test.go fails when the two drift apart.
-const SpecVersion = "0.33.0"
+const SpecVersion = "0.34.0"
 
 func New(a *app.App) *Server {
 	log := a.Logger
@@ -59,12 +60,12 @@ func New(a *app.App) *Server {
 		WithDefaultScanInterval(a.LibraryScanIntervalDefault).Routes(gated)
 	browse.New(a.Store, a.Config.DataDir, log).WithAccess(a.Access).Routes(gated)
 	collections.New(a.Store, log).WithAccess(a.Access).Routes(gated)
-	search.NewHandler(a.Search, log).WithAccess(a.Access).WithJobs(a.Jobs).WithTitles(a.Store).
+	search.NewHandler(a.Search, log).WithAccess(a.Access).WithTitles(a.Store).
 		WithOnline(a.Online).WithSettings(userSettingEntries()).Routes(gated)
 	adminsearch.New(adminSearchSources(a), log).Routes(gated)
-	a.Scans.Routes(gated)
-	a.Metadata.Routes(gated)
-	a.Jobs.Routes(gated)
+	jobs := jobsapi.New(a.Tasks, log).WithScans(a.Scans).WithMetadata(a.Metadata).WithReindex(a.Reindex).
+		WithTitles(a.Store).WithLibraries(a.Store)
+	jobs.Routes(gated)
 	start.New(start.CatalogItems(a.Store), a.Engine, a.Signer, a.PlaybackLinkTTL(), log,
 		start.WithProgress(progress.NewResumeLookup(a.Progress, log).WithThresholds(a.Thresholds)),
 		start.WithDefaults(a.PlaybackDefaults),
@@ -96,7 +97,6 @@ func New(a *app.App) *Server {
 				StartedAt:   a.StartedAt,
 			}
 		},
-		Jobs: a.Jobs.List,
 		Activity: func(limit int) ([]any, int64) {
 			events, dropped := a.Activity.Recent(limit)
 			out := make([]any, len(events))
@@ -115,6 +115,10 @@ func New(a *app.App) *Server {
 		},
 		Streams: func() (any, error) {
 			return streamsSection.Body(time.Now()), nil
+		},
+		Jobs: func(ctx context.Context, recent int) (dashboard.JobsSummary, error) {
+			running, paused, queued, items, err := jobs.Summary(ctx, recent)
+			return dashboard.JobsSummary{Running: running, Paused: paused, Queued: queued, Recent: items}, err
 		},
 	}, log).Routes(gated)
 
@@ -167,42 +171,51 @@ var publicRoutes = map[string]bool{
 // route needs a signed-in user. openapi_test.go checks this list against the
 // operations the spec tags admin-only.
 var adminRoutes = map[string]bool{
-	"GET /api/v1/admin/dashboard":                  true,
-	"GET /api/v1/admin/config":                     true,
-	"PATCH /api/v1/admin/config":                   true,
-	"GET /api/v1/admin/metrics":                    true,
-	"GET /api/v1/admin/streams":                    true,
-	"GET /api/v1/admin/fs":                         true,
-	"GET /api/v1/admin/users":                      true,
-	"POST /api/v1/admin/users":                     true,
-	"GET /api/v1/admin/users/{id}":                 true,
-	"PATCH /api/v1/admin/users/{id}":               true,
-	"GET /api/v1/admin/users/{id}/roles":           true,
-	"PUT /api/v1/admin/users/{id}/roles":           true,
-	"GET /api/v1/admin/roles":                      true,
-	"POST /api/v1/admin/roles":                     true,
-	"PATCH /api/v1/admin/roles/{id}":               true,
-	"DELETE /api/v1/admin/roles/{id}":              true,
-	"GET /api/v1/admin/libraries/{id}/access":      true,
-	"POST /api/v1/admin/search/reindex":            true,
-	"GET /api/v1/admin/search":                     true,
-	"PUT /api/v1/admin/libraries/{id}/access":      true,
-	"GET /api/v1/activity":                         true,
-	"POST /api/v1/libraries":                       true,
-	"PATCH /api/v1/libraries/{id}":                 true,
-	"DELETE /api/v1/libraries/{id}":                true,
-	"GET /api/v1/libraries/{id}/scan":              true,
-	"POST /api/v1/libraries/{id}/scan":             true,
-	"GET /api/v1/libraries/{id}/metadata/refresh":  true,
-	"POST /api/v1/libraries/{id}/metadata/refresh": true,
+	"GET /api/v1/admin/dashboard":             true,
+	"GET /api/v1/admin/config":                true,
+	"PATCH /api/v1/admin/config":              true,
+	"GET /api/v1/admin/metrics":               true,
+	"GET /api/v1/admin/streams":               true,
+	"GET /api/v1/admin/fs":                    true,
+	"GET /api/v1/admin/users":                 true,
+	"POST /api/v1/admin/users":                true,
+	"GET /api/v1/admin/users/{id}":            true,
+	"PATCH /api/v1/admin/users/{id}":          true,
+	"GET /api/v1/admin/users/{id}/roles":      true,
+	"PUT /api/v1/admin/users/{id}/roles":      true,
+	"GET /api/v1/admin/roles":                 true,
+	"POST /api/v1/admin/roles":                true,
+	"PATCH /api/v1/admin/roles/{id}":          true,
+	"DELETE /api/v1/admin/roles/{id}":         true,
+	"GET /api/v1/admin/libraries/{id}/access": true,
+	"GET /api/v1/admin/search":                true,
+	"PUT /api/v1/admin/libraries/{id}/access": true,
+	"GET /api/v1/activity":                    true,
+	"POST /api/v1/libraries":                  true,
+	"PATCH /api/v1/libraries/{id}":            true,
+	"DELETE /api/v1/libraries/{id}":           true,
+	"GET /openapi.yaml":                       true,
+	"GET /openapi.json":                       true,
+
 	"GET /api/v1/jobs":                             true,
 	"GET /api/v1/jobs/{id}":                        true,
+	"GET /api/v1/jobs/{id}/logs":                   true,
+	"GET /api/v1/jobs/{id}/tasks":                  true,
 	"POST /api/v1/jobs/{id}/cancel":                true,
 	"POST /api/v1/jobs/{id}/pause":                 true,
 	"POST /api/v1/jobs/{id}/resume":                true,
-	"GET /api/v1/jobs/{id}/logs":                   true,
-	"GET /openapi.yaml":                            true,
-	"GET /openapi.json":                            true,
+	"POST /api/v1/jobs/{id}/promote":               true,
+	"GET /api/v1/tasks/{id}":                       true,
+	"POST /api/v1/tasks/{id}/retry":                true,
+	"GET /api/v1/admin/queue":                      true,
+	"GET /api/v1/admin/queue/logs/stream":          true,
+	"POST /api/v1/admin/search/reindex":            true,
+	"POST /api/v1/libraries/{id}/scan":             true,
+	"GET /api/v1/libraries/{id}/scan":              true,
+	"POST /api/v1/libraries/{id}/metadata/refresh": true,
+	"GET /api/v1/libraries/{id}/metadata/refresh":  true,
+	"POST /api/v1/metadata/{id}/refresh":           true,
+	"GET /api/v1/libraries/{id}/files":             true,
 }
 
 // gate wraps each route a feature registers with the access its pattern

@@ -18,6 +18,21 @@ import (
 // well inside TMDB's 6-month cache limit even with a day between sweeps.
 const DefaultTitleMetadataMaxAge = 3600 * time.Hour
 
+// DefaultTaskAgeAfter is how long a background task waits before it counts as
+// normal (MOSS_TASK_AGE_AFTER).
+const DefaultTaskAgeAfter = 6 * time.Hour
+
+// Defaults for the job history and the TMDB request limiter. A zero field in a
+// Config built by hand means the default (the accessors below apply it).
+const (
+	DefaultJobKeep       = 200                 // finished jobs kept (MOSS_JOB_KEEP)
+	DefaultJobMaxAge     = 30 * 24 * time.Hour // age after which a finished job is pruned (MOSS_JOB_MAX_AGE)
+	DefaultJobLogMaxAge  = 7 * 24 * time.Hour  // age after which a job log line is pruned (MOSS_JOB_LOG_MAX_AGE)
+	DefaultTMDBRate      = 40                  // TMDB requests per second, every caller (MOSS_TMDB_RATE)
+	DefaultTMDBBurst     = 40                  // request bucket size (MOSS_TMDB_BURST)
+	DefaultTMDBTaskShare = 80                  // percent of the rate background tasks may use (MOSS_TMDB_TASK_SHARE)
+)
+
 // Config is the process configuration.
 type Config struct {
 	HTTPAddr string // MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist
@@ -48,17 +63,34 @@ type Config struct {
 	// TranscodeMaxConcurrent: viewers of one stream share one vod run. Zero
 	// means unlimited.
 	TranscodeMaxStreams int
-	// JobConcurrency bounds jobs of one kind (scan and metadata are counted
-	// separately) running at once, MOSS_JOB_CONCURRENCY. Further jobs wait in
-	// FIFO order. It must be at least 1.
-	JobConcurrency int
-	// JobLogEntries caps the log entries kept per job, MOSS_JOB_LOG_ENTRIES.
-	// The oldest entries are dropped once the cap is reached. It must be at
-	// least 1.
-	JobLogEntries int
-	SigningKey    secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
-	SetupCode     secrets.Secret // MOSS_SETUP_CODE or MOSS_SETUP_CODE_FILE, presets the first-run setup code
-	TMDBAPIKey    secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
+	// TaskWorkers, TaskDiskSlots, TaskCPUSlots and TaskTMDBSlots are the task
+	// scheduler's lane sizes (MOSS_TASK_WORKERS, MOSS_TASK_DISK_SLOTS,
+	// MOSS_TASK_CPU_SLOTS, MOSS_TASK_TMDB_SLOTS): how many tasks may run at
+	// once in total and in each lane. Zero means auto.
+	TaskWorkers   int
+	TaskDiskSlots int
+	TaskCPUSlots  int
+	TaskTMDBSlots int
+	// JobKeep, JobMaxAge and JobLogMaxAge bound the job history (MOSS_JOB_KEEP,
+	// MOSS_JOB_MAX_AGE, MOSS_JOB_LOG_MAX_AGE): the newest finished jobs kept,
+	// how old a finished job may get, and how old a job log line may get (never
+	// longer than JobMaxAge). Zero means the default.
+	JobKeep      int
+	JobMaxAge    time.Duration
+	JobLogMaxAge time.Duration
+	// TMDBRate, TMDBBurst and TMDBTaskShare configure the TMDB request limiter:
+	// requests per second for every caller, the bucket size, and the percent of
+	// the rate that background tasks may use (MOSS_TMDB_RATE, MOSS_TMDB_BURST,
+	// MOSS_TMDB_TASK_SHARE). Zero means the default.
+	TMDBRate      int
+	TMDBBurst     int
+	TMDBTaskShare int
+	// TaskAgeAfter is how long a background task may wait, counted from when it
+	// became eligible, before it is ordered as normal (MOSS_TASK_AGE_AFTER).
+	TaskAgeAfter time.Duration
+	SigningKey   secrets.Secret // MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE, HMAC key for signed playback links
+	SetupCode    secrets.Secret // MOSS_SETUP_CODE or MOSS_SETUP_CODE_FILE, presets the first-run setup code
+	TMDBAPIKey   secrets.Secret // MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional, metadata lookups are skipped without it
 	// TMDBBaseURL overrides the TMDB API address (MOSS_TMDB_BASE_URL), for a
 	// stand-in such as cmd/tmdb-stub; empty means the real API.
 	TMDBBaseURL string
@@ -157,14 +189,6 @@ const DefaultAuthSessionTTL = 720 * time.Hour
 // sign-in.
 const DefaultAuthSessionMaxAge = 2160 * time.Hour
 
-// DefaultJobConcurrency is how many scan jobs (and, separately, metadata
-// refresh jobs) may run at once.
-const DefaultJobConcurrency = 2
-
-// DefaultJobLogEntries is how many log entries one job keeps before the oldest
-// are dropped.
-const DefaultJobLogEntries = 500
-
 // Load reads the environment and applies defaults. Call Validate on the result.
 func Load() (Config, error) {
 	cfg := Config{
@@ -178,8 +202,6 @@ func Load() (Config, error) {
 		TMDBBaseURL:          env("MOSS_TMDB_BASE_URL", ""),
 		SearchAliasLanguages: env("MOSS_SEARCH_ALIAS_LANGUAGES", "en"),
 		SearchAliasCountries: env("MOSS_SEARCH_ALIAS_COUNTRIES", "US"),
-		JobConcurrency:       DefaultJobConcurrency,
-		JobLogEntries:        DefaultJobLogEntries,
 
 		SubtitleDefaultLanguage: env("MOSS_SUBTITLE_DEFAULT_LANGUAGE", "none"),
 		SubtitleDefaultMode:     env("MOSS_SUBTITLE_DEFAULT_MODE", "off"),
@@ -281,6 +303,29 @@ func Load() (Config, error) {
 		}
 		cfg.TranscodeMaxStreams = n
 	}
+	cfg.TaskAgeAfter = DefaultTaskAgeAfter
+	if raw := env("MOSS_TASK_AGE_AFTER", ""); raw != "" {
+		d, err := time.ParseDuration(raw)
+		if err != nil || d <= 0 {
+			return Config{}, fmt.Errorf("config: MOSS_TASK_AGE_AFTER %q: must be a positive duration such as 6h", raw)
+		}
+		cfg.TaskAgeAfter = d
+	}
+	for _, t := range []struct {
+		key string
+		dst *time.Duration
+	}{
+		{"MOSS_JOB_MAX_AGE", &cfg.JobMaxAge},
+		{"MOSS_JOB_LOG_MAX_AGE", &cfg.JobLogMaxAge},
+	} {
+		if raw := env(t.key, ""); raw != "" {
+			d, err := time.ParseDuration(raw)
+			if err != nil || d <= 0 {
+				return Config{}, fmt.Errorf("config: %s %q: must be a positive duration such as 720h", t.key, raw)
+			}
+			*t.dst = d
+		}
+	}
 	cfg.SearchOnlinePerMinute = 10
 	cfg.TitleMetadataMaxAge = DefaultTitleMetadataMaxAge
 	if raw := env("MOSS_SEARCH_METADATA_MAX_AGE", ""); raw != "" {
@@ -304,19 +349,26 @@ func Load() (Config, error) {
 		}
 		cfg.SearchOnlinePerMinute = n
 	}
-	if raw := env("MOSS_JOB_CONCURRENCY", ""); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("config: MOSS_JOB_CONCURRENCY %q: %w", raw, err)
+	for _, t := range []struct {
+		key string
+		dst *int
+	}{
+		{"MOSS_TASK_WORKERS", &cfg.TaskWorkers},
+		{"MOSS_TASK_DISK_SLOTS", &cfg.TaskDiskSlots},
+		{"MOSS_TASK_CPU_SLOTS", &cfg.TaskCPUSlots},
+		{"MOSS_TASK_TMDB_SLOTS", &cfg.TaskTMDBSlots},
+		{"MOSS_JOB_KEEP", &cfg.JobKeep},
+		{"MOSS_TMDB_RATE", &cfg.TMDBRate},
+		{"MOSS_TMDB_BURST", &cfg.TMDBBurst},
+		{"MOSS_TMDB_TASK_SHARE", &cfg.TMDBTaskShare},
+	} {
+		if raw := env(t.key, ""); raw != "" {
+			n, err := strconv.Atoi(raw)
+			if err != nil {
+				return Config{}, fmt.Errorf("config: %s %q: %w", t.key, raw, err)
+			}
+			*t.dst = n
 		}
-		cfg.JobConcurrency = n
-	}
-	if raw := env("MOSS_JOB_LOG_ENTRIES", ""); raw != "" {
-		n, err := strconv.Atoi(raw)
-		if err != nil {
-			return Config{}, fmt.Errorf("config: MOSS_JOB_LOG_ENTRIES %q: %w", raw, err)
-		}
-		cfg.JobLogEntries = n
 	}
 	if raw := env("MOSS_AUDIO_USE_DEFAULT_TRACK", ""); raw != "" {
 		b, err := strconv.ParseBool(raw)
@@ -396,11 +448,30 @@ func (c Config) Validate() error {
 	if c.TranscodeMaxStreams < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_MAX_STREAMS must not be negative"))
 	}
-	if c.JobConcurrency < 1 {
-		errs = append(errs, errors.New("config: MOSS_JOB_CONCURRENCY must be at least 1"))
+
+	for _, t := range []struct {
+		key string
+		val int
+	}{
+		{"MOSS_TASK_WORKERS", c.TaskWorkers},
+		{"MOSS_TASK_DISK_SLOTS", c.TaskDiskSlots},
+		{"MOSS_TASK_CPU_SLOTS", c.TaskCPUSlots},
+		{"MOSS_TASK_TMDB_SLOTS", c.TaskTMDBSlots},
+		{"MOSS_JOB_KEEP", c.JobKeep},
+		{"MOSS_TMDB_RATE", c.TMDBRate},
+		{"MOSS_TMDB_BURST", c.TMDBBurst},
+		{"MOSS_TMDB_TASK_SHARE", c.TMDBTaskShare},
+	} {
+		if t.val < 0 {
+			errs = append(errs, fmt.Errorf("config: %s must not be negative", t.key))
+		}
 	}
-	if c.JobLogEntries < 1 {
-		errs = append(errs, errors.New("config: MOSS_JOB_LOG_ENTRIES must be at least 1"))
+
+	if c.TMDBTaskShare > 100 {
+		errs = append(errs, errors.New("config: MOSS_TMDB_TASK_SHARE must be at most 100"))
+	}
+	if c.JobMaxAge < 0 || c.JobLogMaxAge < 0 {
+		errs = append(errs, errors.New("config: MOSS_JOB_MAX_AGE and MOSS_JOB_LOG_MAX_AGE must not be negative"))
 	}
 
 	if c.HTTPAddr == "" {
@@ -487,4 +558,37 @@ func checkWebDir(dir string) error {
 		return fmt.Errorf("config: MOSS_WEB_DIR %q has no index.html: %w", dir, err)
 	}
 	return nil
+}
+
+// JobRetention returns the job history rules with the defaults applied. The
+// log age never exceeds the job age: a log outlives its job only until the job
+// is pruned, and the shorter bound wins.
+func (c Config) JobRetention() (keep int, maxAge, logMaxAge time.Duration) {
+	keep, maxAge, logMaxAge = c.JobKeep, c.JobMaxAge, c.JobLogMaxAge
+	if keep <= 0 {
+		keep = DefaultJobKeep
+	}
+	if maxAge <= 0 {
+		maxAge = DefaultJobMaxAge
+	}
+	if logMaxAge <= 0 {
+		logMaxAge = DefaultJobLogMaxAge
+	}
+	return keep, maxAge, min(logMaxAge, maxAge)
+}
+
+// TMDBLimits returns the TMDB limiter settings with the defaults applied; the
+// share is a fraction between 0 and 1.
+func (c Config) TMDBLimits() (rate float64, burst int, taskShare float64) {
+	r, burst, share := c.TMDBRate, c.TMDBBurst, c.TMDBTaskShare
+	if r <= 0 {
+		r = DefaultTMDBRate
+	}
+	if burst <= 0 {
+		burst = DefaultTMDBBurst
+	}
+	if share <= 0 {
+		share = DefaultTMDBTaskShare
+	}
+	return float64(r), burst, float64(share) / 100
 }

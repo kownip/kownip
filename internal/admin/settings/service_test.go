@@ -48,23 +48,21 @@ func (s *fakeStore) Apply(_ context.Context, set map[string]string, remove []str
 }
 
 type fakeApplier struct {
-	jobConcurrency int
-	jobLogEntries  int
-	logLevel       slog.Level
-	maxStreams     int
-	maxConcurrent  int
-	ttl            time.Duration
-	applied        []string
+	logLevel      slog.Level
+	maxStreams    int
+	maxConcurrent int
+	ttl           time.Duration
+	applied       []string
+	tasks         map[string]config.SettingValue
 }
 
-func (a *fakeApplier) SetJobConcurrency(n int) {
-	a.jobConcurrency = n
-	a.applied = append(a.applied, "MOSS_JOB_CONCURRENCY")
+func (a *fakeApplier) SetTaskSetting(key string, v config.SettingValue) {
+	if a.tasks == nil {
+		a.tasks = map[string]config.SettingValue{}
+	}
+	a.tasks[key] = v
 }
-func (a *fakeApplier) SetJobLogEntries(n int) {
-	a.jobLogEntries = n
-	a.applied = append(a.applied, "MOSS_JOB_LOG_ENTRIES")
-}
+
 func (a *fakeApplier) SetLogLevel(level slog.Level) {
 	a.logLevel = level
 	a.applied = append(a.applied, "MOSS_LOG_LEVEL")
@@ -89,8 +87,6 @@ func testConfig() config.Config {
 		DBDriver:        "sqlite",
 		DBDSN:           "data/moss.db",
 		LogLevel:        "info",
-		JobConcurrency:  2,
-		JobLogEntries:   500,
 		PlaybackLinkTTL: 6 * time.Hour,
 	}
 }
@@ -122,8 +118,6 @@ func TestPatchAppliesEveryWritableKey(t *testing.T) {
 	svc := NewService(testConfig(), store, applier, Options{})
 
 	resolved, err := svc.Patch(context.Background(), map[string]json.RawMessage{
-		"MOSS_JOB_CONCURRENCY":          rawJSON(t, 3),
-		"MOSS_JOB_LOG_ENTRIES":          rawJSON(t, 100),
 		"MOSS_LOG_LEVEL":                rawJSON(t, "debug"),
 		"MOSS_TRANSCODE_MAX_STREAMS":    rawJSON(t, 4),
 		"MOSS_TRANSCODE_MAX_CONCURRENT": rawJSON(t, 5),
@@ -133,9 +127,6 @@ func TestPatchAppliesEveryWritableKey(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	if applier.jobConcurrency != 3 || applier.jobLogEntries != 100 {
-		t.Errorf("job apply = %+v", applier)
-	}
 	if applier.logLevel != slog.LevelDebug {
 		t.Errorf("log level = %v, want debug", applier.logLevel)
 	}
@@ -145,16 +136,12 @@ func TestPatchAppliesEveryWritableKey(t *testing.T) {
 	if applier.ttl != 30*time.Minute {
 		t.Errorf("ttl = %v, want 30m", applier.ttl)
 	}
-	if len(applier.applied) != 6 {
-		t.Errorf("applied %v, want all six keys", applier.applied)
+	if len(applier.applied) != 4 {
+		t.Errorf("applied %v, want all four keys", applier.applied)
 	}
 
 	for _, r := range resolved {
 		switch r.Key {
-		case "MOSS_JOB_CONCURRENCY":
-			if r.Source != config.SourceStored || r.Value.Integer != 3 {
-				t.Errorf("concurrency = %+v", r)
-			}
 		case "MOSS_PLAYBACK_LINK_TTL":
 			if r.Source != config.SourceStored || r.Value.String != "30m0s" {
 				t.Errorf("ttl = %+v", r)
@@ -215,8 +202,7 @@ func TestPatchRejectsBadValues(t *testing.T) {
 		key  string
 		raw  json.RawMessage
 	}{
-		{name: "concurrency zero", key: "MOSS_JOB_CONCURRENCY", raw: rawJSONNoT(0)},
-		{name: "concurrency string", key: "MOSS_JOB_CONCURRENCY", raw: rawJSONNoT("three")},
+		{name: "streams string", key: "MOSS_TRANSCODE_MAX_STREAMS", raw: rawJSONNoT("three")},
 		{name: "log level", key: "MOSS_LOG_LEVEL", raw: rawJSONNoT("verbose")},
 		{name: "duration", key: "MOSS_PLAYBACK_LINK_TTL", raw: rawJSONNoT("long")},
 		{name: "streams negative", key: "MOSS_TRANSCODE_MAX_STREAMS", raw: rawJSONNoT(-1)},
@@ -240,16 +226,16 @@ func TestPatchRejectsBadValues(t *testing.T) {
 }
 
 func TestPatchIsAllOrNothing(t *testing.T) {
-	store := newFakeStore(map[string]string{"MOSS_JOB_CONCURRENCY": "2"})
+	store := newFakeStore(map[string]string{"MOSS_TRANSCODE_MAX_STREAMS": "2"})
 	applier := &fakeApplier{}
 	svc := NewService(testConfig(), store, applier, Options{})
 
 	_, err := svc.Patch(context.Background(), map[string]json.RawMessage{
-		"MOSS_JOB_CONCURRENCY": rawJSON(t, 5),
-		"MOSS_LOG_LEVEL":       rawJSON(t, "verbose"),
+		"MOSS_TRANSCODE_MAX_STREAMS": rawJSON(t, 5),
+		"MOSS_LOG_LEVEL":             rawJSON(t, "verbose"),
 	})
 	wantAPIError(t, err, 400, "invalid_value")
-	if store.values["MOSS_JOB_CONCURRENCY"] != "2" {
+	if store.values["MOSS_TRANSCODE_MAX_STREAMS"] != "2" {
 		t.Errorf("valid part of a rejected patch was stored: %v", store.values)
 	}
 	if len(applier.applied) != 0 {
@@ -270,4 +256,59 @@ func rawJSONNoT(v any) json.RawMessage {
 		panic(err)
 	}
 	return raw
+}
+
+func TestPatchAppliesTaskSettingsLive(t *testing.T) {
+	store := newFakeStore(nil)
+	applier := &fakeApplier{}
+	svc := NewService(testConfig(), store, applier, Options{})
+
+	_, err := svc.Patch(context.Background(), map[string]json.RawMessage{
+		"MOSS_TASK_WORKERS":    rawJSON(t, 6),
+		"MOSS_TASK_AGE_AFTER":  rawJSON(t, "2h"),
+		"MOSS_JOB_KEEP":        rawJSON(t, 10),
+		"MOSS_JOB_MAX_AGE":     rawJSON(t, "48h"),
+		"MOSS_JOB_LOG_MAX_AGE": rawJSON(t, "24h"),
+		"MOSS_TMDB_RATE":       rawJSON(t, 20),
+		"MOSS_TMDB_BURST":      rawJSON(t, 25),
+		"MOSS_TMDB_TASK_SHARE": rawJSON(t, 50),
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	want := map[string]config.SettingValue{
+		"MOSS_TASK_WORKERS":    {Integer: 6},
+		"MOSS_TASK_AGE_AFTER":  {String: "2h0m0s"},
+		"MOSS_JOB_KEEP":        {Integer: 10},
+		"MOSS_JOB_MAX_AGE":     {String: "48h0m0s"},
+		"MOSS_JOB_LOG_MAX_AGE": {String: "24h0m0s"},
+		"MOSS_TMDB_RATE":       {Integer: 20},
+		"MOSS_TMDB_BURST":      {Integer: 25},
+		"MOSS_TMDB_TASK_SHARE": {Integer: 50},
+	}
+	for k, v := range want {
+		if applier.tasks[k] != v {
+			t.Errorf("%s applied as %+v, want %+v", k, applier.tasks[k], v)
+		}
+	}
+}
+
+func TestPatchRejectsBadTaskSettings(t *testing.T) {
+	for name, patch := range map[string]map[string]json.RawMessage{
+		"share over 100": {"MOSS_TMDB_TASK_SHARE": rawJSONNoT(101)},
+		"rate zero":      {"MOSS_TMDB_RATE": rawJSONNoT(0)},
+		"keep zero":      {"MOSS_JOB_KEEP": rawJSONNoT(0)},
+		"age word":       {"MOSS_JOB_MAX_AGE": rawJSONNoT("long")},
+		"workers minus":  {"MOSS_TASK_WORKERS": rawJSONNoT(-1)},
+	} {
+		t.Run(name, func(t *testing.T) {
+			applier := &fakeApplier{}
+			svc := NewService(testConfig(), newFakeStore(nil), applier, Options{})
+			_, err := svc.Patch(context.Background(), patch)
+			wantAPIError(t, err, 400, "invalid_value")
+			if len(applier.tasks) != 0 {
+				t.Error("a rejected patch applied a setting")
+			}
+		})
+	}
 }

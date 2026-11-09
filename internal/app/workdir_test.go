@@ -1,7 +1,6 @@
 package app
 
 import (
-	"bytes"
 	"context"
 	"encoding/json"
 	"io"
@@ -201,7 +200,7 @@ func TestUnusableStoredWorkDirFallsBack(t *testing.T) {
 				t.Fatal(err)
 			}
 
-			var logs bytes.Buffer
+			var logs syncBuffer
 			second := newWorkDirAppLogged(t, cfg, slog.New(slog.NewTextHandler(&logs, nil)))
 			t.Cleanup(func() { _ = second.Close() })
 
@@ -251,7 +250,7 @@ func TestStoredWorkDirWithVodMarkerIsAdopted(t *testing.T) {
 		t.Fatal(err)
 	}
 
-	var logs bytes.Buffer
+	var logs syncBuffer
 	second := newWorkDirAppLogged(t, cfg, slog.New(slog.NewTextHandler(&logs, nil)))
 	t.Cleanup(func() { _ = second.Close() })
 

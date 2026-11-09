@@ -346,3 +346,32 @@ func (s *Store) ListImages(ctx context.Context, ownerKind, ownerID string) ([]Im
 	}
 	return out, nil
 }
+
+// --- provider sync -----------------------------------------------------
+
+// ProviderSyncAt returns when scope of provider's changes feed was last read;
+// ok is false when it never was.
+func (s *Store) ProviderSyncAt(ctx context.Context, provider, scope string) (at time.Time, ok bool, err error) {
+	var ms int64
+	err = s.conn.QueryRowContext(ctx, s.q(
+		"SELECT last_run_at FROM provider_sync WHERE provider = ? AND scope = ?"), provider, scope).Scan(&ms)
+	if errors.Is(err, sql.ErrNoRows) {
+		return time.Time{}, false, nil
+	}
+	if err != nil {
+		return time.Time{}, false, fmt.Errorf("catalog: provider sync: %w", err)
+	}
+	return time.UnixMilli(ms), true, nil
+}
+
+// SetProviderSyncAt records when scope of provider's changes feed was read.
+func (s *Store) SetProviderSyncAt(ctx context.Context, provider, scope string, at time.Time) error {
+	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO provider_sync (provider, scope, last_run_at)
+		VALUES (?, ?, ?)
+		ON CONFLICT (provider, scope) DO UPDATE SET last_run_at = excluded.last_run_at`),
+		provider, scope, at.UnixMilli())
+	if err != nil {
+		return fmt.Errorf("catalog: set provider sync: %w", err)
+	}
+	return nil
+}

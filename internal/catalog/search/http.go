@@ -17,7 +17,6 @@ import (
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/platform/identity"
-	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/registry"
 )
 
@@ -25,17 +24,12 @@ const (
 	defaultLimit = 20
 	maxLimit     = 50
 	maxQueryLen  = 200
-
-	// JobKind is the jobs.Runner kind of an index rebuild; JobKey its only key.
-	JobKind = "reindex"
-	JobKey  = "search"
 )
 
 // Handler serves the search endpoints.
 type Handler struct {
 	index  *Index
 	access identity.Access
-	runner *jobs.Runner
 	titles Titles
 	online *Online
 	// settings is the user settings registry, returned as kind "setting".
@@ -66,12 +60,6 @@ func (h *Handler) WithAccess(a identity.Access) *Handler {
 	return h
 }
 
-// WithJobs lets the handler start index rebuilds on runner.
-func (h *Handler) WithJobs(runner *jobs.Runner) *Handler {
-	h.runner = runner
-	return h
-}
-
 func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/search", api.Handle(h.search, h.log))
 	if h.titles != nil {
@@ -79,9 +67,6 @@ func (h *Handler) Routes(r api.Router) {
 	}
 	if h.online != nil {
 		r.Handle("GET /api/v1/search/online", api.Handle(h.searchOnline, h.log))
-	}
-	if h.runner != nil {
-		r.Handle("POST /api/v1/admin/search/reindex", api.Handle(h.reindex, h.log))
 	}
 }
 
@@ -345,34 +330,6 @@ func decodeCursor(raw string) (Cursor, error) {
 }
 
 // --- POST /api/v1/admin/search/reindex -------------------------------------------
-
-// Progress is the progress of a rebuild job: index entries written of total.
-type Progress struct {
-	Done  int `json:"done"`
-	Total int `json:"total"`
-}
-
-func (h *Handler) reindex(w http.ResponseWriter, r *http.Request) error {
-	job, err := h.runner.Start(JobKind, JobKey, func(ctx context.Context, report func(any)) (any, error) {
-		var last Progress
-		err := h.index.Rebuild(ctx, func(done, total int) {
-			last = Progress{Done: done, Total: total}
-			report(last)
-		})
-		return last, err
-	})
-	switch {
-	case errors.Is(err, jobs.ErrAlreadyRunning):
-		return api.Conflict("already_running", "a search index rebuild is already queued, running or paused").WithDetails(job)
-	case errors.Is(err, jobs.ErrClosed):
-		return api.Errorf(http.StatusServiceUnavailable, "shutting_down", "the server is shutting down")
-	case err != nil:
-		return err
-	}
-	w.Header().Set("Location", "/api/v1/jobs/"+job.ID)
-	api.WriteJSON(w, http.StatusAccepted, job)
-	return nil
-}
 
 // --- GET /api/v1/metadata/{id} ----------------------------------------------------
 

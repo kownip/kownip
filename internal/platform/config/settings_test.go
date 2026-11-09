@@ -14,7 +14,9 @@ func TestSettingsRegistryCoversConfig(t *testing.T) {
 		"MOSS_SERVER_NAME", "MOSS_LIBRARY_SCAN_INTERVAL", "MOSS_METADATA_LANGUAGE", "MOSS_METADATA_COUNTRY",
 		"MOSS_FFMPEG_PATH", "MOSS_TRANSCODE_WORK_DIR", "MOSS_TRANSCODE_CACHE_BYTES",
 		"MOSS_TRANSCODE_MAX_CONCURRENT", "MOSS_TRANSCODE_MAX_STREAMS",
-		"MOSS_JOB_CONCURRENCY", "MOSS_JOB_LOG_ENTRIES",
+		"MOSS_TASK_WORKERS", "MOSS_TASK_DISK_SLOTS", "MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS",
+		"MOSS_TASK_AGE_AFTER", "MOSS_JOB_KEEP", "MOSS_JOB_MAX_AGE", "MOSS_JOB_LOG_MAX_AGE",
+		"MOSS_TMDB_RATE", "MOSS_TMDB_BURST", "MOSS_TMDB_TASK_SHARE",
 		"MOSS_SESSION_TTL", "MOSS_SESSION_MAX_AGE", "MOSS_COOKIE_SECURE",
 		"MOSS_SIGNING_KEY", "MOSS_SETUP_CODE", "MOSS_TMDB_API_KEY",
 		"MOSS_SEARCH_ONLINE_FOR_USERS", "MOSS_SEARCH_ONLINE_PER_MINUTE",
@@ -37,9 +39,12 @@ func TestSettingsRegistryCoversConfig(t *testing.T) {
 		}
 	}
 	for _, key := range []string{
-		"MOSS_JOB_CONCURRENCY", "MOSS_JOB_LOG_ENTRIES", "MOSS_LOG_LEVEL",
+		"MOSS_LOG_LEVEL",
 		"MOSS_TRANSCODE_MAX_STREAMS", "MOSS_TRANSCODE_MAX_CONCURRENT",
 		"MOSS_PLAYBACK_LINK_TTL",
+		"MOSS_TASK_WORKERS", "MOSS_TASK_DISK_SLOTS", "MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS",
+		"MOSS_TASK_AGE_AFTER", "MOSS_JOB_KEEP", "MOSS_JOB_MAX_AGE", "MOSS_JOB_LOG_MAX_AGE",
+		"MOSS_TMDB_RATE", "MOSS_TMDB_BURST", "MOSS_TMDB_TASK_SHARE",
 	} {
 		if !writable[key] {
 			t.Errorf("%s should be writable", key)
@@ -54,10 +59,11 @@ func TestParseSetting(t *testing.T) {
 		want    SettingValue
 		wantErr bool
 	}{
-		{key: "MOSS_JOB_CONCURRENCY", raw: "3", want: SettingValue{Integer: 3}},
-		{key: "MOSS_JOB_CONCURRENCY", raw: "0", wantErr: true},
-		{key: "MOSS_JOB_CONCURRENCY", raw: "two", wantErr: true},
-		{key: "MOSS_JOB_LOG_ENTRIES", raw: "1", want: SettingValue{Integer: 1}},
+		{key: "MOSS_TASK_WORKERS", raw: "0", want: SettingValue{Integer: 0}},
+		{key: "MOSS_TASK_DISK_SLOTS", raw: "8", want: SettingValue{Integer: 8}},
+		{key: "MOSS_TASK_TMDB_SLOTS", raw: "-1", wantErr: true},
+		{key: "MOSS_TASK_AGE_AFTER", raw: "12h", want: SettingValue{String: "12h0m0s"}},
+		{key: "MOSS_TASK_AGE_AFTER", raw: "-1h", wantErr: true},
 		{key: "MOSS_TRANSCODE_MAX_STREAMS", raw: "0", want: SettingValue{Integer: 0}},
 		{key: "MOSS_TRANSCODE_MAX_STREAMS", raw: "-1", wantErr: true},
 		{key: "MOSS_LOG_LEVEL", raw: "debug", want: SettingValue{String: "debug"}},
@@ -84,20 +90,19 @@ func TestParseSetting(t *testing.T) {
 
 func TestResolvePrecedence(t *testing.T) {
 	cfg := Config{
-		HTTPAddr:       "127.0.0.1:8080",
-		DataDir:        "data",
-		DBDriver:       "sqlite",
-		DBDSN:          "data/moss.db",
-		LogLevel:       "info",
-		JobConcurrency: 2,
-		JobLogEntries:  500,
+		HTTPAddr:            "127.0.0.1:8080",
+		DataDir:             "data",
+		DBDriver:            "sqlite",
+		DBDSN:               "data/moss.db",
+		LogLevel:            "info",
+		TranscodeMaxStreams: 2,
 	}
 	env := map[string]string{
-		"MOSS_JOB_CONCURRENCY": "4",
+		"MOSS_TRANSCODE_MAX_STREAMS": "4",
 	}
 	stored := map[string]string{
-		"MOSS_JOB_CONCURRENCY": "3",
-		"MOSS_LOG_LEVEL":       "debug",
+		"MOSS_TRANSCODE_MAX_STREAMS": "3",
+		"MOSS_LOG_LEVEL":             "debug",
 	}
 	resolved, err := Resolve(cfg, stored, func(key string) (string, bool) {
 		v, ok := env[key]
@@ -111,8 +116,8 @@ func TestResolvePrecedence(t *testing.T) {
 		byKey[r.Key] = r
 	}
 
-	if got := byKey["MOSS_JOB_CONCURRENCY"]; got.Source != SourceStored || got.Value.Integer != 3 {
-		t.Errorf("stored concurrency = %+v, want stored 3", got)
+	if got := byKey["MOSS_TRANSCODE_MAX_STREAMS"]; got.Source != SourceStored || got.Value.Integer != 3 {
+		t.Errorf("stored max streams = %+v, want stored 3", got)
 	}
 	if got := byKey["MOSS_LOG_LEVEL"]; got.Source != SourceStored || got.Value.String != "debug" {
 		t.Errorf("stored log level = %+v, want stored debug", got)
@@ -130,16 +135,15 @@ func TestResolvePrecedence(t *testing.T) {
 
 func TestResolveEnvSource(t *testing.T) {
 	cfg := Config{
-		DataDir:        "data",
-		DBDriver:       "sqlite",
-		DBDSN:          "data/moss.db",
-		LogLevel:       "warn",
-		JobConcurrency: 4,
-		JobLogEntries:  500,
+		DataDir:             "data",
+		DBDriver:            "sqlite",
+		DBDSN:               "data/moss.db",
+		LogLevel:            "warn",
+		TranscodeMaxStreams: 4,
 	}
 	resolved, err := Resolve(cfg, nil, func(key string) (string, bool) {
 		switch key {
-		case "MOSS_JOB_CONCURRENCY":
+		case "MOSS_TRANSCODE_MAX_STREAMS":
 			return "4", true
 		case "MOSS_LOG_LEVEL":
 			return "warn", true
@@ -151,9 +155,9 @@ func TestResolveEnvSource(t *testing.T) {
 		t.Fatal(err)
 	}
 	for _, r := range resolved {
-		if r.Key == "MOSS_JOB_CONCURRENCY" {
+		if r.Key == "MOSS_TRANSCODE_MAX_STREAMS" {
 			if r.Source != SourceEnv || r.Value.Integer != 4 {
-				t.Errorf("concurrency = %+v, want env 4", r)
+				t.Errorf("max streams = %+v, want env 4", r)
 			}
 		}
 	}
@@ -162,15 +166,11 @@ func TestResolveEnvSource(t *testing.T) {
 func TestApplyStored(t *testing.T) {
 	cfg := Config{
 		LogLevel:               "info",
-		JobConcurrency:         2,
-		JobLogEntries:          500,
 		TranscodeMaxStreams:    0,
 		TranscodeMaxConcurrent: 0,
 		PlaybackLinkTTL:        6 * time.Hour,
 	}
 	got, err := ApplyStored(cfg, map[string]string{
-		"MOSS_JOB_CONCURRENCY":          "5",
-		"MOSS_JOB_LOG_ENTRIES":          "100",
 		"MOSS_LOG_LEVEL":                "error",
 		"MOSS_TRANSCODE_MAX_STREAMS":    "7",
 		"MOSS_TRANSCODE_MAX_CONCURRENT": "9",
@@ -181,8 +181,8 @@ func TestApplyStored(t *testing.T) {
 	if err != nil {
 		t.Fatal(err)
 	}
-	if got.JobConcurrency != 5 || got.JobLogEntries != 100 || got.LogLevel != "error" {
-		t.Errorf("job/log settings = %+v", got)
+	if got.LogLevel != "error" {
+		t.Errorf("log level = %q, want error", got.LogLevel)
 	}
 	if got.TranscodeMaxStreams != 7 || got.TranscodeMaxConcurrent != 9 {
 		t.Errorf("transcode settings = %+v", got)
@@ -199,8 +199,8 @@ func TestApplyStored(t *testing.T) {
 }
 
 func TestApplyStoredRejectsBadValue(t *testing.T) {
-	if _, err := ApplyStored(Config{}, map[string]string{"MOSS_JOB_CONCURRENCY": "0"}); err == nil {
-		t.Fatal("expected an error for a stored concurrency of 0")
+	if _, err := ApplyStored(Config{}, map[string]string{"MOSS_TRANSCODE_MAX_STREAMS": "-1"}); err == nil {
+		t.Fatal("expected an error for a stored max streams of -1")
 	}
 }
 
@@ -209,9 +209,11 @@ func TestSettingsAdvanced(t *testing.T) {
 	for _, k := range []string{
 		"MOSS_HTTP_ADDR", "MOSS_DATA_DIR", "MOSS_WEB_DIR", "MOSS_DB_DRIVER", "MOSS_DB_DSN", "MOSS_LOG_LEVEL",
 		"MOSS_SEGMENT_DURATION_MS", "MOSS_PLAYBACK_LINK_TTL", "MOSS_FFMPEG_PATH",
-		"MOSS_TRANSCODE_CACHE_BYTES", "MOSS_TRANSCODE_MAX_CONCURRENT", "MOSS_JOB_CONCURRENCY",
-		"MOSS_JOB_LOG_ENTRIES", "MOSS_SESSION_TTL", "MOSS_SESSION_MAX_AGE", "MOSS_COOKIE_SECURE",
+		"MOSS_TRANSCODE_CACHE_BYTES", "MOSS_TRANSCODE_MAX_CONCURRENT",
+		"MOSS_SESSION_TTL", "MOSS_SESSION_MAX_AGE", "MOSS_COOKIE_SECURE",
 		"MOSS_SIGNING_KEY", "MOSS_SETUP_CODE",
+		"MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS", "MOSS_TASK_AGE_AFTER", "MOSS_JOB_KEEP",
+		"MOSS_JOB_MAX_AGE", "MOSS_JOB_LOG_MAX_AGE", "MOSS_TMDB_RATE", "MOSS_TMDB_BURST", "MOSS_TMDB_TASK_SHARE",
 	} {
 		advanced[k] = true
 	}
@@ -219,5 +221,65 @@ func TestSettingsAdvanced(t *testing.T) {
 		if s.Advanced != advanced[s.Key] {
 			t.Errorf("%s: Advanced = %v, want %v", s.Key, s.Advanced, advanced[s.Key])
 		}
+	}
+}
+
+func TestParseSettingJobRetentionAndTMDBLimits(t *testing.T) {
+	tests := []struct {
+		key     string
+		raw     string
+		want    SettingValue
+		wantErr bool
+	}{
+		{key: "MOSS_JOB_KEEP", raw: "50", want: SettingValue{Integer: 50}},
+		{key: "MOSS_JOB_KEEP", raw: "0", wantErr: true},
+		{key: "MOSS_JOB_MAX_AGE", raw: "48h", want: SettingValue{String: "48h0m0s"}},
+		{key: "MOSS_JOB_MAX_AGE", raw: "-1h", wantErr: true},
+		{key: "MOSS_JOB_LOG_MAX_AGE", raw: "12h", want: SettingValue{String: "12h0m0s"}},
+		{key: "MOSS_TMDB_RATE", raw: "20", want: SettingValue{Integer: 20}},
+		{key: "MOSS_TMDB_RATE", raw: "0", wantErr: true},
+		{key: "MOSS_TMDB_BURST", raw: "5", want: SettingValue{Integer: 5}},
+		{key: "MOSS_TMDB_TASK_SHARE", raw: "100", want: SettingValue{Integer: 100}},
+		{key: "MOSS_TMDB_TASK_SHARE", raw: "101", wantErr: true},
+		{key: "MOSS_TMDB_TASK_SHARE", raw: "0", wantErr: true},
+	}
+	for _, tt := range tests {
+		s, ok := LookupSetting(tt.key)
+		if !ok {
+			t.Fatalf("%s is not registered", tt.key)
+		}
+		got, err := s.Parse(tt.raw)
+		if (err != nil) != tt.wantErr || (err == nil && got != tt.want) {
+			t.Errorf("Parse(%s, %q) = %+v, %v; want %+v, error %v", tt.key, tt.raw, got, err, tt.want, tt.wantErr)
+		}
+	}
+}
+
+func TestApplyStoredJobRetentionAndTMDBLimits(t *testing.T) {
+	got, err := ApplyStored(Config{}, map[string]string{
+		"MOSS_JOB_KEEP": "10", "MOSS_JOB_MAX_AGE": "24h", "MOSS_JOB_LOG_MAX_AGE": "48h",
+		"MOSS_TMDB_RATE": "20", "MOSS_TMDB_BURST": "30", "MOSS_TMDB_TASK_SHARE": "50",
+	})
+	if err != nil {
+		t.Fatal(err)
+	}
+	keep, maxAge, logAge := got.JobRetention()
+	if keep != 10 || maxAge != 24*time.Hour || logAge != 24*time.Hour {
+		t.Errorf("retention = %d %v %v, want 10 24h 24h (the log age is capped by the job age)", keep, maxAge, logAge)
+	}
+	rate, burst, share := got.TMDBLimits()
+	if rate != 20 || burst != 30 || share != 0.5 {
+		t.Errorf("limits = %v %d %v, want 20 30 0.5", rate, burst, share)
+	}
+}
+
+func TestZeroConfigUsesRetentionAndLimitDefaults(t *testing.T) {
+	keep, maxAge, logAge := Config{}.JobRetention()
+	if keep != DefaultJobKeep || maxAge != DefaultJobMaxAge || logAge != DefaultJobLogMaxAge {
+		t.Errorf("retention = %d %v %v, want the defaults", keep, maxAge, logAge)
+	}
+	rate, burst, share := Config{}.TMDBLimits()
+	if rate != DefaultTMDBRate || burst != DefaultTMDBBurst || share != 0.8 {
+		t.Errorf("limits = %v %d %v, want the defaults", rate, burst, share)
 	}
 }

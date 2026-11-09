@@ -29,6 +29,7 @@ func validateScanInterval(n int) error {
 type patchRequest struct {
 	Name          *string `json:"name"`
 	ScanIntervalS *int    `json:"scan_interval_s"`
+	AutoMetadata  *bool   `json:"auto_metadata"`
 }
 
 func (h *Handler) patch(w http.ResponseWriter, r *http.Request) error {
@@ -36,11 +37,11 @@ func (h *Handler) patch(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if req.Name == nil && req.ScanIntervalS == nil {
-		return api.BadRequest("empty_patch", "patch must set name or scan_interval_s")
+	if req.Name == nil && req.ScanIntervalS == nil && req.AutoMetadata == nil {
+		return api.BadRequest("empty_patch", "patch must set name, scan_interval_s or auto_metadata")
 	}
 
-	var patch catalog.LibraryPatch
+	patch := catalog.LibraryPatch{AutoMetadata: req.AutoMetadata}
 	if req.Name != nil {
 		name := strings.TrimSpace(*req.Name)
 		if name == "" || utf8.RuneCountInString(name) > maxNameLen {

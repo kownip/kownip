@@ -100,9 +100,9 @@ func TestConfigListsEverySettingInRegistryOrder(t *testing.T) {
 	if tmdb["set"] != false {
 		t.Errorf("MOSS_TMDB_API_KEY = %v, want unset", tmdb)
 	}
-	concurrency := settingByKey(t, srv, "MOSS_JOB_CONCURRENCY")
-	if concurrency["value"] != float64(2) || concurrency["source"] != "default" {
-		t.Errorf("MOSS_JOB_CONCURRENCY = %v, want 2 from default", concurrency)
+	concurrency := settingByKey(t, srv, "MOSS_TRANSCODE_MAX_CONCURRENT")
+	if concurrency["value"] != float64(2) || concurrency["source"] != "env" {
+		t.Errorf("MOSS_TRANSCODE_MAX_CONCURRENT = %v, want 2 from env", concurrency)
 	}
 	streams := settingByKey(t, srv, "MOSS_TRANSCODE_MAX_STREAMS")
 	if streams["value"] != float64(4) || streams["source"] != "env" {
@@ -145,14 +145,14 @@ func TestPatchConfigStoresAndResets(t *testing.T) {
 	srv, _ := newServer(t)
 
 	rec, _ := do(t, srv, "PATCH", "/api/v1/admin/config",
-		`{"MOSS_JOB_CONCURRENCY":5,"MOSS_LOG_LEVEL":"debug","MOSS_PLAYBACK_LINK_TTL":"30m"}`)
+		`{"MOSS_TRANSCODE_MAX_CONCURRENT":5,"MOSS_LOG_LEVEL":"debug","MOSS_PLAYBACK_LINK_TTL":"30m"}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH config = %d: %s", rec.Code, rec.Body.String())
 	}
 	for key, want := range map[string]any{
-		"MOSS_JOB_CONCURRENCY":   float64(5),
-		"MOSS_LOG_LEVEL":         "debug",
-		"MOSS_PLAYBACK_LINK_TTL": "30m0s",
+		"MOSS_TRANSCODE_MAX_CONCURRENT": float64(5),
+		"MOSS_LOG_LEVEL":                "debug",
+		"MOSS_PLAYBACK_LINK_TTL":        "30m0s",
 	} {
 		item := settingByKey(t, srv, key)
 		if item["value"] != want || item["source"] != "stored" {
@@ -161,16 +161,16 @@ func TestPatchConfigStoresAndResets(t *testing.T) {
 	}
 
 	// A null removes the stored value and the setting falls back to its own
-	// layer: the default for job concurrency, the mock's environment for the
-	// transcode limit.
+	// layer: the default for the transcode limit, the mock's environment for the
+	// stream cap.
 	rec, _ = do(t, srv, "PATCH", "/api/v1/admin/config",
-		`{"MOSS_JOB_CONCURRENCY":null,"MOSS_LOG_LEVEL":null,"MOSS_PLAYBACK_LINK_TTL":null}`)
+		`{"MOSS_TRANSCODE_MAX_CONCURRENT":null,"MOSS_LOG_LEVEL":null,"MOSS_PLAYBACK_LINK_TTL":null}`)
 	if rec.Code != http.StatusOK {
 		t.Fatalf("PATCH reset = %d: %s", rec.Code, rec.Body.String())
 	}
-	concurrency := settingByKey(t, srv, "MOSS_JOB_CONCURRENCY")
-	if concurrency["value"] != float64(2) || concurrency["source"] != "default" {
-		t.Errorf("reset MOSS_JOB_CONCURRENCY = %v (source %v)", concurrency["value"], concurrency["source"])
+	concurrency := settingByKey(t, srv, "MOSS_TRANSCODE_MAX_CONCURRENT")
+	if concurrency["value"] != float64(2) || concurrency["source"] != "env" {
+		t.Errorf("reset MOSS_TRANSCODE_MAX_CONCURRENT = %v (source %v)", concurrency["value"], concurrency["source"])
 	}
 	logLevel := settingByKey(t, srv, "MOSS_LOG_LEVEL")
 	if logLevel["value"] != "info" || logLevel["source"] != "default" {
@@ -207,8 +207,8 @@ func TestPatchConfigRejectsAndChangesNothing(t *testing.T) {
 		{"non-writable key", `{"MOSS_DATA_DIR":"/tmp"}`, "invalid_setting", "key"},
 		{"empty patch", `{}`, "invalid_setting", "keys"},
 		{"bad enum value", `{"MOSS_LOG_LEVEL":"loud"}`, "invalid_value", "reason"},
-		{"wrong type", `{"MOSS_JOB_CONCURRENCY":"two"}`, "invalid_value", "reason"},
-		{"below minimum", `{"MOSS_JOB_CONCURRENCY":0}`, "invalid_value", "reason"},
+		{"wrong type", `{"MOSS_TRANSCODE_MAX_CONCURRENT":"two"}`, "invalid_value", "reason"},
+		{"below minimum", `{"MOSS_TRANSCODE_MAX_CONCURRENT":-1}`, "invalid_value", "reason"},
 		{"bad duration", `{"MOSS_PLAYBACK_LINK_TTL":"soon"}`, "invalid_value", "reason"},
 		{"relative work dir", `{"MOSS_TRANSCODE_WORK_DIR":"cache"}`, "invalid_value", "reason"},
 		{"empty work dir", `{"MOSS_TRANSCODE_WORK_DIR":""}`, "invalid_value", "reason"},
@@ -234,27 +234,27 @@ func TestPatchConfigRejectsAndChangesNothing(t *testing.T) {
 	// One bad value rejects the whole patch.
 	srv, _ := newServer(t)
 	rec, _ := do(t, srv, "PATCH", "/api/v1/admin/config",
-		`{"MOSS_JOB_CONCURRENCY":9,"MOSS_LOG_LEVEL":"loud"}`)
+		`{"MOSS_TRANSCODE_MAX_CONCURRENT":9,"MOSS_LOG_LEVEL":"loud"}`)
 	if rec.Code != http.StatusBadRequest {
 		t.Fatalf("all-or-nothing PATCH = %d: %s", rec.Code, rec.Body.String())
 	}
-	concurrency := settingByKey(t, srv, "MOSS_JOB_CONCURRENCY")
-	if concurrency["value"] != float64(2) || concurrency["source"] != "default" {
-		t.Errorf("rejected patch changed MOSS_JOB_CONCURRENCY: %v", concurrency)
+	concurrency := settingByKey(t, srv, "MOSS_TRANSCODE_MAX_CONCURRENT")
+	if concurrency["value"] != float64(2) || concurrency["source"] != "env" {
+		t.Errorf("rejected patch changed MOSS_TRANSCODE_MAX_CONCURRENT: %v", concurrency)
 	}
 }
 
 func TestResetControlRestoresConfig(t *testing.T) {
 	srv, _ := newServer(t)
-	do(t, srv, "PATCH", "/api/v1/admin/config", `{"MOSS_JOB_CONCURRENCY":7}`)
-	if item := settingByKey(t, srv, "MOSS_JOB_CONCURRENCY"); item["value"] != float64(7) {
-		t.Fatalf("MOSS_JOB_CONCURRENCY = %v, want 7", item["value"])
+	do(t, srv, "PATCH", "/api/v1/admin/config", `{"MOSS_TRANSCODE_MAX_CONCURRENT":7}`)
+	if item := settingByKey(t, srv, "MOSS_TRANSCODE_MAX_CONCURRENT"); item["value"] != float64(7) {
+		t.Fatalf("MOSS_TRANSCODE_MAX_CONCURRENT = %v, want 7", item["value"])
 	}
 	if rec, _ := do(t, srv, "POST", "/__mock/reset", ""); rec.Code != http.StatusOK {
 		t.Fatalf("reset = %d: %s", rec.Code, rec.Body.String())
 	}
-	if item := settingByKey(t, srv, "MOSS_JOB_CONCURRENCY"); item["value"] != float64(2) {
-		t.Errorf("after reset MOSS_JOB_CONCURRENCY = %v, want 2", item["value"])
+	if item := settingByKey(t, srv, "MOSS_TRANSCODE_MAX_CONCURRENT"); item["value"] != float64(2) {
+		t.Errorf("after reset MOSS_TRANSCODE_MAX_CONCURRENT = %v, want 2", item["value"])
 	}
 }
 

@@ -50,18 +50,34 @@ func TestGetConfigListsEverySetting(t *testing.T) {
 	api.Handle(h.get, nil).ServeHTTP(rec, req)
 
 	items := configResponse(t, rec.Body.Bytes(), rec.Code)
-	if len(items) != 36 {
-		t.Fatalf("got %d settings, want 36", len(items))
+	// 34 settings before the scheduler, plus its five (lane sizes and aging),
+	// plus the six retention and TMDB limiter settings.
+	if len(items) != 45 {
+		t.Fatalf("got %d settings, want 45", len(items))
+	}
+	for _, key := range []string{
+		"MOSS_TASK_WORKERS", "MOSS_TASK_DISK_SLOTS", "MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS", "MOSS_TASK_AGE_AFTER",
+		"MOSS_JOB_KEEP", "MOSS_JOB_MAX_AGE", "MOSS_JOB_LOG_MAX_AGE",
+		"MOSS_TMDB_RATE", "MOSS_TMDB_BURST", "MOSS_TMDB_TASK_SHARE",
+	} {
+		item := findSetting(items, key)
+		if item == nil {
+			t.Errorf("%s missing", key)
+			continue
+		}
+		if item["writable"] != true || item["restart_required"] != false || item["page"] != "jobs" && item["page"] != "metadata" {
+			t.Errorf("%s = %v, want writable, live, on the jobs or metadata page", key, item)
+		}
 	}
 
-	concurrency := findSetting(items, "MOSS_JOB_CONCURRENCY")
-	if concurrency == nil {
-		t.Fatal("MOSS_JOB_CONCURRENCY missing")
+	maxStreams := findSetting(items, "MOSS_TRANSCODE_MAX_STREAMS")
+	if maxStreams == nil {
+		t.Fatal("MOSS_TRANSCODE_MAX_STREAMS missing")
 	}
-	if concurrency["value"] != float64(2) || concurrency["source"] != "default" ||
-		concurrency["writable"] != true || concurrency["restart_required"] != false ||
-		concurrency["minimum"] != float64(1) || concurrency["type"] != "integer" {
-		t.Errorf("concurrency = %v", concurrency)
+	if maxStreams["value"] != float64(0) || maxStreams["source"] != "default" ||
+		maxStreams["writable"] != true || maxStreams["restart_required"] != false ||
+		maxStreams["minimum"] != float64(0) || maxStreams["type"] != "integer" {
+		t.Errorf("max streams = %v", maxStreams)
 	}
 
 	logLevel := findSetting(items, "MOSS_LOG_LEVEL")
@@ -100,7 +116,7 @@ func TestPatchConfigFromNonLoopbackIsForbidden(t *testing.T) {
 	h, store, applier := newTestHandler(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("PATCH", "/api/v1/admin/config",
-		strings.NewReader(`{"MOSS_JOB_CONCURRENCY":3}`))
+		strings.NewReader(`{"MOSS_TRANSCODE_MAX_STREAMS":3}`))
 	req.RemoteAddr = "203.0.113.9:1234"
 	api.Handle(h.patch, nil).ServeHTTP(rec, req)
 
@@ -138,26 +154,26 @@ func TestPatchConfigFromLoopbackApplies(t *testing.T) {
 	h, store, applier := newTestHandler(t)
 	rec := httptest.NewRecorder()
 	req := httptest.NewRequest("PATCH", "/api/v1/admin/config",
-		strings.NewReader(`{"MOSS_JOB_CONCURRENCY":4,"MOSS_LOG_LEVEL":null}`))
+		strings.NewReader(`{"MOSS_TRANSCODE_MAX_STREAMS":4,"MOSS_LOG_LEVEL":null}`))
 	req.RemoteAddr = "127.0.0.1:5555"
 	api.Handle(h.patch, nil).ServeHTTP(rec, req)
 
 	items := configResponse(t, rec.Body.Bytes(), rec.Code)
-	if got := findSetting(items, "MOSS_JOB_CONCURRENCY"); got["value"] != float64(4) || got["source"] != "stored" {
-		t.Errorf("concurrency after patch = %v", got)
+	if got := findSetting(items, "MOSS_TRANSCODE_MAX_STREAMS"); got["value"] != float64(4) || got["source"] != "stored" {
+		t.Errorf("max streams after patch = %v", got)
 	}
-	if store.values["MOSS_JOB_CONCURRENCY"] != "4" {
+	if store.values["MOSS_TRANSCODE_MAX_STREAMS"] != "4" {
 		t.Errorf("store = %v", store.values)
 	}
-	if applier.jobConcurrency != 4 {
-		t.Errorf("live concurrency = %d, want 4", applier.jobConcurrency)
+	if applier.maxStreams != 4 {
+		t.Errorf("live max streams = %d, want 4", applier.maxStreams)
 	}
 }
 
 func TestPatchConfigRejectsInvalidJSON(t *testing.T) {
 	h, _, _ := newTestHandler(t)
 	rec := httptest.NewRecorder()
-	req := httptest.NewRequest("PATCH", "/api/v1/admin/config", strings.NewReader(`{"MOSS_JOB_CONCURRENCY":`))
+	req := httptest.NewRequest("PATCH", "/api/v1/admin/config", strings.NewReader(`{"MOSS_TRANSCODE_MAX_STREAMS":`))
 	req.RemoteAddr = "127.0.0.1:5555"
 	api.Handle(h.patch, nil).ServeHTTP(rec, req)
 	if rec.Code != http.StatusBadRequest {

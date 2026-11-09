@@ -279,3 +279,28 @@ func TestMiddlewareTracksInFlight(t *testing.T) {
 		t.Errorf("in flight after the request:\n%s", out)
 	}
 }
+
+func TestGaugeFuncReadsAtScrapeTimeSortedByLabel(t *testing.T) {
+	r := newTestRegistry()
+	used := map[string]float64{"tmdb": 0, "disk": 2.5}
+	r.NewGaugeFunc("app_lane_used", "Lane slots in use.", "lane", func() map[string]float64 { return used })
+
+	want := "# HELP app_lane_used Lane slots in use.\n# TYPE app_lane_used gauge\n" +
+		"app_lane_used{lane=\"disk\"} 2.5\napp_lane_used{lane=\"tmdb\"} 0\n"
+	if got := expose(t, r); got != want {
+		t.Errorf("exposition =\n%s\nwant\n%s", got, want)
+	}
+	used["tmdb"] = 1
+	if got := expose(t, r); !strings.Contains(got, "app_lane_used{lane=\"tmdb\"} 1\n") {
+		t.Errorf("a later scrape did not read the new value:\n%s", got)
+	}
+}
+
+func TestGaugeFuncWithNoSamplesWritesOnlyHeader(t *testing.T) {
+	r := newTestRegistry()
+	r.NewGaugeFunc("app_none", "None.", "x", func() map[string]float64 { return nil })
+	want := "# HELP app_none None.\n# TYPE app_none gauge\n"
+	if got := expose(t, r); got != want {
+		t.Errorf("exposition = %q, want %q", got, want)
+	}
+}

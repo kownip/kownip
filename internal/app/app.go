@@ -11,6 +11,7 @@ import (
 	"log/slog"
 	"os"
 	"strings"
+	"sync"
 	"sync/atomic"
 	"time"
 
@@ -26,8 +27,8 @@ import (
 	"github.com/kownip/moss/internal/catalog/search"
 	"github.com/kownip/moss/internal/platform/config"
 	"github.com/kownip/moss/internal/platform/db"
-	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/metrics"
+	"github.com/kownip/moss/internal/platform/tasks"
 	"github.com/kownip/moss/internal/playback/activity"
 	"github.com/kownip/moss/internal/playback/admission"
 	"github.com/kownip/moss/internal/playback/mediabytes"
@@ -64,13 +65,18 @@ type App struct {
 	// Access holds roles and library grants.
 	Access *access.Service
 	Engine vodengine.Engine
-	Jobs   *jobs.Runner
 	// Search is the in-app search index over the catalog; Online asks the
 	// metadata providers for titles no library holds.
-	Search   *search.Index
-	Online   *search.Online
-	Scans    *scan.Manager
-	Metadata *metadata.Manager
+	Search *search.Index
+	Online *search.Online
+	// Tasks runs the background work (scan, probe; metadata and reindex
+	// later). New starts it and Close stops it. Scans starts scan jobs.
+	Tasks *tasks.Scheduler
+	Scans *scan.Starter
+	// Metadata starts library and per-title metadata work; Reindex rebuilds the
+	// search index as a job.
+	Metadata *metadata.Tasks
+	Reindex  *search.Starter
 	// Signer issues and verifies the tokens in /video links; the link lifetime
 	// is read at issue time from playbackTTL.
 	Signer   *signedlink.Signer
@@ -89,8 +95,7 @@ type App struct {
 	// Activity records what the vod engine serves and loads. It is always set,
 	// even when the engine is injected and produces no events.
 	Activity *activity.Recorder
-	// Metrics holds the process counters served at GET /metrics. The job
-	// metrics are fed by Jobs as jobs finish.
+	// Metrics holds the process counters served at GET /metrics.
 	Metrics *metrics.Registry
 	// MediaBytes counts the media bytes the /video/ handler writes. The
 	// metrics endpoint reports the same total as moss_media_bytes_sent_total.
@@ -115,10 +120,13 @@ type App struct {
 	// StartedAt is when this App was built; the dashboard reports uptime from it.
 	StartedAt time.Time
 
+	taskLive      *taskSettings
 	ownsEngine    bool
 	stopScheduler func()
 	stopSampler   func()
 	stopSweep     func()
+	stopTasks     func()
+	stopScanTimer func()
 	playbackTTL   atomic.Int64 // nanoseconds; read at link issue time
 }
 
@@ -132,13 +140,6 @@ type MetadataProviderInfo struct {
 // then wires the catalog, the scanner and the metadata service. It validates
 // cfg, so callers need not.
 func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
-	// A hand-built Config may leave the zero value; config.Load always sets it.
-	if cfg.JobConcurrency == 0 {
-		cfg.JobConcurrency = config.DefaultJobConcurrency
-	}
-	if cfg.JobLogEntries == 0 {
-		cfg.JobLogEntries = config.DefaultJobLogEntries
-	}
 	if err := cfg.Validate(); err != nil {
 		return nil, err
 	}
@@ -276,15 +277,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		engine, ownsEngine = built, true
 	}
 
-	runner := jobs.NewRunner()
-	runner.MaxRunningPerKind = cfg.JobConcurrency
-	runner.MaxLogEntries = cfg.JobLogEntries
-	runner.Logger = logger
-	runner.OnFinish = recordJobs(registry)
-
 	scanner := scan.New(store, engine)
-	scanner.Logger = logger
 
+	taskLive := newTaskSettings(cfg)
 	// The provider is always registered: without a key it answers
 	// ErrNotConfigured and the service skips it, so no request is ever made.
 	tmdbBase := deps.TMDBBaseURL
@@ -296,6 +291,7 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		BaseURL:  tmdbBase,
 		Language: cfg.MetadataLanguage,
 		Region:   cfg.MetadataCountry,
+		Limiter:  taskLive.limiter,
 	})
 	svc := metadata.NewService(store, []metadata.Provider{provider}, metadata.Config{
 		DataDir: cfg.DataDir,
@@ -304,6 +300,30 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	providerInfos := []MetadataProviderInfo{
 		{Name: provider.Name(), Configured: cfg.TMDBAPIKey.IsSet()},
 	}
+
+	onTaskStart, onTaskFinish := recordTasks(registry)
+	taskSched := tasks.New(tasks.Options{
+		Store:    tasks.NewStore(database),
+		Logger:   logger,
+		Sizes:    taskLive.sizes,
+		AgeAfter: taskLive.ageAfter,
+		OnStart:  onTaskStart,
+		OnFinish: onTaskFinish,
+	})
+	taskLive.sched = taskSched
+	registerLaneGauges(registry, taskSched)
+	scan.Register(taskSched, scanner)
+	metaTasks := metadata.Register(taskSched, svc, metadata.Deps{Feeds: []metadata.ChangesProvider{provider}})
+	search.Register(taskSched, searchIndex)
+	stopSched := startTasks(taskSched, logger)
+	stopTimers := goStop(
+		func(ctx context.Context) { metaTasks.RunTimed(ctx, 0) },
+		func(ctx context.Context) { taskSched.RunPrune(ctx, taskLive.prunePolicy) },
+	)
+	stopTasks := func() { stopTimers(); stopSched() }
+	scans := scan.NewStarter(taskSched, store)
+	// Timed scans start at the normal level; a metadata refresh stays manual.
+	stopScanTimer := scan.NewTimer(store, scans, logger).Start(context.Background())
 
 	signer, err := signedlink.New(cfg.SigningKey)
 	if err != nil {
@@ -319,11 +339,6 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	searchPolicy.Store(&search.OnlinePolicy{UsersAllowed: !cfg.SearchOnlineUsersDenied, PerMinute: cfg.SearchOnlinePerMinute})
 	online := search.NewOnline(searchIndex, store, onlineProviders([]metadata.Provider{provider}),
 		func() search.OnlinePolicy { return *searchPolicy.Load() })
-
-	scans := scan.NewManager(scanner, runner)
-
-	// Periodic rescans only start scans; a metadata refresh stays manual.
-	stopScheduler := scan.NewScheduler(store, scans, logger).Start(context.Background())
 
 	stopSampler := sampler.Start(context.Background())
 
@@ -347,18 +362,20 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	libraryScanInterval.Store(int64(config.ScanIntervalSeconds(cfg.LibraryScanInterval)))
 
 	a := &App{
-		Config:   cfg,
-		Logger:   logger,
-		DB:       database,
-		Store:    store,
-		Users:    userService,
-		Access:   accessService,
-		Engine:   engine,
-		Jobs:     runner,
-		Search:   searchIndex,
-		Online:   online,
-		Scans:    scans,
-		Metadata: metadata.NewManager(svc, runner),
+		Config: cfg,
+		Logger: logger,
+		DB:     database,
+		Store:  store,
+		Users:  userService,
+		Access: accessService,
+		Engine: engine,
+		Search: searchIndex,
+		Online: online,
+		Tasks:  taskSched,
+		Scans:  scans,
+
+		Metadata: metaTasks,
+		Reindex:  search.NewStarter(taskSched),
 
 		Signer:              signer,
 		Progress:            progress.NewStore(database, nil),
@@ -377,20 +394,23 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 		MetadataProviders: providerInfos,
 		StartedAt:         time.Now().UTC(),
 
-		ownsEngine:    ownsEngine,
-		stopScheduler: stopScheduler,
-		stopSampler:   stopSampler,
-		stopSweep:     stopSweep,
+		ownsEngine:  ownsEngine,
+		taskLive:    taskLive,
+		stopSampler: stopSampler,
+		stopSweep:   stopSweep,
+
+		stopTasks:     stopTasks,
+		stopScanTimer: stopScanTimer,
 	}
 	a.playbackTTL.Store(int64(ttl))
 	a.Settings = settings.NewService(envCfg, settingsStore, settingsApplier{
-		runner:  runner,
 		limiter: limit,
 		level:   levelVar,
 		ttl:     &a.playbackTTL,
 		search:  searchIndex,
 		policy:  searchPolicy,
 		maxAge:  metadataMaxAge,
+		tasks:   taskLive,
 
 		thresholds: thresholds,
 		defaults:   playbackDefaults,
@@ -406,16 +426,15 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 }
 
 // settingsApplier applies a stored setting change to the live components. The
-// runner and the admission limiter keep running work; only the next job or
-// stream sees the new cap.
+// admission limiter keeps running work; only the next stream sees the new cap.
 type settingsApplier struct {
-	runner  *jobs.Runner
 	limiter *admission.Limiter
 	level   *slog.LevelVar
 	ttl     *atomic.Int64
 	search  *search.Index
 	policy  *atomic.Pointer[search.OnlinePolicy]
 	maxAge  *atomic.Int64
+	tasks   *taskSettings
 
 	thresholds *progress.Thresholds
 	defaults   *selection.DefaultsHolder
@@ -571,10 +590,6 @@ func (o onlineProvider) Search(ctx context.Context, kind, query string, year int
 	return out, nil
 }
 
-func (a settingsApplier) SetJobConcurrency(n int) { a.runner.SetMaxRunningPerKind(n) }
-
-func (a settingsApplier) SetJobLogEntries(n int) { a.runner.SetMaxLogEntries(n) }
-
 func (a settingsApplier) SetLogLevel(level slog.Level) { a.level.Set(level) }
 
 func (a settingsApplier) SetTranscodeMaxStreams(n int) { a.limiter.SetMaxStreams(n) }
@@ -670,14 +685,14 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 	return engine, nil
 }
 
-// Close stops running jobs, waits for them, closes the engine if App built it,
-// then the activity recorder and the database. The recorder goes first after
-// the engine so hooks fired during engine shutdown still land.
+// Close closes the engine if App built it, then the activity recorder and the
+// database. The recorder goes first after the engine so hooks fired during
+// engine shutdown still land.
 func (a *App) Close() error {
 	a.stopSampler()
 	a.stopSweep()
-	a.stopScheduler()
-	a.Jobs.Close()
+	a.stopScanTimer()
+	a.stopTasks()
 	var engineErr error
 	if a.ownsEngine {
 		engineErr = a.Engine.Close()
@@ -685,20 +700,38 @@ func (a *App) Close() error {
 	return errors.Join(engineErr, a.Activity.Close(), a.DB.Close())
 }
 
-// Busy reports whether a scan or metadata refresh is queued, running or paused
-// for the library, so it is not deleted underneath the job.
-func (a *App) Busy(libraryID string) bool {
-	if j, ok := a.Scans.Latest(libraryID); ok && activeState(j.State) {
-		return true
+// startTasks runs the scheduler until the returned stop is called, which
+// interrupts running tasks (they return to pending) and waits for them.
+func startTasks(s *tasks.Scheduler, log *slog.Logger) func() {
+	ctx, cancel := context.WithCancel(context.Background())
+	done := make(chan struct{})
+	go func() {
+		defer close(done)
+		if err := s.Run(ctx); err != nil {
+			log.Error("tasks: scheduler stopped", "error", err)
+		}
+	}()
+	var once sync.Once
+	return func() {
+		once.Do(func() {
+			cancel()
+			s.Close()
+			<-done
+		})
 	}
-	if j, ok := a.Metadata.Latest(libraryID); ok && activeState(j.State) {
-		return true
-	}
-	return false
 }
 
-func activeState(state jobs.State) bool {
-	return state == jobs.StateQueued || state == jobs.StateRunning || state == jobs.StatePaused
+// Busy reports whether a scan or metadata job is queued, running or paused for
+// the library, so it is not deleted underneath the job. A scheduler error
+// counts as busy: the delete is refused rather than risked.
+func (a *App) Busy(libraryID string) bool {
+	for _, kind := range []string{scan.JobKind, metadata.JobKind} {
+		_, active, err := a.Tasks.Store().ActiveJob(context.Background(), kind, libraryID)
+		if err != nil || active {
+			return true
+		}
+	}
+	return false
 }
 
 // titleSweepEvery is how often expired provider data is swept; the first

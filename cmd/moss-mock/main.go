@@ -1,6 +1,7 @@
 // Command moss-mock runs a fake moss media server. It serves the same /api/v1
 // contract as the real server from deterministic in-memory fixtures, for UI
-// development and debugging. It never opens a database or a library root and
+// development and debugging. It never opens the real database or a library root;
+// its jobs run on the real task scheduler over an in-memory database. It
 // is not linked into cmd/moss.
 package main
 
@@ -35,6 +36,7 @@ func run(args []string) error {
 	}
 	state := fixtures.Generate(cfg.fixtures)
 	srv := server.New(state, slog.Default())
+	defer srv.Close()
 	if cfg.fixtures.Scenario != "healthy" {
 		if err := srv.SetScenario(cfg.fixtures.Scenario); err != nil {
 			return err
@@ -42,8 +44,7 @@ func run(args []string) error {
 	}
 
 	slog.Info("!!! MOCK SERVER — fake data only, not the real moss !!!",
-		"addr", cfg.addr, "seed", cfg.fixtures.Seed, "scenario", srv.CurrentScenario(),
-		"speed", srv.Speed())
+		"addr", cfg.addr, "seed", cfg.fixtures.Seed, "scenario", srv.CurrentScenario())
 	slog.Info("mock routes ready", "images", "/images/", "video", "/video/", "api", "/api/v1/", "controls", "/__mock/")
 
 	mux := http.NewServeMux()
@@ -74,17 +75,12 @@ func loadConfig(args []string) (config, error) {
 	if err != nil {
 		return config{}, err
 	}
-	speed, err := envFloat("MOSS_MOCK_SPEED", 1)
-	if err != nil {
-		return config{}, err
-	}
 	scenario := envString("MOSS_MOCK_SCENARIO", "healthy")
 
 	fs := flag.NewFlagSet("moss-mock", flag.ContinueOnError)
 	fs.SetOutput(os.Stderr)
 	fs.StringVar(&addr, "addr", addr, "listen address")
 	fs.Int64Var(&seed, "seed", seed, "fixture seed")
-	fs.Float64Var(&speed, "speed", speed, "multiplier for fake durations")
 	fs.StringVar(&scenario, "scenario", scenario, "behaviour preset: "+strings.Join(server.ScenarioNames(), ", "))
 	libraries := fs.Int("libraries", defaultLibraries, "number of generated libraries")
 	items := fs.Int("items-per-library", defaultItemsPerLibrary, "movies or series per library")
@@ -98,7 +94,6 @@ func loadConfig(args []string) (config, error) {
 			Libraries:       *libraries,
 			ItemsPerLibrary: *items,
 			Scenario:        scenario,
-			Speed:           speed,
 		},
 	}, nil
 }
@@ -116,18 +111,6 @@ func envInt(name string, fallback int64) (int64, error) {
 		return fallback, nil
 	}
 	n, err := strconv.ParseInt(v, 10, 64)
-	if err != nil {
-		return 0, fmt.Errorf("moss-mock: %s: %w", name, err)
-	}
-	return n, nil
-}
-
-func envFloat(name string, fallback float64) (float64, error) {
-	v := os.Getenv(name)
-	if v == "" {
-		return fallback, nil
-	}
-	n, err := strconv.ParseFloat(v, 64)
 	if err != nil {
 		return 0, fmt.Errorf("moss-mock: %s: %w", name, err)
 	}

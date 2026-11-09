@@ -21,7 +21,7 @@ func userSettingEntries() []registry.Entry {
 }
 
 // adminSearchSources wires the admin search to the admin settings and pages
-// registries, the catalog's files, the accounts and the job runner.
+// registries, the catalog's files and the accounts.
 func adminSearchSources(a *app.App) adminsearch.Sources {
 	var settingEntries []registry.Entry
 	for _, s := range config.Settings() {
@@ -65,14 +65,6 @@ func adminSearchSources(a *app.App) adminsearch.Sources {
 				out = append(out, adminsearch.Role{ID: r.ID, Name: r.Name})
 			}
 			return out, nil
-		},
-		Jobs: func() []adminsearch.Job {
-			jobs := a.Jobs.List()
-			out := make([]adminsearch.Job, 0, len(jobs))
-			for _, j := range jobs {
-				out = append(out, adminsearch.Job{ID: j.ID, Kind: j.Kind, Key: j.Key, State: string(j.State), CreatedAt: j.CreatedAt})
-			}
-			return out
 		},
 		LibraryName: func(ctx context.Context, id string) string {
 			lib, err := a.Store.GetLibrary(ctx, id)

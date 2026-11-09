@@ -15,7 +15,6 @@ import (
 	"github.com/kownip/moss/internal/catalog"
 	libapi "github.com/kownip/moss/internal/catalog/libraries"
 	"github.com/kownip/moss/internal/platform/api"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 const (
@@ -64,8 +63,9 @@ type Sources struct {
 	LibraryCounts func(ctx context.Context) ([]catalog.LibraryCounts, error)
 	// Server reports the build and start time shown in the server section.
 	Server func() ServerInfo
-	// Jobs lists jobs, newest first.
-	Jobs func() []jobs.Job
+	// Jobs counts the jobs by state and lists up to recent of them, newest
+	// first, from the task scheduler. Nil omits the section.
+	Jobs func(ctx context.Context, recent int) (JobsSummary, error)
 	// Activity returns up to limit recent events, newest first, and the
 	// number of events that fell out of the ring. Each event is marshalled as is.
 	Activity func(limit int) (events []any, dropped int64)
@@ -104,11 +104,18 @@ type healthJSON struct {
 // libraryJSON has the wire shape of the libraries endpoint.
 type libraryJSON = libapi.LibraryJSON
 
+// JobsSummary is the dashboard's view of the scheduler's jobs. Recent holds
+// the jobs as the jobs endpoint renders them, so both stay in step.
+type JobsSummary struct {
+	Running, Paused, Queued int
+	Recent                  []any
+}
+
 type jobsJSON struct {
-	Running int        `json:"running"`
-	Paused  int        `json:"paused"`
-	Queued  int        `json:"queued"`
-	Recent  []jobs.Job `json:"recent"`
+	Running int   `json:"running"`
+	Paused  int   `json:"paused"`
+	Queued  int   `json:"queued"`
+	Recent  []any `json:"recent"`
 }
 
 type libraryCountJSON struct {
@@ -257,22 +264,18 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 		resp.Libraries = &items
 	}
 
-	all := h.src.Jobs()
-	running := 0
-	for _, j := range all {
-		if j.State == jobs.StateRunning {
-			running++
+	if h.src.Jobs != nil {
+		sum, err := h.src.Jobs(r.Context(), jobCount)
+		if err != nil {
+			h.warn("dashboard: jobs", "error", err)
+			resp.Unavailable = append(resp.Unavailable, sectionJobs)
+		} else {
+			recent := sum.Recent
+			if recent == nil {
+				recent = []any{}
+			}
+			resp.Jobs = &jobsJSON{Running: sum.Running, Paused: sum.Paused, Queued: sum.Queued, Recent: recent}
 		}
-	}
-	recent := all
-	if len(recent) > jobCount {
-		recent = recent[:jobCount]
-	}
-	resp.Jobs = &jobsJSON{
-		Running: running,
-		Paused:  jobs.CountPaused(all),
-		Queued:  jobs.CountQueued(all),
-		Recent:  append([]jobs.Job{}, recent...),
 	}
 
 	events, dropped := h.src.Activity(activityCount)

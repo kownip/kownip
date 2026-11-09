@@ -13,11 +13,13 @@ import (
 
 // --- series ------------------------------------------------------------
 
-// seriesCols lists every series column read by scanSeries, in scan order.
+// seriesCols lists the series columns written on insert.
 const seriesCols = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, " +
 	"original_title, original_language, first_air_date, status, overview, tagline, homepage, " +
 	"content_rating, adult, ratings, genres, keywords, production_companies, production_countries, " +
 	"spoken_languages, networks, locked_fields, metadata_updated_at"
+
+const seriesSelectCols = seriesCols + ", metadata_id"
 
 func scanSeries(row scanner) (Series, error) {
 	var (
@@ -28,16 +30,17 @@ func scanSeries(row scanner) (Series, error) {
 		stat, overview, tagline, homepage sql.NullString
 		rating, ratings, genres, keywords sql.NullString
 		companies, countries, languages   sql.NullString
-		networks, locked                  sql.NullString
+		networks, locked, metadataID      sql.NullString
 	)
 	err := row.Scan(&ser.ID, &ser.LibraryID, &ser.Title, &ser.SortTitle, &year, &ser.MatchStatus, &added, &updated,
 		&origTitle, &origLang, &firstAir, &stat, &overview, &tagline, &homepage,
 		&rating, &ser.Adult, &ratings, &genres, &keywords, &companies, &countries,
-		&languages, &networks, &locked, &meta)
+		&languages, &networks, &locked, &meta, &metadataID)
 	if err != nil {
 		return ser, err
 	}
 	ser.Year = int(year.Int64)
+	ser.MetadataID = metadataID.String
 	ser.AddedAt = time.UnixMilli(added)
 	ser.UpdatedAt = time.UnixMilli(updated)
 	ser.OriginalTitle, ser.OriginalLanguage, ser.FirstAirDate = origTitle.String, origLang.String, firstAir.String
@@ -96,7 +99,7 @@ func (s *Store) CreateSeries(ctx context.Context, ser *Series) error {
 
 func (s *Store) GetSeries(ctx context.Context, id string) (Series, error) {
 	ser, err := scanSeries(s.conn.QueryRowContext(ctx,
-		s.q("SELECT "+seriesCols+" FROM series WHERE id = ?"), id))
+		s.q("SELECT "+seriesSelectCols+" FROM series WHERE id = ?"), id))
 	if errors.Is(err, sql.ErrNoRows) {
 		return Series{}, ErrNotFound
 	}
@@ -109,7 +112,7 @@ func (s *Store) GetSeries(ctx context.Context, id string) (Series, error) {
 // FindSeries returns the oldest series in the library with the same title
 // (case-insensitive) and year; year 0 matches series without a year.
 func (s *Store) FindSeries(ctx context.Context, libraryID, title string, year int) (Series, error) {
-	query := "SELECT " + seriesCols + " FROM series WHERE library_id = ? AND LOWER(title) = LOWER(?)"
+	query := "SELECT " + seriesSelectCols + " FROM series WHERE library_id = ? AND LOWER(title) = LOWER(?)"
 	args := []any{libraryID, title}
 	if year == 0 {
 		query += " AND year IS NULL"
@@ -130,7 +133,7 @@ func (s *Store) FindSeries(ctx context.Context, libraryID, title string, year in
 
 // ListSeries returns every series of the library ordered by sort title, then id.
 func (s *Store) ListSeries(ctx context.Context, libraryID string) ([]Series, error) {
-	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+seriesCols+
+	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+seriesSelectCols+
 		" FROM series WHERE library_id = ? ORDER BY "+s.sortCol()+", id"), libraryID)
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list series: %w", err)
@@ -175,7 +178,7 @@ func (s *Store) ListSeriesPage(ctx context.Context, q SeriesQuery) ([]SeriesList
 	if q.Limit <= 0 {
 		return nil, nil
 	}
-	query := "SELECT " + seriesCols + `,
+	query := "SELECT " + seriesSelectCols + `,
 		EXISTS (SELECT 1 FROM episodes e
 			JOIN video_files f ON f.owner_id = e.id
 			WHERE e.series_id = series.id AND f.owner_kind = ?

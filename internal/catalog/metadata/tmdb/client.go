@@ -38,6 +38,10 @@ type Config struct {
 	HTTPClient *http.Client   // default: 15s timeout
 	Language   string         // default "en-US"
 	Region     string         // ISO 3166-1, default "US"; used to pick the certification
+	// Limiter holds requests back to the configured rate (Q15); nil means no
+	// limit. Requests whose ctx carries metadata.WithTaskTraffic use the
+	// task share.
+	Limiter *Limiter
 }
 
 // Client implements metadata.Provider.
@@ -48,6 +52,7 @@ type Client struct {
 	language string
 	region   string
 	backoff  time.Duration // base delay between 5xx retries
+	limiter  *Limiter
 
 	cfgMu sync.Mutex
 	imgs  *imageConfig // cached /configuration; only set on success
@@ -67,6 +72,7 @@ func New(cfg Config) *Client {
 		language:  cfg.Language,
 		region:    cfg.Region,
 		backoff:   defaultBackoff,
+		limiter:   cfg.Limiter,
 		overviews: map[int]string{},
 	}
 	if c.base == "" {
@@ -116,13 +122,21 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 		if bearer {
 			req.Header.Set("Authorization", "Bearer "+key)
 		}
+		if c.limiter != nil {
+			if err := c.limiter.Wait(ctx, metadata.IsTaskTraffic(ctx)); err != nil {
+				return nil, err
+			}
+		}
 		resp, err := c.hc.Do(req)
 		if err != nil {
 			var ue *url.Error
 			if errors.As(err, &ue) {
 				err = ue.Err
 			}
-			return nil, fmt.Errorf("tmdb: GET %s: %w", path, err)
+			if ctx.Err() != nil {
+				return nil, fmt.Errorf("tmdb: GET %s: %w", path, err)
+			}
+			return nil, fmt.Errorf("tmdb: GET %s: %w: %w", path, metadata.ErrUnavailable, err)
 		}
 		body, rerr := io.ReadAll(io.LimitReader(resp.Body, maxBody+1))
 		resp.Body.Close()
@@ -150,6 +164,8 @@ func (c *Client) get(ctx context.Context, path string, q url.Values) ([]byte, er
 			if err := sleep(ctx, c.backoff*time.Duration(n5xx)); err != nil {
 				return nil, err
 			}
+		case sc == http.StatusTooManyRequests || sc >= 500:
+			return nil, fmt.Errorf("tmdb: GET %s: HTTP %d: %w", path, sc, metadata.ErrUnavailable)
 		default:
 			return nil, fmt.Errorf("tmdb: GET %s: HTTP %d", path, sc)
 		}

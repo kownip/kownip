@@ -15,6 +15,7 @@ import (
 type seriesListItem struct {
 	Kind          string    `json:"kind"`
 	ID            string    `json:"id"`
+	MetadataID    *string   `json:"metadata_id"`
 	LibraryID     string    `json:"library_id"`
 	Title         string    `json:"title"`
 	Year          int       `json:"year,omitempty"`
@@ -36,6 +37,9 @@ func toSeriesListItem(s catalog.SeriesListing) seriesListItem {
 		Genres:        nonNil(s.Genres),
 		Playable:      s.Playable,
 		AddedAt:       s.AddedAt,
+	}
+	if s.MetadataID != "" {
+		item.MetadataID = &s.MetadataID
 	}
 	if s.HasPoster {
 		item.PosterURL = seriesPosterURL(s.ID)

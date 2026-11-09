@@ -3,8 +3,9 @@
 // can be developed and debugged without a database, a library or a media
 // engine behind it.
 //
-// It deliberately imports no feature package: the mock never touches the real
-// database, catalog or playback paths.
+// Jobs run on the real task scheduler (internal/platform/tasks) with fake
+// handlers, over an in-memory database of their own. The mock never touches
+// the real database, catalog or playback paths.
 package server
 
 import (
@@ -15,13 +16,11 @@ import (
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
-	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 // SpecVersion is info.version of api/openapi.yaml, the contract this mock
 // serves.
-const SpecVersion = "0.33.0"
+const SpecVersion = "0.34.0"
 
 // Server is the mock HTTP handler.
 type Server struct {
@@ -37,25 +36,15 @@ type Server struct {
 	base     fixtures.Config
 	scenario string
 	view     scenarioView
-	// stateSince is guarded by jobMu: live jobs older than it belong to a
-	// scenario the server has left behind.
-	stateSince time.Time
-
 	// settings is the fake settings state, rebuilt when the scenario changes.
 	settings mockSettings
+	// be is the task scheduler and its job routes, rebuilt with the scenario.
+	be *backend
 
 	// prefs holds the saved preferences by key. The mock has one person, so
 	// there is no per-user split; it lives for the process, not the scenario.
 	prefMu sync.Mutex
 	prefs  map[string]storedPreference
-
-	// Jobs run on the real runner with fake functions, so queueing, pausing
-	// and streaming behave exactly as in moss.
-	runner  *jobs.Runner
-	history []fixtures.Job // seeded completed jobs, replaced when the scenario changes
-	jobMu   sync.RWMutex   // guards speed, scripts and history
-	speed   float64
-	scripts map[string]Script
 }
 
 // scenarioView is the dashboard data a scenario overrides.
@@ -71,52 +60,26 @@ type scenarioView struct {
 // may be nil, which suppresses internal-error logging.
 func New(state *fixtures.State, log *slog.Logger) *Server {
 	s := &Server{
-		state:      state,
-		log:        log,
-		base:       state.Config,
-		startedAt:  time.Now(),
-		stateSince: time.Now(),
-		history:    append([]fixtures.Job(nil), state.Jobs...),
-		speed:      state.Config.Speed,
-		scripts:    map[string]Script{},
-	}
-	if s.speed <= 0 {
-		s.speed = 1
+		state:     state,
+		log:       log,
+		base:      state.Config,
+		startedAt: time.Now(),
 	}
 	sc, err := lookupScenario(state.Config.Scenario)
 	if err != nil {
 		sc = scenarios[0]
 	}
 	s.setScenarioLocked(sc)
-	jobLog := log
-	if jobLog == nil {
-		jobLog = slog.New(slog.DiscardHandler)
+	be, err := newBackend(s, state, sc)
+	if err != nil {
+		panic(err) // an in-memory database that will not open leaves nothing to serve
 	}
-	s.runner = jobs.NewRunner()
-	s.runner.MaxRunningPerKind = config.DefaultJobConcurrency
-	s.runner.MaxLogEntries = config.DefaultJobLogEntries
-	s.runner.Logger = jobLog
-	// A finished scan moves the library's last_scan_at, like a real one.
-	s.runner.OnFinish = func(job jobs.Job) {
-		if job.Kind != "scan" || job.State != jobs.StateCompleted {
-			return
-		}
-		s.mu.Lock()
-		defer s.mu.Unlock()
-		if lib := s.state.LibraryByID[job.Key]; lib != nil && !job.FinishedAt.IsZero() {
-			finished := job.FinishedAt
-			lib.LastScanAt = &finished
-		}
-	}
+	s.be = be
 	mux := api.NewMux()
 	s.Routes(mux)
 	s.handler = mux
 	return s
 }
-
-// Close stops every queued and running job. It is safe to call more than
-// once but not concurrently with itself.
-func (s *Server) Close() { s.runner.Close() }
 
 // Routes registers every mock route on r. Features share one router so a test
 // can pin the whole surface.
@@ -140,22 +103,10 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries/{id}", api.Handle(s.getLibrary, s.log))
 	r.Handle("PATCH /api/v1/libraries/{id}", api.Handle(s.patchLibrary, s.log))
 	r.Handle("DELETE /api/v1/libraries/{id}", api.Handle(s.deleteLibrary, s.log))
-	r.Handle("POST /api/v1/libraries/{id}/scan", api.Handle(s.startScan, s.log))
-	r.Handle("GET /api/v1/libraries/{id}/scan", api.Handle(s.latestScan, s.log))
-	r.Handle("POST /api/v1/libraries/{id}/metadata/refresh", api.Handle(s.startMetadataRefresh, s.log))
-	r.Handle("GET /api/v1/libraries/{id}/metadata/refresh", api.Handle(s.latestMetadataRefresh, s.log))
-
-	// The real runner serves job logs (JSON and SSE) and control; listing and
-	// lookup merge in the seeded completed history.
-	jobRoutes := api.NewMux()
-	s.runner.Routes(jobRoutes)
-	r.Handle("GET /api/v1/jobs", api.Handle(s.listJobs, s.log))
-	r.Handle("GET /api/v1/jobs/{id}", api.Handle(s.getJob, s.log))
-	r.Handle("GET /api/v1/jobs/{id}/logs", jobRoutes)
-	r.Handle("POST /api/v1/jobs/{id}/cancel", s.jobControl("cancel", jobRoutes))
-	r.Handle("POST /api/v1/jobs/{id}/pause", s.jobControl("pause", jobRoutes))
-	r.Handle("POST /api/v1/jobs/{id}/resume", s.jobControl("resume", jobRoutes))
 	r.Handle("GET /api/v1/activity", api.Handle(s.listActivity, s.log))
+	// Jobs, tasks, the queue and the start routes: the real handlers over the
+	// mock's scheduler (tasks.go).
+	s.registerJobRoutes(r)
 
 	r.Handle("GET /api/v1/titles", api.Handle(s.listAllTitles, s.log))
 	r.Handle("GET /api/v1/rows", api.Handle(s.listRows, s.log))
@@ -174,7 +125,6 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(s.listEpisodes, s.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(s.getEpisode, s.log))
 	r.Handle("GET /api/v1/search", api.Handle(s.search, s.log))
-	r.Handle("POST /api/v1/admin/search/reindex", api.Handle(s.reindexSearch, s.log))
 	r.Handle("GET /api/v1/search/online", api.Handle(s.searchOnline, s.log))
 	r.Handle("GET /api/v1/metadata/{id}", api.Handle(s.getTitleMetadata, s.log))
 	r.Handle("GET /api/v1/me/settings", api.Handle(s.listUserSettings, s.log))
@@ -219,9 +169,10 @@ func (s *Server) Routes(r api.Router) {
 	// Mock-only controls, outside /api/v1 and the reserved prefixes.
 	r.Handle("GET /__mock/", api.Handle(s.controlPage, s.log))
 	r.Handle("POST /__mock/scenario", api.Handle(s.setScenarioControl, s.log))
-	r.Handle("POST /__mock/speed", api.Handle(s.setSpeedControl, s.log))
 	r.Handle("POST /__mock/reset", api.Handle(s.resetControl, s.log))
 	r.Handle("POST /__mock/jobs", api.Handle(s.startControlJob, s.log))
+	r.Handle("POST /__mock/fail", api.Handle(s.failControl, s.log))
+	r.Handle("POST /__mock/pace", api.Handle(s.paceControl, s.log))
 
 	// Anything else under /api/ is a JSON 404, never an HTML page.
 	r.Handle("/api/", api.Handle(func(http.ResponseWriter, *http.Request) error {

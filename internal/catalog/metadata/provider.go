@@ -8,6 +8,7 @@ package metadata
 import (
 	"context"
 	"errors"
+	"time"
 )
 
 var (
@@ -16,7 +17,25 @@ var (
 	// ErrNotConfigured means the provider cannot work, for example because no
 	// API key is set. Callers skip the provider instead of failing.
 	ErrNotConfigured = errors.New("metadata: provider not configured")
+	// ErrUnavailable means the provider could not be reached or is failing
+	// (network error, 5xx, rate limit not lifting). The task scheduler pauses
+	// the provider's lane and retries without using an attempt.
+	ErrUnavailable = errors.New("metadata: provider unavailable")
 )
+
+// ChangesProvider is implemented by providers with a changes feed: what moved
+// at the provider since a date. The timed refresh asks it instead of
+// re-fetching every title (Q23).
+type ChangesProvider interface {
+	Name() string
+	// ChangesWindow is how far back the feed reaches (TMDB: 14 days).
+	ChangesWindow() time.Duration
+	// MovieChanges and SeriesChanges return the provider ids that changed in
+	// [since, until]; since is never older than ChangesWindow before until.
+	// They return ErrNotConfigured when the provider cannot work.
+	MovieChanges(ctx context.Context, since, until time.Time) ([]string, error)
+	SeriesChanges(ctx context.Context, since, until time.Time) ([]string, error)
+}
 
 // Provider is one external metadata source.
 type Provider interface {

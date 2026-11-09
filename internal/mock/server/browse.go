@@ -186,11 +186,12 @@ func (s *Server) titleRowsLocked(r *http.Request, f titleFilter) []mockListing {
 			if f.collection != "" && (m.CollectionID == nil || *m.CollectionID != f.collection) {
 				continue
 			}
+			metadataID := mockMetadataID("movie", m.ID)
 			rows = append(rows, mockListing{
 				id: m.ID, library: m.LibraryID, title: m.Title, release: m.ReleaseDate,
 				added: m.AddedAt, rating: mockRating(m.Ratings),
 				item: fixtures.MovieListItem{
-					Kind: "movie", ID: m.ID, LibraryID: m.LibraryID, Title: m.Title, Year: m.Year,
+					Kind: "movie", ID: m.ID, MetadataID: &metadataID, LibraryID: m.LibraryID, Title: m.Title, Year: m.Year,
 					RuntimeS: m.RuntimeS, ContentRating: m.ContentRating, Genres: nonNil(m.Genres),
 					PosterURL: "/images/movies/" + m.ID + "/poster", Playable: len(m.Files) > 0, AddedAt: m.AddedAt,
 				},
@@ -205,11 +206,12 @@ func (s *Server) titleRowsLocked(r *http.Request, f titleFilter) []mockListing {
 			if f.year != 0 && ser.Year != f.year || f.genre != "" && !slices.Contains(ser.Genres, f.genre) {
 				continue
 			}
+			metadataID := mockMetadataID("series", ser.ID)
 			rows = append(rows, mockListing{
 				id: ser.ID, library: ser.LibraryID, title: ser.Title, release: ser.FirstAirDate,
 				added: ser.AddedAt, rating: mockRating(ser.Ratings),
 				item: fixtures.SeriesListItem{
-					Kind: "series", ID: ser.ID, LibraryID: ser.LibraryID, Title: ser.Title, Year: ser.Year,
+					Kind: "series", ID: ser.ID, MetadataID: &metadataID, LibraryID: ser.LibraryID, Title: ser.Title, Year: ser.Year,
 					ContentRating: ser.ContentRating, Genres: nonNil(ser.Genres),
 					PosterURL: "/images/series/" + ser.ID + "/poster", Playable: true, AddedAt: ser.AddedAt,
 				},

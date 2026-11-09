@@ -3,12 +3,12 @@ package server_test
 import (
 	"context"
 	"encoding/json"
-	"fmt"
 	"mime"
 	"net/http"
 	"net/http/httptest"
 	"strings"
 	"testing"
+	"time"
 
 	"github.com/getkin/kin-openapi/openapi3"
 	"github.com/kownip/moss/internal/mock/fixtures"
@@ -25,6 +25,7 @@ type contractIDs struct {
 	season  string
 	episode string
 	job     string
+	task    string
 }
 
 func loadContractSpec(t *testing.T) *openapi3.T {
@@ -72,9 +73,6 @@ func idsOf(t *testing.T, state *fixtures.State) contractIDs {
 			break
 		}
 	}
-	if len(state.Jobs) > 0 {
-		ids.job = state.Jobs[0].ID
-	}
 	return ids
 }
 
@@ -100,6 +98,8 @@ func urlFor(path string, ids contractIDs) string {
 		return replacer.Replace(strings.Replace(path, "{id}", ids.episode, 1))
 	case strings.HasPrefix(path, "/api/v1/jobs/"):
 		return replacer.Replace(strings.Replace(path, "{id}", ids.job, 1))
+	case strings.HasPrefix(path, "/api/v1/tasks/"):
+		return replacer.Replace(strings.Replace(path, "{id}", ids.task, 1))
 	case strings.HasPrefix(path, "/api/v1/items/"):
 		return replacer.Replace(strings.Replace(path, "{id}", ids.movie, 1))
 	default:
@@ -195,6 +195,9 @@ func validateResponse(t *testing.T, op *openapi3.Operation, rec *httptest.Respon
 			t.Fatalf("%s: response does not match the spec: %v\nbody: %s",
 				op.OperationID, err, rec.Body.String())
 		}
+	case gotType == "text/event-stream":
+		// A stream is checked by content type only; the test ends it by
+		// canceling the request, and a quiet one has sent nothing.
 	case gotType == "text/plain":
 		if err := media.Schema.Value.VisitJSON(rec.Body.String()); err != nil {
 			t.Fatalf("%s: text response does not match the spec: %v", op.OperationID, err)
@@ -213,10 +216,11 @@ func validateResponse(t *testing.T, op *openapi3.Operation, rec *httptest.Respon
 // generic 404 or 405 fails even when that status happens to be documented.
 func TestContractEveryOperationIsServedAndValid(t *testing.T) {
 	doc := loadContractSpec(t)
-	state := fixtures.Generate(fixtures.Config{Seed: 21, Libraries: 4, ItemsPerLibrary: 4, Speed: 1})
+	state := fixtures.Generate(fixtures.Config{Seed: 21, Libraries: 4, ItemsPerLibrary: 4})
 	ids := idsOf(t, state)
 	srv := server.New(state, nil)
 	t.Cleanup(srv.Close)
+	prepareJobs(t, srv, &ids)
 
 	registered := map[string]bool{}
 	for _, route := range srv.Mux().Routes() {
@@ -237,8 +241,17 @@ func TestContractEveryOperationIsServedAndValid(t *testing.T) {
 			url := urlFor(specPath, ids)
 			body := bodyFor(op.OperationID, ids)
 			req := httptest.NewRequest(strings.ToUpper(method), url, strings.NewReader(body))
+			if schedulerRequest(url) {
+				req.Header.Set("Authorization", "Bearer mock-token")
+			}
 			if body != "" {
 				req.Header.Set("Content-Type", "application/json")
+			}
+			if op.OperationID == "streamQueueLogs" {
+				// The stream ends when the client goes away.
+				ctx, cancel := context.WithTimeout(req.Context(), 200*time.Millisecond)
+				defer cancel()
+				req = req.WithContext(ctx)
 			}
 			rec := httptest.NewRecorder()
 			srv.ServeHTTP(rec, req)
@@ -261,100 +274,6 @@ func TestContractEveryOperationIsServedAndValid(t *testing.T) {
 	}
 }
 
-// TestContractScenarioOutputs runs one scripted scan per scenario and validates
-// the job, its logs and the dashboard against the spec.
-func TestContractScenarioOutputs(t *testing.T) {
-	doc := loadContractSpec(t)
-	dashboardOp := doc.Paths.Value("/api/v1/admin/dashboard").Get
-	jobOp := doc.Paths.Value("/api/v1/jobs/{id}").Get
-	logsOp := doc.Paths.Value("/api/v1/jobs/{id}/logs").Get
-
-	for _, name := range server.ScenarioNames() {
-		t.Run(name, func(t *testing.T) {
-			state := fixtures.Generate(fixtures.Config{Seed: 31, Libraries: 3, ItemsPerLibrary: 4, Speed: 1})
-			srv := server.New(state, nil)
-			t.Cleanup(srv.Close)
-			if err := srv.SetScenario(name); err != nil {
-				t.Fatalf("SetScenario(%q): %v", name, err)
-			}
-			srv.SetSpeed(1000)
-
-			// The dashboard must always validate, including scenarios that
-			// omit a section through `unavailable`.
-			rec := contractRequest(t, srv, "GET", "/api/v1/admin/dashboard", "")
-			validateResponse(t, dashboardOp, rec)
-
-			// Scenario-specific shapes a plain schema walk cannot assert.
-			_, dash := do(t, srv, "GET", "/api/v1/admin/dashboard", "")
-			switch name {
-			case "many-streams":
-				if got := number(dash["streams"].(map[string]any), "active"); got < 10 {
-					t.Errorf("many-streams active = %d, want many", got)
-				}
-			case "disk-nearly-full":
-				resources := dash["resources"].(map[string]any)
-				dataDir := resources["data_dir"].(map[string]any)
-				free := dataDir["free_bytes"].(float64)
-				total := dataDir["total_bytes"].(float64)
-				if free*10 > total {
-					t.Errorf("disk nearly full but free=%v total=%v", free, total)
-				}
-			case "metadata-provider-down":
-				providers := dash["metadata_providers"].([]any)
-				failing := 0
-				for _, raw := range providers {
-					if raw.(map[string]any)["last_error"] != nil {
-						failing++
-					}
-				}
-				if failing == 0 {
-					t.Error("metadata-provider-down reports no failing provider")
-				}
-			case "empty-server":
-				if got := len(dash["libraries"].([]any)); got != 0 {
-					t.Errorf("empty-server dashboard libraries = %d", got)
-				}
-			}
-
-			// An empty server has nothing to scan; create a library first so
-			// the job output is still exercised.
-			_, libs := do(t, srv, "GET", "/api/v1/libraries", "")
-			items, _ := libs["items"].([]any)
-			var libraryID string
-			if len(items) > 0 {
-				libraryID = items[0].(map[string]any)["id"].(string)
-			} else {
-				rec, created := do(t, srv, "POST", "/api/v1/libraries",
-					`{"name":"Contract","kind":"movies","root_path":"/mock/contract"}`)
-				if rec.Code != http.StatusCreated {
-					t.Fatalf("create library for %s: %d %s", name, rec.Code, rec.Body.String())
-				}
-				libraryID = created["id"].(string)
-			}
-
-			outcome := "ok"
-			if name == "scan-fails" {
-				outcome = "all_failed"
-			}
-			rec, job := do(t, srv, "POST", "/__mock/jobs",
-				fmt.Sprintf(`{"kind":"scan","library_id":%q,"outcome":%q,"duration_ms":100}`, libraryID, outcome))
-			if rec.Code != http.StatusAccepted {
-				t.Fatalf("start scan: %d %s", rec.Code, rec.Body.String())
-			}
-			jobID := job["id"].(string)
-			waitJobState(t, srv, jobID, "completed")
-
-			rec = contractRequest(t, srv, "GET", "/api/v1/jobs/"+jobID, "")
-			validateResponse(t, jobOp, rec)
-			rec = contractRequest(t, srv, "GET", "/api/v1/jobs/"+jobID+"/logs", "")
-			validateResponse(t, logsOp, rec)
-			rec = contractRequest(t, srv, "GET", "/api/v1/admin/dashboard", "")
-			validateResponse(t, dashboardOp, rec)
-
-		})
-	}
-}
-
 // TestContractKnownSchemasCatchInvalidBodies proves the validator rejects
 // bodies the spec forbids, so a green run means something.
 func TestContractKnownSchemasCatchInvalidBodies(t *testing.T) {
@@ -374,10 +293,42 @@ func TestContractKnownSchemasCatchInvalidBodies(t *testing.T) {
 func contractRequest(t *testing.T, srv http.Handler, method, path, body string) *httptest.ResponseRecorder {
 	t.Helper()
 	req := httptest.NewRequest(method, path, strings.NewReader(body))
+	if schedulerRequest(path) {
+		req.Header.Set("Authorization", "Bearer mock-token")
+	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
 	rec := httptest.NewRecorder()
 	srv.ServeHTTP(rec, req)
 	return rec
+}
+
+// prepareJobs runs one scan whose probes fail, so the job and task routes have
+// a finished job and a failed task to answer for.
+func prepareJobs(t *testing.T, srv *server.Server, ids *contractIDs) {
+	t.Helper()
+	do(t, srv, "POST", "/__mock/pace", `{"walk_ms":10,"task_ms":1}`)
+	do(t, srv, "POST", "/__mock/fail", `{"kind":"probe","count":-1,"message":"contract failure"}`)
+	rec, job := do(t, srv, "POST", "/__mock/jobs", `{"kind":"scan","library_id":"`+ids.library+`","priority":"requested"}`)
+	if rec.Code != http.StatusAccepted {
+		t.Fatalf("start scan: %d %s", rec.Code, rec.Body.String())
+	}
+	ids.job = job["id"].(string)
+	waitJobState(t, srv, ids.job, "completed")
+	_, failed := do(t, srv, "GET", "/api/v1/jobs/"+ids.job+"/tasks?state=failed", "")
+	items, _ := failed["items"].([]any)
+	if len(items) == 0 {
+		t.Fatal("the scan has no failed task")
+	}
+	ids.task = items[0].(map[string]any)["id"].(string)
+	do(t, srv, "POST", "/__mock/fail", `{"clear":true}`)
+}
+
+func waitJobState(t *testing.T, srv http.Handler, id, state string) {
+	t.Helper()
+	waitFor(t, "job "+id+" to be "+state, func() bool {
+		_, job := do(t, srv, "GET", "/api/v1/jobs/"+id, "")
+		return job["state"] == state
+	})
 }

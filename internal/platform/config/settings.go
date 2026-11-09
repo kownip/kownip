@@ -181,12 +181,48 @@ var settingsRegistry = []Setting{
 		Description: "Playback viewers admitted to transcoding; 0 means unlimited.",
 	},
 	{
-		Key: "MOSS_JOB_CONCURRENCY", Advanced: true, Name: "admin.settings.jobs.concurrency", Label: "Jobs at once", Page: "jobs", Type: TypeInteger, Default: "2", HasDefault: true, Min: 1, Writable: true,
-		Description: "Jobs of one kind (scan, metadata) that run at once.",
+		Key: "MOSS_TASK_WORKERS", Name: "admin.settings.jobs.workers", Label: "Task workers", Page: "jobs", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Description: "Background tasks (scan, probe, metadata) that run at once in total; 0 picks max(4, CPU cores).",
 	},
 	{
-		Key: "MOSS_JOB_LOG_ENTRIES", Advanced: true, Name: "admin.settings.jobs.log_entries", Label: "Job log length", Page: "jobs", Type: TypeInteger, Default: "500", HasDefault: true, Min: 1, Writable: true,
-		Description: "Log entries kept per job; the oldest are dropped.",
+		Key: "MOSS_TASK_DISK_SLOTS", Name: "admin.settings.jobs.disk_slots", Label: "Disk tasks at once", Page: "jobs", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Description: "Background tasks that read files (walk, probe) at once; 0 means 4.",
+	},
+	{
+		Key: "MOSS_TASK_CPU_SLOTS", Advanced: true, Name: "admin.settings.jobs.cpu_slots", Label: "CPU tasks at once", Page: "jobs", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Description: "CPU-heavy background tasks at once; 0 picks max(1, CPU cores / 2).",
+	},
+	{
+		Key: "MOSS_TASK_TMDB_SLOTS", Advanced: true, Name: "admin.settings.jobs.tmdb_slots", Label: "Metadata lookups at once", Page: "jobs", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Description: "Background tasks that call the metadata provider at once; 0 means 1.",
+	},
+	{
+		Key: "MOSS_TASK_AGE_AFTER", Advanced: true, Name: "admin.settings.jobs.age_after", Label: "Background task aging", Page: "jobs", Type: TypeDuration, Default: "6h0m0s", HasDefault: true, Writable: true,
+		Description: "How long a background task may wait before it is ordered like normal work, so maintenance cannot starve. 0 means 6h.",
+	},
+	{
+		Key: "MOSS_JOB_KEEP", Advanced: true, Name: "admin.settings.jobs.keep", Label: "Finished jobs kept", Page: "jobs", Type: TypeInteger, Default: "200", HasDefault: true, Min: 1, Writable: true,
+		Description: "Newest finished jobs kept in the job history; older ones are deleted with their log.",
+	},
+	{
+		Key: "MOSS_JOB_MAX_AGE", Advanced: true, Name: "admin.settings.jobs.max_age", Label: "Job history age", Page: "jobs", Type: TypeDuration, Default: "720h0m0s", HasDefault: true, Writable: true,
+		Description: "A finished job older than this is deleted with its log. 0 means 720h.",
+	},
+	{
+		Key: "MOSS_JOB_LOG_MAX_AGE", Advanced: true, Name: "admin.settings.jobs.log_max_age", Label: "Job log age", Page: "jobs", Type: TypeDuration, Default: "168h0m0s", HasDefault: true, Writable: true,
+		Description: "Job log lines older than this are deleted, and never outlive the job history age. 0 means 168h.",
+	},
+	{
+		Key: "MOSS_TMDB_RATE", Advanced: true, Name: "admin.settings.metadata.tmdb_rate", Label: "TMDB requests per second", Page: "metadata", Type: TypeInteger, Default: "40", HasDefault: true, Min: 1, Writable: true,
+		Description: "Requests per second moss sends to TMDB, for searches and background lookups together.",
+	},
+	{
+		Key: "MOSS_TMDB_BURST", Advanced: true, Name: "admin.settings.metadata.tmdb_burst", Label: "TMDB request burst", Page: "metadata", Type: TypeInteger, Default: "40", HasDefault: true, Min: 1, Writable: true,
+		Description: "Requests that may go to TMDB at once before the rate limit holds them back.",
+	},
+	{
+		Key: "MOSS_TMDB_TASK_SHARE", Advanced: true, Name: "admin.settings.metadata.tmdb_task_share", Label: "TMDB share for background work", Page: "metadata", Type: TypeInteger, Default: "80", HasDefault: true, Min: 1, Max: 100, Writable: true,
+		Description: "Percent of the TMDB rate background lookups may use; the rest stays free for searches.",
 	},
 	{
 		Key: "MOSS_SESSION_TTL", Advanced: true, Name: "admin.settings.accounts.session_ttl", Label: "Session idle lifetime", Page: "accounts", Type: TypeDuration, Default: "720h0m0s", HasDefault: true,
@@ -370,8 +406,6 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 			return Config{}, fmt.Errorf("config: stored %s: %w", key, err)
 		}
 		switch key {
-		case "MOSS_JOB_CONCURRENCY":
-			cfg.JobConcurrency = v.Integer
 		case "MOSS_SEARCH_ONLINE_FOR_USERS":
 			cfg.SearchOnlineUsersDenied = v.String != "true"
 		case "MOSS_SEARCH_ONLINE_PER_MINUTE":
@@ -382,12 +416,36 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 			cfg.TitleMetadataMaxAge, _ = time.ParseDuration(v.String) // Parse already checked it
 		case "MOSS_SEARCH_ALIAS_COUNTRIES":
 			cfg.SearchAliasCountries = v.String
-		case "MOSS_JOB_LOG_ENTRIES":
-			cfg.JobLogEntries = v.Integer
 		case "MOSS_LOG_LEVEL":
 			cfg.LogLevel = v.String
 		case "MOSS_TRANSCODE_MAX_STREAMS":
 			cfg.TranscodeMaxStreams = v.Integer
+		case "MOSS_JOB_KEEP":
+			cfg.JobKeep = v.Integer
+		case "MOSS_JOB_MAX_AGE":
+			cfg.JobMaxAge, _ = time.ParseDuration(v.String) // Parse already checked it
+		case "MOSS_JOB_LOG_MAX_AGE":
+			cfg.JobLogMaxAge, _ = time.ParseDuration(v.String)
+		case "MOSS_TMDB_RATE":
+			cfg.TMDBRate = v.Integer
+		case "MOSS_TMDB_BURST":
+			cfg.TMDBBurst = v.Integer
+		case "MOSS_TMDB_TASK_SHARE":
+			cfg.TMDBTaskShare = v.Integer
+		case "MOSS_TASK_WORKERS":
+			cfg.TaskWorkers = v.Integer
+		case "MOSS_TASK_DISK_SLOTS":
+			cfg.TaskDiskSlots = v.Integer
+		case "MOSS_TASK_CPU_SLOTS":
+			cfg.TaskCPUSlots = v.Integer
+		case "MOSS_TASK_TMDB_SLOTS":
+			cfg.TaskTMDBSlots = v.Integer
+		case "MOSS_TASK_AGE_AFTER":
+			d, _ := time.ParseDuration(v.String) // Parse already checked it
+			if d == 0 {
+				d = DefaultTaskAgeAfter
+			}
+			cfg.TaskAgeAfter = d
 		case "MOSS_TRANSCODE_MAX_CONCURRENT":
 			cfg.TranscodeMaxConcurrent = v.Integer
 		case "MOSS_TRANSCODE_WORK_DIR":
@@ -497,10 +555,41 @@ func configValue(cfg Config, key string) SettingValue {
 		return SettingValue{Integer: cfg.TranscodeMaxConcurrent}
 	case "MOSS_TRANSCODE_MAX_STREAMS":
 		return SettingValue{Integer: cfg.TranscodeMaxStreams}
-	case "MOSS_JOB_CONCURRENCY":
-		return SettingValue{Integer: cfg.JobConcurrency}
-	case "MOSS_JOB_LOG_ENTRIES":
-		return SettingValue{Integer: cfg.JobLogEntries}
+	case "MOSS_JOB_KEEP":
+		keep, _, _ := cfg.JobRetention()
+		return SettingValue{Integer: keep}
+	case "MOSS_JOB_MAX_AGE":
+		_, maxAge, _ := cfg.JobRetention()
+		return SettingValue{String: maxAge.String()}
+	case "MOSS_JOB_LOG_MAX_AGE":
+		_, _, logAge := cfg.JobRetention()
+		if cfg.JobLogMaxAge > 0 {
+			logAge = cfg.JobLogMaxAge // show what was set; JobRetention applies the cap
+		}
+		return SettingValue{String: logAge.String()}
+	case "MOSS_TMDB_RATE":
+		rate, _, _ := cfg.TMDBLimits()
+		return SettingValue{Integer: int(rate)}
+	case "MOSS_TMDB_BURST":
+		_, burst, _ := cfg.TMDBLimits()
+		return SettingValue{Integer: burst}
+	case "MOSS_TMDB_TASK_SHARE":
+		_, _, share := cfg.TMDBLimits()
+		return SettingValue{Integer: int(share*100 + 0.5)}
+	case "MOSS_TASK_WORKERS":
+		return SettingValue{Integer: cfg.TaskWorkers}
+	case "MOSS_TASK_DISK_SLOTS":
+		return SettingValue{Integer: cfg.TaskDiskSlots}
+	case "MOSS_TASK_CPU_SLOTS":
+		return SettingValue{Integer: cfg.TaskCPUSlots}
+	case "MOSS_TASK_TMDB_SLOTS":
+		return SettingValue{Integer: cfg.TaskTMDBSlots}
+	case "MOSS_TASK_AGE_AFTER":
+		d := cfg.TaskAgeAfter
+		if d == 0 {
+			d = DefaultTaskAgeAfter
+		}
+		return SettingValue{String: d.String()}
 	case "MOSS_SESSION_TTL":
 		ttl := cfg.AuthSessionTTL
 		if ttl == 0 {

@@ -1,8 +1,6 @@
 package server
 
 import (
-	"context"
-	"errors"
 	"fmt"
 	"net/http"
 	"net/url"
@@ -16,7 +14,6 @@ import (
 	"golang.org/x/text/unicode/norm"
 
 	"github.com/kownip/moss/internal/platform/api"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 // The mock search is good enough to drive every search feature in a client
@@ -356,38 +353,4 @@ func mockSnippet(text string, tokens []string) []searchSegment {
 		push(" …", false)
 	}
 	return out
-}
-
-// reindexSearch starts a short fake rebuild job, so a client can show its
-// progress.
-func (s *Server) reindexSearch(w http.ResponseWriter, _ *http.Request) error {
-	s.mu.RLock()
-	total := len(s.state.Libraries) + len(s.state.Movies) + len(s.state.Series) + len(s.state.EpisodeByID)
-	s.mu.RUnlock()
-	type progress struct {
-		Done  int `json:"done"`
-		Total int `json:"total"`
-	}
-	job, err := s.runner.Start("reindex", "search", func(ctx context.Context, report func(any)) (any, error) {
-		duration := s.scaledDuration(scanBaseDuration, total)
-		last := progress{Total: total}
-		ok := phaseProgress(ctx, total, duration, nil, func(done int) {
-			last.Done = done
-			report(last)
-		})
-		if !ok {
-			return last, ctx.Err()
-		}
-		return progress{Done: total, Total: total}, nil
-	})
-	if errors.Is(err, jobs.ErrAlreadyRunning) {
-		return api.Conflict("already_running", "a search index rebuild is already queued, running or paused").
-			WithDetails(jobSnapshot(job))
-	}
-	if err != nil {
-		return err
-	}
-	w.Header().Set("Location", "/api/v1/jobs/"+job.ID)
-	api.WriteJSON(w, http.StatusAccepted, jobSnapshot(job))
-	return nil
 }

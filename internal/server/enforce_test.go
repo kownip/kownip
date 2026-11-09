@@ -280,12 +280,12 @@ func TestAdminSeesEverythingAndAdminOnlyRoutesStayAdminOnly(t *testing.T) {
 			t.Errorf("admin GET %s = %d", path, status)
 		}
 	}
-	// Activity, jobs and streams are administrator-only, never library-scoped.
+	// Activity and streams are administrator-only, never library-scoped.
 	viewer := e.signIn("viewer", false)
 	for _, route := range [][2]string{
-		{"GET", "/api/v1/activity"}, {"GET", "/api/v1/jobs"}, {"GET", "/api/v1/admin/streams"},
-		{"POST", "/api/v1/libraries/" + f.movieLib + "/scan"}, {"PATCH", "/api/v1/libraries/" + f.movieLib},
-		{"DELETE", "/api/v1/libraries/" + f.movieLib}, {"POST", "/api/v1/libraries/" + f.movieLib + "/metadata/refresh"},
+		{"GET", "/api/v1/activity"}, {"GET", "/api/v1/admin/streams"},
+		{"PATCH", "/api/v1/libraries/" + f.movieLib},
+		{"DELETE", "/api/v1/libraries/" + f.movieLib},
 	} {
 		if status, _, _ := e.callWith(viewer, route[0], route[1], obj{}); status != http.StatusForbidden {
 			t.Errorf("%v as non-admin = %d, want 403", route, status)

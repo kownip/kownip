@@ -81,8 +81,4 @@ func TestMockSearch(t *testing.T) {
 	if rec.Code != http.StatusBadRequest {
 		t.Errorf("empty q = %d, want 400", rec.Code)
 	}
-	rec, _ = asUser(t, srv, "mock-token", "POST", "/api/v1/admin/search/reindex")
-	if rec.Code != http.StatusAccepted {
-		t.Errorf("reindex = %d, want 202", rec.Code)
-	}
 }

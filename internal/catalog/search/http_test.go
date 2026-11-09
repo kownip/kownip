@@ -10,13 +10,11 @@ import (
 	"net/url"
 	"strings"
 	"testing"
-	"time"
 
 	"github.com/kownip/moss/internal/catalog"
 	"github.com/kownip/moss/internal/catalog/search"
 	"github.com/kownip/moss/internal/platform/api"
 	"github.com/kownip/moss/internal/platform/identity"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 // grants is an identity.Access that maps user ids to library ids.
@@ -52,18 +50,15 @@ type searchBody struct {
 type httpEnv struct {
 	*env
 	mux    *api.Mux
-	runner *jobs.Runner
 	access identity.Access
 }
 
 func newHTTPEnv(t *testing.T, access identity.Access) *httpEnv {
 	e := newEnv(t)
-	runner := jobs.NewRunner()
-	t.Cleanup(runner.Close)
 	mux := api.NewMux()
 	log := slog.New(slog.NewTextHandler(io.Discard, nil))
-	search.NewHandler(e.index, log).WithAccess(access).WithJobs(runner).Routes(mux)
-	return &httpEnv{env: e, mux: mux, runner: runner, access: access}
+	search.NewHandler(e.index, log).WithAccess(access).Routes(mux)
+	return &httpEnv{env: e, mux: mux, access: access}
 }
 
 // newMux serves the search routes over e, with online search from online
@@ -251,37 +246,5 @@ func TestHTTPAccess(t *testing.T) {
 	second := h.get("/api/v1/search?q=toy&limit=1&cursor="+url.QueryEscape(*first.NextCursor), kid)
 	if len(second.Items) != 1 || second.Items[0].ID == first.Items[0].ID || second.NextCursor != nil {
 		t.Errorf("second page = %+v", second)
-	}
-}
-
-func TestHTTPReindex(t *testing.T) {
-	h := newHTTPEnv(t, nil)
-	films := h.library("Films", catalog.KindMovies)
-	h.movie(films, "Heat", 1995, catalog.MovieUpdate{})
-	rec := h.do(http.MethodPost, "/api/v1/admin/search/reindex", nil)
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("reindex = %d %s", rec.Code, rec.Body)
-	}
-	var job jobs.Job
-	if err := json.Unmarshal(rec.Body.Bytes(), &job); err != nil {
-		t.Fatal(err)
-	}
-	if job.Kind != search.JobKind || job.Key != search.JobKey || rec.Header().Get("Location") != "/api/v1/jobs/"+job.ID {
-		t.Errorf("job = %+v, location %q", job, rec.Header().Get("Location"))
-	}
-	var done jobs.Job
-	for deadline := time.Now().Add(5 * time.Second); time.Now().Before(deadline); time.Sleep(5 * time.Millisecond) {
-		if done, _ = h.runner.Get(job.ID); !done.FinishedAt.IsZero() {
-			break
-		}
-	}
-	if done.State != jobs.StateCompleted {
-		t.Fatalf("job state = %s (%s)", done.State, done.Error)
-	}
-	if p, ok := done.Result.(search.Progress); !ok || p.Done != 2 || p.Total != 2 {
-		t.Errorf("job result = %#v, want 2 of 2 entries", done.Result)
-	}
-	if n := len(h.get("/api/v1/search?q=heat", nil).Items); n != 1 {
-		t.Errorf("hits after reindex = %d, want 1", n)
 	}
 }

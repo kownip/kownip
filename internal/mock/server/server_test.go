@@ -15,10 +15,37 @@ import (
 
 func newServer(t *testing.T) (*server.Server, *fixtures.State) {
 	t.Helper()
-	state := fixtures.Generate(fixtures.Config{Seed: 7, Libraries: 3, ItemsPerLibrary: 6, Speed: 1})
+	state := fixtures.Generate(fixtures.Config{Seed: 7, Libraries: 3, ItemsPerLibrary: 6})
 	srv := server.New(state, nil)
 	t.Cleanup(srv.Close)
 	return srv, state
+}
+
+// waitFor polls cond until it holds or the test times out.
+func waitFor(t *testing.T, what string, cond func() bool) {
+	t.Helper()
+	deadline := time.Now().Add(10 * time.Second)
+	for !cond() {
+		if time.Now().After(deadline) {
+			t.Fatalf("timed out waiting for %s", what)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+}
+
+// Scheduler behavior tests use the fixture administrator; authorization tests use asUser.
+func schedulerRequest(path string) bool {
+	path, _, _ = strings.Cut(path, "?")
+	if path == "/api/v1/jobs" || strings.HasPrefix(path, "/api/v1/jobs/") ||
+		strings.HasPrefix(path, "/api/v1/tasks/") || path == "/api/v1/admin/queue" ||
+		path == "/api/v1/admin/queue/logs/stream" || path == "/api/v1/admin/search/reindex" ||
+		strings.HasPrefix(path, "/api/v1/metadata/") {
+		return true
+	}
+	if strings.HasPrefix(path, "/api/v1/libraries/") {
+		return strings.HasSuffix(path, "/scan") || strings.HasSuffix(path, "/metadata/refresh") || strings.HasSuffix(path, "/files")
+	}
+	return false
 }
 
 func do(t *testing.T, srv http.Handler, method, path, body string) (*httptest.ResponseRecorder, map[string]any) {
@@ -30,6 +57,9 @@ func do(t *testing.T, srv http.Handler, method, path, body string) (*httptest.Re
 		reader = strings.NewReader(body)
 	}
 	req := httptest.NewRequest(method, path, reader)
+	if schedulerRequest(path) {
+		req.Header.Set("Authorization", "Bearer mock-token")
+	}
 	if body != "" {
 		req.Header.Set("Content-Type", "application/json")
 	}
@@ -62,20 +92,17 @@ func TestHealthAndUnknownRoute(t *testing.T) {
 
 func TestDashboardSections(t *testing.T) {
 	srv, state := newServer(t)
-	rec, body := do(t, srv, "GET", "/api/v1/admin/dashboard?jobs=2&activity=3", "")
+	rec, body := do(t, srv, "GET", "/api/v1/admin/dashboard?activity=3", "")
 	if rec.Code != http.StatusOK {
 		t.Fatalf("dashboard = %d: %s", rec.Code, rec.Body.String())
 	}
-	for _, key := range []string{"generated_at", "unavailable", "health", "server", "libraries", "library_counts", "jobs", "activity", "resources", "metadata_providers", "streams"} {
+	for _, key := range []string{"generated_at", "unavailable", "health", "server", "libraries", "library_counts", "activity", "resources", "metadata_providers", "streams"} {
 		if _, ok := body[key]; !ok {
 			t.Errorf("dashboard missing %q", key)
 		}
 	}
 	if got := len(body["libraries"].([]any)); got != len(state.Libraries) {
 		t.Errorf("libraries = %d, want %d", got, len(state.Libraries))
-	}
-	if got := len(body["jobs"].(map[string]any)["recent"].([]any)); got > 2 {
-		t.Errorf("recent jobs = %d, want at most 2", got)
 	}
 }
 
@@ -222,91 +249,6 @@ func TestPlaybackAndProgress(t *testing.T) {
 	}
 }
 
-func TestLibraryWritesAndJobConflicts(t *testing.T) {
-	srv, _ := newServer(t)
-	rec, created := do(t, srv, "POST", "/api/v1/libraries",
-		`{"name":"New","kind":"movies","root_path":"/mock/new","scan_interval_s":0}`)
-	if rec.Code != http.StatusCreated {
-		t.Fatalf("create = %d: %s", rec.Code, rec.Body.String())
-	}
-	if rec.Header().Get("Location") == "" {
-		t.Error("create has no Location")
-	}
-	id := created["id"].(string)
-
-	rec, _ = do(t, srv, "POST", "/api/v1/libraries", `{"name":"Dup","kind":"movies","root_path":"/mock/new"}`)
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("duplicate root = %d", rec.Code)
-	}
-	rec, _ = do(t, srv, "POST", "/api/v1/libraries", `{"name":"Bad","kind":"music","root_path":"/mock/x"}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("bad kind = %d", rec.Code)
-	}
-
-	rec, patched := do(t, srv, "PATCH", "/api/v1/libraries/"+id, `{"name":"Renamed","scan_interval_s":3600}`)
-	if rec.Code != http.StatusOK || patched["name"] != "Renamed" {
-		t.Fatalf("patch = %d %v", rec.Code, patched)
-	}
-	rec, _ = do(t, srv, "PATCH", "/api/v1/libraries/"+id, `{}`)
-	if rec.Code != http.StatusBadRequest {
-		t.Fatalf("empty patch = %d", rec.Code)
-	}
-
-	rec, job := do(t, srv, "POST", "/api/v1/libraries/"+id+"/scan", "")
-	if rec.Code != http.StatusAccepted || job["state"] != "running" {
-		t.Fatalf("scan = %d %v", rec.Code, job)
-	}
-	rec, errBody := do(t, srv, "POST", "/api/v1/libraries/"+id+"/scan", "")
-	if rec.Code != http.StatusConflict || errBody["error"].(map[string]any)["code"] != "already_running" {
-		t.Fatalf("second scan = %d %v", rec.Code, errBody)
-	}
-	rec, _ = do(t, srv, "DELETE", "/api/v1/libraries/"+id, "")
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("delete busy library = %d", rec.Code)
-	}
-
-	jobID := job["id"].(string)
-	rec, _ = do(t, srv, "POST", "/api/v1/jobs/"+jobID+"/cancel", "")
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("cancel = %d", rec.Code)
-	}
-	waitJobState(t, srv, jobID, "canceled")
-	rec, logs := do(t, srv, "GET", "/api/v1/jobs/"+jobID+"/logs", "")
-	if rec.Code != http.StatusOK || len(logs["items"].([]any)) == 0 {
-		t.Fatalf("logs = %d %v", rec.Code, logs)
-	}
-	rec, _ = do(t, srv, "DELETE", "/api/v1/libraries/"+id, "")
-	if rec.Code != http.StatusNoContent {
-		t.Fatalf("delete library = %d", rec.Code)
-	}
-}
-
-func TestJobPauseResume(t *testing.T) {
-	srv, _ := newServer(t)
-	rec, job := do(t, srv, "POST", "/api/v1/libraries/"+firstLibrary(t, srv)+"/metadata/refresh", "")
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("refresh = %d: %s", rec.Code, rec.Body.String())
-	}
-	id := job["id"].(string)
-	rec, _ = do(t, srv, "POST", "/api/v1/jobs/"+id+"/pause", "")
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("pause = %d", rec.Code)
-	}
-	waitJobState(t, srv, id, "paused")
-	rec, _ = do(t, srv, "POST", "/api/v1/jobs/"+id+"/pause", "")
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("pause twice = %d", rec.Code)
-	}
-	rec, _ = do(t, srv, "POST", "/api/v1/jobs/"+id+"/resume", "")
-	if rec.Code != http.StatusAccepted {
-		t.Fatalf("resume = %d", rec.Code)
-	}
-	rec, _ = do(t, srv, "POST", "/api/v1/jobs/"+id+"/resume", "")
-	if rec.Code != http.StatusConflict {
-		t.Fatalf("resume twice = %d", rec.Code)
-	}
-}
-
 func firstLibrary(t *testing.T, srv http.Handler) string {
 	t.Helper()
 	_, body := do(t, srv, "GET", "/api/v1/libraries", "")
@@ -314,9 +256,9 @@ func firstLibrary(t *testing.T, srv http.Handler) string {
 }
 
 func TestFixturesDeterministicPerSeed(t *testing.T) {
-	a := fixtures.Generate(fixtures.Config{Seed: 3, Libraries: 2, ItemsPerLibrary: 2, Speed: 1})
-	b := fixtures.Generate(fixtures.Config{Seed: 3, Libraries: 2, ItemsPerLibrary: 2, Speed: 1})
-	c := fixtures.Generate(fixtures.Config{Seed: 4, Libraries: 2, ItemsPerLibrary: 2, Speed: 1})
+	a := fixtures.Generate(fixtures.Config{Seed: 3, Libraries: 2, ItemsPerLibrary: 2})
+	b := fixtures.Generate(fixtures.Config{Seed: 3, Libraries: 2, ItemsPerLibrary: 2})
+	c := fixtures.Generate(fixtures.Config{Seed: 4, Libraries: 2, ItemsPerLibrary: 2})
 	if a.Movies[0].ID != b.Movies[0].ID || a.Movies[0].Title != b.Movies[0].Title {
 		t.Error("same seed produced different fixtures")
 	}

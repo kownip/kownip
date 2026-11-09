@@ -24,11 +24,9 @@ type Stored interface {
 
 // Applier receives a change that has already been validated and stored. Each
 // method applies the new value without interrupting work started under the old
-// one. internal/app implements it over the job runner, the admission limiter,
-// the log level and the playback link TTL.
+// one. internal/app implements it over the admission limiter, the log level and
+// the playback link TTL.
 type Applier interface {
-	SetJobConcurrency(int)
-	SetJobLogEntries(int)
 	SetLogLevel(slog.Level)
 	SetTranscodeMaxStreams(int)
 	SetTranscodeMaxConcurrent(int)
@@ -237,10 +235,6 @@ func (s *Service) apply(r config.Resolved) {
 		return
 	}
 	switch r.Key {
-	case "MOSS_JOB_CONCURRENCY":
-		s.applier.SetJobConcurrency(r.Value.Integer)
-	case "MOSS_JOB_LOG_ENTRIES":
-		s.applier.SetJobLogEntries(r.Value.Integer)
 	case "MOSS_LOG_LEVEL":
 		s.applier.SetLogLevel(slogLevel(r.Value.String))
 	case "MOSS_TRANSCODE_MAX_STREAMS":
@@ -261,11 +255,25 @@ func (s *Service) apply(r config.Resolved) {
 		if a, ok := s.applier.(ServerApplier); ok {
 			a.SetServerSetting(r.Key, r.Value)
 		}
+	case "MOSS_TASK_WORKERS", "MOSS_TASK_DISK_SLOTS", "MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS", "MOSS_TASK_AGE_AFTER",
+		"MOSS_JOB_KEEP", "MOSS_JOB_MAX_AGE", "MOSS_JOB_LOG_MAX_AGE",
+		"MOSS_TMDB_RATE", "MOSS_TMDB_BURST", "MOSS_TMDB_TASK_SHARE":
+		if a, ok := s.applier.(TaskApplier); ok {
+			a.SetTaskSetting(r.Key, r.Value)
+		}
 	default:
 		if a, ok := s.applier.(SearchApplier); ok && strings.HasPrefix(r.Key, "MOSS_SEARCH_") {
 			a.SetSearchSetting(r.Key, r.Value)
 		}
 	}
+}
+
+// TaskApplier receives a changed task scheduler setting: the lane sizes, the
+// aging threshold, the job and log retention and the TMDB limiter. The lane
+// sizes and the limiter apply at the next dispatch round; the retention applies
+// at the next prune. An Applier that implements it gets them; others ignore them.
+type TaskApplier interface {
+	SetTaskSetting(key string, value config.SettingValue)
 }
 
 // SearchApplier receives a changed search setting (MOSS_SEARCH_*). An Applier

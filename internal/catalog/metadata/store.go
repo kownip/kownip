@@ -28,6 +28,13 @@ import (
 type Store interface {
 	// GetLibrary returns catalog.ErrNotFound for an unknown library.
 	GetLibrary(ctx context.Context, id string) (catalog.Library, error)
+	// FindByExternalID returns the owner id holding externalID at provider, or
+	// catalog.ErrNotFound.
+	FindByExternalID(ctx context.Context, ownerKind, provider, externalID string) (string, error)
+	// ProviderSyncAt and SetProviderSyncAt remember when a provider's changes
+	// feed was last read (ok is false when never).
+	ProviderSyncAt(ctx context.Context, provider, scope string) (at time.Time, ok bool, err error)
+	SetProviderSyncAt(ctx context.Context, provider, scope string, at time.Time) error
 	GetMovie(ctx context.Context, id string) (catalog.Movie, error)
 	// ListMovies returns every movie in the library, ordered by sort title.
 	ListMovies(ctx context.Context, libraryID string) ([]catalog.Movie, error)

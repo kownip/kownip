@@ -13,13 +13,9 @@ import (
 	"sync"
 	"sync/atomic"
 	"testing"
-	"time"
 
 	"github.com/kownip/moss/internal/catalog"
-	"github.com/kownip/moss/internal/catalog/metadata"
-	"github.com/kownip/moss/internal/catalog/scan"
 	"github.com/kownip/moss/internal/platform/config"
-	"github.com/kownip/moss/internal/platform/jobs"
 	"github.com/kownip/moss/internal/platform/secrets"
 	"github.com/kownip/moss/internal/vodengine"
 )
@@ -136,109 +132,6 @@ func (e *env) addMovieFile(rel string) catalog.Library {
 	return lib
 }
 
-func waitUntil(t *testing.T, what string, cond func() bool) {
-	t.Helper()
-	deadline := time.Now().Add(5 * time.Second)
-	for !cond() {
-		if time.Now().After(deadline) {
-			t.Fatalf("timed out waiting for %s", what)
-		}
-		time.Sleep(2 * time.Millisecond)
-	}
-}
-
-// scanAndRefresh runs a scan and then a metadata refresh through the App.
-func (e *env) scanAndRefresh(libraryID string) (scanErr, refreshErr string, refresh metadata.Job) {
-	e.t.Helper()
-	ctx := context.Background()
-	sj, err := e.app.Scans.Start(ctx, libraryID)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	waitUntil(e.t, "scan", func() bool { j, _ := e.app.Scans.Get(sj.ID); return j.State != jobs.StateRunning })
-	scanned, _ := e.app.Scans.Get(sj.ID)
-
-	rj, err := e.app.Metadata.Start(ctx, libraryID)
-	if err != nil {
-		e.t.Fatal(err)
-	}
-	waitUntil(e.t, "refresh", func() bool { j, _ := e.app.Metadata.Get(rj.ID); return j.State != jobs.StateRunning })
-	refresh, _ = e.app.Metadata.Get(rj.ID)
-	return scanned.Error, refresh.Error, refresh
-}
-
-func TestScanThenRefreshThroughTheApp(t *testing.T) {
-	ctx := context.Background()
-	e := newEnv(t, secrets.New(tmdbKey))
-	lib := e.addMovieFile("The Matrix (1999)/The Matrix (1999).mkv")
-
-	scanErr, refreshErr, refresh := e.scanAndRefresh(lib.ID)
-	if scanErr != "" || refreshErr != "" {
-		t.Fatalf("scan error %q, refresh error %q", scanErr, refreshErr)
-	}
-	if refresh.State != jobs.StateCompleted || refresh.Result.Matched != 1 {
-		t.Fatalf("refresh job = %+v", refresh)
-	}
-
-	movies, err := e.app.Store.ListMovies(ctx, lib.ID)
-	if err != nil || len(movies) != 1 {
-		t.Fatalf("ListMovies = %+v, %v", movies, err)
-	}
-	m := movies[0]
-	if m.Title != "The Matrix" || m.Overview != "A hacker learns the truth." || m.MatchStatus != catalog.MatchMatched {
-		t.Errorf("movie after refresh = %+v", m)
-	}
-	imgs, err := e.app.Store.ListImages(ctx, catalog.OwnerMovie, m.ID)
-	if err != nil || len(imgs) != 2 {
-		t.Fatalf("ListImages = %+v, %v", imgs, err)
-	}
-	for _, img := range imgs {
-		// Images land under the configured data directory.
-		if _, err := os.Stat(filepath.Join(e.dataDir, filepath.FromSlash(img.FilePath))); err != nil {
-			t.Errorf("%s image missing from the data dir: %v", img.Kind, err)
-		}
-	}
-	// The probe result from the scan is still there after the refresh.
-	files, err := e.app.Store.ListVideoFiles(ctx, lib.ID)
-	if err != nil || len(files) != 1 || files[0].OwnerID != m.ID || files[0].DurationMS != 8_160_000 {
-		t.Errorf("video files = %+v, %v", files, err)
-	}
-
-	// Scans and refreshes run on the one shared runner, so Close stops both and
-	// a single list shows every job.
-	kinds := map[string]bool{}
-	for _, j := range e.app.Jobs.List() {
-		kinds[j.Kind] = true
-	}
-	if !kinds[scan.Kind] || !kinds[metadata.JobKind] || len(kinds) != 2 {
-		t.Errorf("job kinds on the shared runner = %v, want scan and metadata", kinds)
-	}
-
-	if logs := e.logs.String(); strings.Contains(logs, tmdbKey) {
-		t.Errorf("the TMDB key appears in the logs:\n%s", logs)
-	}
-}
-
-func TestRefreshWithoutKeyMakesNoRequests(t *testing.T) {
-	e := newEnv(t, secrets.Secret{})
-	lib := e.addMovieFile("The Matrix (1999)/The Matrix (1999).mkv")
-
-	scanErr, refreshErr, refresh := e.scanAndRefresh(lib.ID)
-	if scanErr != "" || refreshErr != "" {
-		t.Fatalf("scan error %q, refresh error %q", scanErr, refreshErr)
-	}
-	if refresh.State != jobs.StateCompleted || refresh.Result.Skipped != 1 || refresh.Result.Matched != 0 {
-		t.Errorf("refresh job = %+v, want the movie skipped", refresh)
-	}
-	if n := e.requests.Load(); n != 0 {
-		t.Errorf("%d requests reached TMDB without a key", n)
-	}
-	movies, _ := e.app.Store.ListMovies(context.Background(), lib.ID)
-	if len(movies) != 1 || movies[0].Overview != "" || movies[0].MatchStatus != catalog.MatchUnmatched {
-		t.Errorf("movie changed without a key: %+v", movies)
-	}
-}
-
 func TestNewRejectsBadInput(t *testing.T) {
 	valid := config.Config{
 		HTTPAddr: ":8080", DataDir: t.TempDir(), DBDriver: "sqlite", DBDSN: ":memory:",
@@ -285,20 +178,14 @@ func TestNewCreatesTheDataDirectory(t *testing.T) {
 	}
 }
 
-func TestCloseStopsJobsAndTheDatabase(t *testing.T) {
+func TestCloseClosesTheDatabase(t *testing.T) {
 	e := newEnv(t, secrets.Secret{})
 	if err := e.app.Close(); err != nil {
 		t.Fatal(err)
 	}
-	if _, err := e.app.Scans.Start(context.Background(), "x"); err == nil {
-		t.Error("Scans.Start succeeded after Close")
-	}
 	lib := catalog.Library{Name: "L", Kind: catalog.KindMovies, RootPath: e.root}
 	if err := e.app.Store.CreateLibrary(context.Background(), &lib); err == nil {
 		t.Error("the database still accepts writes after Close")
-	}
-	if _, err := e.app.Metadata.Start(context.Background(), "x"); err == nil {
-		t.Error("Metadata.Start succeeded after Close")
 	}
 }
 

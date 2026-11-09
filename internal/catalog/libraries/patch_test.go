@@ -223,3 +223,29 @@ func TestCreateLibraryDefaultScanInterval(t *testing.T) {
 		t.Fatalf("explicit 0 = %d %v, want manual", status, body)
 	}
 }
+
+func TestPatchLibraryAutoMetadataSwitch(t *testing.T) {
+	store, ts := newTestServer(t)
+	lib := newLibrary(t, store, 3600)
+
+	status, body := callJSON(t, ts, "GET", "/api/v1/libraries/"+lib.ID, nil)
+	if status != http.StatusOK || body["auto_metadata"] != true {
+		t.Fatalf("a new library = %d %v, want auto_metadata true", status, body)
+	}
+	status, body = callJSON(t, ts, "PATCH", "/api/v1/libraries/"+lib.ID, map[string]any{"auto_metadata": false})
+	if status != http.StatusOK || body["auto_metadata"] != false || body["name"] != "Films" || body["scan_interval_s"] != float64(3600) {
+		t.Fatalf("PATCH off = %d %v", status, body)
+	}
+	stored, err := store.GetLibrary(context.Background(), lib.ID)
+	if err != nil || stored.AutoMetadata {
+		t.Fatalf("stored = %+v, %v; want the switch off", stored, err)
+	}
+	status, body = callJSON(t, ts, "PATCH", "/api/v1/libraries/"+lib.ID, map[string]any{"auto_metadata": true, "name": "Cinema"})
+	if status != http.StatusOK || body["auto_metadata"] != true || body["name"] != "Cinema" {
+		t.Fatalf("PATCH on = %d %v", status, body)
+	}
+	status, body = callJSON(t, ts, "PATCH", "/api/v1/libraries/"+lib.ID, map[string]any{"auto_metadata": "yes"})
+	if status != http.StatusBadRequest || patchErrorCode(body) != "invalid_json" {
+		t.Errorf("a non-boolean switch = %d %v, want 400 invalid_json", status, body)
+	}
+}

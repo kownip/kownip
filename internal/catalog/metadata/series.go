@@ -4,11 +4,9 @@ import (
 	"context"
 	"errors"
 	"fmt"
-	"log/slog"
 	"sort"
 
 	"github.com/kownip/moss/internal/catalog"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 // RefreshSeries looks the series up at every configured series provider and,
@@ -267,11 +265,6 @@ func (s *Service) RefreshSeriesLibrary(ctx context.Context, libraryID string, re
 	if report == nil {
 		report = func(Progress) {}
 	}
-	// Per-item lines go to the job's log ring; outside a job they are dropped.
-	log := jobs.Logger(ctx)
-	if log == nil {
-		log = slog.New(slog.DiscardHandler)
-	}
 	series, err := s.store.ListSeries(ctx, libraryID)
 	if err != nil {
 		return res, fmt.Errorf("metadata: list series: %w", err)
@@ -292,25 +285,16 @@ func (s *Service) RefreshSeriesLibrary(ctx context.Context, libraryID string, re
 		case err != nil:
 			res.Failed++
 			res.addError(fmt.Sprintf("%s (%s): %v", ser.Title, ser.ID, err))
-			if jobs.Sample(i) {
-				log.Warn("metadata: refresh failed", "title", ser.Title, "id", ser.ID, "error", err)
-			}
 		case out == OutcomeMatched:
 			res.Matched++
-			if jobs.Sample(i) {
-				log.Info("metadata: matched", "title", ser.Title, "id", ser.ID)
-			}
 		case out == OutcomeUnmatched:
 			res.Unmatched++
-			if jobs.Sample(i) {
-				log.Info("metadata: no match", "title", ser.Title, "id", ser.ID)
-			}
 		default:
 			res.Skipped++
 		}
 		report(Progress{i + 1, total})
 	}
-	log.Info("metadata: finished",
+	s.log.Info("metadata: finished",
 		"matched", res.Matched, "unmatched", res.Unmatched,
 		"skipped", res.Skipped, "failed", res.Failed)
 	return res, nil

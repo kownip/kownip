@@ -275,7 +275,7 @@ func (s *Store) titleBranchSQL(q TitleQuery, b titleBranch) (string, []any, erro
 		args = []any{OwnerMovie, OwnerMovie, ImagePoster, OwnerMovie}
 		ownerKind = OwnerMovie
 	case TitleSeries:
-		query = "SELECT " + seriesCols + `,
+		query = "SELECT " + seriesSelectCols + `,
 			EXISTS (SELECT 1 FROM episodes e
 				JOIN video_files f ON f.owner_id = e.id
 				WHERE e.series_id = series.id AND f.owner_kind = ?

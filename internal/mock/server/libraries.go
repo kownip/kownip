@@ -1,8 +1,6 @@
 package server
 
 import (
-	"errors"
-	"fmt"
 	"net/http"
 	"path/filepath"
 	"strings"
@@ -11,7 +9,6 @@ import (
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
-	"github.com/kownip/moss/internal/platform/jobs"
 )
 
 const (
@@ -32,6 +29,7 @@ type createLibraryRequest struct {
 type patchLibraryRequest struct {
 	Name          *string `json:"name"`
 	ScanIntervalS *int    `json:"scan_interval_s"`
+	AutoMetadata  *bool   `json:"auto_metadata"`
 }
 
 func (s *Server) listLibraries(w http.ResponseWriter, r *http.Request) error {
@@ -115,6 +113,7 @@ func (s *Server) addLibraryLocked(req createLibraryRequest) (fixtures.Library, e
 		RootPath:      root,
 		ScanIntervalS: scanInterval,
 		CreatedAt:     time.Now().UTC(),
+		AutoMetadata:  true,
 	}
 	s.state.Libraries = append(s.state.Libraries, lib)
 	s.state.Rebuild()
@@ -127,8 +126,8 @@ func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) error {
 	if err := api.DecodeJSON(w, r, &req); err != nil {
 		return err
 	}
-	if req.Name == nil && req.ScanIntervalS == nil {
-		return api.BadRequest("empty_patch", "patch must set name or scan_interval_s")
+	if req.Name == nil && req.ScanIntervalS == nil && req.AutoMetadata == nil {
+		return api.BadRequest("empty_patch", "patch must set name, scan_interval_s or auto_metadata")
 	}
 	name := ""
 	if req.Name != nil {
@@ -155,6 +154,9 @@ func (s *Server) patchLibrary(w http.ResponseWriter, r *http.Request) error {
 	if req.ScanIntervalS != nil {
 		lib.ScanIntervalS = *req.ScanIntervalS
 	}
+	if req.AutoMetadata != nil {
+		lib.AutoMetadata = *req.AutoMetadata
+	}
 	api.WriteJSON(w, http.StatusOK, *lib)
 	return nil
 }
@@ -167,7 +169,7 @@ func (s *Server) deleteLibrary(w http.ResponseWriter, r *http.Request) error {
 	if lib == nil {
 		return api.NotFound("library not found")
 	}
-	if s.activeJob("scan", id) != nil || s.activeJob("metadata", id) != nil {
+	if s.busyLocked(id) {
 		return api.Conflict("library_busy", "a scan or metadata refresh is queued, running or paused")
 	}
 	// Count the library's files first; the mock has no disk, so delete_files only reports the figure.
@@ -233,89 +235,4 @@ func validateScanInterval(n int) error {
 	}
 	return api.BadRequest("invalid_scan_interval",
 		"scan_interval_s must be 0 (manual scans) or between %d and %d seconds", minScanIntervalS, maxScanIntervalS)
-}
-
-// --- jobs started from a library ---------------------------------------
-
-func (s *Server) startScan(w http.ResponseWriter, r *http.Request) error {
-	return s.startJob(w, r, "scan")
-}
-
-func (s *Server) startMetadataRefresh(w http.ResponseWriter, r *http.Request) error {
-	return s.startJob(w, r, "metadata")
-}
-
-func (s *Server) startJob(w http.ResponseWriter, r *http.Request, kind string) error {
-	id := r.PathValue("id")
-	s.mu.Lock()
-	defer s.mu.Unlock()
-	lib := s.state.LibraryByID[id]
-	if lib == nil {
-		return api.NotFound("library not found")
-	}
-	if kind == "metadata" && lib.Kind != "movies" && lib.Kind != "shows" {
-		return api.BadRequest("unsupported_library", "metadata refresh supports movies and shows libraries only")
-	}
-	items := s.libraryItemsLocked(*lib)
-	script := s.script(kind)
-	var fn jobs.Func
-	if kind == "scan" {
-		fn = s.newScanJob(*lib, items, script)
-	} else {
-		fn = s.newMetadataJob(*lib, items, script)
-	}
-	job, err := s.runner.Start(kind, id, fn)
-	if errors.Is(err, jobs.ErrAlreadyRunning) {
-		return api.Conflict("already_running", "a %s is already queued, running or paused for this library", kind).
-			WithDetails(jobSnapshot(job))
-	}
-	if err != nil {
-		return fmt.Errorf("mock: start %s job: %w", kind, err)
-	}
-	path := "/api/v1/libraries/" + id + "/scan"
-	if kind == "metadata" {
-		path = "/api/v1/libraries/" + id + "/metadata/refresh"
-	}
-	w.Header().Set("Location", path)
-	api.WriteJSON(w, http.StatusAccepted, jobSnapshot(job))
-	return nil
-}
-
-// libraryItemsLocked returns how many movies or series a library holds. The
-// fake jobs use it to scale their duration and item counts. Callers hold mu.
-func (s *Server) libraryItemsLocked(lib fixtures.Library) int {
-	counts := s.state.CountsFor(lib.ID)
-	if lib.Kind == "shows" {
-		if counts.Series != nil {
-			return *counts.Series
-		}
-		return 0
-	}
-	if counts.Movies != nil {
-		return *counts.Movies
-	}
-	return 0
-}
-
-func (s *Server) latestScan(w http.ResponseWriter, r *http.Request) error {
-	return s.latestJob(w, r, "scan")
-}
-
-func (s *Server) latestMetadataRefresh(w http.ResponseWriter, r *http.Request) error {
-	return s.latestJob(w, r, "metadata")
-}
-
-func (s *Server) latestJob(w http.ResponseWriter, r *http.Request, kind string) error {
-	id := r.PathValue("id")
-	s.mu.RLock()
-	defer s.mu.RUnlock()
-	if s.state.LibraryByID[id] == nil {
-		return api.NotFound("library not found")
-	}
-	job, ok := s.latestJobFor(kind, id)
-	if !ok {
-		return api.NotFound("no %s has run for this library", kind)
-	}
-	api.WriteJSON(w, http.StatusOK, job)
-	return nil
 }
