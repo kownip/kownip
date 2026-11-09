@@ -127,7 +127,7 @@ func resolve(t *testing.T, base, ref string) string {
 }
 
 // TestRealEngineServesScannedFiles is the contract test from
-// docs/vod-contract.md: scan -> probe -> choose a target -> fetch the manifest
+// the vod integration rules (kownip docs/vod-integration.md): scan -> probe -> choose a target -> fetch the manifest
 // -> fetch the first segment, with the real vod engine over real files.
 func TestRealEngineServesScannedFiles(t *testing.T) {
 	for _, file := range []string{"avc_aac.mp4", "avc_aac_2audio.mp4", "tiny_3s.mp4", "avc_aac.mkv", "vp9_opus.mkv"} {
