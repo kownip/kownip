@@ -162,7 +162,7 @@ var settingsRegistry = []Setting{
 	},
 	{
 		Key: "MOSS_FFMPEG_PATH", Advanced: true, Name: "admin.settings.transcode.ffmpeg_path", Label: "ffmpeg binary", Page: "transcode", Type: TypePath, Default: "", HasDefault: true,
-		Description: "The ffmpeg binary; empty disables transcoding.",
+		Description: "The ffmpeg binary. Unset, moss uses the ffmpeg on PATH; set it empty to disable transcoding.",
 	},
 	{
 		Key: "MOSS_TRANSCODE_WORK_DIR", Name: "admin.settings.transcode.work_dir", Label: "Transcode work directory", Page: "transcode", Type: TypePath, Writable: true,

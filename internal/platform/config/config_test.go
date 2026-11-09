@@ -560,3 +560,38 @@ func TestScanIntervalSeconds(t *testing.T) {
 		}
 	}
 }
+
+func TestDefaultFFmpeg(t *testing.T) {
+	dir := t.TempDir()
+	bin := filepath.Join(dir, "ffmpeg")
+	if err := os.WriteFile(bin, []byte("#!/bin/sh\n"), 0o755); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+
+	t.Run("unset takes the one on PATH", func(t *testing.T) {
+		os.Unsetenv("MOSS_FFMPEG_PATH")
+		if got := defaultFFmpeg(); got != bin {
+			t.Errorf("got %q, want %q", got, bin)
+		}
+	})
+	t.Run("set wins", func(t *testing.T) {
+		t.Setenv("MOSS_FFMPEG_PATH", "/opt/ffmpeg")
+		if got := defaultFFmpeg(); got != "/opt/ffmpeg" {
+			t.Errorf("got %q", got)
+		}
+	})
+	t.Run("empty turns transcoding off", func(t *testing.T) {
+		t.Setenv("MOSS_FFMPEG_PATH", "")
+		if got := defaultFFmpeg(); got != "" {
+			t.Errorf("got %q, want empty", got)
+		}
+	})
+	t.Run("nothing on PATH is empty", func(t *testing.T) {
+		os.Unsetenv("MOSS_FFMPEG_PATH")
+		t.Setenv("PATH", t.TempDir())
+		if got := defaultFFmpeg(); got != "" {
+			t.Errorf("got %q, want empty", got)
+		}
+	})
+}

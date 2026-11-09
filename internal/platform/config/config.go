@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"net"
 	"os"
+	"os/exec"
 	"path/filepath"
 	"strconv"
 	"strings"
@@ -29,8 +30,9 @@ type Config struct {
 	DBDSN             string // MOSS_DB_DSN; defaults to <DataDir>/moss.db for sqlite
 	LogLevel          string // MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error"
 	SegmentDurationMS uint64 // MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000)
-	// FFmpegPath is the ffmpeg binary vod runs, MOSS_FFMPEG_PATH. Empty means
-	// transcoding is disabled and every playback answer stays a remux.
+	// FFmpegPath is the ffmpeg binary vod runs, MOSS_FFMPEG_PATH. Unset, it is
+	// the ffmpeg found on PATH. Empty means transcoding is disabled and every
+	// playback answer stays a remux.
 	FFmpegPath string
 	// TranscodeWorkDir is where vod keeps finished transcode segments,
 	// MOSS_TRANSCODE_WORK_DIR; defaults to <DataDir>/transcode. vod owns the
@@ -174,7 +176,7 @@ func Load() (Config, error) {
 		DBDriver:             env("MOSS_DB_DRIVER", "sqlite"),
 		DBDSN:                env("MOSS_DB_DSN", ""),
 		LogLevel:             strings.ToLower(env("MOSS_LOG_LEVEL", "info")),
-		FFmpegPath:           env("MOSS_FFMPEG_PATH", ""),
+		FFmpegPath:           defaultFFmpeg(),
 		TMDBBaseURL:          env("MOSS_TMDB_BASE_URL", ""),
 		SearchAliasLanguages: env("MOSS_SEARCH_ALIAS_LANGUAGES", "en"),
 		SearchAliasCountries: env("MOSS_SEARCH_ALIAS_COUNTRIES", "US"),
@@ -487,4 +489,17 @@ func checkWebDir(dir string) error {
 		return fmt.Errorf("config: MOSS_WEB_DIR %q has no index.html: %w", dir, err)
 	}
 	return nil
+}
+
+// defaultFFmpeg is MOSS_FFMPEG_PATH when it is set (an empty value turns
+// transcoding off on purpose), else the ffmpeg on PATH, else empty. Without it a
+// file the client cannot decode is refused instead of converted.
+func defaultFFmpeg() string {
+	if v, ok := os.LookupEnv("MOSS_FFMPEG_PATH"); ok {
+		return v
+	}
+	if p, err := exec.LookPath("ffmpeg"); err == nil {
+		return p
+	}
+	return ""
 }
