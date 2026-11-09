@@ -181,7 +181,7 @@ export interface paths {
          *     Only the keys in `ConfigPatch` are accepted. A key that exists but is
          *     not writable, and an unknown key, are both `400 invalid_setting` with
          *     the key in `details`. A value of the wrong type or outside its range
-         *     (`MOSS_JOB_CONCURRENCY` below 1, an unknown log level, a bad duration)
+         *     (`MOSS_TASK_WORKERS` below 0, an unknown log level, a bad duration)
          *     is `400 invalid_value`, with the key and the reason in `details`. `null`
          *     removes the stored value, so the setting falls back to the environment
          *     or the default.
@@ -511,13 +511,13 @@ export interface paths {
         put?: never;
         /**
          * Start a scan
-         * @description Starts a scan job and returns at once. A scan already queued, running
-         *     or paused for the library is refused with `already_running`.
+         * @description Starts a scan job at priority `requested` and returns at once. A scan
+         *     already queued, running or paused for the library is not refused: the
+         *     response is that job, raised to `requested`, with `promoted: true`.
+         *     Otherwise `promoted` is false and the job is new.
          *
-         *     The job runs immediately while the library has a free scan slot;
-         *     otherwise it is returned in state `queued` and starts later in FIFO
-         *     order. The number of scans that may run at once is server
-         *     configuration, not part of the request.
+         *     The job waits in the scheduler's queue until a worker and the disk
+         *     lane are free; see `getQueue`.
          */
         post: operations["startScan"];
         delete?: never;
@@ -540,13 +540,12 @@ export interface paths {
         put?: never;
         /**
          * Start a metadata refresh
-         * @description Movies and shows libraries only. A refresh already queued, running or
-         *     paused for the library is refused with `already_running`.
-         *
-         *     The job runs immediately while the library has a free metadata slot;
-         *     otherwise it is returned in state `queued` and starts later in FIFO
-         *     order. The per-kind limit is server configuration, not part of the
-         *     request.
+         * @description Starts a job at priority `requested` that fetches provider data again
+         *     for every movie or series of the library that is not a manual match.
+         *     It ignores the library's `auto_metadata` switch, which only gates the
+         *     hand-off after a scan. A refresh already queued, running or paused for
+         *     the library is not refused: the response is that job, raised to
+         *     `requested`, with `promoted: true`.
          */
         post: operations["startMetadataRefresh"];
         delete?: never;
@@ -564,7 +563,9 @@ export interface paths {
         };
         /**
          * List jobs
-         * @description Queued, running, paused and recent finished jobs, newest first. Kept in memory only.
+         * @description Queued, running, paused and finished jobs, newest first. Jobs are
+         *     stored, so the list survives a restart; finished jobs are pruned by the
+         *     job retention settings (`MOSS_JOB_KEEP`, `MOSS_JOB_MAX_AGE`).
          */
         get: operations["listJobs"];
         put?: never;
@@ -632,16 +633,16 @@ export interface paths {
         put?: never;
         /**
          * Pause a queued or running job
-         * @description A queued job leaves the queue at once and becomes `paused`; it never
-         *     starts. A running job is asked to stop and becomes `paused` when its
-         *     work returns, freeing its slot for the next queued job of the same
-         *     kind; poll a running job until it is `paused`.
+         * @description A queued job leaves the queue at once and becomes `paused`; its tasks
+         *     do not start. A running job's tasks that can be interrupted are asked
+         *     to stop and return to pending; the job becomes `paused` at once and
+         *     no task of it starts until it is resumed.
          *
          *     A paused job keeps its id, result, progress and log, has no
          *     `finished_at`, and still counts as active: starting another job of the
-         *     same kind and key is `already_running`, and deleting its library is
-         *     `library_busy`. Pausing a job that is not queued or running, including
-         *     one already paused, is `not_running`.
+         *     same kind and key joins it (`promoted: true`), and deleting its
+         *     library is `library_busy`. Pausing a job that is not queued or
+         *     running, including one already paused, is `not_running`.
          */
         post: operations["pauseJob"];
         delete?: never;
@@ -663,12 +664,10 @@ export interface paths {
         put?: never;
         /**
          * Resume a paused job
-         * @description The job goes to the end of its kind's FIFO queue in state `queued`, or
-         *     starts at once when a slot is free. It runs the same function again
-         *     from the start; the work is idempotent, so files or items already
-         *     handled are not redone. Progress counters restart from the beginning
-         *     and the job's log continues with a `resumed` line. `started_at` keeps
-         *     the first time the job started.
+         * @description The job's pending tasks become eligible again and the job returns to
+         *     `queued` or `running`. Tasks resume from their checkpoint where they
+         *     have one; the work is idempotent, so files or items already handled
+         *     are not redone. `started_at` keeps the first time the job started.
          */
         post: operations["resumeJob"];
         delete?: never;
@@ -688,11 +687,13 @@ export interface paths {
         };
         /**
          * Poll a job's log or stream it
-         * @description Lines the job wrote to its in-memory log ring, oldest first. The ring
-         *     is bounded (500 entries by default) and is discarded with the job;
-         *     `dropped` counts entries that fell out of it. Poll with `after` set to
-         *     the previous response's `next` to read new lines. An `after` older than
-         *     the oldest retained entry returns from the oldest. A `queued` job has an
+         * @description Lines the job wrote to its stored log, oldest first: summaries and
+         *     every failure, capped per job and pruned with the job (see the job
+         *     retention settings). It survives a restart. `dropped` counts entries
+         *     that were trimmed before this page, between `after` and the oldest
+         *     retained entry. Poll with `after` set to the previous response's `next`
+         *     to read new lines. An `after` older than the oldest retained entry
+         *     returns from the oldest. A `queued` job has an
          *     empty log until it starts, and a job canceled before it started has one
          *     cancellation line; polling works in every state, so clients need no
          *     special case.
@@ -701,7 +702,7 @@ export interface paths {
          *     stream instead of a page. Each log entry is one `event: log` whose
          *     `data` is the entry JSON and whose `id` is its `seq`; a client that
          *     reconnects sends the last id in `Last-Event-ID` and resumes after it
-         *     (`Last-Event-ID` wins over `after`). If entries fell out of the ring
+         *     (`Last-Event-ID` wins over `after`). If entries were trimmed
          *     before the request, one `event: dropped` with `{"dropped": n}` comes
          *     first. The stream sends `: keepalive` comments while the job is quiet,
          *     ends with `event: end` and `{"state": "..."}` once the job is
@@ -710,6 +711,200 @@ export interface paths {
          *     unknown id a 404, both before any event.
          */
         get: operations["getJobLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/promote": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Raise a job's priority ("run now")
+         * @description Raises a queued, running or paused job to the given priority, by default
+         *     `requested`, and its tasks with it. It only ever raises: a priority at
+         *     or below the job's changes nothing and still answers 200. A finished
+         *     job is `not_running`.
+         */
+        post: operations["promoteJob"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/jobs/{id}/tasks": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a job's stored tasks
+         * @description The job's task rows in one state, by default `failed`. A task that
+         *     succeeded is deleted, so it is never listed; the job's `tasks.done`
+         *     counts them.
+         */
+        get: operations["listJobTasks"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get a task
+         * @description A pending, running, failed or canceled task. The raw payload is not
+         *     exposed. A task that finished successfully has been deleted and is a 404.
+         */
+        get: operations["getTask"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/tasks/{id}/retry": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Retry a failed task
+         * @description Puts a failed task back in the queue at priority `requested` with its
+         *     attempts reset.
+         */
+        post: operations["retryTask"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/queue": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The task queue
+         * @description The scheduler's lanes (slots in use and their size), the tasks waiting
+         *     at each priority (a background task that waited past the aging
+         *     threshold counts as `normal`; tasks of paused jobs are not counted) and
+         *     the tasks running now.
+         */
+        get: operations["getQueue"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/queue/logs/stream": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Stream the live task log
+         * @description A server-sent event stream of the lines running tasks write, at every
+         *     level, stored or not. It first replays the last lines each running task
+         *     remembers (about 100), then follows. Lines are not stored and not
+         *     replayed after a restart; a slow client loses lines rather than
+         *     holding a worker back. Each line is one `event: log`; `: keepalive`
+         *     comments come while it is quiet. The stream ends when the client
+         *     disconnects.
+         */
+        get: operations["streamQueueLogs"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/metadata/{id}/refresh": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Refresh one title's provider data
+         * @description `id` is the stored provider record (the id `getTitleMetadata` takes),
+         *     which every library that holds the title shares. Queues one refresh task
+         *     at priority `requested` for each movie or series linked to it; a task
+         *     already waiting for the same title is raised instead of doubled.
+         */
+        post: operations["refreshTitleMetadata"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/libraries/{id}/files": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List a library's unprobed or failed files
+         * @description Live files that have no probe result. `state=unprobed` (default) lists
+         *     every such file, in `rel_path` order; those whose last probe task ended
+         *     failed come with `state: failed` and the failure. `state=failed` lists
+         *     only the failed ones. Page with `next_after`.
+         */
+        get: operations["listLibraryFiles"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1170,8 +1365,10 @@ export interface paths {
         put?: never;
         /**
          * Rebuild the search index
-         * @description Starts a job (kind `reindex`, key `search`) that rebuilds the search
-         *     index from the catalog and returns at once. The index is kept up to
+         * @description Starts a job (kind `reindex`, key `search`) at priority `requested`
+         *     that rebuilds the search index from the catalog and returns at once. A
+         *     rebuild already queued, running or paused is raised and returned with
+         *     `promoted: true`. The index is kept up to
          *     date by every catalog write and rebuilt automatically when its
          *     shape changes after an upgrade, so this is a repair tool. Searches
          *     keep using the old index until the rebuild finishes. `progress` and
@@ -1918,6 +2115,11 @@ export interface components {
             /** Format: date-time */
             created_at: string;
             /**
+             * @description Whether a scan hands the titles it creates to the metadata lookup.
+             *     Off, new titles stay unmatched until an admin refreshes metadata.
+             */
+            auto_metadata: boolean;
+            /**
              * @description Whether the server can write to the library's folder, which is what
              *     deleting the library's files (`delete_files` on `deleteLibrary`) needs.
              *     False for a read-only mount or a folder the server's user does not own.
@@ -2053,6 +2255,7 @@ export interface components {
         LibraryPatch: {
             name?: string;
             scan_interval_s?: components["schemas"]["ScanInterval"];
+            auto_metadata?: boolean;
         };
         /**
          * @description 0 for manual scans only, otherwise 60 to 31536000 seconds.
@@ -2060,37 +2263,30 @@ export interface components {
          */
         ScanInterval: number | 0 | unknown;
         /**
-         * @description One background job. Jobs are accepted at once. A job runs while its
-         *     kind has a free slot; otherwise it waits in FIFO order in state
-         *     `queued`. The per-kind limit (scan and metadata are counted
-         *     separately) is server configuration. A queued job has no `started_at`;
-         *     it is set when the job begins running. A queued job canceled before it
-         *     starts keeps a zero `started_at` and gets `finished_at`.
+         * @description One background job: a group of tasks run by the persistent task
+         *     scheduler. Jobs are accepted at once and stored, so they survive a
+         *     restart; finished ones are pruned by the retention settings. A job
+         *     waits in state `queued` until its first task is claimed, in priority
+         *     order, then runs. A queued job has no `started_at`; it is set when the
+         *     first task starts. A queued job canceled before that keeps no
+         *     `started_at` and gets `finished_at`.
          *
-         *     `completed` means the job ran to the end. Per-file failures are
-         *     reported in `result.failed` / `result.failed_total` and do not change
-         *     the state, so a scan in which every file failed is still `completed`;
+         *     `completed` means no task is pending or running. Per-file failures are
+         *     reported in `result.failed` / `result.failed_total` (scan) or
+         *     `result.errors` (metadata) and in `tasks.failed`, and do not change the
+         *     state, so a scan in which every file failed is still `completed`;
          *     `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
-         *     the scan went. `ok` means no failure; `partial` means some failed and
-         *     some succeeded; `all_failed` means `failed_total` is above zero and no
-         *     file succeeded. A scan that only hit walk errors and handled no file
-         *     is `all_failed` too. Clients show failed files from the result, not
-         *     from the state. Only a fatal error fails a job. `failed` means the job
-         *     itself could not run to the end (an error such as a missing root, or a
-         *     crash). `canceled` means the job was canceled before or while running.
+         *     the scan went. Only a fatal error fails a job (`failed`, with `error`).
+         *     `canceled` means the job was canceled before or while running.
          *
-         *     The job list is held in memory only. moss does not persist jobs, so
-         *     after a restart the list is empty and every job from before is gone.
-         *     Clients detect a restart by a new `server.started_at` on the dashboard
-         *     (`GET /api/v1/admin/dashboard`) and should drop their cached jobs then.
+         *     `tasks` counts the job's tasks: `total` ever added, `done` finished
+         *     without error (their rows are deleted) and `failed` (listed by
+         *     `listJobTasks`, retried with `retryTask`).
          *
          *     `paused` means the job was stopped by `pauseJob` and is waiting for
-         *     `resumeJob` or `cancelJob`. A paused job holds no concurrency slot but
-         *     still counts as active for its kind and key, keeps its `result`,
-         *     `progress` and log, and has no `finished_at`. Resuming it starts the
-         *     same work again from the beginning; the work is idempotent, so files
-         *     or items already handled are not redone. `started_at` keeps the first
-         *     time the job started, including across a resume.
+         *     `resumeJob` or `cancelJob`. A paused job still counts as active for its
+         *     kind and key, keeps its `result`, `progress` and log, and has no
+         *     `finished_at`.
          *
          *     The job's own log lines are not part of this snapshot; poll
          *     `GET /api/v1/jobs/{id}/logs` for them.
@@ -2103,18 +2299,29 @@ export interface components {
              * @enum {string}
              */
             kind: "scan" | "metadata" | "reindex";
-            /** @description What the job runs on, the library id for `scan` and `metadata`, `search` for `reindex`. */
+            /**
+             * @description What the job runs on: the library id for `scan` and `metadata`
+             *     (`changes:<provider>` for the timed metadata refresh), `search` for
+             *     `reindex`.
+             */
             key: string;
             /**
-             * @description `queued` means accepted but not started yet, waiting for a running
-             *     job of the same kind to finish. Jobs of one kind start in FIFO
-             *     order. `completed` means the job ran to the end, even if some files
-             *     failed; see the schema description for the difference from
-             *     `failed`. `paused` means stopped by `pauseJob` and not yet resumed
-             *     or canceled.
+             * @description `queued` means no task has started yet. `completed` means the job
+             *     ran to the end, even if some files failed; see the schema
+             *     description for the difference from `failed`. `paused` means
+             *     stopped by `pauseJob` and not yet resumed or canceled.
              * @enum {string}
              */
             state: "queued" | "running" | "paused" | "completed" | "failed" | "canceled";
+            /**
+             * @description The job's priority. `requested` is something an admin asked for,
+             *     `normal` a timed or follow-up job, `background` and `idle`
+             *     maintenance. A start of the same job, or `promoteJob`, raises it.
+             * @enum {string}
+             */
+            priority: "idle" | "background" | "normal" | "requested";
+            /** @description The user id that started the job. Omitted when moss started it. */
+            created_by?: string;
             /**
              * Format: date-time
              * @description When the job was accepted. Always set.
@@ -2122,8 +2329,7 @@ export interface components {
             created_at: string;
             /**
              * Format: date-time
-             * @description The first time the job began running. Omitted while queued and for
-             *     a paused job that never started. Kept when a paused job resumes.
+             * @description The first time a task of the job began running. Omitted while queued.
              */
             started_at?: string;
             /**
@@ -2131,12 +2337,126 @@ export interface components {
              * @description Omitted while queued, running or paused.
              */
             finished_at?: string;
+            tasks: components["schemas"]["JobTasks"];
             /** @description Latest snapshot. Omitted until the job reports. */
             progress?: components["schemas"]["ScanProgress"] | components["schemas"]["MetadataProgress"];
             /** @description Kept even when the job failed. */
-            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"];
+            result?: components["schemas"]["ScanResult"] | components["schemas"]["MetadataResult"] | components["schemas"]["MetadataProgress"];
+            /** @description Things the job noticed that did not stop it. Omitted when none. */
+            warnings?: string[];
             /** @description Set when `state` is `failed`. */
             error?: string;
+        };
+        /** @description A start route's answer: the job, plus whether it already existed. */
+        JobStarted: components["schemas"]["Job"] & {
+            /**
+             * @description True when a job of the same kind and key was already queued,
+             *     running or paused and was raised to `requested` instead of a
+             *     new one being created.
+             */
+            promoted: boolean;
+        };
+        JobTasks: {
+            total: number;
+            /** @description Tasks that finished without error. */
+            done: number;
+            /** @description Tasks that ended failed and are still stored. */
+            failed: number;
+        };
+        /** @description A stored task. The payload is not exposed. */
+        Task: {
+            id: string;
+            /** @description Omitted for a standalone task. */
+            job_id?: string;
+            /**
+             * @example probe
+             * @example scan.walk
+             * @example metadata.movie
+             * @example metadata.series
+             */
+            kind: string;
+            /** @description The dedup key; the file or title id. */
+            key: string;
+            /** @description A readable name (a path), when the task has one. */
+            label?: string;
+            /** @enum {string} */
+            state: "pending" | "running" | "failed" | "canceled";
+            /** @enum {string} */
+            priority: "idle" | "background" | "normal" | "requested";
+            /** @description True when aging raised a background task to `normal`. */
+            aged: boolean;
+            /** @description Failed attempts so far. */
+            attempts: number;
+            max_attempts: number;
+            /**
+             * Format: date-time
+             * @description Not started before this time (retry backoff).
+             */
+            run_after: string;
+            /**
+             * Format: date-time
+             * @description Failed tasks only, when the automatic idle retry is due.
+             */
+            retry_at?: string;
+            last_error?: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            started_at?: string;
+            /** Format: date-time */
+            finished_at?: string;
+        };
+        Queue: {
+            lanes: {
+                /** @description `workers`, `disk`, `cpu`, `tmdb`, or `kind:<name>` for a kind with no shared lane. */
+                name: string;
+                used: number;
+                capacity: number;
+                /**
+                 * Format: date-time
+                 * @description Set while the lane is paused after a dependency failed.
+                 */
+                paused_until?: string;
+            }[];
+            /** @description Tasks waiting to run, by effective priority. */
+            pending: {
+                idle: number;
+                background: number;
+                normal: number;
+                requested: number;
+            };
+            running: number;
+            running_tasks: {
+                id: string;
+                job_id?: string;
+                kind: string;
+                key: string;
+            }[];
+        };
+        LiveLogEntry: components["schemas"]["JobLogEntry"] & {
+            job_id?: string;
+            task_id?: string;
+            kind: string;
+            key: string;
+        };
+        LibraryFile: {
+            id: string;
+            /** @description Path relative to the library root. */
+            path: string;
+            /** Format: int64 */
+            size_bytes: number;
+            /**
+             * @description `failed` when the last probe task for this version of the file ended failed.
+             * @enum {string}
+             */
+            state: "unprobed" | "failed";
+            /** @description The failure, when `failed`. */
+            error?: string;
+            /** @description The failed probe task; `retryTask` takes it. */
+            task_id?: string;
+            attempts?: number;
+            /** Format: date-time */
+            failed_at?: string;
         };
         JobLogs: {
             items: components["schemas"]["JobLogEntry"][];
@@ -2147,7 +2467,7 @@ export interface components {
             next: number;
             /**
              * Format: int64
-             * @description Entries that fell out of the ring, oldest first.
+             * @description Entries trimmed before this page, between `after` and the oldest retained one.
              */
             dropped: number;
         };
@@ -2168,33 +2488,20 @@ export interface components {
             };
         };
         /**
-         * @description Progress of a running scan. `found`, `to_probe` and `probed` are the
-         *     scan-wide totals and keep their meaning. `phase_done` and
-         *     `phase_total` are x-of-y counters for the current phase and are omitted
-         *     when unknown.
+         * @description Progress of a scan's walk. The walk knows no total, so clients show no
+         *     bar for it. Probing is not here: it is the job's `tasks` counters.
          *
-         *     - `walking`: no total is known, so `phase_total` is omitted and clients
-         *       should show no bar. `phase_done` is the number of files found so far.
-         *     - `indexing`: `phase_total` is the number of files found and
-         *       `phase_done` the number of files indexed so far.
-         *     - `probing`: `phase_total` equals `to_probe` and `phase_done` the number
-         *       of files probed so far.
-         *     - `cleaning`: `phase_total` is the number of catalog rows considered and
-         *       `phase_done` the number of rows handled so far.
+         *     - `walking`: `found` counts the video files seen so far and `dir` is
+         *       the folder being read.
+         *     - `cleaning`: the walk is done reading and is reconciling the catalog.
+         *     - `walked`: the walk finished; any remaining work is probe tasks.
          */
         ScanProgress: {
             /** @enum {string} */
-            phase: "walking" | "indexing" | "probing" | "cleaning";
+            phase: "walking" | "cleaning" | "walked";
             found: number;
-            to_probe: number;
-            probed: number;
-            /** @description Files handled so far in the current phase. Omitted when unknown. */
-            phase_done?: number;
-            /**
-             * @description Files the current phase has to handle. Omitted when unknown, and
-             *     always omitted while walking.
-             */
-            phase_total?: number;
+            /** @description The directory being walked, relative to the library root. */
+            dir?: string;
         };
         /**
          * @description The server settings, ordered as moss lists them. The set of keys can
@@ -2206,14 +2513,14 @@ export interface components {
         /** @description One setting. */
         ConfigSetting: {
             /**
-             * @description The environment variable name, for example `MOSS_JOB_CONCURRENCY`. It is also the key in `ConfigPatch`.
-             * @example MOSS_JOB_CONCURRENCY
+             * @description The environment variable name, for example `MOSS_TASK_WORKERS`. It is also the key in `ConfigPatch`.
+             * @example MOSS_TASK_WORKERS
              */
             key: string;
             /**
              * @description The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
              *     accepts it as an alias of `key`; the admin search finds settings by it.
-             * @example admin.settings.jobs.concurrency
+             * @example admin.settings.jobs.workers
              */
             name: string;
             /** @description The setting's short title. */
@@ -2282,10 +2589,28 @@ export interface components {
          *     user, field by field. A request's own `preferences` override both.
          */
         ConfigPatch: {
-            /** @description Jobs of one kind (scan, metadata) that run at once. */
-            MOSS_JOB_CONCURRENCY?: number | null;
-            /** @description Log entries kept per job; the oldest are dropped. */
-            MOSS_JOB_LOG_ENTRIES?: number | null;
+            /** @description Background tasks that run at once in total. 0 picks max(4, CPU cores). */
+            MOSS_TASK_WORKERS?: number | null;
+            /** @description Tasks that read files (walk, probe) at once. 0 means 4. */
+            MOSS_TASK_DISK_SLOTS?: number | null;
+            /** @description CPU-heavy tasks at once. 0 picks max(1, CPU cores / 2). */
+            MOSS_TASK_CPU_SLOTS?: number | null;
+            /** @description Tasks that call the metadata provider at once. 0 means 1. */
+            MOSS_TASK_TMDB_SLOTS?: number | null;
+            /** @description How long a background task may wait before it is ordered like normal work, as a duration such as `6h`. */
+            MOSS_TASK_AGE_AFTER?: string | null;
+            /** @description Finished jobs kept in the history. */
+            MOSS_JOB_KEEP?: number | null;
+            /** @description A finished job older than this is deleted with its log, as a duration such as `720h`. */
+            MOSS_JOB_MAX_AGE?: string | null;
+            /** @description Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age. */
+            MOSS_JOB_LOG_MAX_AGE?: string | null;
+            /** @description Requests per second sent to TMDB. */
+            MOSS_TMDB_RATE?: number | null;
+            /** @description Requests that may go to TMDB at once. */
+            MOSS_TMDB_BURST?: number | null;
+            /** @description Percent of the TMDB rate background lookups may use. */
+            MOSS_TMDB_TASK_SHARE?: number | null;
             /** @enum {string|null} */
             MOSS_LOG_LEVEL?: "debug" | "info" | "warn" | "error" | null;
             /** @description Playback viewers admitted to transcoding. 0 means unlimited. */
@@ -2354,7 +2679,10 @@ export interface components {
              */
             outcome?: "ok" | "partial" | "all_failed";
         };
-        /** @description Already x-of-y: `done` of `total` items handled. */
+        /**
+         * @description Already x-of-y: `done` of `total` items handled. A `reindex` job's
+         *     `progress` and `result` have this shape too, counting index entries.
+         */
         MetadataProgress: {
             done: number;
             total: number;
@@ -2367,6 +2695,9 @@ export interface components {
             matched: number;
             unmatched: number;
             skipped: number;
+            /** @description Timed refresh only, titles the provider's changes feed named that moss holds. */
+            changed?: number;
+            /** @description Tasks that failed, the job's `tasks.failed`. */
             failed: number;
             /** @description The error messages kept for this refresh, at most 100. */
             errors: string[];
@@ -2677,6 +3008,8 @@ export interface components {
              */
             kind: "movie";
             id: string;
+            /** @description Linked metadata record ID, or null when unmatched. */
+            metadata_id: string | null;
             library_id?: string;
             title: string;
             year?: number;
@@ -2761,6 +3094,8 @@ export interface components {
              */
             kind: "series";
             id: string;
+            /** @description Linked metadata record ID, or null when unmatched. */
+            metadata_id: string | null;
             library_id?: string;
             title: string;
             year?: number;
@@ -3235,7 +3570,7 @@ export interface components {
                 /**
                  * Format: date-time
                  * @description When this server process started. It changes on every restart, so
-                 *     a new value between two polls means the job list was reset.
+                 *     a new value between two polls means the server restarted. Jobs are stored and survive it.
                  */
                 started_at: string;
             };
@@ -3444,18 +3779,6 @@ export interface components {
             headers: {
                 /** @description Seconds to wait. */
                 "Retry-After"?: number;
-                [name: string]: unknown;
-            };
-            content: {
-                "application/json": components["schemas"]["Error"];
-            };
-        };
-        /**
-         * @description A job of this kind is already queued, running or paused for the
-         *     library (`already_running`). `details` is that job.
-         */
-        AlreadyRunning: {
-            headers: {
                 [name: string]: unknown;
             };
             content: {
@@ -4147,7 +4470,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Scan started. */
+            /** @description Scan started, or the active scan raised. */
             202: {
                 headers: {
                     /** @description URL of the latest-scan resource. */
@@ -4155,13 +4478,12 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Job"];
+                    "application/json": components["schemas"]["JobStarted"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["AlreadyRunning"];
             503: components["responses"]["ShuttingDown"];
         };
     };
@@ -4209,7 +4531,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Refresh started. */
+            /** @description Refresh started, or the active refresh raised. */
             202: {
                 headers: {
                     /** @description URL of the latest-refresh resource. */
@@ -4217,28 +4539,21 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Job"];
-                };
-            };
-            /** @description The library kind is not supported (`unsupported_library`). */
-            400: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
+                    "application/json": components["schemas"]["JobStarted"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
-            409: components["responses"]["AlreadyRunning"];
             503: components["responses"]["ShuttingDown"];
         };
     };
     listJobs: {
         parameters: {
-            query?: never;
+            query?: {
+                /** @description Comma-separated job states to list. All states when omitted. */
+                state?: string;
+            };
             header?: never;
             path?: never;
             cookie?: never;
@@ -4256,6 +4571,7 @@ export interface operations {
                     };
                 };
             };
+            400: components["responses"]["BadRequest"];
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
         };
@@ -4423,6 +4739,272 @@ export interface operations {
                 content: {
                     "application/json": components["schemas"]["JobLogs"];
                     "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    promoteJob: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: {
+            content: {
+                "application/json": {
+                    /**
+                     * @default requested
+                     * @enum {string}
+                     */
+                    priority?: "idle" | "background" | "normal" | "requested";
+                };
+            };
+        };
+        responses: {
+            /** @description The job after the change. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Job"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description The job is finished (`not_running`, with the job in `details`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listJobTasks: {
+        parameters: {
+            query?: {
+                state?: "pending" | "running" | "failed" | "canceled";
+                limit?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Tasks. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Task"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    retryTask: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The task, queued again. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Task"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /**
+             * @description The task is not failed (`not_failed`), or its job was canceled or
+             *     failed (`job_inactive`).
+             */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    getQueue: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The queue. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Queue"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    streamQueueLogs: {
+        parameters: {
+            query?: {
+                /** @description Only lines of this job id. */
+                job?: string;
+                /** @description Only lines of this task id. */
+                task?: string;
+                /** @description Only lines of tasks of this kind */
+                kind?: string;
+                /** @description Lowest level to send. */
+                level?: "debug" | "info" | "warn" | "error";
+            };
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description An event stream. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "text/event-stream": string;
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    refreshTitleMetadata: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Refresh queued. */
+            202: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        /** @description Titles queued. */
+                        queued: number;
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            /** @description No library holds the title (`not_in_library`). */
+            409: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Error"];
+                };
+            };
+        };
+    };
+    listLibraryFiles: {
+        parameters: {
+            query?: {
+                state?: "unprobed" | "failed";
+                limit?: number;
+                /** @description Only files whose path sorts after this one; pass the previous `next_after`. */
+                after?: string;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Files. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["LibraryFile"][];
+                        /** @description Files in the requested state, not only this page. */
+                        total: number;
+                        /** @description Omitted on the last page. */
+                        next_after?: string;
+                    };
                 };
             };
             400: components["responses"]["BadRequest"];
@@ -5017,7 +5599,7 @@ export interface operations {
         };
         requestBody?: never;
         responses: {
-            /** @description Rebuild started. */
+            /** @description Rebuild started, or the active rebuild raised. */
             202: {
                 headers: {
                     /** @description URL of the job. */
@@ -5025,12 +5607,11 @@ export interface operations {
                     [name: string]: unknown;
                 };
                 content: {
-                    "application/json": components["schemas"]["Job"];
+                    "application/json": components["schemas"]["JobStarted"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
-            409: components["responses"]["AlreadyRunning"];
             503: components["responses"]["ShuttingDown"];
         };
     };

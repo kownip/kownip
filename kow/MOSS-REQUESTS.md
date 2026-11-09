@@ -33,11 +33,10 @@ green, and tell KOW to refresh the pin.
 - `/healthz` is tagged `admin` and `ops`: say whether `ops` is a surface and
   whether KOW may rely on `/healthz` staying unauthenticated.
 - Add `license` and a non-localhost `servers` entry, or document why not.
-- Persist jobs across restarts, or say that the history is cleared. KOW can now
-  read `server.started_at`, but there is no field saying the job list was
-  emptied by a restart.
-- A scan that finishes with every file failed reports `succeeded`. Say whether
-  that is intended; KOW currently shows failed files from the result.
+- Done in the task-scheduler worktree: jobs and stored logs survive restarts and
+  are pruned by retention settings.
+- Done in the task-scheduler worktree: a completed scan reports `ok`, `partial`
+  or `all_failed` in its result; a fatal job error is `failed`.
 
 ## 7. Library settings (not requested yet)
 
@@ -288,3 +287,15 @@ timing are untested. Old per-library cursors now answer 400 `invalid_cursor`.
 
 Merged into moss `main` (spec 0.30.0). Until the pin includes this, KOW's Home keeps its mock rows (`apps/app/src/home/mock.ts`).
 
+
+## Worker detail on running tasks (2026-11-09)
+
+The queue page draws the `workers` lane as slot tiles, but `GET /api/v1/admin/queue` names a running task by
+`id`, `job_id`, `kind` and `key` only, so KOW cannot say which worker holds a task, when it started, or what
+it is called. Asked of moss, on each `running_tasks` item:
+
+- `worker`: the worker's index, stable while the task runs, so a tile can be a real worker.
+- `started_at`: when this attempt began, for an elapsed time per task.
+- `label`: the readable name (a path) that `Task` already has, so a row does not show a raw id.
+
+Until then the Running now rows and slot tiles show kind and key, and tasks fill the tiles in list order.

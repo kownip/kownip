@@ -1,7 +1,7 @@
 openapi: 3.1.0
 info:
   title: moss API
-  version: 0.33.0
+  version: 0.34.0
   summary: HTTP API of the moss media server.
   description: |
     Hand-written contract for moss. It documents what the code does today,
@@ -27,7 +27,27 @@ info:
     `Error` body; clients branch on `error.code`, never on `message`. Lists
     are `{"items": [...]}` and are `[]`, never `null`. Pagination is cursor
     based. Ids are opaque UUID strings. Within v1 only additive changes are
-    made.
+    made, except the ones the changelog below lists.
+
+    **Changelog.**
+
+    - 0.34.0: the job routes are served by the persistent task scheduler
+      (breaking inside v1; kow is the only consumer of them). Jobs and their
+      logs now survive a restart, so the "held in memory only" rule and the
+      client rule to drop cached jobs when `server.started_at` changes are
+      gone. `Job` gains `priority`, `tasks` counters, `created_by` and
+      `warnings`. The start routes (`startScan`, `startMetadataRefresh`,
+      `reindexSearch`) answer 202 with the job plus `promoted`, and no longer
+      answer 409 `already_running`: a start while a job of the same kind and
+      key is active joins it and raises it. Scan `progress` is now the walk
+      (`phase`, `found`, `dir`); probing progress is the job's `tasks`
+      counters. Stored job log entries are kept by count and age (see the
+      jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,
+      `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and
+      `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:
+      the four task lane sizes, task aging, job and log retention, and the
+      TMDB rate, burst and share. `MOSS_JOB_CONCURRENCY` and
+      `MOSS_JOB_LOG_ENTRIES` are gone.
 
     **Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec
     itself, the same content in two formats, at the root and not under
@@ -257,7 +277,7 @@ paths:
         Only the keys in `ConfigPatch` are accepted. A key that exists but is
         not writable, and an unknown key, are both `400 invalid_setting` with
         the key in `details`. A value of the wrong type or outside its range
-        (`MOSS_JOB_CONCURRENCY` below 1, an unknown log level, a bad duration)
+        (`MOSS_TASK_WORKERS` below 0, an unknown log level, a bad duration)
         is `400 invalid_value`, with the key and the reason in `details`. `null`
         removes the stored value, so the setting falls back to the environment
         or the default.
@@ -761,13 +781,13 @@ paths:
       operationId: startScan
       summary: Start a scan
       description: |
-        Starts a scan job and returns at once. A scan already queued, running
-        or paused for the library is refused with `already_running`.
+        Starts a scan job at priority `requested` and returns at once. A scan
+        already queued, running or paused for the library is not refused: the
+        response is that job, raised to `requested`, with `promoted: true`.
+        Otherwise `promoted` is false and the job is new.
 
-        The job runs immediately while the library has a free scan slot;
-        otherwise it is returned in state `queued` and starts later in FIFO
-        order. The number of scans that may run at once is server
-        configuration, not part of the request.
+        The job waits in the scheduler's queue until a worker and the disk
+        lane are free; see `getQueue`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -778,18 +798,16 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "202":
-          description: Scan started.
+          description: Scan started, or the active scan raised.
           headers:
             Location:
               description: URL of the latest-scan resource.
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Job" }
+              schema: { $ref: "#/components/schemas/JobStarted" }
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/AlreadyRunning"
         "503":
           $ref: "#/components/responses/ShuttingDown"
     get:
@@ -821,13 +839,12 @@ paths:
       operationId: startMetadataRefresh
       summary: Start a metadata refresh
       description: |
-        Movies and shows libraries only. A refresh already queued, running or
-        paused for the library is refused with `already_running`.
-
-        The job runs immediately while the library has a free metadata slot;
-        otherwise it is returned in state `queued` and starts later in FIFO
-        order. The per-kind limit is server configuration, not part of the
-        request.
+        Starts a job at priority `requested` that fetches provider data again
+        for every movie or series of the library that is not a manual match.
+        It ignores the library's `auto_metadata` switch, which only gates the
+        hand-off after a scan. A refresh already queued, running or paused for
+        the library is not refused: the response is that job, raised to
+        `requested`, with `promoted: true`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -838,23 +855,16 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "202":
-          description: Refresh started.
+          description: Refresh started, or the active refresh raised.
           headers:
             Location:
               description: URL of the latest-refresh resource.
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Job" }
-        "400":
-          description: The library kind is not supported (`unsupported_library`).
-          content:
-            application/json:
-              schema: { $ref: "#/components/schemas/Error" }
+              schema: { $ref: "#/components/schemas/JobStarted" }
         "404":
           $ref: "#/components/responses/NotFound"
-        "409":
-          $ref: "#/components/responses/AlreadyRunning"
         "503":
           $ref: "#/components/responses/ShuttingDown"
     get:
@@ -883,11 +893,19 @@ paths:
     get:
       operationId: listJobs
       summary: List jobs
-      description: Queued, running, paused and recent finished jobs, newest first. Kept in memory only.
+      description: |
+        Queued, running, paused and finished jobs, newest first. Jobs are
+        stored, so the list survives a restart; finished jobs are pruned by the
+        job retention settings (`MOSS_JOB_KEEP`, `MOSS_JOB_MAX_AGE`).
       tags: [admin]
       security:
         - bearerAuth: []
         - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          description: Comma-separated job states to list. All states when omitted.
+          schema: { type: string, examples: ["queued,running,paused"] }
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
@@ -904,6 +922,8 @@ paths:
                   items:
                     type: array
                     items: { $ref: "#/components/schemas/Job" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
   /api/v1/jobs/{id}:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -967,16 +987,16 @@ paths:
       operationId: pauseJob
       summary: Pause a queued or running job
       description: |
-        A queued job leaves the queue at once and becomes `paused`; it never
-        starts. A running job is asked to stop and becomes `paused` when its
-        work returns, freeing its slot for the next queued job of the same
-        kind; poll a running job until it is `paused`.
+        A queued job leaves the queue at once and becomes `paused`; its tasks
+        do not start. A running job's tasks that can be interrupted are asked
+        to stop and return to pending; the job becomes `paused` at once and
+        no task of it starts until it is resumed.
 
         A paused job keeps its id, result, progress and log, has no
         `finished_at`, and still counts as active: starting another job of the
-        same kind and key is `already_running`, and deleting its library is
-        `library_busy`. Pausing a job that is not queued or running, including
-        one already paused, is `not_running`.
+        same kind and key joins it (`promoted: true`), and deleting its
+        library is `library_busy`. Pausing a job that is not queued or
+        running, including one already paused, is `not_running`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -1007,12 +1027,10 @@ paths:
       operationId: resumeJob
       summary: Resume a paused job
       description: |
-        The job goes to the end of its kind's FIFO queue in state `queued`, or
-        starts at once when a slot is free. It runs the same function again
-        from the start; the work is idempotent, so files or items already
-        handled are not redone. Progress counters restart from the beginning
-        and the job's log continues with a `resumed` line. `started_at` keeps
-        the first time the job started.
+        The job's pending tasks become eligible again and the job returns to
+        `queued` or `running`. Tasks resume from their checkpoint where they
+        have one; the work is idempotent, so files or items already handled
+        are not redone. `started_at` keeps the first time the job started.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -1042,11 +1060,13 @@ paths:
       operationId: getJobLogs
       summary: Poll a job's log or stream it
       description: |
-        Lines the job wrote to its in-memory log ring, oldest first. The ring
-        is bounded (500 entries by default) and is discarded with the job;
-        `dropped` counts entries that fell out of it. Poll with `after` set to
-        the previous response's `next` to read new lines. An `after` older than
-        the oldest retained entry returns from the oldest. A `queued` job has an
+        Lines the job wrote to its stored log, oldest first: summaries and
+        every failure, capped per job and pruned with the job (see the job
+        retention settings). It survives a restart. `dropped` counts entries
+        that were trimmed before this page, between `after` and the oldest
+        retained entry. Poll with `after` set to the previous response's `next`
+        to read new lines. An `after` older than the oldest retained entry
+        returns from the oldest. A `queued` job has an
         empty log until it starts, and a job canceled before it started has one
         cancellation line; polling works in every state, so clients need no
         special case.
@@ -1055,7 +1075,7 @@ paths:
         stream instead of a page. Each log entry is one `event: log` whose
         `data` is the entry JSON and whose `id` is its `seq`; a client that
         reconnects sends the last id in `Last-Event-ID` and resumes after it
-        (`Last-Event-ID` wins over `after`). If entries fell out of the ring
+        (`Last-Event-ID` wins over `after`). If entries were trimmed
         before the request, one `event: dropped` with `{"dropped": n}` comes
         first. The stream sends `: keepalive` comments while the job is quiet,
         ends with `event: end` and `{"state": "..."}` once the job is
@@ -1098,6 +1118,300 @@ paths:
                   Server-sent events with `event: log` (entry JSON, `id` set to
                   `seq`), `event: dropped` (`{"dropped": n}`), `event: end`
                   (`{"state": "..."}`) and `: keepalive` comments.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/jobs/{id}/promote:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: promoteJob
+      summary: Raise a job's priority ("run now")
+      description: |
+        Raises a queued, running or paused job to the given priority, by default
+        `requested`, and its tasks with it. It only ever raises: a priority at
+        or below the job's changes nothing and still answers 200. A finished
+        job is `not_running`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: false
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              properties:
+                priority:
+                  type: string
+                  enum: [idle, background, normal, requested]
+                  default: requested
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The job after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Job" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: The job is finished (`not_running`, with the job in `details`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/jobs/{id}/tasks:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listJobTasks
+      summary: List a job's stored tasks
+      description: |
+        The job's task rows in one state, by default `failed`. A task that
+        succeeded is deleted, so it is never listed; the job's `tasks.done`
+        counts them.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [pending, running, failed, canceled], default: failed }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Tasks.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Task" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/tasks/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getTask
+      summary: Get a task
+      description: |
+        A pending, running, failed or canceled task. The raw payload is not
+        exposed. A task that finished successfully has been deleted and is a 404.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The task.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/tasks/{id}/retry:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: retryTask
+      summary: Retry a failed task
+      description: |
+        Puts a failed task back in the queue at priority `requested` with its
+        attempts reset.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: The task, queued again.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Task" }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: |
+            The task is not failed (`not_failed`), or its job was canceled or
+            failed (`job_inactive`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/queue:
+    get:
+      operationId: getQueue
+      summary: The task queue
+      description: |
+        The scheduler's lanes (slots in use and their size), the tasks waiting
+        at each priority (a background task that waited past the aging
+        threshold counts as `normal`; tasks of paused jobs are not counted) and
+        the tasks running now.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The queue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Queue" }
+  /api/v1/admin/queue/logs/stream:
+    get:
+      operationId: streamQueueLogs
+      summary: Stream the live task log
+      description: |
+        A server-sent event stream of the lines running tasks write, at every
+        level, stored or not. It first replays the last lines each running task
+        remembers (about 100), then follows. Lines are not stored and not
+        replayed after a restart; a slow client loses lines rather than
+        holding a worker back. Each line is one `event: log`; `: keepalive`
+        comments come while it is quiet. The stream ends when the client
+        disconnects.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - { name: job, in: query, description: Only lines of this job id., schema: { type: string } }
+        - { name: task, in: query, description: Only lines of this task id., schema: { type: string } }
+        - { name: kind, in: query, description: Only lines of tasks of this kind, schema: { type: string } }
+        - name: level
+          in: query
+          description: Lowest level to send.
+          schema: { type: string, enum: [debug, info, warn, error], default: debug }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: An event stream.
+          content:
+            text/event-stream:
+              schema:
+                type: string
+                description: |
+                  `event: log` with a `LiveLogEntry` as `data`, and `: keepalive` comments.
+        "400":
+          $ref: "#/components/responses/BadRequest"
+  /api/v1/metadata/{id}/refresh:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    post:
+      operationId: refreshTitleMetadata
+      summary: Refresh one title's provider data
+      description: |
+        `id` is the stored provider record (the id `getTitleMetadata` takes),
+        which every library that holds the title shares. Queues one refresh task
+        at priority `requested` for each movie or series linked to it; a task
+        already waiting for the same title is raised instead of doubled.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "202":
+          description: Refresh queued.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [queued]
+                properties:
+                  queued: { type: integer, minimum: 1, description: "Titles queued." }
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          description: No library holds the title (`not_in_library`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/libraries/{id}/files:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: listLibraryFiles
+      summary: List a library's unprobed or failed files
+      description: |
+        Live files that have no probe result. `state=unprobed` (default) lists
+        every such file, in `rel_path` order; those whose last probe task ended
+        failed come with `state: failed` and the failure. `state=failed` lists
+        only the failed ones. Page with `next_after`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: state
+          in: query
+          schema: { type: string, enum: [unprobed, failed], default: unprobed }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+        - name: after
+          in: query
+          description: Only files whose path sorts after this one; pass the previous `next_after`.
+          schema: { type: string }
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Files.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items, total]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/LibraryFile" }
+                  total:
+                    type: integer
+                    description: Files in the requested state, not only this page.
+                  next_after:
+                    type: string
+                    description: Omitted on the last page.
         "400":
           $ref: "#/components/responses/BadRequest"
         "404":
@@ -1741,8 +2055,10 @@ paths:
       operationId: reindexSearch
       summary: Rebuild the search index
       description: |
-        Starts a job (kind `reindex`, key `search`) that rebuilds the search
-        index from the catalog and returns at once. The index is kept up to
+        Starts a job (kind `reindex`, key `search`) at priority `requested`
+        that rebuilds the search index from the catalog and returns at once. A
+        rebuild already queued, running or paused is raised and returned with
+        `promoted: true`. The index is kept up to
         date by every catalog write and rebuilt automatically when its
         shape changes after an upgrade, so this is a repair tool. Searches
         keep using the old index until the rebuild finishes. `progress` and
@@ -1757,16 +2073,14 @@ paths:
         "403":
           $ref: "#/components/responses/Forbidden"
         "202":
-          description: Rebuild started.
+          description: Rebuild started, or the active rebuild raised.
           headers:
             Location:
               description: URL of the job.
               schema: { type: string }
           content:
             application/json:
-              schema: { $ref: "#/components/schemas/Job" }
-        "409":
-          $ref: "#/components/responses/AlreadyRunning"
+              schema: { $ref: "#/components/schemas/JobStarted" }
         "503":
           $ref: "#/components/responses/ShuttingDown"
   /api/v1/search/online:
@@ -2999,13 +3313,6 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
-    AlreadyRunning:
-      description: |
-        A job of this kind is already queued, running or paused for the
-        library (`already_running`). `details` is that job.
-      content:
-        application/json:
-          schema: { $ref: "#/components/schemas/Error" }
     Forbidden:
       description: |
         The caller is not allowed to do this. Codes seen: `forbidden` (the
@@ -3041,9 +3348,9 @@ components:
       type: object
       required: [files_deleted, files_failed, directories_removed]
       properties:
-        files_deleted: { type: integer, description: Files removed from disk. }
-        files_failed: { type: integer, description: Files that could not be removed or were outside the library root. }
-        directories_removed: { type: integer, description: Folders removed because the deletion left them empty. }
+        files_deleted: { type: integer, description: "Files removed from disk." }
+        files_failed: { type: integer, description: "Files that could not be removed or were outside the library root." }
+        directories_removed: { type: integer, description: "Folders removed because the deletion left them empty." }
     SeriesProgress:
       type: object
       required: [items]
@@ -3147,7 +3454,7 @@ components:
       description: Pass as `cursor` for the next page; null on the last page.
     Library:
       type: object
-      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at, can_delete_files]
+      required: [id, name, kind, storage_type, root_path, scan_interval_s, created_at, can_delete_files, auto_metadata]
       properties:
         id: { type: string }
         name: { type: string }
@@ -3162,6 +3469,11 @@ components:
           format: date-time
           description: Omitted until a scan has finished.
         created_at: { type: string, format: date-time }
+        auto_metadata:
+          type: boolean
+          description: |
+            Whether a scan hands the titles it creates to the metadata lookup.
+            Off, new titles stay unmatched until an admin refreshes metadata.
         can_delete_files:
           type: boolean
           description: |
@@ -3187,12 +3499,12 @@ components:
         library. `files`, `unprobed` and `unmatched` apply to both.
       required: [files, unprobed, unmatched]
       properties:
-        movies: { type: integer, description: Movies in a movies library. }
-        series: { type: integer, description: Series in a shows library. }
-        seasons: { type: integer, description: Seasons in a shows library. }
-        episodes: { type: integer, description: Episodes in a shows library. }
-        files: { type: integer, description: Live video files. }
-        unprobed: { type: integer, description: Live files not probed yet. }
+        movies: { type: integer, description: "Movies in a movies library." }
+        series: { type: integer, description: "Series in a shows library." }
+        seasons: { type: integer, description: "Seasons in a shows library." }
+        episodes: { type: integer, description: "Episodes in a shows library." }
+        files: { type: integer, description: "Live video files." }
+        unprobed: { type: integer, description: "Live files not probed yet." }
         unmatched:
           type: integer
           description: Movies plus series with match_status unmatched.
@@ -3203,7 +3515,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         kind: { type: string, enum: [movies, shows] }
-        root_path: { type: string, description: Absolute path to an existing directory. }
+        root_path: { type: string, description: "Absolute path to an existing directory." }
         scan_interval_s:
           description: |
             Left out, the library gets the server's default for new libraries
@@ -3217,7 +3529,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         kind: { type: string, enum: [movies, shows] }
-        root_path: { type: string, description: Absolute path to an existing directory. }
+        root_path: { type: string, description: "Absolute path to an existing directory." }
     LibraryImport:
       type: object
       additionalProperties: false
@@ -3313,6 +3625,7 @@ components:
       properties:
         name: { type: string, minLength: 1, maxLength: 200 }
         scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
+        auto_metadata: { type: boolean }
     ScanInterval:
       type: integer
       description: 0 for manual scans only, otherwise 60 to 31536000 seconds.
@@ -3324,41 +3637,34 @@ components:
     Job:
       type: object
       description: |
-        One background job. Jobs are accepted at once. A job runs while its
-        kind has a free slot; otherwise it waits in FIFO order in state
-        `queued`. The per-kind limit (scan and metadata are counted
-        separately) is server configuration. A queued job has no `started_at`;
-        it is set when the job begins running. A queued job canceled before it
-        starts keeps a zero `started_at` and gets `finished_at`.
+        One background job: a group of tasks run by the persistent task
+        scheduler. Jobs are accepted at once and stored, so they survive a
+        restart; finished ones are pruned by the retention settings. A job
+        waits in state `queued` until its first task is claimed, in priority
+        order, then runs. A queued job has no `started_at`; it is set when the
+        first task starts. A queued job canceled before that keeps no
+        `started_at` and gets `finished_at`.
 
-        `completed` means the job ran to the end. Per-file failures are
-        reported in `result.failed` / `result.failed_total` and do not change
-        the state, so a scan in which every file failed is still `completed`;
+        `completed` means no task is pending or running. Per-file failures are
+        reported in `result.failed` / `result.failed_total` (scan) or
+        `result.errors` (metadata) and in `tasks.failed`, and do not change the
+        state, so a scan in which every file failed is still `completed`;
         `result.outcome` (`ok`, `partial` or `all_failed`) tells clients how
-        the scan went. `ok` means no failure; `partial` means some failed and
-        some succeeded; `all_failed` means `failed_total` is above zero and no
-        file succeeded. A scan that only hit walk errors and handled no file
-        is `all_failed` too. Clients show failed files from the result, not
-        from the state. Only a fatal error fails a job. `failed` means the job
-        itself could not run to the end (an error such as a missing root, or a
-        crash). `canceled` means the job was canceled before or while running.
+        the scan went. Only a fatal error fails a job (`failed`, with `error`).
+        `canceled` means the job was canceled before or while running.
 
-        The job list is held in memory only. moss does not persist jobs, so
-        after a restart the list is empty and every job from before is gone.
-        Clients detect a restart by a new `server.started_at` on the dashboard
-        (`GET /api/v1/admin/dashboard`) and should drop their cached jobs then.
+        `tasks` counts the job's tasks: `total` ever added, `done` finished
+        without error (their rows are deleted) and `failed` (listed by
+        `listJobTasks`, retried with `retryTask`).
 
         `paused` means the job was stopped by `pauseJob` and is waiting for
-        `resumeJob` or `cancelJob`. A paused job holds no concurrency slot but
-        still counts as active for its kind and key, keeps its `result`,
-        `progress` and log, and has no `finished_at`. Resuming it starts the
-        same work again from the beginning; the work is idempotent, so files
-        or items already handled are not redone. `started_at` keeps the first
-        time the job started, including across a resume.
+        `resumeJob` or `cancelJob`. A paused job still counts as active for its
+        kind and key, keeps its `result`, `progress` and log, and has no
+        `finished_at`.
 
         The job's own log lines are not part of this snapshot; poll
         `GET /api/v1/jobs/{id}/logs` for them.
-      required: [id, kind, key, state, created_at]
+      required: [id, kind, key, state, priority, created_at, tasks]
       properties:
         id: { type: string }
         kind:
@@ -3369,17 +3675,28 @@ components:
           enum: [scan, metadata, reindex]
         key:
           type: string
-          description: What the job runs on, the library id for `scan` and `metadata`, `search` for `reindex`.
+          description: |
+            What the job runs on: the library id for `scan` and `metadata`
+            (`changes:<provider>` for the timed metadata refresh), `search` for
+            `reindex`.
         state:
           type: string
           description: |
-            `queued` means accepted but not started yet, waiting for a running
-            job of the same kind to finish. Jobs of one kind start in FIFO
-            order. `completed` means the job ran to the end, even if some files
-            failed; see the schema description for the difference from
-            `failed`. `paused` means stopped by `pauseJob` and not yet resumed
-            or canceled.
+            `queued` means no task has started yet. `completed` means the job
+            ran to the end, even if some files failed; see the schema
+            description for the difference from `failed`. `paused` means
+            stopped by `pauseJob` and not yet resumed or canceled.
           enum: [queued, running, paused, completed, failed, canceled]
+        priority:
+          type: string
+          enum: [idle, background, normal, requested]
+          description: |
+            The job's priority. `requested` is something an admin asked for,
+            `normal` a timed or follow-up job, `background` and `idle`
+            maintenance. A start of the same job, or `promoteJob`, raises it.
+        created_by:
+          type: string
+          description: The user id that started the job. Omitted when moss started it.
         created_at:
           type: string
           format: date-time
@@ -3388,12 +3705,13 @@ components:
           type: string
           format: date-time
           description: |
-            The first time the job began running. Omitted while queued and for
-            a paused job that never started. Kept when a paused job resumes.
+            The first time a task of the job began running. Omitted while queued.
         finished_at:
           type: string
           format: date-time
           description: Omitted while queued, running or paused.
+        tasks:
+          $ref: "#/components/schemas/JobTasks"
         progress:
           description: Latest snapshot. Omitted until the job reports.
           oneOf:
@@ -3404,9 +3722,124 @@ components:
           oneOf:
             - $ref: "#/components/schemas/ScanResult"
             - $ref: "#/components/schemas/MetadataResult"
+            - $ref: "#/components/schemas/MetadataProgress"
+        warnings:
+          type: array
+          items: { type: string }
+          description: Things the job noticed that did not stop it. Omitted when none.
         error:
           type: string
           description: Set when `state` is `failed`.
+    JobStarted:
+      description: |
+        A start route's answer: the job, plus whether it already existed.
+      allOf:
+        - $ref: "#/components/schemas/Job"
+        - type: object
+          required: [promoted]
+          properties:
+            promoted:
+              type: boolean
+              description: |
+                True when a job of the same kind and key was already queued,
+                running or paused and was raised to `requested` instead of a
+                new one being created.
+    JobTasks:
+      type: object
+      required: [total, done, failed]
+      properties:
+        total: { type: integer }
+        done: { type: integer, description: "Tasks that finished without error." }
+        failed: { type: integer, description: "Tasks that ended failed and are still stored." }
+    Task:
+      type: object
+      description: |
+        A stored task. The payload is not exposed.
+      required: [id, kind, key, state, priority, aged, attempts, max_attempts, run_after, created_at]
+      properties:
+        id: { type: string }
+        job_id: { type: string, description: "Omitted for a standalone task." }
+        kind: { type: string, examples: [probe, scan.walk, metadata.movie, metadata.series] }
+        key: { type: string, description: "The dedup key; the file or title id." }
+        label: { type: string, description: "A readable name (a path), when the task has one." }
+        state: { type: string, enum: [pending, running, failed, canceled] }
+        priority: { type: string, enum: [idle, background, normal, requested] }
+        aged:
+          type: boolean
+          description: True when aging raised a background task to `normal`.
+        attempts: { type: integer, description: "Failed attempts so far." }
+        max_attempts: { type: integer }
+        run_after: { type: string, format: date-time, description: "Not started before this time (retry backoff)." }
+        retry_at:
+          type: string
+          format: date-time
+          description: Failed tasks only, when the automatic idle retry is due.
+        last_error: { type: string }
+        created_at: { type: string, format: date-time }
+        started_at: { type: string, format: date-time }
+        finished_at: { type: string, format: date-time }
+    Queue:
+      type: object
+      required: [lanes, pending, running, running_tasks]
+      properties:
+        lanes:
+          type: array
+          items:
+            type: object
+            required: [name, used, capacity]
+            properties:
+              name: { type: string, description: "`workers`, `disk`, `cpu`, `tmdb`, or `kind:<name>` for a kind with no shared lane." }
+              used: { type: integer }
+              capacity: { type: integer }
+              paused_until:
+                type: string
+                format: date-time
+                description: Set while the lane is paused after a dependency failed.
+        pending:
+          type: object
+          required: [idle, background, normal, requested]
+          description: Tasks waiting to run, by effective priority.
+          properties:
+            idle: { type: integer }
+            background: { type: integer }
+            normal: { type: integer }
+            requested: { type: integer }
+        running: { type: integer }
+        running_tasks:
+          type: array
+          items:
+            type: object
+            required: [id, kind, key]
+            properties:
+              id: { type: string }
+              job_id: { type: string }
+              kind: { type: string }
+              key: { type: string }
+    LiveLogEntry:
+      allOf:
+        - $ref: "#/components/schemas/JobLogEntry"
+        - type: object
+          required: [kind, key]
+          properties:
+            job_id: { type: string }
+            task_id: { type: string }
+            kind: { type: string }
+            key: { type: string }
+    LibraryFile:
+      type: object
+      required: [id, path, size_bytes, state]
+      properties:
+        id: { type: string }
+        path: { type: string, description: "Path relative to the library root." }
+        size_bytes: { type: integer, format: int64 }
+        state:
+          type: string
+          enum: [unprobed, failed]
+          description: "`failed` when the last probe task for this version of the file ended failed."
+        error: { type: string, description: "The failure, when `failed`." }
+        task_id: { type: string, description: "The failed probe task; `retryTask` takes it." }
+        attempts: { type: integer }
+        failed_at: { type: string, format: date-time }
     JobLogs:
       type: object
       required: [items, next, dropped]
@@ -3421,7 +3854,7 @@ components:
         dropped:
           type: integer
           format: int64
-          description: Entries that fell out of the ring, oldest first.
+          description: Entries trimmed before this page, between `after` and the oldest retained one.
     JobLogEntry:
       type: object
       required: [seq, time, level, message]
@@ -3440,33 +3873,18 @@ components:
     ScanProgress:
       type: object
       description: |
-        Progress of a running scan. `found`, `to_probe` and `probed` are the
-        scan-wide totals and keep their meaning. `phase_done` and
-        `phase_total` are x-of-y counters for the current phase and are omitted
-        when unknown.
+        Progress of a scan's walk. The walk knows no total, so clients show no
+        bar for it. Probing is not here: it is the job's `tasks` counters.
 
-        - `walking`: no total is known, so `phase_total` is omitted and clients
-          should show no bar. `phase_done` is the number of files found so far.
-        - `indexing`: `phase_total` is the number of files found and
-          `phase_done` the number of files indexed so far.
-        - `probing`: `phase_total` equals `to_probe` and `phase_done` the number
-          of files probed so far.
-        - `cleaning`: `phase_total` is the number of catalog rows considered and
-          `phase_done` the number of rows handled so far.
-      required: [phase, found, to_probe, probed]
+        - `walking`: `found` counts the video files seen so far and `dir` is
+          the folder being read.
+        - `cleaning`: the walk is done reading and is reconciling the catalog.
+        - `walked`: the walk finished; any remaining work is probe tasks.
+      required: [phase, found]
       properties:
-        phase: { type: string, enum: [walking, indexing, probing, cleaning] }
+        phase: { type: string, enum: [walking, cleaning, walked] }
         found: { type: integer }
-        to_probe: { type: integer }
-        probed: { type: integer }
-        phase_done:
-          type: integer
-          description: Files handled so far in the current phase. Omitted when unknown.
-        phase_total:
-          type: integer
-          description: |
-            Files the current phase has to handle. Omitted when unknown, and
-            always omitted while walking.
+        dir: { type: string, description: "The directory being walked, relative to the library root." }
     Config:
       type: object
       description: |
@@ -3484,15 +3902,15 @@ components:
       properties:
         key:
           type: string
-          description: The environment variable name, for example `MOSS_JOB_CONCURRENCY`. It is also the key in `ConfigPatch`.
-          examples: [MOSS_JOB_CONCURRENCY]
+          description: The environment variable name, for example `MOSS_TASK_WORKERS`. It is also the key in `ConfigPatch`.
+          examples: [MOSS_TASK_WORKERS]
         name:
           type: string
           description: |
             The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`
             accepts it as an alias of `key`; the admin search finds settings by it.
-          examples: [admin.settings.jobs.concurrency]
-        label: { type: string, description: The setting's short title. }
+          examples: [admin.settings.jobs.workers]
+        label: { type: string, description: "The setting's short title." }
         page: { type: string, description: "The admin settings page it belongs to, for example `jobs`." }
         type:
           type: string
@@ -3570,14 +3988,48 @@ components:
       additionalProperties: false
       minProperties: 1
       properties:
-        MOSS_JOB_CONCURRENCY:
+        MOSS_TASK_WORKERS:
+          type: [integer, "null"]
+          minimum: 0
+          description: Background tasks that run at once in total. 0 picks max(4, CPU cores).
+        MOSS_TASK_DISK_SLOTS:
+          type: [integer, "null"]
+          minimum: 0
+          description: Tasks that read files (walk, probe) at once. 0 means 4.
+        MOSS_TASK_CPU_SLOTS:
+          type: [integer, "null"]
+          minimum: 0
+          description: CPU-heavy tasks at once. 0 picks max(1, CPU cores / 2).
+        MOSS_TASK_TMDB_SLOTS:
+          type: [integer, "null"]
+          minimum: 0
+          description: Tasks that call the metadata provider at once. 0 means 1.
+        MOSS_TASK_AGE_AFTER:
+          type: [string, "null"]
+          description: How long a background task may wait before it is ordered like normal work, as a duration such as `6h`.
+        MOSS_JOB_KEEP:
           type: [integer, "null"]
           minimum: 1
-          description: Jobs of one kind (scan, metadata) that run at once.
-        MOSS_JOB_LOG_ENTRIES:
+          description: Finished jobs kept in the history.
+        MOSS_JOB_MAX_AGE:
+          type: [string, "null"]
+          description: A finished job older than this is deleted with its log, as a duration such as `720h`.
+        MOSS_JOB_LOG_MAX_AGE:
+          type: [string, "null"]
+          description: Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age.
+        MOSS_TMDB_RATE:
           type: [integer, "null"]
           minimum: 1
-          description: Log entries kept per job; the oldest are dropped.
+          description: Requests per second sent to TMDB.
+        MOSS_TMDB_BURST:
+          type: [integer, "null"]
+          minimum: 1
+          description: Requests that may go to TMDB at once.
+        MOSS_TMDB_TASK_SHARE:
+          type: [integer, "null"]
+          minimum: 1
+          maximum: 100
+          description: Percent of the TMDB rate background lookups may use.
         MOSS_LOG_LEVEL:
           type: [string, "null"]
           enum: [debug, info, warn, error, null]
@@ -3667,7 +4119,8 @@ components:
     MetadataProgress:
       type: object
       description: |
-        Already x-of-y: `done` of `total` items handled.
+        Already x-of-y: `done` of `total` items handled. A `reindex` job's
+        `progress` and `result` have this shape too, counting index entries.
       required: [done, total]
       properties:
         done: { type: integer }
@@ -3682,7 +4135,12 @@ components:
         matched: { type: integer }
         unmatched: { type: integer }
         skipped: { type: integer }
-        failed: { type: integer }
+        changed:
+          type: integer
+          description: Timed refresh only, titles the provider's changes feed named that moss holds.
+        failed:
+          type: integer
+          description: Tasks that failed, the job's `tasks.failed`.
         errors:
           type: array
           maxItems: 100
@@ -3744,7 +4202,7 @@ components:
       required: [type, number, default, forced]
       properties:
         type: { type: string, examples: [video, audio, subtitle] }
-        number: { type: integer, description: Per-type track number. }
+        number: { type: integer, description: "Per-type track number." }
         codec: { type: string }
         language: { type: string }
         title: { type: string }
@@ -3810,8 +4268,8 @@ components:
         title: { type: string }
         subtitle: { type: string }
         year: { type: integer }
-        season_number: { type: integer, description: Episodes only. }
-        episode_number: { type: integer, description: Episodes only. }
+        season_number: { type: integer, description: "Episodes only." }
+        episode_number: { type: integer, description: "Episodes only." }
         library_id: { type: string }
         library_name: { type: string }
         parent:
@@ -3835,7 +4293,7 @@ components:
             is no `library_id`, and `poster_url` is the provider's absolute URL.
             It says nothing about what the server holds.
         provider: { type: string, description: "Discovery hits only, for example `tmdb`." }
-        provider_id: { type: string, description: Discovery hits only. }
+        provider_id: { type: string, description: "Discovery hits only." }
         tier:
           type: string
           enum: [exact, title_prefix, word_prefix, other]
@@ -3857,7 +4315,7 @@ components:
       properties:
         name: { type: string, examples: [tmdb] }
         ok: { type: boolean }
-        cached: { type: boolean, description: Answered from memory without asking the provider. }
+        cached: { type: boolean, description: "Answered from memory without asking the provider." }
         results: { type: integer }
         error: { type: string, description: "Why the provider did not answer, for example `not configured`." }
     TitleMetadata:
@@ -3868,7 +4326,7 @@ components:
         kind: { type: string, enum: [movie, series, season, episode] }
         provider: { type: string }
         provider_id: { type: string, description: "Seasons and episodes: `<series id>/s<n>` and `<series id>/s<n>e<m>`." }
-        parent_id: { type: string, description: The series row of a season or episode. }
+        parent_id: { type: string, description: "The series row of a season or episode." }
         title: { type: string }
         original_title: { type: string }
         original_language: { type: string }
@@ -3886,8 +4344,8 @@ components:
         collection_name: { type: string }
         season_number: { type: integer }
         episode_number: { type: integer }
-        poster_url: { type: string, description: The provider's absolute image URL. }
-        detailed: { type: boolean, description: Filled from a details call rather than a search result. }
+        poster_url: { type: string, description: "The provider's absolute image URL." }
+        detailed: { type: boolean, description: "Filled from a details call rather than a search result." }
         fetched_at: { type: string, format: date-time }
         aliases:
           type: array
@@ -3895,8 +4353,8 @@ components:
             type: object
             required: [text]
             properties:
-              language: { type: string, description: Set for translated titles. }
-              country: { type: string, description: Set for alternative titles. }
+              language: { type: string, description: "Set for translated titles." }
+              country: { type: string, description: "Set for alternative titles." }
               type: { type: string }
               text: { type: string }
         library_items:
@@ -3916,8 +4374,8 @@ components:
         key: { type: string, description: "The preference key, for example `audio-language`." }
         label: { type: string }
         description: { type: string }
-        page: { type: string, description: The client settings page that edits it. }
-        set: { type: boolean, description: The signed-in user has stored a value. }
+        page: { type: string, description: "The client settings page that edits it." }
+        set: { type: boolean, description: "The signed-in user has stored a value." }
     AdminSearchHit:
       type: object
       required: [kind, id, title, subtitle, matched]
@@ -3931,7 +4389,7 @@ components:
         title: { type: string }
         subtitle: { type: string }
         matched: { type: string, description: "`label`, `name`, `description`, `path`." }
-        page: { type: string, description: Pages and settings only. }
+        page: { type: string, description: "Pages and settings only." }
         snippet:
           type: array
           items: { $ref: "#/components/schemas/SnippetSegment" }
@@ -3940,7 +4398,7 @@ components:
       required: [text, match]
       properties:
         text: { type: string }
-        match: { type: boolean, description: True for the words that matched the query. }
+        match: { type: boolean, description: "True for the words that matched the query." }
     ShortcutFilter:
       type: object
       description: The title filter parameters, as one object. Unset fields match everything.
@@ -3997,10 +4455,11 @@ components:
           series: "#/components/schemas/SeriesListItem"
     MovieListItem:
       type: object
-      required: [kind, id, title, genres, playable, added_at]
+      required: [kind, id, metadata_id, title, genres, playable, added_at]
       properties:
         kind: { type: string, const: movie }
         id: { type: string }
+        metadata_id: { type: [string, "null"], description: "Linked metadata record ID, or null when unmatched." }
         library_id: { type: string }
         title: { type: string }
         year: { type: integer }
@@ -4102,7 +4561,7 @@ components:
         collection_id:
           type: [string, "null"]
           description: The id of the movie's collection (`getCollection`), null when the provider names none.
-        match_status: { type: string, description: How the metadata match was made. }
+        match_status: { type: string, description: "How the metadata match was made." }
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
         backdrop_url: { type: string }
@@ -4119,10 +4578,11 @@ components:
       items: { type: string }
     SeriesListItem:
       type: object
-      required: [kind, id, title, genres, playable, added_at]
+      required: [kind, id, metadata_id, title, genres, playable, added_at]
       properties:
         kind: { type: string, const: series }
         id: { type: string }
+        metadata_id: { type: [string, "null"], description: "Linked metadata record ID, or null when unmatched." }
         library_id: { type: string }
         title: { type: string }
         year: { type: integer }
@@ -4519,7 +4979,7 @@ components:
             type: [object, "null"]
             required: [time, cpu, net]
             properties:
-              time: { type: string, format: date-time, description: The end of the bucket. }
+              time: { type: string, format: date-time, description: "The end of the bucket." }
               cpu:
                 type: object
                 required: [process_pct]
@@ -4716,7 +5176,7 @@ components:
               format: date-time
               description: |
                 When this server process started. It changes on every restart, so
-                a new value between two polls means the job list was reset.
+                a new value between two polls means the server restarted. Jobs are stored and survive it.
         libraries:
           type: array
           description: Same shape as `listLibraries` items.
@@ -4733,15 +5193,15 @@ components:
               series: { type: integer }
               seasons: { type: integer }
               episodes: { type: integer }
-              files: { type: integer, description: Live video files. }
-              unprobed: { type: integer, description: Live files not probed yet. }
-              unmatched: { type: integer, description: Movies plus series with match_status unmatched. }
-              size_bytes: { type: integer, format: int64, minimum: 0, description: Bytes of the library's live files. }
+              files: { type: integer, description: "Live video files." }
+              unprobed: { type: integer, description: "Live files not probed yet." }
+              unmatched: { type: integer, description: "Movies plus series with match_status unmatched." }
+              size_bytes: { type: integer, format: int64, minimum: 0, description: "Bytes of the library's live files." }
         jobs:
           type: object
           required: [running, recent]
           properties:
-            running: { type: integer, description: Jobs in the `running` state. }
+            running: { type: integer, description: "Jobs in the `running` state." }
             paused:
               type: integer
               minimum: 0

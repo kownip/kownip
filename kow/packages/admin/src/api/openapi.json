@@ -2,9 +2,9 @@
   "openapi": "3.1.0",
   "info": {
     "title": "moss API",
-    "version": "0.25.0",
+    "version": "0.34.0",
     "summary": "HTTP API of the moss media server.",
-    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, `login`, `logout`, the setup\noperations and the signed `/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade.\n",
+    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; kow is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `MOSS_JOB_CONCURRENCY` and\n  `MOSS_JOB_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `MOSS_WEB_DIR` is set, `/app/` serves that directory\n(the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `MOSS_WEB_DIR` none of them exist.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -12,7 +12,7 @@
   "servers": [
     {
       "url": "{scheme}://{host}",
-      "description": "The address of this moss server. It is a deployment choice (`MOSS_HTTP_ADDR`\nand whatever sits in front of it), so set `scheme` and `host` for the\nserver you call.\n",
+      "description": "The address of this moss server. It is a deployment choice (`MOSS_HTTP_ADDR`\nand whatever sits in front of it), so set `scheme` and `host` for the\nserver you call. No public host is known, so the default is the local\naddress; it is not a guess at where a server runs.\n",
       "variables": {
         "scheme": {
           "default": "http",
@@ -39,7 +39,7 @@
     },
     {
       "name": "ops",
-      "description": "Unauthenticated or token-only endpoints for monitors. `/healthz` needs no\ncredentials; `/metrics` needs the `adminToken`.\n"
+      "description": "Grouping for monitors, not a surface: the `admin` and `user` rule above\ndoes not apply to it. It marks the endpoints a monitor calls without a\nuser session: `/healthz`, which needs no credentials, and `/metrics`,\nwhich needs the `adminToken` (not enforced yet).\n"
     }
   ],
   "security": [
@@ -55,7 +55,7 @@
       "get": {
         "operationId": "getHealth",
         "summary": "Health check",
-        "description": "Pings the database. Needs no credentials.",
+        "description": "Pings the database. Needs no credentials, and stays that way for the\nlife of v1: monitors and KOW may call it without signing in.\n",
         "tags": [
           "admin",
           "ops"
@@ -83,6 +83,102 @@
           },
           "503": {
             "$ref": "#/components/responses/Unhealthy"
+          }
+        }
+      }
+    },
+    "/api/v1/server": {
+      "get": {
+        "operationId": "getServerInfo",
+        "summary": "Server name, version and spec version",
+        "description": "What a client shows before anyone signs in. `name` is the\n`MOSS_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `moss`. `version` is the moss build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not.\n",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [],
+        "responses": {
+          "200": {
+            "description": "The server information.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/ServerInfo"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/openapi.yaml": {
+      "get": {
+        "operationId": "getOpenAPIYAML",
+        "summary": "The API spec, as YAML",
+        "description": "This spec, byte for byte as the server was built with it, for a client\ngenerator or an import into another tool. It sits at the root, not under\n`/api/v1/`. The same content as `/openapi.json`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document in YAML.",
+            "content": {
+              "application/yaml": {
+                "schema": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/openapi.json": {
+      "get": {
+        "operationId": "getOpenAPIJSON",
+        "summary": "The API spec, as JSON",
+        "description": "The same document as `/openapi.yaml`, converted to JSON when the server\nstarts. Root path, not under `/api/v1/`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The OpenAPI document in JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -216,7 +312,7 @@
       "patch": {
         "operationId": "patchConfig",
         "summary": "Change runtime settings",
-        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`MOSS_JOB_CONCURRENCY` below 1, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`MOSS_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by moss; moss\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. Moss never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `MOSS_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
+        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`MOSS_TASK_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`MOSS_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by moss; moss\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. Moss never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `MOSS_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
         "tags": [
           "admin"
         ],
@@ -540,6 +636,130 @@
         }
       }
     },
+    "/api/v1/libraries/import/preview": {
+      "get": {
+        "operationId": "previewLibraryImport",
+        "summary": "Detect what a folder is, and preview a bulk import from it",
+        "description": "Says what `path` is. `shape` is `library` for one library (a folder of\nfilms, or of shows), `collection` for a media root whose subfolders are\neach a library (Movies, TV, Anime), and `empty` when no video file was\nfound. `kind`, `confidence` and `reason` are the guess for `path` itself\nas a library, and `existing_library` is set when it already is one.\n\nFor a `collection`, `items` looks at the subfolders of `path`, one level\ndown, and answers each as a candidate library; otherwise `items` is\nempty. A candidate holds: its name (the folder name), its absolute `root_path`\n(symlinks resolved, the value to send to `importLibraries`) and a guess\nat its `kind`. Nothing is written.\n\nThe guess reads a bounded sample of the folder tree, never file\ncontents. Season folders and episode-numbered file names (`S01E02`,\n`1x02`) mean `shows`; so do folders that hold only more folders with\nvideo in them, and folders of many small video files. A folder of\nfolders that each hold a few video files is `movies`, and so are loose\nlarge video files without episode numbers. `confidence` is `high`,\n`medium` or `low` (a mixed folder is `low`), and `reason` says what the\nguess rests on. `kind` is null when no video file was found.\n\n`recommended` is false for folders an import should leave out by\ndefault: hidden or `_`-prefixed folders, folders without video, and\nfolders already used as a library root (`existing_library`).\n\nLike `listDirectories`, it names host directories, so it is\nloopback-only (`403 loopback_only`) until accounts exist.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "path",
+            "in": "query",
+            "required": true,
+            "description": "Absolute path of the folder whose subfolders are offered.",
+            "schema": {
+              "type": "string",
+              "maxLength": 4096
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The candidates, sorted by folder name.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryImportPreview"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "The path is missing or invalid (`invalid_path`), or it is not a\ndirectory (`not_a_directory`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "`permission_denied` when the folder cannot be read, or\n`loopback_only` when the request comes from a non-loopback address.\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "404": {
+            "description": "The path does not exist (`path_not_found`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/import": {
+      "post": {
+        "operationId": "importLibraries",
+        "summary": "Create several libraries at once",
+        "description": "Creates one library per item, each checked exactly as `createLibrary`\nchecks a single one. It is not all-or-nothing: a folder that fails does\nnot stop the others, and the answer holds one result per item, in\nrequest order. `scan_interval_s` applies to every library created, with\nthe meaning it has on `createLibrary`.\n\nA result is `created` (with the `library`), `exists` (another library\nalready uses the `root_path`) or `failed` (with an `error` code such as\n`invalid_kind` or `invalid_root_path`). The status is 200 whatever the\nmix of results, so a repeated import is safe. Nothing is scanned; start\nscans with `startScan`.\n\nThe answer is 400 `invalid_items` when `items` is empty or holds more\nthan 200 folders.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/LibraryImport"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "One result per item.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryImportResult"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
     "/api/v1/libraries/{id}": {
       "parameters": [
         {
@@ -633,9 +853,21 @@
       "delete": {
         "operationId": "deleteLibrary",
         "summary": "Delete a library",
-        "description": "Deletes the library in one transaction: its movies, shows, seasons,\nepisodes, files, tracks, images, external ids and watch progress. The\ndownloaded images under the data directory are removed after the\ncommit. Files in the library root are never touched.\n\nRefused with 409 `library_busy` while a scan or metadata refresh is\nqueued, running or paused for it. A job that finished stays in the\nin-memory job history until the history limit prunes it, so a deleted\nlibrary's finished jobs may still be listed.\n",
+        "description": "Deletes the library in one transaction: its movies, shows, seasons,\nepisodes, files, tracks, images, external ids and watch progress. The\ndownloaded images under the data directory are removed after the\ncommit. Files in the library root are not touched unless `delete_files`\nis `true`.\n\nWith `delete_files=true`, after the commit the library's tracked video\nfiles are also deleted from disk, and so are the folders they leave\nempty. Only files the catalog recorded are removed, each must stay\ninside the library root (a path that leaves it, by `..` or a symlinked\nfolder, is skipped and counted as failed), and the root itself is never\nremoved. This cannot be undone. A root at the top of the disk is\nrefused with 400 `unsafe_root`, and a folder the server cannot write to\n(see `can_delete_files` on the library) with 403 `files_not_writable`. The answer is 200 with the counts\ninstead of 204.\n\nRefused with 409 `library_busy` while a scan or metadata refresh is\nqueued, running or paused for it. A job that finished stays in the\nin-memory job history until the history limit prunes it, so a deleted\nlibrary's finished jobs may still be listed.\n",
         "tags": [
           "admin"
+        ],
+        "parameters": [
+          {
+            "name": "delete_files",
+            "in": "query",
+            "required": false,
+            "description": "Also delete the library's tracked video files (and the folders they leave empty) from disk. Irreversible.",
+            "schema": {
+              "type": "boolean",
+              "default": false
+            }
+          }
         ],
         "security": [
           {
@@ -646,8 +878,28 @@
           }
         ],
         "responses": {
+          "200": {
+            "description": "Deleted, and the files too (only with `delete_files=true`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/LibraryFilesDeleted"
+                }
+              }
+            }
+          },
           "204": {
             "description": "Deleted."
+          },
+          "400": {
+            "description": "The library root is unsafe for deleting files (`unsafe_root`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -680,7 +932,7 @@
       "post": {
         "operationId": "startScan",
         "summary": "Start a scan",
-        "description": "Starts a scan job and returns at once. A scan already queued, running\nor paused for the library is refused with `already_running`.\n\nThe job runs immediately while the library has a free scan slot;\notherwise it is returned in state `queued` and starts later in FIFO\norder. The number of scans that may run at once is server\nconfiguration, not part of the request.\n",
+        "description": "Starts a scan job at priority `requested` and returns at once. A scan\nalready queued, running or paused for the library is not refused: the\nresponse is that job, raised to `requested`, with `promoted: true`.\nOtherwise `promoted` is false and the job is new.\n\nThe job waits in the scheduler's queue until a worker and the disk\nlane are free; see `getQueue`.\n",
         "tags": [
           "admin"
         ],
@@ -694,7 +946,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Scan started.",
+            "description": "Scan started, or the active scan raised.",
             "headers": {
               "Location": {
                 "description": "URL of the latest-scan resource.",
@@ -706,7 +958,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Job"
+                  "$ref": "#/components/schemas/JobStarted"
                 }
               }
             }
@@ -719,9 +971,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/AlreadyRunning"
           },
           "503": {
             "$ref": "#/components/responses/ShuttingDown"
@@ -781,7 +1030,7 @@
       "post": {
         "operationId": "startMetadataRefresh",
         "summary": "Start a metadata refresh",
-        "description": "Movies and shows libraries only. A refresh already queued, running or\npaused for the library is refused with `already_running`.\n\nThe job runs immediately while the library has a free metadata slot;\notherwise it is returned in state `queued` and starts later in FIFO\norder. The per-kind limit is server configuration, not part of the\nrequest.\n",
+        "description": "Starts a job at priority `requested` that fetches provider data again\nfor every movie or series of the library that is not a manual match.\nIt ignores the library's `auto_metadata` switch, which only gates the\nhand-off after a scan. A refresh already queued, running or paused for\nthe library is not refused: the response is that job, raised to\n`requested`, with `promoted: true`.\n",
         "tags": [
           "admin"
         ],
@@ -795,7 +1044,7 @@
         ],
         "responses": {
           "202": {
-            "description": "Refresh started.",
+            "description": "Refresh started, or the active refresh raised.",
             "headers": {
               "Location": {
                 "description": "URL of the latest-refresh resource.",
@@ -807,17 +1056,7 @@
             "content": {
               "application/json": {
                 "schema": {
-                  "$ref": "#/components/schemas/Job"
-                }
-              }
-            }
-          },
-          "400": {
-            "description": "The library kind is not supported (`unsupported_library`).",
-            "content": {
-              "application/json": {
-                "schema": {
-                  "$ref": "#/components/schemas/Error"
+                  "$ref": "#/components/schemas/JobStarted"
                 }
               }
             }
@@ -830,9 +1069,6 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
-          },
-          "409": {
-            "$ref": "#/components/responses/AlreadyRunning"
           },
           "503": {
             "$ref": "#/components/responses/ShuttingDown"
@@ -887,7 +1123,7 @@
       "get": {
         "operationId": "listJobs",
         "summary": "List jobs",
-        "description": "Queued, running, paused and recent finished jobs, newest first. Kept in memory only.",
+        "description": "Queued, running, paused and finished jobs, newest first. Jobs are\nstored, so the list survives a restart; finished jobs are pruned by the\njob retention settings (`MOSS_JOB_KEEP`, `MOSS_JOB_MAX_AGE`).\n",
         "tags": [
           "admin"
         ],
@@ -897,6 +1133,19 @@
           },
           {
             "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "description": "Comma-separated job states to list. All states when omitted.",
+            "schema": {
+              "type": "string",
+              "examples": [
+                "queued,running,paused"
+              ]
+            }
           }
         ],
         "responses": {
@@ -920,6 +1169,9 @@
                 }
               }
             }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -1036,7 +1288,7 @@
       "post": {
         "operationId": "pauseJob",
         "summary": "Pause a queued or running job",
-        "description": "A queued job leaves the queue at once and becomes `paused`; it never\nstarts. A running job is asked to stop and becomes `paused` when its\nwork returns, freeing its slot for the next queued job of the same\nkind; poll a running job until it is `paused`.\n\nA paused job keeps its id, result, progress and log, has no\n`finished_at`, and still counts as active: starting another job of the\nsame kind and key is `already_running`, and deleting its library is\n`library_busy`. Pausing a job that is not queued or running, including\none already paused, is `not_running`.\n",
+        "description": "A queued job leaves the queue at once and becomes `paused`; its tasks\ndo not start. A running job's tasks that can be interrupted are asked\nto stop and return to pending; the job becomes `paused` at once and\nno task of it starts until it is resumed.\n\nA paused job keeps its id, result, progress and log, has no\n`finished_at`, and still counts as active: starting another job of the\nsame kind and key joins it (`promoted: true`), and deleting its\nlibrary is `library_busy`. Pausing a job that is not queued or\nrunning, including one already paused, is `not_running`.\n",
         "tags": [
           "admin"
         ],
@@ -1090,7 +1342,7 @@
       "post": {
         "operationId": "resumeJob",
         "summary": "Resume a paused job",
-        "description": "The job goes to the end of its kind's FIFO queue in state `queued`, or\nstarts at once when a slot is free. It runs the same function again\nfrom the start; the work is idempotent, so files or items already\nhandled are not redone. Progress counters restart from the beginning\nand the job's log continues with a `resumed` line. `started_at` keeps\nthe first time the job started.\n",
+        "description": "The job's pending tasks become eligible again and the job returns to\n`queued` or `running`. Tasks resume from their checkpoint where they\nhave one; the work is idempotent, so files or items already handled\nare not redone. `started_at` keeps the first time the job started.\n",
         "tags": [
           "admin"
         ],
@@ -1144,7 +1396,7 @@
       "get": {
         "operationId": "getJobLogs",
         "summary": "Poll a job's log or stream it",
-        "description": "Lines the job wrote to its in-memory log ring, oldest first. The ring\nis bounded (500 entries by default) and is discarded with the job;\n`dropped` counts entries that fell out of it. Poll with `after` set to\nthe previous response's `next` to read new lines. An `after` older than\nthe oldest retained entry returns from the oldest. A `queued` job has an\nempty log until it starts, and a job canceled before it started has one\ncancellation line; polling works in every state, so clients need no\nspecial case.\n\nWith `Accept: text/event-stream` the response is a server-sent event\nstream instead of a page. Each log entry is one `event: log` whose\n`data` is the entry JSON and whose `id` is its `seq`; a client that\nreconnects sends the last id in `Last-Event-ID` and resumes after it\n(`Last-Event-ID` wins over `after`). If entries fell out of the ring\nbefore the request, one `event: dropped` with `{\"dropped\": n}` comes\nfirst. The stream sends `: keepalive` comments while the job is quiet,\nends with `event: end` and `{\"state\": \"...\"}` once the job is\n`completed`, `failed` or `canceled`, and stays open while it is\n`queued` or `paused`. A bad `Last-Event-ID` or `after` is a 400 and an\nunknown id a 404, both before any event.\n",
+        "description": "Lines the job wrote to its stored log, oldest first: summaries and\nevery failure, capped per job and pruned with the job (see the job\nretention settings). It survives a restart. `dropped` counts entries\nthat were trimmed before this page, between `after` and the oldest\nretained entry. Poll with `after` set to the previous response's `next`\nto read new lines. An `after` older than the oldest retained entry\nreturns from the oldest. A `queued` job has an\nempty log until it starts, and a job canceled before it started has one\ncancellation line; polling works in every state, so clients need no\nspecial case.\n\nWith `Accept: text/event-stream` the response is a server-sent event\nstream instead of a page. Each log entry is one `event: log` whose\n`data` is the entry JSON and whose `id` is its `seq`; a client that\nreconnects sends the last id in `Last-Event-ID` and resumes after it\n(`Last-Event-ID` wins over `after`). If entries were trimmed\nbefore the request, one `event: dropped` with `{\"dropped\": n}` comes\nfirst. The stream sends `: keepalive` comments while the job is quiet,\nends with `event: end` and `{\"state\": \"...\"}` once the job is\n`completed`, `failed` or `canceled`, and stays open while it is\n`queued` or `paused`. A bad `Last-Event-ID` or `after` is a 400 and an\nunknown id a 404, both before any event.\n",
         "tags": [
           "admin"
         ],
@@ -1203,6 +1455,548 @@
                 "schema": {
                   "type": "string",
                   "description": "Server-sent events with `event: log` (entry JSON, `id` set to\n`seq`), `event: dropped` (`{\"dropped\": n}`), `event: end`\n(`{\"state\": \"...\"}`) and `: keepalive` comments.\n"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/promote": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "promoteJob",
+        "summary": "Raise a job's priority (\"run now\")",
+        "description": "Raises a queued, running or paused job to the given priority, by default\n`requested`, and its tasks with it. It only ever raises: a priority at\nor below the job's changes nothing and still answers 200. A finished\njob is `not_running`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": false,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "priority": {
+                    "type": "string",
+                    "enum": [
+                      "idle",
+                      "background",
+                      "normal",
+                      "requested"
+                    ],
+                    "default": "requested"
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The job after the change.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Job"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The job is finished (`not_running`, with the job in `details`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/jobs/{id}/tasks": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listJobTasks",
+        "summary": "List a job's stored tasks",
+        "description": "The job's task rows in one state, by default `failed`. A task that\nsucceeded is deleted, so it is never listed; the job's `tasks.done`\ncounts them.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "pending",
+                "running",
+                "failed",
+                "canceled"
+              ],
+              "default": "failed"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Tasks.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Task"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getTask",
+        "summary": "Get a task",
+        "description": "A pending, running, failed or canceled task. The raw payload is not\nexposed. A task that finished successfully has been deleted and is a 404.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The task.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/tasks/{id}/retry": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "retryTask",
+        "summary": "Retry a failed task",
+        "description": "Puts a failed task back in the queue at priority `requested` with its\nattempts reset.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "The task, queued again.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Task"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "The task is not failed (`not_failed`), or its job was canceled or\nfailed (`job_inactive`).\n",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/admin/queue": {
+      "get": {
+        "operationId": "getQueue",
+        "summary": "The task queue",
+        "description": "The scheduler's lanes (slots in use and their size), the tasks waiting\nat each priority (a background task that waited past the aging\nthreshold counts as `normal`; tasks of paused jobs are not counted) and\nthe tasks running now.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The queue.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Queue"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/queue/logs/stream": {
+      "get": {
+        "operationId": "streamQueueLogs",
+        "summary": "Stream the live task log",
+        "description": "A server-sent event stream of the lines running tasks write, at every\nlevel, stored or not. It first replays the last lines each running task\nremembers (about 100), then follows. Lines are not stored and not\nreplayed after a restart; a slow client loses lines rather than\nholding a worker back. Each line is one `event: log`; `: keepalive`\ncomments come while it is quiet. The stream ends when the client\ndisconnects.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "job",
+            "in": "query",
+            "description": "Only lines of this job id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "task",
+            "in": "query",
+            "description": "Only lines of this task id.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only lines of tasks of this kind",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "level",
+            "in": "query",
+            "description": "Lowest level to send.",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "debug",
+                "info",
+                "warn",
+                "error"
+              ],
+              "default": "debug"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "An event stream.",
+            "content": {
+              "text/event-stream": {
+                "schema": {
+                  "type": "string",
+                  "description": "`event: log` with a `LiveLogEntry` as `data`, and `: keepalive` comments.\n"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          }
+        }
+      }
+    },
+    "/api/v1/metadata/{id}/refresh": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "post": {
+        "operationId": "refreshTitleMetadata",
+        "summary": "Refresh one title's provider data",
+        "description": "`id` is the stored provider record (the id `getTitleMetadata` takes),\nwhich every library that holds the title shares. Queues one refresh task\nat priority `requested` for each movie or series linked to it; a task\nalready waiting for the same title is raised instead of doubled.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Refresh queued.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "queued"
+                  ],
+                  "properties": {
+                    "queued": {
+                      "type": "integer",
+                      "minimum": 1,
+                      "description": "Titles queued."
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          },
+          "409": {
+            "description": "No library holds the title (`not_in_library`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}/files": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listLibraryFiles",
+        "summary": "List a library's unprobed or failed files",
+        "description": "Live files that have no probe result. `state=unprobed` (default) lists\nevery such file, in `rel_path` order; those whose last probe task ended\nfailed come with `state: failed` and the failure. `state=failed` lists\nonly the failed ones. Page with `next_after`.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "state",
+            "in": "query",
+            "schema": {
+              "type": "string",
+              "enum": [
+                "unprobed",
+                "failed"
+              ],
+              "default": "unprobed"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 500,
+              "default": 100
+            }
+          },
+          {
+            "name": "after",
+            "in": "query",
+            "description": "Only files whose path sorts after this one; pass the previous `next_after`.",
+            "schema": {
+              "type": "string"
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "Files.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "total"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/LibraryFile"
+                      }
+                    },
+                    "total": {
+                      "type": "integer",
+                      "description": "Files in the requested state, not only this page."
+                    },
+                    "next_after": {
+                      "type": "string",
+                      "description": "Omitted on the last page."
+                    }
+                  }
                 }
               }
             }
@@ -1289,6 +2083,414 @@
         }
       }
     },
+    "/api/v1/titles": {
+      "get": {
+        "operationId": "listAllTitles",
+        "summary": "List the movies and series across the libraries the user may see",
+        "description": "A page of titles from every library the user may see, in one sort,\nnarrowed by a flat AND of the filter parameters. Access is applied in\nthe query before the page is cut, so a page never holds a title the\nuser may not see. A `library_id` the user may not see matches nothing.\nEach entry carries `kind` (`movie` or `series`) and `library_id`.\nPaging is by cursor only: `has_more` says whether another page exists,\nand there is no total. Sorts are `added_desc` (the default),\n`release_desc`, `rating_desc` and `title`. There is no free-form query;\n`q` is accepted only on a library's list.\nResponses carry an `ETag` and `Cache-Control: private, max-age=60`. A\nrequest whose `If-None-Match` matches the `ETag` gets `304` with no\nbody and no title query. The tag changes whenever a library the user\nmay see changes, so a cached page is never older than the last change\nto its libraries.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/TitleSort"
+          },
+          {
+            "$ref": "#/components/parameters/FilterKind"
+          },
+          {
+            "$ref": "#/components/parameters/FilterLibraryId"
+          },
+          {
+            "$ref": "#/components/parameters/FilterTag"
+          },
+          {
+            "$ref": "#/components/parameters/FilterGenre"
+          },
+          {
+            "$ref": "#/components/parameters/FilterYear"
+          },
+          {
+            "$ref": "#/components/parameters/FilterCollectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page, in the requested sort.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitlePage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy is current. Sent with the same `ETag` and `Cache-Control`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/me/shortcuts": {
+      "get": {
+        "operationId": "listShortcuts",
+        "summary": "List the signed-in user's shortcuts",
+        "description": "The user's shortcuts in position order, then id. A shortcut is a saved\ntitle filter; each one is shown with the same rows, as `getRow` with\nthe shortcut's filter. Every client sees the same list.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The shortcuts.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Shortcut"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      },
+      "post": {
+        "operationId": "createShortcut",
+        "summary": "Save a shortcut",
+        "description": "Saves a shortcut for the signed-in user. `name` is required, 1 to 100\ncharacters. `filter` takes the title filter parameters (`kind`,\n`library_id`, `tag`, `genre`, `year`, `collection_id`) and is checked\nthe same way as a row's filter. A user may keep at most 50 shortcuts.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "required": [
+                  "name"
+                ],
+                "additionalProperties": false,
+                "properties": {
+                  "name": {
+                    "type": "string"
+                  },
+                  "filter": {
+                    "$ref": "#/components/schemas/ShortcutFilter"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "201": {
+            "description": "The saved shortcut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shortcut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/me/shortcuts/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "A shortcut id from `listShortcuts`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "patch": {
+        "operationId": "patchShortcut",
+        "summary": "Change a shortcut",
+        "description": "Changes the fields sent: `name`, `filter`, `pinned` or `position`. `id`,\nwhen sent, must be the id in the path. Another user's shortcut answers\n404, as a missing one does.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "type": "object",
+                "additionalProperties": false,
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "filter": {
+                    "$ref": "#/components/schemas/ShortcutFilter"
+                  },
+                  "pinned": {
+                    "type": "boolean"
+                  },
+                  "position": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 10000
+                  }
+                }
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The changed shortcut.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Shortcut"
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deleteShortcut",
+        "summary": "Delete a shortcut",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Deleted."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/rows": {
+      "get": {
+        "operationId": "listRows",
+        "summary": "List the rows moss offers",
+        "description": "The rows a client can show, in display order. Each is an `id`, a\n`title` and the `sort` its titles are in. The list is the same for\nevery user; what a user sees in a row is decided by `getRow`.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The offered rows.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/RowTemplate"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/rows/{id}": {
+      "parameters": [
+        {
+          "name": "id",
+          "in": "path",
+          "required": true,
+          "description": "A row id from `listRows`.",
+          "schema": {
+            "type": "string"
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getRow",
+        "summary": "Fetch one row, optionally narrowed by filters",
+        "description": "One page of a row's titles, in the row's own sort, across the libraries\nthe user may see. The title filters (`kind`, `library_id`, `tag`,\n`genre`, `year`, `collection_id`) apply on top as an intersection, so\n\"Anime\" plus \"Just added\" is `just_added` with `genre=Anime`. The row\nfixes its sort: `sort` may only repeat it. Paging is by cursor, with\n`has_more` and no total. `q` is not accepted here.\nResponses carry an `ETag` and `Cache-Control: private, max-age=60`. A\nrequest whose `If-None-Match` matches the `ETag` gets `304` with no\nbody and no title query. The tag changes whenever a library the user\nmay see changes, so a cached page is never older than the last change\nto its libraries.\n",
+        "tags": [
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "$ref": "#/components/parameters/TitleSort"
+          },
+          {
+            "$ref": "#/components/parameters/FilterKind"
+          },
+          {
+            "$ref": "#/components/parameters/FilterLibraryId"
+          },
+          {
+            "$ref": "#/components/parameters/FilterTag"
+          },
+          {
+            "$ref": "#/components/parameters/FilterGenre"
+          },
+          {
+            "$ref": "#/components/parameters/FilterYear"
+          },
+          {
+            "$ref": "#/components/parameters/FilterCollectionId"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of the row, in its sort.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitlePage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy is current. Sent with the same `ETag` and `Cache-Control`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
     "/api/v1/libraries/{id}/titles": {
       "parameters": [
         {
@@ -1298,7 +2500,7 @@
       "get": {
         "operationId": "listTitles",
         "summary": "List the titles in a library",
-        "description": "The top-level entries of a library: movies for a `movies` library,\nseries for a `shows` library. The library's kind decides which, so a\npage never mixes the two. Each entry carries `kind` (`movie` or\n`series`); fetch the full record with `getMovie` or `getSeries`.\nEpisodes are not titles; reach them through `getSeries` and\n`listEpisodes`.\n",
+        "description": "The top-level entries of a library: movies for a `movies` library,\nseries for a `shows` library. The library's kind decides which, so a\npage never mixes the two. Each entry carries `kind` (`movie` or\n`series`); fetch the full record with `getMovie` or `getSeries`.\nEpisodes are not titles; reach them through `getSeries` and\n`listEpisodes`. The default sort is `title`; `added_desc`,\n`release_desc` and `rating_desc` order by the same keys as the\ncross-library list.\nResponses carry an `ETag` and `Cache-Control: private, max-age=60`. A\nrequest whose `If-None-Match` matches the `ETag` gets `304` with no\nbody and no title query. The tag changes whenever a library the user\nmay see changes, so a cached page is never older than the last change\nto its libraries.\n",
         "tags": [
           "user",
           "admin"
@@ -1320,11 +2522,81 @@
           },
           {
             "$ref": "#/components/parameters/Search"
+          },
+          {
+            "$ref": "#/components/parameters/TitleSort"
           }
         ],
         "responses": {
           "200": {
-            "description": "One page, ordered by sort title.",
+            "description": "One page, in the requested sort.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitlePage"
+                }
+              }
+            }
+          },
+          "304": {
+            "description": "The client's copy is current. Sent with the same `ETag` and `Cache-Control`."
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/libraries/{id}/collections": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "listCollections",
+        "summary": "List the collections of a library",
+        "description": "Provider collections of a movies library (a film series), a page at a\ntime, ordered by name then id. Only collections holding at least\n`min_items` movies are listed, so a one-film \"collection\" stays out.\nA collection never spans libraries. The user must see the library; a\nlibrary they may not see answers 404.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "min_items",
+            "in": "query",
+            "description": "Collections with fewer movies are left out.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
             "content": {
               "application/json": {
                 "schema": {
@@ -1337,7 +2609,7 @@
                     "items": {
                       "type": "array",
                       "items": {
-                        "$ref": "#/components/schemas/Title"
+                        "$ref": "#/components/schemas/Collection"
                       }
                     },
                     "next_cursor": {
@@ -1350,6 +2622,119 @@
           },
           "400": {
             "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/collections": {
+      "get": {
+        "operationId": "listAllCollections",
+        "summary": "List the collections of every library the user may see",
+        "description": "The same collections as `listCollections`, across libraries, in one list\nordered by name then id, a page at a time. Libraries the user may not\nsee contribute nothing, and a user with no visible library gets an empty\nlist (never 404). Collections still never span libraries; each item\ncarries its `library_id`. Same `min_items` default as the library list.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "$ref": "#/components/parameters/Limit"
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          },
+          {
+            "name": "min_items",
+            "in": "query",
+            "description": "Collections with fewer movies are left out.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 1000,
+              "default": 2
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/Collection"
+                      }
+                    },
+                    "next_cursor": {
+                      "$ref": "#/components/schemas/NextCursor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/collections/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getCollection",
+        "summary": "Get a collection with its movies",
+        "description": "One collection and its members, oldest release first (movies without a\nrelease date last). `items` lists the movies; `item_count` is their\nnumber. A collection the user cannot see (its library is hidden from\nthem) answers 404.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The collection.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/CollectionDetail"
+                }
+              }
+            }
           },
           "401": {
             "$ref": "#/components/responses/Unauthenticated"
@@ -1429,6 +2814,48 @@
               "application/json": {
                 "schema": {
                   "$ref": "#/components/schemas/Series"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/series/{id}/progress": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getSeriesProgress",
+        "summary": "The signed-in user's progress for every episode of a series",
+        "description": "One call for a series page: the progress of each episode the user has\nany progress on, in season then episode order (`items`), and the episode\nto watch next (`next_episode_id`). Episodes with no progress are left\nout of `items`, so an empty list means nothing has been watched.\n\n`next_episode_id` is the first unwatched episode after the last watched\none, in the same order. When nothing follows the last watched episode,\nit is the first unwatched episode of the series, so an episode skipped\nearlier is not lost. With nothing watched it is the first episode. The\nkey is absent when every episode is watched or the series has no\nepisodes. \"Watched\" is the stored flag, set by the watched threshold\n(`items/{id}/progress`) or explicitly. An episode without a playable\nfile still counts here; check `playable` on the episode list.\n\nA series in a library the user may not see answers 404 `not_found`, as\nfor a missing series.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The series progress.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/SeriesProgress"
                 }
               }
             }
@@ -1531,6 +2958,480 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/search": {
+      "get": {
+        "operationId": "search",
+        "summary": "Search titles, episodes and libraries",
+        "description": "Type-ahead and results-page search over what the caller may see:\nmovies, series and episodes that have been scanned and matched to\nmetadata and still have a file, plus libraries. Hits from libraries\nthe caller cannot see never appear, and neither cursors nor anything\nelse counts them. There are no totals; page with `next_cursor`.\n\nMatching is by word prefix, folded for case and accents (`amelie`\nfinds Amélie, `bat` finds Batman but `atma` does not), and a title's\nhyphenated or dotted words also match written together (`spiderman`\nfinds Spider-Man). Every word of `q` must match. Text is plain: no\noperators, and quotes or symbols are ignored. `S02E03` (any case,\noptional space) restricts the hits to that episode number, and the\nremaining words then also match the series title. A 4-digit year in\n`q` ranks titles of that year first. Typos are not tolerated.\nCJK and Thai text matches only at the start of a run of characters.\n\nOrder: `tier` (`exact` title, `title_prefix`, `word_prefix` of the\ntitle, then `other` fields), then movies and series before\nepisodes, then a matching year, then relevance, then sort title.\nLibraries always come after every title. Relevance statistics are\ncomputed over the whole index, including titles the caller cannot\nsee; this affects order only.\n\nStored metadata of titles no library holds (from `searchOnline`) is\nsearched too, as `discovery` hits after the owned hits of each tier. A\ntitle held by a library the caller can see appears once, as that\nlibrary's hit; one held only by hidden libraries is a plain discovery\nhit. `library_id` returns owned hits only.\n\nEntries of the user settings registry (`listUserSettings`) come last,\nas `kind: setting`, matched on name and label, then description, with\ntypos tolerated.\n\nBuild links from `kind` and `id` (and `parent.id` for an episode):\n`getMovie`, `getSeries`, `getEpisode`, `getLibrary`,\n`getTitleMetadata` for discovery hits.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "description": "The search text, 1 to 200 characters; blank is `invalid_query`.",
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only return these kinds: repeat the parameter or separate with\ncommas. Kinds this server does not know return no hits instead of\nan error, so a client may ask for kinds added later.\n",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "examples": [
+                  "movie",
+                  "series",
+                  "episode",
+                  "library",
+                  "setting"
+                ]
+              }
+            }
+          },
+          {
+            "name": "library_id",
+            "in": "query",
+            "description": "Only return hits from this library. An unknown or hidden library returns no hits.",
+            "schema": {
+              "type": "string"
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 20
+            }
+          },
+          {
+            "$ref": "#/components/parameters/Cursor"
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "One page of hits, best first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "next_cursor"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SearchHit"
+                      }
+                    },
+                    "next_cursor": {
+                      "$ref": "#/components/schemas/NextCursor"
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/search/reindex": {
+      "post": {
+        "operationId": "reindexSearch",
+        "summary": "Rebuild the search index",
+        "description": "Starts a job (kind `reindex`, key `search`) at priority `requested`\nthat rebuilds the search index from the catalog and returns at once. A\nrebuild already queued, running or paused is raised and returned with\n`promoted: true`. The index is kept up to\ndate by every catalog write and rebuilt automatically when its\nshape changes after an upgrade, so this is a repair tool. Searches\nkeep using the old index until the rebuild finishes. `progress` and\n`result` are `{\"done\", \"total\"}` index entries.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "202": {
+            "description": "Rebuild started, or the active rebuild raised.",
+            "headers": {
+              "Location": {
+                "description": "URL of the job.",
+                "schema": {
+                  "type": "string"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/JobStarted"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
+          },
+          "503": {
+            "$ref": "#/components/responses/ShuttingDown"
+          }
+        }
+      }
+    },
+    "/api/v1/search/online": {
+      "get": {
+        "operationId": "searchOnline",
+        "summary": "Search the metadata providers",
+        "description": "Asks every configured metadata provider (TMDB today) for `q`, stores\nevery result as a `titles_metadata` row, and answers once all of them\nhave replied. Type-ahead (`search`) never calls the providers; this\nruns only when a user asks to search online. Results already held by a\nlibrary the caller can see come back as that library's hit; the rest\nare `discovery` hits, which `search` finds afterwards without asking\nthe providers again.\n\nThe same query (per provider, kind and year) is answered from memory\nfor 10 minutes. Users who are not administrators need online search\nallowed (`admin.settings.search.online_for_users`, on by default) and\nare limited to `admin.settings.search.online_per_minute` provider\nrequests a minute; answers from memory do not count.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "`movie`, `series` or both (repeat or comma separate). Default both.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "enum": [
+                  "movie",
+                  "series"
+                ]
+              }
+            }
+          },
+          {
+            "name": "year",
+            "in": "query",
+            "schema": {
+              "type": "integer",
+              "minimum": 1800,
+              "maximum": 2200
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The providers' results, most popular first.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items",
+                    "providers"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/SearchHit"
+                      }
+                    },
+                    "providers": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/ProviderStatus"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "description": "Online search is turned off for users (`online_search_disabled`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "429": {
+            "description": "The per-user limit is reached (`rate_limited`); wait `Retry-After` seconds.",
+            "headers": {
+              "Retry-After": {
+                "schema": {
+                  "type": "integer"
+                }
+              }
+            },
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "502": {
+            "description": "Every provider failed (`provider_error`); `details` lists them as `ProviderStatus`.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "503": {
+            "description": "No metadata provider is configured (`no_providers`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      }
+    },
+    "/api/v1/metadata/{id}": {
+      "parameters": [
+        {
+          "$ref": "#/components/parameters/Id"
+        }
+      ],
+      "get": {
+        "operationId": "getTitleMetadata",
+        "summary": "Get stored title metadata",
+        "description": "One `titles_metadata` row: a movie, series, season or episode as its\nprovider describes it, held by no library. Any signed-in user may open\nit. `library_items` lists the library items linked to it in libraries\nthe caller can see, and nothing about hidden ones.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The row.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/TitleMetadata"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/me/settings": {
+      "get": {
+        "operationId": "listUserSettings",
+        "summary": "List the user settings registry",
+        "description": "Every user setting (`user.settings.*`), with its label, description\nand client page, and whether the signed-in user has stored a value.\nRead and write values with `getPreference` and `putPreference`, by\n`key` or by `name`.\n",
+        "tags": [
+          "user",
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The registry.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/UserSetting"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          }
+        }
+      }
+    },
+    "/api/v1/admin/search": {
+      "get": {
+        "operationId": "adminSearch",
+        "summary": "Search the admin site",
+        "description": "The admin site's search, separate from `search`. It finds admin pages\nand settings (name and label, then description, typos tolerated;\nvalues are never searched), files by their path in the library,\nusers, roles and jobs. Hits come grouped by kind in this order:\n`page`, `setting`, `user`, `role`, `file`, `job`, at most `limit` of\neach. There is no cursor.\n",
+        "tags": [
+          "admin"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "parameters": [
+          {
+            "name": "q",
+            "in": "query",
+            "required": true,
+            "schema": {
+              "type": "string",
+              "minLength": 1,
+              "maxLength": 200
+            }
+          },
+          {
+            "name": "kind",
+            "in": "query",
+            "description": "Only these kinds (repeat or comma separate); unknown kinds return nothing.",
+            "style": "form",
+            "explode": true,
+            "schema": {
+              "type": "array",
+              "items": {
+                "type": "string",
+                "examples": [
+                  "page",
+                  "setting",
+                  "user",
+                  "role",
+                  "file",
+                  "job"
+                ]
+              }
+            }
+          },
+          {
+            "name": "limit",
+            "in": "query",
+            "description": "Hits per kind.",
+            "schema": {
+              "type": "integer",
+              "minimum": 1,
+              "maximum": 50,
+              "default": 8
+            }
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The hits.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "type": "object",
+                  "required": [
+                    "items"
+                  ],
+                  "properties": {
+                    "items": {
+                      "type": "array",
+                      "items": {
+                        "$ref": "#/components/schemas/AdminSearchHit"
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          },
+          "400": {
+            "$ref": "#/components/responses/BadRequest"
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "403": {
+            "$ref": "#/components/responses/Forbidden"
           }
         }
       }
@@ -1963,6 +3864,163 @@
           },
           "404": {
             "$ref": "#/components/responses/NotFound"
+          }
+        }
+      }
+    },
+    "/api/v1/me/preferences/{key}": {
+      "parameters": [
+        {
+          "name": "key",
+          "in": "path",
+          "required": true,
+          "description": "The preference: `subtitle-style`, `appearance`\n(`{\"version\": 1, \"scheme\": \"ocean\"}`, room for more appearance settings\nin the same document), `audio-language` or\n`subtitle-language` (`{\"version\": 1, \"language\": \"en\"}`), or `playback`,\nthe playback document. The user settings registry names\n(`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;\nsee `listUserSettings`) are accepted as aliases. Any other key answers 404\n`unknown_preference`.\n\n`playback` is one document for the playback settings:\n`{\"version\": 1, \"audio\": {\"language\": \"ja\"}, \"subtitles\": {\"mode\": \"foreign_only\", \"language\": \"en\"}, \"autoplay_next_episode\": true}`.\nIt is opaque except for the three fields moss reads when it picks\ntracks for playback: `audio.language`, `subtitles.mode` and\n`subtitles.language`. Those are the only fields moss acts on. Every\nother field, including `autoplay_next_episode`, is read by clients, not\nmoss. Each field is optional.\n- `audio.language` and `subtitles.language`: an ISO 639 code, or\n  `original`, the language of the file's default audio track (no\n  language when the file has none).\n- `subtitles.mode`: `off`, `foreign_only` (subtitles show only when the\n  chosen audio is not in `subtitles.language`; with no language they\n  stay off) or `always`.\nPlayback takes the request's own `preferences` first, then this\ndocument field by field, then the older `audio-language` and\n`subtitle-language` keys for a language the document leaves out, then\nthe server defaults. A document moss cannot read (not an object, a\nfield of the wrong type or value, or no `version` of at least 1) is\nignored by playback, which uses the next source instead.\n",
+          "schema": {
+            "type": "string",
+            "examples": [
+              "subtitle-style",
+              "audio-language",
+              "playback",
+              "user.settings.playback.audio_language"
+            ]
+          }
+        }
+      ],
+      "get": {
+        "operationId": "getPreference",
+        "summary": "Get one of the signed-in user's preferences",
+        "description": "The document the user saved under `key`, so it follows them to any\ndevice. moss returns it as it was saved and does not read inside it.\n",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "200": {
+            "description": "The stored preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preference"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "Unknown key (`unknown_preference`) or nothing stored yet (`no_preference`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "put": {
+        "operationId": "putPreference",
+        "summary": "Save one of the signed-in user's preferences",
+        "description": "Replaces what was stored. `value` must be a JSON object with a\nwhole-number `version` of at least 1, and no larger than 8 KiB for\n`subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes\nfor the language keys. moss checks only that; the client that owns the\ndocument defines the rest, so the shape can change without a moss\nrelease. The fields of `playback` that moss reads are described on the\n`key` parameter; moss does not check their values when it stores them,\nand playback ignores a document whose fields it cannot use.\n",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "requestBody": {
+          "required": true,
+          "content": {
+            "application/json": {
+              "schema": {
+                "$ref": "#/components/schemas/PreferenceUpdate"
+              }
+            }
+          }
+        },
+        "responses": {
+          "200": {
+            "description": "The stored preference.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Preference"
+                }
+              }
+            }
+          },
+          "400": {
+            "description": "Not a JSON object with a version (`invalid_preference`), too large, or malformed JSON.",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "Unknown key (`unknown_preference`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
+          }
+        }
+      },
+      "delete": {
+        "operationId": "deletePreference",
+        "summary": "Clear one of the signed-in user's preferences",
+        "tags": [
+          "admin",
+          "user"
+        ],
+        "security": [
+          {
+            "bearerAuth": []
+          },
+          {
+            "cookieAuth": []
+          }
+        ],
+        "responses": {
+          "204": {
+            "description": "Cleared, or nothing was stored."
+          },
+          "401": {
+            "$ref": "#/components/responses/Unauthenticated"
+          },
+          "404": {
+            "description": "Unknown key (`unknown_preference`).",
+            "content": {
+              "application/json": {
+                "schema": {
+                  "$ref": "#/components/schemas/Error"
+                }
+              }
+            }
           }
         }
       }
@@ -3085,6 +5143,79 @@
           "type": "string",
           "maxLength": 200
         }
+      },
+      "TitleSort": {
+        "name": "sort",
+        "in": "query",
+        "description": "The order of the page. `added_desc` (newest added first), `release_desc`\n(newest release first; titles with no date last), `rating_desc` (best\nfirst; titles with no rating last) or `title` (sort title, A to Z). Each\nis a total order ending in the id, so cursors stay valid. A cursor made\nfor one sort does not work with another.\n",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "added_desc",
+            "release_desc",
+            "rating_desc",
+            "title"
+          ]
+        }
+      },
+      "FilterKind": {
+        "name": "kind",
+        "in": "query",
+        "description": "Only movies or only series.",
+        "schema": {
+          "type": "string",
+          "enum": [
+            "movie",
+            "series"
+          ]
+        }
+      },
+      "FilterLibraryId": {
+        "name": "library_id",
+        "in": "query",
+        "description": "Only titles in these libraries. Repeat the parameter for more than one;\nat most 50. A library the user may not see matches nothing.\n",
+        "schema": {
+          "type": "string",
+          "minLength": 1
+        },
+        "style": "form",
+        "explode": true
+      },
+      "FilterTag": {
+        "name": "tag",
+        "in": "query",
+        "description": "Only titles with this tag, exactly. At most 200 characters.",
+        "schema": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "FilterGenre": {
+        "name": "genre",
+        "in": "query",
+        "description": "Only titles with this genre, exactly. At most 200 characters.",
+        "schema": {
+          "type": "string",
+          "maxLength": 200
+        }
+      },
+      "FilterYear": {
+        "name": "year",
+        "in": "query",
+        "description": "Only titles released in this year.",
+        "schema": {
+          "type": "integer",
+          "minimum": 1,
+          "maximum": 9999
+        }
+      },
+      "FilterCollectionId": {
+        "name": "collection_id",
+        "in": "query",
+        "description": "Only movies in this collection. Series never match.",
+        "schema": {
+          "type": "string"
+        }
       }
     },
     "responses": {
@@ -3186,16 +5317,6 @@
           }
         }
       },
-      "AlreadyRunning": {
-        "description": "A job of this kind is already queued, running or paused for the\nlibrary (`already_running`). `details` is that job.\n",
-        "content": {
-          "application/json": {
-            "schema": {
-              "$ref": "#/components/schemas/Error"
-            }
-          }
-        }
-      },
       "Forbidden": {
         "description": "The caller is not allowed to do this. Codes seen: `forbidden` (the\noperation needs an administrator) and `loopback_only` (a config write\nor a directory listing from a non-loopback address; this stays as a\nsecond lock on top of the administrator check).\n",
         "content": {
@@ -3263,6 +5384,69 @@
       }
     },
     "schemas": {
+      "LibraryFilesDeleted": {
+        "type": "object",
+        "required": [
+          "files_deleted",
+          "files_failed",
+          "directories_removed"
+        ],
+        "properties": {
+          "files_deleted": {
+            "type": "integer",
+            "description": "Files removed from disk."
+          },
+          "files_failed": {
+            "type": "integer",
+            "description": "Files that could not be removed or were outside the library root."
+          },
+          "directories_removed": {
+            "type": "integer",
+            "description": "Folders removed because the deletion left them empty."
+          }
+        }
+      },
+      "SeriesProgress": {
+        "type": "object",
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "description": "Episodes with progress, in season then episode order.",
+            "items": {
+              "type": "object",
+              "required": [
+                "episode_id",
+                "position_ms",
+                "duration_ms",
+                "watched"
+              ],
+              "properties": {
+                "episode_id": {
+                  "type": "string"
+                },
+                "position_ms": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "duration_ms": {
+                  "type": "integer",
+                  "format": "int64"
+                },
+                "watched": {
+                  "type": "boolean"
+                }
+              }
+            }
+          },
+          "next_episode_id": {
+            "type": "string",
+            "description": "The episode to watch next. Absent when there is none (see the operation)."
+          }
+        }
+      },
       "Error": {
         "description": "Every non-2xx JSON response. Internal errors are `internal` with a\ngeneric message; details stay in the server log.\n",
         "type": "object",
@@ -3317,7 +5501,7 @@
       },
       "AdminUser": {
         "type": "object",
-        "description": "A user as an administrator sees it. Never carries credentials.",
+        "description": "A user as an administrator sees it. Never carries credentials.\n`last_seen_at` is the newest `last_seen_at` of the user's sessions\n(revoked ones included), null if the user never signed in. `role_ids`\nand `library_ids` are the direct grants: a role's libraries reach the\nuser through the role, not here. A user with no role and no grant sees\nno library (default deny).\n",
         "required": [
           "id",
           "username",
@@ -3325,7 +5509,10 @@
           "is_admin",
           "disabled",
           "created_at",
-          "updated_at"
+          "updated_at",
+          "last_seen_at",
+          "role_ids",
+          "library_ids"
         ],
         "properties": {
           "id": {
@@ -3350,15 +5537,37 @@
           "updated_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "last_seen_at": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "format": "date-time"
+          },
+          "role_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
       "Role": {
         "type": "object",
+        "description": "A named group of users. `member_count` is the users holding the role;\n`library_ids` are the libraries granted to it.\n",
         "required": [
           "id",
           "name",
-          "created_at"
+          "created_at",
+          "member_count",
+          "library_ids"
         ],
         "properties": {
           "id": {
@@ -3370,6 +5579,16 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "member_count": {
+            "type": "integer",
+            "minimum": 0
+          },
+          "library_ids": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
           }
         }
       },
@@ -3444,7 +5663,9 @@
           "storage_type",
           "root_path",
           "scan_interval_s",
-          "created_at"
+          "created_at",
+          "can_delete_files",
+          "auto_metadata"
         ],
         "properties": {
           "id": {
@@ -3481,6 +5702,14 @@
           "created_at": {
             "type": "string",
             "format": "date-time"
+          },
+          "auto_metadata": {
+            "type": "boolean",
+            "description": "Whether a scan hands the titles it creates to the metadata lookup.\nOff, new titles stay unmatched until an admin refreshes metadata.\n"
+          },
+          "can_delete_files": {
+            "type": "boolean",
+            "description": "Whether the server can write to the library's folder, which is what\ndeleting the library's files (`delete_files` on `deleteLibrary`) needs.\nFalse for a read-only mount or a folder the server's user does not own.\nChecked each time the library is served, on its root folder only.\n"
           },
           "counts": {
             "$ref": "#/components/schemas/LibraryCounts"
@@ -3558,7 +5787,269 @@
             "description": "Absolute path to an existing directory."
           },
           "scan_interval_s": {
-            "$ref": "#/components/schemas/ScanInterval"
+            "description": "Left out, the library gets the server's default for new libraries\n(`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).\nSent as 0, it gets manual scans whatever the default is.\n",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ScanInterval"
+              }
+            ]
+          }
+        }
+      },
+      "LibraryImportItem": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "name",
+          "kind",
+          "root_path"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "minLength": 1,
+            "maxLength": 200
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movies",
+              "shows"
+            ]
+          },
+          "root_path": {
+            "type": "string",
+            "description": "Absolute path to an existing directory."
+          }
+        }
+      },
+      "LibraryImport": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "items"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "minItems": 1,
+            "maxItems": 200,
+            "items": {
+              "$ref": "#/components/schemas/LibraryImportItem"
+            }
+          },
+          "scan_interval_s": {
+            "description": "Applies to every library created; see `LibraryCreate`.",
+            "allOf": [
+              {
+                "$ref": "#/components/schemas/ScanInterval"
+              }
+            ]
+          }
+        }
+      },
+      "LibraryImportResult": {
+        "type": "object",
+        "required": [
+          "results"
+        ],
+        "properties": {
+          "results": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "root_path",
+                "status"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "root_path": {
+                  "type": "string"
+                },
+                "status": {
+                  "type": "string",
+                  "enum": [
+                    "created",
+                    "exists",
+                    "failed"
+                  ]
+                },
+                "library": {
+                  "$ref": "#/components/schemas/Library"
+                },
+                "error": {
+                  "type": "object",
+                  "required": [
+                    "code",
+                    "message"
+                  ],
+                  "properties": {
+                    "code": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
+      },
+      "LibraryImportPreview": {
+        "type": "object",
+        "required": [
+          "path",
+          "name",
+          "shape",
+          "kind",
+          "reason",
+          "existing_library",
+          "items",
+          "truncated"
+        ],
+        "properties": {
+          "path": {
+            "type": "string",
+            "description": "The folder, cleaned and symlink-resolved."
+          },
+          "name": {
+            "type": "string",
+            "description": "The folder name, the suggested library name."
+          },
+          "shape": {
+            "type": "string",
+            "enum": [
+              "library",
+              "collection",
+              "empty"
+            ],
+            "description": "One library, a media root of libraries, or nothing to go on."
+          },
+          "kind": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "movies",
+              "shows",
+              null
+            ],
+            "description": "The guessed kind of the folder as one library; null when no video file was found."
+          },
+          "confidence": {
+            "type": "string",
+            "enum": [
+              "high",
+              "medium",
+              "low"
+            ],
+            "description": "Left out when `kind` is null."
+          },
+          "reason": {
+            "type": "string",
+            "description": "What the guess rests on, for people."
+          },
+          "existing_library": {
+            "type": [
+              "object",
+              "null"
+            ],
+            "required": [
+              "id",
+              "name"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "name": {
+                "type": "string"
+              }
+            }
+          },
+          "truncated": {
+            "type": "boolean",
+            "description": "True when the folder has more subfolders than were listed."
+          },
+          "items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "root_path",
+                "kind",
+                "reason",
+                "existing_library",
+                "recommended"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "The folder name, the suggested library name."
+                },
+                "root_path": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": [
+                    "string",
+                    "null"
+                  ],
+                  "enum": [
+                    "movies",
+                    "shows",
+                    null
+                  ],
+                  "description": "The guessed kind; null when no video file was found."
+                },
+                "confidence": {
+                  "type": "string",
+                  "enum": [
+                    "high",
+                    "medium",
+                    "low"
+                  ],
+                  "description": "Left out when `kind` is null."
+                },
+                "reason": {
+                  "type": "string",
+                  "description": "What the guess rests on, for people."
+                },
+                "existing_library": {
+                  "type": [
+                    "object",
+                    "null"
+                  ],
+                  "required": [
+                    "id",
+                    "name"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "recommended": {
+                  "type": "boolean"
+                },
+                "note": {
+                  "type": "string",
+                  "description": "Why the folder is not recommended."
+                }
+              }
+            }
           }
         }
       },
@@ -3575,6 +6066,9 @@
           },
           "scan_interval_s": {
             "$ref": "#/components/schemas/ScanInterval"
+          },
+          "auto_metadata": {
+            "type": "boolean"
           }
         }
       },
@@ -3594,13 +6088,15 @@
       },
       "Job": {
         "type": "object",
-        "description": "One background job. Jobs are accepted at once. A job runs while its\nkind has a free slot; otherwise it waits in FIFO order in state\n`queued`. The per-kind limit (scan and metadata are counted\nseparately) is server configuration. A queued job has no `started_at`;\nit is set when the job begins running. A queued job canceled before it\nstarts keeps a zero `started_at` and gets `finished_at`.\n\n`completed` means the job ran to the end. Per-file failures are\nreported in `result.failed` / `result.failed_total` and do not change\nthe state, so a scan in which every file failed is still `completed`;\n`result.outcome` (`ok`, `partial` or `all_failed`) tells clients how\nthe scan went. Only a fatal error fails a job. `failed` means the job\nitself could not run to the end (an error such as a missing root, or a\ncrash). `canceled` means the job was canceled before or while running.\n\nThe job list is held in memory only. moss does not persist jobs, so\nafter a restart the list is empty and every job from before is gone.\nClients detect a restart by a new `server.started_at` on the dashboard\n(`GET /api/v1/admin/dashboard`) and should drop their cached jobs then.\n\n`paused` means the job was stopped by `pauseJob` and is waiting for\n`resumeJob` or `cancelJob`. A paused job holds no concurrency slot but\nstill counts as active for its kind and key, keeps its `result`,\n`progress` and log, and has no `finished_at`. Resuming it starts the\nsame work again from the beginning; the work is idempotent, so files\nor items already handled are not redone. `started_at` keeps the first\ntime the job started, including across a resume.\n\nThe job's own log lines are not part of this snapshot; poll\n`GET /api/v1/jobs/{id}/logs` for them.\n",
+        "description": "One background job: a group of tasks run by the persistent task\nscheduler. Jobs are accepted at once and stored, so they survive a\nrestart; finished ones are pruned by the retention settings. A job\nwaits in state `queued` until its first task is claimed, in priority\norder, then runs. A queued job has no `started_at`; it is set when the\nfirst task starts. A queued job canceled before that keeps no\n`started_at` and gets `finished_at`.\n\n`completed` means no task is pending or running. Per-file failures are\nreported in `result.failed` / `result.failed_total` (scan) or\n`result.errors` (metadata) and in `tasks.failed`, and do not change the\nstate, so a scan in which every file failed is still `completed`;\n`result.outcome` (`ok`, `partial` or `all_failed`) tells clients how\nthe scan went. Only a fatal error fails a job (`failed`, with `error`).\n`canceled` means the job was canceled before or while running.\n\n`tasks` counts the job's tasks: `total` ever added, `done` finished\nwithout error (their rows are deleted) and `failed` (listed by\n`listJobTasks`, retried with `retryTask`).\n\n`paused` means the job was stopped by `pauseJob` and is waiting for\n`resumeJob` or `cancelJob`. A paused job still counts as active for its\nkind and key, keeps its `result`, `progress` and log, and has no\n`finished_at`.\n\nThe job's own log lines are not part of this snapshot; poll\n`GET /api/v1/jobs/{id}/logs` for them.\n",
         "required": [
           "id",
           "kind",
           "key",
           "state",
-          "created_at"
+          "priority",
+          "created_at",
+          "tasks"
         ],
         "properties": {
           "id": {
@@ -3608,19 +6104,20 @@
           },
           "kind": {
             "type": "string",
-            "description": "`scan` and `metadata` today. `progress` and `result` follow the kind.\n",
+            "description": "`scan`, `metadata` and `reindex` (search index rebuild).\n`progress` and `result` follow the kind.\n",
             "enum": [
               "scan",
-              "metadata"
+              "metadata",
+              "reindex"
             ]
           },
           "key": {
             "type": "string",
-            "description": "What the job runs on, the library id for both kinds."
+            "description": "What the job runs on: the library id for `scan` and `metadata`\n(`changes:<provider>` for the timed metadata refresh), `search` for\n`reindex`.\n"
           },
           "state": {
             "type": "string",
-            "description": "`queued` means accepted but not started yet, waiting for a running\njob of the same kind to finish. Jobs of one kind start in FIFO\norder. `completed` means the job ran to the end, even if some files\nfailed; see the schema description for the difference from\n`failed`. `paused` means stopped by `pauseJob` and not yet resumed\nor canceled.\n",
+            "description": "`queued` means no task has started yet. `completed` means the job\nran to the end, even if some files failed; see the schema\ndescription for the difference from `failed`. `paused` means\nstopped by `pauseJob` and not yet resumed or canceled.\n",
             "enum": [
               "queued",
               "running",
@@ -3630,6 +6127,20 @@
               "canceled"
             ]
           },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "background",
+              "normal",
+              "requested"
+            ],
+            "description": "The job's priority. `requested` is something an admin asked for,\n`normal` a timed or follow-up job, `background` and `idle`\nmaintenance. A start of the same job, or `promoteJob`, raises it.\n"
+          },
+          "created_by": {
+            "type": "string",
+            "description": "The user id that started the job. Omitted when moss started it."
+          },
           "created_at": {
             "type": "string",
             "format": "date-time",
@@ -3638,12 +6149,15 @@
           "started_at": {
             "type": "string",
             "format": "date-time",
-            "description": "The first time the job began running. Omitted while queued and for\na paused job that never started. Kept when a paused job resumes.\n"
+            "description": "The first time a task of the job began running. Omitted while queued.\n"
           },
           "finished_at": {
             "type": "string",
             "format": "date-time",
             "description": "Omitted while queued, running or paused."
+          },
+          "tasks": {
+            "$ref": "#/components/schemas/JobTasks"
           },
           "progress": {
             "description": "Latest snapshot. Omitted until the job reports.",
@@ -3664,12 +6178,323 @@
               },
               {
                 "$ref": "#/components/schemas/MetadataResult"
+              },
+              {
+                "$ref": "#/components/schemas/MetadataProgress"
               }
             ]
+          },
+          "warnings": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            },
+            "description": "Things the job noticed that did not stop it. Omitted when none."
           },
           "error": {
             "type": "string",
             "description": "Set when `state` is `failed`."
+          }
+        }
+      },
+      "JobStarted": {
+        "description": "A start route's answer: the job, plus whether it already existed.\n",
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Job"
+          },
+          {
+            "type": "object",
+            "required": [
+              "promoted"
+            ],
+            "properties": {
+              "promoted": {
+                "type": "boolean",
+                "description": "True when a job of the same kind and key was already queued,\nrunning or paused and was raised to `requested` instead of a\nnew one being created.\n"
+              }
+            }
+          }
+        ]
+      },
+      "JobTasks": {
+        "type": "object",
+        "required": [
+          "total",
+          "done",
+          "failed"
+        ],
+        "properties": {
+          "total": {
+            "type": "integer"
+          },
+          "done": {
+            "type": "integer",
+            "description": "Tasks that finished without error."
+          },
+          "failed": {
+            "type": "integer",
+            "description": "Tasks that ended failed and are still stored."
+          }
+        }
+      },
+      "Task": {
+        "type": "object",
+        "description": "A stored task. The payload is not exposed.\n",
+        "required": [
+          "id",
+          "kind",
+          "key",
+          "state",
+          "priority",
+          "aged",
+          "attempts",
+          "max_attempts",
+          "run_after",
+          "created_at"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "job_id": {
+            "type": "string",
+            "description": "Omitted for a standalone task."
+          },
+          "kind": {
+            "type": "string",
+            "examples": [
+              "probe",
+              "scan.walk",
+              "metadata.movie",
+              "metadata.series"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "The dedup key; the file or title id."
+          },
+          "label": {
+            "type": "string",
+            "description": "A readable name (a path), when the task has one."
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "pending",
+              "running",
+              "failed",
+              "canceled"
+            ]
+          },
+          "priority": {
+            "type": "string",
+            "enum": [
+              "idle",
+              "background",
+              "normal",
+              "requested"
+            ]
+          },
+          "aged": {
+            "type": "boolean",
+            "description": "True when aging raised a background task to `normal`."
+          },
+          "attempts": {
+            "type": "integer",
+            "description": "Failed attempts so far."
+          },
+          "max_attempts": {
+            "type": "integer"
+          },
+          "run_after": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Not started before this time (retry backoff)."
+          },
+          "retry_at": {
+            "type": "string",
+            "format": "date-time",
+            "description": "Failed tasks only, when the automatic idle retry is due."
+          },
+          "last_error": {
+            "type": "string"
+          },
+          "created_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "started_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "finished_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "Queue": {
+        "type": "object",
+        "required": [
+          "lanes",
+          "pending",
+          "running",
+          "running_tasks"
+        ],
+        "properties": {
+          "lanes": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "name",
+                "used",
+                "capacity"
+              ],
+              "properties": {
+                "name": {
+                  "type": "string",
+                  "description": "`workers`, `disk`, `cpu`, `tmdb`, or `kind:<name>` for a kind with no shared lane."
+                },
+                "used": {
+                  "type": "integer"
+                },
+                "capacity": {
+                  "type": "integer"
+                },
+                "paused_until": {
+                  "type": "string",
+                  "format": "date-time",
+                  "description": "Set while the lane is paused after a dependency failed."
+                }
+              }
+            }
+          },
+          "pending": {
+            "type": "object",
+            "required": [
+              "idle",
+              "background",
+              "normal",
+              "requested"
+            ],
+            "description": "Tasks waiting to run, by effective priority.",
+            "properties": {
+              "idle": {
+                "type": "integer"
+              },
+              "background": {
+                "type": "integer"
+              },
+              "normal": {
+                "type": "integer"
+              },
+              "requested": {
+                "type": "integer"
+              }
+            }
+          },
+          "running": {
+            "type": "integer"
+          },
+          "running_tasks": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "id",
+                "kind",
+                "key"
+              ],
+              "properties": {
+                "id": {
+                  "type": "string"
+                },
+                "job_id": {
+                  "type": "string"
+                },
+                "kind": {
+                  "type": "string"
+                },
+                "key": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "LiveLogEntry": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/JobLogEntry"
+          },
+          {
+            "type": "object",
+            "required": [
+              "kind",
+              "key"
+            ],
+            "properties": {
+              "job_id": {
+                "type": "string"
+              },
+              "task_id": {
+                "type": "string"
+              },
+              "kind": {
+                "type": "string"
+              },
+              "key": {
+                "type": "string"
+              }
+            }
+          }
+        ]
+      },
+      "LibraryFile": {
+        "type": "object",
+        "required": [
+          "id",
+          "path",
+          "size_bytes",
+          "state"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "path": {
+            "type": "string",
+            "description": "Path relative to the library root."
+          },
+          "size_bytes": {
+            "type": "integer",
+            "format": "int64"
+          },
+          "state": {
+            "type": "string",
+            "enum": [
+              "unprobed",
+              "failed"
+            ],
+            "description": "`failed` when the last probe task for this version of the file ended failed."
+          },
+          "error": {
+            "type": "string",
+            "description": "The failure, when `failed`."
+          },
+          "task_id": {
+            "type": "string",
+            "description": "The failed probe task; `retryTask` takes it."
+          },
+          "attempts": {
+            "type": "integer"
+          },
+          "failed_at": {
+            "type": "string",
+            "format": "date-time"
           }
         }
       },
@@ -3695,7 +6520,7 @@
           "dropped": {
             "type": "integer",
             "format": "int64",
-            "description": "Entries that fell out of the ring, oldest first."
+            "description": "Entries trimmed before this page, between `after` and the oldest retained one."
           }
         }
       },
@@ -3738,39 +6563,26 @@
       },
       "ScanProgress": {
         "type": "object",
-        "description": "Progress of a running scan. `found`, `to_probe` and `probed` are the\nscan-wide totals and keep their meaning. `phase_done` and\n`phase_total` are x-of-y counters for the current phase and are omitted\nwhen unknown.\n\n- `walking`: no total is known, so `phase_total` is omitted and clients\n  should show no bar. `phase_done` is the number of files found so far.\n- `indexing`: `phase_total` is the number of files found and\n  `phase_done` the number of files indexed so far.\n- `probing`: `phase_total` equals `to_probe` and `phase_done` the number\n  of files probed so far.\n- `cleaning`: `phase_total` is the number of catalog rows considered and\n  `phase_done` the number of rows handled so far.\n",
+        "description": "Progress of a scan's walk. The walk knows no total, so clients show no\nbar for it. Probing is not here: it is the job's `tasks` counters.\n\n- `walking`: `found` counts the video files seen so far and `dir` is\n  the folder being read.\n- `cleaning`: the walk is done reading and is reconciling the catalog.\n- `walked`: the walk finished; any remaining work is probe tasks.\n",
         "required": [
           "phase",
-          "found",
-          "to_probe",
-          "probed"
+          "found"
         ],
         "properties": {
           "phase": {
             "type": "string",
             "enum": [
               "walking",
-              "indexing",
-              "probing",
-              "cleaning"
+              "cleaning",
+              "walked"
             ]
           },
           "found": {
             "type": "integer"
           },
-          "to_probe": {
-            "type": "integer"
-          },
-          "probed": {
-            "type": "integer"
-          },
-          "phase_done": {
-            "type": "integer",
-            "description": "Files handled so far in the current phase. Omitted when unknown."
-          },
-          "phase_total": {
-            "type": "integer",
-            "description": "Files the current phase has to handle. Omitted when unknown, and\nalways omitted while walking.\n"
+          "dir": {
+            "type": "string",
+            "description": "The directory being walked, relative to the library root."
           }
         }
       },
@@ -3794,19 +6606,38 @@
         "description": "One setting.",
         "required": [
           "key",
+          "name",
+          "label",
+          "page",
           "type",
           "source",
           "writable",
+          "advanced",
           "restart_required",
           "description"
         ],
         "properties": {
           "key": {
             "type": "string",
-            "description": "The environment variable name, for example `MOSS_JOB_CONCURRENCY`. It is also the key in `ConfigPatch`.",
+            "description": "The environment variable name, for example `MOSS_TASK_WORKERS`. It is also the key in `ConfigPatch`.",
             "examples": [
-              "MOSS_JOB_CONCURRENCY"
+              "MOSS_TASK_WORKERS"
             ]
+          },
+          "name": {
+            "type": "string",
+            "description": "The setting's registry name, `admin.settings.<page>.<name>`. `ConfigPatch`\naccepts it as an alias of `key`; the admin search finds settings by it.\n",
+            "examples": [
+              "admin.settings.jobs.workers"
+            ]
+          },
+          "label": {
+            "type": "string",
+            "description": "The setting's short title."
+          },
+          "page": {
+            "type": "string",
+            "description": "The admin settings page it belongs to, for example `jobs`."
           },
           "type": {
             "type": "string",
@@ -3859,6 +6690,10 @@
             "type": "boolean",
             "description": "Whether `patchConfig` accepts this key."
           },
+          "advanced": {
+            "type": "boolean",
+            "description": "Whether a settings screen should hide this key until the person\nasks for advanced settings. False for the few keys an operator\nchanges in normal use (the metadata key, the transcode work folder,\nthe stream limit, the server name, the playback and metadata\ndefaults and the default scan interval); true for the rest. A client that does not\nknow a key should still follow this flag.\n"
+          },
           "restart_required": {
             "type": "boolean",
             "description": "The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today."
@@ -3866,6 +6701,10 @@
           "minimum": {
             "type": "integer",
             "description": "Only on `integer` rows. The smallest accepted value."
+          },
+          "maximum": {
+            "type": "integer",
+            "description": "Only on `integer` rows that have a ceiling. The largest accepted value."
           },
           "options": {
             "type": "array",
@@ -3882,25 +6721,95 @@
       },
       "ConfigPatch": {
         "type": "object",
-        "description": "A partial set of writable settings. Send only the keys to change. `null`\nresets a key to its environment value or default.\n",
+        "description": "A partial set of writable settings. Send only the keys to change. `null`\nresets a key to its environment value or default.\n\nThe playback defaults (`MOSS_SUBTITLE_DEFAULT_LANGUAGE`,\n`MOSS_SUBTITLE_DEFAULT_MODE`, `MOSS_AUDIO_DEFAULT_LANGUAGE`,\n`MOSS_AUDIO_USE_DEFAULT_TRACK`, `MOSS_RESUME_MIN_PERCENT`,\n`MOSS_RESUME_MAX_PERCENT`) apply at once. They are defaults only:\na playback request that names its own `preferences` (`subtitle_mode`,\n`audio_languages`, `subtitle_languages`) overrides the track defaults,\nand an omitted `subtitle_mode` takes `MOSS_SUBTITLE_DEFAULT_MODE`. The\nresume and watched percentages change how `/items/{id}/progress` and\nplayback start read a title's saved position. A signed-in user's saved\n`playback` document and their `audio-language` and `subtitle-language`\npreferences (`/me/preferences/{key}`) override these defaults for that\nuser, field by field. A request's own `preferences` override both.\n",
         "additionalProperties": false,
         "minProperties": 1,
         "properties": {
-          "MOSS_JOB_CONCURRENCY": {
+          "MOSS_TASK_WORKERS": {
             "type": [
               "integer",
               "null"
             ],
-            "minimum": 1,
-            "description": "Jobs of one kind (scan, metadata) that run at once."
+            "minimum": 0,
+            "description": "Background tasks that run at once in total. 0 picks max(4, CPU cores)."
           },
-          "MOSS_JOB_LOG_ENTRIES": {
+          "MOSS_TASK_DISK_SLOTS": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Tasks that read files (walk, probe) at once. 0 means 4."
+          },
+          "MOSS_TASK_CPU_SLOTS": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "CPU-heavy tasks at once. 0 picks max(1, CPU cores / 2)."
+          },
+          "MOSS_TASK_TMDB_SLOTS": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "description": "Tasks that call the metadata provider at once. 0 means 1."
+          },
+          "MOSS_TASK_AGE_AFTER": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "How long a background task may wait before it is ordered like normal work, as a duration such as `6h`."
+          },
+          "MOSS_JOB_KEEP": {
             "type": [
               "integer",
               "null"
             ],
             "minimum": 1,
-            "description": "Log entries kept per job; the oldest are dropped."
+            "description": "Finished jobs kept in the history."
+          },
+          "MOSS_JOB_MAX_AGE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "A finished job older than this is deleted with its log, as a duration such as `720h`."
+          },
+          "MOSS_JOB_LOG_MAX_AGE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age."
+          },
+          "MOSS_TMDB_RATE": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Requests per second sent to TMDB."
+          },
+          "MOSS_TMDB_BURST": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "description": "Requests that may go to TMDB at once."
+          },
+          "MOSS_TMDB_TASK_SHARE": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100,
+            "description": "Percent of the TMDB rate background lookups may use."
           },
           "MOSS_LOG_LEVEL": {
             "type": [
@@ -3937,6 +6846,86 @@
               "null"
             ],
             "description": "How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change."
+          },
+          "MOSS_SUBTITLE_DEFAULT_LANGUAGE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 639-1 language for subtitles when a request names none; `none` for no language."
+          },
+          "MOSS_SUBTITLE_DEFAULT_MODE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "off",
+              "forced_only",
+              "foreign_only",
+              "always",
+              null
+            ],
+            "description": "When subtitles show by default. `off`; `forced_only` for forced\nsubtitles in the audio language; `foreign_only` when the audio is not in\nthe subtitle language (no subtitle language means off); `always`.\n"
+          },
+          "MOSS_AUDIO_DEFAULT_LANGUAGE": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "ISO 639-1 language for audio when a request names none; `none` for no language."
+          },
+          "MOSS_AUDIO_USE_DEFAULT_TRACK": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "true",
+              "false",
+              null
+            ],
+            "description": "When no preferred language matches, take the file's default audio track (`true`) or the first audio track (`false`)."
+          },
+          "MOSS_RESUME_MIN_PERCENT": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 0,
+            "maximum": 100,
+            "description": "A title resumes only from a saved position at least this percent of its length. 0 resumes any position."
+          },
+          "MOSS_RESUME_MAX_PERCENT": {
+            "type": [
+              "integer",
+              "null"
+            ],
+            "minimum": 1,
+            "maximum": 100,
+            "description": "A position at or above this percent of the length counts as watched."
+          },
+          "MOSS_SERVER_NAME": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The name of this server, shown on the admin dashboard. Empty for none."
+          },
+          "MOSS_LIBRARY_SCAN_INTERVAL": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "enum": [
+              "manual",
+              "15m",
+              "1h",
+              "6h",
+              "24h",
+              null
+            ],
+            "description": "The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs."
           }
         }
       },
@@ -4012,7 +7001,7 @@
       },
       "MetadataProgress": {
         "type": "object",
-        "description": "Already x-of-y: `done` of `total` items handled.\n",
+        "description": "Already x-of-y: `done` of `total` items handled. A `reindex` job's\n`progress` and `result` have this shape too, counting index entries.\n",
         "required": [
           "done",
           "total"
@@ -4046,8 +7035,13 @@
           "skipped": {
             "type": "integer"
           },
+          "changed": {
+            "type": "integer",
+            "description": "Timed refresh only, titles the provider's changes feed named that moss holds."
+          },
           "failed": {
-            "type": "integer"
+            "type": "integer",
+            "description": "Tasks that failed, the job's `tasks.failed`."
           },
           "errors": {
             "type": "array",
@@ -4220,6 +7214,22 @@
           },
           "height": {
             "type": "integer"
+          },
+          "hdr_format": {
+            "type": "string",
+            "enum": [
+              "hdr10",
+              "hlg",
+              "dolby_vision"
+            ],
+            "description": "Video only. The HDR format of the track. Absent for SDR. `hdr10plus`\nis not reported yet. Files probed before this field existed have\nno `hdr_format` until they are probed again (a re-probe, or the\nfile changing on disk).\n"
+          },
+          "profile": {
+            "type": "string",
+            "examples": [
+              "truehd"
+            ],
+            "description": "Audio only. The codec profile when the probe names one. Today that\nis `truehd`. Absent when unknown, for example `dts-hd-ma` or\n`eac3-joc`, which the probe does not report yet. Like `hdr_format`,\nit is absent on files probed before it existed, until a re-probe.\n"
           }
         }
       },
@@ -4267,6 +7277,524 @@
           "type": "string"
         }
       },
+      "SearchHit": {
+        "type": "object",
+        "description": "One search hit. `subtitle` is a ready-made second line (year and\nlibrary, or series and `S01E04`). `library_id` and `library_name`\nare always a library the caller can see. `snippet` is present when\nthe match is outside the title (`matched` is not `title`): a short\nexcerpt of that field, split into segments with the matching words\nmarked.\n",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "subtitle",
+          "tier",
+          "matched"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "description": "More kinds may be added; skip hits of kinds you do not know.\n`setting` hits are entries of the user settings registry: `id` is the\nsetting's `name`.\n",
+            "examples": [
+              "movie",
+              "series",
+              "episode",
+              "library",
+              "setting"
+            ]
+          },
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "season_number": {
+            "type": "integer",
+            "description": "Episodes only."
+          },
+          "episode_number": {
+            "type": "integer",
+            "description": "Episodes only."
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "library_name": {
+            "type": "string"
+          },
+          "parent": {
+            "type": "object",
+            "description": "The series of an episode.",
+            "required": [
+              "id",
+              "title"
+            ],
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "title": {
+                "type": "string"
+              }
+            }
+          },
+          "poster_url": {
+            "type": "string",
+            "description": "Artwork for the hit: the poster of a movie or series, the thumb of\nan episode (or its series poster when it has none). Absent when\nthere is none.\n"
+          },
+          "discovery": {
+            "type": "boolean",
+            "description": "True for a title no library the caller can see holds (a stored\n`titles_metadata` row): `id` is that row (`getTitleMetadata`), there\nis no `library_id`, and `poster_url` is the provider's absolute URL.\nIt says nothing about what the server holds.\n"
+          },
+          "provider": {
+            "type": "string",
+            "description": "Discovery hits only, for example `tmdb`."
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "Discovery hits only."
+          },
+          "tier": {
+            "type": "string",
+            "enum": [
+              "exact",
+              "title_prefix",
+              "word_prefix",
+              "other"
+            ]
+          },
+          "matched": {
+            "type": "string",
+            "description": "The field the query matched: `title`, `original_title`, `alias`\n(an alternative or translated title), `series`\n(an episode's series, with `S01E02` queries), `tagline`,\n`overview`, `genres`, `keywords`, `collection`, `companies`,\n`networks` or `year`; for `setting` hits `label`, `name` or\n`description`. More may be added.\n"
+          },
+          "snippet": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnippetSegment"
+            }
+          }
+        }
+      },
+      "ProviderStatus": {
+        "type": "object",
+        "required": [
+          "name",
+          "ok",
+          "cached",
+          "results"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "examples": [
+              "tmdb"
+            ]
+          },
+          "ok": {
+            "type": "boolean"
+          },
+          "cached": {
+            "type": "boolean",
+            "description": "Answered from memory without asking the provider."
+          },
+          "results": {
+            "type": "integer"
+          },
+          "error": {
+            "type": "string",
+            "description": "Why the provider did not answer, for example `not configured`."
+          }
+        }
+      },
+      "TitleMetadata": {
+        "type": "object",
+        "required": [
+          "id",
+          "kind",
+          "provider",
+          "provider_id",
+          "title",
+          "genres",
+          "keywords",
+          "production_companies",
+          "networks",
+          "detailed",
+          "fetched_at",
+          "aliases",
+          "library_items"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "kind": {
+            "type": "string",
+            "enum": [
+              "movie",
+              "series",
+              "season",
+              "episode"
+            ]
+          },
+          "provider": {
+            "type": "string"
+          },
+          "provider_id": {
+            "type": "string",
+            "description": "Seasons and episodes: `<series id>/s<n>` and `<series id>/s<n>e<m>`."
+          },
+          "parent_id": {
+            "type": "string",
+            "description": "The series row of a season or episode."
+          },
+          "title": {
+            "type": "string"
+          },
+          "original_title": {
+            "type": "string"
+          },
+          "original_language": {
+            "type": "string"
+          },
+          "year": {
+            "type": "integer"
+          },
+          "date": {
+            "type": "string",
+            "description": "Release, first air or air date."
+          },
+          "runtime_s": {
+            "type": "integer"
+          },
+          "status": {
+            "type": "string"
+          },
+          "overview": {
+            "type": "string"
+          },
+          "tagline": {
+            "type": "string"
+          },
+          "content_rating": {
+            "type": "string"
+          },
+          "genres": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "keywords": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "production_companies": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "networks": {
+            "type": "array",
+            "items": {
+              "type": "string"
+            }
+          },
+          "collection_name": {
+            "type": "string"
+          },
+          "season_number": {
+            "type": "integer"
+          },
+          "episode_number": {
+            "type": "integer"
+          },
+          "poster_url": {
+            "type": "string",
+            "description": "The provider's absolute image URL."
+          },
+          "detailed": {
+            "type": "boolean",
+            "description": "Filled from a details call rather than a search result."
+          },
+          "fetched_at": {
+            "type": "string",
+            "format": "date-time"
+          },
+          "aliases": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "text"
+              ],
+              "properties": {
+                "language": {
+                  "type": "string",
+                  "description": "Set for translated titles."
+                },
+                "country": {
+                  "type": "string",
+                  "description": "Set for alternative titles."
+                },
+                "type": {
+                  "type": "string"
+                },
+                "text": {
+                  "type": "string"
+                }
+              }
+            }
+          },
+          "library_items": {
+            "type": "array",
+            "items": {
+              "type": "object",
+              "required": [
+                "kind",
+                "id",
+                "library_id"
+              ],
+              "properties": {
+                "kind": {
+                  "type": "string",
+                  "enum": [
+                    "movie",
+                    "series",
+                    "episode"
+                  ]
+                },
+                "id": {
+                  "type": "string"
+                },
+                "library_id": {
+                  "type": "string"
+                }
+              }
+            }
+          }
+        }
+      },
+      "UserSetting": {
+        "type": "object",
+        "required": [
+          "name",
+          "key",
+          "label",
+          "description",
+          "page",
+          "set"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "examples": [
+              "user.settings.playback.audio_language"
+            ]
+          },
+          "key": {
+            "type": "string",
+            "description": "The preference key, for example `audio-language`."
+          },
+          "label": {
+            "type": "string"
+          },
+          "description": {
+            "type": "string"
+          },
+          "page": {
+            "type": "string",
+            "description": "The client settings page that edits it."
+          },
+          "set": {
+            "type": "boolean",
+            "description": "The signed-in user has stored a value."
+          }
+        }
+      },
+      "AdminSearchHit": {
+        "type": "object",
+        "required": [
+          "kind",
+          "id",
+          "title",
+          "subtitle",
+          "matched"
+        ],
+        "properties": {
+          "kind": {
+            "type": "string",
+            "examples": [
+              "page",
+              "setting",
+              "user",
+              "role",
+              "file",
+              "job"
+            ]
+          },
+          "id": {
+            "type": "string",
+            "description": "The registry name for pages and settings (`admin.pages.users`,\n`admin.settings.jobs.concurrency`), otherwise the record's id.\n"
+          },
+          "title": {
+            "type": "string"
+          },
+          "subtitle": {
+            "type": "string"
+          },
+          "matched": {
+            "type": "string",
+            "description": "`label`, `name`, `description`, `path`."
+          },
+          "page": {
+            "type": "string",
+            "description": "Pages and settings only."
+          },
+          "snippet": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/SnippetSegment"
+            }
+          }
+        }
+      },
+      "SnippetSegment": {
+        "type": "object",
+        "required": [
+          "text",
+          "match"
+        ],
+        "properties": {
+          "text": {
+            "type": "string"
+          },
+          "match": {
+            "type": "boolean",
+            "description": "True for the words that matched the query."
+          }
+        }
+      },
+      "ShortcutFilter": {
+        "type": "object",
+        "description": "The title filter parameters, as one object. Unset fields match everything.",
+        "additionalProperties": false,
+        "properties": {
+          "kind": {
+            "type": "string",
+            "enum": [
+              "",
+              "movie",
+              "series"
+            ]
+          },
+          "library_id": {
+            "type": "array",
+            "maxItems": 50,
+            "items": {
+              "type": "string",
+              "minLength": 1
+            }
+          },
+          "tag": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "genre": {
+            "type": "string",
+            "maxLength": 200
+          },
+          "year": {
+            "type": "integer",
+            "minimum": 0,
+            "maximum": 9999
+          },
+          "collection_id": {
+            "type": "string"
+          }
+        }
+      },
+      "Shortcut": {
+        "type": "object",
+        "required": [
+          "id",
+          "name",
+          "filter",
+          "pinned",
+          "position"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "name": {
+            "type": "string"
+          },
+          "filter": {
+            "$ref": "#/components/schemas/ShortcutFilter"
+          },
+          "pinned": {
+            "type": "boolean"
+          },
+          "position": {
+            "type": "integer"
+          }
+        }
+      },
+      "RowTemplate": {
+        "type": "object",
+        "required": [
+          "id",
+          "title",
+          "sort"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "title": {
+            "type": "string"
+          },
+          "sort": {
+            "type": "string",
+            "enum": [
+              "added_desc",
+              "release_desc",
+              "rating_desc",
+              "title"
+            ]
+          }
+        }
+      },
+      "TitlePage": {
+        "type": "object",
+        "required": [
+          "items",
+          "has_more",
+          "next_cursor"
+        ],
+        "properties": {
+          "items": {
+            "type": "array",
+            "items": {
+              "$ref": "#/components/schemas/Title"
+            }
+          },
+          "has_more": {
+            "type": "boolean",
+            "description": "True when another page follows; `next_cursor` is then set."
+          },
+          "next_cursor": {
+            "$ref": "#/components/schemas/NextCursor"
+          }
+        }
+      },
       "Title": {
         "description": "One entry of `listTitles`. `kind` says which list-item shape it is.",
         "oneOf": [
@@ -4290,6 +7818,7 @@
         "required": [
           "kind",
           "id",
+          "metadata_id",
           "title",
           "genres",
           "playable",
@@ -4301,6 +7830,16 @@
             "const": "movie"
           },
           "id": {
+            "type": "string"
+          },
+          "metadata_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked metadata record ID, or null when unmatched."
+          },
+          "library_id": {
             "type": "string"
           },
           "title": {
@@ -4332,6 +7871,107 @@
             "format": "date-time"
           }
         }
+      },
+      "Collection": {
+        "type": "object",
+        "description": "A provider's collection of movies within one library. `source` is\n`provider` for now (manual collections are not built). `overview` is the\nTMDB collection overview, null until it is fetched (a movie refresh\nfetches it). Artwork (`poster_url`, `backdrop_url`) is still null: it is\nnot downloaded yet.\n",
+        "required": [
+          "id",
+          "library_id",
+          "source",
+          "name",
+          "overview",
+          "poster_url",
+          "backdrop_url",
+          "item_count"
+        ],
+        "properties": {
+          "id": {
+            "type": "string"
+          },
+          "library_id": {
+            "type": "string"
+          },
+          "source": {
+            "type": "string",
+            "enum": [
+              "provider"
+            ]
+          },
+          "name": {
+            "type": "string"
+          },
+          "overview": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "poster_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "backdrop_url": {
+            "type": [
+              "string",
+              "null"
+            ]
+          },
+          "item_count": {
+            "type": "integer",
+            "minimum": 0
+          }
+        }
+      },
+      "CollectionDetail": {
+        "allOf": [
+          {
+            "$ref": "#/components/schemas/Collection"
+          },
+          {
+            "type": "object",
+            "required": [
+              "items"
+            ],
+            "properties": {
+              "items": {
+                "type": "array",
+                "description": "The movies, oldest release first.",
+                "items": {
+                  "type": "object",
+                  "required": [
+                    "id",
+                    "title",
+                    "year",
+                    "release_date"
+                  ],
+                  "properties": {
+                    "id": {
+                      "type": "string"
+                    },
+                    "title": {
+                      "type": "string"
+                    },
+                    "year": {
+                      "type": [
+                        "integer",
+                        "null"
+                      ]
+                    },
+                    "release_date": {
+                      "type": [
+                        "string",
+                        "null"
+                      ]
+                    }
+                  }
+                }
+              }
+            }
+          }
+        ]
       },
       "Movie": {
         "type": "object",
@@ -4429,6 +8069,13 @@
           "collection_name": {
             "type": "string"
           },
+          "collection_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "The id of the movie's collection (`getCollection`), null when the provider names none."
+          },
           "match_status": {
             "type": "string",
             "description": "How the metadata match was made."
@@ -4470,6 +8117,7 @@
         "required": [
           "kind",
           "id",
+          "metadata_id",
           "title",
           "genres",
           "playable",
@@ -4481,6 +8129,16 @@
             "const": "series"
           },
           "id": {
+            "type": "string"
+          },
+          "metadata_id": {
+            "type": [
+              "string",
+              "null"
+            ],
+            "description": "Linked metadata record ID, or null when unmatched."
+          },
+          "library_id": {
             "type": "string"
           },
           "title": {
@@ -5122,6 +8780,81 @@
           }
         }
       },
+      "ServerInfo": {
+        "type": "object",
+        "required": [
+          "name",
+          "version",
+          "spec_version"
+        ],
+        "properties": {
+          "name": {
+            "type": "string",
+            "description": "The `MOSS_SERVER_NAME` setting; empty when unset."
+          },
+          "version": {
+            "type": "string",
+            "description": "The moss build version, or `dev`."
+          },
+          "spec_version": {
+            "type": "string",
+            "description": "info.version of the spec this server serves."
+          }
+        }
+      },
+      "Preference": {
+        "type": "object",
+        "required": [
+          "key",
+          "value",
+          "updated_at"
+        ],
+        "properties": {
+          "key": {
+            "type": "string"
+          },
+          "value": {
+            "type": "object",
+            "description": "The saved document. It has a `version`; everything else belongs to the client.",
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": true
+          },
+          "updated_at": {
+            "type": "string",
+            "format": "date-time"
+          }
+        }
+      },
+      "PreferenceUpdate": {
+        "type": "object",
+        "additionalProperties": false,
+        "required": [
+          "value"
+        ],
+        "properties": {
+          "value": {
+            "type": "object",
+            "required": [
+              "version"
+            ],
+            "properties": {
+              "version": {
+                "type": "integer",
+                "minimum": 1
+              }
+            },
+            "additionalProperties": true
+          }
+        }
+      },
       "Progress": {
         "type": "object",
         "required": [
@@ -5667,12 +9400,17 @@
             "type": "object",
             "description": "The running binary. Always present.",
             "required": [
+              "name",
               "version",
               "spec_version",
               "uptime_s",
               "started_at"
             ],
             "properties": {
+              "name": {
+                "type": "string",
+                "description": "The server name from `MOSS_SERVER_NAME`; empty when none is set."
+              },
               "version": {
                 "type": "string",
                 "description": "Build version, or `dev`."
@@ -5690,7 +9428,7 @@
               "started_at": {
                 "type": "string",
                 "format": "date-time",
-                "description": "When this server process started. It changes on every restart, so\na new value between two polls means the job list was reset.\n"
+                "description": "When this server process started. It changes on every restart, so\na new value between two polls means the server restarted. Jobs are stored and survive it.\n"
               }
             }
           },
