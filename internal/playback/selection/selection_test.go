@@ -983,3 +983,41 @@ func probeDir(t *testing.T) string {
 	}
 	return dir
 }
+
+// A remux the engine would serve is not enough when the client's profile does not
+// list the codec: kow sends h264 and aac only, so HEVC or Opus must be transcoded.
+func TestSelectTranscodesWhenTrackOutsideProfile(t *testing.T) {
+	profile := testProfile()
+	profile.VideoCodecs = []string{"h264"}
+	profile.AudioCodecs = []string{"aac"}
+
+	cases := []struct {
+		name         string
+		video, audio string
+		caps         vodengine.Capabilities
+		want         vodengine.Mode
+	}{
+		{"hevc video", "hevc", "aac", transcodeCaps(), vodengine.ModeTranscode},
+		{"opus audio", "h264", "opus", transcodeCaps(), vodengine.ModeTranscode},
+		{"both fit", "h264", "aac", transcodeCaps(), vodengine.ModeRemux},
+		{"transcoding off keeps the remux", "hevc", "opus", testCaps(), vodengine.ModeRemux},
+	}
+	for _, c := range cases {
+		t.Run(c.name, func(t *testing.T) {
+			info := testInfo(
+				track(0, 1, vodengine.TrackVideo, c.video, "und"),
+				track(1, 1, vodengine.TrackAudio, c.audio, "eng"),
+			)
+			sel, err := Select(info, c.caps, profile, Preferences{}, QualityOriginal, 0, remuxOrTranscode)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if sel.Mode != c.want {
+				t.Fatalf("mode = %q, want %q", sel.Mode, c.want)
+			}
+			if c.want == vodengine.ModeTranscode && sel.TranscodeReason != TranscodeReasonCodecUnsupported {
+				t.Fatalf("reason = %q, want %q", sel.TranscodeReason, TranscodeReasonCodecUnsupported)
+			}
+		})
+	}
+}

@@ -87,7 +87,10 @@ func DetectShape(dir string) (string, KindGuess) {
 			hinted = hinted || nameHintsLibrary(base)
 		}
 	}
-	if withVideo > 0 && like == withVideo && (like >= minCollectionChildren || hinted) {
+	// A strict majority is enough: one odd folder (loose files, a stray extras
+	// folder) must not turn a media root into a "library". The odd one is
+	// offered unselected in the import, for the admin to decide.
+	if like*2 > withVideo && (like >= minCollectionChildren || hinted) {
 		return ShapeCollection, g
 	}
 	return ShapeLibrary, g

@@ -581,7 +581,15 @@ paths:
 
         `recommended` is false for folders an import should leave out by
         default: hidden or `_`-prefixed folders, folders without video, and
-        folders already used as a library root (`existing_library`).
+        folders already used as a library root (`existing_library`). A folder
+        the detector is not sure of is not recommended either, with a `note`
+        saying why: a low-confidence guess, or a folder that does not look
+        like its own library (loose files beside real libraries). The admin
+        decides; nothing is chosen for them.
+
+        A media root counts as a `collection` when most of its video-bearing
+        subfolders look like libraries, so one odd folder does not turn the
+        whole root into a single `library`.
 
         Like `listDirectories`, it names host directories, so it is
         loopback-only (`403 loopback_only`) until accounts exist.

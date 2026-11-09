@@ -87,6 +87,15 @@ func (h *Handler) importPreview(w http.ResponseWriter, r *http.Request) error {
 				c.Recommended, c.Note = false, "no video files found"
 			}
 			c.Reason = g.Reason
+			// Not sure it is a library, or not sure of its type: leave it
+			// unselected and let the admin decide.
+			switch {
+			case g.Kind == "" || !c.Recommended:
+			case g.Confidence == "low":
+				c.Recommended, c.Note = false, "not sure of the type, check it"
+			case !libraryLike(e.Path):
+				c.Recommended, c.Note = false, "does not look like its own library, add it only if it is one"
+			}
 		}
 		items = append(items, c)
 	}

@@ -1,6 +1,6 @@
 // Package search is the in-app search over the catalog: an index kept in step
 // with every catalog write, and the GET /api/v1/search endpoint that queries
-// it. See docs/search.md for the decisions behind it.
+// it. The decisions behind it are in the kownip docs folder, docs/search.md.
 //
 // The index is one table of entries (search_docs) with a full-text structure
 // beside it: an FTS5 table on SQLite, a weighted tsvector column on Postgres.
