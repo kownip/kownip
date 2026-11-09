@@ -76,22 +76,28 @@ func (e *Engine) probeAsset(ctx context.Context, id string, withExtra bool) (*As
 	// metadata sections (the Cues index often sits inside the window). The
 	// memoising File keeps Probe's total read at or below the file size
 	// (test-plan #11) without changing the streaming parse path.
-	pf := source.File(f)
+	pf := source.File(&probeContextFile{File: f, ctx: ctx})
 	if headLen := min(int64(mp4HeadSize), f.Size()); headLen > 0 {
 		head := make([]byte, headLen)
-		n, rerr := f.ReadAt(head, 0)
+		n, rerr := pf.ReadAt(head, 0)
 		if rerr != nil && n == 0 {
+			if ctx.Err() != nil {
+				return nil, "", nil, ctx.Err()
+			}
 			if errors.Is(rerr, source.ErrChanged) {
 				return nil, "", nil, Unavailable("source changed while reading %q", id)
 			}
 			return nil, "", nil, NotFound("failed to open %q", id)
 		}
 		if n > 0 {
-			pf = &headCachedFile{File: f, ranges: []cachedRange{{off: 0, data: head[:n]}}}
+			pf = &headCachedFile{File: pf, ranges: []cachedRange{{off: 0, data: head[:n]}}}
 		}
 	}
 
 	asset, _, err := e.parseOrLoadIndex(ctx, pf, id)
+	if ctx.Err() != nil {
+		return nil, "", nil, ctx.Err()
+	}
 	if err != nil {
 		if errors.Is(err, source.ErrChanged) {
 			// No cache entry to retire; Probe just reports the retryable
@@ -108,7 +114,25 @@ func (e *Engine) probeAsset(ctx context.Context, id string, withExtra bool) (*As
 		// ReadExtra never fails: a corrupt section just contributes nothing.
 		extra = mkv.ReadExtra(pf, f.Size())
 	}
+	if ctx.Err() != nil {
+		return nil, "", nil, ctx.Err()
+	}
 	return asset, version, extra, nil
+}
+
+// Probe does not retain the source file in the serving cache. Stop its
+// sequential reads when the caller cancels; a read already in the operating
+// system may still need to return first.
+type probeContextFile struct {
+	source.File
+	ctx context.Context
+}
+
+func (f *probeContextFile) ReadAt(p []byte, off int64) (int, error) {
+	if err := f.ctx.Err(); err != nil {
+		return 0, err
+	}
+	return f.File.ReadAt(p, off)
 }
 
 // ReadAttachment opens the payload of attachment index of id, the position in
