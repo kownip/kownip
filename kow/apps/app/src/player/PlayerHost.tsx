@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
-import { BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, SubtitlesIcon, VolumeIcon, ApiError, getConfig } from '@kow/shared'
 import { isDemo } from '../title/demo'
 import { requestPlayback, saveProgress } from '../title/playback'
 import { PlayContext, PlayLoadingContext, type PlayFn } from './context'
@@ -240,7 +240,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     let live = true
     requestPlayback(session.id)
       .then((res) => { if (live) setFetched(`${getConfig().apiBase}${res.url}`) })
-      .catch(() => { if (live) setFailed("The server didn't start the stream. Check that it is reachable.") })
+      .catch((err) => {
+        if (!live) return
+        // moss probes a file on demand; say so when that is what went wrong.
+        const code = err instanceof ApiError ? err.code : undefined
+        setFailed(code === 'probe_failed' ? 'Failed to probe this file. Try again.'
+          : code === 'probe_timeout' ? 'Probing this file is taking too long. Try again in a moment.'
+          : "The server didn't start the stream. Check that it is reachable.")
+      })
     return () => { live = false }
   }, [session.id, tries, demo])
 

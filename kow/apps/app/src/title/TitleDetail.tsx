@@ -143,7 +143,7 @@ function MovieSelectors({ movie, fileId, onFile, audio, onAudio, subtitle, onSub
   movie: Movie; fileId?: string; onFile: (id: string | undefined) => void; audio?: string; onAudio: (l: string | undefined) => void
   subtitle?: number; onSubtitle: (n: number | undefined) => void
 }) {
-  const files = movie.files.filter((f) => f.playable)
+  const files = movie.files
   const file = files.find((f) => f.id === fileId) ?? mainFile(movie.files)
   const audios = audioChoices(file)
   const subs = subtitleChoices(file)
@@ -227,7 +227,7 @@ function EpisodeRow({ ep, selected, onSelect, play, subtitle, onSubtitle, onInfo
         <div className="td-more" inert={!selected}>
           <div className="td-more-in">
             <div className="td-acts">
-              {ep.playable && <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => play(ep.id, from, label)} />}
+              <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => play(ep.id, from, label)} />
               <span className="td-grp">
                 <IconBtn label="Play from beginning" onClick={() => play(ep.id, 0, label)}><RefreshIcon /></IconBtn>
                 <IconBtn label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs)}><CheckIcon /></IconBtn>
@@ -459,7 +459,8 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   const itemId = title.kind === 'movie' ? title.movie.id : hero?.ep.id
   const progress = useProgress(itemId).data
   const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined
-  const playable = title.kind === 'movie' ? !!movieFile?.playable : !!hero?.ep.playable
+  // An un-probed file plays too: moss probes it when the stream starts.
+  const playable = title.kind === 'movie' ? !!movieFile : !!hero
   const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
   const label = title.kind === 'movie' ? 'Play' : `${isPartial(progress) ? 'Resume' : 'Play'} ${code}`
   const watched = !!progress?.watched
