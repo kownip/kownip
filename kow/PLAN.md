@@ -650,3 +650,18 @@ Steps:
 
 Checks: a user with `audio.language: ja` and `subtitles.mode: foreign_only` plays an English film
 with English audio and no subtitles, and a Japanese film with Japanese audio and English subtitles.
+
+## Task scheduler admin UI (moss 16.8)
+
+- [ ] Finish and verify the scheduler admin UI: job priorities, progress and controls; failed-task
+  inspection and retry; queue and live logs; library unprobed/failed files and automatic metadata;
+  per-title refresh and scheduler settings. Implementation and automated checks are in progress in
+  the task-scheduler kow worktree; review and integrate that work rather than starting it again.
+- [ ] Once the moss scheduler API is committed and available, re-pin its spec following `api/PIN.md`,
+  regenerate API types, and run the kow build, tests, lint and typecheck.
+- [ ] Check the changed admin pages at desktop and 390px phone width in a browser, including the job,
+  queue, task detail and library failure flows. Fix any layout or interaction problems found.
+
+Dependency: the moss scheduler work must be available before the final API pin and end-to-end checks.
+Scheduler performance tuning and the playback-aware governor are tracked separately in
+https://github.com/kownip/moss/issues/2.
