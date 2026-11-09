@@ -22,13 +22,16 @@ const metadataResult = { matched: 6, unmatched: 1, skipped: 0, failed: 1, errors
 
 const runningJob = {
   id: 'j-run', kind: 'scan', key: 'a', state: 'running', started_at: ago(2),
+  tasks: { total: 10, done: 4, failed: 0 },
   progress: { phase: 'probing', found: 10, to_probe: 10, probed: 4 },
 }
 const scanJob = {
   id: 'j-scan', kind: 'scan', key: 'a', state: 'succeeded', started_at: ago(30), finished_at: ago(29), result: scanResult,
+  tasks: { total: 8, done: 8, failed: 0 },
 }
 const metadataJob = {
   id: 'j-meta', kind: 'metadata', key: 'b', state: 'failed', started_at: ago(60), finished_at: ago(59),
+  tasks: { total: 8, done: 7, failed: 1 },
   result: metadataResult, error: 'provider unreachable',
 }
 
@@ -50,6 +53,7 @@ function serve(jobId: string, job: unknown, logs: unknown = { items: [], next: 0
     'GET /api/v1/libraries': libraries,
     [`GET /api/v1/jobs/${jobId}`]: () => json(job),
     [`GET /api/v1/jobs/${jobId}/logs`]: () => json(logs),
+    [`GET /api/v1/jobs/${jobId}/tasks`]: () => json({ items: [] }),
     ...extra,
   })
 }
@@ -91,6 +95,38 @@ test('a running job shows its progress and its log', async () => {
   expect(within(log).getByText('probe started')).toBeInTheDocument()
 })
 
+test('a running job lists only its own running tasks and points the live log at one', async () => {
+  const queue = {
+    lanes: [{ name: 'workers', used: 2, capacity: 4 }], pending: { idle: 0, background: 0, normal: 0, requested: 0 }, running: 2,
+    running_tasks: [
+      { id: 't-mine', job_id: 'j-run', kind: 'probe', key: 'film-a' },
+      { id: 't-other', job_id: 'j-other', kind: 'probe', key: 'film-b' },
+    ],
+  }
+  const fetchMock = serve('j-run', runningJob, undefined, { 'GET /api/v1/admin/queue': () => json(queue) })
+  renderJob('/jobs/j-run')
+
+  const panel = await screen.findByRole('region', { name: 'Running now' })
+  expect(await within(panel).findByText('film-a')).toBeInTheDocument()
+  expect(within(panel).queryByText('film-b')).toBeNull()
+  expect(within(panel).getByRole('link', { name: 'Details for probe film-a' })).toHaveAttribute('href', '/admin/tasks/t-mine')
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/admin/queue/logs/stream?job=j-run')).toBe(true))
+
+  fireEvent.click(within(panel).getByRole('button', { name: 'Log for probe film-a' }))
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url) === '/api/v1/admin/queue/logs/stream?task=t-mine')).toBe(true))
+  fireEvent.click(screen.getByRole('button', { name: 'Show every task of this job' }))
+  expect(screen.queryByRole('button', { name: 'Show every task of this job' })).toBeNull()
+})
+
+test('a finished job has no running-now panel and does not ask for the queue', async () => {
+  const fetchMock = serve('j-scan', scanJob)
+  renderJob('/jobs/j-scan')
+
+  await screen.findByRole('region', { name: 'Details' })
+  expect(screen.queryByRole('region', { name: 'Running now' })).toBeNull()
+  expect(fetchMock.mock.calls.some(([url]) => String(url).startsWith('/api/v1/admin/queue'))).toBe(false)
+})
+
 test('a finished scan shows its figures and failed files', async () => {
   serve('j-scan', scanJob)
   renderJob('/jobs/j-scan')
@@ -117,7 +153,7 @@ test('a metadata refresh shows its figures, provider errors and the job error', 
 })
 
 test('a finished job with no result says so honestly', async () => {
-  serve('j-scan', { id: 'j-scan', kind: 'scan', key: 'a', state: 'succeeded', started_at: ago(30), finished_at: ago(29) })
+  serve('j-scan', { id: 'j-scan', kind: 'scan', key: 'a', state: 'succeeded', started_at: ago(30), finished_at: ago(29), tasks: { total: 0, done: 0, failed: 0 } })
   renderJob('/jobs/j-scan')
 
   expect(await screen.findByText('This job reported no result.')).toBeInTheDocument()
@@ -173,6 +209,7 @@ test('an unknown job id is an empty state with a link back to jobs', async () =>
 test('a job moss reports as completed presents as Succeeded', async () => {
   serve('j-done', {
     id: 'j-done', kind: 'scan', key: 'a', state: 'completed',
+    tasks: { total: 0, done: 0, failed: 0 },
     started_at: ago(30), finished_at: ago(29), result: scanResult,
   })
   renderJob('/jobs/j-done')

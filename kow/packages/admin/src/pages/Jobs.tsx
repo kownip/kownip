@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useState } from 'react'
 import { useNavigate } from '../router'
-import { useCancelJob, useCancelJobs, useJobs, useLibraries } from '../api/hooks'
+import { useCancelJob, useCancelJobs, useJobs, useLibraries, useRerunJob } from '../api/hooks'
 import {
+  ChevronIcon,
   CloseIcon,
   ErrorIcon,
   FilterIcon,
@@ -17,6 +18,8 @@ import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
 import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { useRowSelection } from '../hooks/useRowSelection'
+import { QueueCard } from './QueueCard'
+import { RunningJobs } from './RunningJobs'
 import { JOB_COLUMNS, JobsTable } from './JobsTable'
 import {
   FILTER_GROUPS,
@@ -34,6 +37,10 @@ import './Jobs.css'
 const TABLE_STORE = localStorageTablePrefs('kow.jobs.table')
 const DEFAULT_HIDDEN = JOB_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 
+/** Jobs on a page: history gets long, so a pager sits under the table. */
+const JOB_PAGE_SIZES = [10, 25, 50, 100, 'all'] as const
+type JobPageSize = (typeof JOB_PAGE_SIZES)[number]
+
 const jobWord = (n: number) => `${n} ${n === 1 ? 'job' : 'jobs'}`
 
 export function Jobs() {
@@ -44,8 +51,22 @@ export function Jobs() {
   const libsQ = useLibraries()
   const cancel = useCancelJob()
   const cancelMany = useCancelJobs()
+  const rerun = useRerunJob()
   const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
   const [filter, setFilter] = useState<JobFilter>('all')
+  // Which page of jobs shows: the table owns the rows, the toolbar's arrows turn the page.
+  const [page, setPage] = useState(0)
+  const [pageSize, setPageSize] = useState<JobPageSize>(10)
+  const [pages, setPages] = useState(1)
+  const here = Math.min(page, pages - 1)
+  const sizeItems: MenuEntry[] = JOB_PAGE_SIZES.map((size) => ({
+    label: size === 'all' ? 'Unlimited' : `${size} per page`,
+    checked: size === pageSize,
+    onSelect: () => {
+      setPageSize(size)
+      setPage(0)
+    },
+  }))
 
   const rows: JobRow[] = useMemo(() => {
     const libraries = new Map((libsQ.data?.items ?? []).map((lib) => [lib.id, lib]))
@@ -119,7 +140,10 @@ export function Jobs() {
     for (const id of group) {
       filterItems.push({
         label: `${FILTER_LABEL[id]} (${count(id)})`,
-        onSelect: () => setFilter(id),
+        onSelect: () => {
+          setFilter(id)
+          setPage(0)
+        },
         checked: filter === id,
       })
     }
@@ -168,8 +192,23 @@ export function Jobs() {
       onRowLongPress={longPressRow}
       selecting={selecting}
       onOrderChange={select.rememberOrder}
-      actions={{ onOpen: (id) => navigate(`/jobs/${id}`), onCancel: (id) => cancel.mutate(id) }}
+      actions={{ onOpen: (id) => navigate(`/jobs/${id}`), onCancel: (id) => cancel.mutate(id), onRerun: (job) => rerun.mutate(job) }}
       bulk={{ onCancel: cancelSelection }}
+      pageSize={skeleton || pageSize === 'all' ? undefined : pageSize}
+      pagerExtra={skeleton ? undefined : (
+        <Menu
+          label="Jobs per page"
+          triggerClassName="pager-size"
+          triggerTitle="Jobs per page"
+          selection="single"
+          items={sizeItems}
+        >
+          {pageSize === 'all' ? 'Unlimited' : `${pageSize} per page`}
+        </Menu>
+      )}
+      page={page}
+      onPageChange={setPage}
+      onPagesChange={setPages}
     />
   )
 
@@ -177,6 +216,11 @@ export function Jobs() {
     <div className="list-page page-head">
       <div className="title-row">
         <h1>Jobs</h1>
+      </div>
+
+      <div className="jobs-top">
+        <RunningJobs rows={rows.filter((row) => row.job.state === 'running')} now={now} />
+        <QueueCard />
       </div>
 
       {stale && (
@@ -194,7 +238,14 @@ export function Jobs() {
         lead={
           <>
             <span className="count">{loading || failed ? '' : resultCount}</span>
-            <span className="toolbar-note">moss keeps jobs in memory, so a restart clears this list.</span>
+            {!loading && !failed && pages > 1 && (
+              <span className="lead-pager">
+                <button type="button" className="icon-btn lead-prev" aria-label="Previous page" disabled={here === 0} onClick={() => setPage(here - 1)}><ChevronIcon /></button>
+                <span className="lead-where" aria-live="polite">{here + 1} / {pages}</span>
+                <button type="button" className="icon-btn lead-next" aria-label="Next page" disabled={here >= pages - 1} onClick={() => setPage(here + 1)}><ChevronIcon /></button>
+              </span>
+            )}
+            <span className="toolbar-note">Job history follows the server’s retention settings.</span>
           </>
         }
       >

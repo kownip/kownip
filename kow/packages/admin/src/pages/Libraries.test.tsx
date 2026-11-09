@@ -20,12 +20,14 @@ const notFound = () => json({ error: { code: 'not_found', message: 'x' } }, 404)
 
 const lib = (id: string, name: string, extra: object = {}) => ({
   id, name, kind: 'movies', storage_type: 'local', root_path: `/media/${id}`,
-  scan_interval_s: 21600, created_at: '2026-01-01T00:00:00Z', can_delete_files: true, ...extra,
+  scan_interval_s: 21600, created_at: '2026-01-01T00:00:00Z', can_delete_files: true,
+  auto_metadata: true, ...extra,
 })
 const hoursAgo = (h: number) => new Date(Date.now() - h * 36e5).toISOString()
 
 const scanJob = (key: string, result: object, extra: object = {}) => ({
   id: `job-${key}`, kind: 'scan', key, state: 'succeeded',
+  tasks: { total: 5, done: 5, failed: 0 },
   started_at: hoursAgo(2), finished_at: hoursAgo(1.9), result, ...extra,
 })
 const okResult = { found: 5, added: 5, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [] }
@@ -389,10 +391,12 @@ test('the bottom panels follow the last opened row and have no glass pane', asyn
 test('activity lists only the selected library’s jobs, with state and result figures', async () => {
   const metadata = {
     id: 'meta-b', kind: 'metadata', key: 'b', state: 'running', started_at: hoursAgo(0.1),
+    tasks: { total: 100, done: 40, failed: 0 },
     progress: { done: 40, total: 100 },
   }
   const failedJob = {
     id: 'fail-b', kind: 'scan', key: 'b', state: 'failed', started_at: hoursAgo(1), finished_at: hoursAgo(0.9),
+    tasks: { total: 1, done: 0, failed: 1 },
     error: 'root path vanished',
   }
   stub({
@@ -413,7 +417,7 @@ test('activity lists only the selected library’s jobs, with state and result f
   expect(within(panel).getByText('Shows · 2 events')).toBeInTheDocument()
   expect(within(panel).getByText('Metadata refresh')).toBeInTheDocument()
   expect(within(panel).getByText('Running')).toBeInTheDocument()
-  expect(within(panel).getByText(/Matching metadata · started/)).toBeInTheDocument()
+  expect(within(panel).getByText(/40 of 100 matched · started/)).toBeInTheDocument()
   expect(within(panel).getAllByText('Scan')).toHaveLength(1)
   expect(within(panel).getByText('Failed')).toBeInTheDocument()
   expect(within(panel).getByText('root path vanished')).toBeInTheDocument()
@@ -1024,6 +1028,7 @@ test('a running job adds Cancel job before the divider and leaves the rest of th
     '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(3) })] }),
     '/api/v1/jobs': () => json({ items: [{
       id: 'j', kind: 'scan', key: 'a', state: 'running', started_at: hoursAgo(0.1),
+      tasks: { total: 10, done: 4, failed: 0 },
       progress: { phase: 'probing', found: 40, to_probe: 10, probed: 4 },
     }] }),
     '/api/v1/libraries/a/scan': notFound,
@@ -1375,6 +1380,62 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
   expect(patched).toBe(true)
   expect(await screen.findByText('Library saved.')).toBeInTheDocument()
+  // The PATCH is one body with every editable field, leaving a library's auto_metadata untouched.
+  const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
+  expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
+    name: 'Films renamed', scan_interval_s: 86400, auto_metadata: true,
+  })
+})
+
+const metadataSwitch = (dialog: HTMLElement) => within(dialog).getByRole('switch', { name: 'Automatically look up metadata' })
+
+test('the metadata switch starts from the library and saves new true and false values', async () => {
+  const patchBody = (index: number) => {
+    const call = vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')[index]
+    return JSON.parse(String(call?.[1]?.body)) as Record<string, unknown>
+  }
+  stub(
+    {
+      '/api/v1/libraries': () => json({ items: [
+        lib('a', 'Films', { auto_metadata: true }),
+        lib('b', 'Home videos', { auto_metadata: false }),
+      ] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+      '/api/v1/libraries/a/scan': notFound,
+      '/api/v1/libraries/b/scan': notFound,
+    },
+    {
+      'PATCH /api/v1/libraries/a': () => json(lib('a', 'Films', { auto_metadata: false })),
+      'PATCH /api/v1/libraries/b': () => json(lib('b', 'Home videos', { auto_metadata: true })),
+    },
+  )
+  const first = renderLibraries()
+  await screen.findByText('Films')
+
+  // Films starts with metadata on; turning it off is the only change the save sends.
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Films' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
+  expect(metadataSwitch(dialog)).toBeChecked()
+  fireEvent.click(metadataSwitch(dialog))
+  expect(metadataSwitch(dialog)).not.toBeChecked()
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
+  await screen.findByText('Library saved.')
+  expect(patchBody(0)).toEqual({ name: 'Films', scan_interval_s: 21600, auto_metadata: false })
+
+  first.unmount()
+  renderLibraries()
+  await screen.findByText('Home videos')
+  // Home videos starts with metadata off; turning it on saves the true value back.
+  fireEvent.click(screen.getByRole('button', { name: 'Actions for Home videos' }))
+  fireEvent.click(screen.getByRole('menuitem', { name: 'Edit library' }))
+  const again = await screen.findByRole('dialog', { name: 'Edit Home videos' })
+  expect(metadataSwitch(again)).not.toBeChecked()
+  fireEvent.click(metadataSwitch(again))
+  expect(metadataSwitch(again)).toBeChecked()
+  fireEvent.click(within(again).getByRole('button', { name: 'Save' }))
+  await screen.findByText('Library saved.')
+  expect(patchBody(1)).toEqual({ name: 'Home videos', scan_interval_s: 21600, auto_metadata: true })
 })
 
 test('a running job marks its library as running and shows progress', async () => {
@@ -1382,6 +1443,7 @@ test('a running job marks its library as running and shows progress', async () =
     '/api/v1/libraries': () => json({ items: [lib('a', 'Films', { last_scan_at: hoursAgo(3) })] }),
     '/api/v1/jobs': () => json({ items: [{
       id: 'j', kind: 'scan', key: 'a', state: 'running', started_at: hoursAgo(0.1),
+      tasks: { total: 10, done: 4, failed: 0 },
       progress: { phase: 'probing', found: 40, to_probe: 10, probed: 4 },
     }] }),
     '/api/v1/libraries/a/scan': notFound,
@@ -1390,7 +1452,7 @@ test('a running job marks its library as running and shows progress', async () =
   expect(await screen.findByText('Scanning')).toBeInTheDocument()
   expect(screen.getByText('4 of 10')).toBeInTheDocument()
   const jobs = screen.getByRole('region', { name: 'Jobs' })
-  expect(await within(jobs).findByText('40 files found · 4 of 10 probed')).toBeInTheDocument()
+  expect(await within(jobs).findByText('Probing · 4 of 10 done')).toBeInTheDocument()
 })
 
 test('moss unreachable on first load shows an error with a retry', async () => {
@@ -1785,3 +1847,355 @@ test('the naming stage says what was detected, in plain words', async () => {
   await chooseFolder(dialog)
   expect(within(dialog).getByText(/We looked inside and detected that it's a Movie library\. 38 of 40 sampled folders hold only a few video files each \(one folder per film\)\. Change anything that is not right\./)).toBeInTheDocument()
 })
+
+/**
+ * Like `stub`, but a GET `/api/v1/libraries/{id}/files` is answered by `files(id, { state, after })`,
+ * because the pagination cursor lives in the query, not the path. Other method-path pairs work like
+ * `stub`'s `handlers`. Each files call takes a tick, so the clock moves between pages the way the
+ * network moves it, and a refetch that follows one never keeps its timestamp.
+ */
+function stubFiles(
+  routes: Record<string, () => Response>,
+  files: (id: string, q: { state: string; after?: string }) => Response | Promise<Response>,
+  handlers: Record<string, (url: string, init?: RequestInit) => Response | Promise<Response>> = {},
+) {
+  vi.stubGlobal('fetch', vi.fn(async (url: string, init?: RequestInit) => {
+    const [path = '', query = ''] = String(url).split('?')
+    const method = init?.method ?? 'GET'
+    const handler = handlers[`${method} ${path}`]
+    if (handler) return handler(String(url), init)
+    const match = /^\/api\/v1\/libraries\/([^/]+)\/files$/.exec(path)
+    if (method === 'GET' && match) {
+      const q = Object.fromEntries(new URLSearchParams(query))
+      await new Promise((r) => setTimeout(r, 1))
+      return files(match[1]!, { state: q.state ?? 'unprobed', after: q.after })
+    }
+    return method === 'GET' ? routes[path]?.() ?? notFound() : notFound()
+  }))
+}
+
+/** What the page asked the files endpoint for, cursor included: the calls are the pagination's record. */
+interface FilesCall {
+  library: string
+  state: string
+  limit: string
+  after?: string
+}
+const filesCalls = (): FilesCall[] =>
+  vi.mocked(fetch).mock.calls
+    .filter(([u, init]) => /\/libraries\/[^/]+\/files/.test(String(u)) && (init?.method ?? 'GET') === 'GET')
+    .map(([u]) => String(u))
+    .map((url) => {
+      const params = new URLSearchParams(url.split('?')[1] ?? '')
+      const library = /\/libraries\/([^/]+)\/files/.exec(url)?.[1] ?? ''
+      return {
+        library,
+        state: params.get('state') ?? 'unprobed',
+        limit: params.get('limit') ?? '100',
+        ...(params.has('after') ? { after: params.get('after')! } : {}),
+      }
+    })
+
+/** The activity panel, where the files lists live. */
+const activity = () => screen.getByRole('region', { name: 'Activity' })
+/** The files list with this label, inside the current activity panel. */
+const fileList = (label: string) => within(activity()).getByRole('list', { name: label })
+
+/** Static library and jobs routes for a page whose only library is the one under test. */
+const oneLibraryStubs = (libraryId: string) => ({
+  '/api/v1/libraries': () => json({ items: [lib(libraryId, 'Films', { last_scan_at: hoursAgo(3) })] }),
+  '/api/v1/jobs': () => json({ items: [] }),
+  [`/api/v1/libraries/${libraryId}/scan`]: notFound,
+})
+
+const file = (id: string, path: string, extra: object = {}) => ({ id, path, size_bytes: 1024, state: 'unprobed', ...extra })
+
+test('the activity panel counts and lists the unprobed and failed files next to the last scan', async () => {
+  stubFiles(
+    oneLibraryStubs('a'),
+    (id, q) => {
+      if (id !== 'a') return notFound()
+      if (q.state === 'failed') return json({
+        items: [file('x1', 'Extras/behind the scenes.mkv', { state: 'failed', error: 'no codec could be found', task_id: 't1', attempts: 2 })],
+        total: 1,
+      })
+      return q.after
+        ? json({ items: [file('f3', 'Season 1/s01e03.mkv')], total: 3 })
+        : json({ items: [file('f1', 'Season 1/s01e01.mkv'), file('f2', 'Season 1/s01e02.mkv')], total: 3, next_after: 'Season 1/s01e02.mkv' })
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Films')
+
+  expect(await within(activity()).findByRole('heading', { name: 'Unprobed files 3' })).toBeInTheDocument()
+  expect(await within(activity()).findByRole('heading', { name: 'Failed files 1' })).toBeInTheDocument()
+  expect(within(activity()).getByText('Includes files whose probe failed.')).toBeInTheDocument()
+
+  const unprobed = fileList('Unprobed files')
+  expect(within(unprobed).getByText('Season 1/s01e01.mkv')).toBeInTheDocument()
+  expect(within(unprobed).getByText('Season 1/s01e02.mkv')).toBeInTheDocument()
+  // Page two is not rendered until the button asks for it.
+  expect(within(unprobed).queryByText('Season 1/s01e03.mkv')).toBeNull()
+  // Only the failed files can be probed again.
+  expect(within(unprobed).queryByRole('button', { name: 'Retry probe' })).toBeNull()
+
+  const failed = fileList('Failed files')
+  expect(within(failed).getByText('Extras/behind the scenes.mkv')).toBeInTheDocument()
+  expect(within(failed).getByText('no codec could be found')).toBeInTheDocument()
+  expect(within(failed).getByRole('button', { name: 'Retry probe' })).toBeInTheDocument()
+
+  expect(within(activity()).getByRole('button', { name: 'Show more unprobed files' })).toBeInTheDocument()
+  expect(within(activity()).queryByRole('button', { name: 'Show more failed files' })).toBeNull()
+  // The last scan's own failures stay beside the live lists.
+  expect(within(activity()).getByRole('heading', { name: 'Last scan failures 0' })).toBeInTheDocument()
+  expect(within(activity()).getByText('The last Films scan had no failed files.')).toBeInTheDocument()
+})
+
+test('Show more walks the unprobed pages with the opaque cursor moss handed back', async () => {
+  stubFiles(
+    oneLibraryStubs('a'),
+    (id, q) => {
+      if (id !== 'a') return notFound()
+      if (q.state === 'failed') return json({ items: [], total: 0 })
+      return q.after === 'Season 1/s01e02.mkv'
+        ? json({ items: [file('f3', 'Season 1/s01e03.mkv')], total: 3 })
+        : json({ items: [file('f1', 'Season 1/s01e01.mkv'), file('f2', 'Season 1/s01e02.mkv')], total: 3, next_after: 'Season 1/s01e02.mkv' })
+    },
+  )
+  const unprobedCalls = () => filesCalls().filter((call) => call.state === 'unprobed')
+  renderLibraries()
+  await screen.findByText('Films')
+  await screen.findByText('Season 1/s01e01.mkv')
+  // The first page asks for one bounded page and no cursor.
+  expect(unprobedCalls()).toEqual([{ library: 'a', state: 'unprobed', limit: '100' }])
+
+  fireEvent.click(within(activity()).getByRole('button', { name: 'Show more unprobed files' }))
+  await within(fileList('Unprobed files')).findByText('Season 1/s01e03.mkv')
+
+  // All three now show, and the next cursor is the last page's own next_after.
+  expect(within(fileList('Unprobed files')).getAllByRole('listitem')).toHaveLength(3)
+  expect(within(activity()).queryByRole('button', { name: 'Show more unprobed files' })).toBeNull()
+  // Page two was asked for with the cursor exactly as it was received.
+  expect(unprobedCalls()).toEqual([
+    { library: 'a', state: 'unprobed', limit: '100' },
+    { library: 'a', state: 'unprobed', limit: '100', after: 'Season 1/s01e02.mkv' },
+  ])
+})
+
+test('an unloadable files list says so, and its own retry fills it without the other one', async () => {
+  const failing = { unprobed: true, failed: true }
+  stubFiles(
+    oneLibraryStubs('a'),
+    (id, q) => {
+      if (id !== 'a') return notFound()
+      if (q.state === 'failed' ? failing.failed : failing.unprobed) {
+        return json({ error: { code: 'internal', message: 'boom' } }, 500)
+      }
+      return q.state === 'failed'
+        ? json({ items: [], total: 0 })
+        : json({ items: [file('f1', 'Season 1/s01e01.mkv')], total: 1 })
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Films')
+
+  // Each list reports its own failure; alerts speak to screen readers, text to the test.
+  expect(await screen.findByText(/Couldn't load unprobed files/)).toBeInTheDocument()
+  expect(within(activity()).getByText(/Couldn't load failed files/)).toBeInTheDocument()
+  // No list, so no pagination either: the retry stands alone.
+  expect(within(activity()).queryByRole('button', { name: 'Show more unprobed files' })).toBeNull()
+
+  failing.unprobed = false
+  const alert = within(activity()).getByText(/Couldn't load unprobed files/)
+  fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
+  expect(await screen.findByText('Season 1/s01e01.mkv')).toBeInTheDocument()
+  expect(within(fileList('Unprobed files')).queryByText(/Couldn't load unprobed files/)).toBeNull()
+  // The failed list keeps its own error until its own retry.
+  expect(within(activity()).getByText(/Couldn't load failed files/)).toBeInTheDocument()
+})
+
+test('a missed deeper page is reported and its next attempt joins onto the first page', async () => {
+  const broken = { page2: true }
+  stubFiles(
+    oneLibraryStubs('a'),
+    (id, q) => {
+      if (id !== 'a') return notFound()
+      if (q.state === 'failed') return json({ items: [], total: 0 })
+      if (q.after) {
+        return broken.page2 ? json({ error: { code: 'internal', message: 'boom' } }, 500) : json({ items: [file('f3', 'Season 1/s01e03.mkv')], total: 3 })
+      }
+      return json({ items: [file('f1', 'Season 1/s01e01.mkv'), file('f2', 'Season 1/s01e02.mkv')], total: 3, next_after: 'Season 1/s01e02.mkv' })
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Season 1/s01e01.mkv')
+
+  const showMore = () => within(activity()).getByRole('button', { name: 'Show more unprobed files' })
+  fireEvent.click(showMore())
+  // The one button is the only traffic light while the page is out.
+  expect(showMore()).toBeDisabled()
+  expect(await screen.findByText("Couldn't load more unprobed files.")).toBeInTheDocument()
+
+  // The first page survived the failure, and asking again lands the page that was missed.
+  expect(within(fileList('Unprobed files')).getByText('Season 1/s01e01.mkv')).toBeInTheDocument()
+  broken.page2 = false
+  fireEvent.click(showMore())
+  expect(await within(fileList('Unprobed files')).findByText('Season 1/s01e03.mkv')).toBeInTheDocument()
+  expect(within(fileList('Unprobed files')).getAllByRole('listitem')).toHaveLength(3)
+  expect(screen.queryByText("Couldn't load more unprobed files.")).toBeNull()
+})
+
+test('selecting another library swaps both file lists and drops the old library from them', async () => {
+  stubFiles(
+    {
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Series', { kind: 'shows' })] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+      '/api/v1/libraries/a/scan': notFound,
+      '/api/v1/libraries/b/scan': notFound,
+    },
+    (id, q) => {
+      if (id !== 'a' && id !== 'b') return notFound()
+      if (q.state === 'failed') return json({ items: [], total: 0 })
+      return json({ items: [file(`f-${id}`, id === 'a' ? 'Season 1/s01e01.mkv' : 'Season 2/s02e01.mkv')], total: 1 })
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Films')
+  await screen.findByText('Season 1/s01e01.mkv')
+
+  // The panel follows the table as the activity tests above do.
+  enterSelectMode()
+  fireEvent.click(nameCell('Series'))
+  await screen.findByText('Season 2/s02e01.mkv')
+  expect(within(fileList('Unprobed files')).queryByText('Season 1/s01e01.mkv')).toBeNull()
+  // The failed list asks its own state of the new library and finds nothing to show.
+  expect(within(activity()).getByText('No failed files.')).toBeInTheDocument()
+  expect(new Set(filesCalls().map((call) => call.library))).toEqual(new Set(['a', 'b']))
+})
+
+test('a deeper page that lands after a library switch never leaks into the new library', async () => {
+  let releasePage: (() => void) | undefined
+  const pageGate = new Promise<void>((resolve) => { releasePage = resolve })
+  let releaseReturn: (() => void) | undefined
+  const returnGate = new Promise<void>((resolve) => { releaseReturn = resolve })
+  let filmsFirstPages = 0
+  stubFiles(
+    {
+      '/api/v1/libraries': () => json({ items: [lib('a', 'Films'), lib('b', 'Series', { kind: 'shows' })] }),
+      '/api/v1/jobs': () => json({ items: [] }),
+      '/api/v1/libraries/a/scan': notFound,
+      '/api/v1/libraries/b/scan': notFound,
+    },
+    async (id, q) => {
+      if (id !== 'a' && id !== 'b') return notFound()
+      if (q.state === 'failed') return json({ items: [], total: 0 })
+      if (id === 'b') return json({ items: [file('fb', 'Season 2/s02e01.mkv')], total: 1 })
+      if (q.after) {
+        // Films' second page is still out when the reader moves on.
+        await pageGate
+        return json({ items: [file('f3', 'Season 1/s01e03.mkv')], total: 3 })
+      }
+      // The second first page is the return visit: hold its refresh so the moment before it lands,
+      // with only the cached first page on screen, can be checked.
+      filmsFirstPages += 1
+      if (filmsFirstPages > 1) await returnGate
+      return json({ items: [file('f1', 'Season 1/s01e01.mkv'), file('f2', 'Season 1/s01e02.mkv')], total: 3, next_after: 'Season 1/s01e02.mkv' })
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Season 1/s01e01.mkv')
+  fireEvent.click(within(activity()).getByRole('button', { name: 'Show more unprobed files' }))
+  await waitFor(() => expect(within(activity()).getByRole('button', { name: 'Show more unprobed files' })).toBeDisabled())
+
+  enterSelectMode()
+  fireEvent.click(nameCell('Series'))
+  await screen.findByText('Season 2/s02e01.mkv')
+
+  // The old page resolves after the switch: it belongs to Films, so Series' list ignores it.
+  await act(async () => { releasePage?.() })
+  await waitFor(() => expect(filesCalls().some((call) => call.library === 'a' && call.after)).toBe(true))
+  expect(within(fileList('Unprobed files')).queryByText('Season 1/s01e03.mkv')).toBeNull()
+  expect(within(fileList('Unprobed files')).getByText('Season 2/s02e01.mkv')).toBeInTheDocument()
+  expect(within(fileList('Unprobed files')).getAllByRole('listitem')).toHaveLength(1)
+
+  // Coming back to Films starts it over. Its cached first page paints at once while the refresh for it
+  // is still out, and in that gap nothing stacked behind it may appear: no page three, just the two
+  // known files.
+  fireEvent.click(nameCell('Films'))
+  expect(within(fileList('Unprobed files')).getByText('Season 1/s01e01.mkv')).toBeInTheDocument()
+  expect(within(fileList('Unprobed files')).queryByText('Season 1/s01e03.mkv')).toBeNull()
+  expect(within(fileList('Unprobed files')).getAllByRole('listitem')).toHaveLength(2)
+  await waitFor(() => expect(filmsFirstPages).toBe(2))
+  await act(async () => { releaseReturn?.() })
+
+  // Once the fresh first page lands, the page stacked behind it is gone for good.
+  await screen.findByText('Season 1/s01e01.mkv')
+  await waitFor(() => expect(within(fileList('Unprobed files')).queryByText('Season 1/s01e03.mkv')).toBeNull())
+  expect(within(fileList('Unprobed files')).getAllByRole('listitem')).toHaveLength(2)
+})
+
+test('retrying a failed probe queues it again, and a refetch replaces the stacked pages', async () => {
+  let retried = false
+  let release: (() => void) | undefined
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const failedFiles = () => [
+    file('x1', 'Extras/behind the scenes.mkv', { state: 'failed', error: 'no codec could be found', task_id: 't1' }),
+    file('x2', 'Extras/commentary.mkv', { state: 'failed', error: 'timed out', task_id: 't2' }),
+  ]
+  stubFiles(
+    oneLibraryStubs('a'),
+    (id, q) => {
+      if (id !== 'a') return notFound()
+      if (q.state === 'failed') return json({
+        items: retried ? failedFiles().slice(1) : failedFiles(),
+        total: retried ? 1 : 2,
+      })
+      return q.after
+        ? json({ items: [file('f3', 'Season 1/s01e03.mkv')], total: 3 })
+        : json({ items: [file('f1', 'Season 1/s01e01.mkv'), file('f2', 'Season 1/s01e02.mkv')], total: 3, next_after: 'Season 1/s01e02.mkv' })
+    },
+    {
+      'POST /api/v1/tasks/t1/retry': async () => {
+        await gate
+        retried = true
+        return json({
+          id: 't1', job_id: 'j', kind: 'probe', key: 'x1', label: 'Extras/behind the scenes.mkv',
+          state: 'pending', priority: 'requested', aged: false, attempts: 1, max_attempts: 3,
+          run_after: hoursAgo(0), created_at: hoursAgo(2),
+        })
+      },
+    },
+  )
+  renderLibraries()
+  await screen.findByText('Extras/behind the scenes.mkv')
+  expect(within(fileList('Failed files')).getAllByRole('listitem')).toHaveLength(2)
+
+  // Stack one unprobed page onto the first before touching the failed files.
+  fireEvent.click(within(activity()).getByRole('button', { name: 'Show more unprobed files' }))
+  await screen.findByText('Season 1/s01e03.mkv')
+
+  // Retrying the first failed file: one pending mutation turns every retry button off.
+  const row = () => within(fileList('Failed files')).getByText('Extras/behind the scenes.mkv').closest('li')!
+  fireEvent.click(within(row()).getByRole('button', { name: 'Retry probe' }))
+  await waitFor(() => {
+    for (const button of within(fileList('Failed files')).getAllByRole('button', { name: 'Retry probe' })) {
+      expect(button).toBeDisabled()
+    }
+  })
+
+  await act(async () => { release?.() })
+  expect(await screen.findByText('Task queued again.')).toBeInTheDocument()
+
+  // The retried file left the failed list on the refetch; the fresh first page also dropped the
+  // page the button had stacked on, because it no longer fits what the server said.
+  await waitFor(() => expect(within(fileList('Failed files')).getAllByRole('listitem')).toHaveLength(1))
+  expect(within(fileList('Failed files')).getByText('Extras/commentary.mkv')).toBeInTheDocument()
+  expect(within(fileList('Failed files')).queryByText('Extras/behind the scenes.mkv')).toBeNull()
+  const remaining = within(fileList('Failed files')).getByText('Extras/commentary.mkv').closest('li')!
+  expect(within(remaining).getByRole('button', { name: 'Retry probe' })).toBeEnabled()
+
+  await waitFor(() => expect(within(fileList('Unprobed files')).queryByText('Season 1/s01e03.mkv')).toBeNull())
+  expect(within(fileList('Unprobed files')).getAllByRole('listitem')).toHaveLength(2)
+  expect(within(activity()).getByRole('button', { name: 'Show more unprobed files' })).toBeInTheDocument()
+})
+

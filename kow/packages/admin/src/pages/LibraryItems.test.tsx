@@ -35,7 +35,7 @@ function serveWith(movies: unknown[], posts: Record<string, PostHandler> = {}) {
       return json({ items: slice, next_cursor: next })
     }
     if (url.includes('/api/v1/libraries/b/titles')) {
-      return json({ items: [{ kind: 'series', id: 's1', title: 'Show 1', year: 2013, content_rating: 'TV-PG', genres: [], playable: false, added_at: '2024-01-01T00:00:00Z' }], next_cursor: null })
+      return json({ items: [{ kind: 'series', id: 's1', metadata_id: 'series-metadata-42', title: 'Show 1', year: 2013, content_rating: 'TV-PG', genres: [], playable: false, added_at: '2024-01-01T00:00:00Z' }], next_cursor: null })
     }
     if (url.endsWith('/api/v1/libraries')) return json({ items: [lib('a', 'Films', 'movies'), lib('b', 'Series', 'shows')] })
     if (url.includes('/api/v1/admin/dashboard')) return json({ library_counts: [{ library_id: 'a', movies: movies.length, files: movies.length, unprobed: 0, unmatched: 0 }] })
@@ -70,6 +70,80 @@ test('a movies library shows every movie as a poster with year, runtime and rati
   expect(screen.getByText('3 movies')).toBeInTheDocument()
   expect(document.querySelector('.crumb')).toHaveAttribute('href', '/admin/libraries')
   expect(screen.getByRole('button', { name: 'Scan library' })).toBeInTheDocument()
+})
+
+test('title refresh uses its linked metadata id and disables while pending', async () => {
+  let finish!: (response: Response) => void
+  let posts = 0
+  serveWith([
+    { ...movie(1), metadata_id: 'metadata-42' },
+    { ...movie(2), metadata_id: 'metadata-43' },
+  ], {
+    'POST /api/v1/metadata/metadata-42/refresh': () => {
+      posts++
+      return new Promise<Response>(resolve => { finish = resolve })
+    },
+    'POST /api/v1/metadata/m1/refresh': () => { throw new Error('Used the movie id instead of its metadata id') },
+  })
+  renderAt('/libraries/a')
+  const button = await screen.findByRole('button', { name: 'Refresh metadata for Movie 1' })
+  expect(button).toBeEnabled()
+  fireEvent.click(button)
+  await waitFor(() => expect(posts).toBe(1))
+  await waitFor(() => expect(button).toBeDisabled())
+  expect(screen.getByRole('button', { name: 'Refresh metadata for Movie 2' })).toBeDisabled()
+  fireEvent.click(button)
+  expect(posts).toBe(1)
+  finish(json({ queued: 1 }, 202))
+  expect(await screen.findByText('Refresh queued.')).toBeInTheDocument()
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(requested.filter(url => url.startsWith('/api/v1/metadata/'))).toEqual(['/api/v1/metadata/metadata-42/refresh'])
+})
+
+test.each([null, undefined])('an unlinked title (%s) cannot request a refresh', async metadata_id => {
+  serveWith([{ ...movie(1), metadata_id }])
+  renderAt('/libraries/a')
+  const button = await screen.findByRole('button', { name: 'Refresh metadata for Movie 1' })
+  expect(button).toBeDisabled()
+  expect(button).toHaveAttribute('title', 'No linked metadata to refresh')
+  fireEvent.click(button)
+  expect(requested.some(url => url.startsWith('/api/v1/metadata/'))).toBe(false)
+})
+
+test('a refused title refresh shows the authorization error and allows retry', async () => {
+  let posts = 0
+  serveWith([{ ...movie(1), metadata_id: 'metadata-42' }], {
+    'POST /api/v1/metadata/metadata-42/refresh': () => {
+      posts++
+      return json({ error: { code: 'forbidden', message: 'private server detail' } }, 403)
+    },
+  })
+  renderAt('/libraries/a')
+  const button = await screen.findByRole('button', { name: 'Refresh metadata for Movie 1' })
+  fireEvent.click(button)
+  expect(await screen.findByText('moss refused the request (forbidden).')).toBeInTheDocument()
+  expect(screen.queryByText('Refresh queued.')).toBeNull()
+  expect(screen.queryByText('private server detail')).toBeNull()
+  await waitFor(() => expect(button).toBeEnabled())
+  expect(posts).toBe(1)
+})
+
+test('a series refresh posts its linked metadata id rather than its series id', async () => {
+  let posts = 0
+  serveWith([], {
+    'POST /api/v1/metadata/series-metadata-42/refresh': () => {
+      posts++
+      return json({ queued: 1 }, 202)
+    },
+  })
+  renderAt('/libraries/b')
+  const grid = await screen.findByRole('list', { name: 'Series series' })
+  const button = within(grid).getByRole('button', { name: 'Refresh metadata for Show 1' })
+  expect(button).toBeEnabled()
+  fireEvent.click(button)
+  expect(await screen.findByText('Refresh queued.')).toBeInTheDocument()
+  expect(posts).toBe(1)
+  expect(requested.filter(url => url.startsWith('/api/v1/metadata/'))).toEqual(['/api/v1/metadata/series-metadata-42/refresh'])
 })
 
 test('a show library lists series and marks those that cannot play yet', async () => {
@@ -305,33 +379,21 @@ test('cancelling the scan confirmation sends nothing', async () => {
   expect(posted).toEqual([])
 })
 
-test('a refused scan shows the reason and keeps the dialog open', async () => {
-  serveWith([movie(1)], {
-    'POST /api/v1/libraries/a/scan': () => json({ error: { code: 'already_running', message: 'scanning' } }, 409),
-  })
+test.each([
+  ['scan', '/api/v1/libraries/a/scan', 'Scan library', 'Scan Films?', 'Scan'],
+  ['metadata', '/api/v1/libraries/a/metadata/refresh', 'Refresh metadata', 'Refresh metadata for Films?', 'Refresh metadata'],
+] as const)('an existing %s job is promoted and closes the dialog', async (_kind, path, trigger, title, action) => {
+  let posts = 0
+  serveWith([movie(1)], { [`POST ${path}`]: () => { posts++; return json({ id: 'j1', state: 'running', promoted: true }, 202) } })
   renderAt('/libraries/a')
   await screen.findByRole('heading', { name: 'Films', level: 1 })
-  fireEvent.click(screen.getByRole('button', { name: 'Scan library' }))
-  const dialog = await screen.findByRole('alertdialog', { name: 'Scan Films?' })
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Scan' }))
-
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('A scan is already running for this library.')
-  expect(screen.getByRole('alertdialog', { name: 'Scan Films?' })).toBeInTheDocument()
-})
-
-test('a refused refresh shows its reason and keeps the dialog open', async () => {
-  serveWith([movie(1)], {
-    'POST /api/v1/libraries/a/metadata/refresh': () => json({ error: { code: 'already_running', message: 'refreshing' } }, 409),
-  })
-  renderAt('/libraries/a')
-  await screen.findByRole('heading', { name: 'Films', level: 1 })
-  fireEvent.click(screen.getByRole('button', { name: 'Refresh metadata' }))
-  const dialog = await screen.findByRole('alertdialog', { name: 'Refresh metadata for Films?' })
-  expect(within(dialog).getByText(/Matches every item against the metadata providers/)).toBeInTheDocument()
-  fireEvent.click(within(dialog).getByRole('button', { name: 'Refresh metadata' }))
-
-  expect(await within(dialog).findByRole('alert')).toHaveTextContent('A metadata refresh is already running for this library.')
-  expect(screen.getByRole('alertdialog', { name: 'Refresh metadata for Films?' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: trigger }))
+  const dialog = await screen.findByRole('alertdialog', { name: title })
+  expect(posts).toBe(0)
+  fireEvent.click(within(dialog).getByRole('button', { name: action }))
+  expect(await screen.findByText('Already running, moved to the front.')).toBeInTheDocument()
+  await waitFor(() => expect(screen.queryByRole('alertdialog')).toBeNull())
+  expect(posts).toBe(1)
 })
 
 test('confirming a scan disables both buttons while it runs, then closes on success', async () => {

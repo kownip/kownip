@@ -1,9 +1,11 @@
 /* The jobs table: one flat table, newest first. Columns and the settings menu read one list. */
+import type { ReactNode } from 'react'
 import { DataTable, type DataTableColumn } from '../components/DataTable'
 import { DotsIcon, Menu, type MenuEntry } from '@kow/shared'
 import type { TablePrefsController } from '../components/tablePrefs'
 import { Dash, JobPill } from './LibraryStatus'
 import { duration, when } from './librariesModel'
+import type { Job } from '../api/client'
 import { Progress } from './LiveLibraryTable'
 import {
   KIND_WORD,
@@ -12,6 +14,7 @@ import {
   jobStart,
   jobStateLabel,
   jobStateRank,
+  canRerun,
   jobTitle,
   resultSummary,
   type JobRow,
@@ -46,6 +49,7 @@ export const JOB_COLUMNS: readonly JobColumnInfo[] = [
 export interface JobTableActions {
   onOpen: (id: string) => void
   onCancel: (jobId: string) => void
+  onRerun: (job: Job) => void
 }
 
 /** What a row's menu offers when its row is one of several selected. */
@@ -121,6 +125,7 @@ const CELLS: Record<JobColumnId, (ctx: ColumnContext) => Pick<JobColumn, 'render
           ]
         : [
             { label: 'Open job', onSelect: () => actions.onOpen(job.id) },
+            ...(canRerun(row) ? [{ label: 'Re-run job', onSelect: () => actions.onRerun(job) }] : []),
             ...(job.state === 'running' ? [{ label: 'Cancel job', onSelect: () => actions.onCancel(job.id) }] : []),
           ]
       return (
@@ -150,9 +155,15 @@ interface JobsTableProps extends ColumnContext {
   /** Select mode is on, even with nothing selected: a tap toggles a row instead of opening it. */
   selecting: boolean
   onOrderChange: (ids: string[]) => void
+  /** Rows per page; leave out to show every row. The page owns which page shows, so its toolbar can turn it. */
+  pageSize?: number
+  pagerExtra?: ReactNode
+  page: number
+  onPageChange: (page: number) => void
+  onPagesChange: (pages: number) => void
 }
 
-export function JobsTable({ rows, prefs, loading = false, onRowSelect, onRowLongPress, selecting, onOrderChange, ...context }: JobsTableProps) {
+export function JobsTable({ rows, prefs, loading = false, onRowSelect, onRowLongPress, selecting, onOrderChange, pageSize, pagerExtra, page, onPageChange, onPagesChange, ...context }: JobsTableProps) {
   return (
     <DataTable
       className="live-table dt-flat jobs-table"
@@ -170,6 +181,11 @@ export function JobsTable({ rows, prefs, loading = false, onRowSelect, onRowLong
       onOrderChange={onOrderChange}
       onRowOpen={context.actions.onOpen}
       loading={loading}
+      pageSize={pageSize}
+      pagerExtra={pagerExtra}
+      page={page}
+      onPageChange={onPageChange}
+      onPagesChange={onPagesChange}
     />
   )
 }

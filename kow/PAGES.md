@@ -110,6 +110,23 @@ navigates here.
   dropped-lines note. moss's log ring is bounded, so there is no "load older" beyond it.
 - A running job has a "Cancel job" action (no confirmation, as the drawer had it). An unknown id is an
   empty state with a link back to Jobs, like `LibraryItems`.
+- Running now (queued, running or paused jobs only): `components/RunningTasks` lists this job's tasks
+  that moss is running, picked out of `GET /admin/queue` by `job_id`: kind, key, a Details link and a
+  Log button. Log points the live task log below at that task; "Show every task of this job" points it
+  back. The live log is open while the job is active. moss's stored job log holds only summary lines and
+  failures; per-task lines exist only in the live stream, so a finished job's log stays short.
+
+The queue page (`pages/Queue.tsx`, route `/queue`) is the scheduler's own view: the `workers` lane as
+`WorkerSlots` tiles, the other lanes as bars, what waits at each priority, the running tasks and a live
+log. The Jobs page opens with a running-jobs card (`pages/RunningJobs.tsx`, each running job with progress) and, at the far right,
+a small queue card. The job page is flat: titled sections parted by hairlines, no card or glass per section; only the
+logs sit in an inset well. The queue page is reached from the queue card at the top of the Jobs page (`pages/QueueCard.tsx`: workers busy, running,
+waiting; the whole card is the link, and it keeps its dashes if moss cannot report) and is deliberately not
+in the navigation. A finished job's row menu has "Re-run job" (`useRerunJob`): a scan or metadata job goes
+back to its library, a reindex to the search index; hidden while the job is active or its library is gone.
+moss does not say which worker holds a task, so a tile reads "a slot is busy with this", not a fixed
+worker; a real per-worker view needs `worker`, `started_at` and `label` on `running_tasks`
+(`MOSS-REQUESTS.md`).
 
 The Jobs page uses the same one-button select mode as Libraries: the button enters with nothing
 selected, then selects every visible job or clears that selection, and the close/× or Escape leaves

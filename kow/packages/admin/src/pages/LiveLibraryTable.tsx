@@ -9,6 +9,7 @@ import { DotsIcon, Menu, type MenuEntry } from '@kow/shared'
 import { ProgressBar } from '../components/ProgressBar'
 import type { TablePrefsController } from '../components/tablePrefs'
 import { Dash, StatusPill, statusLabel } from './LibraryStatus'
+import { progressView } from './jobsModel'
 import {
   DEFAULT_SORT,
   KIND_LABEL,
@@ -28,45 +29,22 @@ const EPISODES_NOTE = 'moss counts episodes only for show libraries'
 const ITEMS_NOTE = 'Movies for a movie library, series for a show library'
 const COUNTS_NOTE = 'Counts are unavailable right now.'
 
-const PHASE: Record<string, string> = {
-  walking: 'Walking files',
-  indexing: 'Indexing',
-  probing: 'Probing files',
-  cleaning: 'Cleaning up',
-}
-
-/** The running job's own progress: a scan phase, a metadata match, or nothing yet. */
+/** The running job's own progress: the walk in words, then the task counters, or nothing yet. */
 export function Progress({ job, library }: { job: Job | undefined; library: string }) {
   if (!job) return <Dash />
-  const p = job.progress
-  if (!p) return <Dash />
-  if ('phase' in p) {
-    if (p.phase === 'walking') {
-      return <span className="live-walk">Walking files · {num(p.found)} found</span>
-    }
-    if (p.phase === 'probing') {
-      return (
-        <ProgressBar
-          key={job.id}
-          done={p.probed}
-          total={p.to_probe}
-          label={`${library} scan progress`}
-        />
-      )
-    }
-    return <span className="live-walk">{PHASE[p.phase] ?? 'Working'} · {num(p.found)} files found</span>
-  }
-  if (p.total > 0) {
+  const v = progressView(job)
+  if (!v) return <Dash />
+  if (v.bar) {
     return (
       <ProgressBar
         key={job.id}
-        done={p.done}
-        total={p.total}
-        label={`${library} metadata progress`}
+        done={v.bar.done}
+        total={v.bar.total}
+        label={`${library} ${job.kind === 'scan' ? 'scan' : 'metadata'} progress`}
       />
     )
   }
-  return <span className="live-walk">Matching metadata</span>
+  return <span className="live-walk">{v.text}</span>
 }
 
 function CountCell({ value }: { value: number | undefined }) {

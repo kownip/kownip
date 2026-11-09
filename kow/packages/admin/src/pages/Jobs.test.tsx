@@ -27,10 +27,11 @@ const okResult = { found: 5, added: 3, updated: 1, unchanged: 1, restored: 0, re
 const JOBS = [
   {
     id: 'j-run', kind: 'scan', key: 'a', state: 'running', started_at: ago(2),
+    tasks: { total: 10, done: 4, failed: 0 },
     progress: { phase: 'probing', found: 10, to_probe: 10, probed: 4 },
   },
-  { id: 'j-ok', kind: 'scan', key: 'b', state: 'succeeded', started_at: ago(30), finished_at: ago(29), result: okResult },
-  { id: 'j-bad', kind: 'metadata', key: 'b', state: 'failed', started_at: ago(60), finished_at: ago(59), error: 'provider unreachable' },
+  { id: 'j-ok', kind: 'scan', key: 'b', state: 'succeeded', started_at: ago(30), finished_at: ago(29), result: okResult, tasks: { total: 5, done: 5, failed: 0 } },
+  { id: 'j-bad', kind: 'metadata', key: 'b', state: 'failed', started_at: ago(60), finished_at: ago(59), error: 'provider unreachable', tasks: { total: 1, done: 0, failed: 1 } },
 ]
 
 function stub(routes: Record<string, () => Response>) {
@@ -286,6 +287,7 @@ test('a long press on a row enters select mode and selects that row', async () =
 test('a completed, queued, paused or unknown state still has a label, a filter and a sort place', async () => {
   const job = (id: string, state: string, key: string, started: number) => ({
     id, kind: 'scan', key, state, started_at: ago(started),
+    tasks: { total: 0, done: 0, failed: 0 },
     ...(state === 'queued' || state === 'paused' ? {} : { finished_at: ago(started - 1), result: okResult }),
   })
   standard({ 'GET /api/v1/jobs': () => json({ items: [
@@ -315,4 +317,71 @@ test('a completed, queued, paused or unknown state still has a label, a filter a
   // State sort: queued, paused, then the finished jobs, and the unknown last.
   fireEvent.click(within(table()).getByRole('columnheader', { name: 'State' }).querySelector('button')!)
   expect(stateLabels()).toEqual(['Queued', 'Paused', 'Succeeded', 'Succeeded', 'Mystery State'])
+})
+
+test('the queue card shows the scheduler at a glance and links to the queue page', async () => {
+  standard({
+    'GET /api/v1/admin/queue': () => json({
+      lanes: [{ name: 'workers', used: 3, capacity: 8 }], pending: { idle: 0, background: 4, normal: 1, requested: 0 }, running: 3, running_tasks: [],
+    }),
+  })
+  renderJobs()
+  const card = await screen.findByRole('link', { name: 'Open the task queue' })
+  expect(card).toHaveAttribute('href', '/admin/queue')
+  expect(await within(card).findByText('3 of 8')).toBeInTheDocument()
+  expect(within(card).getByText('5')).toBeInTheDocument()
+})
+
+test('the queue card still links to the queue when moss cannot report it', async () => {
+  standard()
+  renderJobs()
+  const card = await screen.findByRole('link', { name: 'Open the task queue' })
+  expect(card).toHaveAttribute('href', '/admin/queue')
+  expect(within(card).getAllByText('—').length).toBeGreaterThan(0)
+})
+
+test('a finished job can be re-run from its menu; a running one cannot', async () => {
+  const fetchMock = standard({
+    'POST /api/v1/libraries/b/scan': () => json({ id: 'j-new', kind: 'scan', key: 'b', state: 'queued', promoted: false }),
+  })
+  renderJobs()
+  await within(table()).findByText('Scan · Series')
+  fireEvent.click(within(rowOf('Scan · Series')).getByRole('button', { name: 'Actions for Scan · Series' }))
+  fireEvent.click(await screen.findByRole('menuitem', { name: 'Re-run job' }))
+  await waitFor(() => {
+    const posts = fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => String(url))
+    expect(posts).toEqual(['/api/v1/libraries/b/scan'])
+  })
+  cleanup()
+  renderJobs()
+  await within(table()).findByText('Scan · Films')
+  fireEvent.click(within(rowOf('Scan · Films')).getByRole('button', { name: 'Actions for Scan · Films' }))
+  await screen.findByRole('menuitem', { name: 'Open job' })
+  expect(screen.queryByRole('menuitem', { name: 'Re-run job' })).toBeNull()
+})
+
+test('the jobs table pages at 10 by default, and the size menu changes it', async () => {
+  const many = Array.from({ length: 30 }, (_, i) => ({
+    id: `j-${i}`, kind: 'scan', key: 'a', state: 'succeeded', started_at: ago(100 + i), finished_at: ago(99 + i),
+    result: okResult, tasks: { total: 1, done: 1, failed: 0 },
+  }))
+  standard({ 'GET /api/v1/jobs': () => json({ items: many }) })
+  renderJobs()
+  await within(table()).findAllByText('Scan · Films')
+  expect(within(table()).getAllByRole('row')).toHaveLength(11)
+  expect(screen.getByRole('navigation', { name: /page/i })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Next page' }))
+  await waitFor(() => expect(within(table()).getAllByRole('row')).toHaveLength(11))
+})
+
+test('the running-jobs card lists what runs now with a link, and is quiet when nothing does', async () => {
+  standard()
+  renderJobs()
+  const card = await screen.findByRole('region', { name: 'Running jobs' })
+  expect(await within(card).findByText('Running now · 1')).toBeInTheDocument()
+  expect(await within(card).findByRole('link', { name: 'Scan · Films' })).toHaveAttribute('href', '/admin/jobs/j-run')
+  cleanup()
+  standard({ 'GET /api/v1/jobs': () => json({ items: JOBS.slice(1) }) })
+  renderJobs()
+  expect(await screen.findByText('Nothing is running.')).toBeInTheDocument()
 })

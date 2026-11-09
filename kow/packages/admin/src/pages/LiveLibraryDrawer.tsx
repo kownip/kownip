@@ -95,6 +95,7 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
   const [saved, setSaved] = useState(false)
   const [name, setName] = useState(library.name)
   const [scanIntervalS, setScanIntervalS] = useState(library.scan_interval_s)
+  const [autoMetadata, setAutoMetadata] = useState(library.auto_metadata)
   const [formError, setFormError] = useState<string>()
 
   const editError = update.isError ? mutationMessage(update.error, 'update') : undefined
@@ -119,7 +120,7 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
     }
     setFormError(undefined)
     update.mutate(
-      { id: library.id, patch: { name: trimmed, scan_interval_s: scanIntervalS } },
+      { id: library.id, patch: { name: trimmed, scan_interval_s: scanIntervalS, auto_metadata: autoMetadata } },
       { onSuccess: () => setSaved(true) },
     )
   }
@@ -148,6 +149,15 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
                 <option key={seconds} value={seconds}>{label}</option>
               ))}
             </select>
+          </label>
+          <label>
+            <input
+              type="checkbox"
+              role="switch"
+              checked={autoMetadata}
+              onChange={(e) => { setAutoMetadata(e.target.checked); clearErrors() }}
+            />
+            <span>Automatically look up metadata</span>
           </label>
           <div className="field">
             <label>

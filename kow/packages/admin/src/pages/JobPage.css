@@ -7,7 +7,20 @@
 .job-page .crumb:focus-visible { outline: 0; border-radius: 6px; box-shadow: 0 0 0 2px var(--text); }
 .job-page .crumb svg { width: 16px; height: 16px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; }
 
-.job-page .job-body { display: grid; gap: var(--gap); margin-top: 4px; }
+.job-page .job-body { display: grid; margin-top: 4px; }
+/* Sections are flat: a heading, the content, and a hairline before the next. No cards, no glass. */
+.job-page .job-section { padding: 32px 0; border-top: 1px solid var(--surface-line); }
+.job-page .job-section:first-child { border-top: 0; padding-top: 8px; }
+.job-page .job-section > h2 { margin: 0 0 14px; font-size: var(--fs-lg); font-weight: 600; }
+.job-page .facts { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 12px 48px; }
+.job-page .stats { background: none; border-radius: 0; overflow: visible; gap: 14px 24px; }
+.job-page .stats > div { padding: 0; }
+.job-page .stats .s-value { font-size: var(--fs-lg); }
+.job-page .failed-list { gap: 0; }
+.job-page .failed-list li { padding: 10px 0; }
+.job-page .failed-list li + li { border-top: 1px solid var(--surface-line); }
+.job-page .lane-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 14px; }
+.job-page .live-open { justify-self: start; }
 
 /* The failed job's error and the cancel action sit under the facts. */
 .job-page .form-error { margin-top: 12px; }
@@ -19,12 +32,13 @@
 /* The log is the wide, scrollable block; structured fields render as quiet key=value runs. */
 .job-page .job-log { max-height: 480px; }
 .job-page .job-log .fields { display: block; color: var(--faint); font-family: var(--mono); font-size: var(--fs-sm); }
-.job-page .job-log .field { white-space: nowrap; }
-.job-page .job-log .field + .field { margin-left: 8px; }
+.job-page .job-log .log-field { white-space: nowrap; }
+.job-page .job-log .log-field + .log-field { margin-left: 8px; }
 .job-page .job-log .k { color: var(--muted); }
 
 @media (max-width: 860px) {
   .job-page .stats { grid-template-columns: repeat(2, minmax(0, 1fr)); }
+  .job-page .facts { grid-template-columns: minmax(0, 1fr); }
   .job-page .job-log { max-height: 360px; }
 }
 }

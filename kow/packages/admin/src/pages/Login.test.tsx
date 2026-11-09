@@ -62,6 +62,29 @@ test('a signed-out visit to a page lands on the login page', async () => {
   expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
 })
 
+const schedulerRoutes = ['/admin/queue', '/admin/tasks/t1'] as const
+
+function expectNoSchedulerRequests(fetchMock: ReturnType<typeof moss>) {
+  const calls = fetchMock.mock.calls
+  expect(calls.some(([url]) => String(url).startsWith('/api/v1/admin/queue'))).toBe(false)
+  expect(calls.some(([url]) => String(url).startsWith('/api/v1/tasks/'))).toBe(false)
+  expect(calls.some(([, init]) => init?.method === 'POST')).toBe(false)
+}
+
+test.each(schedulerRoutes)('signed-out visitors cannot load scheduler route %s', async path => {
+  const fetchMock = moss({ 'GET /api/v1/auth/me': unauthenticated })
+  renderAt(path)
+  expect(await screen.findByRole('heading', { name: 'Sign in' })).toBeInTheDocument()
+  expectNoSchedulerRequests(fetchMock)
+})
+
+test.each(schedulerRoutes)('viewers cannot load scheduler route %s', async path => {
+  const fetchMock = moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  renderAt(path)
+  expect(await screen.findByRole('heading', { name: 'Admins only' })).toBeInTheDocument()
+  expectNoSchedulerRequests(fetchMock)
+})
+
 test('signing in opens the page that was asked for', async () => {
   const fetchMock = moss({
     'GET /api/v1/auth/me': unauthenticated,

@@ -1,4 +1,5 @@
 import type { Job, Library, LibraryCounts } from '../api/client'
+import { progressView } from './jobsModel'
 
 export type ScanResult = Extract<NonNullable<Job['result']>, { added: number }>
 export type MetadataResult = Extract<NonNullable<Job['result']>, { matched: number }>
@@ -38,14 +39,11 @@ const STATE_RANK: Record<StatusKind, number> = { running: 0, failed: 1, new: 2, 
 
 /** The running job's own percentage, or nothing when there is no job to measure. */
 function progressPct(job: Job | undefined): number | undefined {
-  const p = job?.progress
-  if (!p) return undefined
-  if ('phase' in p) {
-    if (p.phase !== 'probing' || p.to_probe <= 0) return 0
-    return p.probed / p.to_probe
-  }
-  if (p.total <= 0) return 0
-  return p.done / p.total
+  if (!job) return undefined
+  const v = progressView(job)
+  if (!v) return undefined
+  if (!v.bar) return 0
+  return v.bar.total > 0 ? v.bar.done / v.bar.total : 0
 }
 
 /** A row's value in a column. `undefined` is the dashes: no counts, no scan, no job, no data. */

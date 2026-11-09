@@ -1,12 +1,16 @@
-import { useEffect, useRef } from 'react'
+import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
 import { Link } from '../router'
-import { ApiError, BackIcon, ErrorIcon, Panel, useNow } from '@kow/shared'
-import { useCancelJob, useJob, useJobLogs, useLibraries } from '../api/hooks'
+import { ApiError, BackIcon, ErrorIcon, useNow } from '@kow/shared'
+import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
+import { PageSection } from '../components/PageSection'
+import { LiveLogPanel } from '../components/LiveLog'
+import { RunningTaskList } from '../components/RunningTasks'
+import type { LogTarget } from '../api/logStream'
 import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from './LiveLibraryTable'
 import { duration, hms, isMetadataResult, isScanResult, when } from './librariesModel'
-import { KIND_WORD, elapsedSeconds, jobStart, formatElapsed, jobTitle, type JobRow } from './jobsModel'
+import { KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStart, formatElapsed, jobTitle, type JobRow } from './jobsModel'
 import './pages.css'
 import '../components/ListPage.css'
 import './Libraries.css'
@@ -21,10 +25,49 @@ const fieldText = (v: unknown): string => (typeof v === 'string' ? v : JSON.stri
 
 function Stat({ label, value }: { label: string; value: number }) {
   return (
-    <div data-material="well">
+    <div>
       <span className="s-label">{label}</span>
       <span className="s-value">{num(value)}</span>
     </div>
+  )
+}
+
+/** The job's failed tasks, each with what went wrong, a retry and a link to its own page. */
+function FailedTasks({ jobId, count, active }: { jobId: string; count: number; active: boolean }) {
+  const tasks = useJobTasks(jobId, active)
+  const retry = useRetryTask()
+  if (tasks.isPending) return <p className="drawer-note" role="status">Loading the failed tasks…</p>
+  if (tasks.isError) return <p className="drawer-note" role="alert">Couldn't load the failed tasks.</p>
+  const items = tasks.data.items
+  if (items.length === 0) return <p className="drawer-note">No failed task is stored.</p>
+  return (
+    <>
+      {count > items.length && <p className="drawer-note">Showing {num(items.length)} of {num(count)} failed tasks.</p>}
+      <ul className="failed-list task-list">
+        {items.map((task) => (
+          <li key={task.id}>
+            <span className="mono">{task.label ?? task.key}</span>
+            <span className="m">{task.last_error ?? 'No error was recorded.'}</span>
+            <span className="task-meta">
+              {task.kind} · {task.attempts} of {task.max_attempts} attempts
+              {task.retry_at ? ` · retries automatically ${when(task.retry_at, new Date())}` : ''}
+            </span>
+            <span className="task-actions">
+              <Link className="btn" to={`/tasks/${task.id}`} aria-label={`Details for ${task.label ?? task.key}`}>Details</Link>
+              <button
+                type="button"
+                className="btn"
+                aria-label={`Retry ${task.label ?? task.key}`}
+                disabled={retry.isPending && retry.variables === task.id}
+                onClick={() => retry.mutate(task.id)}
+              >
+                Retry
+              </button>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </>
   )
 }
 
@@ -70,7 +113,7 @@ function Log({ jobId, running }: { jobId: string; running: boolean }) {
                 {hasFields && (
                   <span className="fields">
                     {Object.entries(fields).map(([key, value]) => (
-                      <span className="field" key={key}>
+                      <span className="log-field" key={key}>
                         <span className="k">{key}</span>=<span className="v">{fieldText(value)}</span>
                       </span>
                     ))}
@@ -92,9 +135,15 @@ export function JobPage() {
   const jobQ = useJob(id)
   const libsQ = useLibraries()
   const cancel = useCancelJob()
+  const promote = usePromoteJob()
+  const [taskLog, setTaskLog] = useState<string>()
 
   const job = jobQ.data
   const running = job?.state === 'running'
+  const active = isActiveState(job?.state)
+  const queue = useQueue(active)
+  const runningTasks = queue.data?.running_tasks.filter((task) => task.job_id === job?.id) ?? []
+  const logTarget: LogTarget = taskLog ? { type: 'task', id: taskLog } : { type: 'job-live', id: id ?? '' }
   const library = job && libsQ.data?.items.find((lib) => lib.id === job.key)
   const row: JobRow | undefined = job ? { job, library } : undefined
 
@@ -123,23 +172,26 @@ export function JobPage() {
 
       {notFound ? (
         <p className="empty">
-          <span>There is no job with this id. It may have finished and moss restarted.</span>
+          <span>There is no job with this id. moss prunes finished jobs after a while.</span>
           <Link className="btn" to="/jobs">Back to jobs</Link>
         </p>
       ) : loading && !failed ? (
         <p className="drawer-note" role="status">Loading…</p>
       ) : !job ? null : (
         <div className="job-body">
-          <Panel title="Details">
+          <PageSection title="Details">
             <dl className="facts">
               <div><dt>State</dt><dd><JobPill job={job} /></dd></div>
               <div><dt>Kind</dt><dd>{KIND_WORD[job.kind]}</dd></div>
+              <div><dt>Priority</dt><dd>{PRIORITY_LABEL[job.priority] ?? job.priority}</dd></div>
+              <div><dt>Created by</dt><dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? 'moss'}</dd></div>
+              <div><dt>Created</dt><dd>{when(job.created_at, now)}</dd></div>
               <div>
                 <dt>Library</dt>
                 <dd>{library ? <Link to={`/libraries/${library.id}`}>{library.name}</Link> : job.kind === 'reindex' ? 'All libraries' : 'Removed library'}</dd>
               </div>
               {library && <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>}
-              <div><dt>Started</dt><dd>{when(jobStart(job), now)}</dd></div>
+              <div><dt>{job.started_at ? 'Started' : 'Queued'}</dt><dd>{when(jobStart(job), now)}</dd></div>
               {job.finished_at && <div><dt>Finished</dt><dd>{when(job.finished_at, now)}</dd></div>}
               <div>
                 <dt>{running ? 'Elapsed' : 'Took'}</dt>
@@ -148,22 +200,69 @@ export function JobPage() {
               <div><dt>Job id</dt><dd className="mono">{job.id}</dd></div>
             </dl>
             {job.error && <p className="form-error" role="alert">{job.error}</p>}
+            {job.state === 'queued' && job.priority !== 'requested' && (
+              <button type="button" className="btn job-cancel" disabled={promote.isPending} onClick={() => promote.mutate(job.id)}>
+                {promote.isPending ? 'Moving…' : 'Run now'}
+              </button>
+            )}
             {running && (
               <button type="button" className="btn job-cancel" disabled={cancel.isPending} onClick={() => cancel.mutate(job.id)}>
                 {cancel.isPending ? 'Canceling…' : 'Cancel job'}
               </button>
             )}
-          </Panel>
+          </PageSection>
+
+          {job.warnings && job.warnings.length > 0 && (
+            <PageSection title="Warnings">
+              <ul className="failed-list">
+                {job.warnings.map((message, index) => (
+                  <li key={`${index}-${message}`}><span className="m">{message}</span></li>
+                ))}
+              </ul>
+            </PageSection>
+          )}
+
+          {active && (
+            <PageSection title="Running now">
+              {queue.isPending ? (
+                <p className="drawer-note" role="status">Checking what is running…</p>
+              ) : queue.isError && !queue.data ? (
+                <p className="drawer-note" role="alert">Couldn't load the running tasks.</p>
+              ) : runningTasks.length === 0 ? (
+                <p className="drawer-note">
+                  {job.state === 'queued' ? 'Waiting for a free worker.' : 'No task of this job is running at this moment.'}
+                  {' '}<Link to="/queue">See the whole queue</Link>
+                </p>
+              ) : (
+                <RunningTaskList tasks={runningTasks} selectedId={taskLog} onLog={(task) => setTaskLog(task.id)} />
+              )}
+            </PageSection>
+          )}
+
+          <PageSection title="Tasks">
+            <div className="stats">
+              <Stat label="Total" value={job.tasks.total} />
+              <Stat label="Done" value={job.tasks.done} />
+              <Stat label="Failed" value={job.tasks.failed} />
+              <Stat label="Left" value={Math.max(0, job.tasks.total - job.tasks.done - job.tasks.failed)} />
+            </div>
+          </PageSection>
+
+          {job.tasks.failed > 0 && (
+            <PageSection title="Failed tasks">
+              <FailedTasks jobId={job.id} count={job.tasks.failed} active={active} />
+            </PageSection>
+          )}
 
           {running && (
-            <Panel title="Progress">
+            <PageSection title="Progress">
               {job.progress
                 ? <Progress job={job} library={library?.name ?? 'Library'} />
                 : <p className="drawer-note">No progress reported yet. moss reports it as the job runs.</p>}
-            </Panel>
+            </PageSection>
           )}
 
-          <Panel title="Result">
+          <PageSection title="Result">
             {!job.result ? (
               <p className="drawer-note">
                 {running ? 'No result yet. moss reports it when the job ends.' : 'This job reported no result.'}
@@ -189,34 +288,41 @@ export function JobPage() {
             ) : (
               <Dash />
             )}
-          </Panel>
+          </PageSection>
 
           {job.result && isScanResult(job.result) && job.result.failed.length > 0 && (
-            <Panel title="Failed files">
+            <PageSection title="Failed files">
               <ul className="failed-list">
                 {job.result.failed.map((file) => (
-                  <li key={file.path} data-material="well">
+                  <li key={file.path}>
                     <span className="mono">{file.path}</span>
                     <span className="m">{file.message}</span>
                   </li>
                 ))}
               </ul>
-            </Panel>
+            </PageSection>
           )}
 
           {job.result && isMetadataResult(job.result) && job.result.errors.length > 0 && (
-            <Panel title="Errors">
+            <PageSection title="Errors">
               <ul className="failed-list">
                 {job.result.errors.map((message, index) => (
-                  <li key={`${index}-${message}`} data-material="well"><span className="m">{message}</span></li>
+                  <li key={`${index}-${message}`}><span className="m">{message}</span></li>
                 ))}
               </ul>
-            </Panel>
+            </PageSection>
           )}
 
-          <Panel title="Log">
-            <Log jobId={job.id} running={running} />
-          </Panel>
+          <PageSection title="Log">
+            <Log jobId={job.id} running={active} />
+          </PageSection>
+
+          {active && (
+            <>
+              {taskLog && <button type="button" className="btn live-open" onClick={() => setTaskLog(undefined)}>Show every task of this job</button>}
+              <LiveLogPanel flat key={`${job.id}:${taskLog ?? ''}`} title="Live task log" target={logTarget} />
+            </>
+          )}
         </div>
       )}
     </div>

@@ -44,6 +44,7 @@ const counts = { library_id: 'l1', movies: 12, series: 0, episodes: 0, files: 14
 
 const job = {
   id: 'j1', kind: 'scan', key: 'l1', state: 'succeeded', started_at: '2026-01-01T00:00:00Z',
+  tasks: { total: 3, done: 3, failed: 0 },
   // a finished job keeps its last progress; the result must win
   progress: { phase: 'cleaning', found: 3, to_probe: 3, probed: 3 },
   result: { found: 3, added: 3, updated: 0, unchanged: 0, restored: 0, removed: 0, purged: 0, failed: [] },
@@ -155,6 +156,7 @@ test('recent activity shows eight events and says how many are not shown', async
 test('a running job shows the shared progress bar and links to the job', async () => {
   const running = {
     ...job, id: 'j9', state: 'running', result: undefined,
+    tasks: { total: 4, done: 2, failed: 0 },
     progress: { phase: 'probing', found: 10, to_probe: 4, probed: 2 },
   }
   stub({
@@ -164,7 +166,7 @@ test('a running job shows the shared progress bar and links to the job', async (
   const panel = await screen.findByRole('region', { name: 'Running jobs' })
   expect(within(panel).getByRole('link', { name: 'Scan · Films' })).toHaveAttribute('href', '/admin/jobs/j9')
   expect(within(panel).getByRole('progressbar', { name: 'Scan · Films progress' })).toHaveAttribute('aria-valuenow', '50')
-  expect(within(panel).getByText('Probing · 10 found')).toBeInTheDocument()
+  expect(within(panel).getByText('2 of 4')).toBeInTheDocument()
 })
 
 test('with no running job the panel says so', async () => {
@@ -302,7 +304,7 @@ test('empty jobs are not reported as nothing ever ran', async () => {
     '/api/v1/admin/dashboard': () => json(body({ libraries: [], library_counts: [], jobs: { running: 0, recent: [] } })),
   })
   renderDashboard()
-  expect(await screen.findByText('No jobs since moss last started.')).toBeInTheDocument()
+  expect(await screen.findByText('No recent jobs.')).toBeInTheDocument()
   expect(within(region('Libraries')).getByText('No libraries yet.')).toBeInTheDocument()
 })
 

@@ -4,7 +4,7 @@ import { type ActivityEvent, type Dashboard as DashboardData, type Job, type Lib
 import { useDashboard } from '../api/hooks'
 import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
-import { jobStateKey, jobStateLabel, KIND_WORD } from './jobsModel'
+import { jobStateKey, jobStateLabel, KIND_WORD, progressView } from './jobsModel'
 import { formatBytes } from './librariesModel'
 import './pages.css'
 import './Dashboard.css'
@@ -46,25 +46,11 @@ function sum(counts: LibraryCounts[], key: 'files' | 'unprobed' | 'unmatched'): 
   return counts.reduce((n, c) => n + c[key], 0)
 }
 
-const PHASE: Record<'walking' | 'indexing' | 'probing' | 'cleaning', string> = {
-  walking: 'Walking files',
-  indexing: 'Indexing',
-  probing: 'Probing',
-  cleaning: 'Cleaning up',
-}
-
 /** The bar's figures for a running job, or undefined before the job has reported anything. */
 function progressOf(job: Job) {
-  const p = job.progress
-  if (!p) return undefined
-  if ('phase' in p) {
-    return {
-      done: p.probed,
-      total: p.to_probe,
-      text: `${PHASE[p.phase]} · ${p.found.toLocaleString()} found`,
-    }
-  }
-  return { done: p.done, total: p.total, text: undefined }
+  const v = progressView(job)
+  if (!v) return undefined
+  return { done: v.bar?.done ?? 0, total: v.bar?.total ?? 0, text: v.bar ? undefined : v.text }
 }
 
 /** "Scan · Films". Without the library list the id stands in, never "Removed library". */
@@ -269,8 +255,7 @@ function RunningJobs({ items, libraries }: { items: Job[]; libraries: Library[] 
 }
 
 function RecentJobs({ items, libraries }: { items: Job[]; libraries: Library[] | undefined }) {
-  // Jobs live in moss memory, so an empty list after a restart is not "nothing ever ran".
-  if (items.length === 0) return <p className="dash-calm">No jobs since moss last started.</p>
+  if (items.length === 0) return <p className="dash-calm">No recent jobs.</p>
   return (
     <>
       <Rows>
@@ -290,10 +275,8 @@ function RecentJobs({ items, libraries }: { items: Job[]; libraries: Library[] |
 }
 
 function jobSummary(job: Job): string {
-  const p = job.state === 'running' ? job.progress : undefined
   if (job.state === 'failed') return job.error ?? 'failed'
-  if (p && 'phase' in p) return `${p.probed} of ${p.to_probe} probed, ${p.found} found`
-  if (p && 'done' in p) return `${p.done} of ${p.total}`
+  if (job.state === 'running') return progressView(job)?.text ?? ''
   const r = job.result
   if (r && 'added' in r) return `${r.added} added, ${r.removed} removed, ${r.failed.length} failed`
   if (r && 'matched' in r) return `${r.matched} matched, ${r.unmatched} unmatched, ${r.failed} failed`

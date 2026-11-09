@@ -5,6 +5,8 @@ import { AppShell } from './components/AppShell'
 import { Dashboard } from './pages/Dashboard'
 import { Jobs } from './pages/Jobs'
 import { JobPage } from './pages/JobPage'
+import { Queue } from './pages/Queue'
+import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
 import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
@@ -31,6 +33,8 @@ export function AdminPages() {
         <Route path="libraries/:id" element={<LibraryItems />} />
         <Route path="jobs" element={<Jobs />} />
         <Route path="jobs/:id" element={<JobPage />} />
+        <Route path="queue" element={<Queue />} />
+        <Route path="tasks/:id" element={<TaskPage />} />
         <Route path="settings" element={<Settings />} />
         <Route path="users" element={<Users />} />
         <Route path="developer" element={<Developer />} />

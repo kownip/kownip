@@ -1,10 +1,13 @@
 :where(html[data-app="admin"]) {
+/* Running jobs take the width; the queue is the one card, a third of the row. */
+.list-page .jobs-top { display: grid; grid-template-columns: minmax(0, 2fr) minmax(0, 1fr); gap: 32px; margin-bottom: 24px; align-items: stretch; }
+@media (max-width: 860px) { .list-page .jobs-top { grid-template-columns: minmax(0, 1fr); } }
 /* Jobs: the page-specific bits. The table, toolbar and states come from the shared pieces. */
 .list-page .jobs-table td.result { white-space: normal; }
 .list-page .jobs-table .job-error { color: var(--pill-negative-ink); }
 
 /* The log: one line per entry, the level as a word so colour is never the only signal. */
-.list-page .job-log { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 320px; overflow: auto; border-radius: var(--radius-nested); background: var(--well); padding: 8px 0; }
+.list-page .job-log { list-style: none; align-content: start; margin: 0; padding: 0; display: grid; gap: 2px; max-height: 320px; overflow: auto; border-radius: var(--radius-nested); background: var(--well); padding: 8px 0; }
 .list-page .job-log li { display: grid; grid-template-columns: 64px 44px minmax(0, 1fr); gap: 8px; padding: 2px 12px; font-size: var(--fs-sm); line-height: 18px; }
 .list-page .job-log time { color: var(--faint); font-variant-numeric: tabular-nums; }
 .list-page .job-log .lvl { color: var(--faint); }

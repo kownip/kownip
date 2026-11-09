@@ -1,0 +1,9 @@
+:where(html[data-app="admin"]) {
+/* The live log panel: a status line and filters above the same one-line-per-entry list the job page uses. */
+.live-log-bar { display: flex; align-items: center; gap: 10px; margin-bottom: 10px; flex-wrap: wrap; }
+.live-log-status { margin-right: auto; color: var(--muted); font-size: var(--fs-sm); }
+.live-log-status[data-status='live'] { color: var(--text); }
+.live-log-status[data-status='failed'] { color: var(--pill-negative-ink); }
+.live-log-bar select { font: inherit; font-size: var(--fs-sm); color: var(--text); }
+.live-log .job-log .task { display: inline-block; margin-right: 8px; color: var(--faint); font-family: var(--mono); }
+}

@@ -22,7 +22,7 @@ let items: Record<string, unknown>[]
 beforeEach(() => {
   localStorage.clear()
   items = [
-    setting({ key: 'MOSS_JOB_CONCURRENCY', value: 2, default: 2, minimum: 1, description: 'Jobs that run at once.' }),
+    setting({ key: 'MOSS_TASK_WORKERS', value: 2, default: 2, minimum: 0, description: 'Background tasks that run at once; zero selects automatically.' }),
     setting({ key: 'MOSS_LOG_LEVEL', type: 'enum', value: 'info', default: 'info', options: ['debug', 'info', 'warn', 'error'] }),
     setting({ key: 'MOSS_DATA_DIR', type: 'path', value: 'data', writable: false }),
     setting({ key: 'MOSS_TMDB_API_KEY', type: 'secret', set: true, writable: false }),
@@ -48,21 +48,23 @@ function mount(handler: (url: string, init?: RequestInit) => Response, path = '/
 }
 
 const openMaintenance = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Maintenance' }))
+const openTasks = async () => fireEvent.click(await screen.findByRole('tab', { name: 'Tasks' }))
 
 test('shows one area at a time under tabs, with secrets and read-only rows', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Playback', 'Metadata', 'Transcoding', 'Server', 'Maintenance'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Playback', 'Metadata', 'Tasks', 'Transcoding', 'Server', 'Maintenance'])
   fireEvent.click(screen.getByRole('tab', { name: 'Server' }))
   expect(screen.getByText('Data folder')).toBeTruthy()
   expect(screen.getByText('data')).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Data folder' })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
   expect(screen.getByText('Configured')).toBeTruthy()
+  await openTasks()
+  expect(screen.getByText('Background workers')).toBeTruthy()
   // a key KOW has no area for still shows, under Maintenance, with a label made from its name
   await openMaintenance()
-  expect(screen.getByText('Job concurrency')).toBeTruthy()
   expect(screen.getByText('Log level')).toBeTruthy()
   expect(screen.getByText('New thing')).toBeTruthy()
 })
@@ -137,15 +139,15 @@ test('arrow keys move between tabs', async () => {
   expect(screen.getByRole('tab', { name: 'Playback' }).getAttribute('aria-selected')).toBe('true')
 })
 
-test('a value below the minimum is refused before moss is asked', async () => {
+test('a negative worker count is refused before moss is asked', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   const fetcher = vi.fn(() => json({ items }))
   mount(fetcher)
-  await openMaintenance()
-  const input = await screen.findByRole('textbox', { name: 'Job concurrency' })
-  fireEvent.change(input, { target: { value: '0' } })
+  await openTasks()
+  const input = await screen.findByRole('textbox', { name: 'Background workers' })
+  fireEvent.change(input, { target: { value: '-1' } })
   fireEvent.blur(input)
-  expect(await screen.findByText('Must be at least 1.')).toBeTruthy()
+  expect(await screen.findByText('Enter a whole number.')).toBeTruthy()
   expect(fetcher).toHaveBeenCalledTimes(1)
 })
 
@@ -159,15 +161,15 @@ test('a valid change is sent alone, then shown as saved with a reset', async () 
     }
     return json({ items })
   })
-  await openMaintenance()
-  const input = await screen.findByRole('textbox', { name: 'Job concurrency' })
+  await openTasks()
+  const input = await screen.findByRole('textbox', { name: 'Background workers' })
   fireEvent.change(input, { target: { value: '4' } })
   fireEvent.blur(input)
-  await waitFor(() => expect(patched).toEqual({ MOSS_JOB_CONCURRENCY: 4 }))
+  await waitFor(() => expect(patched).toEqual({ MOSS_TASK_WORKERS: 4 }))
   expect(await screen.findByText('Saved')).toBeTruthy()
   expect(screen.getByText('Set in KOW')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Reset' }))
-  await waitFor(() => expect(patched).toEqual({ MOSS_JOB_CONCURRENCY: null }))
+  await waitFor(() => expect(patched).toEqual({ MOSS_TASK_WORKERS: null }))
 })
 
 test('an enum saves when a choice is picked', async () => {
@@ -186,11 +188,11 @@ test("moss's reason for refusing a value is shown on the row", async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount((_url, init) =>
     init?.method === 'PATCH'
-      ? json({ error: { code: 'invalid_value', message: 'no', details: { key: 'MOSS_JOB_CONCURRENCY', reason: 'too many for this disk' } } }, 400)
+      ? json({ error: { code: 'invalid_value', message: 'no', details: { key: 'MOSS_TASK_WORKERS', reason: 'too many for this disk' } } }, 400)
       : json({ items }),
   )
-  await openMaintenance()
-  const input = await screen.findByRole('textbox', { name: 'Job concurrency' })
+  await openTasks()
+  const input = await screen.findByRole('textbox', { name: 'Background workers' })
   fireEvent.change(input, { target: { value: '9' } })
   fireEvent.blur(input)
   expect(await screen.findByText('too many for this disk')).toBeTruthy()
@@ -203,8 +205,8 @@ test('a loopback refusal explains where to change settings', async () => {
       ? json({ error: { code: 'loopback_only', message: 'no' } }, 403)
       : json({ items }),
   )
-  await openMaintenance()
-  const input = await screen.findByRole('textbox', { name: 'Job concurrency' })
+  await openTasks()
+  const input = await screen.findByRole('textbox', { name: 'Background workers' })
   fireEvent.change(input, { target: { value: '3' } })
   fireEvent.blur(input)
   expect(await screen.findByText(/only accepts changes from the machine it runs on/)).toBeTruthy()

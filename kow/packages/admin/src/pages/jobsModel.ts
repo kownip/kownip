@@ -7,6 +7,10 @@ export interface JobRow {
   library: Library | undefined
 }
 
+/** A finished job can run again; a scan or metadata job needs its library to still exist. */
+export const canRerun = (row: JobRow): boolean =>
+  !['queued', 'running', 'paused'].includes(row.job.state) && (row.job.kind === 'reindex' || row.library !== undefined)
+
 export const KIND_WORD: Record<Job['kind'], string> = { scan: 'Scan', metadata: 'Metadata', reindex: 'Search reindex' }
 
 /** Every state a job presents as. */
@@ -109,3 +113,39 @@ export function resultSummary(job: Job): string | undefined {
 }
 
 export type JobSortKey = 'job' | 'kind' | 'started' | 'elapsed' | 'state'
+
+/** Where a job's progress stands, in words and, once there is a count, a bar. */
+export interface ProgressView {
+  /** "Walking files · 120 found". */
+  text: string
+  /** Set from the task counters (scan probing, metadata); the walk knows no total, so it has none. */
+  bar?: { done: number; total: number }
+}
+
+/** A running job's progress. A scan is first the walk (words and a found count, no bar), then its task counters;
+    a metadata job reports its own done and total. `undefined` before the job has reported anything. */
+export function progressView(job: Job): ProgressView | undefined {
+  const p = job.progress
+  const t = job.tasks
+  if (p && 'phase' in p) {
+    if (p.phase === 'walking') return { text: `Walking files · ${num(p.found)} found` }
+    if (p.phase === 'cleaning') return { text: `Cleaning up · ${num(p.found)} files found` }
+  }
+  if (p && 'total' in p) return p.total > 0 ? { text: `${num(p.done)} of ${num(p.total)} matched`, bar: { done: p.done, total: p.total } } : { text: 'Matching metadata' }
+  if (job.kind === 'scan' && t.total > 0) {
+    const failed = t.failed > 0 ? ` · ${num(t.failed)} failed` : ''
+    return { text: `Probing · ${num(t.done)} of ${num(t.total)} done${failed}`, bar: { done: t.done, total: t.total } }
+  }
+  if (t.total > 0) return { text: `${num(t.done)} of ${num(t.total)} tasks done`, bar: { done: t.done, total: t.total } }
+  return undefined
+}
+
+/** How a priority reads. `requested` is what an admin asked for. */
+export const PRIORITY_LABEL: Record<Job['priority'], string> = {
+  requested: 'Requested',
+  normal: 'Normal',
+  background: 'Background',
+  idle: 'Idle',
+}
+/** Highest first, the order the queue view lists them in. */
+export const PRIORITIES: Job['priority'][] = ['requested', 'normal', 'background', 'idle']

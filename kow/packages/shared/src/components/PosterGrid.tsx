@@ -1,4 +1,4 @@
-import { useState } from 'react'
+import { useState, type ReactNode } from 'react'
 import { getConfig } from '../config'
 import './PosterGrid.css'
 
@@ -32,7 +32,7 @@ function Poster({ item }: { item: PosterItem }) {
 
 /** The items of a library as a wall of posters, in the order given. The grid fills the page's width; a phone
     shows two across. Cards are not links yet: moss items have no page in KOW. */
-export function PosterGrid({ items, label }: { items: PosterItem[]; label: string }) {
+export function PosterGrid({ items, label, action }: { items: PosterItem[]; label: string; action?: (item: PosterItem) => ReactNode }) {
   return (
     <ul className="poster-grid" aria-label={label}>
       {items.map((item) => (
@@ -40,6 +40,7 @@ export function PosterGrid({ items, label }: { items: PosterItem[]; label: strin
           <Poster item={item} />
           <span className="poster-title" title={item.title}>{item.title}</span>
           {item.detail && <span className="poster-detail" title={item.detail}>{item.detail}</span>}
+          {action?.(item)}
         </li>
       ))}
     </ul>

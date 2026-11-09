@@ -1,12 +1,12 @@
 import { SkeletonBar, ErrorIcon } from '@kow/shared'
 import type { ReactNode } from 'react'
-import type { Job, Library } from '../api/client'
+import type { Job, Library, LibraryFileState } from '../api/client'
+import { useLibraryFiles, useRetryTask } from '../api/hooks'
 import { ProgressBar } from '../components/ProgressBar'
 import { JobPill, RunPill } from './LibraryStatus'
-import { jobStart } from './jobsModel'
+import { jobStart, progressView } from './jobsModel'
 import { duration, hm, isMetadataResult, isScanResult, KIND_LABEL, when } from './librariesModel'
 
-const num = (n: number) => n.toLocaleString('en-GB')
 
 function PanelHead({ id, title, meta }: { id: string; title: string; meta?: string }) {
   return (
@@ -17,11 +17,31 @@ function PanelHead({ id, title, meta }: { id: string; title: string; meta?: stri
   )
 }
 
-const PHASE: Record<string, string> = {
-  walking: 'Walking files',
-  indexing: 'Indexing',
-  probing: 'Probing files',
-  cleaning: 'Cleaning up',
+function LibraryFileList({ libraryId, state }: { libraryId: string; state: LibraryFileState }) {
+  const files = useLibraryFiles(libraryId, state)
+  const retry = useRetryTask()
+  const label = state === 'failed' ? 'Failed files' : 'Unprobed files'
+  return (
+    <div className="act-files">
+      <h3 className="act-sub">{label} {files.total !== undefined && <span className="act-count">{files.total}</span>}</h3>
+      {state === 'unprobed' && <p className="note">Includes files whose probe failed.</p>}
+      {files.query.isPending && <p role="status">Loading {label.toLowerCase()}…</p>}
+      {files.query.isError && <p role="alert">Couldn't load {label.toLowerCase()}. <button className="btn" type="button" onClick={() => void files.query.refetch()}>Retry</button></p>}
+      {files.query.data && (files.items.length === 0 ? <p className="empty">No {label.toLowerCase()}.</p> : <ul aria-label={label}>
+        {files.items.map((file) => <li key={file.id} className="nest frow" data-material="well">
+          <span className="p mono" title={file.path}>{file.path}</span>
+          {file.error && <span className="m">{file.error}</span>}
+          {state === 'failed' && file.task_id && <button className="btn" type="button" disabled={retry.isPending} onClick={() => retry.mutate(file.task_id!)}>Retry probe</button>}
+        </li>)}
+      </ul>)}
+      {files.moreError && <p role="alert">Couldn't load more {label.toLowerCase()}.</p>}
+      {files.hasMore && <button className="btn" type="button" aria-label={`Show more ${label.toLowerCase()}`} disabled={files.loadingMore} onClick={() => void files.more()}>Show more</button>}
+    </div>
+  )
+}
+
+function LibraryFileStates({ libraryId }: { libraryId: string }) {
+  return <><LibraryFileList libraryId={libraryId} state="unprobed" /><LibraryFileList libraryId={libraryId} state="failed" /></>
 }
 
 function jobName(j: Job, libs: Library[]) {
@@ -32,24 +52,13 @@ function jobName(j: Job, libs: Library[]) {
 /** One job, in the shape both panels use. `state` adds the finished job's pill, as Activity needs. */
 function JobRow({ job, name, now, state = false }: { job: Job; name: string; now: Date; state?: boolean }) {
   if (job.state === 'running') {
-    const p = job.progress
-    let phase = 'Starting'
+    const v = progressView(job)
+    const phase = v ? v.text.split(' · ')[0] : 'Starting'
     let detail: ReactNode = null
-    if (p && 'phase' in p) {
-      phase = PHASE[p.phase] ?? 'Working'
-      detail = <div className="bar-l"><span>{num(p.found)} files found · {num(p.probed)} of {num(p.to_probe)} probed</span></div>
-    } else if (p && 'total' in p) {
-      phase = 'Matching metadata'
-      detail = (
-        <ProgressBar
-          key={job.id}
-          done={p.done}
-          total={p.total}
-          label={name}
-          text={<span>{num(p.done)} of {num(p.total)} matched</span>}
-          decimals={1}
-        />
-      )
+    if (v?.bar) {
+      detail = <ProgressBar key={job.id} done={v.bar.done} total={v.bar.total} label={name} text={<span>{v.text}</span>} decimals={1} />
+    } else if (v) {
+      detail = <div className="bar-l"><span>{v.text}</span></div>
     }
     return (
       <div className="nest jrow" data-material="well">
@@ -133,6 +142,7 @@ export function ActivityPanel({
       <section className="panel activity" aria-labelledby="activity-h">
         <PanelHead id="activity-h" title="Activity" />
         <div className="empty" role="status">Activity is not loaded.</div>
+        <LibraryFileStates key={library.id} libraryId={library.id} />
       </section>
     )
   }
@@ -143,8 +153,7 @@ export function ActivityPanel({
   const recent = events?.slice(0, ACTIVE_CAP) ?? []
   const result = scan?.result
   const failed = isScanResult(result) ? result.failed : []
-  // The scan call and the jobs list can disagree across a restart; either is enough to talk about
-  // the last scan, and moss's `last_scan_at` is the page's own truth for "scanned at least once".
+  // Job history can be pruned; last_scan_at remains the library's record of a scan.
   const hasScan = scan !== undefined || library.last_scan_at !== undefined
   const showFiles = (events?.length ?? 0) > 0 || hasScan
   const meta = events?.length
@@ -176,7 +185,7 @@ export function ActivityPanel({
       {showFiles && (
         <div className="act-files">
           <h3 className="act-sub" id="activity-files-h">
-            Failed files <span className="act-count">{failed.length}</span>
+            Last scan failures <span className="act-count">{failed.length}</span>
           </h3>
           <div role="group" aria-labelledby="activity-files-h">
             {failed.length ? (
@@ -201,6 +210,7 @@ export function ActivityPanel({
           </div>
         </div>
       )}
+      <LibraryFileStates key={library.id} libraryId={library.id} />
     </section>
   )
 }
@@ -262,8 +272,7 @@ export function JobsPanel({
   const done = jobs.filter((j) => j.state !== 'running')
   const order = [...running, ...done]
   const list = order.slice(0, CAP)
-  // moss keeps jobs in memory, so an empty list after a restart is not "nothing ever ran" (API.md)
-  const note = 'moss keeps jobs in memory, so this list is empty after a restart.'
+  const note = 'Job history is kept according to the server’s retention settings.'
   return (
     <section className="panel jobs" aria-labelledby="jobs-h">
       <PanelHead id="jobs-h" title="Jobs" meta={`${running.length} running`} />

@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useToast, ApiError } from '@kow/shared'
-import { type Library, type Title, type TitlesPage, cancelJob, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 
@@ -84,16 +84,19 @@ export function useJobs() {
   return useQuery({ queryKey: ['jobs'], queryFn: listJobs, refetchInterval: refresh })
 }
 
-/** One job by id, polled while it runs and left alone once it ends. */
+/** One job by id, polled while it is queued, running or paused and left alone once it ends. */
 export function useJob(jobId: string | undefined) {
   const refresh = useRefreshInterval()
   return useQuery({
     queryKey: ['job', jobId],
     queryFn: () => getJob(jobId ?? ''),
     enabled: jobId !== undefined,
-    refetchInterval: (query) => (query.state.data?.state === 'running' ? refresh : false),
+    refetchInterval: (query) => (isActiveState(query.state.data?.state) ? refresh : false),
   })
 }
+
+/** A job that is still going to change: queued, running or paused. */
+export const isActiveState = (state: string | undefined) => state === 'queued' || state === 'running' || state === 'paused'
 
 /** One job's log. It refetches while the job runs, and once more when it stops, so the last lines land. */
 export function useJobLogs(jobId: string | undefined, running: boolean) {
@@ -158,18 +161,20 @@ export function useDashboard() {
   return useQuery({ queryKey: ['dashboard'], queryFn: getDashboard, refetchInterval: refresh })
 }
 
-type MutationOp = 'scan' | 'metadata' | 'cancel' | 'update' | 'delete'
+type MutationOp = 'scan' | 'metadata' | 'cancel' | 'update' | 'delete' | 'promote' | 'retry' | 'title'
 
 /** What a failed library or job call means, chosen by `code` and never by the message (API.md). */
 export function mutationMessage(error: unknown, op: MutationOp): string {
   if (error instanceof ApiError) {
     switch (error.code) {
-      case 'already_running':
-        return op === 'metadata'
-          ? 'A metadata refresh is already running for this library.'
-          : 'A scan is already running for this library.'
       case 'not_running':
-        return 'That job has already stopped.'
+        return op === 'promote' ? 'That job has already finished.' : 'That job has already stopped.'
+      case 'not_failed':
+        return 'That task is not failed any more.'
+      case 'job_inactive':
+        return 'Its job was canceled or failed, so the task cannot run again.'
+      case 'not_in_library':
+        return 'No library holds this title, so there is nothing to refresh.'
       case 'library_busy':
         return 'A job is running for this library. Cancel it before removing the library.'
       case 'invalid_name':
@@ -179,7 +184,11 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
       case 'not_found':
         return op === 'delete'
           ? 'That library no longer exists.'
-          : 'moss could not find that library or job.'
+          : op === 'title'
+            ? 'moss has no stored record for that title.'
+            : op === 'retry'
+              ? 'That task is gone. moss deletes a task once it succeeds.'
+              : 'moss could not find that library or job.'
       case 'files_not_writable':
         return "Kownip can't delete files in that folder. Remove the library without deleting its files."
       case 'unsafe_root':
@@ -200,13 +209,19 @@ function invalidateLibraryData(queryClient: QueryClient, libraryId: string) {
   void queryClient.invalidateQueries({ queryKey: ['scan', libraryId] })
 }
 
+/** What a start route's 202 says. `promoted` means a job of that kind was already active and was raised, not
+    duplicated. */
+export const ALREADY_RUNNING = 'Already running, moved to the front.'
+export const startedToast = (started: string, job: Pick<JobStarted, 'promoted'> | undefined) =>
+  job?.promoted ? ALREADY_RUNNING : started
+
 export function useScanLibrary() {
   const queryClient = useQueryClient()
   const toast = useToast()
   return useMutation({
     mutationFn: scanLibrary,
-    onSuccess: (_job, libraryId) => {
-      toast('Scan started.')
+    onSuccess: (started, libraryId) => {
+      toast(startedToast('Scan started.', started))
       invalidateLibraryData(queryClient, libraryId)
     },
     onError: (error) => toast(mutationMessage(error, 'scan')),
@@ -219,8 +234,9 @@ export function useScanAllLibraries() {
   const toast = useToast()
   return useMutation({
     mutationFn: (libraryIds: string[]) => Promise.all(libraryIds.map(scanLibrary)),
-    onSuccess: (_jobs, libraryIds) => {
-      toast('Scanning all libraries.')
+    onSuccess: (jobs, libraryIds) => {
+      const moved = jobs.filter((j) => j.promoted).length
+      toast(moved > 0 ? `Scanning all libraries. ${moved} already running, moved to the front.` : 'Scanning all libraries.')
       void queryClient.invalidateQueries({ queryKey: ['libraries'] })
       void queryClient.invalidateQueries({ queryKey: ['jobs'] })
       for (const id of libraryIds) void queryClient.invalidateQueries({ queryKey: ['scan', id] })
@@ -234,11 +250,28 @@ export function useRefreshLibraryMetadata() {
   const toast = useToast()
   return useMutation({
     mutationFn: refreshLibraryMetadata,
-    onSuccess: (_job, libraryId) => {
-      toast('Metadata refresh started.')
+    onSuccess: (started, libraryId) => {
+      toast(startedToast('Metadata refresh started.', started))
       invalidateLibraryData(queryClient, libraryId)
     },
     onError: (error) => toast(mutationMessage(error, 'metadata')),
+  })
+}
+
+/** "Re-run job": starts the same work again. A scan or metadata job goes back to its library (`key`), a reindex
+    to the search index. moss answers with a new job, or raises the one already active (`promoted`). */
+export function useRerunJob() {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: (job: Pick<Job, 'kind' | 'key'>) =>
+      job.kind === 'scan' ? scanLibrary(job.key) : job.kind === 'metadata' ? refreshLibraryMetadata(job.key) : reindexSearch(),
+    onSuccess: (started, job) => {
+      toast(startedToast(job.kind === 'scan' ? 'Scan started.' : job.kind === 'metadata' ? 'Metadata refresh started.' : 'Search reindex started.', started))
+      if (job.kind === 'reindex') void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      else invalidateLibraryData(queryClient, job.key)
+    },
+    onError: (error) => toast(mutationMessage(error, 'scan')),
   })
 }
 
@@ -310,16 +343,21 @@ export interface BulkFailure {
 export interface BulkOutcome {
   ok: string[]
   failed: BulkFailure[]
+  /** How many of the `ok` starts joined a job that was already active, and raised it. */
+  promoted: number
 }
 
 /** Wait for every call, then split the settled results. One failure never stops the others. */
 async function bulkAll(ids: string[], call: (id: string) => Promise<unknown>): Promise<BulkOutcome> {
   const results = await Promise.allSettled(ids.map((id) => call(id)))
-  const outcome: BulkOutcome = { ok: [], failed: [] }
+  const outcome: BulkOutcome = { ok: [], failed: [], promoted: 0 }
   results.forEach((result, index) => {
     const id = ids[index]
     if (id === undefined) return
-    if (result.status === 'fulfilled') outcome.ok.push(id)
+    if (result.status === 'fulfilled') {
+      outcome.ok.push(id)
+      if ((result.value as { promoted?: boolean } | undefined)?.promoted) outcome.promoted += 1
+    }
     else outcome.failed.push({ id, error: result.reason })
   })
   return outcome
@@ -343,7 +381,8 @@ function batchToast(outcome: BulkOutcome, op: 'scan' | 'metadata' | 'delete'): s
       : op === 'metadata'
         ? `Metadata refresh started for ${libraries(done)}.`
         : `Removed ${libraries(done)}.`
-  if (outcome.failed.length === 0) return head
+  const moved = outcome.promoted > 0 ? ` ${outcome.promoted} already running, moved to the front.` : ''
+  if (outcome.failed.length === 0) return head + moved
   const reasons = new Map<string, number>()
   for (const failure of outcome.failed) {
     const message = mutationMessage(failure.error, op)
@@ -352,7 +391,7 @@ function batchToast(outcome: BulkOutcome, op: 'scan' | 'metadata' | 'delete'): s
   const tail = [...reasons]
     .map(([message, count]) => `${libraries(count)} failed: ${message}`)
     .join(' ')
-  return done === 0 ? tail : `${head} ${tail}`
+  return done === 0 ? tail : `${head}${moved} ${tail}`
 }
 
 /** Scan a selection. One toast for the batch, never one per library. */
@@ -405,5 +444,126 @@ export function usePatchSettings() {
   return useMutation({
     mutationFn: patchSettings,
     onSuccess: (settings) => queryClient.setQueryData(['settings'], settings),
+  })
+}
+
+/** A job's failed tasks (the only ones moss keeps), refetched while the job is active. */
+export function useJobTasks(jobId: string | undefined, active: boolean) {
+  const refresh = useRefreshInterval()
+  return useQuery({
+    queryKey: ['job-tasks', jobId, 'failed'],
+    queryFn: () => listJobTasks(jobId ?? '', 'failed'),
+    enabled: jobId !== undefined,
+    refetchInterval: active ? refresh : false,
+  })
+}
+
+/** One task. moss deletes a task once it succeeds, so a 404 means it finished or never existed. */
+export function useTask(taskId: string | undefined) {
+  const refresh = useRefreshInterval()
+  return useQuery({
+    queryKey: ['task', taskId],
+    queryFn: () => getTask(taskId ?? ''),
+    enabled: taskId !== undefined,
+    retry: false,
+    refetchInterval: (query) => (query.state.data && query.state.data.state !== 'failed' ? refresh : false),
+  })
+}
+
+/** "Run now": raise a job to `requested`. */
+export function usePromoteJob() {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: promoteJob,
+    onSuccess: (job) => {
+      toast('Moved to the front.')
+      void queryClient.setQueryData(['job', job.id], job)
+      void queryClient.invalidateQueries({ queryKey: ['jobs'] })
+      void queryClient.invalidateQueries({ queryKey: ['queue'] })
+    },
+    onError: (error) => toast(mutationMessage(error, 'promote')),
+  })
+}
+
+/** Retry a failed task at `requested`; its job's counters and task list refetch. */
+export function useRetryTask() {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: retryTask,
+    onSuccess: (task) => {
+      toast('Task queued again.')
+      void queryClient.invalidateQueries({ queryKey: ['job-tasks'] })
+      void queryClient.invalidateQueries({ queryKey: ['task', task.id] })
+      void queryClient.invalidateQueries({ queryKey: ['library-files'] })
+      void queryClient.invalidateQueries({ queryKey: ['job'] })
+      void queryClient.invalidateQueries({ queryKey: ['queue'] })
+    },
+    onError: (error) => toast(mutationMessage(error, 'retry')),
+  })
+}
+
+/** The scheduler's lanes and queue depth, polled. */
+export function useQueue(enabled = true) {
+  const refresh = useRefreshInterval()
+  return useQuery({ queryKey: ['queue'], queryFn: getQueue, refetchInterval: refresh, enabled })
+}
+
+/** A library's files with no probe result, one page at a time; `more` appends the next page. */
+export function useLibraryFiles(libraryId: string | undefined, state: LibraryFileState) {
+  const queryClient = useQueryClient()
+  const key = ['library-files', libraryId, state]
+  const first = useQuery({
+    queryKey: key,
+    queryFn: () => listLibraryFiles(libraryId ?? '', { state }),
+    enabled: libraryId !== undefined,
+  })
+  const [extra, setExtra] = useState<{ scope: string; pages: LibraryFiles[]; busy: boolean; error: boolean }>({ scope: '', pages: [], busy: false, error: false })
+  const scope = `${libraryId}|${state}|${first.dataUpdatedAt}`
+  const pages = extra.scope === scope ? extra.pages : []
+  const last = pages.length ? pages[pages.length - 1] : first.data
+  const items = [...(first.data?.items ?? []), ...pages.flatMap((p) => p.items)]
+  return {
+    query: first,
+    items,
+    total: first.data?.total,
+    hasMore: !!last?.next_after,
+    loadingMore: extra.scope === scope && extra.busy,
+    moreError: extra.scope === scope && extra.error,
+    more: async () => {
+      if (!libraryId || !last?.next_after) return
+      setExtra({ scope, pages, busy: true, error: false })
+      try {
+        const next = await queryClient.fetchQuery({
+          queryKey: [...key, last.next_after],
+          queryFn: () => listLibraryFiles(libraryId, { state, after: last.next_after }),
+          staleTime: 0,
+        })
+        setExtra({ scope, pages: [...pages, next], busy: false, error: false })
+      } catch {
+        setExtra({ scope, pages, busy: false, error: true })
+      }
+    },
+  }
+}
+
+/** One title's stored provider record. */
+export function useTitleMetadata(id: string | undefined) {
+  return useQuery({ queryKey: ['title-metadata', id], queryFn: () => getTitleMetadata(id ?? ''), enabled: id !== undefined, retry: false })
+}
+
+/** Refresh one title now: moss queues a task per movie or series that uses the record. */
+export function useRefreshTitle() {
+  const queryClient = useQueryClient()
+  const toast = useToast()
+  return useMutation({
+    mutationFn: refreshTitleMetadata,
+    onSuccess: ({ queued }, id) => {
+      toast(queued === 1 ? 'Refresh queued.' : `Refresh queued for ${queued} titles.`)
+      void queryClient.invalidateQueries({ queryKey: ['queue'] })
+      void queryClient.invalidateQueries({ queryKey: ['title-metadata', id] })
+    },
+    onError: (error) => toast(mutationMessage(error, 'title')),
   })
 }

@@ -20,6 +20,18 @@ export type ActivityList = OkJson<paths['/api/v1/activity']['get']>
 export type Job = components['schemas']['Job']
 export type JobLogs = components['schemas']['JobLogs']
 export type JobLogEntry = components['schemas']['JobLogEntry']
+/** A start route's answer: the job, plus whether an active job of the same kind and key was raised instead. */
+export type JobStarted = components['schemas']['JobStarted']
+export type Task = components['schemas']['Task']
+export type TaskState = Task['state']
+export type Priority = Job['priority']
+export type Queue = components['schemas']['Queue']
+export type QueueLane = Queue['lanes'][number]
+export type LiveLogEntry = components['schemas']['LiveLogEntry']
+export type LibraryFile = components['schemas']['LibraryFile']
+export type LibraryFileState = LibraryFile['state']
+export type TitleMetadata = components['schemas']['TitleMetadata']
+export interface LibraryFiles { items: LibraryFile[]; total: number; next_after?: string }
 export type ActivityEvent = components['schemas']['ActivityEvent']
 export type Dashboard = components['schemas']['Dashboard']
 /* A library's titles (`listTitles` in moss 0.17). The pinned spec predates it and still has the separate movie and
@@ -27,6 +39,7 @@ export type Dashboard = components['schemas']['Dashboard']
    types when the pin moves. */
 export interface TitleBase {
   id: string
+  metadata_id: string | null
   title: string
   year?: number
   content_rating?: string
@@ -92,11 +105,36 @@ export const importLibraries = (input: LibraryImport) =>
 export const listJobs = () => request<JobList>('/api/v1/jobs')
 export const getJob = (id: string) => request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}`)
 export const scanLibrary = (id: string) =>
-  request<Job>(`/api/v1/libraries/${encodeURIComponent(id)}/scan`, { method: 'POST' })
+  request<JobStarted>(`/api/v1/libraries/${encodeURIComponent(id)}/scan`, { method: 'POST' })
 export const refreshLibraryMetadata = (id: string) =>
-  request<Job>(`/api/v1/libraries/${encodeURIComponent(id)}/metadata/refresh`, { method: 'POST' })
+  request<JobStarted>(`/api/v1/libraries/${encodeURIComponent(id)}/metadata/refresh`, { method: 'POST' })
+/** Rebuilds the search index: a job of kind `reindex`, key `search`. */
+export const reindexSearch = () => request<JobStarted>('/api/v1/admin/search/reindex', { method: 'POST' })
 export const cancelJob = (id: string) =>
   request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}/cancel`, { method: 'POST' })
+/** "Run now": raises a queued, running or paused job to `requested`. Only ever raises. */
+export const promoteJob = (id: string) =>
+  request<Job>(`/api/v1/jobs/${encodeURIComponent(id)}/promote`, { method: 'POST', body: { priority: 'requested' } })
+/** A job's stored tasks in one state; moss deletes a task that succeeded, so `failed` is the useful one. */
+export const listJobTasks = (id: string, state: TaskState = 'failed', limit = 100) =>
+  request<{ items: Task[] }>(`/api/v1/jobs/${encodeURIComponent(id)}/tasks?state=${state}&limit=${limit}`)
+export const getTask = (id: string) => request<Task>(`/api/v1/tasks/${encodeURIComponent(id)}`)
+/** Puts a failed task back in the queue at `requested`, attempts reset. */
+export const retryTask = (id: string) =>
+  request<Task>(`/api/v1/tasks/${encodeURIComponent(id)}/retry`, { method: 'POST' })
+/** The scheduler's lanes (used and size) and the tasks waiting at each priority. */
+export const getQueue = () => request<Queue>('/api/v1/admin/queue')
+/** One title's stored provider record. `id` is the metadata id, not a movie or series id. */
+export const getTitleMetadata = (id: string) => request<TitleMetadata>(`/api/v1/metadata/${encodeURIComponent(id)}`)
+/** Queues a refresh task for each movie or series that uses the stored record. */
+export const refreshTitleMetadata = (id: string) =>
+  request<{ queued: number }>(`/api/v1/metadata/${encodeURIComponent(id)}/refresh`, { method: 'POST' })
+/** A library's files that have no probe result (`unprobed`, which includes the failed) or only the failed ones. */
+export function listLibraryFiles(id: string, q: { state?: LibraryFileState; after?: string; limit?: number } = {}) {
+  const params = new URLSearchParams({ state: q.state ?? 'unprobed', limit: String(q.limit ?? 100) })
+  if (q.after) params.set('after', q.after)
+  return request<LibraryFiles>(`/api/v1/libraries/${encodeURIComponent(id)}/files?${params}`)
+}
 /** A job's log ring, oldest first. `limit` is moss's maximum (500); a job's log is bounded by it. */
 export const getJobLogs = (id: string, q: { after?: number; limit?: number } = {}) =>
   request<JobLogs>(`/api/v1/jobs/${encodeURIComponent(id)}/logs?after=${q.after ?? 0}&limit=${q.limit ?? 500}`)

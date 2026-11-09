@@ -11,6 +11,7 @@ import {
   useLibraries,
   useLibraryTitles,
   useRefreshLibraryMetadata,
+  useRefreshTitle,
   useScanLibrary,
   type TitlePageSize,
 } from '../api/hooks'
@@ -70,6 +71,7 @@ export function LibraryItems() {
   const itemsQ = pager.query
   const scan = useScanLibrary()
   const refresh = useRefreshLibraryMetadata()
+  const refreshTitle = useRefreshTitle()
   const root = useRef<HTMLDivElement>(null)
   const [confirm, setConfirm] = useState<PendingConfirm>(null)
   const [confirmError, setConfirmError] = useState<string | null>(null)
@@ -186,7 +188,22 @@ export function LibraryItems() {
               {search ? `No ${noun} match "${search}".` : `This library has no ${noun} yet. Scan it to find some.`}
             </p>
           )}
-          {library && items.length > 0 && <PosterGrid label={`${library.name} ${noun}`} items={items.map(posterOf)} />}
+          {library && items.length > 0 && <PosterGrid
+            label={`${library.name} ${noun}`}
+            items={items.map(posterOf)}
+            action={(poster) => {
+              const title = items.find((item) => item.id === poster.id)
+              const metadataID = title?.metadata_id
+              return <button
+                className="btn"
+                type="button"
+                aria-label={`Refresh metadata for ${poster.title}`}
+                title={metadataID ? 'Refresh metadata' : 'No linked metadata to refresh'}
+                disabled={!metadataID || refreshTitle.isPending}
+                onClick={() => { if (metadataID) refreshTitle.mutate(metadataID) }}
+              >Refresh metadata</button>
+            }}
+          />}
           {!failed && library && items.length > 0 && (
             <div className="pager-row">
               <Pagination
