@@ -396,6 +396,17 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 		}
 	}
 
+	// The engine can remux more than a client can decode (HEVC into fMP4, say), so a
+	// remux it accepts is not proof the client plays it. When a selected track is
+	// outside the profile's codecs, transcode first; if that is refused, the remux
+	// below is still tried, as it was before.
+	if !transcodeTried && !tracksFitProfile(info.Tracks, video, audio, profile) {
+		transcodeTried = true
+		if sel, ok := tryTranscode(TranscodeReasonCodecUnsupported); ok {
+			return sel, nil
+		}
+	}
+
 	for _, combo := range targetOrder {
 		if !profileAllows(profile, combo.protocol, combo.packager) {
 			continue
@@ -801,6 +812,26 @@ func verdictReasons(tracks []vodengine.Track, verdict vodengine.Verdict) []Unava
 		})
 	}
 	return out
+}
+
+// tracksFitProfile reports whether the selected video and audio tracks are in the
+// codecs the profile lists. An empty list filters nothing, and track 0 means none
+// was selected.
+func tracksFitProfile(tracks []vodengine.Track, video, audio int, profile ClientProfile) bool {
+	for i := range tracks {
+		t := &tracks[i]
+		switch {
+		case t.Type == vodengine.TrackVideo && t.Number == video:
+			if !codecAllowed(t, profile.VideoCodecs) {
+				return false
+			}
+		case t.Type == vodengine.TrackAudio && t.Number == audio:
+			if !codecAllowed(t, profile.AudioCodecs) {
+				return false
+			}
+		}
+	}
+	return true
 }
 
 // codecAllowed matches either the RFC 6381 Codec or the short CodecName, so a
