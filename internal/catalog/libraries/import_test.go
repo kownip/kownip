@@ -168,7 +168,9 @@ func TestDetectShape(t *testing.T) {
 		"Films/Heat/Heat.mkv", "Films/Alien/Alien.mkv", "Films/Se7en/Se7en.mkv",
 		"TV/Lupin/Season 1/e.mkv", "TV/Rome/Season 1/e.mkv", "TV/Dexter/Season 1/e.mkv",
 		"Show/Season 1/e.mkv", "Show/Season 2/e.mkv",
-		"Empty/")
+		"Empty/",
+		"Mixed/Movies/Heat/Heat.mkv", "Mixed/Movies/Alien/Alien.mkv", "Mixed/TV/Lupin/Season 1/e.mkv", "Mixed/TV/Rome/Season 1/e.mkv",
+		"Mixed/Loose/a.mkv", "Mixed/Loose/b.mkv", "Mixed/Loose/c.mkv")
 	cases := []struct{ dir, shape, kind string }{
 		{"Media", ShapeCollection, "shows"},
 		{"OnlyMovies", ShapeCollection, "shows"},
@@ -176,6 +178,7 @@ func TestDetectShape(t *testing.T) {
 		{"TV", ShapeLibrary, "shows"},
 		{"Show", ShapeLibrary, "shows"},
 		{"Empty", ShapeEmpty, ""},
+		{"Mixed", ShapeCollection, ""},
 	}
 	for _, c := range cases {
 		b := detect(t, ts, filepath.Join(root, c.dir))
@@ -191,6 +194,13 @@ func TestDetectShape(t *testing.T) {
 		items := b["items"].([]any)
 		if (c.shape == ShapeCollection) != (len(items) > 0) {
 			t.Errorf("%s items = %v", c.dir, items)
+		}
+	}
+	// The odd folder out is offered, but not selected: the admin decides.
+	for _, it := range detect(t, ts, filepath.Join(root, "Mixed"))["items"].([]any) {
+		m := it.(map[string]any)
+		if got, want := m["recommended"], m["name"] != "Loose"; got != want || (!want && m["note"] == "") {
+			t.Errorf("Mixed/%v recommended = %v note %q, want recommended %v with a note when not", m["name"], got, m["note"], want)
 		}
 	}
 	media := detect(t, ts, filepath.Join(root, "Media"))
