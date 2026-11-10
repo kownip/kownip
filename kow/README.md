@@ -52,3 +52,12 @@ types and the rules for worktrees and subagents.
 
 Coding agents working in this repo read [AGENTS.md](AGENTS.md). CLAUDE.md imports
 it, so Claude Code picks up the same rules.
+
+### Playback transport
+
+Supported non-Safari browsers, including Chrome and Firefox, use HLS.js through
+Media Source Extensions. Safari and iOS browsers keep native HLS; browsers without HLS.js
+support also use the native path. Codec capabilities sent to moss are probed
+against the selected transport (MP4/MSE for HLS.js, native HLS otherwise).
+Non-HLS demo clips play directly in the video element. Subtitle documents are
+still drawn by Kow with the viewer's Preferences styles.

@@ -7,6 +7,8 @@ import { PlayContext, PlayLoadingContext, type PlayFn } from './context'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
 import { fraction, nextSpeed, seekTo, stamp } from './time'
+import { attachPlayback } from './engine'
+import { mediaFailure, type PlaybackFailure } from './mediaError'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -190,9 +192,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const idle = useRef<number>(0)
 
   const demo = isDemo(session.id)
-  const [fetched, setFetched] = useState<string>()
-  const src = demo ? './demo/sample.webm' : fetched
-  const [failed, setFailed] = useState<string>()
+  const [fetched, setFetched] = useState<{ url: string }>()
+  const src = demo ? './demo/sample.webm' : fetched?.url
+  const [failed, setFailed] = useState<PlaybackFailure>()
   const [tries, setTries] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
@@ -239,8 +241,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (demo) return
     let live = true
     requestPlayback(session.id)
-      .then((res) => { if (live) setFetched(`${getConfig().apiBase}${res.url}`) })
-      .catch(() => { if (live) setFailed("The server didn't start the stream. Check that it is reachable.") })
+      .then((res) => { if (live) setFetched({ url: `${getConfig().apiBase}${res.url}` }) })
+      .catch(() => { if (live) setFailed({ message: "The server didn't start the stream. Check that it is reachable." }) })
     return () => { live = false }
   }, [session.id, tries, demo])
 
@@ -261,9 +263,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   useEffect(() => {
     const el = video.current
     if (!el || !src) return
-    el.src = src
-    return () => { el.pause(); el.removeAttribute('src'); el.load() }
-  }, [src])
+    return attachPlayback(el, src, !demo, setFailed)
+  }, [src, demo, fetched])
 
   useEffect(() => {
     if (!intro) return
@@ -412,7 +413,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); const b = e.currentTarget.buffered; setBuffered(b.length ? b.end(b.length - 1) : 0) }}
         onLoadedData={() => setStarted(true)} onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onPlaying={() => { setWaiting(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
-        onError={() => setFailed("This browser can't play the stream yet.")} />
+        onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
       {/* Until the first picture: the title and a status line, so a click is answered at once. After that, only the ring, while it rebuffers. */}
       {!failed && (waiting || !started || intro) && (
@@ -498,7 +499,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
       {failed && (
         <div className="pl-error" role="alert">
-          <div><h2>Can't play this</h2><p>{failed}</p>
+          <div><h2>Can't play this</h2><p>{failed.message}</p>
+            {failed.details && <details className="pl-error-details"><summary>Technical details</summary><p>{failed.details}</p></details>}
             <div className="pl-actions">
               <button type="button" className="btn primary" onClick={() => { setFailed(undefined); setWaiting(true); setTries((n) => n + 1) }}>Retry</button>
               <button type="button" className="btn" onClick={stop}>Close</button>

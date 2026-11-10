@@ -1,14 +1,17 @@
 import { mockMessage, request, type components } from '@kow/shared'
+import { codecsFor, playbackProbe } from './capabilities'
 import { DemoError, demoProgress, isDemo } from './demo'
 
 type Progress = components['schemas']['Progress']
+
+const codecs = codecsFor(playbackProbe())
 
 /** What this browser decodes, sent with the playback request so moss can remux or transcode to fit. */
 export const PROFILE = {
   protocols: ['hls'],
   packagers: ['mpegts', 'fmp4'],
-  video_codecs: ['h264'],
-  audio_codecs: ['aac'],
+  video_codecs: codecs.video,
+  audio_codecs: codecs.audio,
 } satisfies components['schemas']['ClientProfile']
 
 /** Where a play request starts: the saved position, or the beginning. */
