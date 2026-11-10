@@ -63,9 +63,10 @@ type Title struct {
 type Server struct {
 	srv *httptest.Server
 
-	mu     sync.Mutex
-	titles []Title
-	calls  map[string]int // path -> requests
+	mu       sync.Mutex
+	titles   []Title
+	calls    map[string]int // path -> requests
+	variants map[string]string
 }
 
 // Start serves titles (Default() when nil) on a loopback port until Close.
@@ -123,6 +124,8 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 
 	path := strings.TrimPrefix(r.URL.Path, "/3")
 	switch {
+	case strings.HasPrefix(path, "/__stub/poster/"):
+		s.controlPoster(w, r, strings.TrimPrefix(path, "/__stub/poster/"))
 	case strings.HasPrefix(path, "/t/p/"):
 		s.image(w, path)
 	case path == "/configuration":
@@ -235,7 +238,7 @@ func (s *Server) search(w http.ResponseWriter, r *http.Request, kind string) {
 	results := make([]map[string]any, 0, len(hits))
 	for _, t := range hits {
 		m := map[string]any{"id": t.ID, "popularity": t.Popularity, "overview": t.Overview,
-			"original_language": t.Language, "poster_path": posterPath(t)}
+			"original_language": t.Language, "poster_path": s.posterPath(t)}
 		if kind == "movie" {
 			m["title"], m["original_title"], m["release_date"] = t.Title, t.OriginalTitle, t.Date
 		} else {
@@ -254,7 +257,45 @@ func named(names []string) []map[string]any {
 	return out
 }
 
-func posterPath(t Title) string { return fmt.Sprintf("/poster-%s-%d.png", t.Kind, t.ID) }
+func (s *Server) posterPath(t Title) string {
+	s.mu.Lock()
+	variant := s.variants[fmt.Sprintf("%s/%d", t.Kind, t.ID)]
+	s.mu.Unlock()
+	if variant == "" {
+		variant = "a"
+	}
+	return fmt.Sprintf("/poster-%s-%d-%s.png", t.Kind, t.ID, variant)
+}
+
+func (s *Server) controlPoster(w http.ResponseWriter, r *http.Request, key string) {
+	if r.Method != http.MethodPut {
+		w.WriteHeader(http.StatusMethodNotAllowed)
+		return
+	}
+	kind, id, ok := strings.Cut(key, "/")
+	if !ok || (kind != "movie" && kind != "tv") {
+		notFound(w)
+		return
+	}
+	if _, ok := s.find(kind, id); !ok {
+		notFound(w)
+		return
+	}
+	var body struct {
+		Variant string `json:"variant"`
+	}
+	if json.NewDecoder(http.MaxBytesReader(w, r.Body, 1024)).Decode(&body) != nil || (body.Variant != "a" && body.Variant != "b") {
+		http.Error(w, "variant must be a or b", http.StatusBadRequest)
+		return
+	}
+	s.mu.Lock()
+	if s.variants == nil {
+		s.variants = make(map[string]string)
+	}
+	s.variants[key] = body.Variant
+	s.mu.Unlock()
+	w.WriteHeader(http.StatusNoContent)
+}
 
 func (s *Server) details(w http.ResponseWriter, kind, rawID string) {
 	t, ok := s.find(kind, rawID)
@@ -267,7 +308,7 @@ func (s *Server) details(w http.ResponseWriter, kind, rawID string) {
 		aliases = append(aliases, map[string]any{"iso_3166_1": a.Country, "title": a.Title, "type": a.Type})
 	}
 	images := map[string]any{
-		"posters":   []map[string]any{{"file_path": posterPath(t), "width": 500, "height": 750, "iso_639_1": "en", "vote_average": 5}},
+		"posters":   []map[string]any{{"file_path": s.posterPath(t), "width": 500, "height": 750, "iso_639_1": "en", "vote_average": 5}},
 		"backdrops": []map[string]any{{"file_path": fmt.Sprintf("/backdrop-%s-%d.png", kind, t.ID), "width": 1280, "height": 720, "iso_639_1": nil, "vote_average": 5}},
 	}
 	m := map[string]any{
