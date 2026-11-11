@@ -31,13 +31,16 @@ export interface HeroProps {
   /** Optional adjacent carousel cards, rendered outside the visible area. */
   carouselPrevious?: ReactNode
   carouselNext?: ReactNode
+  /** A keyboard stop for the hero as a whole, between `top` and the text block's buttons in the tab order. It rings the
+      hero while focused, and Space or Enter calls `onToggle` (it is a button, `expanded` says what it has opened). */
+  stop?: { label: string; expanded: boolean; onToggle: () => void }
   /** The text block: an eyebrow, `h1`, meta lines, then a `HeroActions`. */
   children: ReactNode
 }
 
 /** The billboard at the top of Home and of a title's page. The picture sits on the right, over a blurred
     extension that gives the copy a quieter background. */
-export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, still, onNext, onPrevious, nextLabel, previousLabel, slide, carouselPrevious, carouselNext, children }: HeroProps) {
+export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, still, onNext, onPrevious, nextLabel, previousLabel, slide, carouselPrevious, carouselNext, stop, children }: HeroProps) {
   const copy = useRef<HTMLDivElement>(null)
   const fill = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -71,6 +74,7 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
         <div className="hero-scrim" />
       </div>
       {top && <div className="hero-top">{top}</div>}
+      {stop && <button type="button" className="hero-stop" aria-label={stop.label} aria-expanded={stop.expanded} onClick={stop.onToggle} />}
       <div ref={copy} className="hero-copy">{children}</div>
       {carouselPrevious && <div className="hero-carousel-neighbor hero-carousel-previous" aria-hidden="true">{carouselPrevious}</div>}
       {carouselNext && <div className="hero-carousel-neighbor hero-carousel-next" aria-hidden="true">{carouselNext}</div>}

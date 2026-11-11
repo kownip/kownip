@@ -361,6 +361,8 @@ function SeasonList({ series, progress, progressPending, play, subtitle, onSubti
     stopFollowing.current()
     if (id !== selectedId) setExpandedDescription(undefined)
     setPicked({ season: season.id, id })
+    const row = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-ep]') ?? [])].find((item) => item.dataset.ep === id)
+    row?.querySelector<HTMLElement>('.td-pick')?.focus({ preventScroll: true })
   }
 
   useEffect(() => { if (settled && current && season) onCurrent(current, season) }, [settled, current, season, onCurrent])
@@ -494,11 +496,31 @@ function TitleHero({ info, kind, library, picture, children }: { info: Movie | S
   const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
   const logo = posterSrc(info.logo_url, getConfig().apiBase)
   const rating = info.ratings[0]?.value
-  const facts = [info.year || undefined, info.content_rating && <span key="r" className="td-rated">{info.content_rating}</span>, info.genres.join(', ') || undefined, kind === 'series' ? `${(info as Series).seasons.length} ${(info as Series).seasons.length === 1 ? 'season' : 'seasons'}` : minutes((info as Movie).runtime_s), info.status || undefined]
-    .filter(Boolean)
+  const [open, setOpen] = useState(false)
+  // The synopsis is clamped (3 lines, 2 on a phone): the toggle and the hero's keyboard stop exist only while it is cut off.
+  const lede = useRef<HTMLParagraphElement>(null)
+  const [cut, setCut] = useState(false)
+  useLayoutEffect(() => {
+    const el = lede.current
+    if (!el) return
+    const measure = () => { if (!open) setCut(el.scrollHeight > el.clientHeight + 1) }
+    measure()
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
+    watch?.observe(el)
+    return () => watch?.disconnect()
+  }, [open, info.overview])
+  const facts: Array<[ReactNode, string?]> = [
+    [info.year || undefined],
+    [info.content_rating && <span className="td-rated">{info.content_rating}</span>],
+    [info.genres.join(', ') || undefined, 'td-genre'],
+    [kind === 'series' ? `${(info as Series).seasons.length} ${(info as Series).seasons.length === 1 ? 'season' : 'seasons'}` : minutes((info as Movie).runtime_s)],
+    [info.status || undefined, 'td-status'],
+  ]
+  const shown = facts.filter(([f]) => f)
   return (
     <Hero
       label={info.title} art={picture ?? art(info.id, backdrop)} hue={hue(info.id)} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard()}
+      stop={cut || open ? { label: 'Summary', expanded: open, onToggle: () => setOpen((o) => !o) } : undefined}
       top={<>
         <button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>
         <span className="td-crumb">{library ?? (kind === 'series' ? 'Series' : 'Movies')} › {info.title}</span>
@@ -507,10 +529,15 @@ function TitleHero({ info, kind, library, picture, children }: { info: Movie | S
       <HeroTitle key={logo} title={info.title} src={logo} />
       {info.tagline && <p className="hero-eyebrow td-tagline">“{info.tagline}”</p>}
       <p className="hero-meta td-facts">
-        {facts.map((f, i) => <span key={i}>{f}</span>)}
+        {shown.map(([f, cls], i) => <span key={i} className={cls}>{f}</span>)}
         {rating !== undefined && rating <= 10 && <span>★ {rating.toFixed(1)}</span>}
       </p>
-      {info.overview && <p className="hero-lede">{info.overview}</p>}
+      {info.overview && (
+        <div className="td-lede" data-open={open || undefined}>
+          <p ref={lede} className="hero-lede">{info.overview}</p>
+          {(cut || open) && <button type="button" className="td-lede-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Less' : 'More'}</button>}
+        </div>
+      )}
       {children}
     </Hero>
   )
@@ -601,7 +628,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
                   <PlayIcon />{label}{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
                 </HeroButton>
               )}
-              <HeroButton onClick={() => toast(mockMessage('My list'))}><AddIcon />My list</HeroButton>
+              <HeroButton aria-label="My list" onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
               {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
               <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
               {title.kind === 'movie' && (

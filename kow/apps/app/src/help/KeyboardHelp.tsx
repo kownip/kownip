@@ -60,14 +60,14 @@ export function KeyboardHelp() {
 
 /** A hint belongs to one history entry; changing pages cancels its timer and removes its animation. */
 function ShortcutHint({ helpShown }: { helpShown: boolean }) {
-  const [hint, setHint] = useState<false | 'poster' | 'episode'>(false)
+  const [hint, setHint] = useState<false | 'poster' | 'episode' | 'summary'>(false)
   const [version, setVersion] = useState(0)
   const timer = useRef(0)
   useEffect(() => {
     const onHint = (event: Event) => {
       window.clearTimeout(timer.current)
-      const show = (event as CustomEvent<boolean | 'episode'>).detail
-      setHint(show ? (show === 'episode' ? 'episode' : 'poster') : false)
+      const show = (event as CustomEvent<boolean | 'episode' | 'summary'>).detail
+      setHint(show ? (show === 'episode' || show === 'summary' ? show : 'poster') : false)
       if (show) {
         setVersion((value) => value + 1)
         timer.current = window.setTimeout(() => setHint(false), 2750)
@@ -79,7 +79,7 @@ function ShortcutHint({ helpShown }: { helpShown: boolean }) {
   if (!hint) return null
   return (
     <div key={version} className={`kb-poster-hint${helpShown ? '' : ' kb-poster-hint--standalone'}`} role="status">
-      <span data-material="menu">{hint === 'poster' && <><kbd>Space</kbd> opens the title <b aria-hidden="true">·</b> </>}{hint === 'episode' && <><kbd>Space</kbd> expands text <b aria-hidden="true">·</b> </>}<kbd>Enter</kbd> plays</span>
+      <span data-material="menu">{hint === 'poster' && <><kbd>Space</kbd> opens the title <b aria-hidden="true">·</b> </>}{(hint === 'episode' || hint === 'summary') && <><kbd>Space</kbd> expands text{hint === 'episode' && <> <b aria-hidden="true">·</b> </>}</>}{hint !== 'summary' && <><kbd>Enter</kbd> plays</>}</span>
       {!helpShown && <i data-material="menu" aria-hidden="true"><HelpIcon /></i>}
     </div>
   )

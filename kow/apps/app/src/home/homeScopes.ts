@@ -19,7 +19,21 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true }))
     }
     const pointerStart = () => { pointerMode = true }
-    const bounce = (to: HTMLElement) => {
+    // The last navigable item the pointer moved over: keyboard navigation starts there while the pointer is recent.
+    const hoverable = '.hm-open, .hm-card--all, .td-pick, .td-chip, .hero-actions button, .hm-bar a[href], .hm-bar button, .hero'
+    const hoverFresh = 3000
+    let hover: { el: HTMLElement; at: number } | null = null
+    const pointerOver = (e: PointerEvent) => {
+      if (e.pointerType === 'touch' || !(e.target instanceof Element)) return
+      const el = e.target.closest<HTMLElement>(hoverable) ?? e.target.closest('.hm-card')?.querySelector<HTMLElement>(hoverable) ?? null
+      if (el) hover = { el, at: Date.now() }
+    }
+    const hovered = () => {
+      const el = hover && Date.now() - hover.at < hoverFresh ? hover.el : null
+      return el && el.isConnected && root.contains(el) && focusables(root, hoverable).includes(el) ? el : null
+    }
+    const bounce = (target: HTMLElement) => {
+      const to = target.matches('.hero-stop') ? target.closest<HTMLElement>('.hero') ?? target : target // the hero's stop is invisible: the hero takes the pulse
       to.classList.remove('hm-scope-pulse')
       void to.offsetWidth // restart when navigating within the focused hero
       to.classList.add('hm-scope-pulse')
@@ -31,7 +45,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       const active = document.activeElement
       const fromPointer = !root.classList.contains('td') && pointerMode && active instanceof HTMLElement && root.contains(active) && !active.matches('input, textarea, select, [contenteditable="true"]')
       if ((active !== document.body && !fromPointer) || document.querySelector('dialog[open], [role="dialog"], .pl[data-mode="full"]') || (active instanceof Element && active.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]'))) return
-      const target = root.classList.contains('td') ? root.querySelector<HTMLElement>('.hero-actions button') : root.querySelector<HTMLElement>('.hero')
+      const target = hovered() ?? (root.classList.contains('td') ? root.querySelector<HTMLElement>('.hero-actions button') : root.querySelector<HTMLElement>('.hero'))
       if (!target) return
       e.preventDefault()
       e.stopPropagation()
@@ -49,7 +63,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       const hero = root.querySelector<HTMLElement>('.hero')
       const rows = Array.from(root.querySelectorAll('.hm-row')).map((row) => focusables(row, '.hm-open, .hm-card--all')).filter((row) => row.length)
       const episodes = focusables(root, '.td-pick')
-      const scopes = [bar ? focusables(bar, 'a[href], button') : [], hero && !root.classList.contains('td') ? [hero] : [], root.classList.contains('td') ? focusables(root, '.td-back') : [], hero ? focusables(hero, '.hero-actions button') : [], focusables(root, '.td-chip'), episodes, rows.flat()].filter((scope) => scope.length)
+      const scopes = [bar ? focusables(bar, 'a[href], button') : [], hero && !root.classList.contains('td') ? [hero] : [], root.classList.contains('td') ? focusables(root, '.td-back') : [], root.classList.contains('td') ? focusables(root, '.hero-stop').filter((el) => getComputedStyle(el).display !== 'none') : [], hero ? focusables(hero, '.hero-actions button') : [], focusables(root, '.td-chip'), episodes, rows.flat()].filter((scope) => scope.length)
       let s = scopes.findIndex((scope) => scope.includes(at))
       const episodeRow = at.closest('.td-ep')
       if (s < 0 && episodeRow) s = scopes.findIndex((scope) => scope === episodes)
@@ -125,6 +139,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
     root.addEventListener('keydown', keys)
     document.addEventListener('keydown', start, true)
     root.addEventListener('pointerdown', pointerStart)
+    root.addEventListener('pointermove', pointerOver)
     const enteredFocus = (event: FocusEvent) => {
       const target = event.target as HTMLElement
       if (target.matches('.td-chip') && (isKeyboardInput() || target.hasAttribute('data-keyboard-navigation')) && !(event.relatedTarget instanceof Element && event.relatedTarget.closest('.td-chips'))) {
@@ -139,6 +154,10 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
         return
       }
       if (!target.matches(':focus-visible') && !target.hasAttribute('data-keyboard-navigation')) return
+      if (root.classList.contains('td') && target.matches('.hero-stop')) {
+        document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'summary' }))
+        return
+      }
       if (root.classList.contains('td') && target.matches('.td-pick') && target.closest('[data-episode-playable]')) {
         if (!(event.relatedTarget instanceof Element) || !event.relatedTarget.closest('.td-scroll')) {
           document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'episode' }))
@@ -158,7 +177,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       const from = event.target instanceof Element ? event.target : null
       const to = event.relatedTarget instanceof Element ? event.relatedTarget : null
       if (root.classList.contains('td')) {
-        if (from?.closest('.td-scroll') && !to?.closest('.td-scroll')) document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: false }))
+        if ((from?.closest('.td-scroll') && !to?.closest('.td-scroll')) || (from?.matches('.hero-stop') && !to?.matches('.hero-stop'))) document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: false }))
         return
       }
       const fromRows = !!from?.closest('.hm-row')
@@ -168,8 +187,8 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
         document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: false }))
       }
     }
-    const lostFocus = (event: FocusEvent) => { leaveHintArea(event); (event.target as HTMLElement).classList.remove('hm-scope-pulse') }
+    const lostFocus = (event: FocusEvent) => { leaveHintArea(event); const gone = event.target as HTMLElement; gone.classList.remove('hm-scope-pulse'); if (gone.matches('.hero-stop')) gone.closest('.hero')?.classList.remove('hm-scope-pulse') }
     root.addEventListener('focusout', lostFocus)
-    return () => { uninstallInputModality(); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
+    return () => { uninstallInputModality(); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('pointermove', pointerOver); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
   }, [ref])
 }

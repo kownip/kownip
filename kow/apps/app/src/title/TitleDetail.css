@@ -12,6 +12,9 @@
 .td-facts > * + *::before { content: '·'; margin-right: 12px; color: var(--faint); }
 .td-facts { display: flex; flex-wrap: wrap; align-items: center; gap: 4px 12px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .td-rated { padding: 1px 6px; border: 1px solid var(--rule); border-radius: var(--radius-item); color: var(--text); font-size: var(--fs-xs); }
+.td .hero { height: auto; min-height: clamp(572px, 70.4vh, 792px); }
+.td-lede[data-open] .hero-lede { -webkit-line-clamp: unset; line-clamp: unset; display: block; }
+.td-lede-toggle { padding: 4px 0; border: 0; background: none; color: var(--text); font: inherit; font-size: var(--fs-sm); font-weight: 600; cursor: pointer; }
 .td-specs { margin: 0; color: var(--faint); font-size: var(--fs-xs); }
 
 /* ---- buttons: quiet at rest, glass on hover (the control material, switched off until then) ---- */
@@ -150,6 +153,23 @@
 
 @media (max-width: 820px) {
   .hm.td { --td-inset: 24px; }
+
+  /* The hero: art on top with the faces clear, then a short block on a near-solid scrim. */
+  .td .hero { min-height: 600px; }
+  .td .hero-scrim { background: linear-gradient(180deg, transparent calc(100% - var(--foot) - 120px), hsl(var(--hh) 45% 6% / 0.9) calc(100% - var(--foot) + 16px), hsl(var(--hh) 45% 6% / 0.96)); }
+  .td .hero-copy { min-height: 0; padding-block: 24px 28px; }
+  .td .hero-copy h1 { height: 84px; }
+  .td .hero-copy h1 .hero-logo { height: 80px; }
+  .td-crumb, .td-tagline, .td-status { display: none; }
+  /* One line of facts (year, rating, seasons, score), then the genres on a line of their own, cut with an ellipsis. */
+  .td-genre { order: 1; flex: 1 0 100%; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .td-facts > .td-genre::before { content: none; }
+  .hero-lede { -webkit-line-clamp: 2; line-clamp: 2; }
+  /* Play takes the space left on the row; My list, watched and more sit to its right as icons. A movie's selectors wrap below. */
+  .td .hero { --hero-btn-h: 48px; }
+  .hero-actions > .btn.primary { flex: 1 1 120px; min-width: 120px; justify-content: center; }
+  .hero-actions > .btn.hero-btn:not(.primary) { width: var(--hero-btn-h); min-width: var(--hero-btn-h); padding: 0; }
+  .td-lbl { display: none; }
   .td-ep { grid-template-columns: 136px minmax(0, 1fr) 40px; }
   .td-ep.is-sel { grid-template-columns: 136px minmax(0, 1fr) 40px; }
   .td-ep .td-txt { display: contents; }
@@ -157,7 +177,7 @@
   .td-ep.is-sel .td-pick { grid-column: 2 / 4; grid-row: 1; }
   .td-ep .td-more { grid-column: 1 / -1; grid-row: 2; opacity: 1; }
   .td-ep .td-more-in { padding-top: 0; transition: padding-top var(--dur-slow) var(--ease-in-out); }
-  .td-ep.is-sel .td-more-in { padding-top: 14px; }
+  .td-ep.is-sel .td-more-in { padding-top: 0; }
   .td-d { display: block; max-width: calc(100% - 16px); max-height: 2.8em; margin-top: 4px; line-height: 1.4; -webkit-line-clamp: unset; transition: max-height var(--dur-slow) var(--ease-in-out); }
   .td-ep.is-sel .td-eyebrow { display: none; }
   .td-ep .td-pick b { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
@@ -166,7 +186,7 @@
   .td-ep.is-sel.is-description-open .td-d { max-height: max(4.2em, var(--td-description-height, 4.2em)); }
   .td-ep .td-acts { display: flex; flex-wrap: nowrap; gap: 6px; padding-right: 50px; }
   .td-ep .td-grp { display: contents; }
-  .td-ep.is-sel > .menu-wrap { grid-column: 3; grid-row: 2; justify-self: end; align-self: start; z-index: 2; margin-top: 14px; }
+  .td-ep.is-sel > .menu-wrap { grid-column: 3; grid-row: 2; justify-self: end; align-self: start; z-index: 2; margin-top: 0; }
   .td-ep .td-ibtn, .td-ep .td-kebab { min-width: 44px; width: 44px; height: 44px; padding: 0; }
   .td-ep .td-subs span { display: none; }
   .td-ep .td-primary { flex: 1 1 0; min-width: 0; height: 44px; }

@@ -18,6 +18,10 @@
 .hero-scrim { background: linear-gradient(90deg, hsl(var(--hh) 40% 7% / 0.72), transparent 65%), linear-gradient(180deg, transparent calc(100% - var(--foot)), hsl(var(--hh) 45% 6% / 0.8)); }
 .hero-top { position: absolute; z-index: 1; top: var(--gap); left: var(--gap); display: flex; align-items: center; gap: 12px; }
 
+/* A keyboard stop for the whole hero. It draws nothing itself: the page rings the hero while it has focus. */
+.hero-stop { position: absolute; inset: 0; padding: 0; border: 0; border-radius: inherit; background: none; pointer-events: none; }
+.hero-stop:focus-visible { outline: none; }
+
 /* The text keeps a readable measure; the action row may run wider than it. */
 .hero-copy { position: relative; display: flex; flex-direction: column; gap: 10px; width: 100%; min-height: 340px; padding: 40px var(--hero-inset); }
 .hero-copy > :not(.hero-actions) { max-width: 640px; }

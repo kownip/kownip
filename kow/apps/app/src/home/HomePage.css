@@ -208,7 +208,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 @media (prefers-reduced-motion: reduce) { .hm-art, .hm-nav-btn, .hm-item { transition: none; } }
 
 /* Keyboard section focus and the one-time poster hint. */
-.hero:focus-visible { z-index: 21; outline: 3px solid var(--text); outline-offset: 6px; }
+.hero:focus-visible, .hero:has(> .hero-stop:focus-visible) { z-index: 21; outline: 3px solid var(--text); outline-offset: 6px; }
 
 /* Focus outlines follow the rounded shape of keyboard targets. */
 .hm-brand, .hm-open, .hm-card--all { border-radius: var(--radius-item); }
@@ -217,12 +217,12 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 /* A brief pulse marks arrival in a new keyboard section. */
 .hm-bar :focus-visible, .hero-actions :focus-visible, .hm-open:focus-visible, .hm-card--all:focus-visible { outline-offset: 6px; }
 .hm-scope-pulse:focus-visible { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
-.td-pick.hm-scope-pulse:focus-visible::after { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
+.td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
 @keyframes hm-focus-pulse {
   0% { outline-offset: 14px; }
   33.333% { outline-offset: 5px; }
   100% { outline-offset: 6px; }
 }
 @media (prefers-reduced-motion: reduce) {
-  .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after { animation: none; }
+  .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: none; }
 }

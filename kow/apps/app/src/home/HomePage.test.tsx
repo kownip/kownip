@@ -214,7 +214,27 @@ test('stepping through the focused hero does not restart its hint', async () => 
   } finally { document.removeEventListener('kow:poster-hint', hint) }
 })
 
+test('keyboard navigation continues from an episode selected by its thumbnail', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await screen.findByRole('group', { name: 'Season' })
+  await waitFor(() => expect(document.querySelectorAll('.td-pick').length).toBeGreaterThan(2))
+  const picks = document.querySelectorAll<HTMLElement>('.td-pick')
+  const thumbnail = picks[1]!.closest('.td-ep')!.querySelector<HTMLElement>('.td-th')!
+  fireEvent.pointerDown(thumbnail)
+  fireEvent.click(thumbnail)
+  expect(picks[1]).toHaveFocus()
+  expect(picks[1]).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.keyDown(picks[1]!, { key: 'ArrowDown' })
+  expect(picks[2]).toHaveFocus()
+  expect(picks[2]).toHaveAttribute('aria-expanded', 'true')
+})
+
 test('Up and Down move through title page sections and episodes', async () => {
+  // jsdom has no layout: say the synopsis is cut off, so the hero has its keyboard stop.
+  const scrollHeight = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(100)
+  const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(50)
+  try {
   const shelf = await home()
   const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
   fireEvent.click(card)
@@ -228,10 +248,13 @@ test('Up and Down move through title page sections and episodes', async () => {
   const action = hero.querySelector<HTMLElement>('.hero-actions button')!
   const nav = screen.getByRole('link', { name: 'KOW home' })
   const back = screen.getByRole('button', { name: 'Back' })
+  const stop = document.querySelector<HTMLElement>('.hero-stop')!
   nav.focus()
   fireEvent.keyDown(nav, { key: 'ArrowDown' })
   expect(back).toHaveFocus()
   fireEvent.keyDown(back, { key: 'ArrowDown' })
+  expect(stop).toHaveFocus()
+  fireEvent.keyDown(stop, { key: 'ArrowDown' })
   expect(action).toHaveFocus()
   fireEvent.keyDown(action, { key: 'ArrowDown' })
   expect(chip).toHaveFocus()
@@ -251,6 +274,8 @@ test('Up and Down move through title page sections and episodes', async () => {
   fireEvent.keyDown(chip, { key: 'ArrowUp' })
   expect(action).toHaveFocus()
   fireEvent.keyDown(action, { key: 'ArrowUp' })
+  expect(stop).toHaveFocus()
+  fireEvent.keyDown(stop, { key: 'ArrowUp' })
   expect(back).toHaveFocus()
   fireEvent.keyDown(back, { key: 'ArrowUp' })
   expect(nav).toHaveFocus()
@@ -265,6 +290,7 @@ test('Up and Down move through title page sections and episodes', async () => {
   expect(chip).toHaveFocus()
   expect(chip).toHaveAttribute('aria-pressed', 'true')
   await waitFor(() => expect(document.querySelector('.td-scroll')).toHaveAttribute('data-season-transition', 'forward'))
+  } finally { scrollHeight.mockRestore(); clientHeight.mockRestore() }
 })
 
 test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboard navigation on a title page', async (key) => {
