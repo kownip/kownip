@@ -137,22 +137,22 @@ function useCast(video: RefObject<HTMLVideoElement | null>) {
 
 /** While the picture is on an AirPlay screen the page's own subtitle layers are not on it, so the screen shows the stream's own
     subtitle rendition instead: the manifest's text track goes to `showing` (which Safari passes on to the screen), and goes back
-    to `disabled` when the picture returns. Moss lists only the selected track, so there is at most one. Picture tracks need no
+    to `disabled` when the picture returns or the subtitles are turned off (the stream is not reloaded for that). Moss lists only the selected track, so there is at most one. Picture tracks need no
     help: they are burned into the stream whenever they are picked (vod burns in only image subtitles, never text). */
-function useWirelessSubtitles(video: RefObject<HTMLVideoElement | null>, wireless: boolean) {
+function useWirelessSubtitles(video: RefObject<HTMLVideoElement | null>, wireless: boolean, on: boolean) {
   useEffect(() => {
     const el = video.current
     if (!el || !wireless) return
     const tracks = el.textTracks
     const mine = (t: TextTrack) => t.kind === 'subtitles' || t.kind === 'captions'
-    const show = () => { for (const t of Array.from(tracks)) if (mine(t)) t.mode = 'showing' }
+    const show = () => { for (const t of Array.from(tracks)) if (mine(t)) t.mode = on ? 'showing' : 'disabled' }
     show()
     tracks.addEventListener('addtrack', show)
     return () => {
       tracks.removeEventListener('addtrack', show)
       for (const t of Array.from(tracks)) if (mine(t)) t.mode = 'disabled'
     }
-  }, [video, wireless])
+  }, [video, wireless, on])
 }
 
 /** Where the corner card sits and how big it is; remembered for the rest of the visit. `null` is the default corner. */
@@ -229,7 +229,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const bar = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
   const cast = useCast(video)
-  useWirelessSubtitles(video, cast.wireless)
 
   const demo = isDemo(session.id)
   const [fetched, setFetched] = useState<{ url: string }>()
@@ -315,6 +314,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // too: the stream reloads with it listed, and the screen shows it in its own style.
   const wireless = cast.wireless && !demo
   const castTrack = wireless && sub && activeSub && !(pick && ('track' in pick || 'burn' in pick)) ? activeSub : 0
+  useWirelessSubtitles(video, wireless, !!sub)
   const sent = useMemo<SubtitlePick | undefined>(() => (castTrack ? { track: castTrack } : pick), [castTrack, pick])
   useEffect(() => {
     const was = applied.current
