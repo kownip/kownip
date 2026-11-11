@@ -160,8 +160,9 @@ short slide and fade, off under `prefers-reduced-motion`.
 **Preview** (`Preview.tsx`) — the large sibling of `Drawer`, for content that needs room (a sample beside the controls that
 change it, an image). The same heavy-glass panel floating `--stage-inset-x` / `--stage-inset-y` (10vw / 10vh) from the edges, so it is 80% of the
 window each way and the page still shows around it, like an image preview, with a short scale-in (off under `prefers-reduced-motion`); under 520px it fills the
-screen. Escape, the close button and the backdrop close it; focus goes in and returns to the opener. Used by the
-subtitle designer.
+screen. Escape, the close button and the backdrop close it; focus goes in and returns to the opener. `actions` puts
+controls (a switch, say) in the header's right end beside the close button. Used by the subtitle designer and the
+keyboard shortcuts preview.
 
 **Sheen** — the shimmer on a glass edge says "you can interact with this" and the whole edge lighting says "you can click it"; a disabled control shows neither (MATERIALS.md, Sheen). `--sheen-rim` (white 34%) is the colour of the pointer-lit edge and `--sheen-radius` (200px; 480px and a gentler fade for large surfaces) is how far
 the light reaches. Both are read by the recipe in `materials.css`; see MATERIALS.md, Sheen. The `-large` variants (`--sheen-rim-large`, `--sheen-radius-large`, `--sheen-edge-large`) apply to tile, panel and sheet.
@@ -175,11 +176,16 @@ Components on top:
   a label, value and optional note.
 - **`Hero`** (`Hero.tsx`, with `HeroActions`, `HeroButton`, `HeroIconButton`, `HeroMenu`,
   `HeroSelector`, `HeroDivider`) — the billboard at the top of Home and of a movie's and a
-  series' page. One size on all three: `clamp(520px, 64vh, 720px)` tall (480px on a phone),
+  series' page. One size on all three: `clamp(572px, 70.4vh, 792px)` tall (528px on a phone),
   40px inset (24px on a phone), `--radius-panel`, a 640px measure for the text; the action row
   may run wider. Actions are 52px tall at radius 14 (`HeroIconButton` is a 52px square);
-  selectors are 40px. A page puts its own words in the hero (eyebrow, `h1`, meta, lede) and
+  selectors are 40px. The backdrop fits the hero height at the right, fading into a blurred
+  extension on the left. `HeroTitle` reserves a stable 120px heading area, displays optional title artwork and falls back
+  to text when artwork is unavailable. A page puts its own words in the hero (eyebrow, `h1`, meta, lede) and
   never resizes it. Content under the hero lines up on `--td-inset`, which equals the hero's inset.
+  `onNext` (with `nextLabel`) adds a chevron strip down the picture's right edge: the chevron fades in when the pointer
+  is over the strip (always visible where there is no hover; above the text block on a phone) and the strip is a
+  button, for the page to step to the next item.
 - **`Toolbar`** (`Toolbar.tsx`, with `ToolGroup`, `ToolDivider` and `Tip`) — the
   page toolbar: a lead (count, note) at the left and icon-only tools at the right.
   Every icon button is one `--control-height` square; groups are 8px apart and a
@@ -199,6 +205,8 @@ Components on top:
   (never a check mark); hover is neutral white 12%. Menus never nest. `triggerMaterial` puts a chrome
   role on the trigger, for an icon trigger that is quiet at rest and glass on hover (the title page's `.quiet`
   buttons: the `control` role with its fill, blur and edge switched off until hover, focus or open).
+  `container` (a ref) draws the panel into that element instead of `<body>`: the player passes its root, since a
+  fullscreen element draws nothing outside itself.
 - **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
 - **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
   line), `Segmented` (a short row of exclusive choices in one pill, the chosen one

@@ -63,7 +63,7 @@ set per server because moss has no users yet.
 - `autoplay_next_episode` (boolean).
 
 Each is a settings-registry item (`GET`/`PATCH /api/v1/admin/config`), writable, so KOW needs no
-new endpoint. Say which ones the player contract (`docs/vod-contract.md`) already honours, and
+new endpoint. Say which ones the player contract (kownip `docs/vod-integration.md`) already honours, and
 whether a client request overrides the default.
 
 **Status 2026-11-04:** built in moss (0.28.0, pinned): `subtitle_default_language`,
@@ -299,3 +299,14 @@ it is called. Asked of moss, on each `running_tasks` item:
 - `label`: the readable name (a path) that `Task` already has, so a row does not show a raw id.
 
 Until then the Running now rows and slot tiles show kind and key, and tasks fill the tiles in list order.
+
+## 25. Choose a subtitle track by number
+
+`POST /api/v1/items/{id}/playback` can ask for a subtitle only by language (`preferences.subtitle_languages`) or, for a
+picture track, by `burn_subtitle` (a track number). The player lists every subtitle track of the file, but when a file has
+two tracks in one language (full and signs-only, or two releases of the same language) the viewer cannot pick the second:
+moss chooses by its own rules and KOW can only tell the viewer it chose another one.
+
+Ask: a request field that names the track, for example `subtitle_track: <number>` (0 for none), honoured for any format
+moss can serve (`ass`, `pgs`) and answered in `tracks.subtitle` as now. Text formats other than `ass` (subrip, webvtt)
+also come back with `subtitle: null` today; serving them as `.vtt` or `.ass` would let the player show every text track.

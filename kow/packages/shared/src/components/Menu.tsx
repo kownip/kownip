@@ -9,6 +9,7 @@ import {
   type KeyboardEvent,
   type MouseEvent as ReactMouseEvent,
   type ReactNode,
+  type RefObject,
 } from 'react'
 import type { GlassRole } from '../materials/materials'
 import './Menu.css'
@@ -56,12 +57,27 @@ interface MenuProps {
   items: MenuEntry[]
   /** Non-interactive block above the items (the account name). */
   header?: ReactNode
+  /** Non-interactive line below the items (what the choice is doing right now). */
+  footer?: ReactNode
   /** "start" aligns the panel to the trigger's left edge on a phone. */
   phoneAlign?: 'end' | 'start'
   /** Open from the trigger's left edge at every width, for a trigger at the left of its page. */
   alignStart?: boolean
   /** Keep the panel open after an item is chosen. Behaviour only, not semantics. */
   closeOnSelect?: boolean
+  /** Let an outside click reach its target after closing the menu. */
+  allowOutsideClick?: boolean
+  /**
+   * The element the panel is drawn into, read when it opens; `<body>` when omitted or not mounted yet.
+   * For a menu inside something that goes fullscreen (the player), which draws nothing outside itself.
+   */
+  container?: RefObject<HTMLElement | null>
+  /** Open when the trigger receives keyboard focus. */
+  openOnFocus?: boolean
+  /** Up from the first entry returns to the trigger. */
+  returnOnFirstUp?: boolean
+  /** Told each time the panel opens or closes, for a host that must stay put while it is open. */
+  onOpenChange?: (open: boolean) => void
 }
 
 type FocusTarget = 'first' | 'last' | null
@@ -83,11 +99,18 @@ export function Menu({
   selection,
   items,
   header,
+  footer,
   phoneAlign = 'end',
   alignStart = false,
   closeOnSelect = true,
+  allowOutsideClick = false,
+  container,
+  onOpenChange,
+  openOnFocus = false,
+  returnOnFirstUp = false,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
+  useEffect(() => { onOpenChange?.(open) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change of `open` is news
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
   const panel = useRef<HTMLDivElement>(null)
@@ -124,18 +147,19 @@ export function Menu({
       focusAt(pending.current)
       pending.current = null
     }
-    // A click outside only closes the menu. It is caught in the capture phase and stopped, so the row
-    // or button under the finger does not also act on it.
+    // By default, dismiss without activating a row or button underneath the menu.
     const onDocClick = (event: MouseEvent) => {
       const target = event.target as Node
       if (wrap.current?.contains(target) || panel.current?.contains(target)) return
       setOpen(false)
-      event.stopPropagation()
-      event.preventDefault()
+      if (!allowOutsideClick) {
+        event.stopPropagation()
+        event.preventDefault()
+      }
     }
     document.addEventListener('click', onDocClick, true)
     return () => document.removeEventListener('click', onDocClick, true)
-  }, [open, focusAt])
+  }, [open, focusAt, allowOutsideClick])
 
   // Open upward when a trigger near the bottom edge (the last row's ⋯) has more room above. This
   // writes the attribute before paint, so the panel never shows in the wrong place.
@@ -207,6 +231,7 @@ export function Menu({
       move(index + 1)
     } else if (event.key === 'ArrowUp') {
       event.preventDefault()
+      if (returnOnFirstUp && index === 0) { trigger.current?.focus(); return }
       // ArrowUp with nothing focused lands on the last item, not the second-to-last.
       if (index === -1) return focusAt('last')
       move(index - 1)
@@ -233,7 +258,11 @@ export function Menu({
   }
 
   return (
-    <div className="menu-wrap" ref={wrap}>
+    <div className="menu-wrap" ref={wrap} onBlur={(event) => {
+      if (!openOnFocus || !open) return
+      const next = event.relatedTarget as Node | null
+      if (!next || (!wrap.current?.contains(next) && !panel.current?.contains(next))) setOpen(false)
+    }}>
       <button
         ref={trigger}
         className={`${triggerClassName} menu-trigger`}
@@ -244,7 +273,12 @@ export function Menu({
         aria-haspopup="menu"
         aria-expanded={open}
         aria-controls={open ? id : undefined}
-        onClick={() => (open ? close(true) : openWith(null))}
+        onFocus={(event) => { if (openOnFocus && (event.currentTarget.matches(':focus-visible') || event.currentTarget.hasAttribute('data-keyboard-navigation'))) setOpen(true) }}
+        onClick={(event) => {
+          if (open && openOnFocus && event.detail === 0) focusAt('first')
+          else if (open) close(true)
+          else openWith(null)
+        }}
         onKeyDown={onTriggerKeyDown}
       >
         {children}
@@ -306,8 +340,9 @@ export function Menu({
               </button>
             )
           })}
+          {footer && <div className="menu-foot" role="presentation">{footer}</div>}
         </div>,
-        document.body,
+        container?.current ?? document.body,
       )}
     </div>
   )

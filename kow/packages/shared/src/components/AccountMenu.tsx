@@ -6,7 +6,7 @@ import { Menu, type MenuEntry } from './Menu'
 /** The header's account button and its menu, the same in the app and the admin portal. Each side says where
     these go (its own routing); leave `onSettings` out to hide
     Administration from someone who cannot manage the server. */
-export function AccountMenu({ onPreferences, onKeyboard, onSettings }: { onPreferences: () => void; onKeyboard: () => void; onSettings?: () => void }) {
+export function AccountMenu({ onPreferences, onKeyboard, onSettings, keyboardNavigation }: { onPreferences: () => void; onKeyboard: () => void; onSettings?: () => void; keyboardNavigation?: boolean }) {
   const { state, signOut } = useAuth()
   const user = state.status === 'signedIn' ? state.user : null
   const name = user ? user.display_name || user.username : 'Account'
@@ -23,6 +23,8 @@ export function AccountMenu({ onPreferences, onKeyboard, onSettings }: { onPrefe
   return (
     <Menu
       label="Account"
+      openOnFocus={keyboardNavigation}
+      returnOnFirstUp={keyboardNavigation}
       triggerClassName="account-btn"
       triggerLabel="Account menu"
       header={

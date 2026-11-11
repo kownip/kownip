@@ -23,7 +23,7 @@
 .hm-nav .hm-nav-btn { position: relative; width: auto; min-width: 44px; height: var(--control-height); margin: 0; padding: 0 14px; border-radius: var(--radius-control); font: inherit; font-size: var(--fs-sm); white-space: nowrap; transition: color var(--dur-base) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
 .hm-nav .hm-nav-btn svg { width: var(--icon); height: var(--icon); transform: none; }
 .hm-nav-btn .tip { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); z-index: 30; }
-.hm-nav-btn:hover .tip, .hm-nav-btn:focus-visible .tip { opacity: 1; visibility: visible; }
+:root:not([data-input-mode="keyboard"]) .hm-nav-btn:hover .tip, .hm-nav-btn:focus-visible .tip { opacity: 1; visibility: visible; }
 .hm-nav-btn[aria-expanded='true'] .tip, .hm-nav[data-scrub] .tip { visibility: hidden; }
 /* The pinned shortcuts unroll to the right of the Personal shortcuts icon, out of the strip's flow so nothing beside it moves. */
 .hm-shortcuts { position: relative; display: flex; }
@@ -36,8 +36,6 @@
 .sc-fill[data-on] { transform: scale(1); opacity: 1; }
 .hm-nav-btn:active .sc-fill[data-on] { transform: scale(0.85); }
 @media (prefers-reduced-motion: reduce) { .sc-fill { transition: none; } }
-/* The search panel opens centred under the strip. */
-.hm-nav .hm-pop--free .hm-pop-panel { left: 50%; right: auto; transform: translateX(-50%); }
 .hm-nav-btn:hover, .hm-nav-btn[aria-expanded='true'], .hm-nav-btn[aria-current='page'] { color: var(--text); }
 .hm-tools { justify-self: end; display: flex; align-items: center; gap: var(--gap); }
 .hm-round { position: relative; background: none; display: grid; place-items: center; width: 44px; height: 44px; padding: 0; border: 0; color: var(--text); cursor: pointer; }
@@ -48,13 +46,20 @@
 
 /* ---- popovers and panes ---- */
 .hm-pop { position: relative; display: inline-flex; }
-.hm-pop--free { position: static; }
-.hm-pop--free .hm-pop-panel { left: 0; right: auto; }
 .hm-pop-panel { position: absolute; top: calc(100% + 10px); z-index: 30; }
 .hm-pop-panel--start { left: 0; }
 .hm-pop-panel--end { right: 0; }
+/* The search panel floats over the page, centred near the top. It is portalled out of the header, so fixed means the
+   viewport; --dx and --dy are where it has been dragged to (see finderSpot.ts). Enlarging and shrinking it eases the
+   size variables (registered so they can); resetting its place, or fitting it back inside the window afterwards,
+   glides it (`data-glide`, set by Finder for a moment: a drag follows the pointer and must have no transition). */
+@property --finder-w { syntax: '<length>'; inherits: true; initial-value: 620px; }
+@property --finder-h { syntax: '<length>'; inherits: true; initial-value: 52vh; }
+@property --finder-s { syntax: '<number>'; inherits: true; initial-value: 1; }
+.hm-pop-panel--screen { position: fixed; top: 16vh; left: 50%; width: max-content; translate: calc(-50% + var(--dx, 0px)) var(--dy, 0px); transition: --finder-w var(--dur-slow) var(--ease-in-out), --finder-h var(--dur-slow) var(--ease-in-out), --finder-s var(--dur-slow) var(--ease-in-out); }
+.hm-pop-panel--screen[data-glide] { transition: --finder-w var(--dur-slow) var(--ease-in-out), --finder-h var(--dur-slow) var(--ease-in-out), --finder-s var(--dur-slow) var(--ease-in-out), translate var(--dur-slow) var(--ease-in-out); }
 .hm-pane { width: 260px; max-width: calc(100vw - 2 * var(--gap)); padding: 8px; }
-.hm-pane--wide { width: 620px; padding: var(--gap); }
+.hm-pane--wide { width: var(--finder-w, 620px); padding: var(--gap); }
 .hm-list { margin: 0; padding: 0; list-style: none; display: grid; gap: 2px; }
 .hm-list li { display: flex; align-items: center; gap: 4px; }
 .hm-pane-title { margin: 0; padding: 6px 12px 8px; color: var(--muted); font-size: var(--fs-xs); font-weight: 500; letter-spacing: 0.04em; text-transform: uppercase; }
@@ -72,20 +77,42 @@ a.hm-item { text-decoration: none; }
 /* ---- search ---- */
 .hm-field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-control); color: var(--muted); }
 .hm-field svg { width: 20px; height: 20px; flex: none; }
+.hm-field kbd { flex: none; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--control); border-radius: 6px; color: var(--muted); font: 500 var(--fs-xs)/1 var(--font); pointer-events: none; }
 .hm-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
+.hm-grip { position: relative; display: block; width: 100%; height: 14px; margin: -6px 0 4px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
+.hm-grip:active { cursor: grabbing; }
+/* Says what the grip does, under it so it stays on screen when the panel is dragged to the top. */
+.hm-grip .tip { position: absolute; top: calc(100% + 2px); left: 50%; transform: translateX(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-xs); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); z-index: 1; }
+/* A keyboard user gets the keys, anyone else the pointer gestures. */
+.hm-grip .tip-keys, .hm-grip:focus-visible .tip-pointer { display: none; }
+.hm-grip:focus-visible .tip-keys { display: inline; }
+.hm-grip:hover .tip, .hm-grip:focus-visible .tip { opacity: 1; visibility: visible; }
+.hm-grip:active .tip { visibility: hidden; }
+.hm-grip::before { content: ''; display: block; width: 36px; height: 4px; margin: 0 auto; border-radius: 2px; background: var(--rule); transition: background-color var(--dur-fast) var(--ease-soft); }
+.hm-grip:hover::before, .hm-grip:focus-visible::before { background: var(--muted); }
 .hm-chips { display: flex; flex-wrap: wrap; gap: 6px; margin: 10px 0 4px; }
 .hm-chips button { height: 30px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-control); background: none; color: var(--muted); font: inherit; font-size: var(--fs-xs); cursor: pointer; }
 .hm-chips button[aria-pressed='true'] { background: var(--text); border-color: transparent; color: var(--ground); }
-.hm-results { display: grid; gap: 2px; max-height: 52vh; overflow-y: auto; overscroll-behavior: contain; }
+.hm-results { display: grid; gap: 2px; max-height: min(var(--finder-h, 52vh), var(--finder-room, 100vh)); /* --finder-room: what is left of the window below the panel's top (see Finder) */ overflow-y: auto; overscroll-behavior: contain; }
+/* Enlarged, the list ends half way down a result (see LARGE_LIST), to show it scrolls, and its scrollbar is there only
+   while it scrolls. */
+.hm-finder[data-large] .hm-results { scrollbar-width: thin; scrollbar-color: transparent transparent; transition: scrollbar-color var(--dur-base) var(--ease-soft); }
+.hm-finder[data-large] .hm-results[data-scrolling] { scrollbar-color: var(--rule) transparent; }
 .hm-lab { margin: 10px 4px 2px; color: var(--muted); font-size: var(--fs-xs); }
 .hm-lab span { margin-left: 4px; color: var(--faint); }
 .hm-hit { display: flex; align-items: center; gap: 12px; padding: 8px; border: 0; border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
-button.hm-hit:hover { background: var(--active); }
+button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
+/* While the field has the cursor, the first result is the one Enter picks. */
+.hm-field:focus-within ~ .hm-results .hm-hit[data-pick] { background: var(--active); }
+.hm-hit:focus-visible { outline-offset: -2px; } /* inside the row: the list scrolls, so it clips a ring drawn outside */
 .hm-hit--static { cursor: default; }
-.hm-mini { width: 34px; height: 48px; flex: none; border-radius: 6px; }
+.hm-mini { width: calc(34px * var(--finder-s, 1)); height: calc(48px * var(--finder-s, 1)); flex: none; border-radius: 6px; }
 .hm-mini--glyph { display: grid; place-items: center; background: var(--raised); color: var(--muted); }
 .hm-hit--online .hm-mini { border: 1px dashed var(--control); background: none; }
-.hm-mini svg { width: 18px; height: 18px; }
+.hm-mini svg { width: calc(18px * var(--finder-s, 1)); height: calc(18px * var(--finder-s, 1)); }
+/* A recent search's placeholder stays small, even enlarged: it is a hint, not artwork. */
+.hm-hit--recent .hm-mini { width: 30px; height: 42px; }
+.hm-hit--recent .hm-mini svg { width: 16px; height: 16px; }
 .hm-mini--poster { background: var(--raised) center / cover no-repeat; }
 .hm-ht .hm-snip { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
 .hm-lab--row { display: flex; align-items: baseline; }
@@ -99,7 +126,7 @@ button.hm-hit:hover { background: var(--active); }
 .hm-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--positive); }
 .hm-state.is-off i { background: var(--warning); }
 
-/* ---- hero: the shared Hero (packages/shared/src/components/Hero.css); only Home's own lines are here ---- */
+/* ---- hero: the carousel is in Carousel.css ---- */
 .hm-left { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .hm-left .hm-bar-progress { width: 168px; }
 .btn.btn.hm-presence { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -108,17 +135,17 @@ button.hm-hit:hover { background: var(--active); }
 /* ---- rows and cards ---- */
 .hm-shelf { margin-bottom: 36px; }
 .hm-shelf h2 { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
-.hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168px * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 6px var(--pad) 14px; margin: -6px calc(-1 * var(--pad)) 0; scroll-padding: 0 var(--pad); scroll-snap-type: x proximity; scrollbar-width: none; }
+.hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168px * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 16px var(--pad) 14px; margin: -16px calc(-1 * var(--pad)) 0; scroll-padding: 0 var(--pad); scrollbar-width: none; }
 .hm-row::-webkit-scrollbar { display: none; }
 .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(300px * var(--cs)); }
-.hm-card { position: relative; scroll-snap-align: start; }
+.hm-card { position: relative; }
 .hm-open { display: grid; gap: 8px; align-content: start; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-card--all { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
 .hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
 .hm-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
-.hm-card:has(.hm-art:hover) .hm-disc, .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; scale: 1; }
+:root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; scale: 1; }
 .hm-disc[aria-busy] { opacity: 1; scale: 1; cursor: progress; }
 /* The ring the player shows while it loads (its keyframes), on the disc's edge. */
 .hm-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); overflow: visible; animation: pl-spin var(--dur-loop) var(--ease-in-out) infinite; }
@@ -129,11 +156,16 @@ button.hm-hit:hover { background: var(--active); }
 .hm-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (hover: none) { .hm-disc { opacity: 0.9; scale: 1; } }
 .hm-art { position: relative; display: block; aspect-ratio: 2 / 3; overflow: hidden; transition: transform var(--dur-base) var(--ease-soft); }
+:root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
 .hm-card--wide .hm-art { aspect-ratio: 16 / 9; }
-.hm-open:hover .hm-art { transform: translateY(-2px); }
+:root:not([data-input-mode="keyboard"]) .hm-open:hover .hm-art { transform: translateY(-2px); }
+:root[data-input-mode="keyboard"] .hm-card .hm-art[data-material="tile"]::after { opacity: 0; }
 /* Press: the card gives under the finger at once, then springs back as the page opens. */
 .hm-open:active .hm-art { transform: scale(0.97); transition-duration: var(--dur-fast); }
 .hm-open:not(:active) .hm-art { transition-timing-function: var(--ease-elastic); }
+.hm-ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 16px; text-align: center; text-wrap: balance; }
+.hm-art .hm-ph b { position: static; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; text-shadow: 0 1px 8px var(--scrim); }
+.hm-ph small { color: var(--meta); font-size: var(--fs-sm); }
 .hm-art b { position: absolute; left: 12px; right: 12px; bottom: 14px; font-weight: 600; text-shadow: 0 1px 8px var(--scrim); }
 .hm-card--wide .hm-art b { bottom: 18px; }
 .hm-card.is-offline { opacity: 0.6; }
@@ -162,8 +194,29 @@ button.hm-hit:hover { background: var(--active); }
   .hm-bar { display: flex; gap: 8px; padding-right: 0; }
   .hm-tools { margin-left: auto; gap: 8px; }
   .hm-round { width: 40px; height: 40px; }
+  .hm-field kbd { display: none; } /* a phone has no `/` key */
       .hm-pane--wide { width: calc(100vw - 2 * var(--gap)); }
   .hm-row { grid-auto-columns: calc(138px * var(--cs)); }
   .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(252px * var(--cs)); }
 }
 @media (prefers-reduced-motion: reduce) { .hm-art, .hm-nav-btn, .hm-item { transition: none; } }
+
+/* Keyboard section focus and the one-time poster hint. */
+.hero:focus-visible { z-index: 21; outline: 3px solid var(--text); outline-offset: 6px; }
+
+/* Focus outlines follow the rounded shape of keyboard targets. */
+.hm-brand, .hm-open, .hm-card--all { border-radius: var(--radius-item); }
+.hm-round { border-radius: 50%; }
+
+/* A brief pulse marks arrival in a new keyboard section. */
+.hm-bar :focus-visible, .hero-actions :focus-visible, .hm-open:focus-visible, .hm-card--all:focus-visible { outline-offset: 6px; }
+.hm-scope-pulse:focus-visible { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
+.td-pick.hm-scope-pulse:focus-visible::after { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
+@keyframes hm-focus-pulse {
+  0% { outline-offset: 14px; }
+  33.333% { outline-offset: 5px; }
+  100% { outline-offset: 6px; }
+}
+@media (prefers-reduced-motion: reduce) {
+  .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after { animation: none; }
+}

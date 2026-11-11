@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import type { NavigateFunction } from 'react-router'
-import { TITLE_ART, closeTitle, openTitle, returnName } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle, openTitle, returnName } from './transition'
 
 afterEach(() => vi.restoreAllMocks())
 
@@ -34,4 +34,22 @@ test('Back from a page that was not opened from a card is a plain navigation', (
   vi.spyOn(history, 'length', 'get').mockReturnValue(1)
   closeTitle(navigate)
   expect(navigate).toHaveBeenCalledWith('/')
+})
+
+test('Continue watching uses a page fade both ways without naming the card or hero', () => {
+  const transition = vi.fn((update: () => void) => { update(); return { finished: Promise.resolve() } })
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
+  try {
+    const el = card()
+    const navigate = vi.fn() as unknown as NavigateFunction
+    openTitle(navigate, el, '/title/t1', { shelf: 'Continue watching', id: 't1' }, undefined, 'fade')
+    expect(el.querySelector<HTMLElement>('.hm-art')!.style.viewTransitionName).toBe('')
+    expect(arrivedByCard()).toBe(false)
+    expect(document.documentElement.hasAttribute('data-opening')).toBe(false)
+    closeTitle(navigate)
+    expect(transition).toHaveBeenCalledTimes(2)
+    expect(returnName('Continue watching', 't1')).toBeUndefined()
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
 })

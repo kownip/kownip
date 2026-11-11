@@ -1,6 +1,8 @@
 import type { ComponentType, ReactNode } from 'react'
 import { ColorScheme } from './ColorScheme'
+import { EmbeddedStyle } from './EmbeddedStyle'
 import { PosterSize } from './PosterSize'
+import { SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
 import { SubtitleStyleControl } from './SubtitleDesign'
 
 /** One setting a person can change. A row with a `control` is built and works; every other row is planned: it
@@ -222,18 +224,18 @@ export const PLAYBACK: Tab[] = [
       {
         title: 'Choosing',
         rows: [
-          choice('sub-mode', 'Show subtitles', 'When subtitles turn on by themselves.', ['Off', 'Foreign audio', 'Always'], 'Foreign audio'),
-          choice('sub-lang', 'Preferred language', 'The subtitle track to pick when a title has more than one.', ['My language', 'Original', 'Ask']),
+          { id: 'sub-mode', name: 'Show subtitles', desc: 'When subtitles turn on by themselves. Saved to your account; until you choose, the server decides.', control: <SubtitleMode /> },
+          { id: 'sub-lang', name: 'Preferred language', desc: 'The subtitle track to pick when a title has more than one. **My language** is your browser’s.', control: <SubtitleLanguage /> },
         ],
       },
       {
         title: 'Embedded subtitles',
         rows: [
-          choice(
-            'sub-override', 'Override Embedded Styling',
-            'Some subtitle files (ASS and SSA) bring their own fonts, colors and positions.\n_Picture subtitles (PGS, VobSub) can’t be restyled._',
-            ['Your style', 'File’s own look'],
-          ),
+          {
+            id: 'sub-override', name: 'Override Embedded Styling',
+            desc: 'Some subtitle files (ASS and SSA) bring their own fonts, colors and positions.\n_Picture subtitles (PGS, VobSub) can’t be restyled._',
+            control: <EmbeddedStyle />,
+          },
         ],
       },
       {

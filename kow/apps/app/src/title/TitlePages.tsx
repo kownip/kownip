@@ -3,29 +3,16 @@ import { Link, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, Menu, Panel, PlayIcon, getConfig, posterSrc, request, type components } from '@kow/shared'
 import { Frame } from '../search/SearchPages'
-import { TitleDetail, TitleLoading, type LoadedTitle } from './TitleDetail'
+import { TitleDetail, TitleLoading } from './TitleDetail'
 import { PROFILE, clock, loadProgress, resumeAt } from './playback'
 import { demoTitle } from './demo'
+import { loadTitle } from './prefetch'
 import './TitlePages.css'
 
 export { resumeAt }
 
-type Movie = components['schemas']['Movie']
-type Series = components['schemas']['Series']
 type Library = components['schemas']['Library']
 type Title = components['schemas']['Title']
-
-/** A title id is a movie or a series; moss answers 404 for the other kind. */
-async function loadTitle(id: string): Promise<LoadedTitle> {
-  const demo = demoTitle(id)
-  if (demo) return demo
-  try {
-    return { kind: 'movie', movie: await request<Movie>(`/api/v1/movies/${encodeURIComponent(id)}`) }
-  } catch (err) {
-    if (!(err instanceof ApiError) || err.status !== 404) throw err
-    return { kind: 'series', series: await request<Series>(`/api/v1/series/${encodeURIComponent(id)}`) }
-  }
-}
 
 /** The play button (moss search decision Q4): "Continue" from the saved position when there is one, with "Play
     from Beginning" in its menu; "Play" otherwise. It starts playback in a native video element, which plays

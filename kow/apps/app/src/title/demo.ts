@@ -9,7 +9,7 @@ import type { LoadedTitle } from './TitleDetail'
 type Movie = components['schemas']['Movie']
 type Series = components['schemas']['Series']
 type Season = components['schemas']['Season']
-type EpisodeListItem = components['schemas']['EpisodeListItem']
+type EpisodeListItem = components['schemas']['EpisodeListItem'] & { files: VideoFile[] }
 type Episode = components['schemas']['Episode']
 type Progress = components['schemas']['Progress']
 type VideoFile = components['schemas']['VideoFile']
@@ -33,6 +33,9 @@ const FILE: VideoFile = {
   ],
 }
 
+/** The demo's one file, for the player's menus. */
+export const demoFile = FILE
+
 const seasonCount = (t: Title) => Number(/(\d+) season/.exec(t.meta)?.[1] ?? 1)
 const movieMinutes = (t: Title) => { const m = /(?:(\d+)h)?\s*(?:(\d+)m)?/.exec(t.meta); return Number(m?.[1] ?? 0) * 60 + Number(m?.[2] ?? 0) || 100 }
 const resumeEpisode = (t: Title) => { const m = /S(\d+) E(\d+)/.exec(t.resume?.label ?? ''); return m ? { s: Number(m[1]), e: Number(m[2]) } : undefined }
@@ -54,7 +57,7 @@ export function demoTitle(id: string): (LoadedTitle & { art: string }) | undefin
 
 const episode = (seasonId: string, n: number): EpisodeListItem => ({
   id: `${seasonId}-e${n}`, season_id: seasonId, series_id: seasonId.split('-')[0]!, number: n, title: NAMES[(n - 1) % NAMES.length]!, overview: OVERVIEW,
-  air_date: '2024-03-14', runtime_s: (MIN + n) * 60, match_status: 'matched', playable: true, added_at: '',
+  air_date: '2024-03-14', runtime_s: (MIN + n) * 60, match_status: 'matched', playable: true, files: [FILE], added_at: '',
 })
 
 export const demoEpisodes = (seasonId: string): EpisodeListItem[] => Array.from({ length: 10 }, (_, i) => episode(seasonId, i + 1))
@@ -79,8 +82,20 @@ export function demoProgress(id: string): Progress | null {
   return here === mark ? done(total, false, Math.round(total * t.resume.pos)) : null
 }
 
+/** Progress for all invented episodes, matching the series progress endpoint. */
+export function demoSeriesProgress(id: string): components['schemas']['SeriesProgress'] {
+  const title = byId[id]
+  if (!title) return { items: [] }
+  const items = Array.from({ length: seasonCount(title) }, (_, i) => demoEpisodes(`${id}-s${i + 1}`)).flat()
+    .flatMap((ep) => {
+      const progress = demoProgress(ep.id)
+      return progress ? [{ episode_id: ep.id, position_ms: progress.position_ms, duration_ms: progress.duration_ms, watched: progress.watched }] : []
+    })
+  return { items }
+}
+
 /** The other invented titles in the same invented library. */
-export const demoMore = (libraryId: string) => titles.filter((t) => t.lib === libraryId).map((t) => ({ id: t.id, title: t.title, year: t.year, art: art(t) }))
+export const demoMore = (libraryId: string) => titles.filter((t) => t.lib === libraryId).map((t) => ({ id: t.id, title: t.title, year: t.year, kind: t.kind, art: art(t) }))
 export const demoLibrary = (id: string) => ({ id, name: libraries.find((l) => l.id === id)?.name ?? 'Library' }) as components['schemas']['Library']
 export const demoContinue = (tid: string) => {
   const at = resumeEpisode(byId[tid]!)

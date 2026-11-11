@@ -1,5 +1,9 @@
 @import '@kow/shared/styles.css';
 
+/* The page's own scrollbar is hidden on the client screens; it still scrolls. The admin portal keeps it. */
+html:not([data-app="admin"]) { scrollbar-width: none; }
+html:not([data-app="admin"])::-webkit-scrollbar { display: none; }
+
 /* ---- opening a title: the clicked card grows into the title page's hero (see title/transition.ts) ---- */
 ::view-transition-group(title-art) { animation-duration: var(--dur-morph); animation-timing-function: var(--ease-in-out); }
 /* Card and hero differ in shape: crop both pictures to the moving frame instead of stretching them. */

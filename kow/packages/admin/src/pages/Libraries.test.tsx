@@ -1656,6 +1656,26 @@ test('a folder of same-kind libraries can still be added as one library', async 
   expect(within(dialog).getByLabelText('Name')).toHaveValue('media')
 })
 
+test('the Next button is not reused as the submit button on the last stage', async () => {
+  stub({
+    '/api/v1/admin/fs': fsAt('/srv/media'),
+    [PREVIEW]: detection('library'),
+    '/api/v1/libraries': () => json({ items: [] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+  })
+  renderLibraries()
+  const dialog = await openAddForm()
+  await chooseFolder(dialog)
+  next(dialog)
+  // One DOM node that turns from type=button into type=submit mid-click submits that same click, so the form
+  // would be sent (and closed) before the last stage is ever seen.
+  const button = within(dialog).getByRole('button', { name: 'Next' })
+  fireEvent.click(button)
+  expect(within(dialog).getByRole('heading', { name: 'Last details' })).toBeInTheDocument()
+  expect(button.isConnected).toBe(false)
+  expect(lastPost()).toBeUndefined()
+})
+
 test('stepper checks only the steps before the current one', async () => {
   stub({
     '/api/v1/admin/fs': fsAt('/srv/media'),

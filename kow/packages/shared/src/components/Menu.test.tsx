@@ -116,6 +116,18 @@ test('outside click and a second trigger click both close, and Escape returns fo
   expect(trigger).toHaveFocus()
 })
 
+test('an outside click can dismiss the menu and activate another control', () => {
+  const onClick = vi.fn()
+  render(<button onClick={onClick}>Pause</button>)
+  const { trigger } = renderMenu(plain, { allowOutsideClick: true })
+
+  fireEvent.click(trigger)
+  fireEvent.click(screen.getByRole('button', { name: 'Pause' }))
+
+  expect(screen.queryByRole('menu')).toBeNull()
+  expect(onClick).toHaveBeenCalledTimes(1)
+})
+
 test('Tab from an open trigger closes the panel', () => {
   const { trigger } = renderMenu(plain)
   trigger.focus()
@@ -198,4 +210,19 @@ test('the trigger carries a tooltip, menu semantics and the open state', () => {
   expect(trigger).toHaveAttribute('aria-expanded', 'true')
   const panel = screen.getByRole('menu', { name: 'Panel' })
   expect(trigger).toHaveAttribute('aria-controls', panel.id)
+})
+
+test('the panel is drawn into the container when one is given, and into the body otherwise', () => {
+  const host = document.createElement('div')
+  document.body.appendChild(host)
+  const { trigger } = renderMenu(plain, { container: { current: host } })
+  fireEvent.click(trigger)
+  expect(host.contains(screen.getByRole('menu'))).toBe(true)
+  fireEvent.click(trigger)
+  cleanup()
+  host.remove()
+
+  const { trigger: again } = renderMenu(plain, { container: { current: null } })
+  fireEvent.click(again)
+  expect(screen.getByRole('menu').parentElement).toBe(document.body)
 })

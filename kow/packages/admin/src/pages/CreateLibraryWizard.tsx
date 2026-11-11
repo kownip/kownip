@@ -556,12 +556,15 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
               <button className="btn" data-material="control" type="button" disabled={looking} onClick={idx === 0 ? onClose : () => go(idx - 1)}>
                 {idx === 0 ? 'Cancel' : 'Back'}
               </button>
+              {/* Separate keys: one shared button node would flip from type=button to type=submit during the very click
+                  that reaches the last stage, and the browser would then submit that click, adding the libraries before
+                  the Options stage is seen. */}
               {last ? (
-                <button className="btn primary" type="submit" disabled={pending}>
+                <button key="add" className="btn primary" type="submit" disabled={pending}>
                   {pending ? 'Adding…' : mode === 'multi' ? `Add ${chosen.length} ${chosen.length === 1 ? 'library' : 'libraries'}` : 'Add library'}
                 </button>
               ) : (
-                <button className="btn primary" type="button" disabled={looking} onClick={next}>
+                <button key="next" className="btn primary" type="button" disabled={looking} onClick={next}>
                   {looking ? 'Looking inside…' : 'Next'}
                 </button>
               )}

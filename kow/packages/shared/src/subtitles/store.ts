@@ -68,7 +68,7 @@ export interface UseSubtitleStyle {
   layers: SubtitleStyleLayers
   /** False while an async store is still answering; `style` is the default until then. */
   ready: boolean
-  /** Switch preset and drop the account overrides, so the preset shows as designed. */
+  /** Switch preset and drop the account overrides (except the file-styling choice), so the preset shows as designed. */
   setPreset(id: string): void
   /** Change account-default fields (merged into the existing overrides). */
   setAccount(patch: SubtitleOverrides): void
@@ -76,6 +76,13 @@ export interface UseSubtitleStyle {
   setDevice(patch: SubtitleOverrides | null): void
   reset(): void
 }
+
+/** The look is the account overrides without the one that is not part of it: whether a file's own styling is overridden. */
+export const hasCustomLook = (account: SubtitleOverrides): boolean => Object.keys(account).some((k) => k !== 'overrideEmbedded')
+
+/** What survives a new preset or a reset: the file-styling choice is a separate setting, not part of a look. */
+const keepFileChoice = (account: SubtitleOverrides): SubtitleOverrides =>
+  account.overrideEmbedded === undefined ? {} : { overrideEmbedded: account.overrideEmbedded }
 
 const mergeOverrides = (a: SubtitleOverrides, b: SubtitleOverrides): SubtitleOverrides => ({
   ...a, ...b, ...(a.background || b.background ? { background: { ...a.background, ...b.background } } : {}),
@@ -108,9 +115,9 @@ export function useSubtitleStyle(store: SubtitleStyleStore = localSubtitleStyleS
     layers: state.layers,
     ready: state.ready,
     // Choosing a preset replaces the tweaks made on the one before; changes made after it sit on top.
-    setPreset: (preset) => update((l) => ({ ...l, preset, account: {} })),
+    setPreset: (preset) => update((l) => ({ ...l, preset, account: keepFileChoice(l.account) })),
     setAccount: (patch) => update((l) => ({ ...l, account: mergeOverrides(l.account, patch) })),
     setDevice: (patch) => update((l) => ({ ...l, device: patch === null ? null : mergeOverrides(l.device ?? {}, patch) })),
-    reset: () => update(() => EMPTY_LAYERS),
+    reset: () => update((l) => ({ ...EMPTY_LAYERS, account: keepFileChoice(l.account) })),
   }), [state, presets, update])
 }

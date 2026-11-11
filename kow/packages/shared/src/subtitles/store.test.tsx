@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import { act, cleanup, renderHook, waitFor } from '@testing-library/react'
-import { localSubtitleStyleStore, normalizeLayers, resolveLayers, SUBTITLE_STYLE_KEY, useSubtitleStyle, type SubtitleStyleStore } from './store'
+import { hasCustomLook, localSubtitleStyleStore, normalizeLayers, resolveLayers, SUBTITLE_STYLE_KEY, useSubtitleStyle, type SubtitleStyleStore } from './store'
 import { DEFAULT_SUBTITLE_STYLE as D } from './style'
 
 afterEach(() => { cleanup(); localStorage.clear(); vi.restoreAllMocks() })
@@ -34,6 +34,19 @@ test('hook saves changes and reads them back', async () => {
   expect(result.current.style.color).toBe(D.color)
   const again = renderHook(() => useSubtitleStyle())
   expect(again.result.current.style.size).toBe(8)
+})
+
+test('a new preset or a reset keeps the file-styling choice but drops the look', () => {
+  const { result } = renderHook(() => useSubtitleStyle())
+  act(() => result.current.setAccount({ size: 8, overrideEmbedded: false }))
+  expect(hasCustomLook(result.current.layers.account)).toBe(true)
+  act(() => result.current.setPreset('default'))
+  expect(result.current.layers.account).toEqual({ overrideEmbedded: false })
+  expect(hasCustomLook(result.current.layers.account)).toBe(false)
+  act(() => result.current.setAccount({ size: 9 }))
+  act(() => result.current.reset())
+  expect(result.current.layers.account).toEqual({ overrideEmbedded: false })
+  expect(result.current.style.overrideEmbedded).toBe(false)
 })
 
 test('hook works with an async store', async () => {

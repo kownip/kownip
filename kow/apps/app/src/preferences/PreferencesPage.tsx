@@ -8,6 +8,7 @@ import {
 import { APPEARANCE, PLAYBACK } from './plan'
 import { SettingsTabs } from './SettingsTabs'
 import { loadAdmin } from '../adminChunk'
+import { KeyList } from '../help/KeyList'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
 
@@ -92,22 +93,10 @@ function Security() {
   )
 }
 
-const KEYS: [string, string][] = [
-  ['/', 'Search (in the admin portal)'],
-  ['Esc', 'Close a menu or search'],
-  ['↑ ↓', 'Move through a menu'],
-  ['Home End', 'Jump to the first or last menu item'],
-  ['Enter Space', 'Choose the focused item'],
-]
-
 function Keyboard() {
   return (
     <Panel title="Keyboard Shortcuts">
-      <dl className="pf-keys">
-        {KEYS.map(([key, what]) => (
-          <div key={key}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>
-        ))}
-      </dl>
+      <KeyList />
     </Panel>
   )
 }

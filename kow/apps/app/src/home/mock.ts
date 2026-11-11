@@ -19,6 +19,8 @@ export interface Title {
   poster?: string
   /** From moss: a movie with a file. Mock titles leave it out and are playable. */
   playable?: boolean
+  /** From moss, for a continue-watching card: the item to play (the movie, or the episode it is on). */
+  playId?: string
   resume?: { label: string; pos: number; left: string }
 }
 export interface Shortcut { id: string; name: string; pinned: boolean; kind?: 'movie' | 'series'; tags: string[] }

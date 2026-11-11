@@ -1,38 +1,41 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
 import { useNavigate, useSearchParams } from 'react-router'
-import { useQueries, useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AddIcon, Backdrop, BackIcon, CheckIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
-  getConfig, mockMessage, posterSrc, useToast, type components, type MenuEntry,
+  AddIcon, Backdrop, BackIcon, CheckIcon, ChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
+  getConfig, isKeyboardInput, mockMessage, posterSrc, request, useToast, type components, type MenuEntry,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
+import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { usePlay } from '../player/context'
 import { TITLE_ART, arrivedByCard, closeTitle } from './transition'
-import { loadContinue, loadEpisode, loadEpisodes, loadLibrary, loadMore } from './api'
+import { loadContinue, loadEpisode, loadEpisodes, loadLibrary, loadMore, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
-import { clock, isPartial, loadProgress, resumeAt, setWatched } from './playback'
-import { audioChoices, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
+import { clock, isPartial, loadProgress, resumeAt, setWatched, type Progress } from './playback'
+import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
 import './TitleDetail.css'
 
 type Movie = components['schemas']['Movie']
 type Series = components['schemas']['Series']
 type Season = components['schemas']['Season']
-type EpisodeListItem = components['schemas']['EpisodeListItem']
+type EpisodeListItem = components['schemas']['EpisodeListItem'] & { files?: VideoFile[] }
 type Episode = components['schemas']['Episode']
 type VideoFile = components['schemas']['VideoFile']
-type Progress = components['schemas']['Progress']
 
 /** `art` is a CSS background for the hero, for an invented title that has no backdrop image. */
 export type LoadedTitle = ({ kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }) & { art?: string }
 
-type Play = (itemId: string, from: number, label: string) => void
+type Play = (itemId: string, from: number, label: string, sub?: string, onNavigate?: () => void) => void
+let returningEpisode: { seriesId: string; seasonId: string; episodeId: string } | undefined
 
 /* ---- small helpers ---- */
 
 const hue = (id: string) => [...id].reduce((h, c) => (h * 31 + c.charCodeAt(0)) % 360, 7)
 const art = (id: string, url?: string) => (url ? `url("${url}") center / cover` : `linear-gradient(135deg, hsl(${hue(id)} 42% 24%), hsl(${(hue(id) + 40) % 360} 38% 12%))`)
+/** "Series · S1 E2", or "Series · Special 2" for season 0. */
+const episodeEyebrow = (series: string, s: Season, e: { number: number }) => `${series} · ${s.number === 0 ? `Special ${e.number}` : `S${s.number} E${e.number}`}`
 const seasonName = (s: Season) => s.title || (s.number === 0 ? 'Specials' : `Season ${s.number}`)
 const left = (p: Progress) => {
   const min = Math.max(1, Math.round((p.duration_ms - p.position_ms) / 60000))
@@ -61,16 +64,16 @@ function usePlayer() {
   const [burn, setBurn] = useState<number>()
   const [fileId, setFileId] = useState<string>()
   const [audio, setAudio] = useState<string>()
-  const play: Play = (itemId, from, label) => start({ id: itemId, title: label, startMs: from })
+  const play: Play = (itemId, from, label, sub, onNavigate) => start({ id: itemId, title: label, sub, startMs: from, onNavigate })
   return { play, player: null, burn, setBurn, fileId, setFileId, audio, setAudio }
 }
 
 function useWatchedToggle() {
   const client = useQueryClient()
   const toast = useToast()
-  return (itemId: string, progress: Progress | null | undefined, durationMs: number) => {
+  return (itemId: string, progress: Progress | null | undefined, durationMs: number, seriesId?: string) => {
     setWatched(itemId, !progress?.watched, durationMs)
-      .then(() => client.invalidateQueries({ queryKey: ['progress', itemId] }))
+      .then(() => Promise.all([client.invalidateQueries({ queryKey: ['progress', itemId] }), ...(seriesId ? [client.invalidateQueries({ queryKey: ['series-progress', seriesId] })] : [])]))
       .catch((err: unknown) => toast(err instanceof DemoError ? err.message : "Couldn't save that. Check that the server is reachable."))
   }
 }
@@ -180,61 +183,78 @@ function FileInfoDialog({ file, pending, label, what, onClose }: { file?: VideoF
   )
 }
 
-function FileInfo({ episodeId, label, onClose }: { episodeId: string; label: string; onClose: () => void }) {
-  const ep = useEpisode(episodeId)
-  return <FileInfoDialog file={mainFile(ep.data?.files)} pending={ep.isPending} label={label} what="episode" onClose={onClose} />
+function FileInfo({ episodeId, files, label, onClose }: { episodeId: string; files?: VideoFile[]; label: string; onClose: () => void }) {
+  const ep = useEpisode(episodeId, files === undefined)
+  return <FileInfoDialog file={mainFile(files ?? ep.data?.files)} pending={files === undefined && ep.isPending} label={label} what="episode" onClose={onClose} />
 }
 
 /* ---- the episode list ---- */
 
-function EpisodeRow({ ep, selected, onSelect, play, subtitle, onSubtitle, onInfo }: {
-  ep: EpisodeListItem; selected: boolean; onSelect: () => void; play: Play
-  subtitle?: number; onSubtitle: (n: number | undefined) => void; onInfo: () => void
+function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggleDescription, onSelect, onFocus, play, subtitle, onSubtitle, onInfo, rememberReturn }: {
+  ep: EpisodeListItem; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
+  descriptionOpen: boolean; onToggleDescription: () => void
+  subtitle?: number; onSubtitle: (n: number | undefined) => void; onInfo: () => void; onFocus: () => void; rememberReturn: () => void
 }) {
   const toast = useToast()
+  const description = useRef<HTMLSpanElement>(null)
+  const toggleDescription = () => {
+    const el = description.current
+    if (el) el.style.setProperty('--td-description-height', `${el.scrollHeight}px`)
+    onToggleDescription()
+  }
   const toggleWatched = useWatchedToggle()
-  const progress = useProgress(ep.id).data
-  const detail = useEpisode(ep.id, selected)
-  const file = mainFile(detail.data?.files)
+  const detail = useEpisode(ep.id, selected && ep.files === undefined)
+  const file = mainFile(ep.files ?? detail.data?.files)
   const label = ep.title || `episode ${ep.number}`
+  // The player names an episode by its title (its number when it has none), under the series and the place in it.
+  const playEp = (from: number) => play(ep.id, from, ep.title || `Episode ${ep.number}`, eyebrow)
   const partial = isPartial(progress)
   const watched = !!progress?.watched
   const durationMs = (ep.runtime_s ?? 0) * 1000
   const from = resumeAt(progress ?? null)
   const thumb = posterSrc(ep.thumb_url, getConfig().apiBase)
   const entries: MenuEntry[] = [
-    { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: () => play(ep.id, 0, label) },
-    { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: () => toggleWatched(ep.id, progress, durationMs) },
+    { label: 'Play from beginning', icon: <RefreshIcon />, onSelect: () => playEp(0) },
+    { label: watched ? 'Mark unwatched' : 'Mark watched', icon: <CheckIcon />, onSelect: () => toggleWatched(ep.id, progress, durationMs, ep.series_id) },
     'separator',
     { label: 'File info…', icon: <InfoIcon />, onSelect: onInfo },
     { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) },
   ]
   return (
-    <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}`} data-ep={ep.id}>
+    <li id={`episode-${ep.id}`} className={`td-ep${selected ? ' is-sel' : ''}${watched ? ' is-watched' : ''}${descriptionOpen ? ' is-description-open' : ''}`} data-ep={ep.id} data-episode-playable={ep.playable || undefined}>
       <span className="td-n">{ep.number}</span>
       {/* The picture selects the episode like the rest of the row; only the play button in its middle plays. */}
       {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
       <div className="td-th" data-material="tile" style={{ background: art(ep.id, thumb) }} onClick={onSelect}>
         {partial && <i className="td-prog"><i style={{ width: `${(progress.position_ms / progress.duration_ms) * 100}%` }} /></i>}
-        <button type="button" className="td-disc" data-material="control" aria-label={`Play ${label}`} onClick={(e) => { e.stopPropagation(); play(ep.id, from, label) }}><PlayIcon /></button>
+        <button type="button" className="td-disc" data-material="control" aria-label={`Play ${label}`} onClick={(e) => { e.stopPropagation(); playEp(from) }}><PlayIcon /></button>
       </div>
       <div className="td-txt">
-        <button type="button" className="td-pick" aria-expanded={selected} onClick={onSelect}>
-          <span className="td-eyebrow">{[airDate(ep.air_date) && `Aired ${airDate(ep.air_date)}`, minutes(ep.runtime_s)].filter(Boolean).join(' · ')}</span>
+        <button type="button" className="td-pick" aria-expanded={selected} onClick={onSelect} onFocus={onFocus} onKeyDown={(event) => {
+          if (event.key === ' ' && selected && ep.overview) {
+            event.preventDefault()
+            toggleDescription()
+            return
+          }
+          if (event.key !== 'Enter' || !ep.playable) return
+          event.preventDefault()
+          play(ep.id, from, ep.title || `Episode ${ep.number}`, eyebrow, rememberReturn)
+        }}>
+          {airDate(ep.air_date) && <span className="td-eyebrow">Aired {airDate(ep.air_date)}</span>}
           <b>{ep.title || `Episode ${ep.number}`}</b>
-          {ep.overview && <span className="td-d">{ep.overview}</span>}
+          {ep.overview && <span ref={description} id={`description-${ep.id}`} className="td-d">{ep.overview}</span>}
         </button>
         <div className="td-more" inert={!selected}>
           <div className="td-more-in">
             <div className="td-acts">
-              {ep.playable && <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => play(ep.id, from, label)} />}
+              {ep.playable && <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => playEp(from)} />}
               <span className="td-grp">
-                <IconBtn label="Play from beginning" onClick={() => play(ep.id, 0, label)}><RefreshIcon /></IconBtn>
-                <IconBtn label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs)}><CheckIcon /></IconBtn>
+                <IconBtn label="Play from beginning" onClick={() => playEp(0)}><RefreshIcon /></IconBtn>
+                <IconBtn label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs, ep.series_id)}><CheckIcon /></IconBtn>
                 <SubtitleMenu choices={subtitleChoices(file)} current={subtitle} onPick={onSubtitle} />
               </span>
             </div>
-            <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}</p></div>
+            <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}{needsTranscode(file) && <span className="td-transcode" title="This browser cannot play the file as it is, so moss converts it while you watch. It starts a little slower and uses the server's CPU."> · Transcodes to play</span>}</p>{ep.overview && <button type="button" className="td-description-toggle" aria-label={descriptionOpen ? 'Show less description' : 'Show full description'} aria-expanded={descriptionOpen} aria-controls={`description-${ep.id}`} onClick={toggleDescription}><ChevronIcon /></button>}</div>
           </div>
         </div>
       </div>
@@ -246,8 +266,8 @@ function EpisodeRow({ ep, selected, onSelect, play, subtitle, onSubtitle, onInfo
 
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
-function SeasonList({ series, play, subtitle, onSubtitle, onCurrent, focus, reveal }: {
-  series: Series; play: Play; subtitle?: number; onSubtitle: (n: number | undefined) => void
+function SeasonList({ series, progress, progressPending, play, subtitle, onSubtitle, onCurrent, focus, reveal }: {
+  series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play; subtitle?: number; onSubtitle: (n: number | undefined) => void
   onCurrent: (ep: EpisodeListItem, season: Season) => void; focus?: Episode
   /** Scroll the page down to the episode once the list is ready (arriving from Continue watching or an episode link). */
   reveal?: boolean
@@ -258,52 +278,131 @@ function SeasonList({ series, play, subtitle, onSubtitle, onCurrent, focus, reve
     queryFn: () => loadContinue(series.id),
   })
   const resumeSeason = resume.data?.items.find((i) => i.next_episode?.series_id === series.id)?.next_episode?.season_id
-  const [chosen, setChosen] = useState<string>()
+  const [chosen, setChosen] = useState<string | undefined>(() => returningEpisode?.seriesId === series.id ? returningEpisode.seasonId : undefined)
+  const [seasonDirection, setSeasonDirection] = useState<-1 | 0 | 1>(0)
   const season = seasons.find((s) => s.id === (chosen ?? focus?.season_id ?? resumeSeason)) ?? seasons.find((s) => s.number > 0) ?? seasons[0]
   const eps = useQuery({
     queryKey: ['episodes', season?.id], enabled: !!season, retry: false,
     queryFn: () => loadEpisodes(season!.id),
   })
   const items = eps.data?.items ?? []
-  const progresses = useQueries({ queries: items.map((e) => ({ queryKey: ['progress', e.id], queryFn: () => loadProgress(e.id), retry: false })) })
-  const settled = !!eps.data && progresses.every((q) => !q.isPending)
+  const settled = !!eps.data && !progressPending
   // The episode to watch: one part way through, else the first not yet watched, else the first.
-  const byId = new Map(items.map((e, i) => [e.id, progresses[i]?.data]))
+  const byId = progress
   const current = items.find((e) => isPartial(byId.get(e.id))) ?? items.find((e) => !byId.get(e.id)?.watched) ?? items[0]
   const [picked, setPicked] = useState<{ season?: string; id: string }>()
+  const [expandedDescription, setExpandedDescription] = useState<string>()
   const selectedId = picked && picked.season === season?.id ? picked.id : (focus?.season_id === season?.id ? focus?.id : undefined) ?? current?.id
   const [info, setInfo] = useState<EpisodeListItem>()
   const scroller = useRef<HTMLUListElement>(null)
+  const stopFollowing = useRef<() => void>(() => {})
   const placed = useRef<string | undefined>(undefined)
   const revealed = useRef(false)
   // Switching season empties the list until the new episodes arrive; holding its last height keeps the page from
   // getting shorter, which would pull the scroll position up.
   const [held, setHeld] = useState(0)
 
+  useEffect(() => () => stopFollowing.current(), [])
+
+  // Reveal a restored episode after returning from playback.
+  const keepFocusedVisible = () => {
+    const list = scroller.current
+    const active = document.activeElement
+    const row = active instanceof Element ? active.closest<HTMLElement>('.td-ep') : null
+    if (!list || !row || !list.contains(row)) return
+    row.scrollIntoView?.({ block: 'nearest', inline: 'nearest', behavior: 'smooth' })
+  }
+
+  // Follow the expanding keyboard selection only while it crosses the list's visible edges.
+  // One scroll loop follows the changing geometry instead of starting a second smooth scroll at transition end.
+  const followFocused = () => {
+    stopFollowing.current()
+    const el = scroller.current
+    const active = document.activeElement
+    const row = active instanceof Element ? active.closest<HTMLElement>('.td-ep') : null
+    if (!row || !el) return
+    let frame = 0
+    let started = 0
+    let previous = 0
+    const stop = () => {
+      cancelAnimationFrame(frame)
+      window.removeEventListener('wheel', stop)
+      window.removeEventListener('touchstart', stop)
+      window.removeEventListener('pointerdown', stop)
+      stopFollowing.current = () => {}
+    }
+    stopFollowing.current = stop
+    window.addEventListener('wheel', stop, { passive: true })
+    window.addEventListener('touchstart', stop, { passive: true })
+    window.addEventListener('pointerdown', stop, { passive: true })
+    const listBox = el.getBoundingClientRect()
+    const rowBox = row.getBoundingClientRect()
+    const pageDelta = rowBox.top < 0 ? Math.min(0, Math.max(rowBox.top, listBox.top)) : rowBox.bottom > window.innerHeight ? Math.max(0, Math.min(rowBox.bottom, listBox.bottom) - window.innerHeight) : 0
+    if (pageDelta) window.scrollBy({ top: pageDelta, behavior: 'smooth' })
+    const follow = (time: number) => {
+      if (!row.isConnected || !el.contains(document.activeElement)) return stop()
+      if (!started) { started = time; previous = time }
+      const bounds = el.getBoundingClientRect()
+      const item = row.getBoundingClientRect()
+      const top = bounds.top + 12
+      const bottom = bounds.bottom - 12
+      const delta = item.top < top ? item.top - top : item.bottom > bottom ? Math.min(item.bottom - bottom, item.top - top) : 0
+      const fraction = 1 - Math.exp(-Math.max(1, time - previous) / 85)
+      previous = time
+      if (Math.abs(delta) > 0.5) el.scrollTop += delta * fraction
+      if (time - started < 500 || (Math.abs(delta) > 1 && time - started < 1500)) frame = requestAnimationFrame(follow)
+      else stop()
+    }
+    frame = requestAnimationFrame(follow)
+  }
+
+  const select = (id: string) => {
+    if (!season) return
+    stopFollowing.current()
+    if (id !== selectedId) setExpandedDescription(undefined)
+    setPicked({ season: season.id, id })
+  }
+
   useEffect(() => { if (settled && current && season) onCurrent(current, season) }, [settled, current, season, onCurrent])
 
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || !settled) return
+    if (returningEpisode?.seriesId === series.id && returningEpisode.seasonId === season?.id) {
+      const row = [...el.querySelectorAll<HTMLElement>('[data-ep]')].find((item) => item.dataset.ep === returningEpisode?.episodeId)
+      const pick = row?.querySelector<HTMLElement>('.td-pick')
+      if (pick) {
+        const episodeId = returningEpisode.episodeId
+        requestAnimationFrame(() => {
+          const currentRow = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-ep]') ?? [])].find((item) => item.dataset.ep === episodeId)
+          const currentPick = currentRow?.querySelector<HTMLElement>('.td-pick')
+          if (!currentPick?.isConnected || returningEpisode?.episodeId !== episodeId) return
+          currentPick.focus({ preventScroll: true })
+          returningEpisode = undefined
+          keepFocusedVisible()
+        })
+      }
+    }
     const row = selectedId ? el.querySelector<HTMLElement>(`[data-ep="${selectedId}"]`) : null
     if (placed.current !== season?.id) { // once per season: the row to watch sits near the top, with the episode before it showing above
       placed.current = season?.id
       const before = row?.previousElementSibling
       const top = before instanceof HTMLElement ? before.offsetTop : row?.offsetTop
-      el.scrollTop = top === undefined ? 0 : Math.max(0, top - 12)
+      el.scrollTop = !before || top === undefined ? 0 : Math.max(0, top - 12)
     }
-    if (reveal && row && !revealed.current) { // once: bring the episode to the middle of the screen
+    if (reveal && row && !revealed.current) {
       revealed.current = true
-      requestAnimationFrame(() => row.scrollIntoView({ block: 'center', behavior: 'smooth' }))
+      requestAnimationFrame(() => row.scrollIntoView({ block: 'nearest', behavior: 'smooth' }))
     }
     const set = () => {
-      el.toggleAttribute('data-top', el.scrollTop > 4)
+      const first = el.querySelector<HTMLElement>('[data-ep]')
+      el.toggleAttribute('data-top', el.scrollTop > (first?.offsetTop ?? 0) + 4)
       el.toggleAttribute('data-end', el.scrollTop + el.clientHeight < el.scrollHeight - 4)
     }
     set()
     el.addEventListener('scroll', set, { passive: true })
     return () => el.removeEventListener('scroll', set)
-  }, [settled, season?.id, selectedId, reveal])
+  }, [settled, season?.id, selectedId, reveal, series.id])
 
   if (!season) return null
   return (
@@ -311,19 +410,19 @@ function SeasonList({ series, play, subtitle, onSubtitle, onCurrent, focus, reve
       <div className="td-lhead">
         <div className="td-chips" role="group" aria-label="Season">
           {seasons.map((s) => (
-            <button key={s.id} type="button" className="td-chip quiet" data-material="control" aria-pressed={s.id === season.id} onClick={() => { setHeld(scroller.current?.offsetHeight ?? 0); setChosen(s.id) }}>{seasonName(s)}</button>
+            <button key={s.id} type="button" className="td-chip quiet" data-material="control" aria-pressed={s.id === season.id} onClick={() => { if (s.id !== season.id) { setHeld(scroller.current?.offsetHeight ?? 0); setSeasonDirection(s.number < season.number ? -1 : 1); setChosen(s.id) } }}>{seasonName(s)}</button>
           ))}
         </div>
         <span className="td-count">{items.length} {items.length === 1 ? 'episode' : 'episodes'}</span>
       </div>
       {eps.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
-      <ul ref={scroller} className="td-scroll" style={settled ? undefined : { minHeight: held }}>
+      <ul key={season.id} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled ? undefined : { minHeight: held }}>
         {items.map((e) => (
-          <EpisodeRow key={e.id} ep={e} selected={e.id === selectedId} play={play}
-            onSelect={() => setPicked({ season: season.id, id: e.id })} subtitle={subtitle} onSubtitle={onSubtitle} onInfo={() => setInfo(e)} />
+          <EpisodeRow key={e.id} ep={e} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} descriptionOpen={e.id === selectedId && e.id === expandedDescription} onToggleDescription={() => setExpandedDescription((id) => id === e.id ? undefined : e.id)} play={play}
+            onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.id, id: e.id }); if (isKeyboardInput()) followFocused() }} subtitle={subtitle} onSubtitle={onSubtitle} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, seasonId: season.id, episodeId: e.id } }} />
         ))}
       </ul>
-      {info && <FileInfo episodeId={info.id} label={`${seasonName(season)} · ${info.number}. ${info.title}`} onClose={() => setInfo(undefined)} />}
+      {info && <FileInfo episodeId={info.id} files={info.files} label={`${seasonName(season)} · ${info.number}. ${info.title}`} onClose={() => setInfo(undefined)} />}
     </section>
   )
 }
@@ -356,6 +455,8 @@ function MovieDetails({ movie }: { movie: Movie }) {
 /** A row of the other titles in the movie's library, with Home's cards. */
 function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId: string; library?: string }) {
   const navigate = useNavigate()
+  const start = usePlay()
+  const toast = useToast()
   const more = useQuery({ queryKey: ['more-titles', libraryId], queryFn: () => loadMore(libraryId, isDemo(selfId)), retry: false })
   const items = (more.data ?? []).filter((t) => t.id !== selfId).slice(0, 20)
   if (!items.length) return null
@@ -364,10 +465,22 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
       <h2>{library ? `More from ${library}` : 'More from this library'}</h2>
       <div className="hm-row">
         {items.map((t) => (
-          <button key={t.id} type="button" className="hm-card" onClick={() => navigate(`/title/${t.id}`)}>
-            <span className="hm-art" data-material="tile" style={{ background: t.art }}><b>{t.title}</b></span>
-            <span className="hm-cap"><span className="hm-t">{t.title}</span><span className="hm-d">{t.year || ''}</span></span>
-          </button>
+          <div key={t.id} className="hm-card">
+            <button type="button" className="hm-open" onKeyDown={(e) => {
+              if (e.key !== 'Enter') return
+              e.preventDefault()
+              void (async () => {
+                try {
+                  const id = t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id
+                  if (id) start({ id, title: t.title })
+                  else toast('Nothing to play in this series yet.')
+                } catch { toast("Couldn't reach the server to start this.") }
+              })()
+            }} onClick={() => navigate(`/title/${t.id}`)}>
+              <span className="hm-art" data-material="tile" style={{ background: t.art }}><b>{t.title}</b></span>
+              <span className="hm-cap"><span className="hm-t">{t.title}</span><span className="hm-d">{t.year || ''}</span></span>
+            </button>
+          </div>
         ))}
       </div>
     </section>
@@ -379,19 +492,20 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
 function TitleHero({ info, kind, library, picture, children }: { info: Movie | Series; kind: 'movie' | 'series'; library?: string; picture?: string; children: ReactNode }) {
   const navigate = useNavigate()
   const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
+  const logo = posterSrc(info.logo_url, getConfig().apiBase)
   const rating = info.ratings[0]?.value
   const facts = [info.year || undefined, info.content_rating && <span key="r" className="td-rated">{info.content_rating}</span>, info.genres.join(', ') || undefined, kind === 'series' ? `${(info as Series).seasons.length} ${(info as Series).seasons.length === 1 ? 'season' : 'seasons'}` : minutes((info as Movie).runtime_s), info.status || undefined]
     .filter(Boolean)
   return (
     <Hero
-      label={info.title} art={picture ?? art(info.id, backdrop)} hue={hue(info.id)} transitionName={TITLE_ART} still={arrivedByCard()}
+      label={info.title} art={picture ?? art(info.id, backdrop)} hue={hue(info.id)} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard()}
       top={<>
         <button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>
         <span className="td-crumb">{library ?? (kind === 'series' ? 'Series' : 'Movies')} › {info.title}</span>
       </>}
     >
-      {info.tagline && <p className="hero-eyebrow td-tagline">{info.tagline}</p>}
-      <h1>{info.title}</h1>
+      <HeroTitle key={logo} title={info.title} src={logo} />
+      {info.tagline && <p className="hero-eyebrow td-tagline">“{info.tagline}”</p>}
       <p className="hero-meta td-facts">
         {facts.map((f, i) => <span key={i}>{f}</span>)}
         {rating !== undefined && rating <= 10 && <span>★ {rating.toFixed(1)}</span>}
@@ -413,7 +527,7 @@ export function TitleLoading() {
         <TopBar />
         <main>
           <Hero
-            label="Loading title" art={art('loading', undefined)} hue={0} transitionName={TITLE_ART} still={arrivedByCard()}
+            label="Loading title" art={art('loading', undefined)} hue={0} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard()}
             top={<button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>}
           >
             <h1><SkeletonBar width="min(420px, 60%)" className="td-sk-title" /></h1>
@@ -427,6 +541,8 @@ export function TitleLoading() {
 
 /** Play, My list, watched and more, then (for a movie) the Video, Audio and Subtitles choices on the same row. */
 export function TitleDetail({ title }: { title: LoadedTitle }) {
+  const page = useRef<HTMLDivElement>(null)
+  useHomeScopes(page)
   const info = title.kind === 'movie' ? title.movie : title.series
   const toast = useToast()
   const toggleWatched = useWatchedToggle()
@@ -457,7 +573,10 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   const [hero, setHero] = useState<{ ep: EpisodeListItem; season: Season }>()
   const onCurrent = useCallback((ep: EpisodeListItem, season: Season) => setHero((h) => h ?? { ep, season }), [])
   const itemId = title.kind === 'movie' ? title.movie.id : hero?.ep.id
-  const progress = useProgress(itemId).data
+  const movieProgress = useProgress(title.kind === 'movie' ? itemId : undefined).data
+  const seriesProgress = useQuery({ queryKey: ['series-progress', title.kind === 'series' ? title.series.id : undefined], queryFn: () => loadSeriesProgress(info.id), enabled: title.kind === 'series', retry: false })
+  const progressById = new Map(seriesProgress.data?.items.map((entry) => [entry.episode_id, entry]) ?? [])
+  const progress = title.kind === 'movie' ? movieProgress : itemId ? progressById.get(itemId) : undefined
   const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined
   const playable = title.kind === 'movie' ? !!movieFile?.playable : !!hero?.ep.playable
   const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
@@ -472,18 +591,18 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   return (
     <ChromeProvider value={tokensChrome}>
       <Backdrop />
-      <div className="hm td" data-skin="tokens">
+      <div ref={page} className="hm td" data-skin="tokens">
         <TopBar />
         <main>
           <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art}>
             <HeroActions>
               {playable && itemId && (
-                <HeroButton primary onClick={() => play(itemId, resumeAt(progress ?? null), info.title)}>
+                <HeroButton primary onClick={() => hero ? play(itemId, resumeAt(progress ?? null), hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep)) : play(itemId, resumeAt(progress ?? null), info.title, info.year ? String(info.year) : undefined)}>
                   <PlayIcon />{label}{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
                 </HeroButton>
               )}
               <HeroButton onClick={() => toast(mockMessage('My list'))}><AddIcon />My list</HeroButton>
-              {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs)}><CheckIcon /></HeroIconButton>}
+              {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
               <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
               {title.kind === 'movie' && (
                 <>
@@ -500,7 +619,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
               {showInfo && <FileInfoDialog file={movieFile} pending={false} label={title.movie.title} what="movie" onClose={() => setShowInfo(false)} />}
             </>
           )}
-          {title.kind === 'series' && <SeasonList series={title.series} play={play} subtitle={burn} onSubtitle={setBurn} onCurrent={onCurrent} focus={focus} reveal={reveal} />}
+          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} subtitle={burn} onSubtitle={setBurn} onCurrent={onCurrent} focus={focus} reveal={reveal} />}
         </main>
       </div>
       {player}

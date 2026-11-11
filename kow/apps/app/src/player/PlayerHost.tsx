@@ -1,14 +1,19 @@
 import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
-import { BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
-import { isDemo } from '../title/demo'
-import { requestPlayback, saveProgress } from '../title/playback'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { loadFiles } from '../title/api'
+import { demoFile, isDemo } from '../title/demo'
+import { PROFILE, QUALITIES, requestPlayback, saveProgress, type Quality, type SubtitlePick } from '../title/playback'
+import { audioChoices, subtitleChoices } from '../title/specs'
 import { PlayContext, PlayLoadingContext, type PlayFn } from './context'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
-import { fraction, nextSpeed, seekTo, stamp } from './time'
 import { attachPlayback } from './engine'
 import { mediaFailure, type PlaybackFailure } from './mediaError'
+import { Subtitles } from './subtitles/Subtitles'
+import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
+import { fraction, nextSpeed, seekTo, stamp } from './time'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -32,11 +37,13 @@ interface Session { id: string; title: string; sub: string; start: number }
 /** Keys that answer with an animation on the controls. */
 const SHORTCUTS: Record<string, true> = { ' ': true, k: true, j: true, l: true, ArrowLeft: true, ArrowRight: true, m: true, f: true }
 
-function Btn({ label, onClick, className = '', ping, children }: { label: string; onClick: () => void; className?: string; ping?: number; children: ReactNode }) {
+function Btn({ label, onClick, className = '', ping, tip, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; children: ReactNode }) {
   return (
-    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={label} onClick={onClick}>
+    <button type="button" className={`kow-glass kow-glass--control pl-btn ${className}`} data-material="control" aria-label={label} title={tip ? undefined : label} onClick={onClick}>
       {/* Every use of the button (a click or its shortcut) replays a press: `ping` counts them. */}
       {ping === undefined ? children : <span key={ping} className="pl-ping" data-on={ping ? '' : undefined}>{children}</span>}
+      {/* `tip`: the name in a tooltip of our own, below the button, shown at once on hover or keyboard focus. */}
+      {tip && <span className="pl-tip" aria-hidden="true" data-material="tip">{label}</span>}
     </button>
   )
 }
@@ -186,6 +193,7 @@ interface PlayerProps {
 /** One stream. Mounted for as long as something is playing, on the player page or in the corner: the video element
     never moves in the tree, so changing mode never reloads it. */
 function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: PlayerProps) {
+  const queryClient = useQueryClient()
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
@@ -198,6 +206,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [tries, setTries] = useState(0)
   const [playing, setPlaying] = useState(false)
   const [waiting, setWaiting] = useState(true)
+  const [seeking, setSeeking] = useState(false) // a seek is under way: the picture holds its last frame, with the ring over it, until the new place plays
   const [started, setStarted] = useState(false) // the first picture has arrived
   const loading = !started && !failed
   useEffect(() => { onLoading(loading); return () => onLoading(false) }, [loading]) // eslint-disable-line react-hooks/exhaustive-deps -- onLoading only sets state
@@ -220,6 +229,37 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [length, setLength] = useState(0)
   const [buffered, setBuffered] = useState(0)
   const [speed, setSpeed] = useState(1)
+  // Quality and the subtitle track are choices of a playback request. A new quality is a new stream: the picture keeps playing the
+  // loaded one until the new one is ready, then picks up where it was. `applied` is what the loaded stream was asked for (null
+  // while none is), `handoff` is where to resume. A new subtitle track alone only swaps the subtitle: the stream plays on.
+  const [quality, setQuality] = useState<Quality>('original')
+  const [pick, setPick] = useState<SubtitlePick>() // the viewer's pick; until there is one, their saved settings decide
+  const [audioPick, setAudioPick] = useState<string>() // the viewer's audio language; until there is one, their saved settings decide
+  const [stream, setStream] = useState<{ mode: 'remux' | 'transcode'; reason?: string }>() // how moss is serving the loaded stream
+  const [activeAudio, setActiveAudio] = useState(0) // the number of the audio track moss chose for the loaded stream
+  const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; audio: string | undefined } | null>(null)
+  const handoff = useRef<{ at: number; play: boolean } | null>(null)
+  const want = useRef<number | undefined>(undefined) // the track number the viewer picked, to tell when moss chose another one
+  const wantAudio = useRef<number | undefined>(undefined)
+  // The subtitle moss chose for this stream (null when it chose none), and the number of the track that shows (0 for none).
+  const [subtitle, setSubtitle] = useState<{ format: string; url: string } | null>(null)
+  const [activeSub, setActiveSub] = useState(() => (demo ? demoFile.tracks.find((t) => t.type === 'subtitle')?.number ?? 0 : 0))
+  const sub = demo ? (activeSub ? { format: 'ass', url: './demo/sample.ass' } : null) : subtitle
+  const files = useQuery({ queryKey: ['files', session.id], queryFn: () => loadFiles(session.id), retry: false, staleTime: Infinity })
+  const choices = subtitleChoices(files.data?.find((f) => f.playable) ?? files.data?.[0])
+  // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
+  const audios = audioChoices(files.data?.find((f) => f.playable) ?? files.data?.[0])
+  const transcoding = stream?.mode === 'transcode'
+  const file = files.data?.find((f) => f.playable) ?? files.data?.[0]
+  const fits = (codec: string | undefined, allowed: string[]) => !codec || allowed.includes(codec.toLowerCase())
+  const videoCodec = file?.tracks.find((t) => t.type === 'video')?.codec
+  const audioCodec = file?.tracks.find((t) => t.type === 'audio' && t.number === activeAudio)?.codec
+  // Moss re-encodes both video and audio whenever it transcodes, so each note says that; the reason names only what is true of that track.
+  const videoWhy = stream?.reason === 'quality' ? 'lower quality chosen' : stream?.reason === 'burn_subtitle' ? 'subtitles burned in' : stream?.reason === 'codec_unsupported' && !fits(videoCodec, PROFILE.video_codecs) ? `${videoCodec!.toUpperCase()} isn't supported` : undefined
+  const audioWhy = stream?.reason === 'codec_unsupported' && !fits(audioCodec, PROFILE.audio_codecs) ? `${audioCodec!.toUpperCase()} isn't supported` : undefined
+  const note = (what: string, why?: string) => !stream ? undefined : transcoding ? `Transcoding ${what}${why ? ` · ${why}` : ''}` : 'Direct play'
+  const videoNote = note('video', videoWhy)
+  const audioNote = note('audio', audioWhy)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(1) // the video's own volume, kept in step by its volumechange event
   const [up, setUp] = useState(true)
@@ -238,19 +278,55 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const ping = (id: string) => setPings((p) => ({ ...p, [id]: (p[id] ?? 0) + 1 }))
 
   useEffect(() => {
-    if (demo) return
+    const was = applied.current
+    if (demo || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.pick) === JSON.stringify(pick))) return
     let live = true
-    requestPlayback(session.id)
-      .then((res) => { if (live) setFetched({ url: `${getConfig().apiBase}${res.url}` }) })
-      .catch(() => { if (live) setFailed({ message: "The server didn't start the stream. Check that it is reachable." }) })
+    requestPlayback(session.id, { quality, subtitle: pick, audio: audioPick })
+      .then((res) => {
+        if (!live) return
+        const el = video.current
+        // A new quality or a burned-in track is a new picture; a text document only swaps subtitles.
+        const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
+        const restream = !was || was.quality !== quality || was.audio !== audioPick || burnOf(was.pick) !== burnOf(pick)
+        // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
+        if (was && was.quality !== quality && quality !== 'original' && res.mode === 'remux') {
+          setQuality(was.quality)
+          setToast("This server can't change the quality")
+          return
+        }
+        if (was && restream && el) handoff.current = { at: el.currentTime, play: !el.paused }
+        applied.current = { quality, pick, audio: audioPick }
+        setActiveAudio(res.tracks.audio)
+        setStream({ mode: res.mode, reason: res.transcode_reason })
+        if (wantAudio.current && wantAudio.current !== res.tracks.audio) setToast('The server chose another track in that language')
+        wantAudio.current = undefined
+        setSubtitle(res.subtitle ? { format: res.subtitle.format, url: `${getConfig().apiBase}${res.subtitle.url}` } : null)
+        const shown = res.tracks.subtitle ?? burnOf(pick) ?? 0
+        setActiveSub(shown)
+        if (want.current && want.current !== shown && burnOf(pick) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
+        want.current = undefined
+        if (restream) setFetched({ url: `${getConfig().apiBase}${res.url}` })
+      })
+      .catch(() => {
+        if (!live) return
+        if (!was) { setFailed({ message: "The server didn't start the stream. Check that it is reachable." }); return }
+        setQuality(was.quality)
+        setPick(was.pick)
+        setAudioPick(was.audio)
+        wantAudio.current = undefined
+        setToast(was.quality !== quality ? "Couldn't change the quality" : was.audio !== audioPick ? "Couldn't change the audio" : "Couldn't change the subtitles")
+      })
     return () => { live = false }
-  }, [session.id, tries, demo])
+  }, [session.id, tries, demo, quality, pick, audioPick])
 
   const save = useCallback(() => {
     const el = video.current
     if (!el || demo || !el.duration || !el.currentTime) return
-    void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).catch(() => {})
-  }, [session.id, demo])
+    void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
+      void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
+      void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
+    }).catch(() => {})
+  }, [session.id, demo, queryClient])
 
   // Save while it plays, and drop the stream when this unmounts: a removed <video> can keep fetching until it is collected.
   useEffect(() => {
@@ -328,11 +404,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   // Mouse, touch and keys bring the controls up, except while the page is opening: its play button has the screen to itself
   // until it is gone, so a mouse that keeps moving cannot bring the controls in, out and in again.
+  const menuUp = useRef(false) // a menu is open: the controls stay, or the button it hangs from would vanish under it
   const wake = () => {
     if (opening) return
     setUp(true)
     window.clearTimeout(idle.current)
-    idle.current = window.setTimeout(() => { if (video.current && !video.current.paused) setUp(false) }, IDLE_MS)
+    idle.current = window.setTimeout(() => { if (video.current && !video.current.paused && !menuUp.current) setUp(false) }, IDLE_MS)
   }
   useEffect(() => { idle.current = window.setTimeout(() => setUp(false), IDLE_MS); return () => window.clearTimeout(idle.current) }, [])
 
@@ -340,9 +417,21 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // Grace period: while the loading screen and the opening play button are still at it, a click or a space cannot pause
   // the picture that has just started (a click before it starts, when the browser held it back, still starts it).
   const locked = intro || (opening !== false && playing)
+  // While a seek or a rebuffer shows the ring, the play and skip buttons stay away so they do not sit on it. A click on the picture
+  // then pauses, and the paused picture stays paused when the load ends: the buttons come back (`peek`) until it plays again.
+  const [peek, setPeek] = useState(false)
+  const ringing = started && !intro && (seeking || waiting)
+  const hush = ringing && !peek
+  if (!ringing && peek) setPeek(false)
+  const pauseLoading = () => {
+    v().pause()
+    if (handoff.current) handoff.current.play = false // a quality change still loading must not start playing either
+    setPeek(true)
+  }
   const toggle = () => { if (locked) return; const el = v(); if (el.paused) void el.play(); else el.pause() }
   const skip = (by: number) => {
     v().currentTime = seekTo(v().currentTime, by, v().duration)
+    setTime(v().currentTime)
     const dir = by < 0 ? -1 : 1
     setHop((h) => ({ dir, n: (h?.n ?? 0) + 1, total: h && !h.done && h.dir === dir ? h.total + Math.abs(by) : Math.abs(by) }))
     window.clearTimeout(tally.current)
@@ -369,11 +458,31 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (document.fullscreenElement) void document.exitFullscreen()
     onStop()
   }
+  const pickQuality = (q: Quality) => {
+    if (q === quality) return
+    setQuality(q)
+  }
+  const pickSub = (c: { number: number; language?: string; picture: boolean } | 'off') => {
+    const n = c === 'off' ? 0 : c.number
+    if (n === activeSub) return
+    if (demo) { setActiveSub(n); return }
+    want.current = n || undefined
+    setPick(c === 'off' ? { off: true } : c.picture ? { burn: c.number } : { track: c.number })
+  }
+  const pickAudio = (a: { number: number; language: string }) => {
+    if (a.number === activeAudio) return
+    wantAudio.current = a.number
+    setAudioPick(a.language)
+  }
   const minimize = () => { if (document.fullscreenElement) void document.exitFullscreen(); save(); onMinimize() }
 
   const key = (e: KeyboardEvent) => {
-    if ((e.target as HTMLElement).closest('button') && (e.key === ' ' || e.key === 'Enter')) return
-    if ((e.target as HTMLElement).closest('input')) { wake(); return } // the volume slider takes its own keys
+    // Space always pauses and plays, whatever has focus; Enter still presses the focused button. (An open menu stops its own
+    // keys before they get here, so Space still picks the menu's focused row.)
+    if ((e.target as HTMLElement).closest('button') && e.key === 'Enter') return
+    if ((e.target as HTMLElement).closest('input') && e.key !== ' ') { wake(); return } // the volume slider takes its own keys
+    // A menu button opens on the arrows and closes on Escape: those keys are the menu's, not volume or Stop.
+    if ((e.target as HTMLElement).closest('[aria-haspopup="menu"]') && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.key === 'Escape' && (e.target as HTMLElement).closest('[aria-expanded="true"]')))) { wake(); return }
     // Controls that are hidden come up first, showing the icon as it is; only then does the shortcut's animation play.
     if (!opening && !(up || !playing) && e.key in SHORTCUTS) {
       setLate(true)
@@ -390,11 +499,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     wake()
   }
 
+  // A button presses on the key's release; Space was already spent on pausing, so it must not press the focused button too.
+  const spaceUp = (e: KeyboardEvent) => { if (e.key === ' ' && !(e.target as HTMLElement).closest('[role="menu"]')) e.preventDefault() }
+
   const drag = (e: ReactPointerEvent<HTMLDivElement>) => {
     const r = bar.current!.getBoundingClientRect()
     const f = fraction(e.clientX, r.left, r.width)
     setScrub(f)
-    if (e.type === 'pointerup') { v().currentTime = f * length; setScrub(undefined) }
+    // The bar follows `time`, which only moves on the video's next timeupdate; set it now so it stays where the viewer clicked.
+    if (e.type === 'pointerup') { v().currentTime = f * length; setTime(f * length); setScrub(undefined) }
   }
 
   const shown = scrub !== undefined ? scrub * length : time
@@ -403,20 +516,35 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   return (
     // eslint-disable-next-line jsx-a11y/no-static-element-interactions
-    <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-late={late || undefined} data-boot={started && !intro ? undefined : ''} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
+    <div ref={root} className="pl" data-mode={full ? 'full' : 'mini'} data-up={!!failed || up || !playing || (opening && opening !== 'gone') || undefined} data-opening={opening || undefined} data-locked={locked || undefined} data-hush={hush || undefined} data-late={late || undefined} data-boot={started && !intro ? undefined : ''} data-pour={pouring ? '' : undefined} data-failed={failed ? '' : undefined}
       style={full ? undefined : mini.style} onPointerDown={full ? undefined : mini.start}
-      onPointerMove={full ? wake : undefined} onKeyDown={full ? key : undefined} tabIndex={-1} aria-label="Player">
-      {/* Captions come with the stream when moss serves them. */}
+      onPointerMove={full ? wake : undefined} onKeyDown={full ? key : undefined} onKeyUp={full ? spaceUp : undefined} tabIndex={-1} aria-label="Player">
+      {/* Subtitles are drawn by their own layer, never as a native track. */}
       {/* eslint-disable-next-line jsx-a11y/media-has-caption */}
-      <video ref={video} className="pl-video" playsInline preload="auto" muted={muted} onClick={full ? toggle : () => { if (!mini.moved.current) onExpand(time * 1000) }}
-        onLoadedMetadata={(e) => { setLength(e.currentTarget.duration); if (session.start > 0) e.currentTarget.currentTime = session.start / 1000 }}
+      <video ref={video} className="pl-video" playsInline preload="auto" muted={muted} onClick={full ? (hush ? pauseLoading : toggle) : () => { if (!mini.moved.current) onExpand(time * 1000) }}
+        onLoadedMetadata={(e) => {
+          const el = e.currentTarget
+          setLength(el.duration)
+          const h = handoff.current
+          handoff.current = null
+          const at = h ? h.at : session.start / 1000
+          if (at > 0) el.currentTime = at
+          if (h?.play) void el.play().catch(() => {})
+        }}
         onTimeUpdate={(e) => { setTime(e.currentTarget.currentTime); const b = e.currentTarget.buffered; setBuffered(b.length ? b.end(b.length - 1) : 0) }}
         onLoadedData={() => setStarted(true)} onPlay={() => setPlaying(true)} onPause={() => { setPlaying(false); setUp(true); save() }}
-        onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onPlaying={() => { setWaiting(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
+        onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
-      {/* Until the first picture: the title and a status line, so a click is answered at once. After that, only the ring, while it rebuffers. */}
-      {!failed && (waiting || !started || intro) && (
+      <ManifestSubtitles video={video} url={sub?.format === 'vtt' ? sub.url : undefined} />
+      {sub?.format === 'ass' && (
+        <Subtitles key={full ? 'full' : 'mini'} video={video} url={sub.url}
+          onFallback={() => setToast("Couldn't draw the subtitles in the file's own look")}
+          onFail={() => setToast("Couldn't load the subtitles")} />
+      )}
+
+      {/* Until the first picture: the title and a status line, so a click is answered at once. After that, only the ring, while it rebuffers or a seek loads. */}
+      {!failed && (waiting || seeking || !started || intro) && (
         <div className="pl-load" role="status" aria-label="Loading">
                     <svg className="pl-ring" viewBox="0 0 48 48" aria-hidden="true" data-closing={pouring || undefined}>
             <circle className="pl-ring-track" cx="24" cy="24" r="23" pathLength="100" />
@@ -425,7 +553,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           </svg>
           {full && (intro || !started) && (
             <div className="pl-load-text">
-              <div className="pl-load-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
+              <div className="pl-load-name">{session.sub && <span>{session.sub}</span>}<b>{session.title || 'Playing'}</b></div>
               {!started && <p className="pl-load-note">{src ? 'Buffering…' : 'Starting the stream…'}</p>}
             </div>
           )}
@@ -437,7 +565,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div className="pl-fade pl-top" /><div className="pl-fade pl-bottom" />
 
           <div className="pl-head">
-            <Btn label="Back" onClick={stop}><BackIcon /></Btn>
+            <Btn label="Back" tip onClick={stop}><BackIcon /></Btn>
             <div className="pl-name"><b>{session.title || 'Playing'}</b>{session.sub && <span>{session.sub}</span>}</div>
           </div>
 
@@ -474,7 +602,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               </div>
               <span className="pl-sp" />
               {cast.can && <Btn label="Cast to a screen" onClick={cast.open}><CastIcon /></Btn>}
-              <Btn label="Subtitles" onClick={() => setToast('Subtitles are not wired up yet')}><SubtitlesIcon /></Btn>
+              <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick onOpenChange={(o) => { menuUp.current = o; wake() }}
+                items={[{ group: 'Video quality' }, ...QUALITIES.map((q) => ({ label: q.label, checked: q.id === quality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
+              {audios.length > 1 && (
+                <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick onOpenChange={(o) => { menuUp.current = o; wake() }}
+                  items={[{ group: 'Audio' }, ...audios.map((a) => ({ label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) }))]} footer={audioNote}><AudioIcon /></Menu>
+              )}
+              {choices.length === 0
+                ? <Btn label="Subtitles" onClick={() => setToast('No subtitles for this title')}><SubtitlesIcon /></Btn>
+                : <Menu label="Subtitles" triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick onOpenChange={(o) => { menuUp.current = o; wake() }}
+                    items={[{ group: 'Subtitles' }, { label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
+                      ...choices.map((c) => ({ label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) }))]}><SubtitlesIcon /></Menu>}
               <Btn label="Fullscreen" onClick={fullscreen} ping={pings.full ?? 0}><FullscreenIcon /></Btn>
             </div>
           </div>
@@ -502,7 +640,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           <div><h2>Can't play this</h2><p>{failed.message}</p>
             {failed.details && <details className="pl-error-details"><summary>Technical details</summary><p>{failed.details}</p></details>}
             <div className="pl-actions">
-              <button type="button" className="btn primary" onClick={() => { setFailed(undefined); setWaiting(true); setTries((n) => n + 1) }}>Retry</button>
+              <button type="button" className="btn primary" onClick={() => { setFailed(undefined); setWaiting(true); applied.current = null; setTries((n) => n + 1) }}>Retry</button>
               <button type="button" className="btn" onClick={stop}>Close</button>
             </div>
           </div>
@@ -533,11 +671,11 @@ export function PlayerProvider({ children }: { children: ReactNode }) {
   if (stopped && !watch) setStopped(null)
 
   const open = (s: Session) => navigate(`/watch/${encodeURIComponent(s.id)}?${new URLSearchParams({ t: String(Math.round(s.start)), title: s.title, sub: s.sub })}`)
-  const play: PlayFn = ({ id, title, sub = '', startMs = 0 }) => {
+  const play: PlayFn = ({ id, title, sub = '', startMs = 0, onNavigate }) => {
     const next = { id, title, sub, start: startMs }
     // In the corner a different title replaces the stream there; the same one opens the page.
     if (session && !watch && session.id !== id) setSession(next)
-    else void open(next)
+    else { onNavigate?.(); void open(next) }
   }
 
   const leave = () => { if (history.length > 1) void navigate(-1); else void navigate('/') }

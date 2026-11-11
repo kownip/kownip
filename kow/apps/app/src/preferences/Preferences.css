@@ -7,11 +7,6 @@
 .pf-field { display: grid; gap: 6px; }
 .pf-field .pf-hint { margin: 0; }
 .pf-error { margin: 0; color: var(--pill-negative-ink); font-size: var(--fs-md); }
-.pf-keys { margin: 0; display: grid; gap: 10px; }
-.pf-keys > div { display: grid; grid-template-columns: 140px 1fr; align-items: center; gap: 12px; }
-.pf-keys dt { margin: 0; }
-.pf-keys dd { margin: 0; color: var(--muted); }
-.pf-keys kbd { display: inline-block; min-width: 24px; padding: 3px 8px; border: 1px solid var(--glass-edge); border-radius: 6px; font: 500 var(--fs-xs)/1 var(--font); color: var(--text); text-align: center; }
 
 /* Appearance and Playback: tabs along the top, then a note on the left saying what the page is for and the
    settings on the right, as on the admin portal's Settings. */

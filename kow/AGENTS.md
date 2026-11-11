@@ -66,34 +66,8 @@ hash router and Vite `base` is `./`, so `dist/` works under any path.
 
 ## Git worktrees
 
-Create worktrees under `~/.paseo/worktrees/`, not inside the repo and not as
-sibling directories. Worktrees inside the repo show up as untracked files, and
-`git add -A` would commit them.
-
-If paseo offers `create_workspace`, prefer it over `git worktree add` by hand,
-and check where it puts the worktree before relying on that location.
-
-Do not edit paths in build files (such as `go.mod` replace directives or
-relative `../` dependencies) to make a worktree resolve. If a worktree cannot
-build because of a relative path, tell the user.
-
-Untracked files such as local notes do not exist in a new worktree. Keep the
-conventions that subagents need in their brief, or commit them.
-
-### Closing a worktree
-
-Close a worktree only once its task is done. A task is done when its branch has
-been merged into its target branch, or pushed to main,
-whichever the task targets. Closing does not come earlier, so a worktree stays
-open while its work is still being verified or reviewed.
-
-1. Verify the change (see Noisy work in `../AGENTS.md`: verification runs in a subagent).
-2. Commit the change, then merge the branch into the target branch. Push to main
-   only when the project has a review process.
-3. Archive the worktree's workspace with paseo's `archive_workspace`.
-4. Archive the agent session that did the work with `archive_agent`.
-
-Do not archive a worktree whose merge failed or whose verification did not pass.
+Common worktree rules (which tools to use, where worktrees live, closing) are
+in `../AGENTS.md`; nothing project-specific.
 
 ## Project-specific rules
 

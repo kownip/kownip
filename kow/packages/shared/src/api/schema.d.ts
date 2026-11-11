@@ -400,7 +400,15 @@ export interface paths {
          *
          *     `recommended` is false for folders an import should leave out by
          *     default: hidden or `_`-prefixed folders, folders without video, and
-         *     folders already used as a library root (`existing_library`).
+         *     folders already used as a library root (`existing_library`). A folder
+         *     the detector is not sure of is not recommended either, with a `note`
+         *     saying why: a low-confidence guess, or a folder that does not look
+         *     like its own library (loose files beside real libraries). The admin
+         *     decides; nothing is chosen for them.
+         *
+         *     A media root counts as a `collection` when most of its video-bearing
+         *     subfolders look like libraries, so one odd folder does not turn the
+         *     whole root into a single `library`.
          *
          *     Like `listDirectories`, it names host directories, so it is
          *     loopback-only (`403 loopback_only`) until accounts exist.
@@ -1524,6 +1532,25 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/images/movies/{id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Movie title logo */
+        get: operations["getMovieLogo"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/images/series/{id}/poster": {
         parameters: {
             query?: never;
@@ -1554,6 +1581,25 @@ export interface paths {
         };
         /** Series backdrop */
         get: operations["getSeriesBackdrop"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/series/{id}/logo": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** Series title logo */
+        get: operations["getSeriesLogo"];
         put?: never;
         post?: never;
         delete?: never;
@@ -3048,7 +3094,25 @@ export interface components {
                 release_date: string | null;
             }[];
         };
+        Credit: {
+            provider: string;
+            provider_id: string;
+            credit_id: string;
+            name: string;
+            original_name: string;
+            gender: number;
+            known_for_department: string;
+            popularity: number;
+            profile_path: string;
+            character: string;
+            department: string;
+            job: string;
+            order: number | null;
+            episode_count: number;
+        };
         Movie: {
+            cast?: components["schemas"]["Credit"][];
+            crew?: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             title: string;
@@ -3077,6 +3141,8 @@ export interface components {
             external_ids: components["schemas"]["ExternalIds"];
             poster_url?: string;
             backdrop_url?: string;
+            /** @description Transparent title logo, when available. */
+            logo_url?: string;
             /** Format: date-time */
             added_at: string;
             /**
@@ -3107,6 +3173,8 @@ export interface components {
             added_at: string;
         };
         Season: {
+            cast?: components["schemas"]["Credit"][];
+            crew?: components["schemas"]["Credit"][];
             id: string;
             series_id: string;
             number: number;
@@ -3120,6 +3188,8 @@ export interface components {
             updated_at: string;
         };
         Series: {
+            cast?: components["schemas"]["Credit"][];
+            crew?: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             title: string;
@@ -3144,6 +3214,8 @@ export interface components {
             external_ids: components["schemas"]["ExternalIds"];
             poster_url?: string;
             backdrop_url?: string;
+            /** @description Transparent title logo, when available. */
+            logo_url?: string;
             /** Format: date-time */
             added_at: string;
             /**
@@ -3166,10 +3238,13 @@ export interface components {
             match_status: string;
             thumb_url?: string;
             playable: boolean;
+            files: components["schemas"]["VideoFile"][];
             /** Format: date-time */
             added_at: string;
         };
         Episode: {
+            cast?: components["schemas"]["Credit"][];
+            crew?: components["schemas"]["Credit"][];
             id: string;
             library_id: string;
             season_id: string;
@@ -3227,6 +3302,13 @@ export interface components {
              * @enum {string}
              */
             quality: "original" | "1080p" | "720p" | "480p";
+            /**
+             * @description Select a specific subtitle track by its per-file `Track.number`,
+             *     overriding subtitle language and mode preferences. An unknown track
+             *     or a non-subtitle track is rejected with `invalid_subtitle`. Cannot
+             *     be combined with `burn_subtitle`.
+             */
+            subtitle_track?: number;
             /**
              * @description The `number` of a subtitle track (as in `Track.number`) to draw
              *     into the picture, for image-based tracks such as PGS or VobSub
@@ -3295,17 +3377,19 @@ export interface components {
             /**
              * @description The chosen subtitle track as a file the client renders itself:
              *     `format: ass` is a complete .ass document for libass (ASS and SSA
-             *     tracks in Matroska or WebM), `format: pgs` is a raw .sup stream
-             *     for a bitmap renderer (PGS tracks in Matroska). Otherwise null,
+             *     tracks in Matroska or WebM), `format: vtt` is a complete WebVTT
+             *     document (SRT and WebVTT tracks in Matroska or WebM), and
+             *     `format: pgs` is a raw .sup stream for a bitmap renderer (PGS
+             *     tracks in Matroska). Otherwise null,
              *     so a client that cannot render a format ignores the object. It
              *     is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
              *     A transcoded stream with a selected text track keeps its document:
-             *     it is served from the source file, next to the manifest.
+             *     it is served from the source file.
              */
             subtitle: null | {
                 number: number;
                 /** @enum {string} */
-                format: "ass" | "pgs";
+                format: "ass" | "pgs" | "vtt";
                 codec: string;
                 language?: string;
                 url: string;
@@ -5792,6 +5876,22 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getMovieLogo: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getSeriesPoster: {
         parameters: {
             query?: never;
@@ -5809,6 +5909,22 @@ export interface operations {
         };
     };
     getSeriesBackdrop: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getSeriesLogo: {
         parameters: {
             query?: never;
             header?: never;

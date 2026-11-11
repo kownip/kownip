@@ -9,6 +9,17 @@ export interface Origin { shelf: string; id: string }
 
 let opened: Origin | null = null
 let returning: Origin | null = null
+let focusOrigin: Origin | null = null
+
+/** Remember the source card before navigation away from Home. */
+export function rememberCardFocus(origin: Origin) { focusOrigin = origin }
+
+/** Consume the source card once Home has rendered it, including after browser Back. */
+export function restoreCardFocus(shelf: string, id: string) {
+  if (focusOrigin?.shelf !== shelf || focusOrigin.id !== id) return false
+  focusOrigin = null
+  return true
+}
 
 /** The name for the card at `origin`, only while Back is carrying the hero home; Home asks as it renders. */
 export function returnName(shelf: string, id: string) {
@@ -19,23 +30,27 @@ export function returnName(shelf: string, id: string) {
     The router commits synchronously (`useTransitions={false}`) so the new page is in the DOM when the browser takes
     its "after" snapshot. Without the API they just navigate. */
 const canMorph = () => 'startViewTransition' in document
-const inTransition = (go: () => void) => {
+/** How long a click may wait for `ready` before the page opens as it is. */
+const READY_MS = 600
+const inTransition = (go: () => void, ready?: Promise<unknown>) => {
   const run = () => flushSync(go)
   if (!canMorph()) { run(); return undefined }
-  return document.startViewTransition(run)
+  // The browser keeps showing the old page until this promise settles, then snapshots the new one.
+  return document.startViewTransition(ready ? () => Promise.race([ready, new Promise((r) => setTimeout(r, READY_MS))]).then(run) : run)
 }
 
-/** Open a title from a card: name the card's picture for the browser's snapshot, then navigate inside a view
-    transition. Home unmounts on the way, so the name never outlives the click. */
-export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin) {
-  opened = origin
+/** Open a title from a card using either a picture morph or a page fade. `ready` holds navigation back (up to
+    READY_MS) until the page's data and picture are in hand, so the transition arrives on the finished page. */
+export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph') {
+  rememberCardFocus(origin)
+  opened = mode === 'morph' ? origin : null
   const art = card.querySelector<HTMLElement>('.hm-art')
   // Two elements with one name abort the whole transition. Back leaves its name on a card until Home next renders, so clear any other.
   document.querySelectorAll<HTMLElement>('.hm-art').forEach((el) => { if (el !== art) el.style.viewTransitionName = '' })
-  if (art && canMorph()) art.style.viewTransitionName = TITLE_ART
-  const t = inTransition(() => navigate(to))
+  if (art && canMorph()) art.style.viewTransitionName = mode === 'morph' ? TITLE_ART : ''
+  const t = inTransition(() => navigate(to), ready)
   // Opening and going back style the pictures differently (see styles.css).
-  if (t) {
+  if (t && mode === 'morph') {
     document.documentElement.setAttribute('data-opening', '')
     void t.finished.finally(() => document.documentElement.removeAttribute('data-opening'))
   }

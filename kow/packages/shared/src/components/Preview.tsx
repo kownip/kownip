@@ -11,13 +11,15 @@ interface PreviewProps {
   onClose: () => void
   /** What the preview shows, usually a picture or a sample beside the controls that change it. */
   children: ReactNode
+  /** Controls for the header's right end, beside the close button (e.g. a switch for a setting about this preview). */
+  actions?: ReactNode
   className?: string
 }
 
 /** A large panel over the page that takes most of the screen, like an image preview: for content that needs room, such
     as a sample beside the controls that change it. Escape, the close button and the backdrop close it; focus goes in on
     open and back to the opener on close. Use `Drawer` for a form that fits in a side panel. */
-export function Preview({ title, onClose, children, className }: PreviewProps) {
+export function Preview({ title, onClose, children, actions, className }: PreviewProps) {
   const panel = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
   const close = useRef(onClose)
@@ -77,9 +79,12 @@ export function Preview({ title, onClose, children, className }: PreviewProps) {
       >
         <header className="preview-head">
           <h2 id={titleId}>{title}</h2>
-          <button type="button" className="icon-btn preview-close" aria-label="Close" onClick={() => close.current()}>
-            <CloseIcon />
-          </button>
+          <div className="preview-actions">
+            {actions}
+            <button type="button" className="icon-btn preview-close" aria-label="Close" onClick={() => close.current()}>
+              <CloseIcon />
+            </button>
+          </div>
         </header>
         <div className="preview-body">{children}</div>
       </div>

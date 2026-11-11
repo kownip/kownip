@@ -1,5 +1,5 @@
-import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { inTriangle, type Point } from './heroIntent'
+import { useEffect, useEffectEvent, useRef, useState, type CSSProperties, type ReactNode } from 'react'
+import { createPortal } from 'react-dom'
 
 interface PopoverProps {
   /** Renders the trigger; call `toggle` from its click. */
@@ -8,29 +8,32 @@ interface PopoverProps {
   children: (close: () => void) => ReactNode
   /** Which edge of the trigger the panel lines up with. */
   align?: 'start' | 'end'
-  /** Hang the panel from the nearest positioned ancestor (the header) instead of the trigger, for a wide panel. */
-  anchor?: 'trigger' | 'ancestor'
-  /** Open as soon as a mouse is over the trigger. It stays open while the pointer is on its way to the panel (the
-      "safe triangle"), and once something in it has been clicked or typed into; clicking and the keyboard still work. */
-  hover?: boolean
+  /** Where the panel goes: under the trigger, or floating over the page (`screen`: centred near the top of the
+      viewport, outside the header, so the panel can be dragged about with `panelStyle`). */
+  anchor?: 'trigger' | 'screen'
+  /** Extra style for the panel, e.g. the custom properties that move a `screen` panel. */
+  panelStyle?: CSSProperties
+  /** Close when keyboard focus leaves the trigger and panel. */
+  keyboardNavigation?: boolean
+  /** Control whether the panel is open from outside (e.g. a keyboard shortcut). Leave unset and it keeps its own state. */
+  open?: boolean
+  onOpenChange?: (open: boolean) => void
 }
 
 /** A trigger and the panel under it. It closes on a click outside or Escape; the panel is whatever
     the skin's Pane is, passed in as children. */
-/** The longest a pointer may take, heading for the panel, before the popover closes anyway (ms). */
-const GRACE = 600
-
-export function Popover({ trigger, children, align = 'start', anchor = 'trigger', hover }: PopoverProps) {
-  const [open, setOpen] = useState(false)
+export function Popover({ trigger, children, align = 'start', anchor = 'trigger', panelStyle, keyboardNavigation, open: controlled, onOpenChange }: PopoverProps) {
+  const [own, setOwn] = useState(false)
+  const open = controlled ?? own
+  const setOpen = (next: boolean) => { setOwn(next); onOpenChange?.(next) }
+  const dismiss = useEffectEvent(() => setOpen(false)) // for the effects below, which must not re-subscribe on every render
   const wrap = useRef<HTMLDivElement>(null)
-  const trail = useRef<Point[]>([])
-  const timer = useRef(0)
-  const engaged = useRef(false) // the user clicked or typed inside, so leaving does not close it
+  const panel = useRef<HTMLDivElement>(null)
 
   useEffect(() => {
     if (!open) return
-    const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node)) setOpen(false) }
-    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') setOpen(false) }
+    const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node) && !panel.current?.contains(e.target as Node)) dismiss() }
+    const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') dismiss() }
     document.addEventListener('pointerdown', away)
     document.addEventListener('keydown', esc)
     return () => {
@@ -39,41 +42,17 @@ export function Popover({ trigger, children, align = 'start', anchor = 'trigger'
     }
   }, [open])
 
-  // While a hover popover is open, remember where the pointer has been, to tell where it is heading.
-  useEffect(() => {
-    if (!hover || !open) return
-    const move = (e: PointerEvent) => { trail.current = [...trail.current.slice(-4), { x: e.clientX, y: e.clientY }] }
-    document.addEventListener('pointermove', move, { passive: true })
-    return () => { document.removeEventListener('pointermove', move); trail.current = [] }
-  }, [hover, open])
-  useEffect(() => () => window.clearTimeout(timer.current), [])
-  useEffect(() => { if (!open) engaged.current = false }, [open])
-
-  const enter = (e: React.PointerEvent) => {
-    if (!hover || e.pointerType !== 'mouse') return
-    window.clearTimeout(timer.current)
-    setOpen(true)
-  }
-  const leave = (e: React.PointerEvent) => {
-    if (!hover || e.pointerType !== 'mouse') return
-    const until = performance.now() + GRACE
-    const check = () => {
-      if (engaged.current) return
-      const panel = wrap.current?.querySelector('.hm-pop-panel')?.getBoundingClientRect()
-      const apex = trail.current[0]
-      const at = trail.current[trail.current.length - 1]
-      const toward = panel && apex && at && inTriangle(apex, { x: panel.left, y: panel.top }, { x: panel.right, y: panel.top }, at)
-      if (toward && performance.now() < until) timer.current = window.setTimeout(check, 100)
-      else setOpen(false)
-    }
-    window.clearTimeout(timer.current)
-    timer.current = window.setTimeout(check, 120)
-  }
-
+  const body = open && (
+    <div ref={panel} className={`hm-pop-panel hm-pop-panel--${anchor === 'screen' ? 'screen' : align}`} style={panelStyle}>{children(() => setOpen(false))}</div>
+  )
   return (
-    <div className={`hm-pop${anchor === 'ancestor' ? ' hm-pop--free' : ''}`} ref={wrap} onPointerEnter={enter} onPointerLeave={leave} onPointerDownCapture={() => { engaged.current = true }} onInputCapture={() => { engaged.current = true }}>
-      {trigger({ toggle: () => setOpen((o) => (hover ? true : !o)), open })}
-      {open && <div className={`hm-pop-panel hm-pop-panel--${align}`}>{children(() => setOpen(false))}</div>}
+    <div className="hm-pop" ref={wrap} onBlur={(event) => {
+      if (!keyboardNavigation || !open) return
+      const next = event.relatedTarget as Node | null
+      if (!next || (!wrap.current?.contains(next) && !panel.current?.contains(next))) setOpen(false)
+    }}>
+      {trigger({ toggle: () => setOpen(!open), open })}
+      {anchor === 'screen' ? body && createPortal(body, document.body) : body}
     </div>
   )
 }

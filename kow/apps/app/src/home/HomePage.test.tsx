@@ -4,6 +4,7 @@ import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from '../App'
+import { PlayerProvider } from '../player/PlayerHost'
 
 afterEach(() => {
   cleanup()
@@ -16,11 +17,24 @@ function Where() {
 }
 
 /** Home, signed in, with a probe that prints the current route. */
-async function home() {
+async function home(withPlayer = false, continueGate?: Promise<void>, backdrop = false, initialBackdrop = false) {
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
   const added = { kind: 'movie', id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2021, genres: ['Drama'], poster_url: '/api/v1/images/t1', playable: true, added_at: '2026-11-01T00:00:00Z' }
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
     const path = String(url)
+    // Continue watching: an episode of Ashfall Tapes (S2 E4) and the movie Saltmarsh.
+    if (path.includes('/api/v1/continue-watching')) { await continueGate; return json({ items: [
+      { item_id: 'e1', title: 'Ep four', year: 2024, position_ms: 600_000, duration_ms: 2_400_000, updated_at: '2026-11-04T00:00:00Z', next_episode: null },
+      { item_id: 't2', title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
+    ] }) }
+    if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
+    if (path.includes('/api/v1/movies/t2')) return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}) })
+    if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4 })
+    if (path.includes('/api/v1/series/t1/progress')) return json({ items: [], next_episode_id: 'e1' })
+    if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
+    if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: [added], has_more: false })
+    if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
+    if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })
     if (path.includes('/api/v1/rows/just_added')) return json({ items: [added], has_more: false })
     if (path.includes('/api/v1/rows/')) return json({ items: [], has_more: false })
     if (path.includes('/api/v1/me/shortcuts')) return json({ items: [{ id: 's1', name: 'Documentaries', filter: { genre: 'Documentary' }, pinned: true, position: 0 }] })
@@ -31,8 +45,7 @@ async function home() {
     <QueryClientProvider client={client}>
       <AuthProvider>
         <MemoryRouter initialEntries={['/']}>
-          <AppRoutes />
-          <Where />
+          {withPlayer ? <PlayerProvider><AppRoutes /><Where /></PlayerProvider> : <><AppRoutes /><Where /></>}
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
@@ -41,6 +54,16 @@ async function home() {
 }
 
 const where = () => screen.getByTestId('where').textContent
+
+test('waits for Continue watching before choosing the initial hero', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const shelf = await home(false, gate)
+  await waitFor(() => expect(shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })).toBeInTheDocument())
+  expect(screen.queryByRole('region', { name: /Resume|Featured/ })).not.toBeInTheDocument()
+  release()
+  expect(await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
+})
 
 test('a title in Continue watching opens at its current episode', async () => {
   const shelf = await home()
@@ -62,6 +85,26 @@ test('the same title in another shelf opens at the top of its page', async () =>
   expect(where()).toBe('/title/t1')
 })
 
+test('Space on the focused Home hero opens its title', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  hero.focus()
+  fireEvent.keyDown(hero, { key: ' ' })
+  await waitFor(() => expect(where()).toMatch(/^\/title\//))
+})
+
+test('Enter on the focused Home hero activates its play action', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const play = within(hero).getByRole('button', { name: /^(Play|Resume)/ })
+  const clicked = vi.fn()
+  play.addEventListener('click', clicked)
+  hero.focus()
+  fireEvent.keyDown(hero, { key: 'Enter' })
+  expect(clicked).toHaveBeenCalledOnce()
+  expect(where()).not.toMatch(/^\/title\//)
+})
+
 test('Escape on a title page goes back to Home', async () => {
   const shelf = await home()
   fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))) // the row arrives from moss
@@ -69,6 +112,326 @@ test('Escape on a title page goes back to Home', async () => {
   await screen.findByRole('heading', { level: 1, name: 'Ashfall Tapes' })
   fireEvent.keyDown(document.body, { key: 'Escape' })
   await waitFor(() => expect(where()).toBe('/'))
+  await waitFor(() => expect(shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })).toHaveFocus())
+})
+
+test('Back restores focus to the Continue watching card', async () => {
+  const shelf = await home()
+  const card = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
+  fireEvent.click(card)
+  await screen.findByRole('heading', { level: 1, name: 'Ashfall Tapes' })
+  fireEvent.click(screen.getByRole('button', { name: 'Back' }))
+  await waitFor(() => expect(shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ })).toHaveFocus())
+})
+
+test('Escape from playback restores focus to the poster that started it', async () => {
+  const tracks = Object.assign([], { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'textTracks')
+  Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', { configurable: true, get: () => tracks })
+  try {
+    const shelf = await home(true)
+    const card = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ }))
+    card.focus()
+    fireEvent.keyDown(card, { key: 'Enter' })
+    await waitFor(() => expect(where()).toMatch(/^\/watch\/t2/))
+    const player = await screen.findByLabelText('Player')
+    fireEvent.keyDown(player, { key: 'Escape' })
+    await waitFor(() => expect(where()).toBe('/'))
+    await waitFor(() => expect(shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ })).toHaveFocus())
+  } finally {
+    if (original) Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', original)
+    else Reflect.deleteProperty(HTMLMediaElement.prototype, 'textTracks')
+  }
+})
+
+test('Escape from hero playback restores the Resume button', async () => {
+  const tracks = Object.assign([], { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'textTracks')
+  Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', { configurable: true, get: () => tracks })
+  try {
+    await home(true)
+    const hero = await screen.findByRole('region', { name: /Resume/ })
+    const resume = within(hero).getByRole('button', { name: /^Resume/ })
+    resume.focus()
+    fireEvent.click(resume)
+    await waitFor(() => expect(where()).toMatch(/^\/watch\//))
+    fireEvent.keyDown(await screen.findByLabelText('Player'), { key: 'Escape' })
+    await waitFor(() => expect(where()).toBe('/'))
+    await waitFor(() => expect(within(screen.getByRole('region', { name: /Resume/ })).getByRole('button', { name: /^Resume/ })).toHaveFocus())
+  } finally {
+    if (original) Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', original)
+    else Reflect.deleteProperty(HTMLMediaElement.prototype, 'textTracks')
+  }
+})
+
+test('hovering the Home hero does not show the keyboard hint, but focusing it does', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const hint = vi.fn()
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    fireEvent.pointerOver(hero)
+    expect(hint).not.toHaveBeenCalled()
+    const nav = screen.getByRole('link', { name: 'KOW home' })
+    nav.focus()
+    fireEvent.keyDown(nav, { key: 'ArrowDown' })
+    expect(hint).toHaveBeenCalledTimes(1)
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('hovering posters and episodes does not show keyboard hints', async () => {
+  const shelf = await home()
+  const poster = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
+  const hint = vi.fn()
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    fireEvent.pointerOver(poster)
+    expect(hint).not.toHaveBeenCalled()
+    fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+    await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
+    hint.mockClear()
+    fireEvent.pointerOver(document.querySelector('.td-pick')!)
+    expect(hint).not.toHaveBeenCalled()
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('stepping through the focused hero does not restart its hint', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const events: unknown[] = []
+  const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    const nav = screen.getByRole('link', { name: 'KOW home' })
+    nav.focus()
+    events.length = 0
+    fireEvent.keyDown(nav, { key: 'ArrowDown' })
+    fireEvent.keyDown(hero, { key: 'ArrowRight' })
+    fireEvent.pointerOut(hero)
+    fireEvent.pointerOver(hero)
+    fireEvent.keyDown(hero, { key: 'ArrowLeft' })
+    expect(events).toEqual([true])
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('Up and Down move through title page sections and episodes', async () => {
+  const shelf = await home()
+  const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
+  fireEvent.click(card)
+  const season = await screen.findByRole('group', { name: 'Season' })
+  const chips = within(season).getAllByRole('button')
+  const chip = chips[1]!
+  fireEvent.click(chip)
+  await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
+  const first = document.querySelector<HTMLElement>('.td-pick')!
+  const hero = document.querySelector<HTMLElement>('.hero')!
+  const action = hero.querySelector<HTMLElement>('.hero-actions button')!
+  const nav = screen.getByRole('link', { name: 'KOW home' })
+  const back = screen.getByRole('button', { name: 'Back' })
+  nav.focus()
+  fireEvent.keyDown(nav, { key: 'ArrowDown' })
+  expect(back).toHaveFocus()
+  fireEvent.keyDown(back, { key: 'ArrowDown' })
+  expect(action).toHaveFocus()
+  fireEvent.keyDown(action, { key: 'ArrowDown' })
+  expect(chip).toHaveFocus()
+  fireEvent.keyDown(chip, { key: 'ArrowDown' })
+  expect(first).toHaveFocus()
+  expect(first).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  const second = document.querySelectorAll<HTMLElement>('.td-pick')[1]!
+  expect(second).toHaveFocus()
+  expect(second).toHaveAttribute('aria-expanded', 'true')
+  expect(first).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.keyDown(second, { key: 'ArrowUp' })
+  expect(first).toHaveFocus()
+  expect(first).toHaveAttribute('aria-expanded', 'true')
+  fireEvent.keyDown(first, { key: 'ArrowUp' })
+  expect(chip).toHaveFocus()
+  fireEvent.keyDown(chip, { key: 'ArrowUp' })
+  expect(action).toHaveFocus()
+  fireEvent.keyDown(action, { key: 'ArrowUp' })
+  expect(back).toHaveFocus()
+  fireEvent.keyDown(back, { key: 'ArrowUp' })
+  expect(nav).toHaveFocus()
+  action.focus()
+  fireEvent.keyDown(action, { key: 'ArrowDown' })
+  fireEvent.keyDown(chip, { key: 'ArrowLeft' })
+  expect(chips[0]).toHaveFocus()
+  expect(chips[0]).toHaveAttribute('aria-pressed', 'true')
+  expect(chip).toHaveAttribute('aria-pressed', 'false')
+  await waitFor(() => expect(document.querySelector('.td-scroll')).toHaveAttribute('data-season-transition', 'backward'))
+  fireEvent.keyDown(chips[0]!, { key: 'ArrowRight' })
+  expect(chip).toHaveFocus()
+  expect(chip).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(document.querySelector('.td-scroll')).toHaveAttribute('data-season-transition', 'forward'))
+})
+
+test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboard navigation on a title page', async (key) => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await screen.findByRole('group', { name: 'Season' })
+  ;(document.activeElement as HTMLElement).blur()
+  const action = document.querySelector<HTMLElement>('.hero-actions button')!
+  fireEvent.keyDown(document.body, { key })
+  expect(action).toHaveFocus()
+})
+
+test('entering the season chips scrolls the hero just out of view', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  const season = await screen.findByRole('group', { name: 'Season' })
+  await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
+  const chip = within(season).getByRole('button', { pressed: true })
+  const hero = document.querySelector<HTMLElement>('.hero')!
+  const action = hero.querySelector<HTMLElement>('.hero-actions button')!
+  const scroll = vi.spyOn(window, 'scrollTo').mockImplementation(() => {})
+  vi.spyOn(hero, 'getBoundingClientRect').mockReturnValue({ bottom: 640 } as DOMRect)
+  try {
+    action.focus()
+    fireEvent.keyDown(action, { key: 'ArrowDown' })
+    expect(chip).toHaveFocus()
+    expect(scroll).toHaveBeenCalledWith({ top: window.scrollY + 640, behavior: 'smooth' })
+    scroll.mockClear()
+    fireEvent.keyDown(chip, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    expect(chip).toHaveFocus()
+    expect(scroll).toHaveBeenCalledWith({ top: window.scrollY + 640, behavior: 'smooth' })
+  } finally { scroll.mockRestore() }
+})
+
+test('episode list only marks the top edge for fading when scrolled down', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
+  const list = document.querySelector<HTMLElement>('.td-scroll')!
+  list.scrollTop = 0
+  fireEvent.scroll(list)
+  expect(list).not.toHaveAttribute('data-top')
+  list.scrollTop = 30
+  fireEvent.scroll(list)
+  expect(list).toHaveAttribute('data-top')
+  list.scrollTop = 0
+  fireEvent.scroll(list)
+  expect(list).not.toHaveAttribute('data-top')
+})
+
+test.each([['mobile', true], ['desktop', false]])('on %s Space and the description button expand and collapse episode text', async (_device, mobile) => {
+  vi.stubGlobal('matchMedia', vi.fn().mockImplementation((query: string) => ({ matches: mobile && query.includes('max-width'), media: query, addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await waitFor(() => expect(document.querySelectorAll('.td-pick').length).toBeGreaterThan(1))
+  const first = document.querySelector<HTMLElement>('.td-pick')!
+  first.focus()
+  await waitFor(() => expect(first).toHaveAttribute('aria-expanded', 'true'))
+  const row = first.closest<HTMLElement>('.td-ep')!
+  const toggle = row.querySelector<HTMLButtonElement>('.td-description-toggle')!
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.keyDown(first, { key: ' ' })
+  expect(toggle).toHaveAttribute('aria-expanded', 'true')
+  expect(row).toHaveClass('is-description-open')
+  fireEvent.click(toggle)
+  expect(toggle).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.keyDown(first, { key: ' ' })
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  expect(row).not.toHaveClass('is-description-open')
+  vi.unstubAllGlobals()
+})
+
+test('episode selection does not start another scroll when its expansion finishes', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await waitFor(() => expect(document.querySelectorAll('.td-pick').length).toBeGreaterThan(1))
+  const [first, second] = [...document.querySelectorAll<HTMLElement>('.td-pick')]
+  const row = second!.closest<HTMLElement>('.td-ep')!
+  const reveal = vi.fn()
+  row.scrollIntoView = reveal
+  const pageScroll = vi.spyOn(window, 'scrollBy').mockImplementation(() => {})
+  try {
+    fireEvent.pointerDown(second!, { pointerType: 'mouse' })
+    second!.focus()
+    fireEvent.click(second!)
+    fireEvent.transitionEnd(row, { propertyName: 'grid-template-columns' })
+    expect(reveal).not.toHaveBeenCalled()
+    expect(pageScroll).not.toHaveBeenCalled()
+    fireEvent.keyDown(second!, { key: 'ArrowUp' })
+    expect(first).toHaveFocus()
+    fireEvent.transitionEnd(first!.closest('.td-ep')!, { propertyName: 'grid-template-columns' })
+    expect(reveal).not.toHaveBeenCalled()
+    vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 900, bottom: 1000 } as DOMRect)
+    vi.spyOn(row.closest<HTMLElement>('.td-scroll')!, 'getBoundingClientRect').mockReturnValue({ top: 100, bottom: 700 } as DOMRect)
+    fireEvent.keyDown(first!, { key: 'ArrowDown' })
+    expect(second).toHaveFocus()
+    expect(pageScroll).not.toHaveBeenCalled()
+  } finally { pageScroll.mockRestore() }
+})
+
+test('an open episode menu keeps Up and Down inside the menu', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
+  const pick = document.querySelector<HTMLElement>('.td-pick')!
+  pick.focus()
+  const trigger = pick.closest('.td-ep')!.querySelector<HTMLElement>('.td-kebab')!
+  trigger.focus()
+  fireEvent.click(trigger)
+  const menu = await screen.findByRole('menu')
+  fireEvent.keyDown(trigger, { key: 'ArrowDown' })
+  const items = within(menu).getAllByRole('menuitem')
+  expect(items[0]).toHaveFocus()
+  fireEvent.keyDown(items[0]!, { key: 'ArrowDown' })
+  expect(items[1]).toHaveFocus()
+  fireEvent.keyDown(items[1]!, { key: 'ArrowUp' })
+  expect(items[0]).toHaveFocus()
+})
+
+test('episode arrows visit its controls before the menu and return to the episode', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  await waitFor(() => expect(document.querySelector('.td-pick')).not.toBeNull())
+  const pick = document.querySelector<HTMLElement>('.td-pick')!
+  pick.focus()
+  const row = pick.closest('.td-ep')!
+  const controls = [...row.querySelectorAll<HTMLButtonElement>('.td-acts button, .td-kebab')].filter((el) => !el.disabled && !el.closest('[inert]'))
+  for (const control of controls) {
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+    expect(control).toHaveFocus()
+  }
+  for (const control of [pick, ...controls.slice(0, -1)].reverse()) {
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowLeft' })
+    expect(control).toHaveFocus()
+  }
+  expect(row).toHaveAttribute('data-episode-playable')
+})
+
+test('Enter plays the focused episode and Escape restores it', async () => {
+  const tracks = Object.assign([], { addEventListener: vi.fn(), removeEventListener: vi.fn() })
+  const historyLength = vi.spyOn(window.history, 'length', 'get').mockReturnValue(3)
+  const original = Object.getOwnPropertyDescriptor(HTMLMediaElement.prototype, 'textTracks')
+  Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', { configurable: true, get: () => tracks })
+  try {
+    const shelf = await home(true)
+    fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+    const season = await screen.findByRole('group', { name: 'Season' })
+    fireEvent.click(within(season).getAllByRole('button')[1]!)
+    await waitFor(() => expect(document.querySelectorAll('.td-pick').length).toBeGreaterThan(1))
+    const pick = document.querySelectorAll<HTMLElement>('.td-pick')[1]!
+    const id = pick.closest<HTMLElement>('.td-ep')!.dataset.ep!
+    pick.focus()
+    fireEvent.keyDown(pick, { key: 'Enter' })
+    await waitFor(() => expect(where()).toMatch(/^\/watch\//))
+    fireEvent.keyDown(await screen.findByLabelText('Player'), { key: 'Escape' })
+    await waitFor(() => expect(where()).toBe('/title/t1'))
+    await waitFor(() => {
+      const restored = [...document.querySelectorAll<HTMLElement>('.td-ep')].find((row) => row.dataset.ep === id)?.querySelector('.td-pick')
+      expect(restored).toHaveFocus()
+      expect(restored).toHaveAttribute('aria-expanded', 'true')
+    })
+  } finally {
+    historyLength.mockRestore()
+    if (original) Object.defineProperty(HTMLMediaElement.prototype, 'textTracks', original)
+    else Reflect.deleteProperty(HTMLMediaElement.prototype, 'textTracks')
+  }
 })
 
 test('Just added comes from moss, with its poster, and an empty Top rated is left out', async () => {
@@ -76,4 +439,440 @@ test('Just added comes from moss, with its poster, and an empty Top rated is lef
   const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
   expect(card.querySelector<HTMLElement>('.hm-art')?.style.backgroundImage).toContain('/api/v1/images/t1')
   expect(screen.queryByRole('heading', { name: 'Top rated' })).toBeNull()
+})
+
+test('Continue watching, the collections and the libraries all come from moss, with nothing invented', async () => {
+  const shelf = await home()
+  const resume = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
+  expect(resume).toHaveTextContent('S2 E4')
+  expect(await screen.findByRole('heading', { name: 'Slow-burn mysteries' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'Films' })).toBeInTheDocument()
+  for (const invented of ['Mika', 'Kitchen Garden Club', 'Rainy-night picks']) expect(screen.queryByText(new RegExp(invented))).toBeNull()
+})
+
+test('the / key opens the search with the cursor in its field, and the field hints at the key until something is typed', async () => {
+  await home()
+  const trigger = await screen.findByRole('button', { name: 'Search' })
+  expect(screen.queryByRole('searchbox')).toBeNull()
+  fireEvent.keyDown(document.body, { key: '/' })
+  const field = await screen.findByRole('searchbox', { name: 'Search' })
+  expect(field).toHaveFocus()
+  expect(trigger).toHaveAttribute('aria-expanded', 'true')
+  expect(field.parentElement?.querySelector('kbd')).toHaveTextContent('/')
+  fireEvent.change(field, { target: { value: 'ash' } })
+  expect(field.parentElement?.querySelector('kbd')).toBeNull()
+})
+
+test('the / key is just a character while typing in a field', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const field = await screen.findByRole('searchbox', { name: 'Search' })
+  fireEvent.keyDown(field, { key: '/' })
+  expect(screen.getAllByRole('searchbox')).toHaveLength(1)
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('searchbox')).toBeNull())
+})
+
+test('double-clicking the search panel\'s grip enlarges it, and again shrinks it, with a tip saying so', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const grip = (await screen.findByRole('searchbox', { name: 'Search' })).closest('.hm-finder')!.querySelector<HTMLElement>('.hm-grip')!
+  const panel = grip.closest<HTMLElement>('.hm-pop-panel')!
+  expect(grip).toHaveTextContent('double-click to enlarge')
+  expect(panel.style.getPropertyValue('--finder-w')).toBe('620px')
+  fireEvent.click(grip, { detail: 2 })
+  await waitFor(() => expect(panel.style.getPropertyValue('--finder-w')).toBe('880px'))
+  expect(grip).toHaveTextContent('double-click to shrink')
+  fireEvent.click(grip, { detail: 2 })
+  await waitFor(() => expect(panel.style.getPropertyValue('--finder-w')).toBe('620px'))
+})
+
+test('a double click waits for a third click before it resizes', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const grip = (await screen.findByRole('searchbox', { name: 'Search' })).closest('.hm-finder')!.querySelector<HTMLElement>('.hm-grip')!
+  const panel = grip.closest<HTMLElement>('.hm-pop-panel')!
+  fireEvent.click(grip, { detail: 2 })
+  expect(panel.style.getPropertyValue('--finder-w')).toBe('620px') // not yet
+  await waitFor(() => expect(panel.style.getPropertyValue('--finder-w')).toBe('880px'))
+  fireEvent.click(grip, { detail: 2 }) // the size is kept between tests: put it back
+  await waitFor(() => expect(panel.style.getPropertyValue('--finder-w')).toBe('620px'))
+})
+
+test('triple-clicking the search panel\'s grip puts it back where it was, and never resizes it', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const grip = (await screen.findByRole('searchbox', { name: 'Search' })).closest('.hm-finder')!.querySelector<HTMLElement>('.hm-grip')!
+  const panel = grip.closest<HTMLElement>('.hm-pop-panel')!
+  fireEvent.keyDown(grip, { key: 'ArrowDown' })
+  await waitFor(() => expect(panel.style.getPropertyValue('--dy')).toBe('16px'))
+  for (const detail of [1, 2, 3]) fireEvent.click(grip, { detail })
+  await waitFor(() => expect(panel.style.getPropertyValue('--dy')).toBe('0px'))
+  expect(panel).toHaveAttribute('data-glide') // the reset glides
+  await new Promise((r) => setTimeout(r, 450)) // longer than the wait for a third click
+  expect(panel.style.getPropertyValue('--finder-w')).toBe('620px')
+})
+
+test('search leaves Tab to the browser and supports arrows within results', async () => {
+  localStorage.setItem('kow.recentSearches', JSON.stringify(['dune', 'andor']))
+  try {
+    await home()
+    await screen.findByRole('button', { name: 'Search' })
+    fireEvent.keyDown(document.body, { key: '/' })
+    const field = await screen.findByRole('searchbox', { name: 'Search' })
+    expect(fireEvent.keyDown(field, { key: 'Tab' })).toBe(true)
+    fireEvent.keyDown(field, { key: 'ArrowDown' })
+    const hits = [...document.querySelectorAll<HTMLElement>('.hm-hit')]
+    expect(hits[0]).toHaveFocus()
+    fireEvent.keyDown(hits[0]!, { key: 'ArrowDown' })
+    expect(hits[1]).toHaveFocus()
+    expect(fireEvent.keyDown(hits[1]!, { key: 'Tab', shiftKey: true })).toBe(true)
+  } finally {
+    localStorage.removeItem('kow.recentSearches')
+  }
+})
+
+test('Browse opens with focus in its menu and arrow keys navigate it', async () => {
+  await home()
+  const browse = await screen.findByRole('button', { name: 'Browse libraries' })
+  browse.focus()
+  fireEvent.click(browse)
+  const films = await screen.findByRole('menuitem', { name: 'Films' })
+  expect(films).toHaveFocus()
+  fireEvent.keyDown(films, { key: 'ArrowDown' })
+  expect(films).toHaveFocus()
+  fireEvent.keyDown(films, { key: 'Escape' })
+  expect(browse).toHaveFocus()
+  expect(browse).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('hover does not open Browse or Account, but clicking does', async () => {
+  await home()
+  const browse = await screen.findByRole('button', { name: 'Browse libraries' })
+  fireEvent.pointerEnter(browse, { pointerType: 'mouse' })
+  expect(browse).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(browse, { detail: 1 })
+  expect(await screen.findByRole('menuitem', { name: 'Films' })).toBeInTheDocument()
+  fireEvent.pointerDown(document.body, { pointerType: 'mouse' })
+  const account = screen.getByRole('button', { name: 'Account menu' })
+  fireEvent.pointerEnter(account, { pointerType: 'mouse' })
+  expect(account).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.click(account, { detail: 1 })
+  expect(await screen.findByRole('menu', { name: 'Account' })).toBeInTheDocument()
+})
+
+test('keyboard focus opens Browse and Account without entering their menus', async () => {
+  await home()
+  const homeButton = await screen.findByRole('button', { name: 'Home' })
+  homeButton.focus()
+  fireEvent.keyDown(homeButton, { key: 'ArrowRight' })
+  const browse = screen.getByRole('button', { name: 'Browse libraries' })
+  expect(browse).toHaveFocus()
+  expect(browse).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByRole('menuitem', { name: 'Films' })).toBeInTheDocument()
+  expect(browse).toHaveFocus()
+  const account = screen.getByRole('button', { name: 'Account menu' })
+  for (let i = 0; i < 6 && document.activeElement !== account; i++) fireEvent.keyDown(document.activeElement!, { key: 'ArrowRight' })
+  expect(account).toHaveFocus()
+  expect(account).toHaveAttribute('aria-expanded', 'true')
+  expect(await screen.findByRole('menu', { name: 'Account' })).toBeInTheDocument()
+  expect(account).toHaveFocus()
+  fireEvent.keyDown(account, { key: 'ArrowDown' })
+  const first = within(screen.getByRole('menu', { name: 'Account' })).getAllByRole('menuitem')[0]!
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first, { key: 'ArrowUp' })
+  expect(account).toHaveFocus()
+  expect(account).toHaveAttribute('aria-expanded', 'true')
+})
+
+test('pointer hover cannot open navbar menus during keyboard navigation', async () => {
+  await home()
+  const homeButton = await screen.findByRole('button', { name: 'Home' })
+  const browse = screen.getByRole('button', { name: 'Browse libraries' })
+  const account = screen.getByRole('button', { name: 'Account menu' })
+  fireEvent.pointerOver(browse, { pointerType: 'mouse', clientX: 10, clientY: 10 })
+  homeButton.focus()
+  fireEvent.keyDown(homeButton, { key: 'ArrowLeft' })
+  fireEvent.pointerOver(browse, { pointerType: 'mouse', clientX: 10, clientY: 10 })
+  fireEvent.pointerOver(account, { pointerType: 'mouse', clientX: 10, clientY: 10 })
+  expect(browse).toHaveAttribute('aria-expanded', 'false')
+  expect(account).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.pointerMove(browse, { pointerType: 'mouse', clientX: 20, clientY: 10 })
+  expect(browse).toHaveAttribute('aria-expanded', 'false')
+  fireEvent.pointerDown(document.body, { pointerType: 'mouse' })
+  fireEvent.pointerMove(browse, { pointerType: 'mouse', clientX: 21, clientY: 10 })
+  expect(browse).toHaveAttribute('aria-expanded', 'false')
+})
+
+test('preloads the neighboring slide backdrop right after the first renders', async () => {
+  const images: Array<{ src: string; fetchPriority: string }> = []
+  vi.stubGlobal('Image', class {
+    fetchPriority = ''
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    set src(value: string) { images.push({ src: value, fetchPriority: this.fetchPriority }); this.onload?.() }
+  })
+  await home(false, undefined, true)
+  await screen.findByRole('region', { name: /Resume Ashfall Tapes/ })
+  await waitFor(() => expect(images).toContainEqual({ src: '/api/v1/images/backdrop', fetchPriority: 'low' }))
+})
+
+test('typing a query marks the first result, and Enter in the field opens it', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const field = await screen.findByRole('searchbox', { name: 'Search' })
+  expect(document.querySelector('[data-pick]')).toBeNull()
+  fireEvent.change(field, { target: { value: 'dune' } })
+  // no titles in this mock moss, so the first result is the online search
+  await waitFor(() => expect(document.querySelector('.hm-hit')).toHaveAttribute('data-pick'))
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/search/online?q=dune'))
+})
+
+test('Tab and Shift+Tab keep normal browser navigation on Home', async () => {
+  await home()
+  const nav = await screen.findByRole('button', { name: 'Search' })
+  nav.focus()
+  expect(fireEvent.keyDown(nav, { key: 'Tab' })).toBe(true)
+  expect(fireEvent.keyDown(nav, { key: 'Tab', shiftKey: true })).toBe(true)
+})
+
+test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboard navigation at the hero when nothing has focus', async (key) => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  fireEvent.keyDown(document.body, { key })
+  expect(hero).toHaveFocus()
+  expect(hero).toHaveClass('hm-scope-pulse')
+})
+
+test('Up and Down move between the navigation, hero, actions and rows', async () => {
+  const shelf = await home()
+  const poster = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
+  const hint = vi.fn()
+  document.addEventListener('kow:poster-hint', hint, { once: true })
+  const hero = screen.getByRole('region', { name: /Resume|Featured/ })
+  const action = within(hero).getAllByRole('button')[0]!
+  const nav = screen.getByRole('link', { name: 'KOW home' })
+  nav.focus()
+  fireEvent.keyDown(nav, { key: 'ArrowDown' })
+  expect(hero).toHaveFocus()
+  expect(hero).toHaveClass('hm-scope-pulse')
+  fireEvent.keyDown(hero, { key: 'ArrowDown' })
+  expect(action).toHaveFocus()
+  expect(action).toHaveClass('hm-scope-pulse')
+  fireEvent.keyDown(action, { key: 'ArrowDown' })
+  expect(poster).toHaveFocus()
+  expect(poster).toHaveClass('hm-scope-pulse')
+  expect(hint).toHaveBeenCalledOnce()
+  fireEvent.keyDown(poster, { key: 'ArrowUp' })
+  expect(action).toHaveFocus()
+  fireEvent.keyDown(action, { key: 'ArrowUp' })
+  expect(hero).toHaveFocus()
+  fireEvent.keyDown(hero, { key: 'ArrowUp' })
+  expect(nav).toHaveFocus()
+})
+
+test('the poster hint reappears when returning from the hero actions', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const action = within(hero).getAllByRole('button')[0]!
+  const events: boolean[] = []
+  const hint = (event: Event) => events.push((event as CustomEvent<boolean>).detail)
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    action.focus()
+    fireEvent.keyDown(action, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    fireEvent.keyDown(action, { key: 'ArrowDown' })
+    expect(events.filter(Boolean)).toHaveLength(2)
+    expect(events.at(-1)).toBe(true)
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('moving from the Home hero to its buttons dismisses the hint', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const events: unknown[] = []
+  const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    const nav = screen.getByRole('link', { name: 'KOW home' })
+    nav.focus()
+    fireEvent.keyDown(nav, { key: 'ArrowDown' })
+    fireEvent.keyDown(hero, { key: 'ArrowDown' })
+    expect(events).toEqual([true, false])
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('scrolling pointer events cannot dismiss the hint after quickly entering the rows', async () => {
+  const shelf = await home()
+  const poster = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
+  const hero = screen.getByRole('region', { name: /Resume|Featured/ })
+  const events: unknown[] = []
+  const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    screen.getByRole('link', { name: 'KOW home' }).focus()
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    fireEvent.keyDown(hero, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    expect(poster).toHaveFocus()
+    fireEvent.pointerOut(hero)
+    fireEvent.pointerOver(hero)
+    expect(events).toEqual([true, false, false, true])
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('entering Home hero buttons from navigation dismisses any hint', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const action = within(hero).getAllByRole('button')[0]!
+  const events: unknown[] = []
+  const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    screen.getByRole('link', { name: 'KOW home' }).focus()
+    action.focus()
+    expect(events.at(-1)).toBe(false)
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('episode hint starts on entering the list and dismisses on leaving it', async () => {
+  const shelf = await home()
+  fireEvent.click(await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ })))
+  const season = await screen.findByRole('group', { name: 'Season' })
+  await waitFor(() => expect(document.querySelectorAll('.td-pick').length).toBeGreaterThan(1))
+  const chip = within(season).getByRole('button', { pressed: true })
+  const events: unknown[] = []
+  const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
+  document.addEventListener('kow:poster-hint', hint)
+  try {
+    chip.focus()
+    fireEvent.keyDown(chip, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    fireEvent.keyDown(document.activeElement!, { key: 'ArrowUp' })
+    expect(events).toEqual(['episode', false])
+  } finally { document.removeEventListener('kow:poster-hint', hint) }
+})
+
+test('moving between poster rows centers the destination', async () => {
+  const shelf = await home()
+  const first = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
+  const next = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
+  const scroll = vi.fn()
+  next.scrollIntoView = scroll
+  first.focus()
+  fireEvent.keyDown(first, { key: 'ArrowDown' })
+  expect(next).toHaveFocus()
+  expect(next).toHaveClass('hm-scope-pulse')
+  expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center', inline: 'nearest' })
+})
+
+test('the focused hero steps in both directions and keeps focus', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  hero.focus()
+  fireEvent.keyDown(hero, { key: 'ArrowRight' })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
+  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('8%')
+  expect(document.activeElement).toBe(hero)
+  fireEvent.keyDown(hero, { key: 'ArrowLeft' })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
+  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('-8%')
+})
+
+test('the hero has a next arrow that steps to the next title in its row, and comes back round', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  const next = within(hero).getByRole('button', { name: /^Next: / })
+  fireEvent.click(next)
+  await waitFor(() => expect(screen.getByRole('region', { name: /Resume|Featured/ }).getAttribute('aria-label')).not.toBe(first))
+  fireEvent.click(within(screen.getByRole('region', { name: /Resume|Featured/ })).getByRole('button', { name: /^Next: / }))
+  await waitFor(() => expect(screen.getByRole('region', { name: /Resume|Featured/ }).getAttribute('aria-label')).toBe(first))
+})
+
+test('the hero previous arrow steps backward and wraps around', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  fireEvent.click(within(hero).getByRole('button', { name: /^Previous: / }))
+  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
+  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('-8%')
+  fireEvent.click(within(hero).getByRole('button', { name: /^Previous: / }))
+  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
+})
+
+test.each([1, -1])('a horizontal trackpad gesture steps the hero once in direction %s', async (direction) => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  const now = vi.spyOn(Date, 'now')
+  const start = Date.now()
+  now.mockReturnValue(start)
+  fireEvent.wheel(hero, { deltaX: direction * 8, deltaY: 0 })
+  expect(hero.getAttribute('aria-label')).toBe(first)
+  fireEvent.wheel(hero, { deltaX: direction * 28, deltaY: 0 })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
+  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe(direction > 0 ? '8%' : '-8%')
+  const second = hero.getAttribute('aria-label')
+  fireEvent.wheel(hero, { deltaX: direction * 100, deltaY: 0 }) // same instant: too soon after the step
+  expect(hero.getAttribute('aria-label')).toBe(second)
+  fireEvent.wheel(hero, { deltaX: 10, deltaY: 100 }) // vertical scroll is not a swipe
+  expect(hero.getAttribute('aria-label')).toBe(second)
+  now.mockReturnValue(start + 200)
+  fireEvent.wheel(hero, { deltaX: direction * -110, deltaY: 0 })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
+  now.mockRestore()
+})
+
+test('momentum after a swipe never steps again, but a new swipe inside it does', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  const now = vi.spyOn(Date, 'now')
+  const start = Date.now()
+  now.mockReturnValue(start)
+  fireEvent.wheel(hero, { deltaX: 20 })
+  fireEvent.wheel(hero, { deltaX: 50 })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
+  const second = hero.getAttribute('aria-label')
+  now.mockReturnValue(start + 150)
+  for (const deltaX of [80, 60, 40, 30, 20, 12, 8, 5, 3, 2, 1]) fireEvent.wheel(hero, { deltaX })
+  expect(hero.getAttribute('aria-label')).toBe(second)
+  fireEvent.wheel(hero, { deltaX: 70 }) // the events were shrinking, then a big one: a new swipe
+  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
+  now.mockRestore()
+})
+
+test('a quick second swipe steps again without waiting for the animation', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  const now = vi.spyOn(Date, 'now')
+  const start = Date.now()
+  now.mockReturnValue(start)
+  fireEvent.wheel(hero, { deltaX: 60 })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
+  now.mockReturnValue(start + 200) // the swipe's events paused, so the next swipe counts afresh
+  fireEvent.wheel(hero, { deltaX: 55 })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
+  now.mockRestore()
+})
+
+test('a touch swipe steps to the next title', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const first = hero.getAttribute('aria-label')
+  fireEvent.touchStart(hero, { touches: [{ clientX: 200, clientY: 100 }] })
+  fireEvent.touchEnd(hero, { touches: [], changedTouches: [{ clientX: 135, clientY: 102 }] })
+  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
+  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('8%')
 })

@@ -19,7 +19,7 @@
 /* sortable headers: the label itself is the button, so it keeps the header's type and colour.
    The whole cell is the target in numeric columns, so the label keeps its right edge. */
 .dt th .sort { display: inline-flex; align-items: center; gap: 4px; padding: 0; border: 0; border-radius: 4px; background: none; color: inherit; font: inherit; letter-spacing: inherit; cursor: pointer; }
-.dt th.n .sort { display: flex; justify-content: flex-end; }
+.dt th.n .sort { display: flex; width: 100%; justify-content: flex-end; }
 .dt th .sort:hover { color: var(--text); }
 .dt th .sort:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .dt th[aria-sort="ascending"] .sort, .dt th[aria-sort="descending"] .sort { color: var(--text); }

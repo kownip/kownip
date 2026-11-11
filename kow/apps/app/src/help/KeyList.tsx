@@ -1,0 +1,31 @@
+import './KeyboardHelp.css'
+
+/** Every keyboard shortcut of the client, as [keys, what it does]. */
+export const KEYS: [string, string][] = [
+  ['?', 'Show all keyboard shortcuts'],
+  ['/', 'Search (on Home and in the admin portal)'],
+  ['Esc', 'Close a menu, a search or this list'],
+  ['← →', 'Move along the main navigation'],
+  ['↑ ↓', 'Move through a menu'],
+  ['Home End', 'Jump to the first or last menu item'],
+  ['Enter Space', 'Choose the focused item'],
+  ['Tab ⇧Tab', 'On Home, go between the top bar, the hero buttons, the hero icons and each row'],
+  ['← →', 'On Home, move within the current part (the bar, the hero, a row)'],
+  ['Tab ⇧Tab', 'In the search box, go between the field, the filters and the results'],
+  ['← →', 'In the search box filters, highlight a filter'],
+  ['↑ ↓', 'In the search results, highlight a result (wraps around)'],
+  ['Enter', 'In the search field, open the first result'],
+  ['← ↑ → ↓', 'Move the search box, with its top grip focused (Shift for bigger steps)'],
+  ['Enter', 'Make the search box larger or smaller, with its top grip focused'],
+  ['Home', 'Put the search box back where it was, with its top grip focused'],
+]
+
+export function KeyList() {
+  return (
+    <dl className="kb-keys">
+      {KEYS.map(([key, what]) => (
+        <div key={`${key}:${what}`}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>
+      ))}
+    </dl>
+  )
+}

@@ -581,7 +581,15 @@ paths:
 
         `recommended` is false for folders an import should leave out by
         default: hidden or `_`-prefixed folders, folders without video, and
-        folders already used as a library root (`existing_library`).
+        folders already used as a library root (`existing_library`). A folder
+        the detector is not sure of is not recommended either, with a `note`
+        saying why: a low-confidence guess, or a folder that does not look
+        like its own library (loose files beside real libraries). The admin
+        decides; nothing is chosen for them.
+
+        A media root counts as a `collection` when most of its video-bearing
+        subfolders look like libraries, so one odd folder does not turn the
+        whole root into a single `library`.
 
         Like `listDirectories`, it names host directories, so it is
         loopback-only (`403 loopback_only`) until accounts exist.
@@ -2291,6 +2299,20 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /images/movies/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getMovieLogo
+      summary: Movie title logo
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/poster:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2319,6 +2341,20 @@ paths:
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "200": { $ref: "#/components/responses/Image" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/series/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getSeriesLogo
+      summary: Series title logo
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/seasons/{id}/poster:
@@ -4506,6 +4542,24 @@ components:
                   title: { type: string }
                   year: { type: [integer, "null"] }
                   release_date: { type: [string, "null"] }
+    Credit:
+      type: object
+      required: [provider, provider_id, credit_id, name, original_name, gender, known_for_department, popularity, profile_path, character, department, job, order, episode_count]
+      properties:
+        provider: { type: string }
+        provider_id: { type: string }
+        credit_id: { type: string }
+        name: { type: string }
+        original_name: { type: string }
+        gender: { type: integer }
+        known_for_department: { type: string }
+        popularity: { type: number }
+        profile_path: { type: string }
+        character: { type: string }
+        department: { type: string }
+        job: { type: string }
+        order: { type: [integer, 'null'] }
+        episode_count: { type: integer }
     Movie:
       type: object
       required:
@@ -4535,6 +4589,8 @@ components:
         - added_at
         - files
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         library_id: { type: string }
         title: { type: string }
@@ -4565,6 +4621,7 @@ components:
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
         backdrop_url: { type: string }
+        logo_url: { type: string, description: "Transparent title logo, when available." }
         added_at: { type: string, format: date-time }
         metadata_updated_at:
           type: string
@@ -4595,6 +4652,8 @@ components:
       type: object
       required: [id, series_id, number, title, overview, air_date, added_at, updated_at]
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         series_id: { type: string }
         number: { type: integer }
@@ -4632,6 +4691,8 @@ components:
         - added_at
         - seasons
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         library_id: { type: string }
         title: { type: string }
@@ -4658,6 +4719,7 @@ components:
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
         backdrop_url: { type: string }
+        logo_url: { type: string, description: "Transparent title logo, when available." }
         added_at: { type: string, format: date-time }
         metadata_updated_at:
           type: string
@@ -4668,7 +4730,7 @@ components:
           items: { $ref: "#/components/schemas/Season" }
     EpisodeListItem:
       type: object
-      required: [id, season_id, series_id, number, title, match_status, playable, added_at]
+      required: [id, season_id, series_id, number, title, match_status, playable, files, added_at]
       properties:
         id: { type: string }
         season_id: { type: string }
@@ -4682,6 +4744,9 @@ components:
         match_status: { type: string }
         thumb_url: { type: string }
         playable: { type: boolean }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/VideoFile" }
         added_at: { type: string, format: date-time }
     Episode:
       type: object
@@ -4701,6 +4766,8 @@ components:
         - added_at
         - files
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         library_id: { type: string }
         season_id: { type: string }
@@ -4779,6 +4846,14 @@ components:
             `auto`, are rejected with `invalid_quality`. When the server has
             transcoding disabled, selection behaves as it did before this
             field existed.
+        subtitle_track:
+          type: integer
+          minimum: 1
+          description: |
+            Select a specific subtitle track by its per-file `Track.number`,
+            overriding subtitle language and mode preferences. An unknown track
+            or a non-subtitle track is rejected with `invalid_subtitle`. Cannot
+            be combined with `burn_subtitle`.
         burn_subtitle:
           type: integer
           minimum: 1
@@ -4865,19 +4940,21 @@ components:
           description: |
             The chosen subtitle track as a file the client renders itself:
             `format: ass` is a complete .ass document for libass (ASS and SSA
-            tracks in Matroska or WebM), `format: pgs` is a raw .sup stream
-            for a bitmap renderer (PGS tracks in Matroska). Otherwise null,
+            tracks in Matroska or WebM), `format: vtt` is a complete WebVTT
+            document (SRT and WebVTT tracks in Matroska or WebM), and
+            `format: pgs` is a raw .sup stream for a bitmap renderer (PGS
+            tracks in Matroska). Otherwise null,
             so a client that cannot render a format ignores the object. It
             is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
             A transcoded stream with a selected text track keeps its document:
-            it is served from the source file, next to the manifest.
+            it is served from the source file.
           oneOf:
             - type: "null"
             - type: object
               required: [number, format, codec, url]
               properties:
                 number: { type: integer }
-                format: { type: string, enum: [ass, pgs] }
+                format: { type: string, enum: [ass, pgs, vtt] }
                 codec: { type: string }
                 language: { type: string }
                 url: { type: string }

@@ -56,6 +56,7 @@
   --glass-row-hover: rgba(255, 255, 255, 0.07);     /* the pane under the pointer on an unpicked list row */
   --sheen-rim-row: rgba(255, 255, 255, 0.28);   /* the brightest rim on a list row: dimmer than a large surface, so a stack of rows stays calm */
   --sheen-rim-large: rgba(255, 255, 255, 0.45); /* same, on large surfaces (tile, panel, sheet), where a thin faint edge goes unseen */
+  --sheen-rim-poster: rgba(255, 255, 255, 0.72); /* a clearer edge against bright poster art */
   --sheen-radius-large: 480px;
   --sheen-edge-large: 2px;
   --glass-line: rgba(255, 255, 255, 0.16);

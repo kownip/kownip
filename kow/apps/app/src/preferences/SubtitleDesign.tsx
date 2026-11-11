@@ -1,7 +1,7 @@
 import { createContext, useContext, useId, useMemo, useState, type ReactNode } from 'react'
 import {
   AngleDial, CheckIcon, ColorField, Preview, Select, Segmented, Slider, SubtitleCue, SUBTITLE_EDGES, SUBTITLE_FONTS, SUBTITLE_LIMITS,
-  SUBTITLE_PRESETS, SUBTITLE_PRESET_TABLE, localSubtitleStyleStore, useSubtitleStyle, useToast, type SubtitleEdge, type SubtitleStyleLayers,
+  SUBTITLE_PRESETS, SUBTITLE_PRESET_TABLE, hasCustomLook, localSubtitleStyleStore, useSubtitleStyle, useToast, type SubtitleEdge, type SubtitleStyleLayers,
   type SubtitleStyleStore, type UseSubtitleStyle,
 } from '@kow/shared'
 
@@ -169,7 +169,7 @@ export function SubtitleDesignBox() {
   const { layers, reset, save: commit, dirty, justSaved } = useDesign()
   const toast = useToast()
   const save = () => { commit(); toast('Subtitle style saved') }
-  const [custom, setCustom] = useState(() => Object.keys(layers.account).length > 0) // a saved custom look opens in the editor
+  const [custom, setCustom] = useState(() => hasCustomLook(layers.account)) // a saved custom look opens in the editor
   const [partId, setPartId] = useState<(typeof PARTS)[number]['id']>('text')
   const { style } = useDesign()
   const noEdge = style.edge === 'none' // an edge of None has nothing to tune
@@ -202,7 +202,7 @@ export function SubtitleDesignBox() {
 export function SubtitleStyleControl() {
   const [open, setOpen] = useState(false)
   const layers = localSubtitleStyleStore.get() as SubtitleStyleLayers // re-read on each render; closing the drawer re-renders
-  const custom = Object.keys(layers.account).length > 0
+  const custom = hasCustomLook(layers.account)
   const preset = SUBTITLE_PRESETS.find((p) => p.id === layers.preset) ?? SUBTITLE_PRESETS[0]!
   return (
     <>
