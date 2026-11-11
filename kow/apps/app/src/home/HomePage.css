@@ -145,6 +145,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-row::-webkit-scrollbar { display: none; }
 .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(300px * var(--cs)); }
 .hm-card { position: relative; }
+/* When the hero has keyboard focus, keep its title prominent in its source row. */
+:root[data-input-mode="keyboard"] .hm:has(.hero:focus-visible, .hero-actions :focus-visible) .hm-row[data-hero-row] > .hm-card:not([data-hero-current]) { opacity: 0.4; }
 .hm-open { display: grid; gap: 8px; align-content: start; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-card--all { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }

@@ -91,7 +91,8 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
         const backwards = e.key === 'ArrowUp'
         const next = scopes[s + (backwards ? -1 : 1)]
         if (!next) return
-        const target = next.find((item) => item.matches('.td-chip[aria-pressed="true"]')) ?? next[0]!
+        const target = next.find((item) => item.matches('.td-chip[aria-pressed="true"]')) ??
+          (!backwards && at.closest('.hero') ? next.find((item) => item.closest('[data-hero-current]')) : undefined) ?? next[0]!
         const enteringRows = rows.some((row) => row.includes(target))
         go(target, !enteringRows && !target.matches('.td-chip'))
         if (enteringRows) target.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' })

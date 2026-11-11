@@ -71,7 +71,7 @@ function Card({ t, wide, preview, reveal, shelf, fade }: { t: Title; wide?: bool
     }
   }, [name, shelf, t.id])
   return (
-    <div className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))}>
+    <div data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph')}>
         <span ref={picture} className="hm-art" data-material="tile" style={style}>
           {t.offline && <span className="hm-badge">Offline</span>}
@@ -102,12 +102,12 @@ function BrowseAll({ name, to }: { name: string; to: string }) {
   )
 }
 
-function Shelf({ name, items, all, wide, preview, reveal, fade }: { name: string; items: Title[]; all?: string; wide?: boolean; preview?: Preview; reveal?: boolean; fade?: boolean }) {
+function Shelf({ name, items, all, wide, preview, reveal, fade, heroTitle }: { name: string; items: Title[]; all?: string; wide?: boolean; preview?: Preview; reveal?: boolean; fade?: boolean; heroTitle?: Title }) {
   return (
     <section className="hm-shelf">
       <h2>{name}</h2>
-      <div className="hm-row">
-        {items.slice(0, MAX_ROW).map((t) => <Card key={t.id} t={t} wide={wide} preview={preview} reveal={reveal} shelf={name} fade={fade} />)}
+      <div className="hm-row" data-hero-row={heroTitle && items.slice(0, MAX_ROW).some((t) => t.id === heroTitle.id && t.kind === heroTitle.kind) || undefined}>
+        {items.slice(0, MAX_ROW).map((t) => <Card key={t.id} t={t} wide={wide} preview={preview} reveal={reveal} shelf={name} fade={fade} heroCurrent={!!heroTitle && t.id === heroTitle.id && t.kind === heroTitle.kind} />)}
         {all && <BrowseAll name={name} to={all} />}
       </div>
     </section>
@@ -704,6 +704,23 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   // way the shelf lists it, and comes back round to the start.
   const heroRow = (resuming.length > 0 ? resuming : rows[0]?.items ?? []).slice(0, MAX_ROW)
   const at = featured ? heroRow.findIndex((t) => t.id === featured.id) : -1
+  useLayoutEffect(() => {
+    const root = page.current
+    const showCurrent = () => {
+      if (!isKeyboardInput() || !hero.current?.contains(document.activeElement)) return
+      const row = root?.querySelector<HTMLElement>('.hm-row[data-hero-row]')
+      const card = row?.querySelector<HTMLElement>('[data-hero-current]')
+      if (!row || !card) return
+      const bounds = row.getBoundingClientRect()
+      const selected = card.getBoundingClientRect()
+      const delta = selected.left < bounds.left ? selected.left - bounds.left : selected.right > bounds.right ? selected.right - bounds.right : 0
+      if (delta) row.scrollBy({ left: delta, behavior: 'smooth' })
+    }
+    showCurrent()
+    const el = hero.current
+    el?.addEventListener('focusin', showCurrent)
+    return () => el?.removeEventListener('focusin', showCurrent)
+  }, [featured])
   const currentHero = useRef({ featured, heroRow })
   useLayoutEffect(() => { currentHero.current = { featured, heroRow } })
   const heroRowKey = JSON.stringify(heroRow.map((t) => [t.kind, t.id]))
@@ -822,7 +839,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     el?.addEventListener('hero-step', step)
     return () => el?.removeEventListener('hero-step', step)
   }, [stepHero])
-  const shelves = (list: HomeRow[]) => list.map((row) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} />)
+  const shelves = (list: HomeRow[], heroSource = false) => list.map((row, index) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} heroTitle={heroSource && index === 0 ? featured : undefined} />)
   const loading = !resumeReady || !rowsReady
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
   return (
@@ -833,8 +850,8 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
         <main>
           {loading && !featured && <HomeLoading />}
           {featured && <Billboard t={featured} sectionRef={hero} slide={slide} readyArt={readyArt} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} />}
-          {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade />}
-          {shelves(rows)}
+          {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
+          {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
           {empty && <p className="hm-lab">Nothing to show yet. Add a library in the admin portal.</p>}

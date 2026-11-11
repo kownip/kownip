@@ -827,3 +827,19 @@ test('the hero has a next arrow that steps to the next title in its row, and com
   await waitFor(() => expect(screen.getByRole('region', { name: /Resume|Featured/ }).getAttribute('aria-label')).toBe(first))
 })
 
+test('keyboard navigation tracks the hero title in its source row', async () => {
+  const shelf = await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const row = shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }).closest('.hm-row')!
+  const first = row.querySelector('[data-hero-current]')
+  expect(first).not.toBeNull()
+  expect(row).toHaveAttribute('data-hero-row')
+  fireEvent.click(within(hero).getByRole('button', { name: /^Next: / }))
+  await waitFor(() => expect(row.querySelector('[data-hero-current]')).not.toBe(first))
+  const current = row.querySelector('[data-hero-current] .hm-open')
+  hero.focus()
+  fireEvent.keyDown(hero, { key: 'ArrowDown' })
+  fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
+  expect(current).toHaveFocus()
+})
+
