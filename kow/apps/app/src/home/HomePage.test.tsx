@@ -845,6 +845,30 @@ test('the hero has a next arrow that steps to the next title in its row, and com
   await waitFor(() => expect(screen.getByRole('region', { name: /Resume|Featured/ }).getAttribute('aria-label')).toBe(first))
 })
 
+test('arrow keys step through the hero after its content loads', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  await home(false, gate)
+  expect(screen.queryByRole('region', { name: /Resume|Featured/ })).not.toBeInTheDocument()
+  release()
+  const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  hero.focus()
+  fireEvent.keyDown(hero, { key: 'ArrowRight' })
+  await screen.findByRole('region', { name: /Resume.*Saltmarsh/i })
+  fireEvent.keyDown(hero, { key: 'ArrowLeft' })
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+})
+
+test('repeated hero arrow keys do not wait for artwork to load', async () => {
+  await home(false, undefined, true)
+  const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  hero.focus()
+  fireEvent.keyDown(hero, { key: 'ArrowRight' })
+  expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Saltmarsh/))
+  fireEvent.keyDown(hero, { key: 'ArrowLeft', repeat: true })
+  expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Ashfall Tapes/))
+})
+
 test('keyboard navigation tracks the hero title in its source row', async () => {
   const shelf = await home()
   const hero = await screen.findByRole('region', { name: /Resume|Featured/ })

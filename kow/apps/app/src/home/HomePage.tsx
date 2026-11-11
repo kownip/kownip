@@ -722,7 +722,10 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     return () => el?.removeEventListener('focusin', showCurrent)
   }, [featured])
   const currentHero = useRef({ featured, heroRow })
-  useLayoutEffect(() => { currentHero.current = { featured, heroRow } })
+  useLayoutEffect(() => {
+    currentHero.current = { featured, heroRow }
+    if (pendingStep.current?.id === featured?.id && pendingStep.current?.kind === featured?.kind) pendingStep.current = undefined
+  })
   const heroRowKey = JSON.stringify(heroRow.map((t) => [t.kind, t.id]))
   useEffect(() => {
     if (!resumeReady || !rowsReady) return
@@ -811,6 +814,9 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     if (!item) return
     pendingStep.current = item
     const requestId = ++previewRequest.current
+    setReadyArt(undefined)
+    setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 }))
+    setHovered(item)
     void client.fetchQuery({
       queryKey: ['home-hero-art', item.kind, item.id],
       queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
@@ -827,18 +833,16 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
       return loaded ? `url("${url}") center / cover` : art(item, true)
     }).catch(() => art(item, true)).then((image) => {
       if (requestId !== previewRequest.current) return
-      pendingStep.current = undefined
       setReadyArt({ id: item.id, kind: item.kind, art: image })
-      setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 }))
-      setHovered(item)
     })
   }, [client])
+  const hasHero = !!featured
   useEffect(() => {
     const el = hero.current
     const step = (event: Event) => stepHero((event as CustomEvent<number>).detail)
     el?.addEventListener('hero-step', step)
     return () => el?.removeEventListener('hero-step', step)
-  }, [stepHero])
+  }, [stepHero, hasHero])
   const shelves = (list: HomeRow[], heroSource = false) => list.map((row, index) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} heroTitle={heroSource && index === 0 ? featured : undefined} />)
   const loading = !resumeReady || !rowsReady
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
