@@ -55,6 +55,25 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
 
 const where = () => screen.getByTestId('where').textContent
 
+test('mouse movement clears the keyboard-focused Home item', async () => {
+  const shelf = await home()
+  const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
+  fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+  card.focus()
+  expect(card).toHaveFocus()
+  const now = vi.spyOn(Date, 'now')
+  try {
+    for (const [time, x] of [[0, 0], [100, 1], [200, 2], [300, 3]]) {
+      now.mockReturnValue(time!)
+      const event = new MouseEvent('pointermove', { bubbles: true, clientX: x })
+      Object.defineProperty(event, 'pointerType', { value: 'mouse' })
+      document.body.dispatchEvent(event)
+    }
+    expect(card).not.toHaveFocus()
+    expect(document.documentElement).not.toHaveAttribute('data-input-mode')
+  } finally { now.mockRestore() }
+})
+
 test('waits for Continue watching before choosing the initial hero', async () => {
   let release!: () => void
   const gate = new Promise<void>((resolve) => { release = resolve })
