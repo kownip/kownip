@@ -65,6 +65,16 @@ test('waits for Continue watching before choosing the initial hero', async () =>
   expect(await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
 })
 
+test('shows a skeleton of the hero and a shelf until Home has loaded', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  await home(false, gate)
+  expect((await screen.findByRole('region', { name: 'Loading' })).closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true')
+  release()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  expect(screen.queryByRole('region', { name: 'Loading' })).not.toBeInTheDocument()
+})
+
 test('a title in Continue watching opens at its current episode', async () => {
   const shelf = await home()
   await screen.findAllByRole('button', { name: /^Ashfall Tapes/ })

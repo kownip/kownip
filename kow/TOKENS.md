@@ -7,7 +7,7 @@ prototype `design/library-glass/glass.css`. The sections below this one are the
 earlier Linear-based draft, kept for the original theme (see `design/THEMES.md`).
 Nothing here is final until the real build passes the inspector.
 
-Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, text `#fff` / muted
+Roles: `ground #000`, `surface #111`, `raised #2a2a2a`, `skeleton #25282d` (loading blocks, a touch cool so they do not read brown against the warm backdrop wash), text `#fff` / muted
 `#cdcdcd` / faint `#c1c1c1`, one data hue (moss `#9fd35c`), failure `#e5566f`,
 warning `#e5a93b`. The navigation layer is glass: white 9% over the backdrop, a
 1px top edge at 36%, a 1px outline at 16%, `blur(36px) saturate(1.5)`. The header

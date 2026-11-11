@@ -2,7 +2,7 @@ import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type Butt
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon,
+  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
   UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, recentSearches, rememberSearch, searchHitPath,
   useAuth, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
@@ -111,6 +111,37 @@ function Shelf({ name, items, all, wide, preview, reveal, fade }: { name: string
         {all && <BrowseAll name={name} to={all} />}
       </div>
     </section>
+  )
+}
+
+/** Home before moss has answered: the hero's frame and a shelf of card-shaped blocks, so the page fills in rather than
+    jumping. Marked `aria-busy`, and its hero is labelled Loading. */
+function HomeLoading() {
+  return (
+    <div className="hm-loading" aria-busy="true">
+      <Hero label="Loading" art="var(--skeleton)" hue={0}>
+        <p className="hero-eyebrow"><SkeletonBar width={96} /></p>
+        <h1><SkeletonBar width="min(420px, 60%)" className="hm-sk-title" /></h1>
+        <p className="hero-meta"><SkeletonBar width={220} /></p>
+        <p className="hero-eyebrow"><SkeletonBar width="min(520px, 90%)" /></p>
+        <HeroActions>
+          <SkeletonBar className="hm-sk-btn" />
+          <SkeletonBar className="hm-sk-btn hm-sk-btn--details" />
+          <SkeletonBar className="hm-sk-btn hm-sk-btn--icon" />
+        </HeroActions>
+      </Hero>
+      <section className="hm-shelf" aria-hidden="true">
+        <h2><SkeletonBar width={160} className="hm-sk-name" /></h2>
+        <div className="hm-row hm-row--sk">
+          {Array.from({ length: 10 }, (_, i) => (
+            <div key={i} className="hm-card">
+              <span className="hm-art hm-art--sk sk" />
+              <span className="hm-cap"><SkeletonBar width="75%" className="hm-sk-line" /><SkeletonBar width="45%" /></span>
+            </div>
+          ))}
+        </div>
+      </section>
+    </div>
   )
 }
 
@@ -758,6 +789,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     return () => el?.removeEventListener('hero-step', step)
   }, [next, previous])
   const shelves = (list: HomeRow[]) => list.map((row) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} />)
+  const loading = !resumeReady || !rowsReady
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
   return (
     <ChromeProvider value={chrome}>
@@ -765,6 +797,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
       <div ref={page} className="hm" data-size={size} data-skin={chrome.skin}>
         <TopBar />
         <main>
+          {loading && !featured && <HomeLoading />}
           {featured && <Billboard t={featured} sectionRef={hero} slide={slide} next={next} previous={previous} onNext={next && (() => { previewRequest.current++; setSlide((s) => ({ direction: 1, sequence: (s?.sequence ?? 0) + 1 })); setHovered(next) })} onPrevious={previous && (() => { previewRequest.current++; setSlide((s) => ({ direction: -1, sequence: (s?.sequence ?? 0) + 1 })); setHovered(previous) })} />}
           {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade />}
           {shelves(rows)}

@@ -8,6 +8,7 @@
   --ground: #000;
   --surface: #111;
   --raised: #2a2a2a;
+  --skeleton: #25282d; /* loading blocks: a touch cool, because a neutral grey over the warm backdrop wash reads brown */
   --active: rgba(255, 255, 255, 0.06);
   --border: #1a1a1a;
   --rule: #161616;
