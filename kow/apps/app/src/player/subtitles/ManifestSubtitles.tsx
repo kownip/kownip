@@ -15,12 +15,13 @@ function cueText(cue: TextTrackCue): string {
 }
 
 /** Draw a WebVTT document using the viewer's saved style. */
-export function ManifestSubtitles({ video, url }: { video: RefObject<HTMLVideoElement | null>; url?: string }) {
+export function ManifestSubtitles({ video, url, wireless = false }: { video: RefObject<HTMLVideoElement | null>; url?: string; wireless?: boolean }) {
   const { style } = useSubtitleStyle()
   const [text, setText] = useState('')
   useEffect(() => {
     const el = video.current
-    if (!el) return
+    // On an AirPlay screen the stream's own subtitle track shows instead (see `useWirelessSubtitles`); leave the tracks alone.
+    if (!el || wireless) return
     const tracks = el.textTracks
     let selected: TextTrack | undefined
     const read = () => setText(Array.from(selected?.activeCues ?? [], cueText).filter(Boolean).join('\n'))
@@ -46,6 +47,6 @@ export function ManifestSubtitles({ video, url }: { video: RefObject<HTMLVideoEl
       element?.remove()
       setText('')
     }
-  }, [video, url])
+  }, [video, url, wireless])
   return <div className="pl-subs" aria-hidden="true">{text && <SubtitleCue text={text} style={style} />}</div>
 }

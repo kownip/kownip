@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
@@ -103,16 +103,26 @@ function useZoomCompensation(root: RefObject<HTMLDivElement | null>) {
     (Chrome, Edge) or AirPlay (Safari). Nothing is shown until a screen is found. */
 function useCast(video: RefObject<HTMLVideoElement | null>) {
   const [can, setCan] = useState(false)
+  const [wireless, setWireless] = useState(false)
   useEffect(() => {
     const el = video.current
     if (!el) return
     const apple = 'webkitShowPlaybackTargetPicker' in el
     const onApple = (e: Event) => setCan((e as Event & { availability?: string }).availability === 'available')
-    if (apple) el.addEventListener('webkitplaybacktargetavailabilitychanged', onApple)
+    const onWireless = () => setWireless(!!(el as HTMLVideoElement & { webkitCurrentPlaybackTargetIsWireless?: boolean }).webkitCurrentPlaybackTargetIsWireless)
+    // Safari has both APIs and reports AirPlay screens through its own; the Remote Playback callback there can say
+    // "none" after AirPlay said "available" and hide the button, so Safari listens to AirPlay alone.
+    if (apple) {
+      el.addEventListener('webkitplaybacktargetavailabilitychanged', onApple)
+      el.addEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless)
+    }
     let id: number | undefined
-    el.remote?.watchAvailability(setCan).then((n) => { id = n }).catch(() => {})
+    if (!apple) el.remote?.watchAvailability(setCan).then((n) => { id = n }).catch(() => {})
     return () => {
-      if (apple) el.removeEventListener('webkitplaybacktargetavailabilitychanged', onApple)
+      if (apple) {
+        el.removeEventListener('webkitplaybacktargetavailabilitychanged', onApple)
+        el.removeEventListener('webkitcurrentplaybacktargetiswirelesschanged', onWireless)
+      }
       if (id !== undefined) void el.remote?.cancelWatchAvailability(id).catch(() => {})
     }
   }, [video])
@@ -122,7 +132,27 @@ function useCast(video: RefObject<HTMLVideoElement | null>) {
     if (el.webkitShowPlaybackTargetPicker) el.webkitShowPlaybackTargetPicker()
     else void el.remote?.prompt().catch(() => {})
   }
-  return { can, open }
+  return { can, open, wireless }
+}
+
+/** While the picture is on an AirPlay screen the page's own subtitle layers are not on it, so the screen shows the stream's own
+    subtitle rendition instead: the manifest's text track goes to `showing` (which Safari passes on to the screen), and goes back
+    to `disabled` when the picture returns. Moss lists only the selected track, so there is at most one. Picture tracks need no
+    help: they are burned into the stream whenever they are picked (vod burns in only image subtitles, never text). */
+function useWirelessSubtitles(video: RefObject<HTMLVideoElement | null>, wireless: boolean) {
+  useEffect(() => {
+    const el = video.current
+    if (!el || !wireless) return
+    const tracks = el.textTracks
+    const mine = (t: TextTrack) => t.kind === 'subtitles' || t.kind === 'captions'
+    const show = () => { for (const t of Array.from(tracks)) if (mine(t)) t.mode = 'showing' }
+    show()
+    tracks.addEventListener('addtrack', show)
+    return () => {
+      tracks.removeEventListener('addtrack', show)
+      for (const t of Array.from(tracks)) if (mine(t)) t.mode = 'disabled'
+    }
+  }, [video, wireless])
 }
 
 /** Where the corner card sits and how big it is; remembered for the rest of the visit. `null` is the default corner. */
@@ -198,6 +228,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const root = useRef<HTMLDivElement>(null)
   const bar = useRef<HTMLDivElement>(null)
   const idle = useRef<number>(0)
+  const cast = useCast(video)
+  useWirelessSubtitles(video, cast.wireless)
 
   const demo = isDemo(session.id)
   const [fetched, setFetched] = useState<{ url: string }>()
@@ -237,7 +269,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [audioPick, setAudioPick] = useState<string>() // the viewer's audio language; until there is one, their saved settings decide
   const [stream, setStream] = useState<{ mode: 'remux' | 'transcode'; reason?: string }>() // how moss is serving the loaded stream
   const [activeAudio, setActiveAudio] = useState(0) // the number of the audio track moss chose for the loaded stream
-  const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; audio: string | undefined } | null>(null)
+  const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; sent: SubtitlePick | undefined; audio: string | undefined; wireless: boolean } | null>(null)
+  const streamSub = useRef(0) // the subtitle track the loaded stream's playlist lists (0 when it lists none)
   const handoff = useRef<{ at: number; play: boolean } | null>(null)
   const want = useRef<number | undefined>(undefined) // the track number the viewer picked, to tell when moss chose another one
   const wantAudio = useRef<number | undefined>(undefined)
@@ -277,17 +310,23 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const [pings, setPings] = useState<Record<string, number>>({})
   const ping = (id: string) => setPings((p) => ({ ...p, [id]: (p[id] ?? 0) + 1 }))
 
+  // The stream's own playlist carries the subtitle only if it was asked for, and a track turned on after the stream loaded is
+  // only drawn by the page. An AirPlay screen plays the stream itself, so while casting the active text track is asked for
+  // too: the stream reloads with it listed, and the screen shows it in its own style.
+  const wireless = cast.wireless && !demo
+  const castTrack = wireless && sub && activeSub && !(pick && ('track' in pick || 'burn' in pick)) ? activeSub : 0
+  const sent = useMemo<SubtitlePick | undefined>(() => (castTrack ? { track: castTrack } : pick), [castTrack, pick])
   useEffect(() => {
     const was = applied.current
-    if (demo || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.pick) === JSON.stringify(pick))) return
+    if (demo || (was && was.quality === quality && was.audio === audioPick && JSON.stringify(was.sent) === JSON.stringify(sent) && (was.wireless === wireless || !wireless))) return
     let live = true
-    requestPlayback(session.id, { quality, subtitle: pick, audio: audioPick })
+    requestPlayback(session.id, { quality, subtitle: sent, audio: audioPick })
       .then((res) => {
         if (!live) return
         const el = video.current
         // A new quality or a burned-in track is a new picture; a text document only swaps subtitles.
         const burnOf = (p: SubtitlePick | undefined) => (p && 'burn' in p ? p.burn : undefined)
-        const restream = !was || was.quality !== quality || was.audio !== audioPick || burnOf(was.pick) !== burnOf(pick)
+        const restream = !was || was.quality !== quality || was.audio !== audioPick || burnOf(was.sent) !== burnOf(sent) || (wireless && !!res.subtitle && !!res.tracks.subtitle && streamSub.current !== res.tracks.subtitle)
         // With transcoding off the server plays the file as it is whatever was asked; keep the stream that is loaded.
         if (was && was.quality !== quality && quality !== 'original' && res.mode === 'remux') {
           setQuality(was.quality)
@@ -295,16 +334,17 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
           return
         }
         if (was && restream && el) handoff.current = { at: el.currentTime, play: !el.paused }
-        applied.current = { quality, pick, audio: audioPick }
+        applied.current = { quality, pick, sent, audio: audioPick, wireless }
         setActiveAudio(res.tracks.audio)
         setStream({ mode: res.mode, reason: res.transcode_reason })
         if (wantAudio.current && wantAudio.current !== res.tracks.audio) setToast('The server chose another track in that language')
         wantAudio.current = undefined
         setSubtitle(res.subtitle ? { format: res.subtitle.format, url: `${getConfig().apiBase}${res.subtitle.url}` } : null)
-        const shown = res.tracks.subtitle ?? burnOf(pick) ?? 0
+        const shown = res.tracks.subtitle ?? burnOf(sent) ?? 0
         setActiveSub(shown)
-        if (want.current && want.current !== shown && burnOf(pick) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
+        if (want.current && want.current !== shown && burnOf(sent) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
         want.current = undefined
+        if (restream) streamSub.current = res.tracks.subtitle ?? 0
         if (restream) setFetched({ url: `${getConfig().apiBase}${res.url}` })
       })
       .catch(() => {
@@ -317,7 +357,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         setToast(was.quality !== quality ? "Couldn't change the quality" : was.audio !== audioPick ? "Couldn't change the audio" : "Couldn't change the subtitles")
       })
     return () => { live = false }
-  }, [session.id, tries, demo, quality, pick, audioPick])
+  }, [session.id, tries, demo, quality, sent, audioPick, wireless]) // eslint-disable-line react-hooks/exhaustive-deps -- `sub` and `activeSub` only shape `sent`
 
   const save = useCallback(() => {
     const el = video.current
@@ -395,7 +435,6 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     return () => window.clearTimeout(t)
   }, [toast])
 
-  const cast = useCast(video)
   const mini = useMiniBox(root, !full)
   // Entering the player page puts focus on the player, so the keys work without a click first.
   useEffect(() => { if (full) root.current?.focus({ preventScroll: true }) }, [full])
@@ -536,8 +575,8 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         onVolumeChange={(e) => setVolume(e.currentTarget.volume)} onWaiting={() => setWaiting(true)} onSeeking={() => setSeeking(true)} onSeeked={() => setSeeking(false)} onPlaying={() => { setWaiting(false); setSeeking(false); setStarted(true); setRolling(true) }} onCanPlay={() => setWaiting(false)}
         onError={(e) => setFailed(mediaFailure(e.currentTarget.error))} />
 
-      <ManifestSubtitles video={video} url={sub?.format === 'vtt' ? sub.url : undefined} />
-      {sub?.format === 'ass' && (
+      <ManifestSubtitles video={video} url={sub?.format === 'vtt' ? sub.url : undefined} wireless={cast.wireless} />
+      {sub?.format === 'ass' && !cast.wireless && (
         <Subtitles key={full ? 'full' : 'mini'} video={video} url={sub.url}
           onFallback={() => setToast("Couldn't draw the subtitles in the file's own look")}
           onFail={() => setToast("Couldn't load the subtitles")} />
