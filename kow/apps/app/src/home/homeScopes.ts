@@ -85,7 +85,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       }
       if (at === hero && (e.key === 'ArrowLeft' || e.key === 'ArrowRight')) {
         e.preventDefault(); e.stopPropagation()
-        hero.dispatchEvent(new CustomEvent('carousel-step', { detail: e.key === 'ArrowRight' ? 1 : -1 }))
+        hero.dispatchEvent(new CustomEvent('hero-step', { detail: e.key === 'ArrowRight' ? 1 : -1 }))
         bounce(hero)
         return
       }

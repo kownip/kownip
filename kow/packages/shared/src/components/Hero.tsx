@@ -1,6 +1,7 @@
 import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react'
 import { Menu, type MenuEntry } from './Menu'
 import { Select } from './Fields'
+import { ChevronIcon } from '../icons'
 import './Hero.css'
 
 export interface HeroProps {
@@ -17,14 +18,42 @@ export interface HeroProps {
   transitionName?: string
   /** Skip the fade-in: the hero arrives already on screen (a card has just grown into it). */
   still?: boolean
+  /** Show the next item: a chevron that fades in on the right of the picture when the pointer is there (always visible
+      where there is no hover), and is a button for the keyboard. Leave unset for a hero with nothing to step through. */
+  onNext?: () => void
+  /** Show a matching control for the previous item. */
+  onPrevious?: () => void
+  /** The chevron's accessible name, e.g. "Next: Saltmarsh". */
+  nextLabel?: string
+  previousLabel?: string
+  /** Direction and sequence of an explicit carousel step. */
+  slide?: { direction: number; sequence: number }
+  /** Optional adjacent carousel cards, rendered outside the visible area. */
+  carouselPrevious?: ReactNode
+  carouselNext?: ReactNode
   /** The text block: an eyebrow, `h1`, meta lines, then a `HeroActions`. */
   children: ReactNode
 }
 
 /** The billboard at the top of Home and of a title's page. The picture sits on the right, over a blurred
     extension that gives the copy a quieter background. */
-export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, still, children }: HeroProps) {
+export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, still, onNext, onPrevious, nextLabel, previousLabel, slide, carouselPrevious, carouselNext, children }: HeroProps) {
   const copy = useRef<HTMLDivElement>(null)
+  const fill = useRef<HTMLDivElement>(null)
+  useLayoutEffect(() => {
+    if (!slide) return
+    const elements = [fill.current, copy.current].filter((el): el is HTMLDivElement => !!el)
+    for (const el of elements) {
+      el.classList.remove('hero-sliding')
+      el.dataset.slid = ''
+      el.style.setProperty('--hero-slide-from', slide.direction > 0 ? '8%' : '-8%')
+      void el.offsetWidth // restart the animation on repeated steps in the same direction
+      el.classList.add('hero-sliding')
+    }
+    const done = (event: AnimationEvent) => { if ((event.animationName === 'hero-slide' || event.animationName === 'hero-slide-art')) (event.currentTarget as HTMLElement).classList.remove('hero-sliding') }
+    elements.forEach((el) => el.addEventListener('animationend', done))
+    return () => elements.forEach((el) => el.removeEventListener('animationend', done))
+  }, [slide])
   const [foot, setFoot] = useState(300) // the text block's height: the blur starts where the text does
   useLayoutEffect(() => {
     const el = copy.current
@@ -36,13 +65,25 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
   }, [])
   return (
     <section ref={sectionRef} className="hero" tabIndex={-1} data-material="tile" style={{ '--foot': `${foot}px`, viewTransitionName: transitionName } as CSSProperties} aria-label={label}>
-      <div className={`hero-fill${still ? ' is-still' : ''}`} style={{ '--hh': hue } as CSSProperties}>
+      <div ref={fill} className={`hero-fill${still ? ' is-still' : ''}`} style={{ '--hh': hue } as CSSProperties}>
         <div className="hero-art hero-blur"><div className="hero-edge-frame"><div className="hero-edge" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'left center', backgroundRepeat: 'no-repeat' }} /></div></div>
         <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
         <div className="hero-scrim" />
       </div>
       {top && <div className="hero-top">{top}</div>}
       <div ref={copy} className="hero-copy">{children}</div>
+      {carouselPrevious && <div className="hero-carousel-neighbor hero-carousel-previous" aria-hidden="true">{carouselPrevious}</div>}
+      {carouselNext && <div className="hero-carousel-neighbor hero-carousel-next" aria-hidden="true">{carouselNext}</div>}
+      {onPrevious && (
+        <button type="button" className="hero-next hero-previous" aria-label={previousLabel ?? 'Previous'} onClick={onPrevious}>
+          <span className="hero-next-disc" data-material="control"><ChevronIcon /></span>
+        </button>
+      )}
+      {onNext && (
+        <button type="button" className="hero-next" aria-label={nextLabel ?? 'Next'} onClick={onNext}>
+          <span className="hero-next-disc" data-material="control"><ChevronIcon /></span>
+        </button>
+      )}
     </section>
   )
 }

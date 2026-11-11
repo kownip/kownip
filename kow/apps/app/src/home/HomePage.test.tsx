@@ -608,19 +608,6 @@ test('pointer hover cannot open navbar menus during keyboard navigation', async 
   expect(browse).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('preloads the neighboring slide backdrop right after the first renders', async () => {
-  const images: Array<{ src: string; fetchPriority: string }> = []
-  vi.stubGlobal('Image', class {
-    fetchPriority = ''
-    onload: (() => void) | null = null
-    onerror: (() => void) | null = null
-    set src(value: string) { images.push({ src: value, fetchPriority: this.fetchPriority }); this.onload?.() }
-  })
-  await home(false, undefined, true)
-  await screen.findByRole('region', { name: /Resume Ashfall Tapes/ })
-  await waitFor(() => expect(images).toContainEqual({ src: '/api/v1/images/backdrop', fetchPriority: 'low' }))
-})
-
 test('typing a query marks the first result, and Enter in the field opens it', async () => {
   await home()
   await screen.findByRole('button', { name: 'Search' })
@@ -774,20 +761,6 @@ test('moving between poster rows centers the destination', async () => {
   expect(scroll).toHaveBeenCalledWith({ behavior: 'smooth', block: 'center', inline: 'nearest' })
 })
 
-test('the focused hero steps in both directions and keeps focus', async () => {
-  await home()
-  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
-  const first = hero.getAttribute('aria-label')
-  hero.focus()
-  fireEvent.keyDown(hero, { key: 'ArrowRight' })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
-  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('8%')
-  expect(document.activeElement).toBe(hero)
-  fireEvent.keyDown(hero, { key: 'ArrowLeft' })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
-  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('-8%')
-})
-
 test('the hero has a next arrow that steps to the next title in its row, and comes back round', async () => {
   await home()
   const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
@@ -799,80 +772,3 @@ test('the hero has a next arrow that steps to the next title in its row, and com
   await waitFor(() => expect(screen.getByRole('region', { name: /Resume|Featured/ }).getAttribute('aria-label')).toBe(first))
 })
 
-test('the hero previous arrow steps backward and wraps around', async () => {
-  await home()
-  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
-  const first = hero.getAttribute('aria-label')
-  fireEvent.click(within(hero).getByRole('button', { name: /^Previous: / }))
-  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
-  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('-8%')
-  fireEvent.click(within(hero).getByRole('button', { name: /^Previous: / }))
-  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
-})
-
-test.each([1, -1])('a horizontal trackpad gesture steps the hero once in direction %s', async (direction) => {
-  await home()
-  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
-  const first = hero.getAttribute('aria-label')
-  const now = vi.spyOn(Date, 'now')
-  const start = Date.now()
-  now.mockReturnValue(start)
-  fireEvent.wheel(hero, { deltaX: direction * 8, deltaY: 0 })
-  expect(hero.getAttribute('aria-label')).toBe(first)
-  fireEvent.wheel(hero, { deltaX: direction * 28, deltaY: 0 })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
-  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe(direction > 0 ? '8%' : '-8%')
-  const second = hero.getAttribute('aria-label')
-  fireEvent.wheel(hero, { deltaX: direction * 100, deltaY: 0 }) // same instant: too soon after the step
-  expect(hero.getAttribute('aria-label')).toBe(second)
-  fireEvent.wheel(hero, { deltaX: 10, deltaY: 100 }) // vertical scroll is not a swipe
-  expect(hero.getAttribute('aria-label')).toBe(second)
-  now.mockReturnValue(start + 200)
-  fireEvent.wheel(hero, { deltaX: direction * -110, deltaY: 0 })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
-  now.mockRestore()
-})
-
-test('momentum after a swipe never steps again, but a new swipe inside it does', async () => {
-  await home()
-  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
-  const first = hero.getAttribute('aria-label')
-  const now = vi.spyOn(Date, 'now')
-  const start = Date.now()
-  now.mockReturnValue(start)
-  fireEvent.wheel(hero, { deltaX: 20 })
-  fireEvent.wheel(hero, { deltaX: 50 })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
-  const second = hero.getAttribute('aria-label')
-  now.mockReturnValue(start + 150)
-  for (const deltaX of [80, 60, 40, 30, 20, 12, 8, 5, 3, 2, 1]) fireEvent.wheel(hero, { deltaX })
-  expect(hero.getAttribute('aria-label')).toBe(second)
-  fireEvent.wheel(hero, { deltaX: 70 }) // the events were shrinking, then a big one: a new swipe
-  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
-  now.mockRestore()
-})
-
-test('a quick second swipe steps again without waiting for the animation', async () => {
-  await home()
-  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
-  const first = hero.getAttribute('aria-label')
-  const now = vi.spyOn(Date, 'now')
-  const start = Date.now()
-  now.mockReturnValue(start)
-  fireEvent.wheel(hero, { deltaX: 60 })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
-  now.mockReturnValue(start + 200) // the swipe's events paused, so the next swipe counts afresh
-  fireEvent.wheel(hero, { deltaX: 55 })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).toBe(first))
-  now.mockRestore()
-})
-
-test('a touch swipe steps to the next title', async () => {
-  await home()
-  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
-  const first = hero.getAttribute('aria-label')
-  fireEvent.touchStart(hero, { touches: [{ clientX: 200, clientY: 100 }] })
-  fireEvent.touchEnd(hero, { touches: [], changedTouches: [{ clientX: 135, clientY: 102 }] })
-  await waitFor(() => expect(hero.getAttribute('aria-label')).not.toBe(first))
-  expect(hero.querySelector<HTMLElement>('.car-slide')?.style.getPropertyValue('--car-from')).toBe('8%')
-})

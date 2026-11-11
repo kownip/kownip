@@ -1,37 +1,64 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode } from 'react'
+import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { useNavigate } from 'react-router'
-import { useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HomeIcon, KowMark, LibrariesIcon, LibraryIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon,
-  UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, posterSrc, recentSearches, rememberSearch, searchHitPath,
-  useAuth, useMagnifier, useToast, type SearchHit,
+  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon,
+  UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, recentSearches, rememberSearch, searchHitPath,
+  useAuth, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
-import { Carousel } from './Carousel'
-import { usePlayTitle } from './usePlayTitle'
+import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
 import { useCollectionRows, useContinueWatching, useHomeRows, useLibraries, useLibraryRows, usePinnedShortcuts, type HomeRow } from './useHomeRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
 import { readSize, type CardSize } from '../cardSize'
-import { openTitle, restoreCardFocus, returnName } from '../title/transition'
+import { openTitle, rememberCardFocus, restoreCardFocus, returnName, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
+import { useLoadingId, usePlay } from '../player/context'
 import { useHomeScopes } from './homeScopes'
 import './HomePage.css'
 
 
 const sub = (t: Title) => `${t.year} · ${t.meta}`
 
+type Preview = ReturnType<typeof useHeroIntent<Title>>
+let returningHero: { title: Title; target: 'hero' | 'play' } | undefined
+
+/** What playing a title plays: a movie itself, a continue-watching card the item it is on, any other series the
+    episode moss says to watch next (`next_episode_id`). */
+function usePlayTitle() {
+  const start = usePlay()
+  const loadingId = useLoadingId()
+  const toast = useToast()
+  const play = async (t: Title, origin?: Origin, onNavigate?: () => void) => {
+    try {
+      const id = t.playId ?? (t.kind === 'movie' ? t.id : (await request<{ next_episode_id?: string }>(`/api/v1/series/${encodeURIComponent(t.id)}/progress`)).next_episode_id)
+      if (!id) return toast('Nothing to play in this series yet.')
+      start({ id, title: t.title, sub: t.resume?.label || undefined, onNavigate: origin ? () => rememberCardFocus(origin) : onNavigate })
+    } catch {
+      toast("Couldn't reach the server to start this.")
+    }
+  }
+  return { play, loading: (t: Title) => loadingId === (t.playId ?? t.id) }
+}
+
 /** `reveal`: open a series' title page at the current episode instead of its top. Only the Continue watching shelf
     sets it, and only for series: a movie has nothing to reveal, so it always opens at the top of its page. */
-function Card({ t, wide, reveal, shelf, fade }: { t: Title; wide?: boolean; reveal?: boolean; shelf: string; fade?: boolean }) {
+function Card({ t, wide, preview, reveal, shelf, fade }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string; fade?: boolean }) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const { play: playTitle, loading } = usePlayTitle()
   const to = `/title/${t.id}${reveal && t.resume && t.kind === 'series' ? '?resume' : ''}`
   const picture = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
+  const pointerPreview = useRef(false)
+  useEffect(() => {
+    const reset = () => { if (isKeyboardInput()) pointerPreview.current = false }
+    document.addEventListener('kow:input-mode', reset)
+    return () => document.removeEventListener('kow:input-mode', reset)
+  }, [])
   const name = returnName(shelf, t.id)
   const poster = posterSrc(t.poster, getConfig().apiBase)
   const style = { background: poster ? undefined : art(t, wide), backgroundImage: poster ? `url("${poster}")` : undefined, backgroundSize: 'cover', viewTransitionName: name }
@@ -44,7 +71,7 @@ function Card({ t, wide, reveal, shelf, fade }: { t: Title; wide?: boolean; reve
     }
   }, [name, shelf, t.id])
   return (
-    <div className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`}>
+    <div className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph')}>
         <span ref={picture} className="hm-art" data-material="tile" style={style}>
           {t.offline && <span className="hm-badge">Offline</span>}
@@ -75,16 +102,70 @@ function BrowseAll({ name, to }: { name: string; to: string }) {
   )
 }
 
-function Shelf({ name, items, all, wide, reveal, fade }: { name: string; items: Title[]; all?: string; wide?: boolean; reveal?: boolean; fade?: boolean }) {
+function Shelf({ name, items, all, wide, preview, reveal, fade }: { name: string; items: Title[]; all?: string; wide?: boolean; preview?: Preview; reveal?: boolean; fade?: boolean }) {
   return (
     <section className="hm-shelf">
       <h2>{name}</h2>
       <div className="hm-row">
-        {items.slice(0, MAX_ROW).map((t) => <Card key={t.id} t={t} wide={wide} reveal={reveal} shelf={name} fade={fade} />)}
+        {items.slice(0, MAX_ROW).map((t) => <Card key={t.id} t={t} wide={wide} preview={preview} reveal={reveal} shelf={name} fade={fade} />)}
         {all && <BrowseAll name={name} to={all} />}
       </div>
     </section>
   )
+}
+
+function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide }: { t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
+  const toast = useToast()
+  const navigate = useNavigate()
+  const { play: playTitle } = usePlayTitle()
+  const { data: detail, isPending } = useQuery({
+    queryKey: ['home-hero-art', t.kind, t.id],
+    queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`),
+    staleTime: 60_000,
+  })
+  const backdrop = posterSrc(detail?.backdrop_url, getConfig().apiBase)
+  const fallbackArt = art(t, true)
+  const [heroArt, setHeroArt] = useState(fallbackArt)
+  useEffect(() => {
+    if (isPending || !backdrop) return
+    let active = true
+    const image = new Image()
+    image.onload = () => { if (active) setHeroArt(`url("${backdrop}") center / cover`) }
+    image.onerror = () => { if (active) setHeroArt(fallbackArt) }
+    image.src = backdrop
+    return () => { active = false }
+  }, [backdrop, fallbackArt, isPending])
+  const logo = posterSrc(detail?.logo_url, getConfig().apiBase)
+  const r = t.resume
+  const meta = [r?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')
+  return (
+    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={!isPending && !backdrop ? fallbackArt : heroArt} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
+      {!r && <p className="hero-eyebrow">Just added</p>}
+      <HeroTitle key={logo} title={t.title} src={logo} />
+      {detail?.tagline && <p className="hero-eyebrow">“{detail.tagline}”</p>}
+      <p className="hero-meta">{meta}</p>
+      {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
+      <HeroActions>
+        {t.playable !== false && <HeroButton primary data-hero-play onClick={() => {
+          const target = document.activeElement === sectionRef.current ? 'hero' : 'play'
+          void playTitle(t, undefined, () => { returningHero = { title: t, target } })
+        }}><PlayIcon />{r ? `Resume${r.label ? ` ${r.label}` : ''}` : 'Play'}</HeroButton>}
+        <HeroButton data-hero-details onClick={() => navigate(`/title/${t.id}`)}><InfoIcon />Details</HeroButton>
+        <HeroIconButton label="More actions" onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
+      </HeroActions>
+    </Hero>
+  )
+}
+
+function CarouselPreview({ t }: { t: Title }) {
+  const { data } = useQuery({
+    queryKey: ['home-hero-art', t.kind, t.id],
+    queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`),
+    staleTime: 60_000,
+  })
+  const backdrop = posterSrc(data?.backdrop_url, getConfig().apiBase)
+  const logo = posterSrc(data?.logo_url, getConfig().apiBase)
+  return <><div className="hero-fill" style={{ '--hh': t.hue } as CSSProperties}><div className="hero-art hero-blur" style={{ background: backdrop ? `url("${backdrop}") center / cover` : art(t, true) }} /><div className="hero-art hero-picture" style={{ background: backdrop ? `url("${backdrop}") right center / auto 100% no-repeat` : art(t, true) }} /><div className="hero-scrim" /></div><div className="hero-copy">{!t.resume && <p className="hero-eyebrow">Just added</p>}<HeroTitle title={t.title} src={logo} /><p className="hero-meta">{[t.resume?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')}</p></div></>
 }
 
 /** Whether a key press is going into a text field, where `/` is just a character. */
@@ -558,26 +639,134 @@ export function TopBar() {
 
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
+  const returning = useRef(returningHero)
   const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
+  const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
+  const [slide, setSlide] = useState<{ direction: number; sequence: number }>()
   const hero = useRef<HTMLElement>(null)
   const page = useRef<HTMLDivElement>(null)
+  const client = useQueryClient()
+  const previewRequest = useRef(0)
+  useEffect(() => {
+    const pending = previewRequest
+    const mode = () => { if (isKeyboardInput()) pending.current++ }
+    document.addEventListener('kow:input-mode', mode)
+    return () => { pending.current++; document.removeEventListener('kow:input-mode', mode) }
+  }, [])
   useHomeScopes(page)
   const { items: resuming, ready: resumeReady } = useContinueWatching()
   const { rows, ready: rowsReady } = useHomeRows()
   const collections = useCollectionRows()
   const libraryRows = useLibraryRows()
-  // The carousel's slides are the Continue watching titles, or the first row until there is anything to continue.
-  const slides = (resuming.length > 0 ? resuming : resumeReady && rowsReady ? rows[0]?.items ?? [] : []).slice(0, MAX_ROW)
+  const featured = hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
+  useLayoutEffect(() => {
+    if (!returning.current || !hero.current) return
+    const target = returning.current.target === 'hero' ? hero.current : hero.current.querySelector<HTMLElement>('[data-hero-play]')
+    target?.focus({ preventScroll: true })
+    target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
+    returning.current = undefined
+    returningHero = undefined
+  }, [featured])
+  // The hero's next arrow steps through the row the hero is showing from (Continue watching, else the first row), the
+  // way the shelf lists it, and comes back round to the start.
+  const heroRow = (resuming.length > 0 ? resuming : rows[0]?.items ?? []).slice(0, MAX_ROW)
+  const at = featured ? heroRow.findIndex((t) => t.id === featured.id) : -1
+  const currentHero = useRef({ featured, heroRow })
+  useLayoutEffect(() => { currentHero.current = { featured, heroRow } })
+  const heroRowKey = JSON.stringify(heroRow.map((t) => [t.kind, t.id]))
+  useEffect(() => {
+    if (!resumeReady || !rowsReady) return
+    let cancelled = false
+    let idle: number | undefined
+    const timer = window.setTimeout(() => {
+      const start = () => {
+        const { featured: current, heroRow: row } = currentHero.current
+        const index = Math.max(0, row.findIndex((t) => t.id === current?.id))
+        // Alternate forward and backward, wrapping just like the hero controls.
+        const ordered: Title[] = []
+        const seen = new Set([row[index]?.id])
+        for (let distance = 1; distance < row.length; distance++) {
+          for (const position of [(index + distance) % row.length, (index - distance + row.length) % row.length]) {
+            const item = row[position]
+            if (item && !seen.has(item.id)) { seen.add(item.id); ordered.push(item) }
+          }
+        }
+        const preload = async () => {
+          for (const item of ordered) {
+            if (cancelled) return
+            try {
+              const detail = await client.fetchQuery({
+                queryKey: ['home-hero-art', item.kind, item.id],
+                queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
+                staleTime: 60_000,
+              })
+              if (cancelled) return
+              const url = posterSrc(detail.backdrop_url, getConfig().apiBase)
+              if (url) await new Promise<void>((resolve) => {
+                const image = new Image()
+                image.fetchPriority = 'low'
+                image.onload = image.onerror = () => resolve()
+                image.src = url
+              })
+            } catch { /* A failed background preload should not affect the page. */ }
+          }
+        }
+        void preload()
+      }
+      if ('requestIdleCallback' in window) idle = window.requestIdleCallback(start, { timeout: 2000 })
+      else start()
+    }, 1500)
+    return () => {
+      cancelled = true
+      window.clearTimeout(timer)
+      if (idle !== undefined) window.cancelIdleCallback(idle)
+    }
+  }, [client, heroRowKey, resumeReady, rowsReady])
+  const preview = useHeroIntent<Title>(hero, (item) => {
+    const requestId = ++previewRequest.current
+    const show = () => {
+      if (requestId !== previewRequest.current) return
+      const current = currentHero.current
+      if (current.featured && current.featured.id !== item.id) {
+        const from = current.heroRow.findIndex((title) => title.id === current.featured?.id)
+        const to = current.heroRow.findIndex((title) => title.id === item.id)
+        setSlide((s) => ({ direction: from >= 0 && to >= 0 && to < from ? -1 : 1, sequence: (s?.sequence ?? 0) + 1 }))
+      }
+      setHovered(item)
+    }
+    if (isKeyboardInput() || currentHero.current.featured?.id === item.id) return show()
+    void client.fetchQuery({
+      queryKey: ['home-hero-art', item.kind, item.id],
+      queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
+      staleTime: 60_000,
+    }).then(async (detail) => {
+      const urls = [detail.backdrop_url, detail.logo_url].map((url) => posterSrc(url, getConfig().apiBase)).filter((url): url is string => !!url)
+      await Promise.all(urls.map((url) => new Promise<void>((resolve) => {
+        const image = new Image()
+        image.onload = () => { void (image.decode?.() ?? Promise.resolve()).catch(() => {}).then(resolve) }
+        image.onerror = () => resolve()
+        image.src = url
+      })))
+    }).catch(() => {}).then(show)
+  })
+  const previous = heroRow.length > 1 ? heroRow[(at - 1 + heroRow.length) % heroRow.length] : undefined
+  const next = heroRow.length > 1 ? heroRow[(at + 1) % heroRow.length] : undefined
+  useEffect(() => {
+    const el = hero.current
+    const step = (event: Event) => { const direction = (event as CustomEvent<number>).detail; const item = direction > 0 ? next : previous; if (item) { previewRequest.current++; setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 })); setHovered(item) } }
+    el?.addEventListener('hero-step', step)
+    return () => el?.removeEventListener('hero-step', step)
+  }, [next, previous])
   const shelves = (list: HomeRow[]) => list.map((row) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} />)
-  const empty = resumeReady && rowsReady && slides.length === 0 && libraryRows.length === 0
+  const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
   return (
     <ChromeProvider value={chrome}>
       <Backdrop />
       <div ref={page} className="hm" data-size={size} data-skin={chrome.skin}>
         <TopBar />
         <main>
-          {slides.length > 0 && <Carousel items={slides} sectionRef={hero} />}
-          {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide reveal fade />}
+          {featured && <Billboard t={featured} sectionRef={hero} slide={slide} next={next} previous={previous} onNext={next && (() => { previewRequest.current++; setSlide((s) => ({ direction: 1, sequence: (s?.sequence ?? 0) + 1 })); setHovered(next) })} onPrevious={previous && (() => { previewRequest.current++; setSlide((s) => ({ direction: -1, sequence: (s?.sequence ?? 0) + 1 })); setHovered(previous) })} />}
+          {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade />}
           {shelves(rows)}
           {shelves(collections)}
           {shelves(libraryRows)}

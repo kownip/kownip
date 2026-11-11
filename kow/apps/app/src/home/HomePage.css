@@ -126,7 +126,13 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-state i { width: 6px; height: 6px; border-radius: 50%; background: var(--positive); }
 .hm-state.is-off i { background: var(--warning); }
 
-/* ---- hero: the carousel is in Carousel.css ---- */
+/* ---- hero: the shared Hero (packages/shared/src/components/Hero.css); only Home's own lines are here ---- */
+.hm main > .hero { touch-action: pan-y; }
+.hm main > .hero > .hero-fill, .hm main > .hero > .hero-copy { translate: var(--hero-drag, 0px) 0; transition: translate var(--dur-slow) var(--ease-out); }
+.hm main > .hero .hero-carousel-neighbor { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: flex-end; pointer-events: none; transition: translate var(--dur-slow) var(--ease-out); }
+.hm main > .hero .hero-carousel-previous { translate: calc(-100% + var(--hero-drag, 0px)) 0; }
+.hm main > .hero .hero-carousel-next { translate: calc(100% + var(--hero-drag, 0px)) 0; }
+.hm main > .hero[data-hero-dragging] > .hero-fill, .hm main > .hero[data-hero-dragging] > .hero-copy, .hm main > .hero[data-hero-dragging] .hero-carousel-neighbor { transition: none; }
 .hm-left { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .hm-left .hm-bar-progress { width: 168px; }
 .btn.btn.hm-presence { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
