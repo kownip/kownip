@@ -181,7 +181,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
           const target = document.activeElement === sectionRef.current ? 'hero' : 'play'
           void playTitle(t, undefined, () => { returningHero = { title: t, target } })
         }}><PlayIcon />{r ? `Resume${r.label ? ` ${r.label}` : ''}` : 'Play'}</HeroButton>}
-        <HeroButton data-hero-details onClick={() => navigate(`/title/${t.id}`)}><InfoIcon />Details</HeroButton>
+        <HeroButton data-hero-details aria-label="Details" onClick={() => navigate(`/title/${t.id}`)}><InfoIcon /><span>Details</span></HeroButton>
         <HeroIconButton label="More actions" onClick={() => toast(mockMessage('More actions'))}><MoreIcon /></HeroIconButton>
       </HeroActions>
     </Hero>

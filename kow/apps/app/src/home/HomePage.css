@@ -217,6 +217,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
   .hm-field kbd { display: none; } /* a phone has no `/` key */
       .hm-pane--wide { width: calc(100vw - 2 * var(--gap)); }
   .hm-row { grid-auto-columns: calc(138px * var(--cs)); }
+  .btn.hero-btn[data-hero-details] { width: var(--hero-btn-h); min-width: var(--hero-btn-h); padding: 0; }
+  [data-hero-details] span { display: none; }
   .hm-sk-btn--details { width: var(--hero-btn-h); } /* Details is icon-only on a phone */
   .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(252px * var(--cs)); }
 }

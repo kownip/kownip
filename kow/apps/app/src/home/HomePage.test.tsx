@@ -28,7 +28,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
       { item_id: 't2', title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
     ] }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
-    if (path.includes('/api/v1/movies/t2')) return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}) })
+    if (path.includes('/api/v1/movies/t2')) return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}) })
     if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4 })
     if (path.includes('/api/v1/series/t1/progress')) return json({ items: [], next_episode_id: 'e1' })
     if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
@@ -330,6 +330,24 @@ test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboa
   const action = document.querySelector<HTMLElement>('.hero-actions button')!
   fireEvent.keyDown(document.body, { key })
   expect(action).toHaveFocus()
+})
+
+test('keyboard navigation enters the movie hero after clicking its background', async () => {
+  const scrollHeight = vi.spyOn(Element.prototype, 'scrollHeight', 'get').mockReturnValue(100)
+  const clientHeight = vi.spyOn(Element.prototype, 'clientHeight', 'get').mockReturnValue(50)
+  try {
+    const shelf = await home()
+    fireEvent.click(await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ })))
+    const hero = await screen.findByRole('region', { name: 'Saltmarsh' })
+    const stop = await waitFor(() => hero.querySelector<HTMLElement>('.hero-stop')!)
+    fireEvent.pointerMove(hero, { pointerType: 'mouse' })
+    fireEvent.pointerDown(hero, { pointerType: 'mouse' })
+    hero.focus()
+    fireEvent.keyDown(hero, { key: 'ArrowDown' })
+    expect(stop).toHaveFocus()
+    fireEvent.keyDown(stop, { key: 'ArrowDown' })
+    expect(hero.querySelector('.hero-actions button')).toHaveFocus()
+  } finally { scrollHeight.mockRestore(); clientHeight.mockRestore() }
 })
 
 test('entering the season chips scrolls the hero just out of view', async () => {

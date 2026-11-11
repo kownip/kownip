@@ -107,9 +107,9 @@ export function audioChoices(file: VideoFile | undefined): AudioChoice[] {
   })
 }
 
-/** "4K · HEVC · MKV": what a file is, for the video selector. */
+/** "4K · HEVC": what a file is, for the video selector. */
 export function videoLabel(file: VideoFile | undefined): string {
   if (!file) return '—'
   const video = file.tracks.find((t) => t.type === 'video')
-  return [video && resolution(video), video?.codec && (VIDEO[video.codec] ?? video.codec.toUpperCase()), file.container?.toUpperCase()].filter(Boolean).join(' · ') || 'File'
+  return [video && resolution(video), video?.codec && (VIDEO[video.codec] ?? video.codec.toUpperCase())].filter(Boolean).join(' · ') || 'File'
 }

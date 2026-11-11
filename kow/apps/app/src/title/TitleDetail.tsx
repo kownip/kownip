@@ -521,12 +521,20 @@ function TitleHero({ info, kind, library, picture, children }: { info: Movie | S
   useLayoutEffect(() => {
     const el = lede.current
     if (!el) return
-    const measure = () => { if (!open) setCut(el.scrollHeight > el.clientHeight + 1) }
+    const hero = el.closest<HTMLElement>('.hero')
+    const measure = () => {
+      el.style.setProperty('--lede-full-height', `${el.scrollHeight}px`)
+      const style = getComputedStyle(el)
+      const lineHeight = parseFloat(style.lineHeight) || parseFloat(style.getPropertyValue('--lh-base'))
+      const collapsedHeight = lineHeight * parseFloat(style.getPropertyValue('--lede-lines'))
+      hero?.style.setProperty('--lede-extra-height', `${Math.max(0, el.clientHeight - (collapsedHeight || el.clientHeight))}px`)
+      setCut(el.scrollHeight > (collapsedHeight || el.clientHeight) + 1)
+    }
     measure()
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
     watch?.observe(el)
-    return () => watch?.disconnect()
-  }, [open, info.overview])
+    return () => { watch?.disconnect(); hero?.style.removeProperty('--lede-extra-height') }
+  }, [info.overview])
   const facts: Array<[ReactNode, string?]> = [
     [info.year || undefined],
     [info.content_rating && <span className="td-rated">{info.content_rating}</span>],

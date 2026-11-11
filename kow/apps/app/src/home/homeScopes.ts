@@ -49,9 +49,14 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       const startingKey = ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(e.key)
       if (e.defaultPrevented || !startingKey || e.altKey || e.ctrlKey || e.metaKey || e.shiftKey) return
       const active = document.activeElement
-      const fromPointer = !root.classList.contains('td') && pointerMode && active instanceof HTMLElement && root.contains(active) && !active.matches('input, textarea, select, [contenteditable="true"]')
+      const titlePage = root.classList.contains('td')
+      const fromPointer = pointerMode && active instanceof HTMLElement && root.contains(active) && (!titlePage || active.matches('.hero')) && !active.matches('input, textarea, select, [contenteditable="true"]')
       if ((active !== document.body && !fromPointer) || document.querySelector('dialog[open], [role="dialog"], .pl[data-mode="full"]') || (active instanceof Element && active.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]'))) return
-      const target = hovered() ?? (root.classList.contains('td') ? root.querySelector<HTMLElement>('.hero-actions button') : root.querySelector<HTMLElement>('.hero'))
+      const hoveredTarget = hovered()
+      const titleHeroTarget = () => root.querySelector<HTMLElement>('.hero-stop') ?? root.querySelector<HTMLElement>('.hero-actions button')
+      const target = titlePage && (hoveredTarget?.matches('.hero') || (fromPointer && active.matches('.hero')))
+        ? titleHeroTarget()
+        : hoveredTarget ?? (titlePage ? root.querySelector<HTMLElement>('.hero-actions button') : root.querySelector<HTMLElement>('.hero'))
       if (!target) return
       e.preventDefault()
       e.stopPropagation()
