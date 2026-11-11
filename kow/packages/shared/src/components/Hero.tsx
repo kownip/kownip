@@ -131,6 +131,8 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
       el.classList.remove('hero-sliding')
       el.dataset.slid = ''
       el.style.setProperty('--hero-slide-from', slide.direction > 0 ? '8%' : '-8%')
+      // Offset the zoom so the backdrop enters from the selected direction.
+      el.style.setProperty('--hero-art-slide-from', slide.direction > 0 ? '8%' : '-18%')
       void el.offsetWidth // restart the animation on repeated steps in the same direction
       el.classList.add('hero-sliding')
     }

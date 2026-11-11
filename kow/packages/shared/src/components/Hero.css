@@ -6,7 +6,10 @@
 .hero .hero-sliding { animation: hero-slide var(--dur-slow) var(--ease-out); }
 .hero .hero-fill.hero-sliding { animation-name: hero-slide-art; }
 @keyframes hero-slide { from { transform: translateX(var(--hero-slide-from)); } }
-@keyframes hero-slide-art { from { transform: translateX(var(--hero-slide-from)) scale(1.2); } }
+@keyframes hero-slide-art {
+  from { transform: translateX(var(--hero-art-slide-from)) scale(1.2); filter: blur(1px); }
+  to { transform: translateX(0) scale(1); filter: blur(0); }
+}
 .hero-fill.is-still { animation: none; }
 @media (prefers-reduced-motion: reduce) { .hero-fill, .hero-fill[data-slid] { animation: none; }
 .hero .hero-sliding { animation: none; } }

@@ -1,4 +1,4 @@
-import { useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
+import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -145,7 +145,7 @@ function HomeLoading() {
   )
 }
 
-function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide }: { t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
+function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, readyArt }: { readyArt?: { id: string; kind: Title['kind']; art: string }; t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
   const toast = useToast()
   const navigate = useNavigate()
   const { play: playTitle } = usePlayTitle()
@@ -170,7 +170,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide }:
   const r = t.resume
   const meta = [r?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')
   return (
-    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={!isPending && !backdrop ? fallbackArt : heroArt} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
+    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={readyArt?.id === t.id && readyArt.kind === t.kind ? readyArt.art : !isPending && !backdrop ? fallbackArt : heroArt} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
       <HeroTitle key={logo} title={t.title} src={logo} />
       {detail?.tagline && <p className="hero-eyebrow">“{detail.tagline}”</p>}
@@ -674,13 +674,15 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
   const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
   const [slide, setSlide] = useState<{ direction: number; sequence: number }>()
+  const [readyArt, setReadyArt] = useState<{ id: string; kind: Title['kind']; art: string }>()
+  const pendingStep = useRef<Title | undefined>(undefined)
   const hero = useRef<HTMLElement>(null)
   const page = useRef<HTMLDivElement>(null)
   const client = useQueryClient()
   const previewRequest = useRef(0)
   useEffect(() => {
     const pending = previewRequest
-    const mode = () => { if (isKeyboardInput()) pending.current++ }
+    const mode = () => { if (isKeyboardInput()) { pending.current++; pendingStep.current = undefined } }
     document.addEventListener('kow:input-mode', mode)
     return () => { pending.current++; document.removeEventListener('kow:input-mode', mode) }
   }, [])
@@ -754,6 +756,8 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     }
   }, [client, heroRowKey, resumeReady, rowsReady])
   const preview = useHeroIntent<Title>(hero, (item) => {
+    pendingStep.current = undefined
+    setReadyArt((current) => current?.id === item.id && current.kind === item.kind ? current : undefined)
     const requestId = ++previewRequest.current
     const show = () => {
       if (requestId !== previewRequest.current) return
@@ -782,12 +786,42 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   })
   const previous = heroRow.length > 1 ? heroRow[(at - 1 + heroRow.length) % heroRow.length] : undefined
   const next = heroRow.length > 1 ? heroRow[(at + 1) % heroRow.length] : undefined
+  const stepHero = useCallback((direction: number) => {
+    const { featured: current, heroRow: row } = currentHero.current
+    if (row.length < 2) return
+    const index = row.findIndex((item) => item.id === (pendingStep.current ?? current)?.id)
+    const item = row[(index + direction + row.length) % row.length]
+    if (!item) return
+    pendingStep.current = item
+    const requestId = ++previewRequest.current
+    void client.fetchQuery({
+      queryKey: ['home-hero-art', item.kind, item.id],
+      queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
+      staleTime: 60_000,
+    }).then(async (detail) => {
+      const url = posterSrc(detail.backdrop_url, getConfig().apiBase)
+      if (!url) return art(item, true)
+      const loaded = await new Promise<boolean>((resolve) => {
+        const image = new Image()
+        image.onload = () => { void (image.decode?.() ?? Promise.resolve()).catch(() => {}).then(() => resolve(true)) }
+        image.onerror = () => resolve(false)
+        image.src = url
+      })
+      return loaded ? `url("${url}") center / cover` : art(item, true)
+    }).catch(() => art(item, true)).then((image) => {
+      if (requestId !== previewRequest.current) return
+      pendingStep.current = undefined
+      setReadyArt({ id: item.id, kind: item.kind, art: image })
+      setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 }))
+      setHovered(item)
+    })
+  }, [client])
   useEffect(() => {
     const el = hero.current
-    const step = (event: Event) => { const direction = (event as CustomEvent<number>).detail; const item = direction > 0 ? next : previous; if (item) { previewRequest.current++; setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 })); setHovered(item) } }
+    const step = (event: Event) => stepHero((event as CustomEvent<number>).detail)
     el?.addEventListener('hero-step', step)
     return () => el?.removeEventListener('hero-step', step)
-  }, [next, previous])
+  }, [stepHero])
   const shelves = (list: HomeRow[]) => list.map((row) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} />)
   const loading = !resumeReady || !rowsReady
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
@@ -798,7 +832,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
         <TopBar />
         <main>
           {loading && !featured && <HomeLoading />}
-          {featured && <Billboard t={featured} sectionRef={hero} slide={slide} next={next} previous={previous} onNext={next && (() => { previewRequest.current++; setSlide((s) => ({ direction: 1, sequence: (s?.sequence ?? 0) + 1 })); setHovered(next) })} onPrevious={previous && (() => { previewRequest.current++; setSlide((s) => ({ direction: -1, sequence: (s?.sequence ?? 0) + 1 })); setHovered(previous) })} />}
+          {featured && <Billboard t={featured} sectionRef={hero} slide={slide} readyArt={readyArt} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} />}
           {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade />}
           {shelves(rows)}
           {shelves(collections)}
