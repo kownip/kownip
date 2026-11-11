@@ -226,3 +226,16 @@ test('the panel is drawn into the container when one is given, and into the body
   fireEvent.click(again)
   expect(screen.getByRole('menu').parentElement).toBe(document.body)
 })
+
+test('a disabled trigger closes an open menu and cannot reopen it', () => {
+  const menu = (disabled: boolean) => <Menu label="Languages" triggerClassName="trigger" disabled={disabled} items={[{ label: 'English', onSelect: vi.fn() }]}>Language</Menu>
+  const view = render(menu(false))
+  const trigger = screen.getByRole('button', { name: 'Language' })
+  fireEvent.click(trigger)
+  expect(screen.getByRole('menu')).toBeInTheDocument()
+  view.rerender(menu(true))
+  expect(trigger).toBeDisabled()
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+  fireEvent.click(trigger)
+  expect(screen.queryByRole('menu')).not.toBeInTheDocument()
+})

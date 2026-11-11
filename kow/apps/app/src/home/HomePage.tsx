@@ -46,7 +46,7 @@ function usePlayTitle() {
 
 /** `reveal`: open a series' title page at the current episode instead of its top. Only the Continue watching shelf
     sets it, and only for series: a movie has nothing to reveal, so it always opens at the top of its page. */
-function Card({ t, wide, preview, reveal, shelf, fade }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string; fade?: boolean }) {
+function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title; wide?: boolean; preview?: Preview; reveal?: boolean; shelf: string; fade?: boolean; heroCurrent?: boolean }) {
   const navigate = useNavigate()
   const client = useQueryClient()
   const { play: playTitle, loading } = usePlayTitle()

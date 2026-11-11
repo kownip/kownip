@@ -1232,6 +1232,30 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/series/{id}/languages": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * Get languages available in a series
+         * @description Distinct normalized audio and subtitle language codes found on live,
+         *     probed episode files across the series. A language may be absent from
+         *     individual episodes. Untagged and undetermined tracks are omitted.
+         */
+        get: operations["getSeriesLanguages"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/series/{id}/progress": {
         parameters: {
             query?: never;
@@ -1705,7 +1729,13 @@ export interface paths {
                  *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
                  *     in the same document), `audio-language` or
                  *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document. The user settings registry names
+                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
+                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
+                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
+                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
+                 *     Both language fields are optional. They override the account defaults for that
+                 *     series; a subtitle language enables subtitles for its episodes. Explicit
+                 *     playback request choices take precedence. The user settings registry names
                  *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
                  *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
@@ -1745,7 +1775,7 @@ export interface paths {
          * @description Replaces what was stored. `value` must be a JSON object with a
          *     whole-number `version` of at least 1, and no larger than 8 KiB for
          *     `subtitle-style` and `playback`, 2 KiB for `appearance`, and 64 bytes
-         *     for the language keys. moss checks only that; the client that owns the
+         *     for the language keys, and 256 bytes for an `item-subtitle-{item_id}` or `series-playback-{series_id}` key. moss checks only that; the client that owns the
          *     document defines the rest, so the shape can change without a moss
          *     release. The fields of `playback` that moss reads are described on the
          *     `key` parameter; moss does not check their values when it stores them,
@@ -5561,6 +5591,33 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    getSeriesLanguages: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The languages found in the series. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        audio: string[];
+                        subtitle: string[];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getSeriesProgress: {
         parameters: {
             query?: never;
@@ -6153,7 +6210,13 @@ export interface operations {
                  *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
                  *     in the same document), `audio-language` or
                  *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document. The user settings registry names
+                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
+                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
+                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
+                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
+                 *     Both language fields are optional. They override the account defaults for that
+                 *     series; a subtitle language enables subtitles for its episodes. Explicit
+                 *     playback request choices take precedence. The user settings registry names
                  *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
                  *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
@@ -6215,7 +6278,13 @@ export interface operations {
                  *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
                  *     in the same document), `audio-language` or
                  *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document. The user settings registry names
+                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
+                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
+                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
+                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
+                 *     Both language fields are optional. They override the account defaults for that
+                 *     series; a subtitle language enables subtitles for its episodes. Explicit
+                 *     playback request choices take precedence. The user settings registry names
                  *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
                  *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.
@@ -6290,7 +6359,13 @@ export interface operations {
                  *     (`{"version": 1, "scheme": "ocean"}`, room for more appearance settings
                  *     in the same document), `audio-language` or
                  *     `subtitle-language` (`{"version": 1, "language": "en"}`), or `playback`,
-                 *     the playback document. The user settings registry names
+                 *     the playback document, or `item-subtitle-{item_id}` for a per-item subtitle choice
+                 *     (up to 256 bytes; item IDs contain letters, digits, underscores or hyphens).
+                 *     `series-playback-{series_id}` stores per-user series defaults (up to 256 bytes),
+                 *     for example `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`.
+                 *     Both language fields are optional. They override the account defaults for that
+                 *     series; a subtitle language enables subtitles for its episodes. Explicit
+                 *     playback request choices take precedence. The user settings registry names
                  *     (`user.settings.subtitles.style`, `user.settings.playback.autoplay_next_episode`, ...;
                  *     see `listUserSettings`) are accepted as aliases. Any other key answers 404
                  *     `unknown_preference`.

@@ -115,3 +115,56 @@ export function saveProgress(itemId: string, positionMs: number, durationMs: num
     method: 'PUT', body: { position_ms: positionMs, duration_ms: durationMs, watched: positionMs > durationMs * 0.9 },
   })
 }
+
+/** Per-item track choices. Subtitle track numbers are tied to the selected file. */
+export interface SavedSubtitle { pick: SubtitlePick; fileId?: string }
+type ItemChoices = { version: number; pick?: SubtitlePick; fileId?: string; audioLanguage?: string; [key: string]: unknown }
+const subtitleKey = (itemId: string) => `item-subtitle-${itemId}`
+const subtitleWrites = new Map<string, Promise<unknown>>()
+async function readItemChoices(itemId: string): Promise<ItemChoices | undefined> {
+  if (isDemo(itemId)) return undefined
+  try {
+    await subtitleWrites.get(itemId)?.catch(() => {})
+    const res = await request<{ value: ItemChoices }>(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`)
+    return res.value?.version === 1 ? res.value : undefined
+  } catch { return undefined }
+}
+export async function loadSubtitle(itemId: string): Promise<SavedSubtitle | undefined> {
+  const doc = await readItemChoices(itemId)
+  const { pick, fileId } = doc ?? {}
+  if (!pick || typeof pick !== 'object') return undefined
+  if ('off' in pick && pick.off === true) return { pick }
+  if ('track' in pick && Number.isInteger(pick.track) && pick.track > 0 && typeof fileId === 'string') return { pick, fileId }
+  if ('burn' in pick && Number.isInteger(pick.burn) && pick.burn > 0 && typeof fileId === 'string') return { pick, fileId }
+  return undefined
+}
+export async function loadItemAudio(itemId: string): Promise<string | undefined> {
+  const doc = await readItemChoices(itemId)
+  return typeof doc?.audioLanguage === 'string' && doc.audioLanguage.trim() ? doc.audioLanguage : undefined
+}
+function updateItemChoices(itemId: string, change: Partial<ItemChoices>): Promise<unknown> {
+  if (isDemo(itemId)) return Promise.resolve()
+  const previous = subtitleWrites.get(itemId) ?? Promise.resolve()
+  const next = previous.catch(() => {}).then(async () => {
+    // Read directly: readItemChoices waits for the write queue, which includes this write.
+    let doc: ItemChoices = { version: 1 }
+    try { doc = (await request<{ value: ItemChoices }>(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`)).value }
+    catch (err) { if (!err || typeof err !== 'object' || !('status' in err) || err.status !== 404) throw err }
+    return request(`/api/v1/me/preferences/${encodeURIComponent(subtitleKey(itemId))}`, { method: 'PUT', body: { value: { ...doc, ...change, version: 1 } } })
+  })
+  subtitleWrites.set(itemId, next)
+  void next.finally(() => { if (subtitleWrites.get(itemId) === next) subtitleWrites.delete(itemId) }).catch(() => {})
+  return next
+}
+export function saveSubtitle(itemId: string, pick: SubtitlePick, fileId?: string): Promise<unknown> {
+  return updateItemChoices(itemId, { pick, fileId })
+}
+export function clearItemSubtitle(itemId: string): Promise<unknown> {
+  return updateItemChoices(itemId, { pick: undefined, fileId: undefined })
+}
+export function clearItemAudio(itemId: string): Promise<unknown> {
+  return updateItemChoices(itemId, { audioLanguage: undefined })
+}
+export function saveItemAudio(itemId: string, audioLanguage: string): Promise<unknown> {
+  return updateItemChoices(itemId, { audioLanguage })
+}

@@ -86,6 +86,8 @@
 .kow-select:not([data-material]) { border: 1px solid var(--control); background: none; }
 .kow-select:not([data-material]):hover, .kow-select:not([data-material])[aria-expanded='true'] { background: var(--raised); }
 .kow-select[data-material]:hover, .kow-select[data-material][aria-expanded='true'] { background-image: linear-gradient(color-mix(in srgb, var(--text) 10%, transparent), color-mix(in srgb, var(--text) 10%, transparent)); }
+.kow-select:disabled, .kow-select[aria-disabled="true"] { opacity: 0.5; cursor: default; }
+.kow-select:disabled:hover { background: none; }
 .kow-select-k { color: var(--muted); }
 .kow-select-v { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
 .kow-select svg { width: 16px; height: 16px; color: var(--muted); rotate: 90deg; }

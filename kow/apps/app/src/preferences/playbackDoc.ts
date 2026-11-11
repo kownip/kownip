@@ -7,7 +7,7 @@ export type SubtitleMode = 'off' | 'foreign_only' | 'always'
 /** An ISO 639 code, or `original` for the title's own language. */
 export type SubtitleLanguage = string
 
-type Doc = { version: number; subtitles?: { mode?: SubtitleMode; language?: SubtitleLanguage }; [key: string]: unknown }
+type Doc = { version: number; audio?: { language?: string; [key: string]: unknown }; subtitles?: { mode?: SubtitleMode; language?: SubtitleLanguage }; [key: string]: unknown }
 
 const PATH = '/api/v1/me/preferences/playback'
 
@@ -33,5 +33,11 @@ export async function saveSubtitles(change: { mode?: SubtitleMode; language?: Su
   return next
 }
 
-/** The browser's own language as a two-letter code, for "My language". */
-export const myLanguage = (): string => (navigator.language || 'en').slice(0, 2).toLowerCase()
+
+/** Save an audio language without losing the other playback preferences. */
+export async function saveAudioLanguage(language: string): Promise<Doc> {
+  const doc = await loadPlaybackDoc()
+  const next = { ...doc, version: Math.max(doc.version || 1, 1), audio: { ...doc.audio, language } }
+  await request(PATH, { method: 'PUT', body: { value: next } })
+  return next
+}

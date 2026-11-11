@@ -221,3 +221,23 @@
 .td-pick::after { border-radius: var(--radius-item); }
 .td-ep.is-sel .td-pick::after { border-radius: var(--radius-panel); }
 .td-chip:focus-visible, .td-kebab:focus-visible { outline: 2px solid var(--text); outline-offset: 6px; }
+
+/* IFTA labels stay inside the field above the selected language. */
+.kow-select.hero-sel.td-series-language {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  grid-template-rows: auto auto;
+  column-gap: 12px;
+  row-gap: 2px;
+  height: auto;
+  min-height: 54px;
+  padding: 6px 12px 6px 14px;
+  text-align: left;
+}
+.td-series-language .kow-select-k { grid-column: 1; grid-row: 1; font-size: var(--fs-2xs); line-height: 1; }
+.td-series-language .kow-select-v { grid-column: 1; grid-row: 2; font-size: var(--fs-base); }
+.td-series-language svg { grid-column: 2; grid-row: 1 / 3; }
+
+/* Keep the glass menu's floating shadow without an inner highlight. */
+.menu.td-series-language-menu[data-material="menu"] { box-shadow: var(--mat-menu-shadow); }
+:root[data-sheen] .menu.td-series-language-menu::after { display: none; }

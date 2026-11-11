@@ -219,14 +219,14 @@ export function ColorField({
 /** The standard dropdown: a pill that shows `name` and the current `value` and opens a short list (a single-choice
     `Menu`). With one choice or none it shows the value and does not open. `className` adds a variant to the pill.
     `glass` draws the pill as a `control` glass button (for use over a backdrop). `field` is for a form: the pill fills its row and drops the name, because the form's own label sits above it. */
-export function Select({ name, value, items, className, field = false, glass = false }: { name: string; value: string; items: MenuEntry[]; className?: string; field?: boolean; glass?: boolean }) {
+export function Select({ name, value, items, className, menuClassName, field = false, glass = false, disabled = false, hideName = false }: { name: string; value: string; items: MenuEntry[]; className?: string; menuClassName?: string; field?: boolean; glass?: boolean; disabled?: boolean; hideName?: boolean }) {
   const cls = ['kow-select', field && 'is-field', className].filter(Boolean).join(' ')
-  const key = field ? null : <span className="kow-select-k">{name}</span>
+  const key = field || hideName ? null : <span className="kow-select-k">{name}</span>
   if (items.length < 2) {
-    return <span className={`${cls} is-static`} role="group" aria-label={`${name}: ${value}`}>{key}<span className="kow-select-v">{value}</span></span>
+    return <span className={`${cls} is-static`} role="group" aria-disabled={disabled || undefined} aria-label={`${name}: ${value}`}>{key}<span className="kow-select-v">{value}</span></span>
   }
   return (
-    <Menu label={name} selection="single" items={items} alignStart triggerClassName={cls} triggerMaterial={glass ? 'control' : undefined} triggerLabel={`${name}: ${value}`}>
+    <Menu label={name} panelClassName={menuClassName} selection="single" items={items} disabled={disabled} alignStart triggerClassName={cls} triggerMaterial={glass ? 'control' : undefined} triggerLabel={`${name}: ${value}`}>
       {key}<span className="kow-select-v">{value}</span><ChevronIcon />
     </Menu>
   )

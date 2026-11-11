@@ -34,11 +34,15 @@ export type MenuEntry =
 export type MenuSelection = 'single' | 'multiple'
 
 interface MenuProps {
+  /** Optional class for a particular menu panel. */
+  panelClassName?: string
   /** Accessible name of the menu panel. */
   label: string
   /** Trigger content. */
   children: ReactNode
   triggerClassName: string
+  /** Disable the trigger and close the menu. */
+  disabled?: boolean
   /** Set when the trigger shows no text of its own. */
   triggerLabel?: string
   /** Native tooltip; defaults to the trigger's label. */
@@ -88,9 +92,11 @@ const isGroup = (entry: MenuEntry): entry is { group: string } =>
   typeof entry === 'object' && 'group' in entry
 
 export function Menu({
+  panelClassName,
   label,
   children,
   triggerClassName,
+  disabled = false,
   triggerLabel,
   triggerTitle,
   triggerTip,
@@ -110,6 +116,9 @@ export function Menu({
   returnOnFirstUp = false,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
+  // Close an open menu when its host disables the trigger.
+  // eslint-disable-next-line react-hooks/set-state-in-effect
+  useEffect(() => { if (disabled) setOpen(false) }, [disabled])
   useEffect(() => { onOpenChange?.(open) }, [open]) // eslint-disable-line react-hooks/exhaustive-deps -- only a change of `open` is news
   const wrap = useRef<HTMLDivElement>(null)
   const trigger = useRef<HTMLButtonElement>(null)
@@ -267,6 +276,7 @@ export function Menu({
         ref={trigger}
         className={`${triggerClassName} menu-trigger`}
         type="button"
+        disabled={disabled}
         data-material={triggerMaterial}
         aria-label={triggerLabel}
         title={triggerTip === undefined ? (triggerTitle ?? triggerLabel ?? label) : undefined}
@@ -288,7 +298,7 @@ export function Menu({
           </span>
         )}
       </button>
-      {open && createPortal(
+      {open && !disabled && createPortal(
         // The panel is portalled to <body>: no ancestor (the table's scroller or its masked cells) can
         // clip or contain it. React events still bubble to the trigger's React parents.
         // The menu role carries the keyboard handling for its items.
@@ -296,7 +306,7 @@ export function Menu({
         <div
           ref={panel}
           id={id}
-          className={`menu menu-phone-${alignStart ? 'start' : phoneAlign}`}
+          className={`menu menu-phone-${alignStart ? 'start' : phoneAlign}${panelClassName ? ` ${panelClassName}` : ''}`}
           role="menu"
           aria-label={label}
           data-material="menu"

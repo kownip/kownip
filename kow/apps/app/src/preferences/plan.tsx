@@ -2,7 +2,7 @@ import type { ComponentType, ReactNode } from 'react'
 import { ColorScheme } from './ColorScheme'
 import { EmbeddedStyle } from './EmbeddedStyle'
 import { PosterSize } from './PosterSize'
-import { SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
+import { AudioLanguage, SubtitleLanguage, SubtitleMode } from './SubtitleChoosing'
 import { SubtitleStyleControl } from './SubtitleDesign'
 
 /** One setting a person can change. A row with a `control` is built and works; every other row is planned: it
@@ -201,7 +201,7 @@ export const PLAYBACK: Tab[] = [
     groups: [
       {
         rows: [
-          choice('audio-lang', 'Preferred language', 'The audio track to pick when a title has more than one.', ['Original', 'My language', 'Ask']),
+          { id: 'audio-lang', name: 'Preferred language', desc: 'The audio language to prefer when a title has more than one. **None** leaves the choice to the server.', control: <AudioLanguage /> },
           choice('audio-channels', 'Channels', 'Downmix surround sound if your speakers are stereo.', ['Auto', 'Stereo', 'Surround']),
           toggle('night', 'Night mode', 'Even out loud and quiet parts so dialogue stays clear at low volume.', false),
           toggle('normalize', 'Normalize volume', 'Keep different titles at a similar loudness.', false),
@@ -225,7 +225,7 @@ export const PLAYBACK: Tab[] = [
         title: 'Choosing',
         rows: [
           { id: 'sub-mode', name: 'Show subtitles', desc: 'When subtitles turn on by themselves. Saved to your account; until you choose, the server decides.', control: <SubtitleMode /> },
-          { id: 'sub-lang', name: 'Preferred language', desc: 'The subtitle track to pick when a title has more than one. **My language** is your browser’s.', control: <SubtitleLanguage /> },
+          { id: 'sub-lang', name: 'Preferred language', desc: 'The subtitle language to prefer. Requires **Show subtitles** to be set to Foreign audio or Always.', control: <SubtitleLanguage /> },
         ],
       },
       {

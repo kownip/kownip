@@ -13,8 +13,9 @@ import { usePlay } from '../player/context'
 import { TITLE_ART, arrivedByCard, closeTitle } from './transition'
 import { loadContinue, loadEpisode, loadEpisodes, loadLibrary, loadMore, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
-import { clock, isPartial, loadProgress, resumeAt, setWatched, type Progress } from './playback'
+import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
+import { SeriesLanguages } from './SeriesLanguages'
 import './TitleDetail.css'
 
 type Movie = components['schemas']['Movie']
@@ -59,13 +60,19 @@ const mainFile = (files: VideoFile[] | undefined) => files?.find((f) => f.playab
 /* ---- playback ---- */
 
 /** Playing is the player's: it opens the player page, or swaps the stream when one is already in the corner. */
-function usePlayer() {
+function usePlayer(movieId?: string) {
   const start = usePlay()
   const [burn, setBurn] = useState<number>()
+  const [subtitlePick, setSubtitlePick] = useState<SubtitlePick>()
+  const selectSubtitle = (n: number | undefined, choices: SubtitleChoice[]) => {
+    setBurn(n)
+    const choice = choices.find((c) => c.number === n)
+    setSubtitlePick(n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n })
+  }
   const [fileId, setFileId] = useState<string>()
   const [audio, setAudio] = useState<string>()
-  const play: Play = (itemId, from, label, sub, onNavigate) => start({ id: itemId, title: label, sub, startMs: from, onNavigate })
-  return { play, player: null, burn, setBurn, fileId, setFileId, audio, setAudio }
+  const play: Play = (itemId, from, label, sub, onNavigate) => start({ id: itemId, title: label, sub, startMs: from, onNavigate, subtitle: itemId === movieId ? subtitlePick : undefined })
+  return { play, player: null, burn, setBurn: selectSubtitle, fileId, setFileId, audio, setAudio }
 }
 
 function useWatchedToggle() {
@@ -144,7 +151,7 @@ function SubtitleMenu({ choices, current, onPick }: { choices: SubtitleChoice[];
 /** Video (which file), Audio (language) and Subtitles (burned in), for a movie. A choice with nothing to choose between is left out. */
 function MovieSelectors({ movie, fileId, onFile, audio, onAudio, subtitle, onSubtitle }: {
   movie: Movie; fileId?: string; onFile: (id: string | undefined) => void; audio?: string; onAudio: (l: string | undefined) => void
-  subtitle?: number; onSubtitle: (n: number | undefined) => void
+  subtitle?: number; onSubtitle: (n: number | undefined, choices: SubtitleChoice[]) => void
 }) {
   const files = movie.files.filter((f) => f.playable)
   const file = files.find((f) => f.id === fileId) ?? mainFile(movie.files)
@@ -154,9 +161,9 @@ function MovieSelectors({ movie, fileId, onFile, audio, onAudio, subtitle, onSub
   const activeSub = subs.find((s) => s.number === subtitle)
   return (
     <div className="hero-sels">
-      <HeroSelector name="Video" value={videoLabel(file)} items={files.map((f) => ({ label: [videoLabel(f), f.edition].filter(Boolean).join(' · '), checked: f.id === file?.id, onSelect: () => { onFile(f.id); onAudio(undefined); onSubtitle(undefined) } }))} />
+      <HeroSelector name="Video" value={videoLabel(file)} items={files.map((f) => ({ label: [videoLabel(f), f.edition].filter(Boolean).join(' · '), checked: f.id === file?.id, onSelect: () => { onFile(f.id); onAudio(undefined); onSubtitle(undefined, subs) } }))} />
       {audios.length > 0 && <HeroSelector name="Audio" value={activeAudio?.short ?? ''} items={audios.map((a) => ({ label: a.label, checked: a.language === activeAudio?.language, onSelect: () => onAudio(a.language) }))} />}
-      {subs.length > 0 && <HeroSelector name="Subtitles" value={activeSub?.label ?? 'Off'} items={[{ label: 'Off', checked: !activeSub, onSelect: () => onSubtitle(undefined) }, ...subs.map((s) => ({ label: s.label, checked: s.number === subtitle, onSelect: () => onSubtitle(s.number) }))]} />}
+      {subs.length > 0 && <HeroSelector name="Subtitles" value={activeSub?.label ?? 'Off'} items={[{ label: 'Off', checked: !activeSub, onSelect: () => onSubtitle(undefined, subs) }, ...subs.map((s) => ({ label: s.label, checked: s.number === subtitle, onSelect: () => onSubtitle(s.number, subs) }))]} />}
     </div>
   )
 }
@@ -190,10 +197,10 @@ function FileInfo({ episodeId, files, label, onClose }: { episodeId: string; fil
 
 /* ---- the episode list ---- */
 
-function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggleDescription, onSelect, onFocus, play, subtitle, onSubtitle, onInfo, rememberReturn }: {
+function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggleDescription, onSelect, onFocus, play, onInfo, rememberReturn }: {
   ep: EpisodeListItem; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   descriptionOpen: boolean; onToggleDescription: () => void
-  subtitle?: number; onSubtitle: (n: number | undefined) => void; onInfo: () => void; onFocus: () => void; rememberReturn: () => void
+  onInfo: () => void; onFocus: () => void; rememberReturn: () => void
 }) {
   const toast = useToast()
   const description = useRef<HTMLSpanElement>(null)
@@ -205,6 +212,17 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
   const toggleWatched = useWatchedToggle()
   const detail = useEpisode(ep.id, selected && ep.files === undefined)
   const file = mainFile(ep.files ?? detail.data?.files)
+  const client = useQueryClient()
+  const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: selected, retry: false })
+  const savedPick = saved.data && ('off' in saved.data.pick || saved.data.fileId === file?.id) ? saved.data.pick : undefined
+  const subtitle = savedPick && ('track' in savedPick ? savedPick.track : 'burn' in savedPick ? savedPick.burn : undefined)
+  const selectSubtitle = (n: number | undefined) => {
+    const choice = subtitleChoices(file).find((c) => c.number === n)
+    const pick: SubtitlePick = n === undefined ? { off: true } : choice?.picture ? { burn: n } : { track: n }
+    void client.cancelQueries({ queryKey: ['item-subtitle', ep.id] })
+    client.setQueryData(['item-subtitle', ep.id], { pick, fileId: file?.id })
+    void saveSubtitle(ep.id, pick, file?.id).catch(() => toast("Couldn't save subtitle choice"))
+  }
   const label = ep.title || `episode ${ep.number}`
   // The player names an episode by its title (its number when it has none), under the series and the place in it.
   const playEp = (from: number) => play(ep.id, from, ep.title || `Episode ${ep.number}`, eyebrow)
@@ -251,7 +269,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
               <span className="td-grp">
                 <IconBtn label="Play from beginning" onClick={() => playEp(0)}><RefreshIcon /></IconBtn>
                 <IconBtn label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs, ep.series_id)}><CheckIcon /></IconBtn>
-                <SubtitleMenu choices={subtitleChoices(file)} current={subtitle} onPick={onSubtitle} />
+                <SubtitleMenu choices={subtitleChoices(file)} current={subtitle} onPick={selectSubtitle} />
               </span>
             </div>
             <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}{needsTranscode(file) && <span className="td-transcode" title="This browser cannot play the file as it is, so moss converts it while you watch. It starts a little slower and uses the server's CPU."> · Transcodes to play</span>}</p>{ep.overview && <button type="button" className="td-description-toggle" aria-label={descriptionOpen ? 'Show less description' : 'Show full description'} aria-expanded={descriptionOpen} aria-controls={`description-${ep.id}`} onClick={toggleDescription}><ChevronIcon /></button>}</div>
@@ -266,8 +284,8 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
 
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
-function SeasonList({ series, progress, progressPending, play, subtitle, onSubtitle, onCurrent, focus, reveal }: {
-  series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play; subtitle?: number; onSubtitle: (n: number | undefined) => void
+function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal }: {
+  series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play
   onCurrent: (ep: EpisodeListItem, season: Season) => void; focus?: Episode
   /** Scroll the page down to the episode once the list is ready (arriving from Continue watching or an episode link). */
   reveal?: boolean
@@ -421,7 +439,7 @@ function SeasonList({ series, progress, progressPending, play, subtitle, onSubti
       <ul key={season.id} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled ? undefined : { minHeight: held }}>
         {items.map((e) => (
           <EpisodeRow key={e.id} ep={e} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} descriptionOpen={e.id === selectedId && e.id === expandedDescription} onToggleDescription={() => setExpandedDescription((id) => id === e.id ? undefined : e.id)} play={play}
-            onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.id, id: e.id }); if (isKeyboardInput()) followFocused() }} subtitle={subtitle} onSubtitle={onSubtitle} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, seasonId: season.id, episodeId: e.id } }} />
+            onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.id, id: e.id }); if (isKeyboardInput()) followFocused() }} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, seasonId: season.id, episodeId: e.id } }} />
         ))}
       </ul>
       {info && <FileInfo episodeId={info.id} files={info.files} label={`${seasonName(season)} · ${info.number}. ${info.title}`} onClose={() => setInfo(undefined)} />}
@@ -573,7 +591,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   const info = title.kind === 'movie' ? title.movie : title.series
   const toast = useToast()
   const toggleWatched = useWatchedToggle()
-  const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer()
+  const { play, player, burn, setBurn, fileId, setFileId, audio, setAudio } = usePlayer(title.kind === 'movie' ? info.id : undefined)
   const [search] = useSearchParams()
   const focus = useEpisode(search.get('episode') ?? undefined).data
   // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
@@ -631,6 +649,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
               <HeroButton aria-label="My list" onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
               {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
               <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
+              {title.kind === 'series' && <><HeroDivider /><SeriesLanguages id={title.series.id} /></>}
               {title.kind === 'movie' && (
                 <>
                   <HeroDivider />
@@ -646,7 +665,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
               {showInfo && <FileInfoDialog file={movieFile} pending={false} label={title.movie.title} what="movie" onClose={() => setShowInfo(false)} />}
             </>
           )}
-          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} subtitle={burn} onSubtitle={setBurn} onCurrent={onCurrent} focus={focus} reveal={reveal} />}
+          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} />}
         </main>
       </div>
       {player}
