@@ -1,4 +1,4 @@
-import { useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref } from 'react'
+import { useEffect, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type ReactNode, type Ref, type RefObject } from 'react'
 import { Menu, type MenuEntry } from './Menu'
 import { Select } from './Fields'
 import { ChevronIcon } from '../icons'
@@ -38,10 +38,91 @@ export interface HeroProps {
   children: ReactNode
 }
 
+/** Text that picks its ink from the art right behind it. The picture is drawn at the hero's height, flush right, and its
+    left edge is stretched to fill the rest (see Hero.css), so a point in the hero maps to a point in the picture.
+    Each text element gets `data-ink="dark"` where that patch is bright enough that light text would not read. The blur
+    layers darken what they show (see TitleDetail.css), so the sample is scaled by the same amount. Nothing is set for a
+    gradient or a picture that cannot be read (no CORS): the default light text stays. */
+const INK_TARGETS = '.hero-copy h1, .hero-meta, .hero-lede, .td-facts, .td-specs, .td-lede-toggle'
+const SAMPLE_W = 64, SAMPLE_H = 36
+
+type ArtPixels = { art: string; data: Uint8ClampedArray; ratio: number }
+
+function paintInk(copy: RefObject<HTMLElement | null>, art: string, px: ArtPixels | null) {
+    const root = copy.current?.closest<HTMLElement>('.hero')
+    if (!root) return
+    for (const el of root.querySelectorAll<HTMLElement>(INK_TARGETS)) delete el.dataset.ink
+    if (!px || px.art !== art) { root.style.removeProperty('--hero-tint'); return }
+    const box = root.getBoundingClientRect()
+    if (!box.width || !box.height) return
+    const imgW = box.height * px.ratio, imgLeft = box.width - imgW
+    // The colour the blur at the bottom fades into: the average of the art under the text block, as the left edge's blur is on desktop.
+    const copyTop = copy.current ? copy.current.getBoundingClientRect().top - box.top : box.height * 0.5
+    const ty0 = Math.min(SAMPLE_H - 1, Math.max(0, Math.floor((copyTop / box.height) * SAMPLE_H)))
+    const tx0 = Math.min(SAMPLE_W - 1, Math.max(0, Math.floor(((0 - imgLeft) / imgW) * SAMPLE_W))), tx1 = Math.min(SAMPLE_W - 1, Math.max(tx0, Math.ceil(((box.width - imgLeft) / imgW) * SAMPLE_W) - 1))
+    let tr = 0, tg = 0, tb = 0, tn = 0
+    for (let y = ty0; y < SAMPLE_H; y++) for (let x = tx0; x <= tx1; x++) {
+      const i = (y * SAMPLE_W + x) * 4
+      tr += px.data[i] ?? 0; tg += px.data[i + 1] ?? 0; tb += px.data[i + 2] ?? 0; tn++
+    }
+    if (tn) root.style.setProperty('--hero-tint', `rgb(${Math.round(tr / tn)} ${Math.round(tg / tn)} ${Math.round(tb / tn)})`)
+    for (const el of root.querySelectorAll<HTMLElement>(INK_TARGETS)) {
+      const r = el.getBoundingClientRect()
+      if (!r.width || !r.height) continue
+      const x0 = Math.min(1, Math.max(0, (r.left - box.left - imgLeft) / imgW)), x1 = Math.min(1, Math.max(0, (r.right - box.left - imgLeft) / imgW))
+      const y0 = Math.min(1, Math.max(0, (r.top - box.top) / box.height)), y1 = Math.min(1, Math.max(0, (r.bottom - box.top) / box.height))
+      const cx0 = Math.min(SAMPLE_W - 1, Math.floor(x0 * SAMPLE_W)), cx1 = Math.min(SAMPLE_W - 1, Math.max(cx0, Math.ceil(x1 * SAMPLE_W) - 1))
+      const cy0 = Math.min(SAMPLE_H - 1, Math.floor(y0 * SAMPLE_H)), cy1 = Math.min(SAMPLE_H - 1, Math.max(cy0, Math.ceil(y1 * SAMPLE_H) - 1))
+      let sum = 0, n = 0
+      for (let y = cy0; y <= cy1; y++) for (let x = cx0; x <= cx1; x++) {
+        const i = (y * SAMPLE_W + x) * 4
+        sum += 0.2126 * (px.data[i] ?? 0) + 0.7152 * (px.data[i + 1] ?? 0) + 0.0722 * (px.data[i + 2] ?? 0)
+        n++
+      }
+      if (n && (sum / n / 255) * 0.8 > 0.5) el.dataset.ink = 'dark'
+    }
+}
+
+function useArtInk(art: string, copy: RefObject<HTMLElement | null>) {
+  const pixels = useRef<ArtPixels | null>(null)
+  useEffect(() => {
+    const apply = () => paintInk(copy, art, pixels.current)
+    const src = /url\(\s*(?:"([^"]+)"|'([^']+)'|([^)\s]+))\s*\)/.exec(art)
+    const url = src?.[1] ?? src?.[2] ?? src?.[3]
+    if (!url) return
+    let live = true
+    const img = new Image()
+    img.crossOrigin = 'anonymous'
+    img.onload = () => {
+      try {
+        const canvas = document.createElement('canvas')
+        canvas.width = SAMPLE_W; canvas.height = SAMPLE_H
+        const ctx = canvas.getContext('2d', { willReadFrequently: true })
+        if (!ctx || !live) return
+        ctx.drawImage(img, 0, 0, SAMPLE_W, SAMPLE_H)
+        pixels.current = { art, data: ctx.getImageData(0, 0, SAMPLE_W, SAMPLE_H).data, ratio: img.naturalWidth / img.naturalHeight }
+        apply()
+      } catch { /* a tainted canvas: leave the default */ }
+    }
+    img.src = url
+    return () => { live = false; img.onload = null }
+  }, [art, copy])
+  // The text changes with the page (a new season, a longer description) and with the width, so measure after each render too.
+  useEffect(() => { paintInk(copy, art, pixels.current) })
+  useEffect(() => {
+    const el = copy.current?.closest<HTMLElement>('.hero')
+    if (!el || typeof ResizeObserver === 'undefined') return
+    const watch = new ResizeObserver(() => paintInk(copy, art, pixels.current))
+    watch.observe(el)
+    return () => watch.disconnect()
+  }, [art, copy])
+}
+
 /** The billboard at the top of Home and of a title's page. The picture sits on the right, over a blurred
     extension that gives the copy a quieter background. */
 export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, still, onNext, onPrevious, nextLabel, previousLabel, slide, carouselPrevious, carouselNext, stop, children }: HeroProps) {
   const copy = useRef<HTMLDivElement>(null)
+  useArtInk(art, copy)
   const fill = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
     if (!slide) return
@@ -71,6 +152,14 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
       <div ref={fill} className={`hero-fill${still ? ' is-still' : ''}`} style={{ '--hh': hue } as CSSProperties}>
         <div className="hero-art hero-blur"><div className="hero-edge-frame"><div className="hero-edge" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'left center', backgroundRepeat: 'no-repeat' }} /></div></div>
         <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
+        <div className="hero-deep hero-deep-1" aria-hidden="true">
+          <div className="hero-art hero-blur"><div className="hero-edge-frame"><div className="hero-edge" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'left center', backgroundRepeat: 'no-repeat' }} /></div></div>
+          <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
+        </div>
+        <div className="hero-deep hero-deep-2" aria-hidden="true">
+          <div className="hero-art hero-blur"><div className="hero-edge-frame"><div className="hero-edge" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'left center', backgroundRepeat: 'no-repeat' }} /></div></div>
+          <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
+        </div>
         <div className="hero-scrim" />
       </div>
       {top && <div className="hero-top">{top}</div>}

@@ -16,6 +16,9 @@
 .hero-edge { position: absolute; left: 0; width: 1px; height: 100%; transform: scaleX(8000); transform-origin: center; }
 .hero-picture { inset: 0 0 0 auto; height: 100%; aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%); mask-image: linear-gradient(90deg, transparent, #000 8%); }
 .hero-scrim { background: linear-gradient(90deg, hsl(var(--hh) 40% 7% / 0.72), transparent 65%), linear-gradient(180deg, transparent calc(100% - var(--foot)), hsl(var(--hh) 45% 6% / 0.8)); }
+/* Phone-only blurred copies of the art, faded in from the top of the text block (see TitleDetail.css). */
+.hero-deep { display: none; position: absolute; inset: -60px; pointer-events: none; }
+.hero-deep > .hero-art { inset: 60px; }
 .hero-top { position: absolute; z-index: 1; top: var(--gap); left: var(--gap); display: flex; align-items: center; gap: 12px; }
 
 /* A keyboard stop for the whole hero. It draws nothing itself: the page rings the hero while it has focus. */

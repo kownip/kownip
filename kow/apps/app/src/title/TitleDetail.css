@@ -156,7 +156,19 @@
 
   /* The hero: art on top with the faces clear, then a short block on a near-solid scrim. */
   .td .hero { min-height: 600px; }
-  .td .hero-scrim { background: linear-gradient(180deg, transparent calc(100% - var(--foot) - 120px), hsl(var(--hh) 45% 6% / 0.9) calc(100% - var(--foot) + 16px), hsl(var(--hh) 45% 6% / 0.96)); }
+  /* The blur is tinted with a colour worked out from the art under the text block (Hero sets --hero-tint), as the left edge's blur is on desktop; the hero's hue until it is read. */
+  .td .hero-scrim { --tint: color-mix(in srgb, var(--hero-tint, hsl(var(--hh) 40% 7%)) 55%, #000); background: linear-gradient(180deg, transparent calc(100% - var(--foot) * 1.05), color-mix(in srgb, var(--tint) 25%, transparent) calc(100% - var(--foot) * 0.85), color-mix(in srgb, var(--tint) 55%, transparent) calc(100% - var(--foot) * 0.6), color-mix(in srgb, var(--tint) 75%, transparent) calc(100% - var(--foot) * 0.35)); }
+  /* Blur, not colour: blurred copies of the art fade in from the top of the clear art (the top of the text block, --foot) down to the bottom edge. A light copy covers the whole ramp, a deep one comes in later. */
+  .td .hero-deep { display: block; }
+  .td .hero-deep-1 { filter: blur(12px) brightness(0.85); }
+  .td .hero-deep-2 { filter: blur(48px) brightness(0.7); }
+  /* Both ramps start well below the top of the clear art (--foot) and are fully in by the bottom of the text block. */
+  .td .hero-deep-1 { -webkit-mask-image: linear-gradient(180deg, transparent calc(100% - 60px - var(--foot) * 1.05), rgba(0, 0, 0, 0.35) calc(100% - 60px - var(--foot) * 0.85), rgba(0, 0, 0, 0.8) calc(100% - 60px - var(--foot) * 0.6), #000 calc(100% - 60px - var(--foot) * 0.35)); mask-image: linear-gradient(180deg, transparent calc(100% - 60px - var(--foot) * 1.05), rgba(0, 0, 0, 0.35) calc(100% - 60px - var(--foot) * 0.85), rgba(0, 0, 0, 0.8) calc(100% - 60px - var(--foot) * 0.6), #000 calc(100% - 60px - var(--foot) * 0.35)); }
+  .td .hero-deep-2 { -webkit-mask-image: linear-gradient(180deg, transparent calc(100% - 60px - var(--foot) * 0.8), rgba(0, 0, 0, 0.5) calc(100% - 60px - var(--foot) * 0.6), #000 calc(100% - 60px)); mask-image: linear-gradient(180deg, transparent calc(100% - 60px - var(--foot) * 0.8), rgba(0, 0, 0, 0.5) calc(100% - 60px - var(--foot) * 0.6), #000 calc(100% - 60px)); }
+  /* Each text block follows the art right behind it: dark ink where that patch is bright (Hero sets data-ink per element). */
+  .td .hero [data-ink='dark'] { color: rgba(8, 8, 10, 0.92); }
+  .td .hero [data-ink='dark'] > * + *::before { color: rgba(8, 8, 10, 0.6); }
+  .td .hero [data-ink='dark'] .td-rated { color: inherit; border-color: rgba(8, 8, 10, 0.4); }
   .td .hero-copy { min-height: 0; padding-block: 24px 28px; }
   .td .hero-copy h1 { height: 84px; }
   .td .hero-copy h1 .hero-logo { height: 80px; }
