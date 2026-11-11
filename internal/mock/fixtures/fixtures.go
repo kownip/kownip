@@ -252,19 +252,20 @@ type Episode struct {
 
 // EpisodeListItem is one entry of GET /api/v1/seasons/{id}/episodes.
 type EpisodeListItem struct {
-	ID             string    `json:"id"`
-	SeasonID       string    `json:"season_id"`
-	SeriesID       string    `json:"series_id"`
-	Number         int       `json:"number"`
-	AbsoluteNumber int       `json:"absolute_number,omitempty"`
-	Title          string    `json:"title"`
-	Overview       string    `json:"overview,omitempty"`
-	AirDate        string    `json:"air_date,omitempty"`
-	RuntimeS       int       `json:"runtime_s,omitempty"`
-	MatchStatus    string    `json:"match_status"`
-	ThumbURL       string    `json:"thumb_url,omitempty"`
-	Playable       bool      `json:"playable"`
-	AddedAt        time.Time `json:"added_at"`
+	ID             string      `json:"id"`
+	SeasonID       string      `json:"season_id"`
+	SeriesID       string      `json:"series_id"`
+	Number         int         `json:"number"`
+	AbsoluteNumber int         `json:"absolute_number,omitempty"`
+	Title          string      `json:"title"`
+	Overview       string      `json:"overview,omitempty"`
+	AirDate        string      `json:"air_date,omitempty"`
+	RuntimeS       int         `json:"runtime_s,omitempty"`
+	MatchStatus    string      `json:"match_status"`
+	ThumbURL       string      `json:"thumb_url,omitempty"`
+	Playable       bool        `json:"playable"`
+	AddedAt        time.Time   `json:"added_at"`
+	Files          []VideoFile `json:"files"`
 }
 
 // Progress is stored watch progress for one item.

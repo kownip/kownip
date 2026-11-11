@@ -494,7 +494,7 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, movieJSON{
+	return api.WriteConditionalJSON(w, r, movieJSON{
 		ID:                  m.ID,
 		LibraryID:           m.LibraryID,
 		Title:               m.Title,
@@ -525,7 +525,6 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 		MetadataUpdatedAt:   m.MetadataUpdatedAt,
 		Files:               files,
 	})
-	return nil
 }
 
 func decodeRatings(raw json.RawMessage) ([]ratingJSON, error) {
@@ -578,34 +577,38 @@ func (h *Handler) filesFrom(ctx context.Context, files []catalog.VideoFile) ([]f
 		if err != nil {
 			return nil, err
 		}
-		ts := make([]trackJSON, 0, len(tracks))
-		for _, t := range tracks {
-			ts = append(ts, trackJSON{
-				Type:      t.Type,
-				Number:    t.Number,
-				Codec:     t.Codec,
-				Language:  t.Language,
-				Title:     t.Title,
-				Default:   t.Default,
-				Forced:    t.Forced,
-				Channels:  t.Channels,
-				Width:     t.Width,
-				Height:    t.Height,
-				HDRFormat: t.HDRFormat,
-				Profile:   t.Profile,
-			})
-		}
-		out = append(out, fileJSON{
-			ID:         f.ID,
-			Edition:    f.Edition,
-			Container:  f.Container,
-			DurationMS: f.DurationMS,
-			Size:       f.Size,
-			Playable:   !f.ProbedAt.IsZero(),
-			Tracks:     ts,
-		})
+		out = append(out, fileFrom(f, tracks))
 	}
 	return out, nil
+}
+
+func fileFrom(f catalog.VideoFile, tracks []catalog.Track) fileJSON {
+	ts := make([]trackJSON, 0, len(tracks))
+	for _, t := range tracks {
+		ts = append(ts, trackJSON{
+			Type:      t.Type,
+			Number:    t.Number,
+			Codec:     t.Codec,
+			Language:  t.Language,
+			Title:     t.Title,
+			Default:   t.Default,
+			Forced:    t.Forced,
+			Channels:  t.Channels,
+			Width:     t.Width,
+			Height:    t.Height,
+			HDRFormat: t.HDRFormat,
+			Profile:   t.Profile,
+		})
+	}
+	return fileJSON{
+		ID:         f.ID,
+		Edition:    f.Edition,
+		Container:  f.Container,
+		DurationMS: f.DurationMS,
+		Size:       f.Size,
+		Playable:   !f.ProbedAt.IsZero(),
+		Tracks:     ts,
+	}
 }
 
 // --- images ------------------------------------------------------------

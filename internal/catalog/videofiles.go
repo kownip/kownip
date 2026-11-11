@@ -165,6 +165,22 @@ func (s *Store) ListTracks(ctx context.Context, videoFileID string) ([]Track, er
 	if err != nil {
 		return nil, fmt.Errorf("catalog: list tracks: %w", err)
 	}
+	return readTracks(rows)
+}
+
+// ListSeasonTracks returns tracks for all live episode files in a season.
+func (s *Store) ListSeasonTracks(ctx context.Context, seasonID string) ([]Track, error) {
+	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT id, video_file_id, type, number, codec,
+ language, title, is_default, is_forced, channels, width, height, hdr_format, profile
+ FROM tracks WHERE video_file_id IN (SELECT id FROM video_files WHERE owner_kind = ? AND removed_at IS NULL
+ AND owner_id IN (SELECT id FROM episodes WHERE season_id = ?)) ORDER BY type, number`), OwnerEpisode, seasonID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list season tracks: %w", err)
+	}
+	return readTracks(rows)
+}
+
+func readTracks(rows *sql.Rows) ([]Track, error) {
 	defer rows.Close()
 	var out []Track
 	for rows.Next() {

@@ -42,7 +42,23 @@ func (h *Handler) seriesProgress(w http.ResponseWriter, r *http.Request) error {
 	if err := h.guardSeries(ctx, id); err != nil {
 		return err
 	}
-	entries, err := h.store.ListForOwners(ctx, playback.UserID(ctx), KindEpisode, episodes)
+	user := playback.UserID(ctx)
+	revision, err := h.store.revision(ctx, user)
+	if err != nil {
+		return err
+	}
+	// The ordered episode IDs are also a dependency: catalog changes can alter
+	// the next episode without changing this user's progress.
+	version := struct {
+		Format   string
+		User     string
+		Revision int64
+		Episodes []string
+	}{"series-progress-v1", user, revision, episodes}
+	if done, err := api.RevalidateVersion(w, r, version); done || err != nil {
+		return err
+	}
+	entries, err := h.store.ListForOwners(ctx, user, KindEpisode, episodes)
 	if err != nil {
 		return err
 	}

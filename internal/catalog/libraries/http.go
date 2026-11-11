@@ -166,8 +166,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, ToJSON(l, &counts))
-	return nil
+	return api.WriteConditionalJSON(w, r, ToJSON(l, &counts))
 }
 
 type createRequest struct {

@@ -346,6 +346,7 @@ func (s *Server) listEpisodes(w http.ResponseWriter, r *http.Request) error {
 			MatchStatus:    ep.MatchStatus,
 			ThumbURL:       "/images/episodes/" + ep.ID + "/thumb",
 			Playable:       len(ep.Files) > 0,
+			Files:          nonNil(ep.Files),
 			AddedAt:        ep.AddedAt,
 		})
 	}

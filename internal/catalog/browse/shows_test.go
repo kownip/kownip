@@ -569,19 +569,20 @@ func TestSeriesDetailNotFound(t *testing.T) {
 }
 
 type episodeListItemBody struct {
-	ID             string    `json:"id"`
-	SeasonID       string    `json:"season_id"`
-	SeriesID       string    `json:"series_id"`
-	Number         int       `json:"number"`
-	AbsoluteNumber int       `json:"absolute_number"`
-	Title          string    `json:"title"`
-	Overview       string    `json:"overview"`
-	AirDate        string    `json:"air_date"`
-	RuntimeS       int       `json:"runtime_s"`
-	MatchStatus    string    `json:"match_status"`
-	ThumbURL       string    `json:"thumb_url"`
-	Playable       bool      `json:"playable"`
-	AddedAt        time.Time `json:"added_at"`
+	ID             string     `json:"id"`
+	SeasonID       string     `json:"season_id"`
+	SeriesID       string     `json:"series_id"`
+	Number         int        `json:"number"`
+	AbsoluteNumber int        `json:"absolute_number"`
+	Title          string     `json:"title"`
+	Overview       string     `json:"overview"`
+	AirDate        string     `json:"air_date"`
+	RuntimeS       int        `json:"runtime_s"`
+	MatchStatus    string     `json:"match_status"`
+	ThumbURL       string     `json:"thumb_url"`
+	Playable       bool       `json:"playable"`
+	AddedAt        time.Time  `json:"added_at"`
+	Files          []fileBody `json:"files"`
 }
 
 type episodeListBody struct {
@@ -616,6 +617,9 @@ func TestSeasonEpisodes(t *testing.T) {
 	}
 	ep1 := e.episode(ser, season, 1, "Secrets")
 	f := e.episodeFile(lib, ep1, "dark-s01e01.mkv", true)
+	if err := e.store.SaveVideoFile(context.Background(), &f, []catalog.Track{{Type: "video", Number: 1, Codec: "hevc"}}); err != nil {
+		t.Fatal(err)
+	}
 	e.setOwnerImage(catalog.OwnerEpisode, ep1.ID, catalog.ImageThumb, "images/"+ep1.ID+"/thumb.jpg")
 
 	status, body, raw := e.listEpisodes(season.ID)
@@ -630,6 +634,12 @@ func TestSeasonEpisodes(t *testing.T) {
 		!first.Playable || first.ThumbURL != "/images/episodes/"+ep1.ID+"/thumb" || first.AddedAt.IsZero() {
 		t.Errorf("episode 1 = %+v", first)
 	}
+	if len(first.Files) != 1 || first.Files[0].ID != f.ID || len(first.Files[0].Tracks) != 1 || first.Files[0].Tracks[0].Codec != "hevc" {
+		t.Errorf("episode files and tracks = %+v", first.Files)
+	}
+	if body.Items[1].Files == nil || len(body.Items[1].Files) != 0 {
+		t.Errorf("episode without files = %+v", body.Items[1].Files)
+	}
 	second := body.Items[1]
 	if second.Number != 2 || second.AbsoluteNumber != 12 || second.Title != "Lies" ||
 		second.Overview != "Old wounds." || second.AirDate != "2017-12-08" || second.RuntimeS != 3300 ||
@@ -638,6 +648,25 @@ func TestSeasonEpisodes(t *testing.T) {
 	}
 	if f.ID == "" {
 		t.Fatal("episode file was not saved")
+	}
+
+	// Conditional requests must validate the complete episode response, including tracks.
+	target := e.ts.URL + "/api/v1/seasons/" + season.ID + "/episodes"
+	initial, _ := request(t, http.MethodGet, target, nil)
+	etag := initial.Header.Get("ETag")
+	if etag == "" {
+		t.Fatal("season response has no ETag")
+	}
+	unchanged, unchangedBody := request(t, http.MethodGet, target, map[string]string{"If-None-Match": etag})
+	if unchanged.StatusCode != http.StatusNotModified || len(unchangedBody) != 0 {
+		t.Fatalf("unchanged season = %d %s", unchanged.StatusCode, unchangedBody)
+	}
+	if err := e.store.SaveVideoFile(context.Background(), &f, []catalog.Track{{Type: "video", Number: 1, Codec: "h264"}}); err != nil {
+		t.Fatal(err)
+	}
+	changed, changedBody := request(t, http.MethodGet, target, map[string]string{"If-None-Match": etag})
+	if changed.StatusCode != http.StatusOK || !bytes.Contains(changedBody, []byte(`"codec":"h264"`)) {
+		t.Fatalf("changed season = %d %s", changed.StatusCode, changedBody)
 	}
 
 	// A season without episodes is an empty list, never null.

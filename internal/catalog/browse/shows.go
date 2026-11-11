@@ -142,7 +142,7 @@ func (h *Handler) getSeries(w http.ResponseWriter, r *http.Request) error {
 			UpdatedAt: s.UpdatedAt,
 		})
 	}
-	api.WriteJSON(w, http.StatusOK, seriesJSON{
+	return api.WriteConditionalJSON(w, r, seriesJSON{
 		ID:                  ser.ID,
 		LibraryID:           ser.LibraryID,
 		Title:               ser.Title,
@@ -171,25 +171,25 @@ func (h *Handler) getSeries(w http.ResponseWriter, r *http.Request) error {
 		MetadataUpdatedAt:   ser.MetadataUpdatedAt,
 		Seasons:             seasonItems,
 	})
-	return nil
 }
 
 // --- episodes ----------------------------------------------------------
 
 type episodeListItem struct {
-	ID             string    `json:"id"`
-	SeasonID       string    `json:"season_id"`
-	SeriesID       string    `json:"series_id"`
-	Number         int       `json:"number"`
-	AbsoluteNumber int       `json:"absolute_number,omitempty"`
-	Title          string    `json:"title"`
-	Overview       string    `json:"overview,omitempty"`
-	AirDate        string    `json:"air_date,omitempty"`
-	RuntimeS       int       `json:"runtime_s,omitempty"`
-	MatchStatus    string    `json:"match_status"`
-	ThumbURL       string    `json:"thumb_url,omitempty"`
-	Playable       bool      `json:"playable"`
-	AddedAt        time.Time `json:"added_at"`
+	ID             string     `json:"id"`
+	SeasonID       string     `json:"season_id"`
+	SeriesID       string     `json:"series_id"`
+	Number         int        `json:"number"`
+	AbsoluteNumber int        `json:"absolute_number,omitempty"`
+	Title          string     `json:"title"`
+	Overview       string     `json:"overview,omitempty"`
+	AirDate        string     `json:"air_date,omitempty"`
+	RuntimeS       int        `json:"runtime_s,omitempty"`
+	MatchStatus    string     `json:"match_status"`
+	ThumbURL       string     `json:"thumb_url,omitempty"`
+	Playable       bool       `json:"playable"`
+	Files          []fileJSON `json:"files"`
+	AddedAt        time.Time  `json:"added_at"`
 }
 
 type episodeListResponse struct {
@@ -212,15 +212,35 @@ func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	files, err := h.store.ListSeasonEpisodeFiles(ctx, seasonID)
+	if err != nil {
+		return err
+	}
+	tracks, err := h.store.ListSeasonTracks(ctx, seasonID)
+	if err != nil {
+		return err
+	}
+	tracksByFile := make(map[string][]catalog.Track)
+	for _, track := range tracks {
+		tracksByFile[track.VideoFileID] = append(tracksByFile[track.VideoFileID], track)
+	}
+	filesByEpisode := make(map[string][]fileJSON)
+	for _, file := range files {
+		filesByEpisode[file.OwnerID] = append(filesByEpisode[file.OwnerID], fileFrom(file, tracksByFile[file.ID]))
+	}
 	items := make([]episodeListItem, 0, len(episodes))
 	for _, ep := range episodes {
 		thumb, err := h.imageURL(ctx, catalog.OwnerEpisode, ep.ID, catalog.ImageThumb, episodeThumbURL(ep.ID))
 		if err != nil {
 			return err
 		}
-		playable, err := h.episodePlayable(ctx, ep.ID)
-		if err != nil {
-			return err
+		fileItems := filesByEpisode[ep.ID]
+		if fileItems == nil {
+			fileItems = []fileJSON{}
+		}
+		playable := false
+		for _, f := range fileItems {
+			playable = playable || f.Playable
 		}
 		items = append(items, episodeListItem{
 			ID:             ep.ID,
@@ -235,11 +255,11 @@ func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) error {
 			MatchStatus:    ep.MatchStatus,
 			ThumbURL:       thumb,
 			Playable:       playable,
+			Files:          fileItems,
 			AddedAt:        ep.AddedAt,
 		})
 	}
-	api.WriteJSON(w, http.StatusOK, episodeListResponse{Items: items})
-	return nil
+	return api.WriteConditionalJSON(w, r, episodeListResponse{Items: items})
 }
 
 type episodeJSON struct {
@@ -294,7 +314,7 @@ func (h *Handler) getEpisode(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, episodeJSON{
+	return api.WriteConditionalJSON(w, r, episodeJSON{
 		ID:                ep.ID,
 		LibraryID:         series.LibraryID,
 		SeasonID:          ep.SeasonID,
@@ -312,7 +332,6 @@ func (h *Handler) getEpisode(w http.ResponseWriter, r *http.Request) error {
 		MetadataUpdatedAt: ep.MetadataUpdatedAt,
 		Files:             fileItems,
 	})
-	return nil
 }
 
 // --- shared image and file helpers -------------------------------------

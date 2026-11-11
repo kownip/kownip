@@ -4676,7 +4676,7 @@ components:
           items: { $ref: "#/components/schemas/Season" }
     EpisodeListItem:
       type: object
-      required: [id, season_id, series_id, number, title, match_status, playable, added_at]
+      required: [id, season_id, series_id, number, title, match_status, playable, files, added_at]
       properties:
         id: { type: string }
         season_id: { type: string }
@@ -4690,6 +4690,9 @@ components:
         match_status: { type: string }
         thumb_url: { type: string }
         playable: { type: boolean }
+        files:
+          type: array
+          items: { $ref: "#/components/schemas/VideoFile" }
         added_at: { type: string, format: date-time }
     Episode:
       type: object

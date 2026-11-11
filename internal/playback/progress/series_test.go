@@ -168,3 +168,47 @@ func TestSeriesProgressRespectsLibraryAccess(t *testing.T) {
 		t.Errorf("hidden series = %d %s, want 404 not_found", rec.Code, rec.Body)
 	}
 }
+
+func TestSeriesProgressRevision(t *testing.T) {
+	e := seriesEnv(t)
+	ctx := context.Background()
+	get := func(user, tag string) *httptest.ResponseRecorder {
+		t.Helper()
+		req := httptest.NewRequest(http.MethodGet, "/api/v1/series/s1/progress", nil)
+		req.Header.Set("If-None-Match", tag)
+		rec := httptest.NewRecorder()
+		e.mux.ServeHTTP(rec, req.WithContext(identity.WithUser(req.Context(), identity.User{ID: user})))
+		return rec
+	}
+	first := get("local", "")
+	tag := first.Header().Get("ETag")
+	if first.Code != http.StatusOK || tag == "" {
+		t.Fatalf("initial: %d %q", first.Code, tag)
+	}
+	unchanged := get("local", tag)
+	if unchanged.Code != http.StatusNotModified || unchanged.Body.Len() != 0 {
+		t.Fatalf("unchanged: %d %s", unchanged.Code, unchanged.Body)
+	}
+	if other := get("other", tag); other.Code != http.StatusOK {
+		t.Fatalf("other user: %d", other.Code)
+	}
+	if err := e.store.Upsert(ctx, Entry{UserID: "local", OwnerKind: KindEpisode, OwnerID: "e1", PositionMS: 20, DurationMS: 100}); err != nil {
+		t.Fatal(err)
+	}
+	updated := get("local", tag)
+	if updated.Code != http.StatusOK || !strings.Contains(updated.Body.String(), `"position_ms":20`) {
+		t.Fatalf("updated: %d %s", updated.Code, updated.Body)
+	}
+	updatedTag := updated.Header().Get("ETag")
+	if err := e.store.Delete(ctx, "local", KindEpisode, "e1"); err != nil {
+		t.Fatal(err)
+	}
+	deleted := get("local", updatedTag)
+	if deleted.Code != http.StatusOK || strings.Contains(deleted.Body.String(), `"position_ms":20`) {
+		t.Fatalf("deleted: %d %s", deleted.Code, deleted.Body)
+	}
+	e.items.series["s1"] = []string{"e2", "e1"}
+	if reordered := get("local", deleted.Header().Get("ETag")); reordered.Code != http.StatusOK {
+		t.Fatalf("reordered: %d", reordered.Code)
+	}
+}

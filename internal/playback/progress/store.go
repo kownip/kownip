@@ -56,7 +56,12 @@ func (s *Store) q(query string) string { return mossdb.Rebind(s.conn, query) }
 // kind and item. UpdatedAt is stamped from the store clock.
 func (s *Store) Upsert(ctx context.Context, e Entry) error {
 	e.UpdatedAt = s.now()
-	_, err := s.conn.ExecContext(ctx, s.q(`INSERT INTO watch_progress
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("progress: begin upsert: %w", err)
+	}
+	defer tx.Rollback()
+	_, err = tx.ExecContext(ctx, s.q(`INSERT INTO watch_progress
 		(user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at)
 		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
 		ON CONFLICT (user_id, owner_kind, owner_id) DO UPDATE SET
@@ -70,7 +75,31 @@ func (s *Store) Upsert(ctx context.Context, e Entry) error {
 	if err != nil {
 		return fmt.Errorf("progress: upsert: %w", err)
 	}
+	if err := s.bumpRevision(ctx, tx, e.UserID); err != nil {
+		return err
+	}
+	return tx.Commit()
+}
+
+func (s *Store) bumpRevision(ctx context.Context, tx *sql.Tx, user string) error {
+	_, err := tx.ExecContext(ctx, s.q(`INSERT INTO progress_revisions (user_id, revision) VALUES (?, 1)
+		ON CONFLICT (user_id) DO UPDATE SET revision = progress_revisions.revision + 1`), user)
+	if err != nil {
+		return fmt.Errorf("progress: update revision: %w", err)
+	}
 	return nil
+}
+
+func (s *Store) revision(ctx context.Context, user string) (int64, error) {
+	var revision int64
+	err := s.conn.QueryRowContext(ctx, s.q(`SELECT revision FROM progress_revisions WHERE user_id = ?`), user).Scan(&revision)
+	if errors.Is(err, sql.ErrNoRows) {
+		return 0, nil
+	}
+	if err != nil {
+		return 0, fmt.Errorf("progress: get revision: %w", err)
+	}
+	return revision, nil
 }
 
 // Get returns the stored progress for one item, or ErrNotFound.
@@ -89,11 +118,26 @@ func (s *Store) Get(ctx context.Context, user, kind, id string) (Entry, error) {
 
 // Delete forgets the progress for one item. It is idempotent.
 func (s *Store) Delete(ctx context.Context, user, kind, id string) error {
-	if _, err := s.conn.ExecContext(ctx, s.q(`DELETE FROM watch_progress
-		WHERE user_id = ? AND owner_kind = ? AND owner_id = ?`), user, kind, id); err != nil {
+	tx, err := s.conn.BeginTx(ctx, nil)
+	if err != nil {
+		return fmt.Errorf("progress: begin delete: %w", err)
+	}
+	defer tx.Rollback()
+	result, err := tx.ExecContext(ctx, s.q(`DELETE FROM watch_progress
+		WHERE user_id = ? AND owner_kind = ? AND owner_id = ?`), user, kind, id)
+	if err != nil {
 		return fmt.Errorf("progress: delete: %w", err)
 	}
-	return nil
+	n, err := result.RowsAffected()
+	if err != nil {
+		return err
+	}
+	if n > 0 {
+		if err := s.bumpRevision(ctx, tx, user); err != nil {
+			return err
+		}
+	}
+	return tx.Commit()
 }
 
 // ownerBatch bounds the ids sent in one IN list.

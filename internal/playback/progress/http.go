@@ -186,8 +186,7 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, stateFrom(stored))
-	return nil
+	return api.WriteConditionalJSON(w, r, stateFrom(stored))
 }
 
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
@@ -325,8 +324,7 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 		}
 		items = append(items, item)
 	}
-	api.WriteJSON(w, http.StatusOK, continueResponse{Items: items})
-	return nil
+	return api.WriteConditionalJSON(w, r, continueResponse{Items: items})
 }
 
 func (h *Handler) warn(msg string, args ...any) {

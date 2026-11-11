@@ -463,6 +463,26 @@ func (s *Store) ListEpisodeFiles(ctx context.Context, episodeID string) ([]Video
 	return out, nil
 }
 
+// ListSeasonEpisodeFiles returns the live files of all episodes in a season.
+func (s *Store) ListSeasonEpisodeFiles(ctx context.Context, seasonID string) ([]VideoFile, error) {
+	rows, err := s.conn.QueryContext(ctx, s.q("SELECT "+fileCols+` FROM video_files
+ WHERE owner_kind = ? AND removed_at IS NULL AND owner_id IN
+ (SELECT id FROM episodes WHERE season_id = ?) ORDER BY rel_path`), OwnerEpisode, seasonID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list season files: %w", err)
+	}
+	defer rows.Close()
+	var out []VideoFile
+	for rows.Next() {
+		f, err := scanFile(rows)
+		if err != nil {
+			return nil, err
+		}
+		out = append(out, f)
+	}
+	return out, rows.Err()
+}
+
 // --- series provider data ----------------------------------------------
 
 // SaveSeriesProviderData inserts or replaces the raw payload for (series, provider).
