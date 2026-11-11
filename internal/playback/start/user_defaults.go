@@ -105,6 +105,39 @@ func (h *Handler) userChoices(ctx context.Context) userChoices {
 	return c
 }
 
+// seriesChoices overrides only the languages explicitly set for this series.
+// A subtitle language opts in to subtitles; an explicit playback request still wins.
+func (h *Handler) seriesChoices(ctx context.Context, seriesID string) userChoices {
+	var c userChoices
+	if h.prefs == nil || seriesID == "" {
+		return c
+	}
+	user, ok := identity.UserFrom(ctx)
+	if !ok {
+		return c
+	}
+	var doc struct {
+		Version          *int    `json:"version"`
+		AudioLanguage    *string `json:"audioLanguage"`
+		SubtitleLanguage *string `json:"subtitleLanguage"`
+	}
+	key := "series-playback-" + seriesID
+	if !h.readPreference(ctx, user.ID, key, &doc) {
+		return c
+	}
+	if doc.Version == nil || *doc.Version != 1 {
+		return c
+	}
+	if doc.AudioLanguage != nil && validLanguage(*doc.AudioLanguage) {
+		c.audioLanguage = *doc.AudioLanguage
+	}
+	if doc.SubtitleLanguage != nil && validLanguage(*doc.SubtitleLanguage) {
+		c.subtitleLanguage = *doc.SubtitleLanguage
+		c.subtitleMode = "always"
+	}
+	return c
+}
+
 // overlay returns d with the saved choices in place of the server defaults.
 // "original" resolves to the language of info's default audio track, or to no
 // language when the file has none.

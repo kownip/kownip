@@ -86,6 +86,7 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/libraries/{id}/titles", api.Handle(h.listTitles, h.log))
 	r.Handle("GET /api/v1/movies/{id}", api.Handle(h.getMovie, h.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(h.getSeries, h.log))
+	r.Handle("GET /api/v1/series/{id}/languages", api.Handle(h.seriesLanguages, h.log))
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(h.listEpisodes, h.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(h.getEpisode, h.log))
 	r.Handle("GET /images/movies/{id}/poster", api.Handle(h.serveImage(catalog.OwnerMovie, catalog.ImagePoster), h.log))

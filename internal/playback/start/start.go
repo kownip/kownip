@@ -31,6 +31,7 @@ import (
 // owner's live files.
 type ItemFiles struct {
 	OwnerKind string // catalog.OwnerMovie or catalog.OwnerEpisode
+	SeriesID  string // set for episodes
 	Files     []catalog.VideoFile
 	// Info is what the playback sessions show about the item. Only the
 	// catalog adapter fills it; a zero value leaves those fields empty.
@@ -281,7 +282,7 @@ func (c catalogItems) ItemFiles(ctx context.Context, itemID string) (ItemFiles, 
 		Episode:     ep.Number,
 		Year:        series.Year,
 	}
-	return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files, Info: info}, nil
+	return ItemFiles{OwnerKind: catalog.OwnerEpisode, SeriesID: ep.SeriesID, Files: files, Info: info}, nil
 }
 
 func (c catalogItems) NextEpisode(ctx context.Context, episodeID string) (playback.NextEpisode, bool, error) {
@@ -295,7 +296,8 @@ type startRequest struct {
 	Quality     string                   `json:"quality"`
 	// BurnSubtitle is the subtitle track number drawn into the picture; nil
 	// leaves the stream unburned.
-	BurnSubtitle *int `json:"burn_subtitle"`
+	BurnSubtitle  *int `json:"burn_subtitle"`
+	SubtitleTrack *int `json:"subtitle_track"`
 	// ClientName labels the session in the streams list. Blank means none.
 	ClientName string `json:"client_name"`
 }
@@ -365,6 +367,13 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 
+	if req.SubtitleTrack != nil {
+		if *req.SubtitleTrack < 1 || req.BurnSubtitle != nil {
+			return api.BadRequest("invalid_subtitle", "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle")
+		}
+		req.Preferences.SubtitleTrack = *req.SubtitleTrack
+	}
+
 	clientName := strings.TrimSpace(req.ClientName)
 	if utf8.RuneCountInString(clientName) > maxClientName {
 		return api.BadRequest("invalid_client_name", "client_name must be at most %d characters", maxClientName)
@@ -416,6 +425,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	// The user's choices sit between the server defaults and the request:
 	// the request's own preferences still win inside SelectWithDefaults.
 	defaults = h.userChoices(r.Context()).overlay(defaults, &info)
+	defaults = h.seriesChoices(r.Context(), item.SeriesID).overlay(defaults, &info)
 	sel, err := selection.SelectWithDefaults(&info, h.engine.Capabilities(), *req.Profile, req.Preferences, quality, burn, h.engine.CanServe, defaults)
 	if err != nil {
 		if errors.Is(err, selection.ErrInvalidSubtitle) {

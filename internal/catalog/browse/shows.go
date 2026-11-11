@@ -3,7 +3,9 @@ package browse
 import (
 	"context"
 	"errors"
+	"github.com/kownip/moss/internal/platform/languagecode"
 	"net/http"
+	"sort"
 	"time"
 
 	"github.com/kownip/moss/internal/catalog"
@@ -367,3 +369,35 @@ func seriesPosterURL(id string) string   { return "/images/series/" + id + "/pos
 func seriesBackdropURL(id string) string { return "/images/series/" + id + "/backdrop" }
 func seasonPosterURL(id string) string   { return "/images/seasons/" + id + "/poster" }
 func episodeThumbURL(id string) string   { return "/images/episodes/" + id + "/thumb" }
+
+// seriesLanguages lists the languages present on this series' live, probed files.
+func (h *Handler) seriesLanguages(w http.ResponseWriter, r *http.Request) error {
+	ctx, id := r.Context(), r.PathValue("id")
+	series, err := h.store.GetSeries(ctx, id)
+	if errors.Is(err, catalog.ErrNotFound) {
+		return api.NotFound("series not found")
+	}
+	if err != nil {
+		return err
+	}
+	if err := h.guardLibrary(ctx, series.LibraryID, "series not found"); err != nil {
+		return err
+	}
+	raw, err := h.store.ListSeriesTrackLanguages(ctx, id)
+	if err != nil {
+		return err
+	}
+	out := map[string][]string{"audio": {}, "subtitle": {}}
+	for _, kind := range []string{"audio", "subtitle"} {
+		seen := map[string]bool{}
+		for _, v := range raw[kind] {
+			if code := languagecode.Normalize(v); code != "" && !seen[code] {
+				seen[code] = true
+				out[kind] = append(out[kind], code)
+			}
+		}
+		sort.Strings(out[kind])
+	}
+	api.WriteJSON(w, http.StatusOK, out)
+	return nil
+}

@@ -235,3 +235,24 @@ func TestRequestSubtitleModeBeatsUserMode(t *testing.T) {
 		t.Errorf("subtitle = %d, want 1: the request's on beats the user's off", got.Tracks.Subtitle)
 	}
 }
+
+func TestSeriesLanguageDefaultsAndRequestPrecedence(t *testing.T) {
+	f := probedFile("f1", "", "a.mkv")
+	f.MediaInfo = twoLanguageMediaInfo(t)
+	items := fakeItems{episodes: map[string][]catalog.VideoFile{"m1": {f}}, series: map[string]string{"m1": "s1"}}
+	prefs := fakePrefs{playbackKey: `{"version":1,"audio":{"language":"en"},"subtitles":{"mode":"off"}}`, "series-playback-s1": `{"version":1,"audioLanguage":"ja","subtitleLanguage":"en"}`}
+	ts := newServer(t, items, fakeEngine{}, nil, WithUserPreferences(prefs), WithDefaults(selection.NewDefaultsHolder(engDefaults())))
+	got := playWith(t, ts.URL, noPrefs)
+	if got.Tracks.Audio != 2 || got.Tracks.Subtitle != 1 {
+		t.Fatalf("series defaults: audio=%d subtitle=%d", got.Tracks.Audio, got.Tracks.Subtitle)
+	}
+	got = playWith(t, ts.URL, `{"audio_languages":["en"],"subtitle_mode":"off"}`)
+	if got.Tracks.Audio != 1 || got.Tracks.Subtitle != 0 {
+		t.Fatalf("explicit choices: audio=%d subtitle=%d", got.Tracks.Audio, got.Tracks.Subtitle)
+	}
+	delete(prefs, "series-playback-s1")
+	got = playWith(t, ts.URL, noPrefs)
+	if got.Tracks.Audio != 1 || got.Tracks.Subtitle != 0 {
+		t.Fatalf("account defaults: audio=%d subtitle=%d", got.Tracks.Audio, got.Tracks.Subtitle)
+	}
+}

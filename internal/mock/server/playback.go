@@ -30,12 +30,13 @@ type preferences struct {
 }
 
 type playbackRequest struct {
-	Profile      *clientProfile `json:"profile"`
-	Preferences  preferences    `json:"preferences"`
-	FileID       string         `json:"file_id"`
-	Quality      string         `json:"quality"`
-	BurnSubtitle *int           `json:"burn_subtitle"`
-	ClientName   string         `json:"client_name"`
+	Profile       *clientProfile `json:"profile"`
+	Preferences   preferences    `json:"preferences"`
+	FileID        string         `json:"file_id"`
+	Quality       string         `json:"quality"`
+	BurnSubtitle  *int           `json:"burn_subtitle"`
+	SubtitleTrack *int           `json:"subtitle_track"`
+	ClientName    string         `json:"client_name"`
 }
 
 // maxClientName matches the server: 64 runes after trimming.
@@ -122,6 +123,13 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) error {
 
 	mode, reason := "remux", ""
 	var subtitle *subtitleRef
+	selectedSubtitle := 0
+	if req.SubtitleTrack != nil {
+		if *req.SubtitleTrack < 1 || req.BurnSubtitle != nil || subtitleTrack(file, *req.SubtitleTrack) == nil {
+			return api.BadRequest("invalid_subtitle", "invalid subtitle track selection")
+		}
+		selectedSubtitle = *req.SubtitleTrack
+	}
 	if req.BurnSubtitle != nil {
 		track := subtitleTrack(file, *req.BurnSubtitle)
 		if track == nil {
@@ -141,7 +149,7 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) error {
 		FileID:          file.ID,
 		Protocol:        "hls",
 		Packager:        "fmp4",
-		Tracks:          playbackTracks{Video: 1, Audio: 1, Subtitle: 0},
+		Tracks:          playbackTracks{Video: 1, Audio: 1, Subtitle: selectedSubtitle},
 		Subtitle:        subtitle,
 		Unavailable:     []unavailableTrack{},
 	}

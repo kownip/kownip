@@ -219,3 +219,22 @@ func TestRegistryListsAutoplay(t *testing.T) {
 		t.Error("registry has no playback autoplay entry with the expected key, page and label")
 	}
 }
+
+func TestItemSubtitlePreferencesArePerUserAndItem(t *testing.T) {
+	store := newStore(t)
+	const path = "/api/v1/me/preferences/item-subtitle-episode-1"
+	if status, _ := call(t, store, "u1", "PUT", path, `{"value":{"version":1,"pick":{"track":3},"fileId":"file-1"}}`); status != 200 {
+		t.Fatalf("PUT = %d", status)
+	}
+	if status, body := call(t, store, "u1", "GET", path, ""); status != 200 || body["value"].(map[string]any)["fileId"] != "file-1" {
+		t.Fatalf("GET = %d, %v", status, body)
+	}
+	for _, tc := range []struct{ user, path string }{{"u2", path}, {"u1", "/api/v1/me/preferences/item-subtitle-episode-2"}} {
+		if status, _ := call(t, store, tc.user, "GET", tc.path, ""); status != 404 {
+			t.Errorf("GET %s %s = %d", tc.user, tc.path, status)
+		}
+	}
+	if status, _ := call(t, store, "u1", "PUT", "/api/v1/me/preferences/item-subtitle-", `{"value":{"version":1}}`); status != 404 {
+		t.Errorf("empty item key = %d", status)
+	}
+}

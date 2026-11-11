@@ -5,10 +5,12 @@ import (
 	"context"
 	"encoding/base64"
 	"encoding/json"
+	"fmt"
 	"net/http"
 	"net/url"
 	"os"
 	"path/filepath"
+	"reflect"
 	"sort"
 	"strings"
 	"testing"
@@ -954,5 +956,49 @@ func TestListTitlesFollowsLibraryKind(t *testing.T) {
 		if resp.StatusCode != http.StatusOK || len(body.Items) != 1 || body.Items[0].Kind != tc.kind || body.Items[0].Title != tc.want {
 			t.Errorf("%s library titles = %d %s", tc.kind, resp.StatusCode, raw)
 		}
+	}
+}
+
+func TestSeriesLanguages(t *testing.T) {
+	e := newEnv(t)
+	ctx := context.Background()
+	lib := e.showsLibrary()
+	series := e.series(lib, "Test")
+	add := func(number int, language string, removed, probed bool) {
+		season := e.season(series, number)
+		ep := e.episode(series, season, 1, "Episode")
+		f := e.episodeFile(lib, ep, fmt.Sprintf("%d.mkv", number), probed)
+		tracks := []catalog.Track{{Type: "audio", Number: 1, Language: language}, {Type: "subtitle", Number: 1, Language: "eng"}, {Type: "subtitle", Number: 2, Language: "und"}}
+		if err := e.store.SaveVideoFile(ctx, &f, tracks); err != nil {
+			t.Fatal(err)
+		}
+		if removed {
+			if err := e.store.MarkFileRemoved(ctx, f.ID, time.Now()); err != nil {
+				t.Fatal(err)
+			}
+		}
+	}
+	add(1, "eng", false, true)
+	add(2, "en", false, true)
+	add(3, "jpn", false, true)
+	add(4, "fra", true, true)
+	add(5, "deu", false, false)
+	resp, raw := request(t, http.MethodGet, e.ts.URL+"/api/v1/series/"+series.ID+"/languages", nil)
+	if resp.StatusCode != http.StatusOK {
+		t.Fatalf("status %d: %s", resp.StatusCode, raw)
+	}
+	var got struct {
+		Audio    []string `json:"audio"`
+		Subtitle []string `json:"subtitle"`
+	}
+	if err := json.Unmarshal(raw, &got); err != nil {
+		t.Fatal(err)
+	}
+	if !reflect.DeepEqual(got.Audio, []string{"en", "ja"}) || !reflect.DeepEqual(got.Subtitle, []string{"en"}) {
+		t.Fatalf("languages: %s", raw)
+	}
+	resp, _ = request(t, http.MethodGet, e.ts.URL+"/api/v1/series/missing/languages", nil)
+	if resp.StatusCode != http.StatusNotFound {
+		t.Fatalf("unknown status %d", resp.StatusCode)
 	}
 }

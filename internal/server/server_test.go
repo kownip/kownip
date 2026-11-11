@@ -241,7 +241,7 @@ func TestRoutes(t *testing.T) {
 		"PATCH /api/v1/me/shortcuts/{id}", "DELETE /api/v1/me/shortcuts/{id}",
 		"GET /api/v1/libraries/{id}/titles", "GET /api/v1/libraries/{id}/collections", "GET /api/v1/collections",
 		"GET /api/v1/collections/{id}", "GET /api/v1/movies/{id}",
-		"GET /api/v1/series/{id}", "GET /api/v1/series/{id}/progress",
+		"GET /api/v1/series/{id}", "GET /api/v1/series/{id}/languages", "GET /api/v1/series/{id}/progress",
 		"GET /api/v1/seasons/{id}/episodes", "GET /api/v1/episodes/{id}",
 		"GET /api/v1/search", "GET /api/v1/search/online",
 		"GET /api/v1/metadata/{id}", "GET /api/v1/admin/search", "GET /api/v1/me/settings",

@@ -9,6 +9,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kownip/moss/internal/platform/languagecode"
 	"github.com/kownip/moss/internal/vodengine"
 )
 
@@ -17,7 +18,7 @@ import (
 // *CannotPlayError carries the per-track reasons.
 var ErrCannotPlay = errors.New("selection: cannot play")
 
-// ErrInvalidSubtitle reports that burn_subtitle does not name a subtitle track
+// ErrInvalidSubtitle reports that a requested subtitle does not name a subtitle track
 // of the file. It is a request error, not a refusal: the start endpoint turns
 // it into a 400.
 var ErrInvalidSubtitle = errors.New("selection: invalid subtitle")
@@ -156,6 +157,8 @@ type Preferences struct {
 	AudioLanguages    []string `json:"audio_languages"`
 	SubtitleLanguages []string `json:"subtitle_languages"`
 	SubtitleMode      string   `json:"subtitle_mode"`
+	// SubtitleTrack is an explicit per-file selection, supplied by the playback request.
+	SubtitleTrack int `json:"-"`
 }
 
 // Validate checks the mode and keeps language lists from being unbounded.
@@ -292,10 +295,16 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 	if err := validateBurnSubtitle(info.Tracks, burn); err != nil {
 		return Selection{}, err
 	}
+	if err := validateBurnSubtitle(info.Tracks, prefs.SubtitleTrack); err != nil {
+		return Selection{}, err
+	}
 
 	video := chooseVideo(info.Tracks, profile)
 	audio := chooseAudio(info.Tracks, prefs.AudioLanguages, !d.AudioNoDefaultTrack)
 	subtitle := chooseSubtitle(info.Tracks, audio, prefs)
+	if prefs.SubtitleTrack > 0 {
+		subtitle = prefs.SubtitleTrack
+	}
 	if burn > 0 {
 		// The burned track is the selected subtitle, but vod refuses a Target
 		// that both selects and burns the same track, so Target.Subtitle stays
@@ -857,30 +866,5 @@ func codecAllowed(t *vodengine.Track, allowed []string) bool {
 	return false
 }
 
-// aliases folds the ISO 639-1 and 639-2 spellings of the languages the task
-// names. The first part of a BCP 47 tag is enough for matching; regions and
-// scripts do not distinguish tracks in this library.
-var aliases = map[string]string{
-	"en": "en", "eng": "en",
-	"fr": "fr", "fre": "fr", "fra": "fr",
-	"de": "de", "ger": "de", "deu": "de",
-	"ja": "ja", "jpn": "ja",
-	"es": "es", "spa": "es",
-	"it": "it", "ita": "it",
-	"zh": "zh", "chi": "zh", "zho": "zh",
-	"ko": "ko", "kor": "ko",
-	"pt": "pt", "por": "pt",
-	"ru": "ru", "rus": "ru",
-}
-
-func normalizeLanguage(lang string) string {
-	lang = strings.ToLower(strings.TrimSpace(lang))
-	lang = strings.ReplaceAll(lang, "_", "-")
-	if i := strings.IndexByte(lang, '-'); i > 0 {
-		lang = lang[:i]
-	}
-	if canonical, ok := aliases[lang]; ok {
-		return canonical
-	}
-	return lang
-}
+// normalizeLanguage uses the same canonical track codes as the series inventory.
+func normalizeLanguage(lang string) string { return languagecode.Normalize(lang) }

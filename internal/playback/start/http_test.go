@@ -60,6 +60,7 @@ func (f *fakeSessions) Open(s OpenedSession, _ time.Time) (string, error) {
 type fakeItems struct {
 	files    map[string][]catalog.VideoFile // movie id -> live files
 	episodes map[string][]catalog.VideoFile // episode id -> live files
+	series   map[string]string              // episode id -> series id
 	next     map[string]playback.NextEpisode
 	info     map[string]ItemInfo // item id -> display data
 }
@@ -69,7 +70,7 @@ func (f fakeItems) ItemFiles(_ context.Context, id string) (ItemFiles, error) {
 		return ItemFiles{OwnerKind: catalog.OwnerMovie, Files: files, Info: f.info[id]}, nil
 	}
 	if files, ok := f.episodes[id]; ok {
-		return ItemFiles{OwnerKind: catalog.OwnerEpisode, Files: files, Info: f.info[id]}, nil
+		return ItemFiles{OwnerKind: catalog.OwnerEpisode, SeriesID: f.series[id], Files: files, Info: f.info[id]}, nil
 	}
 	return ItemFiles{}, catalog.ErrNotFound
 }
@@ -782,6 +783,49 @@ const subtitleBody = `{
 	},
 	"preferences": {"subtitle_mode": "on", "subtitle_languages": ["eng"]}
 }`
+
+func TestExplicitSubtitleTrack(t *testing.T) {
+	first := subtitleTrack("ass", "eng")
+	second := subtitleTrack("ass", "eng")
+	second.Index, second.Number = 3, 2
+	f := probedFile("f1", "", "a.mkv")
+	var info vodengine.MediaInfo
+	if err := json.Unmarshal(subtitleMediaInfo(t, "matroska", first), &info); err != nil {
+		t.Fatal(err)
+	}
+	info.Tracks = append(info.Tracks, second)
+	var err error
+	f.MediaInfo, err = json.Marshal(info)
+	if err != nil {
+		t.Fatal(err)
+	}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{"m1": {f}}}, fakeEngine{}, nil)
+	profile := `"profile":{"protocols":["hls"],"packagers":["fmp4"],"video_codecs":["h264"],"audio_codecs":["aac"]}`
+	status, raw := post(t, ts, "m1", `{`+profile+`,"subtitle_track":2,"preferences":{"subtitle_mode":"off"}}`)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	var response struct {
+		Tracks struct {
+			Subtitle int `json:"subtitle"`
+		} `json:"tracks"`
+		Subtitle struct {
+			URL string `json:"url"`
+		} `json:"subtitle"`
+	}
+	if err := json.Unmarshal(raw, &response); err != nil {
+		t.Fatal(err)
+	}
+	if response.Tracks.Subtitle != 2 || !strings.HasSuffix(response.Subtitle.URL, "/sub-t2.ass") {
+		t.Fatalf("wrong subtitle returned: %s", raw)
+	}
+	for _, extra := range []string{`"subtitle_track":0`, `"subtitle_track":3`, `"subtitle_track":2,"burn_subtitle":1`} {
+		status, raw := post(t, ts, "m1", `{`+profile+`,`+extra+`}`)
+		if status != http.StatusBadRequest || decodeError(t, raw).Error.Code != "invalid_subtitle" {
+			t.Fatalf("%s: status = %d, body = %s", extra, status, raw)
+		}
+	}
+}
 
 func TestSubtitleASS(t *testing.T) {
 	fixed := time.Date(2026, 1, 2, 3, 4, 5, 0, time.UTC)

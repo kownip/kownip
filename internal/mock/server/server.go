@@ -121,6 +121,7 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/collections", api.Handle(s.listAllCollections, s.log))
 	r.Handle("GET /api/v1/collections/{id}", api.Handle(s.getCollection, s.log))
 	r.Handle("GET /api/v1/series/{id}", api.Handle(s.getSeries, s.log))
+	r.Handle("GET /api/v1/series/{id}/languages", api.Handle(s.seriesLanguages, s.log))
 	r.Handle("GET /api/v1/series/{id}/progress", api.Handle(s.getSeriesProgress, s.log))
 	r.Handle("GET /api/v1/seasons/{id}/episodes", api.Handle(s.listEpisodes, s.log))
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(s.getEpisode, s.log))

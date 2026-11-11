@@ -15,6 +15,7 @@ import (
 
 	"github.com/kownip/moss/internal/mock/fixtures"
 	"github.com/kownip/moss/internal/platform/api"
+	"github.com/kownip/moss/internal/platform/languagecode"
 )
 
 const (
@@ -442,4 +443,41 @@ func (s *Server) getRow(w http.ResponseWriter, r *http.Request) error {
 		return api.BadRequest("invalid_sort", "row %s is sorted by %s", tpl.id, tpl.sort)
 	}
 	return s.listAllTitlesWith(w, r, tpl.sort)
+}
+
+func (s *Server) seriesLanguages(w http.ResponseWriter, r *http.Request) error {
+	s.mu.RLock()
+	defer s.mu.RUnlock()
+	id := r.PathValue("id")
+	series := s.state.SeriesByID[id]
+	if series == nil || !s.canSeeLocked(r, series.LibraryID) {
+		return api.NotFound("series not found")
+	}
+	out := map[string][]string{"audio": {}, "subtitle": {}}
+	seen := map[string]map[string]bool{"audio": {}, "subtitle": {}}
+	for _, ep := range s.state.EpisodeByID {
+		if ep.SeriesID != id {
+			continue
+		}
+		for _, file := range ep.Files {
+			if !file.Playable {
+				continue
+			}
+			for _, track := range file.Tracks {
+				set, ok := seen[track.Type]
+				if !ok {
+					continue
+				}
+				code := languagecode.Normalize(track.Language)
+				if code != "" && !set[code] {
+					set[code] = true
+					out[track.Type] = append(out[track.Type], code)
+				}
+			}
+		}
+	}
+	sort.Strings(out["audio"])
+	sort.Strings(out["subtitle"])
+	api.WriteJSON(w, http.StatusOK, out)
+	return nil
 }

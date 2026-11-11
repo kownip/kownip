@@ -6,6 +6,7 @@ import (
 	"errors"
 	"log/slog"
 	"net/http"
+	"regexp"
 	"strconv"
 	"time"
 
@@ -110,9 +111,15 @@ type preferenceResponse struct {
 	UpdatedAt time.Time       `json:"updated_at"`
 }
 
+var itemSubtitleKey = regexp.MustCompile(`^item-subtitle-[A-Za-z0-9_-]{1,128}$`)
+var seriesPlaybackKey = regexp.MustCompile(`^series-playback-[A-Za-z0-9_-]{1,128}$`)
+
 // known returns the size limit for key, or answers 404 unknown_preference.
 func known(key string) (int, error) {
 	key = Resolve(key)
+	if itemSubtitleKey.MatchString(key) || seriesPlaybackKey.MatchString(key) {
+		return 256, nil
+	}
 	limit, ok := maxBytes[key]
 	if !ok {
 		return 0, api.Errorf(http.StatusNotFound, "unknown_preference", "no preference named %q", key)

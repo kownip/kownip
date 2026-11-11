@@ -180,6 +180,28 @@ func (s *Store) ListSeasonTracks(ctx context.Context, seasonID string) ([]Track,
 	return readTracks(rows)
 }
 
+// ListSeriesTrackLanguages returns raw language tags on live, probed episode files.
+func (s *Store) ListSeriesTrackLanguages(ctx context.Context, seriesID string) (map[string][]string, error) {
+	rows, err := s.conn.QueryContext(ctx, s.q(`SELECT DISTINCT t.type, t.language FROM tracks t
+ JOIN video_files f ON f.id = t.video_file_id
+ JOIN episodes e ON e.id = f.owner_id
+ WHERE f.owner_kind = ? AND e.series_id = ? AND f.removed_at IS NULL AND f.probed_at IS NOT NULL
+ AND t.type IN ('audio', 'subtitle') AND t.language IS NOT NULL AND t.language <> ''`), OwnerEpisode, seriesID)
+	if err != nil {
+		return nil, fmt.Errorf("catalog: list series track languages: %w", err)
+	}
+	defer rows.Close()
+	out := map[string][]string{"audio": {}, "subtitle": {}}
+	for rows.Next() {
+		var kind, lang string
+		if err := rows.Scan(&kind, &lang); err != nil {
+			return nil, err
+		}
+		out[kind] = append(out[kind], lang)
+	}
+	return out, rows.Err()
+}
+
 func readTracks(rows *sql.Rows) ([]Track, error) {
 	defer rows.Close()
 	var out []Track
