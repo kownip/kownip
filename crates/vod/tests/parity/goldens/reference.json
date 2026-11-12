@@ -64,6 +64,13 @@
       "sha256": "a43b77b4d7d8fd239559c3c43de956abac37cb771d3180cd9b8d71dc1b0126a2",
       "status": 200
     },
+    "dash|avc_aac.mp4|fragment-1-x3.ttml": {
+      "content_type": "text/html",
+      "length": 153,
+      "note": "TTML on a file with no subtitle track",
+      "sha256": "7962387f4f97bff9f3891849cffc02380ac2585e5fde80d4c670b2fcda401a19",
+      "status": 404
+    },
     "dash|avc_aac.mp4|init-a1.mp4": {
       "content_type": "audio/mp4",
       "length": 627,
@@ -335,6 +342,48 @@
       "length": 2181,
       "note": "MPD",
       "sha256": "de46a256c5b1ed83229930e36b166bbb2049d0309bfb01b4607c0e8c4bab3a46",
+      "status": 200
+    },
+    "dash|subs_en.vtt|fragment-0-x3.ttml": {
+      "content_type": "text/html",
+      "length": 157,
+      "note": "TTML fragment index 0 is out of range",
+      "sha256": "0157e01985b10af350fde8aba50f2e832b055f457bc5e5656b8f79d5ea3b7557",
+      "status": 400
+    },
+    "dash|subs_en.vtt|fragment-1-v1-x3.ttml": {
+      "content_type": "video/mp4",
+      "length": 481,
+      "note": "TTML fragment, video-track token",
+      "sha256": "92a5141411d30728c2422524083b5fac7cbf7f38d6b9529410e0047b4e25fe7a",
+      "status": 200
+    },
+    "dash|subs_en.vtt|fragment-1-x3.ttml": {
+      "content_type": "video/mp4",
+      "length": 481,
+      "note": "TTML (smpte-tt) fragment",
+      "sha256": "92a5141411d30728c2422524083b5fac7cbf7f38d6b9529410e0047b4e25fe7a",
+      "status": 200
+    },
+    "dash|subs_en.vtt|fragment-2-x3.ttml": {
+      "content_type": "video/mp4",
+      "length": 406,
+      "note": "TTML fragment past the end of a short file",
+      "sha256": "5bd209451c558aa39b269a1fa6f7d5ec10d6c30e01d058f23246676210e199a5",
+      "status": 200
+    },
+    "dash|subs_en.vtt|manifest.mpd": {
+      "content_type": "application/dash+xml",
+      "length": 764,
+      "note": "text-only MPD",
+      "sha256": "f7afec5767d50a9d870f6e294e88f042f5f4a56ae34925e31f85e7e32e716986",
+      "status": 200
+    },
+    "dash|subs_en.vtt|sub-x3.vtt": {
+      "content_type": "text/vtt",
+      "length": 233,
+      "note": "WebVTT side file",
+      "sha256": "bc888ce5a55ecc11a7107f21f6ed1a339f5adebb06ac4effc76cdd41ce3e0733",
       "status": 200
     },
     "dash|vp9_opus.mp4|encryption.key": {
@@ -1055,6 +1104,20 @@
       "content_type": "text/html",
       "length": 157,
       "note": "unknown manifest name",
+      "sha256": "0157e01985b10af350fde8aba50f2e832b055f457bc5e5656b8f79d5ea3b7557",
+      "status": 400
+    },
+    "hls|subs_en.vtt|index.m3u8": {
+      "content_type": "application/vnd.apple.mpegurl",
+      "length": 337,
+      "note": "subtitle media playlist",
+      "sha256": "80e316160f9055f1430c02e2d8c5e74ab3b275759200235f5f2abe5b314f7fef",
+      "status": 200
+    },
+    "hls|subs_en.vtt|master.m3u8": {
+      "content_type": "text/html",
+      "length": 157,
+      "note": "subtitle-only master (no streams: 400)",
       "sha256": "0157e01985b10af350fde8aba50f2e832b055f457bc5e5656b8f79d5ea3b7557",
       "status": 400
     },

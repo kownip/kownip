@@ -116,6 +116,33 @@ FIXTURES = [
     ("vp9_opus.mp4", "VP9+Opus (WebM DASH)"),
 ]
 
+# Subtitle side files are a different fixture class: they carry no audio or video,
+# so the shapes above do not apply. Added for backlog A3 (TTML was never probed,
+# because no subtitle fixture was in FIXTURES).
+SUBTITLE_SHAPES = {
+    "hls": [
+        ("master.m3u8", "subtitle-only master (no streams: 400)"),
+        ("index.m3u8", "subtitle media playlist"),
+    ],
+    "dash": [
+        ("manifest.mpd", "text-only MPD"),
+        ("sub-x3.vtt", "WebVTT side file"),
+        ("fragment-1-x3.ttml", "TTML (smpte-tt) fragment"),
+        ("fragment-1-v1-x3.ttml", "TTML fragment, video-track token"),
+        ("fragment-2-x3.ttml", "TTML fragment past the end of a short file"),
+        ("fragment-0-x3.ttml", "TTML fragment index 0 is out of range"),
+    ],
+}
+
+SUBTITLE_FIXTURES = [
+    ("subs_en.vtt", "WebVTT side file"),
+]
+
+# TTML requested for a source with no subtitle track: both servers must refuse it.
+NON_SUBTITLE_TTML = [
+    ("avc_aac.mp4", "dash", "fragment-1-x3.ttml", "TTML on a file with no subtitle track"),
+]
+
 TIMEOUT = 20
 
 
@@ -164,6 +191,18 @@ def run_matrix(base):
                 rec = probe(base, fixture, proto, request_file)
                 rec["note"] = note
                 out[key] = rec
+    for proto, shapes in SUBTITLE_SHAPES.items():
+        for fixture, _why in SUBTITLE_FIXTURES:
+            for request_file, note in shapes:
+                key = "%s|%s|%s" % (proto, fixture, request_file)
+                rec = probe(base, fixture, proto, request_file)
+                rec["note"] = note
+                out[key] = rec
+    for fixture, proto, request_file, note in NON_SUBTITLE_TTML:
+        key = "%s|%s|%s" % (proto, fixture, request_file)
+        rec = probe(base, fixture, proto, request_file)
+        rec["note"] = note
+        out[key] = rec
     return out
 
 
