@@ -486,12 +486,26 @@ profile that excludes HEVC it answers 422 `cannot_play` ("hdr_tonemap_unsupporte
 checked: sound actually heard, seeking in the browser, Safari, hls.js alone. The audio rendition keeps the source track's
 title ("E-AC-3 Atmos 5.1") although it is AAC now; the separate Safari failure on this fixture is still unexplained. Requesting more channels than the source has is not refused.
 
-Follow-up gaps found 2026-11-12 (audit of other codecs; each needs its gate written first): (i) only AC-3 and E-AC-3
-sources have a real-ffmpeg audio-only test; DTS, TrueHD, FLAC, Opus, Vorbis, MP3 and PCM are covered by the static table
-and fake-ffmpeg unit tests only, and DTS decoder naming (`dca`) is unit-tested only; (ii) both real tests use MP4, while
-the triggering file is probably MKV and `handleAudioTranscodeMaster` has an MKV branch (`hls.TrackFromMediaInfo`) with
-no end-to-end coverage; (iii) video is never audio-converted for non-AAC outputs, and the `eac3` output codec has no
-real-ffmpeg test. Moss-side gaps are in `moss/docs/BACKLOG.md`, "Playback selection".
+Follow-up gaps found 2026-11-12 (audit of other codecs), status 2026-11-12: (i) and (ii) done for the codecs vod can
+see: `TestAudioTranscodeSourceCodecs` (`internal/httpx/server/audio_transcode_codecs_test.go`) encodes each source with
+real ffmpeg into an H.264 MKV and checks the AAC rendition (probe, clean decode, join within one AAC frame, channels
+follow the source) beside a video whose packets are the source's own; AC-3, E-AC-3, DTS (5.1), FLAC, Opus, Vorbis
+and MP3 pass. (iii) the `eac3` output codec: `TestAudioTranscodeToEAC3` serves a DTS 5.1 MKV as an E-AC-3 rendition
+that probes, decodes and joins within one E-AC-3 frame. Still open: the "video is never audio-converted for non-AAC
+outputs" case is untested, and MP4 and WebM sources are covered only for E-AC-3 (MP4).
+
+**Found by that test, open (needs its own gate and a decision): vod's MKV parser does not recognise TrueHD, PCM, ALAC
+or MP2 audio.** The codec table in `internal/mkv/mkv.go` has no `A_TRUEHD`, `A_PCM/*`, `A_ALAC` or `A_MPEG/L2`, so such
+a track is dropped when the file is opened: the audio-only request answers 404 "the selected audio stream does not
+exist", and a file whose only audio is TrueHD (a common Blu-ray remux) has no audio track at all in the probe. Yet
+`audioConvertInputs` in `capabilities.go` lists `truehd`, `pcm_s16le`, `pcm_s24le`, `pcm_s32le`, `alac` and `mp2` as
+convertible, so the static table promises more than any parser can deliver. The test pins this
+(`gap: true` for truehd, pcm_s16le, pcm_s24le) so it fails when the parser learns a codec. Decision needed: teach the
+MKV/MP4 parsers these codecs as convertible-only tracks (never remuxable; the nginx-vod-module reference ignores
+them, so goldens must not change for the corpus) or trim `audioConvertInputs` to what can be reached. Gate (to write
+first): a TrueHD 5.1 MKV is probed with an audio track and the audio-only request converts it to AAC with the
+end-to-end checks above; `make -C tests ci` goldens unchanged.
+Moss-side gaps are in `moss/docs/BACKLOG.md`, "Playback selection".
 
 ### B8. Hardware acceleration (decided 2026-11-10; design in `docs/plans/b8-hardware-acceleration.md`)
 
