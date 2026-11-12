@@ -23,6 +23,7 @@ import (
 	"github.com/kownip/vod/internal/transcode/ffargs"
 	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/loopback"
+	"github.com/kownip/vod/internal/transcode/policy"
 	"github.com/kownip/vod/internal/transcode/proc"
 	"github.com/kownip/vod/internal/transcode/spec"
 	"github.com/kownip/vod/internal/transcode/store"
@@ -34,6 +35,12 @@ var (
 	ErrEncoder = errors.New("transcode: encoder failed")             // 502
 	ErrPastEnd = errors.New("transcode: segment past end of output") // 404
 	ErrClosed  = errors.New("transcode: manager closed")             // 503
+	// ErrCodecUnavailable: HEVC and AV1 are encoded by hardware only, and no
+	// usable hardware encoder has the codec (backlog B8 P7). 404.
+	ErrCodecUnavailable = errors.New("transcode: no hardware encoder for the codec")
+	// ErrHDRUnavailable: the source is HDR and no tone-mapping chain passed the
+	// probe for the encoder that would run it (plan §10). 404.
+	ErrHDRUnavailable = errors.New("transcode: no tone-mapping chain for the HDR source")
 )
 
 // Reasons a run ends with. The first group is set by vod when it stops a run;
@@ -84,6 +91,8 @@ type Event struct {
 	Kind         string
 	ID           string
 	Stream       string
+	Encoder      string // "" = software, else the hardware backend of the stream
+	EncoderWhy   string // "start": why the policy chose that encoder
 	RunID        uint64
 	Spec         spec.Spec
 	StartSegment int
@@ -111,10 +120,17 @@ type Config struct {
 	SegmentTimeout time.Duration
 	MaxAhead       int // segments a run may get ahead of its furthest viewer; 0 = 15
 	Threads        int
-	Preset         string       // x264 preset; "" = "veryfast"
-	Starter        proc.Starter // nil = proc.ExecStarter()
-	Loopback       Registrar    // *loopback.Server in production
-	Logger         *slog.Logger // nil = slog.Default()
+	Preset         string // x264 preset; "" = "veryfast"
+	// Policy chooses the encoder of a new stream (plan §8.4); nil means software.
+	// It is called once per stream, at its first request, so a probe that
+	// finishes later only affects new streams. PolicyBase supplies the parts of
+	// the input the engine owns (mode, probe report, limits); the Manager adds the
+	// stream's own facts, the hardware streams in use and the degraded backends.
+	Policy     func(policy.Input) policy.Decision
+	PolicyBase func() policy.Input
+	Starter    proc.Starter // nil = proc.ExecStarter()
+	Loopback   Registrar    // *loopback.Server in production
+	Logger     *slog.Logger // nil = slog.Default()
 	// OnEvent receives events in order and never concurrently. It runs with the
 	// Manager's lock released, so it may call Running, but it must not call
 	// Segment or Close.
@@ -130,6 +146,10 @@ type Manager struct {
 	// mu guards everything below and the state of every run and stream.
 	mu      sync.Mutex
 	streams map[string]*stream
+	// pinned remembers the encoder a stream (by its software-form hash) first
+	// got, so a probe that finishes mid-playback cannot move it (plan §8.1).
+	pinned  map[string]pinnedEncoder
+	health  *policy.Health
 	runs    []*run // every process not yet ended, stopping ones included
 	closed  bool
 	nextRun uint64
@@ -191,6 +211,8 @@ func New(cfg Config) (*Manager, error) {
 	m := &Manager{
 		cfg:      cfg,
 		streams:  make(map[string]*stream),
+		pinned:   make(map[string]pinnedEncoder),
+		health:   policy.NewHealth(),
 		reapStop: make(chan struct{}),
 		reapDone: make(chan struct{}),
 	}
@@ -201,6 +223,10 @@ func New(cfg Config) (*Manager, error) {
 // Segment returns segment k (0-based) of the stream, held: the caller serves it
 // and then closes it. It is steps 1 to 8 of plan §7.6.
 func (m *Manager) Segment(ctx context.Context, key StreamKey, open Opener, k int) (store.Segment, error) {
+	key, err := m.pin(key)
+	if err != nil {
+		return nil, err
+	}
 	if k < 0 || k >= key.Segments() {
 		return nil, ErrPastEnd
 	}
@@ -230,6 +256,12 @@ func (m *Manager) Segment(ctx context.Context, key StreamKey, open Opener, k int
 		}
 		seg, replan, err := m.await(ctx, timer, hash, k, r)
 		if !replan {
+			if err != nil && errors.Is(err, ErrEncoder) {
+				if sw, ok := m.downgrade(key, hash); ok {
+					key, hash = sw, sw.Hash()
+					continue
+				}
+			}
 			return seg, err
 		}
 		if replans == maxReplans {
@@ -379,7 +411,7 @@ func (m *Manager) startLocked(ctx context.Context, key StreamKey, hash string, s
 	s.runs = append(s.runs, r)
 	m.wg.Add(1)
 	go m.supervise(r)
-	m.emitLocked(Event{Kind: "start", ID: key.ID, Stream: hash, RunID: r.id, Spec: key.Spec,
+	m.emitLocked(Event{Kind: "start", ID: key.ID, Stream: hash, Encoder: string(key.Encoder.Backend), EncoderWhy: m.whyLocked(key), RunID: r.id, Spec: key.Spec,
 		StartSegment: k + 1, Running: len(m.runs)})
 	return r, nil, nil, nil
 }
@@ -403,7 +435,102 @@ func (m *Manager) jobFor(key StreamKey, start int, inputURL, outputBase string) 
 		Threads:      m.cfg.Threads,
 		OutputBase:   outputBase,
 		FMP4:         key.FMP4,
+		Encoder:      key.Encoder,
+		ToneMap:      key.ToneMap,
 	}
+}
+
+// whyLocked is the policy reason recorded for key's stream.
+func (m *Manager) whyLocked(key StreamKey) string {
+	base := key
+	base.Encoder = ffargs.Profile{}
+	return m.pinned[base.Hash()].reason
+}
+
+// pinnedEncoder is a stream's encoder decision, kept for the stream's life.
+type pinnedEncoder struct {
+	profile ffargs.Profile
+	reason  string
+	toneMap ffargs.ToneMap // HDR streams: the chain this encoder runs
+	swTM    ffargs.ToneMap // HDR streams: the software chain a restart would use, "" = none
+}
+
+// pin gives a video stream its encoder: the one it already has, or the one the
+// policy picks now (plan §8.1). Audio-only streams never use hardware.
+func (m *Manager) pin(key StreamKey) (StreamKey, error) {
+	if key.AudioOnly() || key.Encoder.Hardware() {
+		return key, nil
+	}
+	if m.cfg.Policy == nil {
+		if key.Spec.VideoCodec != "" && key.Spec.VideoCodec != "h264" {
+			return key, ErrCodecUnavailable
+		}
+		if key.HDR {
+			return key, ErrHDRUnavailable
+		}
+		return key, nil
+	}
+	base := key.Hash()
+	m.mu.Lock()
+	p, ok := m.pinned[base]
+	if !ok {
+		in := policy.Input{}
+		if m.cfg.PolicyBase != nil {
+			in = m.cfg.PolicyBase()
+		}
+		in.Intent = policy.Intent(key.Intent)
+		in.Burn = key.BurnPos >= 0
+		in.Codec = key.Spec.VideoCodec
+		in.Source.HDR = key.HDR
+		in.SegmentMS = key.SegmentMS
+		in.Source.Width, in.Source.Height = key.SrcWidth, key.SrcHeight
+		in.Degraded = m.health.Degraded(m.now())
+		for _, e := range m.pinned {
+			if e.profile.Hardware() {
+				in.HWInUse++
+			}
+		}
+		d := m.cfg.Policy(in)
+		if d.Reason == policy.ReasonCodecUnavailable {
+			m.mu.Unlock()
+			return key, ErrCodecUnavailable
+		}
+		if key.HDR && d.ToneMap == ffargs.ToneMapNone {
+			m.mu.Unlock()
+			return key, ErrHDRUnavailable
+		}
+		p = pinnedEncoder{profile: d.Profile, reason: d.Reason, toneMap: d.ToneMap, swTM: in.ToneMap["software"]}
+		m.pinned[base] = p
+	}
+	m.mu.Unlock()
+	key.Encoder, key.ToneMap = p.profile, p.toneMap
+	return key, nil
+}
+
+// downgrade is fallback item 6 (plan §9): a hardware run failed before the
+// stream served any segment, so the stream restarts in software, once, and the
+// waiting request gets its segment. It returns the software key and true when
+// it applied.
+func (m *Manager) downgrade(key StreamKey, hash string) (StreamKey, bool) {
+	// HEVC and AV1 have no software encoder to restart in.
+	if !key.Encoder.Hardware() || key.Spec.VideoCodec != "h264" {
+		return key, false
+	}
+	base := key
+	base.Encoder, base.ToneMap = ffargs.Profile{}, ffargs.ToneMapNone
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	if s := m.streams[hash]; s != nil && s.served {
+		return key, false
+	}
+	// An HDR stream restarts only where a software chain exists.
+	sw := m.pinned[base.Hash()].swTM
+	if key.HDR && sw == ffargs.ToneMapNone {
+		return key, false
+	}
+	base.ToneMap = sw
+	m.pinned[base.Hash()] = pinnedEncoder{reason: policy.ReasonHardwareFailed, toneMap: sw, swTM: sw}
+	return base, true
 }
 
 // argvFor is the ffmpeg argv of a run: the video transcode, or for an
@@ -449,9 +576,21 @@ func (m *Manager) fingerprintFor(key StreamKey) string {
 
 // Touch refreshes the idle clock of the stream's runs. The playlist request calls
 // it, because a viewer that is reading the playlist is still watching.
+// HDROK reports whether any tone-mapping chain passed the probe, so an HDR
+// source can be served at all. Which chain a stream gets is decided per stream.
+func (m *Manager) HDROK() bool {
+	if m == nil || m.cfg.Policy == nil || m.cfg.PolicyBase == nil {
+		return false
+	}
+	return len(m.cfg.PolicyBase().ToneMap) > 0
+}
+
 func (m *Manager) Touch(key StreamKey) {
 	m.mu.Lock()
 	defer m.mu.Unlock()
+	if p, ok := m.pinned[key.Hash()]; ok && !key.AudioOnly() {
+		key.Encoder, key.ToneMap = p.profile, p.toneMap
+	}
 	s := m.streams[key.Hash()]
 	if s == nil {
 		return
@@ -533,6 +672,9 @@ func (m *Manager) await(ctx context.Context, timer *time.Timer, hash string, k i
 				// Through the map, not r.s: the reaper may have dropped the stream
 				// object, and the memo must live in the one that is looked up.
 				m.streamLocked(r.s.key, hash).failedAt[k] = m.now()
+				if r.s.key.Encoder.Hardware() {
+					m.health.Fail(string(r.s.key.Encoder.Backend), m.now())
+				}
 				err = fmt.Errorf("%w: %w", ErrEncoder, r.err)
 			default:
 				replan = true
@@ -594,6 +736,9 @@ func (m *Manager) reap() {
 		}
 		if len(s.runs) == 0 && len(s.failedAt) == 0 {
 			delete(m.streams, hash)
+			k := s.key
+			k.Encoder = ffargs.Profile{}
+			delete(m.pinned, k.Hash())
 		}
 	}
 }

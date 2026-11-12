@@ -16,7 +16,7 @@ import (
 // transcoding, a bare name is resolved through PATH, a bad path is an error,
 // and -ffmpeg alone leaves every other option at its documented default.
 func TestTranscodeOptions(t *testing.T) {
-	off, err := transcodeOptions("", "memory", "/tmp/vod-work", 1<<20, 3)
+	off, err := transcodeOptions("", "memory", "/tmp/vod-work", 1<<20, 3, "", "", "", 0, "")
 	if err != nil {
 		t.Fatalf("transcodeOptions(disabled): %v", err)
 	}
@@ -33,7 +33,7 @@ func TestTranscodeOptions(t *testing.T) {
 		t.Errorf("FFmpegPath = %q, want empty (disabled)", off.FFmpegPath)
 	}
 
-	if _, err := transcodeOptions("/nonexistent/ffmpeg", "", "", 0, 0); err == nil {
+	if _, err := transcodeOptions("/nonexistent/ffmpeg", "", "", 0, 0, "", "", "", 0, ""); err == nil {
 		t.Error("a missing ffmpeg path did not fail")
 	}
 
@@ -41,7 +41,7 @@ func TestTranscodeOptions(t *testing.T) {
 	if err != nil {
 		t.Skip("ffmpeg not installed")
 	}
-	on, err := transcodeOptions("ffmpeg", "", "", 0, 0)
+	on, err := transcodeOptions("ffmpeg", "", "", 0, 0, "", "", "", 0, "")
 	if err != nil {
 		t.Fatalf("transcodeOptions(ffmpeg): %v", err)
 	}

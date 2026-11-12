@@ -19,6 +19,7 @@ import (
 	"bytes"
 	"errors"
 	"net/http"
+	"strings"
 	"time"
 
 	"github.com/kownip/vod/internal/codec"
@@ -121,13 +122,13 @@ func (s *Server) handleTranscodeMaster(route *httpx.Route, asset *httpx.Asset) (
 	bandwidth = (bandwidth*11 + 9) / 10
 
 	video := hls.TrackFromMediaInfo(&plan.video.MediaInfo, plan.video.Index,
-		spec.CodecsAttr(outH, plan.audio != nil), false)
+		spec.CodecsAttr(plan.spec.VideoCodec, outH, plan.audio != nil), false)
 	video.Width, video.Height = uint16(outW), uint16(outH)
 	video.Bitrate = uint32(bandwidth)
 	video.AvgBitrate = 0
 	video.KeyFrameBitrate = 0 // no I-frame variants for a transcoded stream
 	video.BandwidthOverride = bandwidth
-	video.CodecsOverride = spec.CodecsAttr(outH, plan.audio != nil)
+	video.CodecsOverride = spec.CodecsAttr(plan.spec.VideoCodec, outH, plan.audio != nil)
 	video.TransferChr = 1 // SDR: HDR sources are refused above
 	video.IsDovi = false
 	video.TranscodeToken = plan.token
@@ -212,6 +213,7 @@ func (s *Server) handleTranscodeSegment(w http.ResponseWriter, r *http.Request, 
 		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
+	plan.key.Intent = intentOf(r)
 	seg, err := s.config.Transcode.Segment(r.Context(), plan.key, s.engine.TranscodeOpener(route.ID), int(route.SegmentIndex))
 	if err != nil {
 		if cerr := r.Context().Err(); cerr != nil && errors.Is(err, cerr) {
@@ -255,6 +257,7 @@ func (s *Server) handleTranscodeInit(w http.ResponseWriter, r *http.Request, rou
 		emit(code, int64(len(err.Error())+1), nil, err)
 		return
 	}
+	plan.key.Intent = intentOf(r)
 	init, err := s.config.Transcode.Init(r.Context(), plan.key, s.engine.TranscodeOpener(route.ID))
 	if err != nil {
 		if cerr := r.Context().Err(); cerr != nil && errors.Is(err, cerr) {
@@ -285,6 +288,10 @@ func transcodeHTTPError(err error) error {
 		return httpx.BadGateway("transcode: encoder failed: %v", err)
 	case errors.Is(err, session.ErrPastEnd):
 		return httpx.NotFound("transcode: segment is past the end of the output")
+	case errors.Is(err, session.ErrHDRUnavailable):
+		return httpx.UnsupportedCodecError(http.StatusNotFound, "transcode: no tone-mapping chain for the HDR source")
+	case errors.Is(err, session.ErrCodecUnavailable):
+		return httpx.NotFound("transcode: this server has no hardware encoder for the codec")
 	case errors.Is(err, session.ErrClosed):
 		return httpx.Unavailable("transcode: manager is closed")
 	}
@@ -297,6 +304,9 @@ func transcodeHTTPError(err error) error {
 // ErrUnsupportedCodec.
 func (s *Server) transcodePlan(route *httpx.Route, asset *httpx.Asset) (*transcodePlan, error) {
 	sp := *route.Transcode
+	if spec.FMP4Only(sp.VideoCodec) && transcodeContainer(route) != hls.ContainerFMP4 {
+		return nil, httpx.NotFound("%s is offered in fMP4 segments only", sp.VideoCodec)
+	}
 	video, hasVideo, audio, hasAudio, subs := transcodeSelection(asset, route)
 	if !hasVideo || video.MediaInfo.Video == nil {
 		return nil, httpx.NotFound("no video stream was selected for transcoding")
@@ -308,9 +318,10 @@ func (s *Server) transcodePlan(route *httpx.Route, asset *httpx.Asset) (*transco
 		!trackMaskMatches(asset, &route.TracksMask[media.MediaTypeSubtitle], media.MediaTypeSubtitle) {
 		return nil, httpx.NotFound("the selected subtitle stream does not exist")
 	}
-	if transcodeHDR(asset, &video) {
+	hdr := transcodeHDR(asset, &video)
+	if hdr && !s.config.Transcode.HDROK() {
 		return nil, httpx.UnsupportedCodecError(http.StatusNotFound,
-			"the video stream is HDR and this build has no tone mapping")
+			"the video stream is HDR and no tone-mapping chain passed the probe")
 	}
 	burn, err := transcodeBurnTrack(asset, sp.BurnSubtitle)
 	if err != nil {
@@ -348,6 +359,7 @@ func (s *Server) transcodePlan(route *httpx.Route, asset *httpx.Asset) (*transco
 			SrcHeight:  int(video.MediaInfo.Video.Height),
 			SegmentMS:  segMS,
 			DurationMS: totalMS,
+			HDR:        hdr,
 			// The container is part of the stream: ffmpeg writes .ts or .m4s
 			// for it, and the init cache exists only for fMP4 (plan T10).
 			FMP4: transcodeContainer(route) == hls.ContainerFMP4,
@@ -566,4 +578,18 @@ func (c *countingWriter) statusCode() int {
 		return http.StatusOK
 	}
 	return c.status
+}
+
+// IntentHeader marks a request as bulk work (a download or a prepared
+// transcode): the first request of a stream decides its encoder, and a bulk
+// stream is allowed the fastest one (backlog B8, plan §8.2). The header is not
+// part of the stream's identity.
+const IntentHeader = "X-Vod-Intent"
+
+// intentOf reads the request's intent; anything but "bulk" is interactive.
+func intentOf(r *http.Request) string {
+	if strings.EqualFold(strings.TrimSpace(r.Header.Get(IntentHeader)), "bulk") {
+		return "bulk"
+	}
+	return ""
 }

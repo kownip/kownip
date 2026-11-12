@@ -996,9 +996,18 @@ func fmNewRigOpts(t *testing.T, storage vod.Storage, segMS uint64, mutate func(*
 	if mutate != nil {
 		mutate(&opts)
 	}
+	// make check-transcode-hw forces a backend for these rigs too.
+	hwBackend := os.Getenv("VOD_HW")
+	if hwBackend != "" {
+		opts.Transcode.HWAccel = hwBackend
+		opts.Transcode.HWDecode = os.Getenv("VOD_HW_DECODE")
+	}
 	e, err := vod.New(opts)
 	if err != nil {
 		t.Fatalf("vod.New: %v", err)
+	}
+	if hwBackend != "" {
+		tcWaitHW(t, e, hwBackend)
 	}
 	srv := httptest.NewServer(e.Handler())
 	r := &tcRig{t: t, srv: srv, client: srv.Client(), engine: e, log: log}

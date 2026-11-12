@@ -10,6 +10,7 @@ import (
 	"crypto/sha256"
 	"encoding/hex"
 	"strconv"
+	"strings"
 
 	"github.com/kownip/vod/internal/transcode/spec"
 )
@@ -28,9 +29,11 @@ type Job struct {
 	SrcWidth, SrcHeight int
 	Spec                spec.Spec
 	Preset              string
-	Threads             int    // 0 leaves ffmpeg's default
-	OutputBase          string // "http://127.0.0.1:<port>/out/<token>", no trailing slash
-	FMP4                bool   // fragmented MP4 output (hlsfmp4) instead of MPEG-TS
+	Threads             int     // 0 leaves ffmpeg's default
+	OutputBase          string  // "http://127.0.0.1:<port>/out/<token>", no trailing slash
+	FMP4                bool    // fragmented MP4 output (hlsfmp4) instead of MPEG-TS
+	Encoder             Profile // zero value = software libx264 (plan §6.1)
+	ToneMap             ToneMap // HDR source: the chain that makes it SDR BT.709 (plan §10)
 }
 
 // audioBitrate is fixed in v1 (plan D6): audio is always AAC-LC stereo.
@@ -47,6 +50,12 @@ func Build(j Job) []string {
 	if j.Threads > 0 {
 		argv = append(argv, "-threads", strconv.Itoa(j.Threads))
 	}
+
+	if j.BurnPos >= 0 {
+		j.Encoder.Full = false // the overlay needs software frames
+	}
+	argv = append(argv, j.Encoder.initArgs()...)
+	argv = append(argv, j.ToneMap.initArgs()...)
 
 	// Times stay in integer milliseconds until they are printed, so the %.3f
 	// form is exact.
@@ -65,21 +74,52 @@ func Build(j Job) []string {
 	downscale := h < j.SrcHeight
 	scale := "scale=w=-2:h=" + strconv.Itoa(h) + ":flags=bicubic"
 	burn := j.BurnPos >= 0
+	px := j.Encoder.pixelFilter()
+	// Tone mapping runs after the downscale (fewer pixels) and before the
+	// encoder's pixel filter. A device chain leaves frames on the device, so it
+	// replaces the pixel filter; with burn-in only a software chain is used.
+	tm := j.ToneMap
+	if burn && tm.HardwareOutput() {
+		tm = ToneMapNone
+	}
+	if j.Encoder.Full && j.Encoder.Backend == BackendVideoToolbox {
+		scale = "scale_vt=w=-2:h=" + strconv.Itoa(h)
+	}
 
+	hdr := ""
+	if tm != ToneMapNone {
+		hdr = tm.chain()
+		if tm.HardwareOutput() {
+			px = ""
+		}
+	}
 	if burn {
+		if hdr != "" {
+			px = hdr + "," + px
+		}
 		fc := "[0:" + strconv.Itoa(j.VideoPos) + "][0:" + strconv.Itoa(j.BurnPos) + "]overlay=eof_action=pass[ov];"
 		if downscale {
-			fc += "[ov]" + scale + ",format=yuv420p[v]"
+			fc += "[ov]" + scale + "," + px + "[v]"
 		} else {
-			fc += "[ov]format=yuv420p[v]"
+			fc += "[ov]" + px + "[v]"
 		}
 		argv = append(argv, "-filter_complex", fc, "-map", "[v]")
 	} else {
-		vf := "format=yuv420p"
+		parts := []string{}
 		if downscale {
-			vf = scale + "," + vf
+			parts = append(parts, scale)
 		}
-		argv = append(argv, "-map", "0:"+strconv.Itoa(j.VideoPos), "-vf", vf)
+		if hdr != "" {
+			parts = append(parts, hdr)
+		}
+		if px != "" {
+			parts = append(parts, px)
+		}
+		vf := strings.Join(parts, ",")
+		argv = append(argv, "-map", "0:"+strconv.Itoa(j.VideoPos))
+		if vf != "" {
+			argv = append(argv, "-vf", vf)
+		}
 	}
 
 	audio := j.AudioPos >= 0
@@ -92,13 +132,7 @@ func Build(j Job) []string {
 		bitrate = spec.DefaultBitrate(h)
 	}
 	seg := secs(segMS)
-	argv = append(argv,
-		"-c:v", "libx264", "-preset", j.Preset, "-profile:v", "high", "-level:v", spec.Level(h),
-		"-crf", crf,
-		"-maxrate", strconv.FormatUint(bitrate, 10),
-		"-bufsize", strconv.FormatUint(2*bitrate, 10),
-		"-sc_threshold", "0",
-		"-force_key_frames", "expr:gte(t,n_forced*"+seg+")")
+	argv = append(argv, j.Encoder.encoderArgs(j, spec.Level(h), bitrate, seg)...)
 
 	if audio {
 		argv = append(argv, "-c:a", "aac", "-ac", "2", "-b:a", audioBitrate)

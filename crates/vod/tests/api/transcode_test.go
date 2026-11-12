@@ -271,9 +271,19 @@ func tcNewRig(t *testing.T, storage vod.Storage, segMS uint64, mutate func(*vod.
 	if mutate != nil {
 		mutate(&opts.Transcode)
 	}
+	hwBackend := os.Getenv("VOD_HW")
+	if hwBackend != "" {
+		opts.Transcode.HWAccel = hwBackend
+		// VOD_HW_DECODE=on runs the same gate in full mode (decode and scale on
+		// the device).
+		opts.Transcode.HWDecode = os.Getenv("VOD_HW_DECODE")
+	}
 	e, err := vod.New(opts)
 	if err != nil {
 		t.Fatalf("vod.New: %v", err)
+	}
+	if hwBackend != "" {
+		tcWaitHW(t, e, hwBackend)
 	}
 	srv := httptest.NewServer(e.Handler())
 	r := &tcRig{t: t, srv: srv, client: srv.Client(), engine: e, log: log}
@@ -671,7 +681,12 @@ func TestTranscodeTG4IdleTeardown(t *testing.T) {
 
 	// plan §9: IdleTimeout (2 s) + ReapInterval (5 s) + 1 s.
 	bound := 2*time.Second + 5*time.Second + time.Second
-	if !tcWait(bound, func() bool { return rig.log.countKind("end", "idle") > 0 }) {
+	// A hardware run is stopped at MaxAhead instead of paused (backlog B8), so
+	// it ends as "ahead" before the idle reaper sees it; either way the run
+	// must end and leave no ffmpeg child, which is checked below.
+	if !tcWait(bound, func() bool {
+		return rig.log.countKind("end", "idle") > 0 || (os.Getenv("VOD_HW") != "" && rig.log.countKind("end", "ahead") > 0)
+	}) {
 		t.Fatalf("no end event with reason idle within %v: %+v", bound, rig.log.snapshot())
 	}
 	for _, ev := range rig.log.snapshot() {
@@ -932,6 +947,18 @@ func TestTranscodeTG6LongPause(t *testing.T) {
 		}
 	}
 
+	if os.Getenv("VOD_HW") != "" {
+		// A hardware run is stopped at MaxAhead instead of paused (a hardware
+		// encoder session does not survive a long SIGSTOP), so the segments
+		// above were served by restarted runs. Only the end reasons are checked.
+		rig.Close(t)
+		for _, ev := range rig.log.snapshot() {
+			if ev.Kind == "end" && ev.Reason != "closed" && ev.Reason != "ahead" && ev.Reason != "finished" {
+				t.Errorf("end with reason %q; want ahead, finished or closed", ev.Reason)
+			}
+		}
+		return
+	}
 	starts, ends := rig.log.counts()
 	if len(starts) != 1 {
 		t.Errorf("runs started across the pause = %d, want 1 (the same run resumed): %+v",
@@ -953,4 +980,24 @@ func TestTranscodeTG6LongPause(t *testing.T) {
 			t.Errorf("end with reason %q after the paused run; want closed", ev.Reason)
 		}
 	}
+}
+
+// tcWaitHW waits for the background hardware probe and fails unless the backend
+// became the active encoder (backlog B8, HG3): `make check-transcode-hw` forces
+// a backend through VOD_HW, and a missing one must fail, not fall back to
+// software and pass.
+func tcWaitHW(t *testing.T, e *vod.Engine, backend string) {
+	t.Helper()
+	deadline := time.Now().Add(2 * time.Minute)
+	for time.Now().Before(deadline) {
+		tc := e.Capabilities().Transcode
+		if tc != nil && len(tc.HWBackends) > 0 {
+			if tc.HWAccel != backend {
+				t.Fatalf("hardware backend %q not active (active %q): %+v", backend, tc.HWAccel, tc.HWBackends)
+			}
+			return
+		}
+		time.Sleep(50 * time.Millisecond)
+	}
+	t.Fatalf("hardware probe for %q did not finish", backend)
 }

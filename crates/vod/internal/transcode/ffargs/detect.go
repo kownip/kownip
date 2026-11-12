@@ -88,23 +88,33 @@ func firstLine(s string) string {
 	return strings.TrimSpace(line)
 }
 
-// names extracts the component names from a listing. Each listing has a legend
-// above a line of dashes, and the entries follow it; the name is the second
-// field of each entry (the flags are the first).
+// names extracts the component names from a listing. An entry is a flags field
+// of capital letters, dots and bars, then the name. The legend above the entries
+// has "=" in the second field, and some builds (Debian's ffmpeg 7.1 filter list)
+// print no line of dashes between the legend and the entries, so the shape of the
+// line, not a separator, decides.
 func names(listing string) map[string]bool {
 	set := make(map[string]bool)
-	inEntries := false
 	for _, line := range strings.Split(listing, "\n") {
-		if !inEntries {
-			if strings.HasPrefix(strings.TrimSpace(line), "---") {
-				inEntries = true
-			}
+		fields := strings.Fields(line)
+		if len(fields) < 2 || fields[1] == "=" || !isFlags(fields[0]) {
 			continue
 		}
-		fields := strings.Fields(line)
-		if len(fields) >= 2 {
-			set[fields[1]] = true
-		}
+		set[fields[1]] = true
 	}
 	return set
+}
+
+// isFlags reports whether f is a capability flags field such as "V....D" or
+// "T.C".
+func isFlags(f string) bool {
+	if len(f) < 2 {
+		return false
+	}
+	for _, r := range f {
+		if (r < 'A' || r > 'Z') && r != '.' && r != '|' {
+			return false
+		}
+	}
+	return true
 }

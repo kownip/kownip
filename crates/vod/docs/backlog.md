@@ -29,7 +29,7 @@ and therefore **parity is not yet claimed** for them:
 
 | Shape | Status |
 |---|---|
-| TTML / `smpte-tt` | **probed 2026-10-29, a real gap**: `dash/subs_en.vtt/fragment-N-x3.ttml` is 200 `video/mp4` on the reference (481 B for fragment 1) and 404 on the port (`subtitles are not implemented yet (T9)`). Recorded as 9 rows (`SUBTITLE_SHAPES` in `tests/parity/probe_matrix.py`). The route exists (`KindDASHTTML`, `internal/httpx/router.go`) but has no handler. This is feature work: B table, TTML row. H2 still skips the form |
+| TTML / `smpte-tt` | **probed 2026-10-29, a real gap**: `dash/subs_en.vtt/fragment-N-x3.ttml` is 200 `video/mp4` on the reference (481 B for fragment 1) and 404 on the port (`subtitles are not implemented yet (T9)`). Recorded as 9 rows (`SUBTITLE_SHAPES` in `tests/parity/probe_matrix.py`). The route exists (`KindDASHTTML`, `internal/httpx/router.go`) and the handler is a stub that answers 404. This is feature work: B table, TTML row. H2 still skips the form |
 | `encryption.key` with a key configured | probed only with no key (both 400); untested with encryption enabled. Cannot be probed until a reference container runs with encryption configured |
 
 - **Cost**: small for the probes (add them to `tests/parity/probe_matrix.py`),
@@ -70,7 +70,7 @@ are not filed under a track.
 
 ### B2. Persistent index cache in a database (added 2026-10-21, **HIGH priority**: goal is one cold parse per .mkv version)
 
-**Now scheduled as stage 4b in `docs/plans/implementation-plan.md`, which holds the
+**Done as stage 4b (see the root `docs/vod-engine-library.md`), which holds the
 agreed flow and decisions.** Summary:
 
 Serialise the result of a full MKV parse (per-track frame tables, aggregates, codec
@@ -181,10 +181,8 @@ acceptable for now, and that default is unchanged.
 
 ### B4. Subtitle extraction from containers (added 2026-10-21)
 
-Today only standalone WebVTT side files are served (`internal/subtitles`, DASH `sub`
-and HLS `seg` `.vtt`). Subtitle tracks inside a video file are not read: the MKV
-parser skips them and MP4 has no mapping (`internal/mp4/tracks.go`). The media server
-will list subtitle choices on the library page (`api.md` `Track.SubtitleFormat`), so
+Landed (see the entries below): standalone WebVTT, MKV text tracks and MP4 `mov_text` are served. The media server
+lists subtitle choices on the library page (`api.md` `Track.SubtitleFormat`), so
 embedded text subtitles should be servable.
 
 - **Scope**: text formats inside MKV (SRT `S_TEXT/UTF8`, ASS/SSA `S_TEXT/ASS`, WebVTT)
@@ -198,7 +196,7 @@ embedded text subtitles should be servable.
   independent oracle (`ffmpeg -i f -map 0:s:N -c:s webvtt`); a track listed in
   `MediaInfo` as servable is served with 200 and one marked unservable is refused with
   the matching `Reason`; fuzz target on the new parsers.
-- **Landed** (design: `docs/plans/embedded-subtitles-design.md`). MKV text tracks (SRT, ASS, SSA)
+- **Landed** (design: root `docs/vod-embedded-subtitles.md`). MKV text tracks (SRT, ASS, SSA)
   are converted to WebVTT at load (`internal/httpx/subtitles.go`, `internal/mkv/mkv.go`), MP4
   `tx3g`/`mov_text` is converted (`internal/mp4`, fixture `avc_aac_movtext.mp4`), and `Probe`
   reports `SubtitleFormat` (`probe.go`). Checked 2026-10-29 by reading the code only; the oracle
@@ -292,7 +290,7 @@ hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after
   hook event; the client retries. No stream repair.
 - **Depends on / unlocks**: B5 thumbnails (a decoder arrives with this), burn-in of
   image-based subtitles (B4b is the non-transcode alternative for PGS).
-- **Designed 2026-10-23**: `docs/plans/b6-transcoding.md`. ffmpeg runs as a subprocess
+- **Designed 2026-10-23**: `docs/vod-transcoding.md` in the kownip root docs. ffmpeg runs as a subprocess
   (no cgo). It reads the source through a loopback Range server backed by `File` and
   uploads each finished segment back to vod over the same loopback server (HTTP PUT);
   vod caches segments on disk or in memory (one server-wide setting), never keeps them. Segments
@@ -317,7 +315,7 @@ hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after
     connection survives) and serves the next segments.
   - `make check-transcode` fails, rather than skips, without ffmpeg.
 - **Status (2026-10-27): the gate is met and merged to main.** `make ci` and `make check-transcode`
-  are green; deviations are recorded at the end of `docs/plans/b6-transcoding.md` §12.
+  are green; the design and deviations are in the root `docs/vod-transcoding.md`.
   - **TG1 ran green on 2026-10-27** (vod-test group HT on `/hls/`, hls.js 1.7.3, `-q` streams):
     6 passed, 0 failed.
   - **Gap**: no MPEG-TS test plays `real_world_1min.mkv`, which TG1 lists; HT5 and HT6 are its
@@ -329,7 +327,7 @@ hardware acceleration (VideoToolbox, VAAPI, NVENC) is a priority but comes after
 Shipped: `-q` on `/hlsfmp4/` for H.264/AAC, software only, with the init cache (memory, then database,
 then generate); gates TG7 to TG11 are green.
 Known gap: playback metrics (dropped frames, rebuffering) are not measured.
-Details and measurements: `docs/plans/b6-transcoding.md`.
+Details and measurements: root `docs/vod-transcoding.md`.
 
 #### B6d. DASH transcode output (deferred 2026-10-27)
 
@@ -452,9 +450,29 @@ Plan, in slices (each lands with its tests; the remux goldens do not change):
   init must be); gapless joins are not yet proven with a mid-stream restart; the init cache and fingerprint logic may assume
   video.
 
+### B8. Hardware acceleration (decided 2026-11-10; design in `docs/plans/b8-hardware-acceleration.md`)
+
+Encode on the GPU or SoC of the host through ffmpeg, without relaxing the segment grid (B6 D4, TG3). Off by default;
+`smart` picks from a probe that really encodes; software is the fallback for every failure; backends we cannot test ship
+experimental. The plan has the design, evidence and phases P0 to P7. The encoder is fixed for the life of a stream (mid-stream
+switching is GitHub issue #1).
+
+- **Gate (written first)**: HG1 golden argv for every backend x codec x pipeline mode, software goldens unchanged; HG2 probe
+  with a fake ffmpeg (usable, failure reasons, `grid_failed`, `New` returns before the probe ends); HG3 per Tier A backend on
+  real hardware, TG3 with the backend forced, at 23.976, 25 and 29.97 fps (`make check-transcode-hw HW=<backend>`, fails
+  rather than skips); HG4 vod-test HT group with the backend forced, MPEG-TS and fMP4; HG5 fallback (before the first segment:
+  one software restart with reason `hw_failed`; after: transcode error and no software run; three failures degrade the
+  backend); HG6 `policy.Choose` table tests plus one encoder-sticky-per-stream integration test; HG8 quality (VMAF within 3
+  points of libx264 crf 21 at <= 1.3x bytes); HG9 moss settings, report endpoint and session stats; HG10 HDR (P6); HG11 HEVC
+  and AV1 output (P7). HG7 is withdrawn. `make -C tests ci` stays green; hardware tests skip in `ci` and fail in
+  `check-transcode-hw`.
+- **Phases**: P0 measurements, P1 vod plumbing + VideoToolbox, P2 moss, P3 Intel QSV/VAAPI + full pipeline, P4 policy, P5
+  experimental backends + `vod hwtest`, P6 HDR, P7 HEVC/AV1.
+Status 2026-11-11: P1, P2, P4, P5, P7 built, P3 for VideoToolbox only, P6 built with the positive path unverified (see the plan header). Verified on VideoToolbox only: HG1 to HG3, HG5, HG8 (synthetic clip), HG11 (HEVC). HG4 (HT group, Chrome, backend forced) and HG8 on two real films pass (VideoToolbox default q is now 65); HG10 positive path passes for the zscale chain on jellyfin-ffmpeg. Not met: HG3's 50 ms audio seam on VideoToolbox (plan M5). VAAPI is verified on an Intel Alder Lake host (full gate, HEVC, libplacebo and zscale chains; plan M7). Still unverified: QSV (runtime rejects the encoder on that host), NVENC, AMF, Rockchip, V4L2, AV1, and the OpenCL, QSV and VideoToolbox tone-map chains; `tonemap_vaapi` returns black on that GPU and is rejected by the probe.
+
 ## G. Findings from the 2026-10-21 audits (port behaviour, not yet triaged against the reference)
 
-Measured on the 16 corpus files (`docs/plans/audit-track-selection.md`). Resolved rows are pruned
+Measured on the 16 corpus files (root `docs/vod-packaging-rules.md`). Resolved rows are pruned
 (history in git). No row is open: G7 (MKV embedded subtitle tracks invisible) was closed by B4.
 
 ---
@@ -601,14 +619,14 @@ returned nil.
 ## H. Probe (stage 4) known empty fields
 
 - H1: closed by B4; `Probe` now sets `SubtitleFormat` for embedded tracks (`probe.go`).
-- H2: MP4 Title empty (needs hdlr/udta name probe parse).
+- H2: closed; MP4 Title comes from the udta name (`internal/mp4/tracks.go`).
 - H3: edit-list durations not applied (MP4 pre-trim values).
 - H4: MKV per-track duration = file duration.
 - H5: MKV without Duration (`avc_aac_nocues.mkv`) fails Probe.
 - H6: VP9 RFC 6381 string is `vp9`, not `vp09.PP.LL.DD`.
 - H7: MKV language raw `und`; MKV bitrates are frame-size estimates.
 
-## I. Verified findings (2026-10-22, `docs/plans/gap-verification.md`, measured on main)
+## I. Verified findings (2026-10-22, measured on main)
 
 | # | Finding | Severity | Fix |
 |---|---|---|---|
@@ -617,3 +635,12 @@ returned nil.
 ## J. Reported by the browser tests (vod-test RW10, 2026-10-22; measured in Chrome 156)
 
 - J3: AC-3 is not decodable by this Chrome build in MSE, so `avc_ac3.mp4` plays video-only in dash.js and is refused by hls.js. Not a vod bug; the media server's client profile must not offer AC-3 to browsers (note for moss).
+
+## K. Open items carried over from the retired working plans (2026-11-10)
+
+- K1. **Subtitle-only DASH (G8).** A DASH MPD for a subtitle-only asset reports `PT0.000S` and its init URL is a 500 (`internal/mp4/stsd_synth.go` rejects the subtitle media type; the frame-less track zeroes its duration). Fix it or refuse the manifest. The `vod-test` xfail G8 tracks it. Gate: a subtitle-only DASH request returns either a valid MPD with a working init or a documented refusal.
+- K2. **Handler and capability table can drift.** `CanServe` reads one rule table but some handler decisions are made separately. Gate: a test that walks the capability matrix and checks every "ok" cell is served and every refusal is refused by the handler.
+- K3. **Hooks do not fire for a malformed route.** A request whose URL fails to parse produces no `RequestEvent`.
+- K4. **QuickTime video sample entries are still copied raw** into the init segment (audio was fixed). No corpus fixture exists. Gate: add a QuickTime-flavoured video fixture and a Chrome/hls.js playback check.
+- K5. **E1, watch item:** one transient truncated-body failure seen under load, not reproduced in 15+ runs; the server now logs failed body writes.
+- K6. **MKV HEVC parameter sets (uncommitted when written).** The tree on branch `fix/hevc-hvcc-parameter-sets` recovers missing HEVC parameter sets from Matroska samples and bumps `IndexParserVersion` to 3. Per B2a, clear stale `vod_index` rows when it lands.

@@ -35,7 +35,8 @@ import (
 // 5 (B6): transcode rows (Mode "transcode") and the Transcode section.
 // 6 (B6c): hls+fmp4 joined hls+mpegts as a transcode target, so every output
 // codec gained a second row.
-const CapabilitiesVersion = 6
+// 7 (B8): Transcode.HWBackends (the hardware probe report) and a live HWAccel.
+const CapabilitiesVersion = 7
 
 // CapabilityMatrix returns the capability matrix this build advertises.
 // Entries are sorted by protocol, packager and codec name, so the JSON is
@@ -84,13 +85,20 @@ func sortCapabilityEntries(entries []CapabilityEntry) {
 // remux matrix: the output codecs (plan D6 and §6) on every protocol and
 // packager v1 transcodes to — the MPEG-TS and the fMP4 HLS locations, which
 // carry the same encoder output in a different container (B6c).
-func transcodeEntries() []CapabilityEntry {
+// extra lists the further output codecs (hevc, av1) the hardware encoders
+// passed, offered on the fMP4 target only.
+func transcodeEntries(extra []string) []CapabilityEntry {
 	var out []CapabilityEntry
 	for _, target := range transcodeTargets() {
 		out = append(out,
 			CapabilityEntry{Target: target, Codec: "aac", Mode: ModeTranscode},
 			CapabilityEntry{Target: target, Codec: "h264", Mode: ModeTranscode},
 		)
+		if target.Packager == PackagerFMP4 {
+			for _, c := range extra {
+				out = append(out, CapabilityEntry{Target: target, Codec: c, Mode: ModeTranscode})
+			}
+		}
 	}
 	return out
 }
@@ -167,13 +175,13 @@ func missingTranscodeDecoders(info ffargs.Info) []string {
 //
 // A Target with Transcode set is decided by canServeTranscode (plan §4.4).
 func CanServe(info *MediaInfo, t Target) (Verdict, error) {
-	return canServe(info, t, true)
+	return canServe(info, t, true, false)
 }
 
 // canServe is CanServe with the engine's transcode availability made explicit.
 // On an engine without ffmpeg every transcode Target is refused with
 // transcode_unavailable; remux answers do not depend on it.
-func canServe(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
+func canServe(info *MediaInfo, t Target, transcodeOn, hdrOK bool) (Verdict, error) {
 	if info == nil {
 		return Verdict{}, errors.New("vod: nil MediaInfo")
 	}
@@ -196,7 +204,7 @@ func canServe(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
 		if t.AudioTranscode != nil {
 			return Verdict{}, errAudioAndVideoTranscode
 		}
-		return canServeTranscode(info, t, transcodeOn)
+		return canServeTranscode(info, t, transcodeOn, hdrOK)
 	}
 	if t.AudioTranscode != nil {
 		return canServeAudioTranscode(info, t, transcodeOn)
@@ -270,7 +278,7 @@ var burnInFormats = map[string]bool{"pgs": true, "vobsub": true}
 // transcoded. Other video and audio tracks are not_selected and out of scope,
 // and other image subtitles are subtitle_image_based and out of scope, so they
 // do not make the verdict fail. Text subtitles keep the remux rules.
-func canServeTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
+func canServeTranscode(info *MediaInfo, t Target, transcodeOn, hdrOK bool) (Verdict, error) {
 	if err := checkTranscodeTarget(t); err != nil {
 		return Verdict{}, err
 	}
@@ -317,7 +325,7 @@ func canServeTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, er
 		)
 		switch {
 		case i == videoIdx:
-			served, reason = transcodeVideoVerdict(tr)
+			served, reason = transcodeVideoVerdict(tr, hdrOK)
 			mode, inScope = ModeTranscode, true
 		case i == audioIdx:
 			served, mode, inScope = true, ModeTranscode, true
@@ -453,6 +461,10 @@ func checkTranscodeTarget(t Target) error {
 	if err := t.Transcode.toSpec().Validate(); err != nil {
 		return fmt.Errorf("vod: transcode target: %w", err)
 	}
+	if spec.FMP4Only(t.Transcode.VideoCodec) && t.Packager != PackagerFMP4 {
+		return fmt.Errorf("%w: %s transcode needs hls+fmp4, not %s+%s",
+			ErrUnsupportedFormat, t.Transcode.VideoCodec, t.Protocol, t.Packager)
+	}
 	return nil
 }
 
@@ -468,12 +480,12 @@ func (s *TranscodeSpec) toSpec() spec.Spec {
 }
 
 // transcodeVideoVerdict decides the selected video of a transcode. HDR is
-// refused because this build has no tone mapping.
-func transcodeVideoVerdict(tr *Track) (bool, Reason) {
+// refused unless a tone-mapping chain passed the probe (hdrOK).
+func transcodeVideoVerdict(tr *Track, hdrOK bool) (bool, Reason) {
 	if !transcodeVideoInputs[tr.CodecName] {
 		return false, ReasonCodecUnsupportedForTarget
 	}
-	if tr.Video != nil && tr.Video.HDR != "" {
+	if tr.Video != nil && tr.Video.HDR != "" && !hdrOK {
 		return false, ReasonHDRUnsupported
 	}
 	return true, ""

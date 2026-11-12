@@ -4,6 +4,8 @@
 Kaltura nginx-vod-module reference (`1.33-13-g26f0687`), measured rather than
 argued.
 
+**Note (2026-11-10):** a snapshot of 2026-10-20. The probe matrix has since grown and `make check-parity` now reports 44 differences out of 177 requests (backlog A3), mostly the deliberate relative-URL change. Numbers below are the original baseline.
+
 **Headline:** every request shape the harness can express now behaves like the
 reference — **128/128 parity probes**, **28/28 manifest goldens**, **22/22 HTTP
 semantics cases**, **byte-identical** segments in every container the reference can

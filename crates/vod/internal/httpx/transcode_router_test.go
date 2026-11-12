@@ -151,7 +151,7 @@ func TestParseTranscodeBadTokens(t *testing.T) {
 		"/hls/9f3a/master-v1-a2-qh0720r3000.m3u8",      // leading zero
 		"/hls/9f3a/master-v1-a2-qh720r03000.m3u8",      // leading zero
 		"/hls/9f3a/master-v1-a2-qh720r3000b0.m3u8",     // b0
-		"/hls/9f3a/master-v1-a2-qx720r3000.m3u8",       // unknown codec letter
+		"/hls/9f3a/master-v1-a2-qz720r3000.m3u8",       // unknown codec letter
 		"/hls/9f3a/master-v1-a2-qh720.m3u8",            // missing r
 		"/hls/9f3a/master-v1-a2-qh720r.m3u8",           // missing bitrate
 		"/hls/9f3a/master-v1-a2-qhr3000.m3u8",          // missing height

@@ -50,7 +50,8 @@ const IndexFormatVersion uint16 = 2
 // metadata. It is independent of IndexFormatVersion.
 //
 // 2 (B6 T8): tracks carry ContainerIndex (docs/plans/b6-transcoding.md D7).
-const IndexParserVersion uint16 = 2
+// 3: recover missing HEVC parameter sets from Matroska samples.
+const IndexParserVersion uint16 = 3
 
 var indexMagic = [8]byte{'V', 'O', 'D', 'I', 'D', 'X', '\r', '\n'}
 

@@ -243,6 +243,7 @@ func (m *Manager) segmentDoneLocked(r *run, k int) {
 		r.haveRate = true
 	}
 	r.finished++
+	r.s.served = true
 	if k+1 > r.next {
 		r.next = k + 1
 	}

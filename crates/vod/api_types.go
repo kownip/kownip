@@ -305,8 +305,11 @@ type TranscodeCapabilities struct {
 	BurnIn    []string `json:"burn_in"`    // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
 	MaxHeight int      `json:"max_height"` // 2160
 	HDR       bool     `json:"hdr"`        // false: HDR sources are refused
-	HWAccel   string   `json:"hwaccel"`    // "" = software
-	FFmpeg    string   `json:"ffmpeg"`     // version line, for diagnostics
+	HWAccel   string   `json:"hwaccel"`    // the backend new streams use; "" = software
+	// HWBackends is the hardware probe report (backlog B8); empty until the
+	// background probe has finished or when hardware encoding is off.
+	HWBackends []HWBackendStatus `json:"hw_backends,omitempty"`
+	FFmpeg     string            `json:"ffmpeg"` // version line, for diagnostics
 }
 
 // CapabilityEntry is one row of the capability matrix.
@@ -370,6 +373,7 @@ type TranscodeEvent struct {
 	Kind         string // "start" | "end" | "reject"
 	ID           string // item ID
 	Stream       string // opaque stream key (hex); the same for every run of one stream
+	Encoder      string // "start": "" = software, else the hardware backend this stream encodes with (fixed for the stream)
 	RunID        uint64 // unique per run within the process; 0 for "reject"
 	Spec         TranscodeSpec
 	StartSegment int           // 1-based segment the run started at (wire numbering)

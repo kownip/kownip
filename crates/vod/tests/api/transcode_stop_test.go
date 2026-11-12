@@ -15,6 +15,7 @@ package vod_test
 import (
 	"encoding/json"
 	"fmt"
+	"os"
 	"strconv"
 	"testing"
 	"time"
@@ -87,6 +88,9 @@ func tsMeasureSegment(t *testing.T, ffprobe string, body []byte, name string) ts
 // TestTranscodeMPEGTSPartialSegmentDiscarded is the end-to-end half of the
 // stopping-run gate on the MPEG-TS path.
 func TestTranscodeMPEGTSPartialSegmentDiscarded(t *testing.T) {
+	if os.Getenv("VOD_HW") != "" {
+		t.Skip("a hardware run is stopped at MaxAhead, never paused and reaped idle; the stop path is covered by the session tests")
+	}
 	tcFFmpeg(t)
 	ffprobe := tcFFprobe(t)
 	token := tcToken(tcAVMaxHeight, false)

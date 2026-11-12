@@ -6,6 +6,7 @@ import (
 	"fmt"
 	"time"
 
+	"github.com/kownip/vod/internal/transcode/ffargs"
 	"github.com/kownip/vod/internal/transcode/spec"
 )
 
@@ -27,6 +28,18 @@ type StreamKey struct {
 	SegmentMS           uint64
 	DurationMS          uint64
 	FMP4                bool // fragmented MP4 output (hlsfmp4); false = MPEG-TS
+	// Encoder is the hardware profile this stream encodes with (backlog B8).
+	// The zero value is software. The Manager fills it from Config.Encoder at the
+	// first request, so it is fixed for the stream (plan §8.1); callers leave it
+	// unset.
+	Encoder ffargs.Profile
+	// HDR marks an HDR source (the server detects it). ToneMap is the chain the
+	// manager pins for it, with the encoder (plan §10); callers leave it unset.
+	HDR     bool
+	ToneMap ffargs.ToneMap
+	// Intent is why the stream is wanted ("" interactive, "bulk" a download). It
+	// only feeds the policy at the first request, so it is not part of Hash.
+	Intent string
 }
 
 // Hash names the stream in the segment cache. Strings are quoted so that no
@@ -40,6 +53,16 @@ func (k StreamKey) Hash() string {
 		k.VideoPos, k.AudioPos, k.BurnPos, k.SrcWidth, k.SrcHeight, k.SegmentMS, k.DurationMS)
 	if k.FMP4 {
 		fmt.Fprint(h, " fmp4")
+	}
+	if k.Encoder.Hardware() {
+		fmt.Fprintf(h, " hw %q %q %q %d %t %t", k.Encoder.Backend, k.Encoder.Codec, k.Encoder.Device, k.Encoder.Q,
+			k.Encoder.Windows, k.Encoder.AMD)
+		if k.Encoder.Full {
+			fmt.Fprint(h, " full")
+		}
+	}
+	if k.HDR {
+		fmt.Fprintf(h, " hdr %q", k.ToneMap)
 	}
 	if k.AudioOnly() {
 		fmt.Fprintf(h, " audio %q %d %d", k.Audio.Codec, k.Audio.Channels, k.Audio.BitrateBPS)
@@ -67,6 +90,7 @@ type stream struct {
 	runs       []*run
 	startupEst time.Duration     // EWMA of run start to first segment; starts at 3 s
 	failedAt   map[int]time.Time // segment -> time of the last real encoder failure
+	served     bool              // a segment of this stream was stored (fallback item 6 only applies before)
 	changed    chan struct{}     // closed and replaced on every change a waiter may need
 }
 

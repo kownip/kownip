@@ -141,7 +141,7 @@ The package-level forms of the decisions are kept too:
 func CapabilityMatrix() Capabilities      // method form: Engine.Capabilities()
 func CanServe(info *MediaInfo, t Target) (Verdict, error)
 func Location(id string, t Target) (string, error)
-const CapabilitiesVersion = 6 // transcode rows (Mode "transcode") and the Transcode section; hls+fmp4 is a transcode target
+const CapabilitiesVersion = 7 // transcode rows (Mode "transcode") and the Transcode section; hls+fmp4 is a transcode target
 ```
 
 `Close` refuses new loads immediately, then waits for in-flight leases and
@@ -412,7 +412,7 @@ type CapabilityEntry struct {
 ```
 
 **Packager mapping** (from audit B, 2026-10-21; measured on the corpus, see
-`docs/plans/audit-track-selection.md`; confirmed and implemented in
+the root `docs/vod-packaging-rules.md`; confirmed and implemented in
 `internal/capability`, which `CanServe` and `CapabilityMatrix` both read):
 
 | Protocol | Packager | Served by | Valid when |
@@ -733,9 +733,8 @@ timeout.
 
 ## 8. Not in this API (deferred, logged)
 
-Thumbnails, subtitle extraction, DASH transcode output, hardware
-encoders (VideoToolbox, VAAPI, NVENC, QSV), HDR tone mapping, audio-only
-transcode, burning in text subtitles, adaptive bitrate ladders, kept transcoded
+Thumbnails, DASH transcode output, hardware
+encoders (VideoToolbox, VAAPI, NVENC, QSV), HDR tone mapping, burning in text subtitles, adaptive bitrate ladders, kept transcoded
 output (segments are a cache), the Matroska Colour, Projection and
 ContentEncodings elements and MP4 metadata (backlog B1 left them out), AES-128,
 live/growing files.

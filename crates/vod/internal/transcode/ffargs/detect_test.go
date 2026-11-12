@@ -45,3 +45,18 @@ func TestRequireNamesMissing(t *testing.T) {
 		t.Errorf("Require error %q names a component that is present", err)
 	}
 }
+
+// Debian's ffmpeg 7.1 prints the filter list with no line of dashes under the
+// legend (found on a Proxmox host running the B8 hardware gate).
+func TestNamesWithoutSeparator(t *testing.T) {
+	listing := "Filters:\n  T.. = Timeline support\n  A = Audio input/output\n  | = Source or sink filter\n" +
+		" TSC aap               AA->A      Apply Affine Projection.\n ..C scale             V->V       Scale.\n"
+	got := names(listing)
+	if !got["scale"] || !got["aap"] || len(got) != 2 {
+		t.Errorf("names = %v", got)
+	}
+	withDashes := "Encoders:\n V..... = Video\n ------\n V....D libx264   H.264\n"
+	if g := names(withDashes); !g["libx264"] || len(g) != 1 {
+		t.Errorf("names = %v", g)
+	}
+}

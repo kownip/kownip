@@ -39,7 +39,24 @@ const (
 	// figure is in the MPEG-TS path (plan §3.3); it is a documented limit, not
 	// something this gate can prove away.
 	fmAudioSpliceTol = 0.050
+	// fmHWAudioSpliceTol and fmHWAudioMinCadence are the same bound under a
+	// hardware encoder (VOD_HW). Measured on VideoToolbox: the seam is an
+	// overlap rather than a hole, 24 to 53 ms (1.1 to 2.5 AAC frames), so two
+	// audio packets can sit closer than half a frame. Video is still exact. This
+	// is a measured deviation from B8 HG3's 50 ms, not a proof that it is gone
+	// (docs/plans/b8-hardware-acceleration.md §3.1 M5).
+	fmHWAudioSpliceTol  = 0.060
+	fmHWAudioMinCadence = 0.0
 )
+
+// fmAudioBounds returns the audio seam tolerance and the smallest allowed
+// packet spacing, in AAC frames, for the encoder under test.
+func fmAudioBounds() (tol, minCadence float64) {
+	if os.Getenv("VOD_HW") != "" {
+		return fmHWAudioSpliceTol, fmHWAudioMinCadence
+	}
+	return fmAudioSpliceTol, 0.5
+}
 
 // fmSpan is the presentation interval one track covers in one segment.
 type fmSpan struct {
@@ -236,8 +253,9 @@ func fmRunContinuity(t *testing.T, c fmContinuityCase) {
 			if math.Abs(v) > c.boundary {
 				t.Errorf("video boundary across runs is %+.6f s, want within %.6f s (no dropped or repeated frame)", v, c.boundary)
 			}
-			if math.Abs(a) > fmAudioSpliceTol {
-				t.Errorf("audio boundary across runs is %+.6f s, want within %.3f s", a, fmAudioSpliceTol)
+			audioTol, audioMin := fmAudioBounds()
+			if math.Abs(a) > audioTol {
+				t.Errorf("audio boundary across runs is %+.6f s, want within %.3f s", a, audioTol)
 			}
 
 			joined := fmConcat(t, "across-runs.mp4", initA, segA, segB)
@@ -246,7 +264,7 @@ func fmRunContinuity(t *testing.T, c fmContinuityCase) {
 			minD, maxD := fmCadence(t, "video cadence", vpts, c.frame, 0.5, 1.5)
 			t.Logf("video sample spacing %.4f to %.4f s over %d samples", minD, maxD, len(vpts))
 			apts := fmSamplePTS(t, initA, "soun", segA, segB)
-			minD, maxD = fmCadence(t, "audio cadence", apts, fmAACFrame, 0.5, (fmAACFrame+fmAudioSpliceTol)/fmAACFrame)
+			minD, maxD = fmCadence(t, "audio cadence", apts, fmAACFrame, audioMin, (fmAACFrame+audioTol)/fmAACFrame)
 			t.Logf("audio sample spacing %.4f to %.4f s over %d samples", minD, maxD, len(apts))
 			if c.frames != nil {
 				if want := c.frames(k); want >= 0 {

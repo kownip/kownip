@@ -936,6 +936,7 @@ func (e *Engine) parseMKVAsset(f io.ReaderAt, id string, size int64, modTime tim
 		return nil, mapDemuxerError(err)
 	}
 	e.deriveDTSTracks(f, tracks.Tracks)
+	e.completeHEVCTracks(f, tracks.Tracks)
 	asset := &Asset{Format: demux.ID(), DocType: docType, Tracks: tracks.Tracks, ID: id, FileSize: size, ModTime: modTime}
 	// Task B1a: convert the embedded text subtitle tracks once, here, so the
 	// cached asset (and the index blob) carries the cue tables. The payloads
@@ -1912,4 +1913,30 @@ func StatusCode(err error) int {
 		return se.code
 	}
 	return http.StatusInternalServerError
+}
+
+// completeHEVCTracks repairs empty Matroska decoder configurations before the
+// asset is cached or persisted. Limit the read to one bounded access unit.
+func (e *Engine) completeHEVCTracks(f io.ReaderAt, tracks []media.Track) {
+	for i := range tracks {
+		t := &tracks[i]
+		extra := t.MediaInfo.ExtraData
+		if t.MediaInfo.CodecID != media.CodecHEVC || len(extra) != 23 || extra[22] != 0 || len(t.Frames) == 0 {
+			continue
+		}
+		first := t.Frames[0]
+		if first.Size > 4<<20 {
+			continue
+		}
+		sample, err := e.readAt(f, first.Offset, uint64(first.Size), false, 0)
+		if err != nil {
+			continue
+		}
+		repaired, err := mkv.CompleteHEVCConfig(extra, sample)
+		if err != nil {
+			e.slogger().Warn("vod: HEVC decoder configuration recovery failed", "track", t.MediaInfo.TrackID, "error", err)
+			continue
+		}
+		t.MediaInfo.ExtraData = repaired
+	}
 }

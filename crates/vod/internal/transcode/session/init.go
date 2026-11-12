@@ -14,6 +14,10 @@ import (
 // the first run that uploads one (plan T10). A stream that is not fMP4 has no
 // init, so asking for one is a caller bug and not an encoder failure.
 func (m *Manager) Init(ctx context.Context, key StreamKey, open Opener) ([]byte, error) {
+	key, err := m.pin(key)
+	if err != nil {
+		return nil, err
+	}
 	if !key.FMP4 {
 		return nil, errors.New("init: not an fMP4 stream")
 	}
@@ -54,6 +58,13 @@ func (m *Manager) Init(ctx context.Context, key StreamKey, open Opener) ([]byte,
 		}
 		init, replan, err := m.awaitInit(ctx, timer, ik, r)
 		if !replan {
+			if err != nil && errors.Is(err, ErrEncoder) {
+				if sw, ok := m.downgrade(key, hash); ok {
+					key, hash = sw, sw.Hash()
+					ik = m.initKey(key, hash)
+					continue
+				}
+			}
 			return init, err
 		}
 		if replans == maxReplans {

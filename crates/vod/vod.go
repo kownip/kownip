@@ -36,6 +36,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"time"
 
@@ -47,7 +48,9 @@ import (
 	"github.com/kownip/vod/internal/transcode/ffargs"
 	"github.com/kownip/vod/internal/transcode/initcache"
 	"github.com/kownip/vod/internal/transcode/loopback"
+	"github.com/kownip/vod/internal/transcode/policy"
 	"github.com/kownip/vod/internal/transcode/session"
+	"github.com/kownip/vod/internal/transcode/spec"
 	"github.com/kownip/vod/internal/transcode/store"
 )
 
@@ -174,6 +177,27 @@ type TranscodeOptions struct {
 	MaxAhead       int           // segments a run may get ahead of the last request before it pauses; 0 = 15
 	Threads        int           // ffmpeg -threads; 0 = ffmpeg's default
 	Preset         string        // x264 preset; "" = "veryfast"
+	// HWAccel selects hardware encoding (backlog B8): "" or "none" = software;
+	// "smart" = probe at startup and use hardware when it works and is fast
+	// enough; or a backend name ("videotoolbox"). A named backend that fails its
+	// probe leaves runs in software. The probe runs in the background, so streams
+	// started before it ends are software, and a stream keeps its encoder.
+	HWAccel string
+	// HWDevice is the device the backend uses (a render node such as
+	// /dev/dri/renderD128, or a CUDA index); "" = the backend default.
+	HWDevice string
+	// HWDecode is "" or "on" (decode and scale on the device where supported:
+	// VideoToolbox, never with a burned-in subtitle) or "off". "" and "off" use
+	// upload mode: software decode and scale, hardware encode.
+	HWDecode string
+	// HWMaxSessions caps the hardware streams alive at once; a stream that would
+	// exceed it is encoded in software. 0 = unlimited.
+	HWMaxSessions int
+	// HWPrefer is "" or "efficiency" (the default: hardware, to save CPU) or
+	// "speed" (every stream uses whichever encoder the probe measured fastest,
+	// which can be software). A request with the X-Vod-Intent: bulk header is
+	// treated as "speed" for that stream.
+	HWPrefer string
 }
 
 // Storage is where finished transcoded segments are kept (server-wide). Both
@@ -217,6 +241,9 @@ func validateTranscode(o TranscodeOptions) error {
 	}
 	if o.Threads < 0 {
 		return fmt.Errorf("vod: Options.Transcode.Threads %d is negative", o.Threads)
+	}
+	if err := (HWSettings{Accel: o.HWAccel, Device: o.HWDevice, Decode: o.HWDecode, MaxSessions: o.HWMaxSessions, Prefer: o.HWPrefer}).validate(); err != nil {
+		return err
 	}
 	if o.Preset != "" && !x264Presets[o.Preset] {
 		return fmt.Errorf("vod: Options.Transcode.Preset %q is not an x264 preset", o.Preset)
@@ -326,6 +353,7 @@ type Engine struct {
 	loopServer    *loopback.Server
 	segments      *store.Cache
 	transcodeCaps *TranscodeCapabilities
+	hw            *hwState // nil only when transcoding is off
 }
 
 // Handler returns the HTTP handler serving the library URL grammar
@@ -446,26 +474,56 @@ func attachmentsFromMKV(in []mkv.Attachment) []Attachment {
 // the transcode rows and the Transcode section. The rows are only added when
 // ffmpeg was detected and Options.Transcode was set, so an embedder that does
 // not want transcoding advertises exactly the remux matrix.
+// ErrTranscodeOff is returned by SetHardware when the engine was built without ffmpeg.
+var ErrTranscodeOff = errors.New("vod: transcoding is off")
+
+// SetHardware changes the hardware settings of a running engine. Streams that
+// start from now on use them; a stream keeps the encoder it began with. Changing
+// the device, or naming a backend the probe report does not list, runs a new
+// probe in the background, and until it ends streams choose from the old report.
+func (e *Engine) SetHardware(s HWSettings) error {
+	if e.hw == nil {
+		return ErrTranscodeOff
+	}
+	if err := s.validate(); err != nil {
+		return err
+	}
+	e.hw.configure(s)
+	return nil
+}
+
 func (e *Engine) Capabilities() Capabilities {
 	caps := CapabilityMatrix()
 	if e.transcodeCaps == nil {
 		return caps
 	}
-	caps.Entries = append(caps.Entries, transcodeEntries()...)
+	extra := e.hw.codecs()
+	caps.Entries = append(caps.Entries, transcodeEntries(extra)...)
 	sortCapabilityEntries(caps.Entries)
-	caps.Transcode = e.transcodeCaps
+	tc := *e.transcodeCaps
+	tc.VideoCodecs = append(append([]string{}, tc.VideoCodecs...), extra...)
+	tc.HDR = e.hw.toneMapAny()
+	tc.HWAccel = string(e.hw.active())
+	tc.HWBackends = e.hw.report()
+	caps.Transcode = &tc
 	return caps
 }
 
 // CanServe reports whether t can serve info, the same answer as the
 // package-level CanServe.
 func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error) {
-	return canServe(info, t, e.transcodeOn)
+	if err := e.checkCodec(t); err != nil {
+		return Verdict{}, err
+	}
+	return canServe(info, t, e.transcodeOn, e.hw.toneMapAny())
 }
 
 // Location returns the relative path of the manifest for id and t, the same
 // answer as the package-level Location.
 func (e *Engine) Location(id string, t Target) (string, error) {
+	if err := e.checkCodec(t); err != nil {
+		return "", err
+	}
 	return Location(id, t)
 }
 
@@ -491,6 +549,7 @@ func (e *Engine) Close() error {
 	var transcodeErr error
 	if e.transcode != nil {
 		ctx, cancel := context.WithTimeout(context.Background(), e.closeTimeout)
+		e.hw.close()
 		transcodeErr = e.transcode.Close(ctx)
 		cancel()
 	}
@@ -578,10 +637,11 @@ func New(opts Options) (*Engine, error) {
 		loopServer    *loopback.Server
 		segments      *store.Cache
 		transcodeCaps *TranscodeCapabilities
+		hwst          *hwState
 	)
 	if opts.Transcode.FFmpegPath != "" {
 		var err error
-		transcode, loopServer, segments, transcodeCaps, err = newTranscode(
+		transcode, loopServer, segments, transcodeCaps, hwst, err = newTranscode(
 			opts.Transcode, opts.IndexDB, dialect, logger, sink.transcodeInternal)
 		if err != nil {
 			return nil, err
@@ -615,6 +675,7 @@ func New(opts Options) (*Engine, error) {
 		loopServer:    loopServer,
 		segments:      segments,
 		transcodeCaps: transcodeCaps,
+		hw:            hwst,
 	}, nil
 }
 
@@ -633,35 +694,35 @@ const defaultTranscodeDir = "vod-transcode"
 // tier is the same handle the MKV index uses (plan T10).
 func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialect,
 	logger *slog.Logger, onEvent func(TranscodeEvent)) (
-	mgr *session.Manager, loop *loopback.Server, segments *store.Cache, caps *TranscodeCapabilities, err error,
+	mgr *session.Manager, loop *loopback.Server, segments *store.Cache, caps *TranscodeCapabilities, hwst *hwState, err error,
 ) {
 	path, err := exec.LookPath(o.FFmpegPath)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: ffmpeg %q: %w", o.FFmpegPath, err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("vod: transcode: ffmpeg %q: %w", o.FFmpegPath, err)
 	}
 	info, err := ffargs.Detect(context.Background(), path)
 	if err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
 	}
 	if err := info.Require(); err != nil {
-		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
 	}
 	// The static decodable set is what CanServe advertises; a binary without one
 	// of those decoders must not silently take transcode Targets it cannot run.
 	if missing := missingTranscodeDecoders(info); len(missing) > 0 {
-		return nil, nil, nil, nil, fmt.Errorf(
+		return nil, nil, nil, nil, nil, fmt.Errorf(
 			"vod: transcode: ffmpeg cannot decode %s, which the capability matrix advertises",
 			strings.Join(missing, ", "))
 	}
 
 	loop, err = loopback.New(logger)
 	if err != nil {
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	inits, err := newInitCache(indexDB, dialect, logger)
 	if err != nil {
 		_ = loop.Close()
-		return nil, nil, nil, nil, err
+		return nil, nil, nil, nil, nil, err
 	}
 	storage := string(o.Storage)
 	if storage == "" {
@@ -679,7 +740,11 @@ func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialec
 	})
 	if err != nil {
 		_ = loop.Close()
-		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+	}
+	hwst = newHWState(o.HWAccel, o.HWPrefer, o.HWDevice, o.HWMaxSessions, path, info, logger)
+	if hwst != nil {
+		hwst.decode = o.HWDecode == "on"
 	}
 	mgr, err = session.New(session.Config{
 		FFmpeg:         path,
@@ -692,6 +757,8 @@ func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialec
 		MaxAhead:       o.MaxAhead,
 		Threads:        o.Threads,
 		Preset:         o.Preset,
+		Policy:         policy.Choose,
+		PolicyBase:     hwst.policyBase,
 		Loopback:       loop,
 		Logger:         logger,
 		OnEvent: func(ev session.Event) {
@@ -699,14 +766,15 @@ func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialec
 		},
 	})
 	if err != nil {
+		hwst.close()
 		_ = segments.Close()
 		_ = loop.Close()
-		return nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
+		return nil, nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
 	}
 	logger.Info("transcode enabled",
 		"ffmpeg", info.Version, "storage", storage, "dir", workDir,
 		"max_concurrent", o.MaxConcurrent)
-	return mgr, loop, segments, transcodeCapabilitiesFor(info), nil
+	return mgr, loop, segments, transcodeCapabilitiesFor(info), hwst, nil
 }
 
 // newInitCache builds the transcode init cache: the memory tier always, the
@@ -735,10 +803,11 @@ func newInitCache(db *sql.DB, dialect indexstore.Dialect, logger *slog.Logger) (
 // public type stays free of internal types.
 func transcodeEventFromSession(ev session.Event) TranscodeEvent {
 	return TranscodeEvent{
-		Kind:   ev.Kind,
-		ID:     ev.ID,
-		Stream: ev.Stream,
-		RunID:  ev.RunID,
+		Kind:    ev.Kind,
+		ID:      ev.ID,
+		Stream:  ev.Stream,
+		Encoder: ev.Encoder,
+		RunID:   ev.RunID,
 		Spec: TranscodeSpec{
 			VideoCodec:    ev.Spec.VideoCodec,
 			MaxHeight:     ev.Spec.MaxHeight,
@@ -769,4 +838,17 @@ func indexStoreDialect(d IndexDialect) (indexstore.Dialect, error) {
 		return indexstore.Postgres, nil
 	}
 	return 0, fmt.Errorf("vod: Options.IndexDialect is required when IndexDB is set (got %q)", d)
+}
+
+// checkCodec refuses a HEVC or AV1 transcode the hardware cannot encode: these
+// codecs have no software encoder (backlog B8 P7), so they are offered only
+// when a probe passed them.
+func (e *Engine) checkCodec(t Target) error {
+	if t.Transcode == nil || !spec.FMP4Only(t.Transcode.VideoCodec) {
+		return nil
+	}
+	if slices.Contains(e.hw.codecs(), t.Transcode.VideoCodec) {
+		return nil
+	}
+	return fmt.Errorf("%w: no hardware encoder for %s", ErrUnsupportedFormat, t.Transcode.VideoCodec)
 }

@@ -4,7 +4,8 @@ A video-on-demand engine in Go: it serves HLS and DASH from MP4, MKV and WebM
 files by **remuxing** — the compressed frames are copied out of the source, never
 re-encoded. An optional transcode mode re-encodes to H.264/AAC HLS (MPEG-TS or
 fMP4) on demand, segment by segment, when a client cannot play the source. One
-process, no database, and no ffmpeg unless transcoding is enabled.
+process, no database unless you opt in to the persistent MKV index (`-index-db`),
+and no ffmpeg unless transcoding is enabled.
 
 It is both a CLI and an embeddable library (`github.com/kownip/vod`), sharing one
 code path. The output is byte-verified against the reference implementation

@@ -390,7 +390,7 @@ logged.
 ### Known limits
 
 - H.264 + AAC-LC stereo into HLS (MPEG-TS or fMP4) only. DASH, hardware
-  encoders, HDR tone mapping, audio-only transcode and an ABR ladder are not
+  encoders, HDR tone mapping and an ABR ladder are not
   supported yet (see `docs/backlog.md`).
 - HDR sources are refused with `hdr_tonemap_unsupported` (404), never silently
   washed out.

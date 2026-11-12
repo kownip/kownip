@@ -38,7 +38,7 @@ func TestParseTokenRejects(t *testing.T) {
 	bad := []string{
 		"qh0720r1",                     // leading zero in height
 		"qh720r1b0",                    // b0: burn-in is omitted, not zero
-		"qx720r1",                      // reserved codec letter
+		"qz720r1",                      // unknown codec letter
 		"qh720",                        // no r
 		"qh-1r1",                       // sign
 		"qh720r1b",                     // empty burn-in track
@@ -83,7 +83,7 @@ func TestValidate(t *testing.T) {
 	}
 	invalid := []Spec{
 		{},                                               // no codec
-		{VideoCodec: "hevc"},                             // not h264
+		{VideoCodec: "vp9"},                              // not an output codec
 		{VideoCodec: "h264", MaxHeight: -2},              // negative
 		{VideoCodec: "h264", MaxHeight: 143},             // below 144
 		{VideoCodec: "h264", MaxHeight: 721},             // odd
@@ -145,7 +145,7 @@ func TestLevelCodecsDefaultBitrate(t *testing.T) {
 		{2160, true, "avc1.640033,mp4a.40.2"},
 	}
 	for _, c := range codecs {
-		if got := CodecsAttr(c.h, c.audio); got != c.want {
+		if got := CodecsAttr("h264", c.h, c.audio); got != c.want {
 			t.Errorf("CodecsAttr(%d, %v) = %q, want %q", c.h, c.audio, got, c.want)
 		}
 	}
@@ -159,6 +159,32 @@ func TestLevelCodecsDefaultBitrate(t *testing.T) {
 	for _, c := range bitrates {
 		if got := DefaultBitrate(c.h); got != c.want {
 			t.Errorf("DefaultBitrate(%d) = %d, want %d", c.h, got, c.want)
+		}
+	}
+}
+
+func TestCodecTokens(t *testing.T) {
+	for _, c := range []struct{ codec, tok string }{
+		{"h264", "qh720r3000"}, {"hevc", "qx720r3000"}, {"av1", "qa1080r0b1"},
+	} {
+		got, err := ParseToken(c.tok)
+		if err != nil || got.VideoCodec != c.codec || got.Token() != c.tok {
+			t.Errorf("ParseToken(%q) = %+v, %v; token back %q", c.tok, got, err, got.Token())
+		}
+	}
+	if !FMP4Only("hevc") || !FMP4Only("av1") || FMP4Only("h264") {
+		t.Error("FMP4Only")
+	}
+	for _, c := range []struct {
+		codec string
+		h     int
+		want  string
+	}{
+		{"hevc", 1080, "hvc1.1.6.L123.B0,mp4a.40.2"}, {"hevc", 2160, "hvc1.1.6.L153.B0,mp4a.40.2"},
+		{"av1", 1080, "av01.0.08M.08,mp4a.40.2"}, {"av1", 2160, "av01.0.13M.08,mp4a.40.2"},
+	} {
+		if got := CodecsAttr(c.codec, c.h, true); got != c.want {
+			t.Errorf("CodecsAttr(%s, %d) = %q, want %q", c.codec, c.h, got, c.want)
 		}
 	}
 }

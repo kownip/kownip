@@ -1064,8 +1064,8 @@ func TestCanServeTranscodeUnavailable(t *testing.T) {
 // TestCanServeRemuxModeIsRemux: a remux verdict sets Mode remux on every served
 // track and leaves it empty on a refused one, and the matrix is version 6.
 func TestCanServeRemuxModeIsRemux(t *testing.T) {
-	if CapabilitiesVersion != 6 || CapabilityMatrix().Version != 6 {
-		t.Errorf("CapabilitiesVersion = %d, matrix version %d; want 6", CapabilitiesVersion, CapabilityMatrix().Version)
+	if CapabilitiesVersion != 7 || CapabilityMatrix().Version != 7 {
+		t.Errorf("CapabilitiesVersion = %d, matrix version %d; want 7", CapabilitiesVersion, CapabilityMatrix().Version)
 	}
 	subs := transcodeCorpus(t, "avc_aac_subs.mkv")
 	v, err := CanServe(subs, Target{Protocol: ProtocolHLS, Packager: PackagerMPEGTS})

@@ -69,6 +69,9 @@ func rewriteLegacyPath(escapedPath string) (string, bool) {
 }
 
 func main() {
+	if len(os.Args) > 1 && os.Args[1] == "hwtest" {
+		os.Exit(hwtestMain(os.Args[2:], os.Stdout, os.Stderr))
+	}
 	root := flag.String("root", "tests/corpus/files", "content root serving the source files")
 	listen := flag.String("listen", "127.0.0.1:8080", "listen address")
 	segmentDuration := flag.Uint64("segment-duration", 4000, "segment duration in milliseconds (vod_segment_duration)")
@@ -94,6 +97,12 @@ func main() {
 		"segment cache cap in bytes (0 = 4 GiB from disk, 512 MiB in memory)")
 	transcodeMax := flag.Int("transcode-max", 0,
 		"maximum concurrent ffmpeg processes (0 = unlimited)")
+	hwaccel := flag.String("hwaccel", "",
+		"hardware encoding: none, smart (probe, use when it works and is fast enough) or a backend name such as videotoolbox")
+	hwaccelDevice := flag.String("hwaccel-device", "", "device for the hardware backend, e.g. /dev/dri/renderD128 or a CUDA index (default: the backend's own)")
+	hwaccelDecode := flag.String("hwaccel-decode", "", "hardware decode: on or off (default on where supported)")
+	hwaccelMax := flag.Int("hwaccel-max", 0, "maximum concurrent hardware streams; more fall to software (0 = unlimited)")
+	hwaccelPrefer := flag.String("hwaccel-prefer", "", "efficiency (default: use hardware to save CPU) or speed (use whichever encoder measured fastest)")
 	logLevel := flag.String("log-level", "info",
 		"minimum level of vod's own log: debug, info, warn or error (debug logs every request)")
 	flag.Parse()
@@ -118,7 +127,7 @@ func main() {
 		defer db.Close()
 	}
 
-	transcode, err := transcodeOptions(*ffmpeg, *transcodeStorage, *transcodeDir, *transcodeCache, *transcodeMax)
+	transcode, err := transcodeOptions(*ffmpeg, *transcodeStorage, *transcodeDir, *transcodeCache, *transcodeMax, *hwaccel, *hwaccelDevice, *hwaccelDecode, *hwaccelMax, *hwaccelPrefer)
 	if err != nil {
 		logger.Fatalf("%v", err)
 	}
@@ -224,12 +233,17 @@ func openIndexDB(path string) (*sql.DB, error) {
 // alone is a complete configuration with the documented defaults. A bare name
 // is resolved through PATH and a path is checked here, so a typo fails at
 // startup rather than on the first play.
-func transcodeOptions(ffmpeg, storage, dir string, cacheBytes int64, maxConcurrent int) (vod.TranscodeOptions, error) {
+func transcodeOptions(ffmpeg, storage, dir string, cacheBytes int64, maxConcurrent int, hwaccel, hwaccelDevice, hwaccelDecode string, hwaccelMax int, hwaccelPrefer string) (vod.TranscodeOptions, error) {
 	o := vod.TranscodeOptions{
 		Storage:       vod.Storage(storage),
 		WorkDir:       dir,
 		CacheBytes:    cacheBytes,
 		MaxConcurrent: maxConcurrent,
+		HWAccel:       hwaccel,
+		HWDevice:      hwaccelDevice,
+		HWDecode:      hwaccelDecode,
+		HWMaxSessions: hwaccelMax,
+		HWPrefer:      hwaccelPrefer,
 	}
 	if ffmpeg == "" {
 		return o, nil

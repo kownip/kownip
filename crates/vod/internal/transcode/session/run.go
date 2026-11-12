@@ -88,10 +88,17 @@ func (m *Manager) stopLocked(r *run, reason string) {
 }
 
 // pauseLocked suspends a run that is too far ahead. Where pausing is not
-// possible (Windows), the run is stopped instead, and a later request starts a
+// possible (Windows) or safe (hardware encoders), the run is stopped instead, and a later request starts a
 // new run at the first missing segment (plan D12).
 func (m *Manager) pauseLocked(r *run) {
 	if r.paused {
+		return
+	}
+	if r.s.key.Encoder.Hardware() {
+		// Measured 2026-11-11: a VideoToolbox session does not survive a long
+		// SIGSTOP (encode error -17691 after 120 s), so a hardware run is
+		// stopped like on Windows and a later request restarts it (plan D12).
+		m.stopLocked(r, reasonAhead)
 		return
 	}
 	if err := r.proc.Pause(); err != nil {

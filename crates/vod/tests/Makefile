@@ -28,6 +28,7 @@
 #   make check-real           the real-world 1-min fixture (1080p, 2x FLAC, MKV)
 #   make scoreboard           how good is the port right now, on the L0-L5 ladder (H6)
 #   make check-transcode      B6 transcode gate: TG2-TG6 with a real ffmpeg (slow)
+#   make check-transcode-hw HW=<backend>   B8 gate HG3: the same gate with a hardware backend forced (fails if absent)
 #   make record-parity / check-parity   every request shape vs the reference (128 probes)
 #   make clean
 
@@ -38,6 +39,7 @@ VOD_CORPUS_CACHE ?= $(HOME)/.cache/kownip-vod/corpus
 CORPUS_SCRIPT := $(HERE)/corpus/corpus_cache.sh
 ORACLE     := $(HERE)/oracle/ffmpeg
 PORT       ?= 18080
+HWTIMEOUT  ?= 20m
 REF_PORT   ?= 8001
 REF_MKV_PORT ?= 8002
 PYTHON     ?= python3
@@ -53,7 +55,7 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
         reference reference-mkv check-reference check-reference-mkv \
-        ci ci-guard ci-go go-test check-transcode \
+        ci ci-guard ci-go go-test check-transcode check-transcode-hw \
         scoreboard scoreboard-json scoreboard-baseline
 
 help:
@@ -239,7 +241,18 @@ go-test:
 check-transcode:
 	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
 		echo "check-transcode: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
-	@cd $(HERE)/.. && VOD_TRANSCODE_LONG=1 go test -count=1 -v -run Transcode -timeout 20m ./tests/api/...
+	@cd $(HERE)/.. && VOD_TRANSCODE_LONG=1 go test -count=1 -v -run Transcode -timeout $(HWTIMEOUT) ./tests/api/...
+
+# B8 hardware gate (HG3): the transcode gate with HW=<backend> forced. The run
+# fails, and does not skip, when the backend is missing or fails its probe, and
+# the probe's own grid check runs first. HWDECODE=on runs it in full mode
+# (decode and scale on the device too).
+check-transcode-hw:
+	@test -n "$(HW)" || { echo "check-transcode-hw: set HW=<backend>, e.g. HW=videotoolbox"; exit 2; }
+	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
+		echo "check-transcode-hw: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
+	@cd $(HERE)/.. && VOD_HW=$(HW) go test -count=1 -v -run TestRealBackend ./internal/transcode/hw/
+	@cd $(HERE)/.. && VOD_HW=$(HW) VOD_HW_DECODE=$(HWDECODE) VOD_TRANSCODE_LONG=1 go test -count=1 -v -run Transcode -timeout $(HWTIMEOUT) ./tests/api/...
 
 # Subtitles (harness gap H2). The reference serves subtitles as SIDE-FILE assets:
 # a .vtt is segmentable like media (index.m3u8 with .vtt segments, and a DASH

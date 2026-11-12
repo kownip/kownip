@@ -22,7 +22,7 @@ const BaseOffsetMS = 10000
 // Spec is a transcode request. The zero value is not valid: VideoCodec must be
 // set.
 type Spec struct {
-	VideoCodec    string // "h264"
+	VideoCodec    string // "h264", or "hevc" and "av1" (hardware encoders, fMP4 only; backlog B8 P7)
 	MaxHeight     int    // 0 keeps the source height
 	MaxBitrateBPS uint64 // 0 picks DefaultBitrate for the output height
 	BurnSubtitle  int    // Track.Number of an image subtitle; 0 burns nothing
@@ -31,8 +31,8 @@ type Spec struct {
 // Validate reports whether s can be run and named. Token and ParseToken rely on
 // it: a value that Validate rejects must not produce a URL.
 func (s Spec) Validate() error {
-	if s.VideoCodec != "h264" {
-		return fmt.Errorf("spec: video codec %q: only h264 is supported", s.VideoCodec)
+	if _, ok := codecLetter(s.VideoCodec); !ok {
+		return fmt.Errorf("spec: video codec %q: want h264, hevc or av1", s.VideoCodec)
 	}
 	// Even, because the scaler and the 4:2:0 chroma planes need it. The bounds
 	// are the ones in plan §4.1.
@@ -51,13 +51,42 @@ func (s Spec) Validate() error {
 	return nil
 }
 
+// codecLetter is the letter after q in the token: h for h264 (so every v1 URL
+// is unchanged), x for hevc and a for av1.
+func codecLetter(c string) (byte, bool) {
+	switch c {
+	case "h264":
+		return 'h', true
+	case "hevc":
+		return 'x', true
+	case "av1":
+		return 'a', true
+	}
+	return 0, false
+}
+
+func codecOfLetter(b byte) (string, bool) {
+	switch b {
+	case 'h':
+		return "h264", true
+	case 'x':
+		return "hevc", true
+	case 'a':
+		return "av1", true
+	}
+	return "", false
+}
+
+// FMP4Only reports whether the codec can only be delivered in fMP4 segments:
+// HEVC and AV1 in MPEG-TS are not what players expect.
+func FMP4Only(codec string) bool { return codec != "h264" }
+
 // Token returns the canonical URL token without the leading dash, for example
 // "qh720r3000" or "qh1080r0b1". It does not validate; ParseToken rejects what
 // Validate rejects.
 func (s Spec) Token() string {
-	// "h" is the only codec letter in v1. Other letters are reserved, so the
-	// codec is not written from VideoCodec and Validate guards the value.
-	tok := fmt.Sprintf("qh%dr%d", s.MaxHeight, s.MaxBitrateBPS/1000)
+	l, _ := codecLetter(s.VideoCodec) // Validate guards the value
+	tok := fmt.Sprintf("q%c%dr%d", l, s.MaxHeight, s.MaxBitrateBPS/1000)
 	if s.BurnSubtitle != 0 {
 		tok += "b" + strconv.Itoa(s.BurnSubtitle)
 	}
@@ -71,7 +100,8 @@ func ParseToken(tok string) (Spec, error) {
 	if len(tok) < 2 || tok[0] != 'q' {
 		return Spec{}, fmt.Errorf("spec: token %q: want q<c><H>r<K>[b<B>]", tok)
 	}
-	if tok[1] != 'h' {
+	codec, ok := codecOfLetter(tok[1])
+	if !ok {
 		return Spec{}, fmt.Errorf("spec: token %q: codec letter %c is not supported", tok, tok[1])
 	}
 	hPart, rest, ok := strings.Cut(tok[2:], "r")
@@ -88,7 +118,7 @@ func ParseToken(tok string) (Spec, error) {
 	if err != nil {
 		return Spec{}, fmt.Errorf("spec: token %q: bitrate: %w", tok, err)
 	}
-	s := Spec{VideoCodec: "h264", MaxHeight: int(h), MaxBitrateBPS: k * 1000}
+	s := Spec{VideoCodec: codec, MaxHeight: int(h), MaxBitrateBPS: k * 1000}
 	if hasB {
 		b, err := parseCanonical(bPart, strconv.IntSize)
 		if err != nil {
@@ -144,13 +174,30 @@ func Level(h int) string {
 	return "5.1"
 }
 
-// CodecsAttr returns the RFC 6381 CODECS value for the video of output height h
-// and, when audio is true, the AAC-LC audio. The profile is High (0x64); the
-// level byte is 0x29 for 4.1 and 0x33 for 5.1.
-func CodecsAttr(h int, audio bool) string {
-	v := "avc1.640029"
-	if Level(h) == "5.1" {
-		v = "avc1.640033"
+// CodecsAttr returns the RFC 6381 CODECS value for the video of codec and
+// output height h and, when audio is true, the AAC-LC audio. H.264 is High
+// (0x64) at level 4.1 (0x29) or 5.1 (0x33). HEVC is Main (profile 1) at level
+// 4.1 (L123) or 5.1 (L153), written with the hvc1 tag the encoder profile
+// sets. AV1 is Main profile 8-bit at level 4.1 (index 08) or 5.1 (index 13).
+func CodecsAttr(codec string, h int, audio bool) string {
+	big := Level(h) == "5.1"
+	var v string
+	switch codec {
+	case "hevc":
+		v = "hvc1.1.6.L123.B0"
+		if big {
+			v = "hvc1.1.6.L153.B0"
+		}
+	case "av1":
+		v = "av01.0.08M.08"
+		if big {
+			v = "av01.0.13M.08"
+		}
+	default:
+		v = "avc1.640029"
+		if big {
+			v = "avc1.640033"
+		}
 	}
 	if audio {
 		v += ",mp4a.40.2"
