@@ -75,6 +75,44 @@ func (i Info) Require() error {
 	return nil
 }
 
+// audioDecoders maps a container codec name to the ffmpeg decoder names that
+// can read it. Most share the codec's name; DTS is "dca" in ffmpeg, and several
+// codecs have a float or external-library twin.
+var audioDecoders = map[string][]string{
+	"aac":    {"aac", "aac_fixed"},
+	"ac3":    {"ac3", "ac3_fixed"},
+	"eac3":   {"eac3"},
+	"dts":    {"dca"},
+	"truehd": {"truehd"},
+	"opus":   {"opus", "libopus"},
+	"vorbis": {"vorbis", "libvorbis"},
+	"mp3":    {"mp3", "mp3float"},
+	"mp2":    {"mp2", "mp2float"},
+}
+
+// CanDecodeAudio reports whether the installed ffmpeg has a decoder for the
+// container audio codec name (for example "eac3", "dts"). A codec this table
+// does not list is looked up under its own name, which is right for flac, alac
+// and the pcm family.
+func (i Info) CanDecodeAudio(codec string) bool {
+	names, ok := audioDecoders[codec]
+	if !ok {
+		names = []string{codec}
+	}
+	for _, n := range names {
+		if i.Decoders[n] {
+			return true
+		}
+	}
+	return false
+}
+
+// CanEncodeAudio reports whether the installed ffmpeg has the encoder an
+// AudioSpec codec ("aac" or "eac3") is written with.
+func (i Info) CanEncodeAudio(codec string) bool {
+	return i.Encoders[codec]
+}
+
 func output(ctx context.Context, ffmpeg string, arg string) (string, error) {
 	out, err := exec.CommandContext(ctx, ffmpeg, "-hide_banner", arg).Output()
 	if err != nil {

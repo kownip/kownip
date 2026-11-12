@@ -2,7 +2,10 @@ package vod
 
 import (
 	"errors"
+	"strings"
 	"testing"
+
+	"github.com/kownip/vod/internal/transcode/ffargs"
 )
 
 // dtsFile: h264 video, a default DTS audio track (1), a TrueHD track (2), an
@@ -138,5 +141,95 @@ func TestLocationAudioTranscode(t *testing.T) {
 	both.Transcode = &TranscodeSpec{VideoCodec: "h264"}
 	if _, err := Location("f1", both); err == nil {
 		t.Error("Transcode and AudioTranscode together: error = nil")
+	}
+}
+
+// eac3File is the triggering file of backlog B7's E-AC-3 follow-up: 4K HEVC with
+// an E-AC-3 5.1 track, which a Chromium player cannot decode.
+func eac3File() *MediaInfo {
+	return &MediaInfo{Container: "matroska", Tracks: []Track{
+		{Index: 0, Number: 1, Type: TrackVideo, CodecName: "hevc", Default: true, Video: &VideoInfo{Width: 3840, Height: 2160}},
+		{Index: 1, Number: 1, Type: TrackAudio, CodecName: "eac3", Default: true, Audio: &AudioInfo{Channels: 6}},
+	}}
+}
+
+// TestCanServeAudioTranscodeEAC3: an E-AC-3 source is converted to AAC while the
+// HEVC stays on the remux path; the same file without AudioTranscode is a plain
+// remux verdict that does not mention the converted audio.
+func TestCanServeAudioTranscodeEAC3(t *testing.T) {
+	v, err := CanServe(eac3File(), audioTarget(1, 0))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if !v.OK || v.Mode != ModeTranscode {
+		t.Fatalf("OK = %v, Mode = %q; want OK true, Mode transcode: %+v", v.OK, v.Mode, v.Tracks)
+	}
+	want := []TrackVerdict{{Index: 0, Served: true, Mode: ModeRemux}, {Index: 1, Served: true, Mode: ModeTranscode}}
+	for i, w := range want {
+		if v.Tracks[i] != w {
+			t.Errorf("track %d = %+v, want %+v", i, v.Tracks[i], w)
+		}
+	}
+}
+
+// fakeFFmpegInfo is a Detect result with exactly the named components.
+func fakeFFmpegInfo(decoders, encoders []string) *ffargs.Info {
+	set := func(names []string) map[string]bool {
+		m := map[string]bool{}
+		for _, n := range names {
+			m[n] = true
+		}
+		return m
+	}
+	return &ffargs.Info{Decoders: set(decoders), Encoders: set(encoders)}
+}
+
+// TestCanServeAudioTranscodeFFmpegComponents: an ffmpeg without the E-AC-3
+// decoder or the AAC encoder refuses the conversion as transcode_unavailable,
+// with the video still reported as a remux. The refusal is the verdict, not an
+// error, and OK is false so a caller cannot fall through to an E-AC-3 remux.
+func TestCanServeAudioTranscodeFFmpegComponents(t *testing.T) {
+	for name, tc := range map[string]struct {
+		ff     *ffargs.Info
+		wantOK bool
+	}{
+		"complete":       {fakeFFmpegInfo([]string{"eac3"}, []string{"aac"}), true},
+		"no eac3 decode": {fakeFFmpegInfo([]string{"ac3", "aac"}, []string{"aac"}), false},
+		"no aac encode":  {fakeFFmpegInfo([]string{"eac3"}, []string{"libx264"}), false},
+	} {
+		t.Run(name, func(t *testing.T) {
+			v, err := canServe(eac3File(), audioTarget(1, 0), true, false, tc.ff)
+			if err != nil {
+				t.Fatal(err)
+			}
+			if v.OK != tc.wantOK {
+				t.Fatalf("OK = %v, want %v: %+v", v.OK, tc.wantOK, v.Tracks)
+			}
+			if tc.wantOK {
+				return
+			}
+			if v.Tracks[1].Served || v.Tracks[1].Reason != ReasonTranscodeUnavailable || v.Tracks[0].Mode != ModeRemux {
+				t.Errorf("tracks = %+v, want audio refused as transcode_unavailable, video remux", v.Tracks)
+			}
+		})
+	}
+
+	// An eac3 output needs the eac3 encoder.
+	tg := audioTarget(1, 0)
+	tg.AudioTranscode.Codec = "eac3"
+	if v, _ := canServe(eac3File(), tg, true, false, fakeFFmpegInfo([]string{"eac3"}, []string{"aac"})); v.OK {
+		t.Error("eac3 output without the eac3 encoder: OK = true, want refused")
+	}
+	// DTS is "dca" to ffmpeg.
+	if v, _ := canServe(dtsFile(), audioTarget(1, 0), true, false, fakeFFmpegInfo([]string{"dca"}, []string{"aac"})); !v.OK {
+		t.Error("dts with the dca decoder: OK = false, want served")
+	}
+}
+
+func TestAudioInputCodecs(t *testing.T) {
+	info := ffargs.Info{Decoders: map[string]bool{"eac3": true, "dca": true, "aac": true}}
+	got := strings.Join(audioInputCodecs(info), ",")
+	if got != "aac,dts,eac3" {
+		t.Errorf("audioInputCodecs = %s, want aac,dts,eac3", got)
 	}
 }

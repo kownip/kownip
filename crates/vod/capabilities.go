@@ -121,6 +121,7 @@ func transcodeCapabilitiesFor(info ffargs.Info) *TranscodeCapabilities {
 		VideoCodecs: []string{"h264"},
 		AudioCodecs: []string{"aac"},
 		AudioOnly:   audioOnlyCodecs(info),
+		AudioInputs: audioInputCodecs(info),
 		BurnIn:      []string{"pgs", "vobsub"},
 		MaxHeight:   2160,
 		HDR:         false,
@@ -137,6 +138,19 @@ func audioOnlyCodecs(info ffargs.Info) []string {
 	if info.Encoders["eac3"] {
 		out = append(out, "eac3")
 	}
+	return out
+}
+
+// audioInputCodecs are the source audio codecs AudioTranscode accepts on this
+// build: the static set, narrowed to what the detected ffmpeg can decode.
+func audioInputCodecs(info ffargs.Info) []string {
+	var out []string
+	for name := range audioConvertInputs {
+		if info.CanDecodeAudio(name) {
+			out = append(out, name)
+		}
+	}
+	sort.Strings(out)
 	return out
 }
 
@@ -175,13 +189,15 @@ func missingTranscodeDecoders(info ffargs.Info) []string {
 //
 // A Target with Transcode set is decided by canServeTranscode (plan §4.4).
 func CanServe(info *MediaInfo, t Target) (Verdict, error) {
-	return canServe(info, t, true, false)
+	return canServe(info, t, true, false, nil)
 }
 
 // canServe is CanServe with the engine's transcode availability made explicit.
 // On an engine without ffmpeg every transcode Target is refused with
-// transcode_unavailable; remux answers do not depend on it.
-func canServe(info *MediaInfo, t Target, transcodeOn, hdrOK bool) (Verdict, error) {
+// transcode_unavailable; remux answers do not depend on it. ff is what that
+// ffmpeg reported about itself; nil means "assume it has every component the
+// static tables name", which is what the package-level CanServe answers.
+func canServe(info *MediaInfo, t Target, transcodeOn, hdrOK bool, ff *ffargs.Info) (Verdict, error) {
 	if info == nil {
 		return Verdict{}, errors.New("vod: nil MediaInfo")
 	}
@@ -207,7 +223,7 @@ func canServe(info *MediaInfo, t Target, transcodeOn, hdrOK bool) (Verdict, erro
 		return canServeTranscode(info, t, transcodeOn, hdrOK)
 	}
 	if t.AudioTranscode != nil {
-		return canServeAudioTranscode(info, t, transcodeOn)
+		return canServeAudioTranscode(info, t, transcodeOn, ff)
 	}
 
 	hasAV := false
@@ -361,7 +377,11 @@ var errAudioAndVideoTranscode = errors.New("vod: a target cannot set both Transc
 // The selected audio is converted (Mode transcode); video and subtitles follow
 // the remux rules for the target, and the other audio tracks are not_selected,
 // because the manifest carries only the converted rendition.
-func canServeAudioTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdict, error) {
+//
+// A converted track is served only when this ffmpeg can decode its codec and
+// write the requested one; otherwise it is refused as transcode_unavailable, so
+// the caller sees a refusal and never an incompatible remux in its place.
+func canServeAudioTranscode(info *MediaInfo, t Target, transcodeOn bool, ff *ffargs.Info) (Verdict, error) {
 	if err := checkAudioTranscodeTarget(t); err != nil {
 		return Verdict{}, err
 	}
@@ -393,6 +413,8 @@ func canServeAudioTranscode(info *MediaInfo, t Target, transcodeOn bool) (Verdic
 				reason = ReasonTranscodeUnavailable
 			case !audioConvertInputs[tr.CodecName]:
 				reason = ReasonCodecUnsupportedForTarget
+			case ff != nil && !(ff.CanDecodeAudio(tr.CodecName) && ff.CanEncodeAudio(t.AudioTranscode.Codec)):
+				reason = ReasonTranscodeUnavailable
 			default:
 				served = true
 			}

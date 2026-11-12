@@ -450,6 +450,42 @@ Plan, in slices (each lands with its tests; the remux goldens do not change):
   init must be); gapless joins are not yet proven with a mid-stream restart; the init cache and fingerprint logic may assume
   video.
 
+**E-AC-3 client compatibility follow-up (2026-11-11).** Add a real E-AC-3 input to the audio-only transcode coverage.
+The triggering case is a 4K HDR HEVC file with E-AC-3 5.1 Atmos audio and a client whose profile excludes E-AC-3 but
+accepts AAC. In a Chromium-based player, moss returned an E-AC-3 remux after its full-transcode attempt was refused;
+HLS.js rejected the manifest. Vod's ability to package E-AC-3 does not mean that the client can decode it. Safari also
+failed on this fixture through a master playlist, but the cause of that separate failure has not been established.
+
+- **Gate (written first)**: (a) with a real E-AC-3 source, verify `CanServe` and an end-to-end HLS audio-only transcode
+  to AAC, including the served master, init and media segments; probe and decode the result and confirm the video is
+  remuxed rather than re-encoded; (b) cover supported channel handling, seek and a mid-stream restart, checking audio
+  continuity under B7's existing timestamp gate; (c) exercise E-AC-3 decoder and AAC encoder unavailability and return a
+  clear refusal;
+  (d) verify actual playback with a client that excludes E-AC-3, recording its profile and result; and (e) pass
+  `make -C tests ci` with the required remux goldens intact. Check the current implementation before choosing fixtures or
+  changing the existing B7 gates.
+- **Moss integration boundary**: vod supplies the audio-only capability and verdict; moss owns client-profile selection.
+  Coordinate a moss regression for both successful AAC selection and an unavailable/refused transcode. Moss must not
+  silently return E-AC-3 to a client that excluded it. Do not assume the full-video HDR transcode path is available.
+
+Status 2026-11-11 (E-AC-3 follow-up): gate (a) and (b) are covered by `internal/httpx/server/audio_transcode_eac3_test.go`
+(HEVC + E-AC-3 5.1 generated with ffmpeg: master has hvc1 and mp4a.40.2 and no ec-3; served init and segments probe as AAC
+with 6, 2 and 1 channels and decode clean; the video variant's packets equal the source's; a run restarted at segment 2 has
+an init identical to the run from 0 and joins within one AAC frame). Gate (c): `Engine.CanServe` now refuses an audio
+conversion as `transcode_unavailable` when the detected ffmpeg lacks the source decoder (`ffargs.Info.CanDecodeAudio`, DTS
+is `dca`) or the output encoder; `TranscodeCapabilities.AudioInputs` lists what the build can decode. Moss: `selection`
+tries an audio-only AAC target when the profile excludes the selected audio but takes the video, then the full transcode,
+and returns `cannot_play` instead of a remux of audio the profile excluded (moss tests in `selection` and `start`).
+Not met: gate (d), playback in a real client that excludes E-AC-3 (nobody has run HLS.js or Chromium on this yet); the
+separate Safari failure on this fixture is still unexplained. Requesting more channels than the source has is not refused.
+
+Follow-up gaps found 2026-11-12 (audit of other codecs; each needs its gate written first): (i) only AC-3 and E-AC-3
+sources have a real-ffmpeg audio-only test; DTS, TrueHD, FLAC, Opus, Vorbis, MP3 and PCM are covered by the static table
+and fake-ffmpeg unit tests only, and DTS decoder naming (`dca`) is unit-tested only; (ii) both real tests use MP4, while
+the triggering file is probably MKV and `handleAudioTranscodeMaster` has an MKV branch (`hls.TrackFromMediaInfo`) with
+no end-to-end coverage; (iii) video is never audio-converted for non-AAC outputs, and the `eac3` output codec has no
+real-ffmpeg test. Moss-side gaps are in `moss/docs/BACKLOG.md`, "Playback selection".
+
 ### B8. Hardware acceleration (decided 2026-11-10; design in `docs/plans/b8-hardware-acceleration.md`)
 
 Encode on the GPU or SoC of the host through ffmpeg, without relaxing the segment grid (B6 D4, TG3). Off by default;

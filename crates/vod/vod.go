@@ -346,6 +346,10 @@ type Engine struct {
 	// transcode Target is refused with transcode_unavailable and a -q URL is a
 	// 404.
 	transcodeOn bool
+	// ffmpeg is what the detected binary reports (decoders, encoders); nil
+	// unless transcoding is on. CanServe uses it to refuse an audio conversion
+	// the binary cannot run.
+	ffmpeg *ffargs.Info
 	// transcode is nil unless transcoding is on. Close releases these in the
 	// order the plan fixes (§7.7): manager first, then the loopback listener,
 	// then the segment cache.
@@ -515,7 +519,7 @@ func (e *Engine) CanServe(info *MediaInfo, t Target) (Verdict, error) {
 	if err := e.checkCodec(t); err != nil {
 		return Verdict{}, err
 	}
-	return canServe(info, t, e.transcodeOn, e.hw.toneMapAny())
+	return canServe(info, t, e.transcodeOn, e.hw.toneMapAny(), e.ffmpeg)
 }
 
 // Location returns the relative path of the manifest for id and t, the same
@@ -638,11 +642,13 @@ func New(opts Options) (*Engine, error) {
 		segments      *store.Cache
 		transcodeCaps *TranscodeCapabilities
 		hwst          *hwState
+		ffInfo        *ffargs.Info
 	)
 	if opts.Transcode.FFmpegPath != "" {
 		var err error
+		ffInfo = new(ffargs.Info)
 		transcode, loopServer, segments, transcodeCaps, hwst, err = newTranscode(
-			opts.Transcode, opts.IndexDB, dialect, logger, sink.transcodeInternal)
+			opts.Transcode, opts.IndexDB, dialect, logger, sink.transcodeInternal, ffInfo)
 		if err != nil {
 			return nil, err
 		}
@@ -671,6 +677,7 @@ func New(opts Options) (*Engine, error) {
 		logger:        logger,
 		closeTimeout:  closeTimeout,
 		transcodeOn:   transcode != nil,
+		ffmpeg:        ffInfo,
 		transcode:     transcode,
 		loopServer:    loopServer,
 		segments:      segments,
@@ -693,7 +700,7 @@ const defaultTranscodeDir = "vod-transcode"
 // (dialect is only meaningful when indexDB is set): the init cache's database
 // tier is the same handle the MKV index uses (plan T10).
 func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialect,
-	logger *slog.Logger, onEvent func(TranscodeEvent)) (
+	logger *slog.Logger, onEvent func(TranscodeEvent), ffOut *ffargs.Info) (
 	mgr *session.Manager, loop *loopback.Server, segments *store.Cache, caps *TranscodeCapabilities, hwst *hwState, err error,
 ) {
 	path, err := exec.LookPath(o.FFmpegPath)
@@ -707,6 +714,7 @@ func newTranscode(o TranscodeOptions, indexDB *sql.DB, dialect indexstore.Dialec
 	if err := info.Require(); err != nil {
 		return nil, nil, nil, nil, nil, fmt.Errorf("vod: transcode: %w", err)
 	}
+	*ffOut = info
 	// The static decodable set is what CanServe advertises; a binary without one
 	// of those decoders must not silently take transcode Targets it cannot run.
 	if missing := missingTranscodeDecoders(info); len(missing) > 0 {

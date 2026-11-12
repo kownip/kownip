@@ -60,3 +60,21 @@ func TestNamesWithoutSeparator(t *testing.T) {
 		t.Errorf("names = %v", g)
 	}
 }
+
+func TestInfoAudioComponents(t *testing.T) {
+	info := Info{
+		Decoders: map[string]bool{"eac3": true, "dca": true, "flac": true, "mp3float": true},
+		Encoders: map[string]bool{"aac": true},
+	}
+	for codec, want := range map[string]bool{
+		"eac3": true, "dts": true, "flac": true, "mp3": true, // dts is "dca"; mp3 is "mp3float" here
+		"ac3": false, "truehd": false, "wmapro": false,
+	} {
+		if got := info.CanDecodeAudio(codec); got != want {
+			t.Errorf("CanDecodeAudio(%q) = %v, want %v", codec, got, want)
+		}
+	}
+	if !info.CanEncodeAudio("aac") || info.CanEncodeAudio("eac3") {
+		t.Errorf("CanEncodeAudio: aac = %v, eac3 = %v; want true, false", info.CanEncodeAudio("aac"), info.CanEncodeAudio("eac3"))
+	}
+}

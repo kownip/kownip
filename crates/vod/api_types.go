@@ -302,10 +302,15 @@ type TranscodeCapabilities struct {
 	// AudioOnly lists the codecs Target.AudioTranscode can convert a track to,
 	// on the same Targets: the audio is converted and the video is remuxed.
 	AudioOnly []string `json:"audio_only,omitempty"`
-	BurnIn    []string `json:"burn_in"`    // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
-	MaxHeight int      `json:"max_height"` // 2160
-	HDR       bool     `json:"hdr"`        // false: HDR sources are refused
-	HWAccel   string   `json:"hwaccel"`    // the backend new streams use; "" = software
+	// AudioInputs lists the source audio codecs (container names such as
+	// "eac3" or "dts") that AudioOnly can convert on this build: those the
+	// installed ffmpeg can decode. A track in another codec is refused as
+	// transcode_unavailable or codec_unsupported_for_target.
+	AudioInputs []string `json:"audio_inputs,omitempty"`
+	BurnIn      []string `json:"burn_in"`    // subtitle formats that can be burned in, e.g. ["pgs", "vobsub"]
+	MaxHeight   int      `json:"max_height"` // 2160
+	HDR         bool     `json:"hdr"`        // false: HDR sources are refused
+	HWAccel     string   `json:"hwaccel"`    // the backend new streams use; "" = software
 	// HWBackends is the hardware probe report (backlog B8); empty until the
 	// background probe has finished or when hardware encoding is off.
 	HWBackends []HWBackendStatus `json:"hw_backends,omitempty"`
