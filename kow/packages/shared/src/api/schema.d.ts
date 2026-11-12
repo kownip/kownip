@@ -3346,7 +3346,15 @@ export interface components {
             packagers: ("mpegts" | "fmp4" | "webm")[];
             video_codecs: string[];
             audio_codecs: string[];
+            /**
+             * @description The widest picture the client can decode; 0 or absent means no
+             *     limit. Treated as a hard limit, like `video_codecs`: a selected
+             *     video wider than this is downscaled by a transcode
+             *     (`transcode_reason: resolution`), and if no transcode is
+             *     available the start is refused with `cannot_play`.
+             */
             max_width?: number;
+            /** @description The tallest picture the client can decode. Same rules as `max_width`. */
             max_height?: number;
             subtitle_formats?: string[];
         };
@@ -3434,11 +3442,14 @@ export interface components {
             mode: "remux" | "transcode";
             /**
              * @description Why moss chose to transcode. Present only when `mode` is
-             *     `transcode`. `burn_subtitle` wins over `quality` when both are
-             *     requested.
+             *     `transcode`. `codec_unsupported`: a selected track's codec is
+             *     outside the client's profile. `resolution`: only the video's size
+             *     is over the profile's `max_width` or `max_height`; a codec problem
+             *     on any track reports `codec_unsupported` instead. `burn_subtitle`
+             *     wins over `quality` when both are requested.
              * @enum {string}
              */
-            transcode_reason?: "codec_unsupported" | "quality" | "burn_subtitle";
+            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
             /** @description Signed, relative to the server origin. Open it as it is. */
             url: string;
             /** Format: date-time */
@@ -3654,7 +3665,7 @@ export interface components {
              * @description Present only when `mode` is `transcode`.
              * @enum {string}
              */
-            transcode_reason?: "codec_unsupported" | "quality" | "burn_subtitle";
+            transcode_reason?: "codec_unsupported" | "resolution" | "quality" | "burn_subtitle";
             /**
              * @description The protocol the playback was started with.
              * @enum {string}

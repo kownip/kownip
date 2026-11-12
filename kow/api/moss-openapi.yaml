@@ -4890,8 +4890,21 @@ components:
         audio_codecs:
           type: array
           items: { type: string }
-        max_width: { type: integer, minimum: 0, maximum: 16384 }
-        max_height: { type: integer, minimum: 0, maximum: 16384 }
+        max_width:
+          type: integer
+          minimum: 0
+          maximum: 16384
+          description: |
+            The widest picture the client can decode; 0 or absent means no
+            limit. Treated as a hard limit, like `video_codecs`: a selected
+            video wider than this is downscaled by a transcode
+            (`transcode_reason: resolution`), and if no transcode is
+            available the start is refused with `cannot_play`.
+        max_height:
+          type: integer
+          minimum: 0
+          maximum: 16384
+          description: The tallest picture the client can decode. Same rules as `max_width`.
         subtitle_formats:
           type: array
           items: { type: string }
@@ -5006,11 +5019,14 @@ components:
           description: How the stream is produced.
         transcode_reason:
           type: string
-          enum: [codec_unsupported, quality, burn_subtitle]
+          enum: [codec_unsupported, resolution, quality, burn_subtitle]
           description: |
             Why moss chose to transcode. Present only when `mode` is
-            `transcode`. `burn_subtitle` wins over `quality` when both are
-            requested.
+            `transcode`. `codec_unsupported`: a selected track's codec is
+            outside the client's profile. `resolution`: only the video's size
+            is over the profile's `max_width` or `max_height`; a codec problem
+            on any track reports `codec_unsupported` instead. `burn_subtitle`
+            wins over `quality` when both are requested.
         url:
           type: string
           description: Signed, relative to the server origin. Open it as it is.
@@ -5244,7 +5260,7 @@ components:
           description: "`remux` is shown as direct play."
         transcode_reason:
           type: string
-          enum: [codec_unsupported, quality, burn_subtitle]
+          enum: [codec_unsupported, resolution, quality, burn_subtitle]
           description: Present only when `mode` is `transcode`.
         protocol:
           type: string
