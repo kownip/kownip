@@ -595,7 +595,7 @@ func codecListAllows(list []string, names ...string) bool {
 	for _, a := range list {
 		a = strings.ToLower(strings.TrimSpace(a))
 		for _, n := range names {
-			if a == n {
+			if a == n || (codecFamily(a) != "" && codecFamily(a) == codecFamily(n) && !codecDetailed(a)) {
 				return true
 			}
 		}
@@ -1009,8 +1009,78 @@ func codecAllowed(t *vodengine.Track, allowed []string) bool {
 		if full != "" && (strings.HasPrefix(full, a+".") || strings.HasPrefix(a, full+".")) {
 			return true
 		}
+		if sameCodecFamily(a, name, full) {
+			return true
+		}
 	}
 	return false
+}
+
+// codecFamilies maps the spellings clients use to the short name vod's probe
+// reports. The head of an RFC 6381 string (the part before the first dot) is
+// looked up here; "mp4a" is resolved by its object type in codecFamily.
+var codecFamilies = map[string]string{
+	"h264": "h264", "avc": "h264", "avc1": "h264", "avc3": "h264",
+	"hevc": "hevc", "h265": "hevc", "hvc1": "hevc", "hev1": "hevc",
+	"av1": "av1", "av01": "av1",
+	"vp8": "vp8", "vp9": "vp9", "vp09": "vp9",
+	"aac": "aac", "mp3": "mp3",
+	"ac3": "ac3", "ac-3": "ac3",
+	"eac3": "eac3", "ec-3": "eac3", "ec3": "eac3", "e-ac-3": "eac3",
+	"dts": "dts", "dca": "dts", "dtsc": "dts", "dtse": "dts", "dtsh": "dts", "dtsl": "dts",
+	"truehd": "truehd", "mlpa": "truehd",
+	"flac": "flac", "opus": "opus", "vorbis": "vorbis",
+}
+
+// codecFamily is the short codec name behind a client or probe spelling, or ""
+// when the spelling is not one it knows.
+func codecFamily(spelling string) string {
+	s := strings.ToLower(strings.TrimSpace(spelling))
+	s = strings.ReplaceAll(s, "h.26", "h26")
+	head, rest, _ := strings.Cut(s, ".")
+	if head == "mp4a" {
+		oti, _, _ := strings.Cut(rest, ".")
+		switch oti {
+		case "", "40":
+			return "aac"
+		case "69", "6b":
+			return "mp3"
+		case "a5":
+			return "ac3"
+		case "a6":
+			return "eac3"
+		}
+		return ""
+	}
+	return codecFamilies[head]
+}
+
+// codecDetailed reports whether a spelling carries profile or level detail
+// ("hvc1.1.6.L93.B0"), which is a limit and not just a codec name. An mp4a
+// string names its codec by its object type, so "mp4a.69" is not detailed.
+func codecDetailed(spelling string) bool {
+	s := strings.ToLower(strings.TrimSpace(spelling))
+	s = strings.ReplaceAll(s, "h.26", "h26")
+	head, rest, found := strings.Cut(s, ".")
+	if !found {
+		return false
+	}
+	if head == "mp4a" && !strings.Contains(rest, ".") {
+		return false
+	}
+	return true
+}
+
+// sameCodecFamily reports whether a profile entry names the track's codec under
+// another spelling. An entry with profile or level detail still has to match
+// the probe's own string exactly (the callers check that), unless the probe has
+// no detail to compare it with (vp9 and opus carry none).
+func sameCodecFamily(entry, name, full string) bool {
+	fam := codecFamily(entry)
+	if fam == "" || (fam != codecFamily(name) && fam != codecFamily(full)) {
+		return false
+	}
+	return !codecDetailed(entry) || !codecDetailed(full)
 }
 
 // normalizeLanguage uses the same canonical track codes as the series inventory.
