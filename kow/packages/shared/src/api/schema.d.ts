@@ -1721,6 +1721,12 @@ export interface paths {
          * @description Picks a file and a delivery target for the client profile and returns a
          *     signed media URL. Clients must use the returned URLs as they are and
          *     never build `/video` URLs themselves.
+         *
+         *     A file the scan has not probed yet is probed right away, and the
+         *     request waits for it for up to 30 seconds. A file whose earlier probe
+         *     failed is probed again on every request. `playable` on list items
+         *     says whether a probe result exists; it does not stop a client from
+         *     asking to play.
          */
         post: operations["startPlayback"];
         delete?: never;
@@ -3414,6 +3420,13 @@ export interface components {
             title: string;
         };
         PlaybackResponse: {
+            /** @description Processing of selected tracks; a field is omitted when no track of that type is selected. */
+            processing: {
+                /** @enum {string} */
+                video?: "remux" | "transcode";
+                /** @enum {string} */
+                audio?: "remux" | "transcode";
+            };
             /**
              * @description How the stream is produced.
              * @enum {string}
@@ -6148,10 +6161,7 @@ export interface operations {
                     "application/json": components["schemas"]["Error"];
                 };
             };
-            /**
-             * @description The item has no files (`no_playable_file`) or the file has not been
-             *     probed (`not_probed`).
-             */
+            /** @description The item has no files (`no_playable_file`). */
             409: {
                 headers: {
                     [name: string]: unknown;
@@ -6161,8 +6171,13 @@ export interface operations {
                 };
             };
             /**
-             * @description Nothing the client can play (`cannot_play`). `details.reasons` is a
-             *     list of `UnavailableTrack`. A requested `burn_subtitle` that cannot
+             * @description The file could not be probed (`probe_failed`); the next request
+             *     tries again. Or: nothing the client can play (`cannot_play`).
+             *     `details.reasons` is a list of `UnavailableTrack`. When the
+             *     selected video or audio codec is outside the client's profile and
+             *     the server cannot convert it, the stream is refused rather than
+             *     remuxed, and `message` names the codec. A requested `burn_subtitle`
+             *     that cannot
              *     be served (transcoding disabled, or the engine cannot burn that
              *     track) is refused here with the burned track's reason; there is no
              *     fallback to playback without it.
@@ -6176,10 +6191,12 @@ export interface operations {
                 };
             };
             /**
-             * @description Transcoding is at capacity (`transcode_busy`). This is the only
-             *     retryable playback answer; a remux is never refused. The suggested
-             *     wait is in `details.retry_after_s`, in seconds, and is also sent as
-             *     the `Retry-After` header.
+             * @description Transcoding is at capacity (`transcode_busy`), or the on-demand
+             *     probe took longer than 30 seconds (`probe_timeout`; the probe
+             *     carries on in the background and a retry may find it done).
+             *     `transcode_busy` carries a suggested wait in `details.retry_after_s`,
+             *     in seconds, also sent as the `Retry-After` header; a remux is
+             *     never refused for capacity.
              */
             503: {
                 headers: {

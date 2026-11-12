@@ -1,3 +1,4 @@
+import { trackNote } from './trackNote'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
@@ -280,7 +281,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     if (session.subtitle) setPick(session.subtitle)
   }
   const [audioPick, setAudioPick] = useState<string>() // the viewer's audio language; until there is one, their saved settings decide
-  const [stream, setStream] = useState<{ mode: 'remux' | 'transcode'; reason?: string }>() // how moss is serving the loaded stream
+  const [stream, setStream] = useState<{ mode: 'remux' | 'transcode'; reason?: string; processing?: { video?: 'remux' | 'transcode'; audio?: 'remux' | 'transcode' } }>() // how moss is serving the loaded stream
   const [activeAudio, setActiveAudio] = useState(0) // the number of the audio track moss chose for the loaded stream
   const applied = useRef<{ quality: Quality; pick: SubtitlePick | undefined; sent: SubtitlePick | undefined; audio: string | undefined; wireless: boolean } | null>(null)
   const streamSub = useRef(0) // the subtitle track the loaded stream's playlist lists (0 when it lists none)
@@ -310,17 +311,14 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   // Moss picks an audio track by language, so a track without one cannot be asked for. The menu shows only when there is a choice.
   const audios = audioChoices(files.data?.find((f) => f.playable) ?? files.data?.[0])
-  const transcoding = stream?.mode === 'transcode'
   const file = files.data?.find((f) => f.playable) ?? files.data?.[0]
   const fits = (codec: string | undefined, allowed: string[]) => !codec || allowed.includes(codec.toLowerCase())
   const videoCodec = file?.tracks.find((t) => t.type === 'video')?.codec
   const audioCodec = file?.tracks.find((t) => t.type === 'audio' && t.number === activeAudio)?.codec
-  // Moss re-encodes both video and audio whenever it transcodes, so each note says that; the reason names only what is true of that track.
   const videoWhy = stream?.reason === 'quality' ? 'lower quality chosen' : stream?.reason === 'burn_subtitle' ? 'subtitles burned in' : stream?.reason === 'codec_unsupported' && !fits(videoCodec, PROFILE.video_codecs) ? `${videoCodec!.toUpperCase()} isn't supported` : undefined
   const audioWhy = stream?.reason === 'codec_unsupported' && !fits(audioCodec, PROFILE.audio_codecs) ? `${audioCodec!.toUpperCase()} isn't supported` : undefined
-  const note = (what: string, why?: string) => !stream ? undefined : transcoding ? `Transcoding ${what}${why ? ` · ${why}` : ''}` : 'Direct play'
-  const videoNote = note('video', videoWhy)
-  const audioNote = note('audio', audioWhy)
+  const videoNote = trackNote(stream, 'video', videoWhy)
+  const audioNote = trackNote(stream, 'audio', audioWhy)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(1) // the video's own volume, kept in step by its volumechange event
   const [up, setUp] = useState(true)
@@ -365,7 +363,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         if (was && restream && el) handoff.current = { at: el.currentTime, play: !el.paused }
         applied.current = { quality, pick, sent, audio: audioPick, wireless }
         setActiveAudio(res.tracks.audio)
-        setStream({ mode: res.mode, reason: res.transcode_reason })
+        setStream({ mode: res.mode, reason: res.transcode_reason, processing: res.processing })
         if (wantAudio.current && wantAudio.current !== res.tracks.audio) setToast('The server chose another track in that language')
         wantAudio.current = undefined
         setSubtitle(res.subtitle ? { format: res.subtitle.format, url: `${getConfig().apiBase}${res.subtitle.url}` } : null)

@@ -4,9 +4,10 @@
 (`../moss`, local checkout). Never edit it here; change it in moss and run
 `api/sync.sh`.
 
-- `info.version`: 0.34.0
-- Copied from the local moss working tree, including its uncommitted API changes; no commit identifies this copy yet.
-- Method: copied by hand because `api/sync.sh` refuses an uncommitted moss API. Run the sync script once those changes are committed.
+- `info.version`: 0.35.0
+- moss commit: `37d81a8e3c781f4808ca2288f3ce41ad4ea2030c` (`feat(playback): report per-track processing`)
+- Copied: 2026-11-11, from a clean working tree (no uncommitted changes under `api/`)
+- Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 
-To refresh: run `api/sync.sh`, then `npm run gen:api` at the repository root, check the
+To refresh: run `api/sync.sh`, then `npm run gen:api` in `web/`, check the
 build and tests, and commit the three changed files together.
