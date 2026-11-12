@@ -476,8 +476,15 @@ conversion as `transcode_unavailable` when the detected ffmpeg lacks the source 
 is `dca`) or the output encoder; `TranscodeCapabilities.AudioInputs` lists what the build can decode. Moss: `selection`
 tries an audio-only AAC target when the profile excludes the selected audio but takes the video, then the full transcode,
 and returns `cannot_play` instead of a remux of audio the profile excluded (moss tests in `selection` and `start`).
-Not met: gate (d), playback in a real client that excludes E-AC-3 (nobody has run HLS.js or Chromium on this yet); the
-separate Safari failure on this fixture is still unexplained. Requesting more channels than the source has is not refused.
+Gate (d) met 2026-11-12 on Chromium only: real moss (current tree, ffmpeg 8.1) with kow in the Electron Chromium 152
+that reports `isTypeSupported` true for HEVC and AAC and false for E-AC-3 and AC-3, on `.content/Cinema 4K/Look Back
+(2024)` (4K HDR HEVC, E-AC-3 5.1). Playback start gave `mode: transcode`, `processing: {video: remux, audio:
+transcode}` and the `-qaac6r384` URL; the master lists `CODECS="hvc1.2.4.L153.90,mp4a.40.2"` and no `ec-3`; ffprobe saw
+AAC LC 6ch plus HEVC Main 10; ffmpeg decoded 20 s of each with no errors; the page's video element played from 7.05 s to
+11.05 s with no media error at 3840 px wide. The same file with a profile that lists E-AC-3 stays a remux; with a
+profile that excludes HEVC it answers 422 `cannot_play` ("hdr_tonemap_unsupported", this source being HDR). Not
+checked: sound actually heard, seeking in the browser, Safari, hls.js alone. The audio rendition keeps the source track's
+title ("E-AC-3 Atmos 5.1") although it is AAC now; the separate Safari failure on this fixture is still unexplained. Requesting more channels than the source has is not refused.
 
 Follow-up gaps found 2026-11-12 (audit of other codecs; each needs its gate written first): (i) only AC-3 and E-AC-3
 sources have a real-ffmpeg audio-only test; DTS, TrueHD, FLAC, Opus, Vorbis, MP3 and PCM are covered by the static table
