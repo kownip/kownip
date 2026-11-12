@@ -29,6 +29,7 @@ type (
 	// Transcoding: a Target may carry a TranscodeSpec, the engine advertises
 	// TranscodeCapabilities and TranscodeOptions turns ffmpeg on.
 	TranscodeSpec         = vod.TranscodeSpec
+	AudioTranscodeSpec    = vod.AudioTranscodeSpec
 	TranscodeCapabilities = vod.TranscodeCapabilities
 	TranscodeOptions      = vod.TranscodeOptions
 	HWBackendStatus       = vod.HWBackendStatus

@@ -473,8 +473,10 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		}
 	}
 	// Admission runs last, once every other answer is ready, so a refusal
-	// leaves no slot behind. A remux is never refused.
-	if sel.Mode == vodengine.ModeTranscode && h.admission != nil {
+	// leaves no slot behind. A remux is never refused, and neither is an
+	// audio-only conversion: the video is not re-encoded, so it is not the load
+	// the caps bound.
+	if sel.Mode == vodengine.ModeTranscode && sel.Target.Transcode != nil && h.admission != nil {
 		if retryAfter, ok := h.admission.Admit(file.ID, sel.Target.Transcode); !ok {
 			return transcodeBusy(w, retryAfter)
 		}
@@ -633,7 +635,11 @@ func cannotPlay(err error) error {
 	if errors.As(err, &cp) && cp.Reasons != nil {
 		reasons = cp.Reasons
 	}
-	return api.Errorf(http.StatusUnprocessableEntity, "cannot_play", "no supported playback target").
+	message := "no supported playback target"
+	if cp != nil && cp.Message != "" {
+		message = cp.Message
+	}
+	return api.Errorf(http.StatusUnprocessableEntity, "cannot_play", "%s", message).
 		WithDetails(map[string]any{"reasons": reasons})
 }
 

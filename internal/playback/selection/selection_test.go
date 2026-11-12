@@ -271,13 +271,19 @@ func TestSelectVideoCodecAndSize(t *testing.T) {
 		t.Fatalf("video = %d, want 2", sel.Video)
 	}
 
+	// No video fits the profile: the client cannot decode either track, so a
+	// remux is refused instead of returned, and the message names the codec.
 	profile.VideoCodecs = []string{"av1"}
-	sel, err = Select(info, testCaps(), profile, Preferences{}, QualityOriginal, 0, playable)
-	if err != nil {
-		t.Fatal(err)
+	_, err = Select(info, testCaps(), profile, Preferences{}, QualityOriginal, 0, playable)
+	var cp *CannotPlayError
+	if !errors.As(err, &cp) {
+		t.Fatalf("err = %v, want *CannotPlayError", err)
 	}
-	if sel.Video != 1 {
-		t.Fatalf("video = %d, want fallback to first 1", sel.Video)
+	if !strings.Contains(cp.Message, "video hevc codec") || !strings.Contains(cp.Message, "transcoding is turned off") {
+		t.Fatalf("message = %q", cp.Message)
+	}
+	if len(cp.Reasons) != 1 || cp.Reasons[0].Type != "video" || cp.Reasons[0].Reason != string(vodengine.ReasonTranscodeUnavailable) {
+		t.Fatalf("reasons = %#v", cp.Reasons)
 	}
 }
 
@@ -1000,7 +1006,6 @@ func TestSelectTranscodesWhenTrackOutsideProfile(t *testing.T) {
 		{"hevc video", "hevc", "aac", transcodeCaps(), vodengine.ModeTranscode},
 		{"opus audio", "h264", "opus", transcodeCaps(), vodengine.ModeTranscode},
 		{"both fit", "h264", "aac", transcodeCaps(), vodengine.ModeRemux},
-		{"transcoding off keeps the remux", "hevc", "opus", testCaps(), vodengine.ModeRemux},
 	}
 	for _, c := range cases {
 		t.Run(c.name, func(t *testing.T) {
@@ -1019,5 +1024,140 @@ func TestSelectTranscodesWhenTrackOutsideProfile(t *testing.T) {
 				t.Fatalf("reason = %q, want %q", sel.TranscodeReason, TranscodeReasonCodecUnsupported)
 			}
 		})
+	}
+}
+
+// An excluded video with no transcode available is refused, not remuxed: the
+// client cannot decode the codec, so the stream would only fail on its side.
+func TestSelectRefusesExcludedVideoWithoutTranscode(t *testing.T) {
+	profile := testProfile()
+	profile.VideoCodecs = []string{"h264"}
+	profile.AudioCodecs = []string{"aac"}
+	info := testInfo(
+		track(0, 1, vodengine.TrackVideo, "hevc", "und"),
+		track(1, 1, vodengine.TrackAudio, "aac", "eng"),
+	)
+	for name, caps := range map[string]vodengine.Capabilities{"transcoding off": testCaps()} {
+		t.Run(name, func(t *testing.T) {
+			_, err := Select(info, caps, profile, Preferences{}, QualityOriginal, 0, remuxOrTranscode)
+			var cp *CannotPlayError
+			if !errors.As(err, &cp) {
+				t.Fatalf("err = %v, want *CannotPlayError", err)
+			}
+			want := "This file's video hevc codec isn't supported by this client, and transcoding is turned off on the server."
+			if cp.Message != want {
+				t.Fatalf("message = %q, want %q", cp.Message, want)
+			}
+		})
+	}
+}
+
+// eac3Info is the triggering file of vod's B7 follow-up: HEVC with E-AC-3 5.1.
+func eac3Info() *vodengine.MediaInfo {
+	audio := track(1, 1, vodengine.TrackAudio, "eac3", "eng")
+	audio.Audio = &vodengine.AudioInfo{Channels: 6}
+	return testInfo(track(0, 1, vodengine.TrackVideo, "hevc", "und"), audio)
+}
+
+// chromiumProfile is a client that decodes HEVC but excludes E-AC-3.
+func chromiumProfile() ClientProfile {
+	p := testProfile()
+	p.Protocols = []vodengine.Protocol{vodengine.ProtocolHLS}
+	p.Packagers = []vodengine.Packager{vodengine.PackagerFMP4}
+	p.AudioCodecs = []string{"aac", "opus"}
+	return p
+}
+
+func audioOnlyCaps() vodengine.Capabilities {
+	caps := transcodeCaps()
+	caps.Transcode.AudioOnly = []string{"aac"}
+	return caps
+}
+
+// vodLike answers as vod does: the E-AC-3 remux is accepted, the full video
+// transcode is refused (the HDR case), and an audio-only target is served.
+func vodLike(video bool, audioOnly bool) func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error) {
+	return func(_ *vodengine.MediaInfo, tg vodengine.Target) (vodengine.Verdict, error) {
+		switch {
+		case tg.AudioTranscode != nil:
+			if !audioOnly {
+				return vodengine.Verdict{Tracks: []vodengine.TrackVerdict{{Index: 1, Reason: vodengine.ReasonTranscodeUnavailable}}}, nil
+			}
+			return vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}, nil
+		case tg.Transcode != nil:
+			if !video {
+				return vodengine.Verdict{Tracks: []vodengine.TrackVerdict{{Index: 0, Reason: vodengine.ReasonHDRUnsupported}}}, nil
+			}
+			return vodengine.Verdict{OK: true, Mode: vodengine.ModeTranscode}, nil
+		}
+		return vodengine.Verdict{OK: true, Mode: vodengine.ModeRemux}, nil
+	}
+}
+
+// A client that excludes E-AC-3 gets the audio converted to AAC with the video
+// left as a remux, and the full video transcode is not asked for.
+func TestSelectAudioOnlyForExcludedAudio(t *testing.T) {
+	sel, err := Select(eac3Info(), audioOnlyCaps(), chromiumProfile(), Preferences{}, QualityOriginal, 0, vodLike(false, true))
+	if err != nil {
+		t.Fatal(err)
+	}
+	if sel.Mode != vodengine.ModeTranscode || sel.TranscodeReason != TranscodeReasonCodecUnsupported {
+		t.Fatalf("mode = %q reason = %q, want transcode / codec_unsupported", sel.Mode, sel.TranscodeReason)
+	}
+	if sel.Target.Transcode != nil {
+		t.Fatalf("full transcode requested: %+v", sel.Target.Transcode)
+	}
+	want := vodengine.AudioTranscodeSpec{Codec: "aac", Channels: 6, BitrateBPS: 384_000}
+	if sel.Target.AudioTranscode == nil || *sel.Target.AudioTranscode != want {
+		t.Fatalf("audio transcode = %+v, want %+v", sel.Target.AudioTranscode, want)
+	}
+	if sel.Target.Protocol != vodengine.ProtocolHLS || sel.Target.Packager != vodengine.PackagerFMP4 {
+		t.Fatalf("target = %s+%s, want hls+fmp4", sel.Target.Protocol, sel.Target.Packager)
+	}
+}
+
+// A refused or unavailable conversion is cannot_play: the E-AC-3 remux the
+// client excluded is never returned in its place, whichever part was refused.
+func TestSelectExcludedAudioNeverFallsBackToRemux(t *testing.T) {
+	for name, tc := range map[string]struct {
+		caps     vodengine.Capabilities
+		canServe func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error)
+		reason   string
+	}{
+		"audio-only refused, video transcode refused": {audioOnlyCaps(), vodLike(false, false), string(vodengine.ReasonHDRUnsupported)},
+		"engine lists no audio-only":                  {transcodeCaps(), vodLike(false, true), string(vodengine.ReasonHDRUnsupported)},
+		"transcoding off":                             {testCaps(), vodLike(true, true), "transcode_unavailable"},
+	} {
+		t.Run(name, func(t *testing.T) {
+			sel, err := Select(eac3Info(), tc.caps, chromiumProfile(), Preferences{}, QualityOriginal, 0, tc.canServe)
+			if !errors.Is(err, ErrCannotPlay) {
+				t.Fatalf("err = %v, selection = %+v; want ErrCannotPlay", err, sel)
+			}
+			var cp *CannotPlayError
+			if !errors.As(err, &cp) || len(cp.Reasons) == 0 {
+				t.Fatalf("no per-track reasons: %+v", cp)
+			}
+			if got := cp.Reasons[0].Reason; got != tc.reason {
+				t.Errorf("reason = %q, want %q", got, tc.reason)
+			}
+		})
+	}
+}
+
+// A client that lists E-AC-3 keeps the remux, and with the video excluded too
+// the full transcode (which converts the audio) is still preferred.
+func TestSelectEAC3ClientsAndFullTranscode(t *testing.T) {
+	safari := chromiumProfile()
+	safari.AudioCodecs = []string{"aac", "ac3", "eac3"}
+	sel, err := Select(eac3Info(), audioOnlyCaps(), safari, Preferences{}, QualityOriginal, 0, vodLike(true, true))
+	if err != nil || sel.Mode != vodengine.ModeRemux || sel.Target.AudioTranscode != nil {
+		t.Fatalf("E-AC-3 client: err = %v, selection = %+v; want a remux", err, sel)
+	}
+
+	h264Only := chromiumProfile()
+	h264Only.VideoCodecs = []string{"h264"}
+	sel, err = Select(eac3Info(), audioOnlyCaps(), h264Only, Preferences{}, QualityOriginal, 0, vodLike(true, true))
+	if err != nil || sel.Target.Transcode == nil || sel.Target.AudioTranscode != nil {
+		t.Fatalf("video excluded too: err = %v, selection = %+v; want the full transcode", err, sel)
 	}
 }

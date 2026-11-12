@@ -2495,7 +2495,10 @@ paths:
         "422":
           description: |
             Nothing the client can play (`cannot_play`). `details.reasons` is a
-            list of `UnavailableTrack`. A requested `burn_subtitle` that cannot
+            list of `UnavailableTrack`. When the selected video or audio codec
+            is outside the client's profile and the server cannot convert it,
+            the stream is refused rather than remuxed, and `message` names the
+            codec. A requested `burn_subtitle` that cannot
             be served (transcoding disabled, or the engine cannot burn that
             track) is refused here with the burned track's reason; there is no
             fallback to playback without it.

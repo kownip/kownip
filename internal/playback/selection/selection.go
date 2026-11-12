@@ -214,6 +214,9 @@ type Selection struct {
 type CannotPlayError struct {
 	Reasons []UnavailableTrack
 	Err     error
+	// Message says in words why nothing plays, for a track outside the client's
+	// profile. It is empty when the refusal has no such cause.
+	Message string
 }
 
 func (e *CannotPlayError) Error() string {
@@ -250,6 +253,10 @@ var transcodeOrder = []struct {
 	{vodengine.ProtocolHLS, vodengine.PackagerFMP4},
 	{vodengine.ProtocolHLS, vodengine.PackagerMPEGTS},
 }
+
+// audioOnlyCodec is the codec an audio-only transcode converts to: AAC, which
+// every client that decodes anything decodes, and the one vod's build requires.
+const audioOnlyCodec = "aac"
 
 // transcodeVideoCodec is the only output codec vod's build accepts.
 const transcodeVideoCodec = "h264"
@@ -379,6 +386,47 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 		return Selection{}, false
 	}
 
+	// tryAudioTranscode converts only the selected audio to AAC and leaves the
+	// video on the remux path (vod backlog B7). It is for a client whose profile
+	// excludes the audio codec but takes the video as it is.
+	tryAudioTranscode := func() (Selection, bool) {
+		if caps.Transcode == nil || audio == 0 ||
+			!containsString(caps.Transcode.AudioOnly, audioOnlyCodec) ||
+			!codecListAllows(profile.AudioCodecs, audioOnlyCodec, "mp4a.40.2") ||
+			!profileAllows(profile, vodengine.ProtocolHLS, vodengine.PackagerFMP4) ||
+			!transcodeSupports(caps, vodengine.ProtocolHLS, vodengine.PackagerFMP4) {
+			return Selection{}, false
+		}
+		t := target
+		t.Protocol, t.Packager = vodengine.ProtocolHLS, vodengine.PackagerFMP4
+		t.AudioTranscode = audioTranscodeSpec(info.Tracks, audio)
+		verdict, err := canServe(info, t)
+		if err != nil {
+			lastErr = err
+			return Selection{}, false
+		}
+		if !verdict.OK {
+			if len(verdict.Tracks) > 0 {
+				transcodeReasons = verdictReasons(info.Tracks, verdict)
+			}
+			return Selection{}, false
+		}
+		mode := verdict.Mode
+		if mode == "" {
+			mode = vodengine.ModeTranscode
+		}
+		return Selection{
+			Target:          t,
+			Video:           video,
+			Audio:           audio,
+			Subtitle:        subtitle,
+			Verdict:         verdict,
+			Mode:            mode,
+			TranscodeReason: TranscodeReasonCodecUnsupported,
+			Unavailable:     mergeUnavailable(unavailable, verdictReasons(info.Tracks, verdict)),
+		}, true
+	}
+
 	// Burn-in is all or nothing: no remux target can draw a subtitle into the
 	// picture, so a refused transcode is the final answer rather than a silent
 	// fallback to a stream without subtitles.
@@ -409,14 +457,30 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 	// remux it accepts is not proof the client plays it. When a selected track is
 	// outside the profile's codecs, transcode first; if that is refused, the remux
 	// below is still tried, as it was before.
+	//
+	// A track outside the profile is different: the client cannot play that
+	// stream at all, so a remux of it is never returned. When only the audio is
+	// outside, it is converted alone and the video stays a remux; the full
+	// transcode follows, and a refusal of both is cannot_play.
+	audioExcluded := !audioFitsProfile(info.Tracks, audio, profile)
+	videoExcluded := !videoFitsProfile(info.Tracks, video, profile)
+	excluded := audioExcluded || videoExcluded
 	if !transcodeTried && !tracksFitProfile(info.Tracks, video, audio, profile) {
 		transcodeTried = true
+		if audioExcluded && videoFitsProfile(info.Tracks, video, profile) {
+			if sel, ok := tryAudioTranscode(); ok {
+				return sel, nil
+			}
+		}
 		if sel, ok := tryTranscode(TranscodeReasonCodecUnsupported); ok {
 			return sel, nil
 		}
 	}
 
 	for _, combo := range targetOrder {
+		if excluded {
+			break
+		}
 		if !profileAllows(profile, combo.protocol, combo.packager) {
 			continue
 		}
@@ -458,13 +522,96 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 	}
 
 	reasons := remuxReasons
+	if excluded {
+		// The remux was never tried, so its reasons would be stale or empty.
+		reasons = transcodeReasons
+	}
 	if len(reasons) == 0 {
 		reasons = transcodeReasons
+	}
+	if len(reasons) == 0 && excluded {
+		reason := vodengine.ReasonCodecUnsupportedForTarget
+		if caps.Transcode == nil {
+			reason = vodengine.ReasonTranscodeUnavailable
+		}
+		if videoExcluded {
+			reasons = append(reasons, UnavailableTrack{Type: string(vodengine.TrackVideo), Number: video, Reason: string(reason)})
+		}
+		if audioExcluded {
+			reasons = append(reasons, UnavailableTrack{Type: string(vodengine.TrackAudio), Number: audio, Reason: string(reason)})
+		}
 	}
 	if len(reasons) == 0 {
 		reasons = unavailable
 	}
-	return Selection{}, &CannotPlayError{Reasons: reasons, Err: lastErr}
+	cp := &CannotPlayError{Reasons: reasons, Err: lastErr}
+	if excluded {
+		cp.Message = excludedMessage(info.Tracks, video, audio, videoExcluded, audioExcluded, caps.Transcode != nil)
+	}
+	return Selection{}, cp
+}
+
+// audioTranscodeSpec is the AAC conversion of the audio track with the given
+// number: the source's channel count up to 5.1 (stereo when the probe has none),
+// at a bitrate that keeps AAC transparent for that layout.
+func audioTranscodeSpec(tracks []vodengine.Track, audio int) *vodengine.AudioTranscodeSpec {
+	channels := 2
+	for i := range tracks {
+		t := &tracks[i]
+		if t.Type == vodengine.TrackAudio && t.Number == audio && t.Audio != nil && t.Audio.Channels > 0 {
+			channels = t.Audio.Channels
+		}
+	}
+	if channels > 6 {
+		channels = 6
+	}
+	bitrate := uint64(128_000)
+	switch {
+	case channels >= 6:
+		bitrate = 384_000
+	case channels > 2:
+		bitrate = 256_000
+	case channels == 1:
+		bitrate = 96_000
+	}
+	return &vodengine.AudioTranscodeSpec{Codec: audioOnlyCodec, Channels: channels, BitrateBPS: bitrate}
+}
+
+func containsString(list []string, want string) bool {
+	for _, v := range list {
+		if v == want {
+			return true
+		}
+	}
+	return false
+}
+
+// codecListAllows reports whether a profile codec list admits a codec by any of
+// its names. An empty list filters nothing.
+func codecListAllows(list []string, names ...string) bool {
+	if len(list) == 0 {
+		return true
+	}
+	for _, a := range list {
+		a = strings.ToLower(strings.TrimSpace(a))
+		for _, n := range names {
+			if a == n {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+// audioFitsProfile reports whether the selected audio track is in the profile's
+// codecs. No audio track selected fits.
+func audioFitsProfile(tracks []vodengine.Track, audio int, profile ClientProfile) bool {
+	return tracksFitProfile(tracks, 0, audio, profile)
+}
+
+// videoFitsProfile is audioFitsProfile for the selected video track.
+func videoFitsProfile(tracks []vodengine.Track, video int, profile ClientProfile) bool {
+	return tracksFitProfile(tracks, video, 0, profile)
 }
 
 // transcodeSpec builds the engine request from the preset (if any), the
@@ -868,3 +1015,37 @@ func codecAllowed(t *vodengine.Track, allowed []string) bool {
 
 // normalizeLanguage uses the same canonical track codes as the series inventory.
 func normalizeLanguage(lang string) string { return languagecode.Normalize(lang) }
+
+// excludedMessage says why a stream that the client cannot decode was refused
+// rather than remuxed: which codec, and whether the server could have converted it.
+func excludedMessage(tracks []vodengine.Track, video, audio int, videoExcluded, audioExcluded, transcodeOn bool) string {
+	var parts []string
+	for i := range tracks {
+		t := &tracks[i]
+		switch {
+		case videoExcluded && t.Type == vodengine.TrackVideo && t.Number == video:
+			parts = append(parts, "video "+codecLabel(t))
+		case audioExcluded && t.Type == vodengine.TrackAudio && t.Number == audio:
+			parts = append(parts, "audio "+codecLabel(t))
+		}
+	}
+	if len(parts) == 0 {
+		return ""
+	}
+	what := strings.Join(parts, " and ")
+	if transcodeOn {
+		return fmt.Sprintf("This file's %s isn't supported by this client, and the server couldn't convert it.", what)
+	}
+	return fmt.Sprintf("This file's %s isn't supported by this client, and transcoding is turned off on the server.", what)
+}
+
+func codecLabel(t *vodengine.Track) string {
+	name := t.CodecName
+	if name == "" {
+		name = t.Codec
+	}
+	if name == "" {
+		return "codec"
+	}
+	return name + " codec"
+}
