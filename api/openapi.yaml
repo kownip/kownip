@@ -4992,7 +4992,14 @@ components:
         - resume_position_ms
         - next_episode
         - mode
+        - processing
       properties:
+        processing:
+          type: object
+          description: Processing of selected tracks; a field is omitted when no track of that type is selected.
+          properties:
+            video: { type: string, enum: [remux, transcode] }
+            audio: { type: string, enum: [remux, transcode] }
         mode:
           type: string
           enum: [remux, transcode]

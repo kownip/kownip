@@ -334,6 +334,11 @@ type startRequest struct {
 // maxClientName is the longest client name, in runes, after trimming.
 const maxClientName = 64
 
+type trackProcessing struct {
+	Video vodengine.Mode `json:"video,omitempty"`
+	Audio vodengine.Mode `json:"audio,omitempty"`
+}
+
 type trackSelection struct {
 	Video    int `json:"video"`
 	Audio    int `json:"audio"`
@@ -358,6 +363,7 @@ type startResponse struct {
 	Mode             vodengine.Mode               `json:"mode"`
 	TranscodeReason  selection.TranscodeReason    `json:"transcode_reason,omitempty"`
 	Tracks           trackSelection               `json:"tracks"`
+	Processing       trackProcessing              `json:"processing"`
 	Subtitle         *subtitleRef                 `json:"subtitle"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
 	ResumePositionMS *int64                       `json:"resume_position_ms"`
@@ -552,6 +558,19 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	if sel.Target.Transcode == nil || sel.Target.Transcode.BurnSubtitle == 0 {
 		subtitle = subtitleFile(&info, sel.Subtitle, rel, token, file.ID)
 	}
+	processing := trackProcessing{}
+	if sel.Video != 0 {
+		processing.Video = vodengine.ModeRemux
+		if sel.Target.Transcode != nil {
+			processing.Video = vodengine.ModeTranscode
+		}
+	}
+	if sel.Audio != 0 {
+		processing.Audio = vodengine.ModeRemux
+		if sel.Target.Transcode != nil || sel.Target.AudioTranscode != nil {
+			processing.Audio = vodengine.ModeTranscode
+		}
+	}
 	resp := startResponse{
 		URL:              "/video/" + token + "/" + rel,
 		ExpiresAt:        expires.UTC().Format(time.RFC3339),
@@ -561,6 +580,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 		Mode:             sel.Mode,
 		TranscodeReason:  sel.TranscodeReason,
 		Tracks:           trackSelection{Video: sel.Video, Audio: sel.Audio, Subtitle: sel.Subtitle},
+		Processing:       processing,
 		Subtitle:         subtitle,
 		Unavailable:      unavailable,
 		ResumePositionMS: resumeMS,

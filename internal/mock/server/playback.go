@@ -61,6 +61,11 @@ type unavailableTrack struct {
 	Reason string `json:"reason"`
 }
 
+type trackProcessing struct {
+	Video string `json:"video,omitempty"`
+	Audio string `json:"audio,omitempty"`
+}
+
 type playbackResponse struct {
 	Mode             string                `json:"mode"`
 	TranscodeReason  string                `json:"transcode_reason,omitempty"`
@@ -70,6 +75,7 @@ type playbackResponse struct {
 	Protocol         string                `json:"protocol"`
 	Packager         string                `json:"packager"`
 	Tracks           playbackTracks        `json:"tracks"`
+	Processing       trackProcessing       `json:"processing"`
 	Subtitle         *subtitleRef          `json:"subtitle"`
 	Unavailable      []unavailableTrack    `json:"unavailable"`
 	ResumePositionMS *int64                `json:"resume_position_ms"`
@@ -152,6 +158,7 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) error {
 		Protocol:        "hls",
 		Packager:        "fmp4",
 		Tracks:          playbackTracks{Video: 1, Audio: 1, Subtitle: selectedSubtitle},
+		Processing:      trackProcessing{Video: mode, Audio: mode},
 		Subtitle:        subtitle,
 		Unavailable:     []unavailableTrack{},
 	}

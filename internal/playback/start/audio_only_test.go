@@ -68,6 +68,9 @@ func TestStartExcludedEAC3ConvertsAudioOnly(t *testing.T) {
 	if got.Mode != vodengine.ModeTranscode || got.TranscodeReason != "codec_unsupported" {
 		t.Errorf("mode = %q reason = %q, want transcode / codec_unsupported", got.Mode, got.TranscodeReason)
 	}
+	if got.Processing != (trackProcessing{Video: vodengine.ModeRemux, Audio: vodengine.ModeTranscode}) {
+		t.Errorf("processing = %+v, want remuxed video and transcoded audio", got.Processing)
+	}
 	want := vodengine.AudioTranscodeSpec{Codec: "aac", Channels: 6, BitrateBPS: 384_000}
 	if located.AudioTranscode == nil || *located.AudioTranscode != want || located.Transcode != nil {
 		t.Errorf("located target = %+v, want audio-only %+v and no video transcode", located, want)

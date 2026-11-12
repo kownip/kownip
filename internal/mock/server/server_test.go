@@ -223,6 +223,9 @@ func TestPlaybackAndProgress(t *testing.T) {
 	if playback["mode"] != "remux" {
 		t.Errorf("mode = %v", playback["mode"])
 	}
+	if processing, ok := playback["processing"].(map[string]any); !ok || processing["video"] != "remux" || processing["audio"] != "remux" {
+		t.Errorf("processing = %v", playback["processing"])
+	}
 	if _, ok := playback["subtitle"]; !ok {
 		t.Error("playback has no subtitle key")
 	}

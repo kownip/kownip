@@ -264,6 +264,7 @@ type response struct {
 	Mode             vodengine.Mode               `json:"mode"`
 	TranscodeReason  selection.TranscodeReason    `json:"transcode_reason"`
 	Tracks           trackSelection               `json:"tracks"`
+	Processing       trackProcessing              `json:"processing"`
 	Subtitle         *subtitleRef                 `json:"subtitle"`
 	Unavailable      []selection.UnavailableTrack `json:"unavailable"`
 	ResumePositionMS *int64                       `json:"resume_position_ms"`
@@ -304,6 +305,9 @@ func TestHappyPath(t *testing.T) {
 	}
 	if got.Mode != vodengine.ModeRemux {
 		t.Errorf("mode = %q, want remux", got.Mode)
+	}
+	if got.Processing != (trackProcessing{Video: vodengine.ModeRemux, Audio: vodengine.ModeRemux}) {
+		t.Errorf("processing = %+v, want both remuxed", got.Processing)
 	}
 	if got.TranscodeReason != "" {
 		t.Errorf("transcode_reason = %q, want none", got.TranscodeReason)
@@ -1297,6 +1301,9 @@ func TestQualityPresetTranscodes(t *testing.T) {
 	got := decodeResponse(t, raw)
 	if got.Mode != vodengine.ModeTranscode {
 		t.Errorf("mode = %q, want transcode", got.Mode)
+	}
+	if got.Processing != (trackProcessing{Video: vodengine.ModeTranscode, Audio: vodengine.ModeTranscode}) {
+		t.Errorf("processing = %+v, want both transcoded", got.Processing)
 	}
 	if got.TranscodeReason != selection.TranscodeReasonQuality {
 		t.Errorf("transcode_reason = %q, want quality", got.TranscodeReason)
