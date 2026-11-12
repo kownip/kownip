@@ -87,6 +87,11 @@ func (s *Service) RefreshSeries(ctx context.Context, seriesID string) (Outcome, 
 	}
 	// Provider ids last so they win over an OtherIDs entry of the same name.
 	for _, in := range infos {
+		if in.Credits != nil {
+			if err := s.store.ReplaceCredits(ctx, catalog.OwnerSeries, seriesID, in.Provider, *in.Credits); err != nil {
+				return OutcomeMatched, fmt.Errorf("metadata: replace series credits: %w", err)
+			}
+		}
 		if err := s.store.SetExternalID(ctx, catalog.OwnerSeries, seriesID, in.Provider, in.ExternalID); err != nil {
 			return OutcomeMatched, fmt.Errorf("metadata: set external id %s: %w", in.Provider, err)
 		}
@@ -107,6 +112,7 @@ func (s *Service) RefreshSeries(ctx context.Context, seriesID string) (Outcome, 
 	if err := s.refreshImagesFor(ctx, catalog.OwnerSeries, seriesID, []imageKinds{
 		{catalog.ImagePoster, merged.Posters},
 		{catalog.ImageBackdrop, merged.Backdrops},
+		{catalog.ImageLogo, merged.Logos},
 	}); err != nil {
 		return OutcomeMatched, err
 	}
@@ -187,12 +193,35 @@ func (s *Service) refreshSeasons(ctx context.Context, seriesID, seriesMeta strin
 		case err != nil:
 			return fmt.Errorf("metadata: %s: season %d: %w", info.Provider, season.Number, err)
 		}
+		if si.Credits != nil {
+			if err := s.store.ReplaceCredits(ctx, catalog.OwnerSeason, season.ID, info.Provider, *si.Credits); err != nil {
+				return fmt.Errorf("metadata: replace season credits: %w", err)
+			}
+		}
 		episodes, err := s.store.ListEpisodes(ctx, season.ID)
 		if err != nil {
 			return fmt.Errorf("metadata: list episodes: %w", err)
 		}
 		if err := s.applySeason(ctx, season, si, episodes, titleParent{seriesMeta, info.Provider, info.ExternalID}); err != nil {
 			return err
+		}
+		if cp, ok := sp.(EpisodeCreditsProvider); ok {
+			available := make(map[int]bool, len(si.Episodes))
+			for _, ep := range si.Episodes {
+				available[ep.Number] = true
+			}
+			for _, ep := range episodes {
+				if !available[ep.Number] {
+					continue
+				}
+				credits, err := cp.EpisodeCredits(ctx, info.ExternalID, season.Number, ep.Number)
+				if err != nil {
+					return fmt.Errorf("metadata: episode %d credits: %w", ep.Number, err)
+				}
+				if err := s.store.ReplaceCredits(ctx, catalog.OwnerEpisode, ep.ID, info.Provider, credits); err != nil {
+					return fmt.Errorf("metadata: replace episode credits: %w", err)
+				}
+			}
 		}
 	}
 	return nil

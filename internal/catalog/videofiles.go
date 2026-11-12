@@ -343,6 +343,7 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 			continue
 		}
 		for _, stmt := range []string{
+			"DELETE FROM credits WHERE owner_kind = ? AND owner_id = ?",
 			"DELETE FROM external_ids WHERE owner_kind = ? AND owner_id = ?",
 			"DELETE FROM images WHERE owner_kind = ? AND owner_id = ?",
 			"DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id = ?",
@@ -395,7 +396,7 @@ func (s *Store) PurgeRemoved(ctx context.Context, libraryID string, before time.
 		// refs deletes the external ids and images of the rows the guard
 		// selects, so one level's refs only go when that level itself goes.
 		refs := func(ownerKind, guard string, guardArgs ...any) {
-			for _, table := range []string{"external_ids", "images"} {
+			for _, table := range []string{"external_ids", "images", "credits"} {
 				steps = append(steps, step{
 					sql:  fmt.Sprintf(`DELETE FROM %s WHERE owner_kind = ? AND owner_id IN (%s)`, table, guard),
 					args: append([]any{ownerKind}, guardArgs...),

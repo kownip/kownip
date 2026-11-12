@@ -2,6 +2,7 @@ package tmdb
 
 import (
 	"context"
+	"encoding/json"
 	"errors"
 	"net/http"
 	"net/http/httptest"
@@ -194,7 +195,7 @@ func TestMovieMapping(t *testing.T) {
 	}
 
 	q := f.reqs[0].URL.Query()
-	if q.Get("append_to_response") != "release_dates,keywords,images,external_ids,alternative_titles,translations" ||
+	if q.Get("append_to_response") != "release_dates,keywords,images,external_ids,alternative_titles,translations,credits" ||
 		q.Get("include_image_language") != "en,null" || q.Get("language") != "en-US" {
 		t.Errorf("movie query = %v", q)
 	}
@@ -240,15 +241,86 @@ func TestImages(t *testing.T) {
 		{URL: base + "w780/p_de.jpg", Width: 1500, Height: 2250, Language: "de"},
 	}
 	wantBackdrops := []metadata.ImageRef{
-		{URL: base + "w1280/bd_null_high.jpg", Width: 1920, Height: 1080},
-		{URL: base + "w1280/bd_null_low.jpg", Width: 1920, Height: 1080},
-		{URL: base + "w1280/bd_fr.jpg", Width: 1920, Height: 1080, Language: "fr"},
+		{URL: base + "original/bd_null_high.jpg", Width: 1920, Height: 1080},
+		{URL: base + "original/bd_null_low.jpg", Width: 1920, Height: 1080},
+		{URL: base + "original/bd_fr.jpg", Width: 1920, Height: 1080, Language: "fr"},
 	}
 	if !reflect.DeepEqual(got.Posters, wantPosters) {
 		t.Errorf("posters = %+v", got.Posters)
 	}
 	if !reflect.DeepEqual(got.Backdrops, wantBackdrops) {
 		t.Errorf("backdrops = %+v", got.Backdrops)
+	}
+}
+
+func TestImageLanguagePreference(t *testing.T) {
+	en, fr := "en", "fr"
+	images := []tmdbImage{
+		{FilePath: "english.jpg", Lang: &en, VoteAverage: 9},
+		{FilePath: "textless.jpg", VoteAverage: 5},
+		{FilePath: "french.jpg", Lang: &fr, VoteAverage: 10},
+	}
+	for _, tc := range []struct {
+		name          string
+		textlessFirst bool
+		want          []string
+	}{
+		{"backdrop", true, []string{"textless.jpg", "english.jpg", "french.jpg"}},
+		{"poster", false, []string{"english.jpg", "textless.jpg", "french.jpg"}},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			got := imageRefs(images, "https://example.test", "original", "en", tc.textlessFirst)
+			for i, name := range tc.want {
+				if got[i].URL != "https://example.test/original/"+name {
+					t.Errorf("image %d = %q, want %q", i, got[i].URL, name)
+				}
+			}
+		})
+	}
+}
+
+func TestTitleLogos(t *testing.T) {
+	for _, tc := range []struct{ name, path, fixture string }{
+		{"movie", "/movie/603", "movie.json"},
+		{"series", "/tv/1399", "tv.json"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			f := newFake(t)
+			var data map[string]any
+			if err := json.Unmarshal(fixture(t, tc.fixture), &data); err != nil {
+				t.Fatal(err)
+			}
+			data["images"].(map[string]any)["logos"] = []any{
+				map[string]any{"file_path": "/other.png", "iso_639_1": nil, "vote_average": 9},
+				map[string]any{"file_path": "/title.svg", "iso_639_1": "en", "vote_average": 2},
+			}
+			f.override = func(w http.ResponseWriter, r *http.Request) bool {
+				if r.URL.Path != tc.path {
+					return false
+				}
+				if err := json.NewEncoder(w).Encode(data); err != nil {
+					t.Error(err)
+				}
+				return true
+			}
+			var logos []metadata.ImageRef
+			if tc.name == "movie" {
+				info, err := f.client(keyed()).Movie(context.Background(), "603")
+				if err != nil {
+					t.Fatal(err)
+				}
+				logos = info.Logos
+			} else {
+				info, err := f.client(keyed()).Series(context.Background(), "1399")
+				if err != nil {
+					t.Fatal(err)
+				}
+				logos = info.Logos
+			}
+			if len(logos) != 2 || logos[0].URL != "https://image.tmdb.org/t/p/original/title.png" {
+				t.Fatalf("logos = %+v", logos)
+			}
+		})
 	}
 }
 

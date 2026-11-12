@@ -150,6 +150,23 @@ func TestImageExtensionFromContentType(t *testing.T) {
 	}
 }
 
+func TestLogoDownloadedOnRefresh(t *testing.T) {
+	srv := newImgServer(t)
+	st := newFakeStore(dune())
+	info := &MovieInfo{ExternalID: "1", Title: "Dune", Year: 2021, Logos: []ImageRef{{URL: srv.URL + "/png"}}}
+	svc := newSvc(t, st, tmdbProvider(info))
+	if _, err := svc.RefreshMovie(context.Background(), "m1"); err != nil {
+		t.Fatal(err)
+	}
+	logo := imagesByKind(st)[catalog.ImageLogo]
+	if logo.FilePath != "images/m1/logo.png" || logo.SourceURL != srv.URL+"/png" {
+		t.Fatalf("logo = %+v", logo)
+	}
+	if body, err := os.ReadFile(filepath.Join(svc.dataDir, filepath.FromSlash(logo.FilePath))); err != nil || string(body) != "PNG" {
+		t.Fatalf("logo bytes = %q, %v", body, err)
+	}
+}
+
 func TestImageContextCancel(t *testing.T) {
 	svc, st, srv, _ := imgSetup(t, "/poster", "")
 	ctx, cancel := context.WithCancel(context.Background())

@@ -168,6 +168,11 @@ func (s *Service) RefreshMovie(ctx context.Context, movieID string) (Outcome, er
 	}
 	// Provider ids last so they win over an OtherIDs entry of the same name.
 	for _, in := range infos {
+		if in.Credits != nil {
+			if err := s.store.ReplaceCredits(ctx, catalog.OwnerMovie, movieID, in.Provider, *in.Credits); err != nil {
+				return OutcomeMatched, fmt.Errorf("metadata: replace movie credits: %w", err)
+			}
+		}
 		if err := s.store.SetExternalID(ctx, catalog.OwnerMovie, movieID, in.Provider, in.ExternalID); err != nil {
 			return OutcomeMatched, fmt.Errorf("metadata: set external id %s: %w", in.Provider, err)
 		}

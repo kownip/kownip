@@ -91,8 +91,10 @@ func (h *Handler) Routes(r api.Router) {
 	r.Handle("GET /api/v1/episodes/{id}", api.Handle(h.getEpisode, h.log))
 	r.Handle("GET /images/movies/{id}/poster", api.Handle(h.serveImage(catalog.OwnerMovie, catalog.ImagePoster), h.log))
 	r.Handle("GET /images/movies/{id}/backdrop", api.Handle(h.serveImage(catalog.OwnerMovie, catalog.ImageBackdrop), h.log))
+	r.Handle("GET /images/movies/{id}/logo", api.Handle(h.serveImage(catalog.OwnerMovie, catalog.ImageLogo), h.log))
 	r.Handle("GET /images/series/{id}/poster", api.Handle(h.serveImage(catalog.OwnerSeries, catalog.ImagePoster), h.log))
 	r.Handle("GET /images/series/{id}/backdrop", api.Handle(h.serveImage(catalog.OwnerSeries, catalog.ImageBackdrop), h.log))
+	r.Handle("GET /images/series/{id}/logo", api.Handle(h.serveImage(catalog.OwnerSeries, catalog.ImageLogo), h.log))
 	r.Handle("GET /images/seasons/{id}/poster", api.Handle(h.serveImage(catalog.OwnerSeason, catalog.ImagePoster), h.log))
 	r.Handle("GET /images/episodes/{id}/thumb", api.Handle(h.serveImage(catalog.OwnerEpisode, catalog.ImageThumb), h.log))
 }
@@ -435,6 +437,8 @@ type fileJSON struct {
 }
 
 type movieJSON struct {
+	Cast                []creditJSON      `json:"cast"`
+	Crew                []creditJSON      `json:"crew"`
 	ID                  string            `json:"id"`
 	LibraryID           string            `json:"library_id"`
 	Title               string            `json:"title"`
@@ -461,6 +465,7 @@ type movieJSON struct {
 	ExternalIDs         map[string]string `json:"external_ids"`
 	PosterURL           string            `json:"poster_url,omitempty"`
 	BackdropURL         string            `json:"backdrop_url,omitempty"`
+	LogoURL             string            `json:"logo_url,omitempty"`
 	AddedAt             time.Time         `json:"added_at"`
 	MetadataUpdatedAt   time.Time         `json:"metadata_updated_at,omitzero"`
 	Files               []fileJSON        `json:"files"`
@@ -487,7 +492,7 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	poster, backdrop, err := h.imageURLs(ctx, id)
+	poster, backdrop, logo, err := h.imageURLs(ctx, id)
 	if err != nil {
 		return err
 	}
@@ -495,7 +500,12 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	cast, crew, err := h.credits(ctx, catalog.OwnerMovie, id)
+	if err != nil {
+		return err
+	}
 	return api.WriteConditionalJSON(w, r, movieJSON{
+		Cast: cast, Crew: crew,
 		ID:                  m.ID,
 		LibraryID:           m.LibraryID,
 		Title:               m.Title,
@@ -522,6 +532,7 @@ func (h *Handler) getMovie(w http.ResponseWriter, r *http.Request) error {
 		ExternalIDs:         externalIDs,
 		PosterURL:           poster,
 		BackdropURL:         backdrop,
+		LogoURL:             logo,
 		AddedAt:             m.AddedAt,
 		MetadataUpdatedAt:   m.MetadataUpdatedAt,
 		Files:               files,
@@ -543,10 +554,10 @@ func decodeRatings(raw json.RawMessage) ([]ratingJSON, error) {
 	return out, nil
 }
 
-func (h *Handler) imageURLs(ctx context.Context, movieID string) (poster, backdrop string, err error) {
+func (h *Handler) imageURLs(ctx context.Context, movieID string) (poster, backdrop, logo string, err error) {
 	images, err := h.store.ListImages(ctx, catalog.OwnerMovie, movieID)
 	if err != nil {
-		return "", "", err
+		return "", "", "", err
 	}
 	for _, img := range images {
 		switch img.Kind {
@@ -558,9 +569,13 @@ func (h *Handler) imageURLs(ctx context.Context, movieID string) (poster, backdr
 			if backdrop == "" {
 				backdrop = backdropURL(movieID)
 			}
+		case catalog.ImageLogo:
+			if logo == "" {
+				logo = logoURL(movieID)
+			}
 		}
 	}
-	return poster, backdrop, nil
+	return poster, backdrop, logo, nil
 }
 
 func (h *Handler) movieFiles(ctx context.Context, movieID string) ([]fileJSON, error) {
@@ -661,7 +676,7 @@ func (h *Handler) serveImage(ownerKind, kind string) api.HandlerFunc {
 		}
 		w.Header().Set("Content-Type", contentType)
 		w.Header().Set("ETag", `"`+img.ID+`"`)
-		w.Header().Set("Cache-Control", "private, max-age=3600")
+		w.Header().Set("Cache-Control", "private, no-cache")
 		http.ServeContent(w, r, st.Name(), st.ModTime(), f)
 		return nil
 	}
@@ -669,6 +684,7 @@ func (h *Handler) serveImage(ownerKind, kind string) api.HandlerFunc {
 
 func posterURL(id string) string   { return "/images/movies/" + id + "/poster" }
 func backdropURL(id string) string { return "/images/movies/" + id + "/backdrop" }
+func logoURL(id string) string     { return "/images/movies/" + id + "/logo" }
 
 func nonNil(l []string) []string {
 	if l == nil {

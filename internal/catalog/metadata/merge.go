@@ -54,6 +54,7 @@ func mergeInfos(infos []*MovieInfo) MovieInfo {
 		list(&m.SpokenLanguages, in.SpokenLanguages)
 		m.Posters = append(m.Posters, in.Posters...)
 		m.Backdrops = append(m.Backdrops, in.Backdrops...)
+		m.Logos = append(m.Logos, in.Logos...)
 		for k, v := range in.OtherIDs {
 			if v == "" {
 				continue
@@ -114,6 +115,7 @@ func mergeSeriesInfos(infos []*SeriesInfo) SeriesInfo {
 		}
 		m.Posters = append(m.Posters, in.Posters...)
 		m.Backdrops = append(m.Backdrops, in.Backdrops...)
+		m.Logos = append(m.Logos, in.Logos...)
 		for k, v := range in.OtherIDs {
 			if v == "" {
 				continue

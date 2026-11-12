@@ -9,6 +9,8 @@ import (
 	"context"
 	"errors"
 	"time"
+
+	"github.com/kownip/moss/internal/catalog"
 )
 
 var (
@@ -63,6 +65,11 @@ type SeriesProvider interface {
 	Season(ctx context.Context, externalID string, seasonNumber int) (*SeasonInfo, error)
 }
 
+// EpisodeCreditsProvider fetches complete credits for a single episode.
+type EpisodeCreditsProvider interface {
+	EpisodeCredits(ctx context.Context, seriesID string, season, episode int) ([]catalog.Credit, error)
+}
+
 // Query describes the movie or series to look for, as parsed from a filename
 // or directory name. Year is the release year for a movie and the first air
 // year for a series.
@@ -97,8 +104,9 @@ type PosterResolver interface {
 // MovieInfo is the provider-neutral description of a movie. A zero value
 // means the provider has nothing for that field.
 type MovieInfo struct {
-	Provider   string // Provider.Name()
-	ExternalID string // the movie's id at that provider
+	Credits    *[]catalog.Credit // nil means the provider did not supply credits
+	Provider   string            // Provider.Name()
+	ExternalID string            // the movie's id at that provider
 
 	// Ids of the same movie at other providers, keyed by provider name, for
 	// example {"imdb": "tt1160419"}.
@@ -134,6 +142,7 @@ type MovieInfo struct {
 	// Candidate images, best first.
 	Posters   []ImageRef
 	Backdrops []ImageRef
+	Logos     []ImageRef
 
 	// Raw is the provider's response as received, stored so new fields can be
 	// extracted later without refetching.
@@ -173,6 +182,7 @@ type ImageRef struct {
 // SeriesInfo is the provider-neutral description of a TV series. It mirrors
 // MovieInfo; a zero value means the provider has nothing for that field.
 type SeriesInfo struct {
+	Credits    *[]catalog.Credit
 	Provider   string // Provider.Name()
 	ExternalID string // the series' id at that provider
 
@@ -205,6 +215,7 @@ type SeriesInfo struct {
 	// Candidate images, best first.
 	Posters   []ImageRef
 	Backdrops []ImageRef
+	Logos     []ImageRef
 
 	// Seasons is the series' season list as reported by the series endpoint,
 	// without episodes or season images; Season fills those in.
@@ -217,6 +228,7 @@ type SeriesInfo struct {
 
 // SeasonInfo is one season of a series, including its episodes.
 type SeasonInfo struct {
+	Credits  *[]catalog.Credit
 	Provider string // Provider.Name()
 	SeriesID string // the series' id at that provider
 	Number   int

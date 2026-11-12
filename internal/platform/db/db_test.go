@@ -57,6 +57,43 @@ func TestMigrateSQLite(t *testing.T) {
 	}
 }
 
+func TestLogoMigrationPreservesImages(t *testing.T) {
+	ctx := context.Background()
+	database, err := Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer database.Close()
+	if _, err := database.ExecContext(ctx, createMigrationsTable); err != nil {
+		t.Fatal(err)
+	}
+	names, err := migrationNames()
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, name := range names {
+		if name == "0017_logo_images.sql" {
+			break
+		}
+		if err := applyMigration(ctx, database, name, strings.TrimSuffix(name, ".sql")); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if _, err := database.ExecContext(ctx, `INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) VALUES ('old', 'movie', 'm1', 'backdrop', 'old.jpg', 1)`); err != nil {
+		t.Fatal(err)
+	}
+	if err := Migrate(ctx, database); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := database.ExecContext(ctx, `INSERT INTO images (id, owner_kind, owner_id, kind, file_path, created_at) VALUES ('new', 'movie', 'm1', 'logo', 'logo.png', 2)`); err != nil {
+		t.Fatal(err)
+	}
+	var count int
+	if err := database.QueryRowContext(ctx, `SELECT COUNT(*) FROM images WHERE id IN ('old', 'new')`).Scan(&count); err != nil || count != 2 {
+		t.Fatalf("images after migration = %d, %v", count, err)
+	}
+}
+
 func TestCatalogSchemaSQLite(t *testing.T) {
 	ctx := context.Background()
 	database, err := Open(config.Config{DBDriver: "sqlite", DBDSN: ":memory:"})

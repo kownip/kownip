@@ -84,6 +84,8 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 	}
 
 	for _, stmt := range []string{
+		`DELETE FROM credits WHERE owner_kind = ?
+			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
 		`DELETE FROM external_ids WHERE owner_kind = ?
 			AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)`,
 		`DELETE FROM images WHERE owner_kind = ?
@@ -133,6 +135,8 @@ func (s *Store) DeleteLibrary(ctx context.Context, id string) (DeletedLibrary, e
 		}
 
 		stmts := []string{
+			`DELETE FROM credits WHERE owner_kind = ?
+				AND owner_id IN (` + level.owners + `)`,
 			`DELETE FROM external_ids WHERE owner_kind = ?
 				AND owner_id IN (` + level.owners + `)`,
 			`DELETE FROM images WHERE owner_kind = ?

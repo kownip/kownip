@@ -27,7 +27,7 @@ const (
 	defaultBackoff  = 300 * time.Millisecond
 	userAgent       = "moss"
 	posterSize      = "w780"
-	backdropSize    = "w1280"
+	backdropSize    = "original"
 	fallbackImgSize = "original"
 )
 

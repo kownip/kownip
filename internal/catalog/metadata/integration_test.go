@@ -77,6 +77,8 @@ func newWorld(t *testing.T, key string) *world {
 		case r.URL.Path == "/tv/1399/season/1":
 			w.tvSeasons.Add(1)
 			rw.Write(readFixture(t, "tv_season.json"))
+		case strings.HasPrefix(r.URL.Path, "/tv/1399/season/1/episode/") && strings.HasSuffix(r.URL.Path, "/credits"):
+			rw.Write([]byte(`{"cast":[],"guest_stars":[],"crew":[]}`))
 		case r.URL.Path == "/configuration":
 			w.configs.Add(1)
 			io.WriteString(rw, `{"images":{"secure_base_url":"`+cdn.URL+`/t/p/",
@@ -188,7 +190,7 @@ func TestRefreshEndToEnd(t *testing.T) {
 	}
 	want := map[string]string{
 		catalog.ImagePoster:   "/t/p/w780/p_en_high.jpg",
-		catalog.ImageBackdrop: "/t/p/w1280/bd_null_high.jpg",
+		catalog.ImageBackdrop: "/t/p/original/bd_null_high.jpg",
 	}
 	for _, img := range imgs {
 		if filepath.IsAbs(img.FilePath) || !strings.HasPrefix(img.FilePath, "images/"+m.ID+"/") {

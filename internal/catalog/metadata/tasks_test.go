@@ -2,6 +2,7 @@ package metadata
 
 import (
 	"context"
+	"database/sql"
 	"encoding/json"
 	"errors"
 	"fmt"
@@ -217,6 +218,7 @@ func (f *fakeFeed) lastRange() ([2]time.Time, int) {
 }
 
 type tfx struct {
+	db    *sql.DB
 	t     *testing.T
 	ctx   context.Context
 	fc    *fakeClock
@@ -235,6 +237,7 @@ func newTfx(t *testing.T) *tfx {
 	t.Helper()
 	f := &tfx{t: t, ctx: context.Background(), fc: newFakeClock(t0)}
 	database := dbtest.Open(t)
+	f.db = database
 	f.cat = catalog.NewStore(database)
 	f.lib = catalog.Library{Name: "Films", Kind: catalog.KindMovies, RootPath: t.TempDir()}
 	if err := f.cat.CreateLibrary(f.ctx, &f.lib); err != nil {
@@ -499,6 +502,35 @@ func TestFullRefreshSeedsOneTaskPerNonManualTitle(t *testing.T) {
 		if id != "603" {
 			t.Errorf("unexpected fetch %q", id)
 		}
+	}
+}
+
+func TestCreditsBackfillQueuesOnce(t *testing.T) {
+	f := newTfx(t)
+	f.movie("the matrix", catalog.MatchUnmatched)
+	f.movie("manual", catalog.MatchManual)
+	if _, err := f.db.ExecContext(f.ctx, `INSERT INTO credits_backfill_pending (library_id) VALUES (?)`, f.lib.ID); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.EnqueueCreditsBackfill(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	if err := f.m.EnqueueCreditsBackfill(f.ctx); err != nil {
+		t.Fatal(err)
+	}
+	jobs, err := tasks.NewStore(f.db).ListJobs(f.ctx)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if len(jobs) != 1 || jobs[0].Key != "credits-backfill:"+f.lib.ID || jobs[0].TasksTotal != 1 {
+		t.Fatalf("jobs = %+v", jobs)
+	}
+	if job := f.done(jobs[0].ID); job.State != tasks.JobCompleted {
+		t.Fatalf("job = %+v", job)
+	}
+	ids, err := f.cat.CreditsBackfillLibraries(f.ctx)
+	if err != nil || len(ids) != 0 {
+		t.Fatalf("pending = %v, %v", ids, err)
 	}
 }
 

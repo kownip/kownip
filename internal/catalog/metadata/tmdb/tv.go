@@ -57,22 +57,23 @@ func (c *Client) SearchSeries(ctx context.Context, q metadata.Query) ([]metadata
 }
 
 type tvDetails struct {
-	ID                  int         `json:"id"`
-	Name                string      `json:"name"`
-	OriginalName        string      `json:"original_name"`
-	OriginalLanguage    string      `json:"original_language"`
-	FirstAirDate        string      `json:"first_air_date"`
-	Status              string      `json:"status"`
-	Overview            string      `json:"overview"`
-	Tagline             string      `json:"tagline"`
-	Homepage            string      `json:"homepage"`
-	Adult               bool        `json:"adult"`
-	VoteAverage         float64     `json:"vote_average"`
-	VoteCount           int         `json:"vote_count"`
-	Genres              []namedItem `json:"genres"`
-	Networks            []namedItem `json:"networks"`
-	ProductionCompanies []namedItem `json:"production_companies"`
-	ProductionCountries []namedItem `json:"production_countries"`
+	Credits             *creditResponse `json:"aggregate_credits"`
+	ID                  int             `json:"id"`
+	Name                string          `json:"name"`
+	OriginalName        string          `json:"original_name"`
+	OriginalLanguage    string          `json:"original_language"`
+	FirstAirDate        string          `json:"first_air_date"`
+	Status              string          `json:"status"`
+	Overview            string          `json:"overview"`
+	Tagline             string          `json:"tagline"`
+	Homepage            string          `json:"homepage"`
+	Adult               bool            `json:"adult"`
+	VoteAverage         float64         `json:"vote_average"`
+	VoteCount           int             `json:"vote_count"`
+	Genres              []namedItem     `json:"genres"`
+	Networks            []namedItem     `json:"networks"`
+	ProductionCompanies []namedItem     `json:"production_companies"`
+	ProductionCountries []namedItem     `json:"production_countries"`
 	SpokenLanguages     []struct {
 		EnglishName string `json:"english_name"`
 	} `json:"spoken_languages"`
@@ -98,6 +99,7 @@ type tvDetails struct {
 	Images       struct {
 		Posters   []tmdbImage `json:"posters"`
 		Backdrops []tmdbImage `json:"backdrops"`
+		Logos     []tmdbImage `json:"logos"`
 	} `json:"images"`
 	Seasons []struct {
 		AirDate      string `json:"air_date"`
@@ -117,7 +119,7 @@ func (c *Client) Series(ctx context.Context, externalID string) (*metadata.Serie
 	lang, _, _ := strings.Cut(c.language, "-")
 	body, err := c.get(ctx, "/tv/"+externalID, url.Values{
 		"language":               {c.language},
-		"append_to_response":     {"keywords,images,external_ids,content_ratings,alternative_titles,translations"},
+		"append_to_response":     {"keywords,images,external_ids,content_ratings,alternative_titles,translations,aggregate_credits"},
 		"include_image_language": {lang + ",null"},
 	})
 	if err != nil {
@@ -129,6 +131,7 @@ func (c *Client) Series(ctx context.Context, externalID string) (*metadata.Serie
 	}
 
 	si := &metadata.SeriesInfo{
+		Credits:             d.Credits.credits(),
 		Aliases:             aliases(d.Name, d.AlternativeTitles.Results, d.Translations),
 		Provider:            c.Name(),
 		ExternalID:          strconv.Itoa(d.ID),
@@ -179,13 +182,14 @@ func (c *Client) Series(ctx context.Context, externalID string) (*metadata.Serie
 		si.OtherIDs = ids
 	}
 
-	if len(d.Images.Posters)+len(d.Images.Backdrops) > 0 {
+	if len(d.Images.Posters)+len(d.Images.Backdrops)+len(d.Images.Logos) > 0 {
 		ic, err := c.images(ctx)
 		if err != nil {
 			return nil, err
 		}
-		si.Posters = imageRefs(d.Images.Posters, ic.baseURL, pickSize(ic.posterSizes, posterSize), lang)
-		si.Backdrops = imageRefs(d.Images.Backdrops, ic.baseURL, pickSize(ic.backdropSizes, backdropSize), lang)
+		si.Posters = imageRefs(d.Images.Posters, ic.baseURL, pickSize(ic.posterSizes, posterSize), lang, false)
+		si.Backdrops = imageRefs(d.Images.Backdrops, ic.baseURL, pickSize(ic.backdropSizes, backdropSize), lang, true)
+		si.Logos = logoRefs(d.Images.Logos, ic.baseURL, lang)
 	}
 	return si, nil
 }
@@ -202,12 +206,13 @@ func (c *Client) tvCertification(d *tvDetails) string {
 }
 
 type tvSeasonDetails struct {
-	ID           int    `json:"id"`
-	Name         string `json:"name"`
-	Overview     string `json:"overview"`
-	AirDate      string `json:"air_date"`
-	SeasonNumber int    `json:"season_number"`
-	PosterPath   string `json:"poster_path"`
+	Credits      *creditResponse `json:"aggregate_credits"`
+	ID           int             `json:"id"`
+	Name         string          `json:"name"`
+	Overview     string          `json:"overview"`
+	AirDate      string          `json:"air_date"`
+	SeasonNumber int             `json:"season_number"`
+	PosterPath   string          `json:"poster_path"`
 	Episodes     []struct {
 		ID            int    `json:"id"`
 		Name          string `json:"name"`
@@ -227,7 +232,7 @@ func (c *Client) Season(ctx context.Context, externalID string, seasonNumber int
 		return nil, fmt.Errorf("tmdb: invalid season %s/%d: %w", externalID, seasonNumber, metadata.ErrNotFound)
 	}
 	path := "/tv/" + externalID + "/season/" + strconv.Itoa(seasonNumber)
-	body, err := c.get(ctx, path, url.Values{"language": {c.language}})
+	body, err := c.get(ctx, path, url.Values{"language": {c.language}, "append_to_response": {"aggregate_credits"}})
 	if err != nil {
 		return nil, err
 	}
@@ -241,6 +246,7 @@ func (c *Client) Season(ctx context.Context, externalID string, seasonNumber int
 		number = seasonNumber
 	}
 	si := &metadata.SeasonInfo{
+		Credits:  d.Credits.credits(),
 		Provider: c.Name(),
 		SeriesID: externalID,
 		Number:   number,

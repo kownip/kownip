@@ -44,6 +44,7 @@ type Store interface {
 	SaveProviderData(ctx context.Context, movieID, provider string, fetchedAt time.Time, payload []byte) error
 	ReplaceImages(ctx context.Context, ownerKind, ownerID, imageKind string, images []catalog.Image) error
 	ListImages(ctx context.Context, ownerKind, ownerID string) ([]catalog.Image, error)
+	ReplaceCredits(ctx context.Context, ownerKind, ownerID, provider string, credits []catalog.Credit) error
 
 	GetSeries(ctx context.Context, id string) (catalog.Series, error)
 	// ListSeries returns every series in the library, ordered by sort title.

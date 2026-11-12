@@ -426,6 +426,7 @@ type seriesBody struct {
 	ExternalIDs         map[string]string `json:"external_ids"`
 	PosterURL           string            `json:"poster_url"`
 	BackdropURL         string            `json:"backdrop_url"`
+	LogoURL             string            `json:"logo_url"`
 	AddedAt             time.Time         `json:"added_at"`
 	MetadataUpdatedAt   time.Time         `json:"metadata_updated_at"`
 	Seasons             []seasonBody      `json:"seasons"`
@@ -463,6 +464,7 @@ func TestSeriesDetail(t *testing.T) {
 	season1 := e.season(ser, 1)
 	e.setOwnerImage(catalog.OwnerSeries, ser.ID, catalog.ImagePoster, "images/"+ser.ID+"/poster.jpg")
 	e.setOwnerImage(catalog.OwnerSeries, ser.ID, catalog.ImageBackdrop, "images/"+ser.ID+"/backdrop.png")
+	e.setOwnerImage(catalog.OwnerSeries, ser.ID, catalog.ImageLogo, "images/"+ser.ID+"/logo.png")
 	e.setOwnerImage(catalog.OwnerSeason, season1.ID, catalog.ImagePoster, "images/"+season1.ID+"/poster.jpg")
 
 	resp, raw := request(t, http.MethodGet, e.ts.URL+"/api/v1/series/"+ser.ID, nil)
@@ -491,6 +493,9 @@ func TestSeriesDetail(t *testing.T) {
 	}
 	if got.PosterURL != "/images/series/"+ser.ID+"/poster" || got.BackdropURL != "/images/series/"+ser.ID+"/backdrop" {
 		t.Errorf("series image urls = %q %q", got.PosterURL, got.BackdropURL)
+	}
+	if got.LogoURL != "/images/series/"+ser.ID+"/logo" {
+		t.Errorf("series logo url = %q", got.LogoURL)
 	}
 	if got.AddedAt.IsZero() || !got.MetadataUpdatedAt.Equal(time.UnixMilli(1_700_000_000_000)) {
 		t.Errorf("timestamps = %v %v", got.AddedAt, got.MetadataUpdatedAt)
@@ -874,6 +879,7 @@ func TestServeShowImages(t *testing.T) {
 	cases := []imageCase{
 		{"series poster", catalog.OwnerSeries, ser.ID, catalog.ImagePoster, "/images/series/" + ser.ID + "/poster"},
 		{"series backdrop", catalog.OwnerSeries, ser.ID, catalog.ImageBackdrop, "/images/series/" + ser.ID + "/backdrop"},
+		{"series logo", catalog.OwnerSeries, ser.ID, catalog.ImageLogo, "/images/series/" + ser.ID + "/logo"},
 		{"season poster", catalog.OwnerSeason, season.ID, catalog.ImagePoster, "/images/seasons/" + season.ID + "/poster"},
 		{"episode thumb", catalog.OwnerEpisode, ep.ID, catalog.ImageThumb, "/images/episodes/" + ep.ID + "/thumb"},
 	}

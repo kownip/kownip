@@ -52,18 +52,22 @@ func toSeriesListItem(s catalog.SeriesListing) seriesListItem {
 // --- series detail -----------------------------------------------------
 
 type seasonJSON struct {
-	ID        string    `json:"id"`
-	SeriesID  string    `json:"series_id"`
-	Number    int       `json:"number"`
-	Title     string    `json:"title"`
-	Overview  string    `json:"overview"`
-	AirDate   string    `json:"air_date"`
-	PosterURL string    `json:"poster_url,omitempty"`
-	AddedAt   time.Time `json:"added_at"`
-	UpdatedAt time.Time `json:"updated_at"`
+	Cast      []creditJSON `json:"cast"`
+	Crew      []creditJSON `json:"crew"`
+	ID        string       `json:"id"`
+	SeriesID  string       `json:"series_id"`
+	Number    int          `json:"number"`
+	Title     string       `json:"title"`
+	Overview  string       `json:"overview"`
+	AirDate   string       `json:"air_date"`
+	PosterURL string       `json:"poster_url,omitempty"`
+	AddedAt   time.Time    `json:"added_at"`
+	UpdatedAt time.Time    `json:"updated_at"`
 }
 
 type seriesJSON struct {
+	Cast                []creditJSON      `json:"cast"`
+	Crew                []creditJSON      `json:"crew"`
 	ID                  string            `json:"id"`
 	LibraryID           string            `json:"library_id"`
 	Title               string            `json:"title"`
@@ -88,6 +92,7 @@ type seriesJSON struct {
 	ExternalIDs         map[string]string `json:"external_ids"`
 	PosterURL           string            `json:"poster_url,omitempty"`
 	BackdropURL         string            `json:"backdrop_url,omitempty"`
+	LogoURL             string            `json:"logo_url,omitempty"`
 	AddedAt             time.Time         `json:"added_at"`
 	MetadataUpdatedAt   time.Time         `json:"metadata_updated_at,omitzero"`
 	Seasons             []seasonJSON      `json:"seasons"`
@@ -122,17 +127,26 @@ func (h *Handler) getSeries(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	logo, err := h.imageURL(ctx, catalog.OwnerSeries, id, catalog.ImageLogo, seriesLogoURL(id))
+	if err != nil {
+		return err
+	}
 	seasons, err := h.store.ListSeasons(ctx, id)
 	if err != nil {
 		return err
 	}
 	seasonItems := make([]seasonJSON, 0, len(seasons))
 	for _, s := range seasons {
+		cast, crew, err := h.credits(ctx, catalog.OwnerSeason, s.ID)
+		if err != nil {
+			return err
+		}
 		seasonPoster, err := h.imageURL(ctx, catalog.OwnerSeason, s.ID, catalog.ImagePoster, seasonPosterURL(s.ID))
 		if err != nil {
 			return err
 		}
 		seasonItems = append(seasonItems, seasonJSON{
+			Cast: cast, Crew: crew,
 			ID:        s.ID,
 			SeriesID:  s.SeriesID,
 			Number:    s.Number,
@@ -144,7 +158,12 @@ func (h *Handler) getSeries(w http.ResponseWriter, r *http.Request) error {
 			UpdatedAt: s.UpdatedAt,
 		})
 	}
+	cast, crew, err := h.credits(ctx, catalog.OwnerSeries, id)
+	if err != nil {
+		return err
+	}
 	return api.WriteConditionalJSON(w, r, seriesJSON{
+		Cast: cast, Crew: crew,
 		ID:                  ser.ID,
 		LibraryID:           ser.LibraryID,
 		Title:               ser.Title,
@@ -169,6 +188,7 @@ func (h *Handler) getSeries(w http.ResponseWriter, r *http.Request) error {
 		ExternalIDs:         externalIDs,
 		PosterURL:           poster,
 		BackdropURL:         backdrop,
+		LogoURL:             logo,
 		AddedAt:             ser.AddedAt,
 		MetadataUpdatedAt:   ser.MetadataUpdatedAt,
 		Seasons:             seasonItems,
@@ -265,6 +285,8 @@ func (h *Handler) listEpisodes(w http.ResponseWriter, r *http.Request) error {
 }
 
 type episodeJSON struct {
+	Cast              []creditJSON      `json:"cast"`
+	Crew              []creditJSON      `json:"crew"`
 	ID                string            `json:"id"`
 	LibraryID         string            `json:"library_id"`
 	SeasonID          string            `json:"season_id"`
@@ -316,7 +338,12 @@ func (h *Handler) getEpisode(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
+	cast, crew, err := h.credits(ctx, catalog.OwnerEpisode, id)
+	if err != nil {
+		return err
+	}
 	return api.WriteConditionalJSON(w, r, episodeJSON{
+		Cast: cast, Crew: crew,
 		ID:                ep.ID,
 		LibraryID:         series.LibraryID,
 		SeasonID:          ep.SeasonID,
@@ -367,6 +394,7 @@ func (h *Handler) episodePlayable(ctx context.Context, episodeID string) (bool, 
 
 func seriesPosterURL(id string) string   { return "/images/series/" + id + "/poster" }
 func seriesBackdropURL(id string) string { return "/images/series/" + id + "/backdrop" }
+func seriesLogoURL(id string) string     { return "/images/series/" + id + "/logo" }
 func seasonPosterURL(id string) string   { return "/images/seasons/" + id + "/poster" }
 func episodeThumbURL(id string) string   { return "/images/episodes/" + id + "/thumb" }
 

@@ -225,6 +225,65 @@ func (m *Tasks) StartLibrary(ctx context.Context, libraryID string, p tasks.Prio
 	return m.sched.StartJob(ctx, tasks.JobSpec{Kind: JobKind, Key: libraryID, Priority: p, CreatedBy: createdBy}, seed...)
 }
 
+// EnqueueCreditsBackfill starts persistent background jobs for libraries that
+// existed when credits storage was installed. It is safe to retry after a
+// crash: the scheduler joins an existing job with the same key.
+func (m *Tasks) EnqueueCreditsBackfill(ctx context.Context) error {
+	store, ok := m.svc.store.(interface {
+		CreditsBackfillLibraries(context.Context) ([]string, error)
+		CompleteCreditsBackfillEnqueue(context.Context, string) error
+	})
+	if !ok {
+		return fmt.Errorf("metadata: credits backfill store unavailable")
+	}
+	ids, err := store.CreditsBackfillLibraries(ctx)
+	if err != nil {
+		return err
+	}
+	for _, id := range ids {
+		lib, err := m.svc.store.GetLibrary(ctx, id)
+		if errors.Is(err, catalog.ErrNotFound) {
+			continue
+		}
+		if err != nil {
+			return err
+		}
+		var refs []TitleRef
+		if lib.Kind == catalog.KindShows {
+			series, err := m.svc.store.ListSeries(ctx, id)
+			if err != nil {
+				return err
+			}
+			for _, s := range series {
+				if s.MatchStatus != catalog.MatchManual {
+					refs = append(refs, TitleRef{catalog.OwnerSeries, s.ID})
+				}
+			}
+		} else {
+			movies, err := m.svc.store.ListMovies(ctx, id)
+			if err != nil {
+				return err
+			}
+			for _, mv := range movies {
+				if mv.MatchStatus != catalog.MatchManual {
+					refs = append(refs, TitleRef{catalog.OwnerMovie, mv.ID})
+				}
+			}
+		}
+		seed, err := newTasks(refs)
+		if err != nil {
+			return err
+		}
+		if _, _, err := m.sched.StartJob(ctx, tasks.JobSpec{Kind: JobKind, Key: "credits-backfill:" + id, Priority: tasks.PriorityBackground}, seed...); err != nil {
+			return fmt.Errorf("metadata: enqueue credits backfill %s: %w", id, err)
+		}
+		if err := store.CompleteCreditsBackfillEnqueue(ctx, id); err != nil {
+			return fmt.Errorf("metadata: record credits backfill %s: %w", id, err)
+		}
+	}
+	return nil
+}
+
 // RefreshTitle is the per-title refresh: one standalone task at PriorityRequested
 // (Q23). A task already pending or running for the title is raised, not doubled.
 func (m *Tasks) RefreshTitle(ctx context.Context, ref TitleRef) error {

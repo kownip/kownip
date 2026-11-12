@@ -118,6 +118,10 @@ type fakeStore struct {
 	sync           map[string]time.Time
 }
 
+func (s *fakeStore) ReplaceCredits(ctx context.Context, kind, id, provider string, credits []catalog.Credit) error {
+	return nil
+}
+
 func newFakeStore(movies ...catalog.Movie) *fakeStore {
 	s := &fakeStore{
 		libraries:  map[string]catalog.Library{},

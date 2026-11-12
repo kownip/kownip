@@ -475,6 +475,7 @@ type movieBody struct {
 	ExternalIDs         map[string]string `json:"external_ids"`
 	PosterURL           string            `json:"poster_url"`
 	BackdropURL         string            `json:"backdrop_url"`
+	LogoURL             string            `json:"logo_url"`
 	AddedAt             time.Time         `json:"added_at"`
 	MetadataUpdatedAt   time.Time         `json:"metadata_updated_at"`
 	Files               []fileBody        `json:"files"`
@@ -515,6 +516,8 @@ func TestMovieDetail(t *testing.T) {
 	e.writeFile("images/"+m.ID+"/backdrop.png", []byte("backdrop"))
 	e.setImage(m.ID, catalog.ImagePoster, "images/"+m.ID+"/poster.jpg")
 	e.setImage(m.ID, catalog.ImageBackdrop, "images/"+m.ID+"/backdrop.png")
+	e.writeFile("images/"+m.ID+"/logo.png", []byte("logo"))
+	e.setImage(m.ID, catalog.ImageLogo, "images/"+m.ID+"/logo.png")
 
 	live := catalog.VideoFile{
 		OwnerKind: catalog.OwnerMovie, OwnerID: m.ID, LibraryID: lib.ID,
@@ -567,6 +570,12 @@ func TestMovieDetail(t *testing.T) {
 	}
 	if got.PosterURL != "/images/movies/"+m.ID+"/poster" || got.BackdropURL != "/images/movies/"+m.ID+"/backdrop" {
 		t.Errorf("image urls = %q %q", got.PosterURL, got.BackdropURL)
+	}
+	if got.LogoURL != "/images/movies/"+m.ID+"/logo" {
+		t.Errorf("logo url = %q", got.LogoURL)
+	}
+	if response, body := request(t, http.MethodGet, e.ts.URL+got.LogoURL, nil); response.StatusCode != http.StatusOK || string(body) != "logo" {
+		t.Errorf("logo = %d %q", response.StatusCode, body)
 	}
 	if got.AddedAt.IsZero() || !got.MetadataUpdatedAt.Equal(time.UnixMilli(1_700_000_000_000)) {
 		t.Errorf("timestamps = %v %v", got.AddedAt, got.MetadataUpdatedAt)
@@ -701,7 +710,7 @@ func TestServeImage(t *testing.T) {
 		if got, want := resp.Header.Get("ETag"), `"`+img.ID+`"`; got != want {
 			t.Errorf("ETag = %q, want %q", got, want)
 		}
-		if got := resp.Header.Get("Cache-Control"); got != "private, max-age=3600" {
+		if got := resp.Header.Get("Cache-Control"); got != "private, no-cache" {
 			t.Errorf("Cache-Control = %q", got)
 		}
 

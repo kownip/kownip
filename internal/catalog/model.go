@@ -42,6 +42,7 @@ const (
 
 	ImagePoster   = "poster"
 	ImageBackdrop = "backdrop"
+	ImageLogo     = "logo"
 	ImageThumb    = "thumb"
 )
 
@@ -248,7 +249,7 @@ type Image struct {
 	ID        string
 	OwnerKind string // OwnerMovie, ...
 	OwnerID   string
-	Kind      string // ImagePoster, ImageBackdrop or ImageThumb
+	Kind      string // ImagePoster, ImageBackdrop, ImageLogo or ImageThumb
 	FilePath  string // relative to the data directory
 	SourceURL string
 	CreatedAt time.Time

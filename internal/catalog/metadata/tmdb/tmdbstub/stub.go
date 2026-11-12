@@ -145,6 +145,22 @@ func (s *Server) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	case strings.HasPrefix(path, "/tv/"):
 		rest := strings.TrimPrefix(path, "/tv/")
 		if id, season, ok := strings.Cut(rest, "/season/"); ok {
+			if seasonNumber, episodePath, ok := strings.Cut(season, "/episode/"); ok {
+				episodeNumber, suffix, ok := strings.Cut(episodePath, "/")
+				t, found := s.find("tv", id)
+				sn, e1 := strconv.Atoi(seasonNumber)
+				en, e2 := strconv.Atoi(episodeNumber)
+				if ok && suffix == "credits" && found && e1 == nil && e2 == nil {
+					for _, ep := range t.Seasons[sn] {
+						if ep.Number == en {
+							writeJSON(w, map[string]any{"cast": []any{}, "crew": []any{}, "guest_stars": []any{}})
+							return
+						}
+					}
+				}
+				notFound(w)
+				return
+			}
 			s.season(w, id, season)
 			return
 		}

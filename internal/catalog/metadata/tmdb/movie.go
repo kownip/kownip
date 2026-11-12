@@ -71,23 +71,24 @@ type tmdbImage struct {
 }
 
 type details struct {
-	ID                  int         `json:"id"`
-	IMDbID              string      `json:"imdb_id"`
-	Title               string      `json:"title"`
-	OriginalTitle       string      `json:"original_title"`
-	OriginalLanguage    string      `json:"original_language"`
-	ReleaseDate         string      `json:"release_date"`
-	Runtime             int         `json:"runtime"`
-	Status              string      `json:"status"`
-	Overview            string      `json:"overview"`
-	Tagline             string      `json:"tagline"`
-	Homepage            string      `json:"homepage"`
-	Adult               bool        `json:"adult"`
-	VoteAverage         float64     `json:"vote_average"`
-	VoteCount           int         `json:"vote_count"`
-	Genres              []namedItem `json:"genres"`
-	ProductionCompanies []namedItem `json:"production_companies"`
-	ProductionCountries []namedItem `json:"production_countries"`
+	Credits             *creditResponse `json:"credits"`
+	ID                  int             `json:"id"`
+	IMDbID              string          `json:"imdb_id"`
+	Title               string          `json:"title"`
+	OriginalTitle       string          `json:"original_title"`
+	OriginalLanguage    string          `json:"original_language"`
+	ReleaseDate         string          `json:"release_date"`
+	Runtime             int             `json:"runtime"`
+	Status              string          `json:"status"`
+	Overview            string          `json:"overview"`
+	Tagline             string          `json:"tagline"`
+	Homepage            string          `json:"homepage"`
+	Adult               bool            `json:"adult"`
+	VoteAverage         float64         `json:"vote_average"`
+	VoteCount           int             `json:"vote_count"`
+	Genres              []namedItem     `json:"genres"`
+	ProductionCompanies []namedItem     `json:"production_companies"`
+	ProductionCountries []namedItem     `json:"production_countries"`
 	SpokenLanguages     []struct {
 		EnglishName string `json:"english_name"`
 	} `json:"spoken_languages"`
@@ -108,6 +109,7 @@ type details struct {
 	Images struct {
 		Posters   []tmdbImage `json:"posters"`
 		Backdrops []tmdbImage `json:"backdrops"`
+		Logos     []tmdbImage `json:"logos"`
 	} `json:"images"`
 	ExternalIDs struct {
 		IMDbID     string `json:"imdb_id"`
@@ -171,7 +173,7 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 	lang, _, _ := strings.Cut(c.language, "-")
 	body, err := c.get(ctx, "/movie/"+externalID, url.Values{
 		"language":               {c.language},
-		"append_to_response":     {"release_dates,keywords,images,external_ids,alternative_titles,translations"},
+		"append_to_response":     {"release_dates,keywords,images,external_ids,alternative_titles,translations,credits"},
 		"include_image_language": {lang + ",null"},
 	})
 	if err != nil {
@@ -183,6 +185,7 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 	}
 
 	mi := &metadata.MovieInfo{
+		Credits:             d.Credits.credits(),
 		Aliases:             aliases(d.Title, d.AlternativeTitles.Titles, d.Translations),
 		Provider:            c.Name(),
 		ExternalID:          strconv.Itoa(d.ID),
@@ -240,13 +243,14 @@ func (c *Client) Movie(ctx context.Context, externalID string) (*metadata.MovieI
 		mi.OtherIDs = ids
 	}
 
-	if len(d.Images.Posters)+len(d.Images.Backdrops) > 0 {
+	if len(d.Images.Posters)+len(d.Images.Backdrops)+len(d.Images.Logos) > 0 {
 		ic, err := c.images(ctx)
 		if err != nil {
 			return nil, err
 		}
-		mi.Posters = imageRefs(d.Images.Posters, ic.baseURL, pickSize(ic.posterSizes, posterSize), lang)
-		mi.Backdrops = imageRefs(d.Images.Backdrops, ic.baseURL, pickSize(ic.backdropSizes, backdropSize), lang)
+		mi.Posters = imageRefs(d.Images.Posters, ic.baseURL, pickSize(ic.posterSizes, posterSize), lang, false)
+		mi.Backdrops = imageRefs(d.Images.Backdrops, ic.baseURL, pickSize(ic.backdropSizes, backdropSize), lang, true)
+		mi.Logos = logoRefs(d.Images.Logos, ic.baseURL, lang)
 	}
 	return mi, nil
 }
@@ -281,9 +285,9 @@ func (c *Client) certification(d *details) string {
 	return best
 }
 
-// imageRefs orders images best first: the configured language, then
-// language-less, then others; ties by vote_average descending.
-func imageRefs(in []tmdbImage, base, size, lang string) []metadata.ImageRef {
+// imageRefs prefers the configured language for posters and language-less
+// artwork for backdrops. Ties are ordered by vote_average descending.
+func imageRefs(in []tmdbImage, base, size, lang string, textlessFirst bool) []metadata.ImageRef {
 	if len(in) == 0 {
 		return nil
 	}
@@ -291,8 +295,14 @@ func imageRefs(in []tmdbImage, base, size, lang string) []metadata.ImageRef {
 	rank := func(i tmdbImage) int {
 		switch {
 		case i.Lang == nil || *i.Lang == "":
+			if textlessFirst {
+				return 0
+			}
 			return 1
 		case *i.Lang == lang:
+			if textlessFirst {
+				return 1
+			}
 			return 0
 		}
 		return 2
@@ -315,6 +325,18 @@ func imageRefs(in []tmdbImage, base, size, lang string) []metadata.ImageRef {
 		}
 	}
 	return out
+}
+
+// TMDB can serve an SVG logo as PNG; use that raster variant so the image
+// service never serves untrusted SVG as active content.
+func logoRefs(in []tmdbImage, base, lang string) []metadata.ImageRef {
+	refs := imageRefs(in, base, "original", lang, false)
+	for i := range refs {
+		if strings.HasSuffix(strings.ToLower(refs[i].URL), ".svg") {
+			refs[i].URL = refs[i].URL[:len(refs[i].URL)-4] + ".png"
+		}
+	}
+	return refs
 }
 
 func names(in []namedItem) []string {

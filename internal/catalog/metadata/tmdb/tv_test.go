@@ -92,7 +92,7 @@ func TestSeriesMapping(t *testing.T) {
 	}
 
 	q := f.reqs[0].URL.Query()
-	if q.Get("append_to_response") != "keywords,images,external_ids,content_ratings,alternative_titles,translations" ||
+	if q.Get("append_to_response") != "keywords,images,external_ids,content_ratings,alternative_titles,translations,aggregate_credits" ||
 		q.Get("include_image_language") != "en,null" || q.Get("language") != "en-US" {
 		t.Errorf("series query = %v", q)
 	}
@@ -111,9 +111,9 @@ func TestSeriesImages(t *testing.T) {
 		{URL: base + "w780/tv_p_de.jpg", Width: 1500, Height: 2250, Language: "de"},
 	}
 	wantBackdrops := []metadata.ImageRef{
-		{URL: base + "w1280/tv_bd_null_high.jpg", Width: 1920, Height: 1080},
-		{URL: base + "w1280/tv_bd_null_low.jpg", Width: 1920, Height: 1080},
-		{URL: base + "w1280/tv_bd_fr.jpg", Width: 1920, Height: 1080, Language: "fr"},
+		{URL: base + "original/tv_bd_null_high.jpg", Width: 1920, Height: 1080},
+		{URL: base + "original/tv_bd_null_low.jpg", Width: 1920, Height: 1080},
+		{URL: base + "original/tv_bd_fr.jpg", Width: 1920, Height: 1080, Language: "fr"},
 	}
 	if !reflect.DeepEqual(got.Posters, wantPosters) {
 		t.Errorf("posters = %+v", got.Posters)

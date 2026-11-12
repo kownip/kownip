@@ -62,6 +62,7 @@ func (s *Service) refreshImages(ctx context.Context, movieID string, m MovieInfo
 	return s.refreshImagesFor(ctx, catalog.OwnerMovie, movieID, []imageKinds{
 		{catalog.ImagePoster, m.Posters},
 		{catalog.ImageBackdrop, m.Backdrops},
+		{catalog.ImageLogo, m.Logos},
 	})
 }
 
