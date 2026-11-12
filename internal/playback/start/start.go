@@ -311,11 +311,7 @@ type trackSelection struct {
 	Subtitle int `json:"subtitle"`
 }
 
-// subtitleRef names the chosen subtitle track as a file a client renders
-// itself: a complete .ass document (format ass, for libass) or a raw .sup
-// stream (format pgs). Only ASS and SSA tracks in Matroska or WebM and PGS
-// tracks vod serves raw get one; every other format (WebVTT, SRT, VobSub, ...)
-// stays null, because its styling is not preserved or vod has no route.
+// subtitleRef names a complete source subtitle document for the client to render.
 type subtitleRef struct {
 	Number   int    `json:"number"`
 	Format   string `json:"format"`
@@ -366,7 +362,6 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 			return api.BadRequest("invalid_subtitle", "burn_subtitle must be a subtitle track number")
 		}
 	}
-
 	if req.SubtitleTrack != nil {
 		if *req.SubtitleTrack < 1 || req.BurnSubtitle != nil {
 			return api.BadRequest("invalid_subtitle", "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle")
@@ -519,7 +514,7 @@ func (h *Handler) start(w http.ResponseWriter, r *http.Request) error {
 	// manifest, so a transcoded stream with a selected text track still has one.
 	var subtitle *subtitleRef
 	if sel.Target.Transcode == nil || sel.Target.Transcode.BurnSubtitle == 0 {
-		subtitle = assSubtitle(&info, sel.Subtitle, rel, token)
+		subtitle = subtitleFile(&info, sel.Subtitle, rel, token, file.ID)
 	}
 	resp := startResponse{
 		URL:              "/video/" + token + "/" + rel,
@@ -598,13 +593,9 @@ func probed(f catalog.VideoFile) bool {
 	return len(raw) > 0 && !bytes.Equal(raw, []byte("null"))
 }
 
-// assSubtitle returns the .ass or .sup reference for the chosen subtitle track,
-// or nil when there is none to serve. vod writes sub-t<N>.ass or sub-t<N>.sup
-// next to the manifest,
-// so the URL is the manifest's directory joined with that name; rel is the
-// engine location without its leading slash. number 0 means no track was
-// chosen.
-func assSubtitle(info *vodengine.MediaInfo, number int, rel, token string) *subtitleRef {
+// subtitleFile returns a source subtitle document independent of whether video is transcoded.
+// VTT uses vod's full-document DASH route, which shares the playback session's token.
+func subtitleFile(info *vodengine.MediaInfo, number int, rel, token, fileID string) *subtitleRef {
 	if number == 0 || (info.Container != "matroska" && info.Container != "webm") {
 		return nil
 	}
@@ -616,6 +607,9 @@ func assSubtitle(info *vodengine.MediaInfo, number int, rel, token string) *subt
 		format, ext := "ass", "ass"
 		if selection.IsRawPGS(*t) {
 			format, ext = "pgs", "sup"
+		} else if t.SubtitleFormat == "srt" || t.SubtitleFormat == "webvtt" {
+			format, ext = "vtt", "vtt"
+			rel = path.Join("dash", fileID, "manifest.mpd")
 		} else if t.SubtitleFormat != "ass" && t.SubtitleFormat != "ssa" {
 			return nil
 		}

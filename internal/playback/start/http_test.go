@@ -1034,8 +1034,7 @@ func TestSubtitleURLPassesSignedLink(t *testing.T) {
 	}
 }
 
-// TestSubtitleFormats covers which chosen tracks get an .ass reference. Only
-// ASS and SSA in Matroska or WebM do; everything else must be null.
+// TestSubtitleFormats covers which chosen tracks get a source subtitle document.
 func TestSubtitleFormats(t *testing.T) {
 	tests := []struct {
 		name      string
@@ -1047,8 +1046,8 @@ func TestSubtitleFormats(t *testing.T) {
 		{"ass", "matroska", ptr(subtitleTrack("ass", "eng")), subtitleBody, "ass"},
 		{"ssa", "matroska", ptr(subtitleTrack("ssa", "eng")), subtitleBody, "ssa"},
 		{"ass in webm", "webm", ptr(subtitleTrack("ass", "eng")), subtitleBody, "ass"},
-		{"webvtt", "matroska", ptr(subtitleTrack("webvtt", "eng")), subtitleBody, ""},
-		{"srt", "matroska", ptr(subtitleTrack("srt", "eng")), subtitleBody, ""},
+		{"webvtt", "matroska", ptr(subtitleTrack("webvtt", "eng")), subtitleBody, "webvtt"},
+		{"srt", "matroska", ptr(subtitleTrack("srt", "eng")), subtitleBody, "srt"},
 		{"ass without matroska", "mp4", ptr(subtitleTrack("ass", "eng")), subtitleBody, ""},
 		{"no track chosen", "matroska", ptr(subtitleTrack("ass", "eng")), validBody, ""},
 		{"no subtitle track", "matroska", nil, subtitleBody, ""},
@@ -1085,6 +1084,11 @@ func TestSubtitleFormats(t *testing.T) {
 			}
 			if got.Subtitle.Codec != tc.wantCodec {
 				t.Errorf("subtitle.codec = %q, want %q", got.Subtitle.Codec, tc.wantCodec)
+			}
+			if tc.wantCodec == "srt" || tc.wantCodec == "webvtt" {
+				if got.Subtitle.Format != "vtt" || !strings.HasSuffix(got.Subtitle.URL, "/dash/f1/sub-t1.vtt") {
+					t.Errorf("subtitle = %+v, want a full WebVTT document", *got.Subtitle)
+				}
 			}
 		})
 	}

@@ -94,6 +94,7 @@ func (s *Server) Routes(r api.Router) {
 	r.Handle("GET /api/v1/admin/metrics", api.Handle(s.metricsHistory, s.log))
 	r.Handle("GET /api/v1/admin/streams", api.Handle(s.getStreams, s.log))
 	r.Handle("GET /api/v1/admin/fs", api.Handle(s.listDirectories, s.log))
+	r.Handle("GET /api/v1/admin/transcode/hardware", api.Handle(s.getTranscodeHardware, s.log))
 	r.Handle("GET /api/v1/libraries/import/preview", api.Handle(s.previewLibraryImport, s.log))
 	r.Handle("POST /api/v1/libraries/import", api.Handle(s.importLibraries, s.log))
 	r.Handle("PATCH /api/v1/admin/config", api.Handle(s.patchConfig, s.log))
@@ -133,8 +134,10 @@ func (s *Server) Routes(r api.Router) {
 
 	r.Handle("GET /images/movies/{id}/poster", api.Handle(s.movieImage("poster"), s.log))
 	r.Handle("GET /images/movies/{id}/backdrop", api.Handle(s.movieImage("backdrop"), s.log))
+	r.Handle("GET /images/movies/{id}/logo", api.Handle(s.movieImage("logo"), s.log))
 	r.Handle("GET /images/series/{id}/poster", api.Handle(s.seriesImage("poster"), s.log))
 	r.Handle("GET /images/series/{id}/backdrop", api.Handle(s.seriesImage("backdrop"), s.log))
+	r.Handle("GET /images/series/{id}/logo", api.Handle(s.seriesImage("logo"), s.log))
 	r.Handle("GET /images/seasons/{id}/poster", api.Handle(s.seasonImage, s.log))
 	r.Handle("GET /images/episodes/{id}/thumb", api.Handle(s.episodeImage, s.log))
 

@@ -51,9 +51,10 @@ func TestGetConfigListsEverySetting(t *testing.T) {
 
 	items := configResponse(t, rec.Body.Bytes(), rec.Code)
 	// 34 settings before the scheduler, plus its five (lane sizes and aging),
-	// plus the six retention and TMDB limiter settings.
-	if len(items) != 45 {
-		t.Fatalf("got %d settings, want 45", len(items))
+	// plus the six retention and TMDB limiter settings, plus the five hardware
+	// encoding settings.
+	if len(items) != 50 {
+		t.Fatalf("got %d settings, want 50", len(items))
 	}
 	for _, key := range []string{
 		"MOSS_TASK_WORKERS", "MOSS_TASK_DISK_SLOTS", "MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS", "MOSS_TASK_AGE_AFTER",

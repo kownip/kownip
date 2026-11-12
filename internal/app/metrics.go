@@ -53,11 +53,20 @@ func recordTranscodes(reg *metrics.Registry) (onTranscode func(vodengine.Transco
 	rejections := reg.NewCounterVec("moss_transcode_rejections_total", "Transcode requests refused by an admission cap.")
 	failures := reg.NewCounterVec("moss_transcode_failures_total", "Transcode runs that ended with an error.")
 
+	runs := reg.NewCounterVec("moss_transcode_runs_total", "Transcode runs started, by encoder (software or a hardware backend).", "encoder")
+
 	countRejection := func() { rejections.WithLabelValues().Inc() }
 	return func(e vodengine.TranscodeEvent) {
 		// Every event carries the runs alive after it, so the gauge needs no
 		// counting of its own.
 		active.Set(int64(e.Running))
+		if e.Kind == "start" {
+			enc := e.Encoder
+			if enc == "" {
+				enc = "software"
+			}
+			runs.WithLabelValues(enc).Inc()
+		}
 		if e.Kind == "reject" {
 			countRejection()
 		}

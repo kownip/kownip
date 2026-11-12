@@ -83,9 +83,9 @@ func newHandlerEnv(t *testing.T) *handlerEnv {
 			"m3": {ID: "m3", Title: "Third", Year: 2003},
 		},
 		episodes: map[string]Summary{
-			"e1": {ID: "e1", Title: "The Show", Year: 2010},
-			"e2": {ID: "e2", Title: "The Show", Year: 2010},
-			"e3": {ID: "e3", Title: "The Show", Year: 2010},
+			"e1": {ID: "e1", SeriesID: "s1", Title: "The Show", Year: 2010},
+			"e2": {ID: "e2", SeriesID: "s1", Title: "The Show", Year: 2010},
+			"e3": {ID: "e3", SeriesID: "s1", Title: "The Show", Year: 2010},
 		},
 		files: map[string]map[string]bool{
 			"m1": {"f1": true},
@@ -392,11 +392,11 @@ func TestContinueWatchingWithEpisodes(t *testing.T) {
 		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
 	}
 	got := decode[continueResponse](t, rec)
-	if len(got.Items) != 3 {
+	if len(got.Items) != 2 {
 		t.Fatalf("items = %+v", got.Items)
 	}
-	// Newest first, and the vanished episode is skipped.
-	want := []string{"e2", "m1", "e1"}
+	// Newest first; the vanished episode and older episode of the same show are skipped.
+	want := []string{"e2", "m1"}
 	for i, id := range want {
 		if got.Items[i].ItemID != id {
 			t.Errorf("items[%d] = %q, want %q", i, got.Items[i].ItemID, id)
@@ -408,14 +408,34 @@ func TestContinueWatchingWithEpisodes(t *testing.T) {
 	if got.Items[0].NextEpisode != nil {
 		t.Errorf("last episode next_episode = %+v, want null", got.Items[0].NextEpisode)
 	}
-	if ep := got.Items[2].NextEpisode; ep == nil || ep.ID != "e2" || ep.SeasonNumber != 1 || ep.Number != 2 {
-		t.Errorf("e1 next_episode = %+v", ep)
-	}
 	if got.Items[1].NextEpisode != nil {
 		t.Errorf("movie next_episode = %+v, want null", got.Items[1].NextEpisode)
 	}
 	if !strings.Contains(rec.Body.String(), `"next_episode":null`) {
 		t.Errorf("movie next_episode must encode as null, body = %s", rec.Body)
+	}
+}
+
+func TestContinueWatchingGroupsSeriesBeforeLimit(t *testing.T) {
+	e := newHandlerEnv(t)
+	ctx := context.Background()
+	e.items.episodes["other"] = Summary{ID: "other", SeriesID: "s2", Title: "The Show", Year: 2010}
+	for _, id := range []string{"other", "e2", "e1"} {
+		if err := e.store.Upsert(ctx, Entry{UserID: "local", OwnerKind: KindEpisode, OwnerID: id, PositionMS: 1000, DurationMS: 10000}); err != nil {
+			t.Fatal(err)
+		}
+		*e.now = (*e.now).Add(time.Second)
+	}
+	rec := e.do(http.MethodGet, "/api/v1/continue-watching?limit=2", "")
+	if rec.Code != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", rec.Code, rec.Body)
+	}
+	got := decode[continueResponse](t, rec)
+	if len(got.Items) != 2 || got.Items[0].ItemID != "e1" || got.Items[1].ItemID != "other" {
+		t.Fatalf("items = %+v", got.Items)
+	}
+	if ep := got.Items[0].NextEpisode; ep == nil || ep.ID != "e2" {
+		t.Errorf("next episode = %+v", ep)
 	}
 }
 

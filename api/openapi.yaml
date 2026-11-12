@@ -430,6 +430,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Streams" }
+  /api/v1/admin/transcode/hardware:
+    get:
+      operationId: getTranscodeHardware
+      summary: Hardware encoders found on the host
+      description: |
+        What vod's startup probe found about the host's hardware video
+        encoders. vod really encodes a few seconds of test video with each
+        candidate, checks that the output sits on the segment grid, and
+        records how fast it ran. moss only reports it.
+
+        `enabled` is false when transcoding is off (no ffmpeg). `active` is the
+        backend new streams use; it is empty when streams are encoded in
+        software, which is the case when `MOSS_HWACCEL` is `none`, when no
+        backend passed, or while the probe is still running. `backends` is empty
+        in those cases too. A backend that failed carries a `reason`
+        (`encoder_missing`, `device_missing`, `permission_denied`,
+        `driver_error`, `session_limit`, `grid_failed`, `timeout` or `unknown`)
+        and a `detail` taken from ffmpeg's output. `experimental` means the
+        project has not verified that backend on real hardware. `speed` is video
+        seconds encoded per wall second at 1080p, and `first_segment` the
+        seconds to the first segment.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The probe report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranscodeHardware" }
   /api/v1/admin/fs:
     get:
       operationId: listDirectories
@@ -2328,6 +2363,20 @@ paths:
           $ref: "#/components/responses/Unauthenticated"
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
+  /images/movies/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getMovieLogo
+      summary: Movie title logo
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
+        "200": { $ref: "#/components/responses/Image" }
+        "404": { $ref: "#/components/responses/NotFound" }
   /images/series/{id}/poster:
     parameters:
       - $ref: "#/components/parameters/Id"
@@ -2356,6 +2405,20 @@ paths:
       responses:
         "401":
           $ref: "#/components/responses/Unauthenticated"
+        "200": { $ref: "#/components/responses/Image" }
+        "404": { $ref: "#/components/responses/NotFound" }
+  /images/series/{id}/logo:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getSeriesLogo
+      summary: Series title logo
+      tags: [user, admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401": { $ref: "#/components/responses/Unauthenticated" }
         "200": { $ref: "#/components/responses/Image" }
         "404": { $ref: "#/components/responses/NotFound" }
   /images/seasons/{id}/poster:
@@ -3996,7 +4059,7 @@ components:
             know a key should still follow this flag.
         restart_required:
           type: boolean
-          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today.
+          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today.
         minimum:
           type: integer
           description: Only on `integer` rows. The smallest accepted value.
@@ -4231,6 +4294,7 @@ components:
         max_height: { type: integer }
         max_bitrate_bps: { type: integer, format: int64 }
         burn_subtitle: { type: integer }
+        encoder: { type: string, description: "On a transcode start: the hardware backend the stream encodes with. Omitted for software." }
         duration_ms: { type: integer, format: int64 }
         error: { type: string }
     Rating:
@@ -4549,6 +4613,24 @@ components:
                   title: { type: string }
                   year: { type: [integer, "null"] }
                   release_date: { type: [string, "null"] }
+    Credit:
+      type: object
+      required: [provider, provider_id, credit_id, name, original_name, gender, known_for_department, popularity, profile_path, character, department, job, order, episode_count]
+      properties:
+        provider: { type: string }
+        provider_id: { type: string }
+        credit_id: { type: string }
+        name: { type: string }
+        original_name: { type: string }
+        gender: { type: integer }
+        known_for_department: { type: string }
+        popularity: { type: number }
+        profile_path: { type: string }
+        character: { type: string }
+        department: { type: string }
+        job: { type: string }
+        order: { type: [integer, 'null'] }
+        episode_count: { type: integer }
     Movie:
       type: object
       required:
@@ -4578,6 +4660,8 @@ components:
         - added_at
         - files
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         library_id: { type: string }
         title: { type: string }
@@ -4608,6 +4692,7 @@ components:
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
         backdrop_url: { type: string }
+        logo_url: { type: string, description: "Transparent title logo, when available." }
         added_at: { type: string, format: date-time }
         metadata_updated_at:
           type: string
@@ -4638,6 +4723,8 @@ components:
       type: object
       required: [id, series_id, number, title, overview, air_date, added_at, updated_at]
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         series_id: { type: string }
         number: { type: integer }
@@ -4675,6 +4762,8 @@ components:
         - added_at
         - seasons
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         library_id: { type: string }
         title: { type: string }
@@ -4701,6 +4790,7 @@ components:
         external_ids: { $ref: "#/components/schemas/ExternalIds" }
         poster_url: { type: string }
         backdrop_url: { type: string }
+        logo_url: { type: string, description: "Transparent title logo, when available." }
         added_at: { type: string, format: date-time }
         metadata_updated_at:
           type: string
@@ -4747,6 +4837,8 @@ components:
         - added_at
         - files
       properties:
+        cast: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
+        crew: { type: array, maxItems: 50, items: { $ref: '#/components/schemas/Credit' } }
         id: { type: string }
         library_id: { type: string }
         season_id: { type: string }
@@ -4825,6 +4917,14 @@ components:
             `auto`, are rejected with `invalid_quality`. When the server has
             transcoding disabled, selection behaves as it did before this
             field existed.
+        subtitle_track:
+          type: integer
+          minimum: 1
+          description: |
+            Select a specific subtitle track by its per-file `Track.number`,
+            overriding subtitle language and mode preferences. An unknown track
+            or a non-subtitle track is rejected with `invalid_subtitle`. Cannot
+            be combined with `burn_subtitle`.
         burn_subtitle:
           type: integer
           minimum: 1
@@ -4841,14 +4941,6 @@ components:
             unavailable transcoding, or a track the engine cannot burn, is
             `cannot_play` with the reason in `details.reasons`. Omit the field
             to burn nothing.
-        subtitle_track:
-          type: integer
-          minimum: 1
-          description: |
-            Select a specific subtitle track by its per-file `Track.number`,
-            overriding subtitle language and mode preferences. An unknown track
-            or a non-subtitle track is rejected with `invalid_subtitle`. Cannot
-            be combined with `burn_subtitle`.
         client_name:
           type: string
           description: |
@@ -4919,19 +5011,21 @@ components:
           description: |
             The chosen subtitle track as a file the client renders itself:
             `format: ass` is a complete .ass document for libass (ASS and SSA
-            tracks in Matroska or WebM), `format: pgs` is a raw .sup stream
-            for a bitmap renderer (PGS tracks in Matroska). Otherwise null,
+            tracks in Matroska or WebM), `format: vtt` is a complete WebVTT
+            document (SRT and WebVTT tracks in Matroska or WebM), and
+            `format: pgs` is a raw .sup stream for a bitmap renderer (PGS
+            tracks in Matroska). Otherwise null,
             so a client that cannot render a format ignores the object. It
             is also null for a track burned into the picture (`transcode_reason: burn_subtitle`).
             A transcoded stream with a selected text track keeps its document:
-            it is served from the source file, next to the manifest.
+            it is served from the source file.
           oneOf:
             - type: "null"
             - type: object
               required: [number, format, codec, url]
               properties:
                 number: { type: integer }
-                format: { type: string, enum: [ass, pgs] }
+                format: { type: string, enum: [ass, pgs, vtt] }
                 codec: { type: string }
                 language: { type: string }
                 url: { type: string }
@@ -5071,6 +5165,28 @@ components:
       properties:
         name: { type: string }
         path: { type: string, description: "Absolute and symlink-resolved; send it back as root_path." }
+    TranscodeHardware:
+      description: Body of `getTranscodeHardware`.
+      type: object
+      required: [enabled, active, backends]
+      properties:
+        enabled: { type: boolean, description: "Transcoding is on." }
+        active: { type: string, description: "The backend new streams use; empty means software." }
+        backends:
+          type: array
+          items: { $ref: "#/components/schemas/TranscodeBackend" }
+    TranscodeBackend:
+      type: object
+      required: [name, usable, experimental, codecs, speed, first_segment]
+      properties:
+        name: { type: string, description: "videotoolbox, qsv, vaapi, nvenc, amf, rkmpp, v4l2m2m or software." }
+        usable: { type: boolean }
+        reason: { type: string, description: "Why it is not usable. Omitted when it is." }
+        detail: { type: string, description: "The tail of ffmpeg's error output." }
+        experimental: { type: boolean, description: "Not verified on real hardware by the project." }
+        codecs: { type: array, items: { type: string }, description: "Output codecs that passed the probe." }
+        speed: { type: number, description: "Video seconds per wall second at 1080p." }
+        first_segment: { type: number, description: "Seconds to the first segment." }
     Streams:
       description: |
         Body of `getStreams`, and the dashboard's `streams` section. `items` is

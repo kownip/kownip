@@ -31,6 +31,8 @@ type (
 	TranscodeSpec         = vod.TranscodeSpec
 	TranscodeCapabilities = vod.TranscodeCapabilities
 	TranscodeOptions      = vod.TranscodeOptions
+	HWBackendStatus       = vod.HWBackendStatus
+	HWSettings            = vod.HWSettings
 
 	// Source opens media items by ID; File is one opened item. moss implements
 	// both (see internal/storage/local).

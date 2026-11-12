@@ -60,6 +60,7 @@ var allEnv = []string{
 
 func setEnv(t *testing.T, env map[string]string) {
 	t.Helper()
+	t.Setenv("HOME", t.TempDir())
 	for _, key := range allEnv {
 		t.Setenv(key, "")
 	}
@@ -86,12 +87,13 @@ func TestLoad(t *testing.T) {
 				LogLevel:   "info",
 				SigningKey: secrets.New("secret"),
 
-				PlaybackLinkTTL:       DefaultPlaybackLinkTTL,
-				SessionIdle:           DefaultSessionIdle,
-				SessionDrop:           DefaultSessionDrop,
-				AuthSessionTTL:        DefaultAuthSessionTTL,
-				AuthSessionMaxAge:     DefaultAuthSessionMaxAge,
-				TranscodeWorkDir:      filepath.Join("data", "transcode"),
+				PlaybackLinkTTL:   DefaultPlaybackLinkTTL,
+				SessionIdle:       DefaultSessionIdle,
+				SessionDrop:       DefaultSessionDrop,
+				AuthSessionTTL:    DefaultAuthSessionTTL,
+				AuthSessionMaxAge: DefaultAuthSessionMaxAge,
+				TranscodeWorkDir:  filepath.Join("data", "transcode"),
+				HWAccelDecode:     "off", HWAccelPrefer: "efficiency",
 				SearchOnlinePerMinute: 10, SearchAliasLanguages: "en", SearchAliasCountries: "US", TitleMetadataMaxAge: DefaultTitleMetadataMaxAge, TaskAgeAfter: DefaultTaskAgeAfter,
 				SubtitleDefaultLanguage: "none", SubtitleDefaultMode: "off", AudioDefaultLanguage: "none", AudioUseDefaultTrack: true, ResumeMaxPercent: 90,
 				ServerName: "", LibraryScanInterval: "manual", MetadataLanguage: "en-US", MetadataCountry: "US",
@@ -117,19 +119,20 @@ func TestLoad(t *testing.T) {
 				"MOSS_SIGNING_KEY":              "secret",
 			},
 			want: Config{
-				HTTPAddr:               "127.0.0.1:9090",
-				DataDir:                "/var/lib/moss",
-				DBDriver:               "postgres",
-				DBDSN:                  "postgres://moss@localhost/moss",
-				LogLevel:               "debug",
-				SegmentDurationMS:      6000,
-				PlaybackLinkTTL:        90 * time.Minute,
-				SessionIdle:            45 * time.Second,
-				SessionDrop:            10 * time.Minute,
-				AuthSessionTTL:         DefaultAuthSessionTTL,
-				AuthSessionMaxAge:      DefaultAuthSessionMaxAge,
-				FFmpegPath:             "/usr/bin/ffmpeg",
-				TranscodeWorkDir:       "/var/cache/moss/transcode",
+				HTTPAddr:          "127.0.0.1:9090",
+				DataDir:           "/var/lib/moss",
+				DBDriver:          "postgres",
+				DBDSN:             "postgres://moss@localhost/moss",
+				LogLevel:          "debug",
+				SegmentDurationMS: 6000,
+				PlaybackLinkTTL:   90 * time.Minute,
+				SessionIdle:       45 * time.Second,
+				SessionDrop:       10 * time.Minute,
+				AuthSessionTTL:    DefaultAuthSessionTTL,
+				AuthSessionMaxAge: DefaultAuthSessionMaxAge,
+				FFmpegPath:        "/usr/bin/ffmpeg",
+				TranscodeWorkDir:  "/var/cache/moss/transcode",
+				HWAccelDecode:     "off", HWAccelPrefer: "efficiency",
 				TranscodeCacheBytes:    4294967296,
 				TranscodeMaxConcurrent: 2,
 				TranscodeMaxStreams:    3,
@@ -148,19 +151,20 @@ func TestLoad(t *testing.T) {
 				"MOSS_COOKIE_SECURE":   "true",
 			},
 			want: Config{
-				HTTPAddr:              "127.0.0.1:8080",
-				DataDir:               "data",
-				DBDriver:              "sqlite",
-				DBDSN:                 filepath.Join("data", "moss.db"),
-				LogLevel:              "info",
-				SigningKey:            secrets.New("secret"),
-				PlaybackLinkTTL:       DefaultPlaybackLinkTTL,
-				SessionIdle:           DefaultSessionIdle,
-				SessionDrop:           DefaultSessionDrop,
-				AuthSessionTTL:        time.Hour,
-				AuthSessionMaxAge:     2 * time.Hour,
-				CookieSecure:          true,
-				TranscodeWorkDir:      filepath.Join("data", "transcode"),
+				HTTPAddr:          "127.0.0.1:8080",
+				DataDir:           "data",
+				DBDriver:          "sqlite",
+				DBDSN:             filepath.Join("data", "moss.db"),
+				LogLevel:          "info",
+				SigningKey:        secrets.New("secret"),
+				PlaybackLinkTTL:   DefaultPlaybackLinkTTL,
+				SessionIdle:       DefaultSessionIdle,
+				SessionDrop:       DefaultSessionDrop,
+				AuthSessionTTL:    time.Hour,
+				AuthSessionMaxAge: 2 * time.Hour,
+				CookieSecure:      true,
+				TranscodeWorkDir:  filepath.Join("data", "transcode"),
+				HWAccelDecode:     "off", HWAccelPrefer: "efficiency",
 				SearchOnlinePerMinute: 10, SearchAliasLanguages: "en", SearchAliasCountries: "US", TitleMetadataMaxAge: DefaultTitleMetadataMaxAge, TaskAgeAfter: DefaultTaskAgeAfter,
 				SubtitleDefaultLanguage: "none", SubtitleDefaultMode: "off", AudioDefaultLanguage: "none", AudioUseDefaultTrack: true, ResumeMaxPercent: 90,
 				ServerName: "", LibraryScanInterval: "manual", MetadataLanguage: "en-US", MetadataCountry: "US",
@@ -398,6 +402,7 @@ func TestValidate(t *testing.T) {
 }
 
 func TestTMDBAPIKey(t *testing.T) {
+	t.Setenv("HOME", t.TempDir())
 	dir := t.TempDir()
 	write := func(name, content string) string {
 		t.Helper()
@@ -477,6 +482,37 @@ func TestTMDBAPIKey(t *testing.T) {
 				t.Errorf("an optional TMDB key broke Validate: %v", err)
 			}
 		})
+	}
+}
+
+func TestTMDBLocalKey(t *testing.T) {
+	home := t.TempDir()
+	t.Setenv("HOME", home)
+	t.Setenv("MOSS_TMDB_API_KEY", "")
+	t.Setenv("MOSS_TMDB_API_KEY_FILE", "")
+	dir := filepath.Join(home, ".config")
+	if err := os.MkdirAll(dir, 0o700); err != nil {
+		t.Fatal(err)
+	}
+	path := filepath.Join(dir, "moss-tmdb-key")
+	if err := os.WriteFile(path, []byte("local-key\n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	key, err := tmdbSecret()
+	if err != nil || key.Reveal() != "local-key" {
+		t.Fatalf("local key not loaded: %v", err)
+	}
+	t.Setenv("MOSS_TMDB_API_KEY", "override")
+	key, err = tmdbSecret()
+	if err != nil || key.Reveal() != "override" {
+		t.Fatalf("environment key not used: %v", err)
+	}
+	t.Setenv("MOSS_TMDB_API_KEY", "")
+	if err := os.WriteFile(path, []byte(" \n"), 0o600); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tmdbSecret(); err == nil {
+		t.Fatal("empty local key accepted")
 	}
 }
 

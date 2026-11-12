@@ -60,6 +60,15 @@ type Config struct {
 	// TranscodeMaxConcurrent bounds running ffmpeg processes,
 	// MOSS_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
 	TranscodeMaxConcurrent int
+	// HWAccel is the hardware encoder mode, MOSS_HWACCEL: "none" (default),
+	// "smart" (vod probes and picks) or one backend name. HWAccelDevice,
+	// HWAccelDecode, HWAccelMaxSessions and HWAccelPrefer map to vod's
+	// TranscodeOptions of the same names. All apply at the next restart.
+	HWAccel            string
+	HWAccelDevice      string
+	HWAccelDecode      string
+	HWAccelMaxSessions int
+	HWAccelPrefer      string
 	// TranscodeMaxStreams bounds the playback viewers moss admits to
 	// transcoding, MOSS_TRANSCODE_MAX_STREAMS. It is separate from
 	// TranscodeMaxConcurrent: viewers of one stream share one vod run. Zero
@@ -220,7 +229,7 @@ func Load() (Config, error) {
 	if cfg.SigningKey, err = secretEnv("MOSS_SIGNING_KEY"); err != nil {
 		return Config{}, err
 	}
-	if cfg.TMDBAPIKey, err = secretEnv("MOSS_TMDB_API_KEY"); err != nil {
+	if cfg.TMDBAPIKey, err = tmdbSecret(); err != nil {
 		return Config{}, err
 	}
 	if cfg.SetupCode, err = secretEnv("MOSS_SETUP_CODE"); err != nil {
@@ -297,6 +306,17 @@ func Load() (Config, error) {
 			return Config{}, fmt.Errorf("config: MOSS_TRANSCODE_MAX_CONCURRENT %q: %w", raw, err)
 		}
 		cfg.TranscodeMaxConcurrent = n
+	}
+	cfg.HWAccel = env("MOSS_HWACCEL", "")
+	cfg.HWAccelDevice = env("MOSS_HWACCEL_DEVICE", "")
+	cfg.HWAccelDecode = env("MOSS_HWACCEL_DECODE", "off")
+	cfg.HWAccelPrefer = env("MOSS_HWACCEL_PREFER", "efficiency")
+	if raw := env("MOSS_HWACCEL_MAX_SESSIONS", ""); raw != "" {
+		n, err := strconv.Atoi(raw)
+		if err != nil {
+			return Config{}, fmt.Errorf("config: MOSS_HWACCEL_MAX_SESSIONS %q: %w", raw, err)
+		}
+		cfg.HWAccelMaxSessions = n
 	}
 	if raw := env("MOSS_TRANSCODE_MAX_STREAMS", ""); raw != "" {
 		n, err := strconv.Atoi(raw)
@@ -444,6 +464,9 @@ func (c Config) Validate() error {
 	if c.TranscodeCacheBytes < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_CACHE_BYTES must not be negative"))
 	}
+	if c.HWAccelMaxSessions < 0 {
+		errs = append(errs, errors.New("config: MOSS_HWACCEL_MAX_SESSIONS must not be negative"))
+	}
 	if c.TranscodeMaxConcurrent < 0 {
 		errs = append(errs, errors.New("config: MOSS_TRANSCODE_MAX_CONCURRENT must not be negative"))
 	}
@@ -511,6 +534,30 @@ func (c Config) Validate() error {
 	}
 
 	return errors.Join(errs...)
+}
+
+// tmdbSecret uses the local key file only when neither environment option is set.
+func tmdbSecret() (secrets.Secret, error) {
+	if os.Getenv("MOSS_TMDB_API_KEY") != "" || os.Getenv("MOSS_TMDB_API_KEY_FILE") != "" {
+		return secretEnv("MOSS_TMDB_API_KEY")
+	}
+	home, err := os.UserHomeDir()
+	if err != nil || home == "" {
+		return secrets.Secret{}, nil
+	}
+	path := filepath.Join(home, ".config", "moss-tmdb-key")
+	data, err := os.ReadFile(path)
+	if errors.Is(err, os.ErrNotExist) {
+		return secrets.Secret{}, nil
+	}
+	if err != nil {
+		return secrets.Secret{}, fmt.Errorf("config: TMDB key file: %w", err)
+	}
+	content := strings.TrimSpace(string(data))
+	if content == "" {
+		return secrets.Secret{}, fmt.Errorf("config: TMDB key file %q is empty", path)
+	}
+	return secrets.New(content), nil
 }
 
 // secretEnv reads a secret from the variable key, or from the file named by

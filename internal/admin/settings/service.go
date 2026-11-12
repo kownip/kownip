@@ -177,10 +177,23 @@ func (s *Service) Patch(ctx context.Context, patch map[string]json.RawMessage) (
 	for _, r := range resolved {
 		byKey[r.Key] = r
 	}
+	hardware := false
 	for _, c := range changes {
 		if r, ok := byKey[c.key]; ok {
 			s.apply(r)
+			hardware = hardware || strings.HasPrefix(c.key, "MOSS_HWACCEL")
 		}
+	}
+	// The hardware settings go to vod together: a new device re-probes, and one
+	// call per patch means one probe whatever the number of keys.
+	if a, ok := s.applier.(HardwareApplier); ok && hardware {
+		a.SetHardware(HardwareSettings{
+			Mode:        byKey["MOSS_HWACCEL"].Value.String,
+			Device:      byKey["MOSS_HWACCEL_DEVICE"].Value.String,
+			Decode:      byKey["MOSS_HWACCEL_DECODE"].Value.String,
+			MaxSessions: byKey["MOSS_HWACCEL_MAX_SESSIONS"].Value.Integer,
+			Prefer:      byKey["MOSS_HWACCEL_PREFER"].Value.String,
+		})
 	}
 	return resolved, nil
 }
@@ -266,6 +279,19 @@ func (s *Service) apply(r config.Resolved) {
 			a.SetSearchSetting(r.Key, r.Value)
 		}
 	}
+}
+
+// HardwareSettings are the five hardware acceleration settings in effect.
+type HardwareSettings struct {
+	Mode, Device, Decode, Prefer string
+	MaxSessions                  int
+}
+
+// HardwareApplier receives the hardware settings after a patch changed any of
+// them. Streams that start afterwards use them; a stream keeps its encoder. An
+// Applier that implements it gets them; others ignore them.
+type HardwareApplier interface {
+	SetHardware(HardwareSettings)
 }
 
 // TaskApplier receives a changed task scheduler setting: the lane sizes, the

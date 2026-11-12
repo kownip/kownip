@@ -13,9 +13,10 @@ import (
 // episode it is the series title and year, because the card represents the
 // show; the episode itself is identified by ID and the next episode object.
 type Summary struct {
-	ID    string
-	Title string
-	Year  int
+	ID       string
+	SeriesID string
+	Title    string
+	Year     int
 }
 
 // Items is the catalog view the progress handler needs. It is deliberately
@@ -100,7 +101,7 @@ func (c catalogItems) Summary(ctx context.Context, kind, id string) (Summary, er
 		if err != nil {
 			return Summary{}, fmt.Errorf("progress: episode summary: %w", err)
 		}
-		return Summary{ID: ep.ID, Title: series.Title, Year: series.Year}, nil
+		return Summary{ID: ep.ID, SeriesID: series.ID, Title: series.Title, Year: series.Year}, nil
 	default:
 		return Summary{}, fmt.Errorf("progress: summary: unknown owner kind %q", kind)
 	}

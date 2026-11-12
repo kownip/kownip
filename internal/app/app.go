@@ -318,6 +318,13 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	stopSched := startTasks(taskSched, logger)
 	stopTimers := goStop(
 		func(ctx context.Context) { metaTasks.RunTimed(ctx, 0) },
+		func(ctx context.Context) {
+			if cfg.TMDBAPIKey.IsSet() {
+				if err := metaTasks.EnqueueCreditsBackfill(ctx); err != nil {
+					logger.Error("credits backfill enqueue failed", "err", err)
+				}
+			}
+		},
 		func(ctx context.Context) { taskSched.RunPrune(ctx, taskLive.prunePolicy) },
 	)
 	stopTasks := func() { stopTimers(); stopSched() }
@@ -417,6 +424,9 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 
 		serverName:          serverName,
 		libraryScanInterval: libraryScanInterval,
+
+		engine: engine,
+		log:    logger,
 	}, settings.Options{
 		RunningWorkDir: cfg.TranscodeWorkDir,
 		IgnoredWorkDir: ignoredWorkDir,
@@ -441,6 +451,28 @@ type settingsApplier struct {
 
 	serverName          *atomic.Pointer[string]
 	libraryScanInterval *atomic.Int64
+
+	engine vodengine.Engine
+	log    *slog.Logger
+}
+
+// hardwareSetter is what the real vod engine offers beyond vodengine.Engine: a
+// stub or an injected engine does not, and then there is nothing to change.
+type hardwareSetter interface {
+	SetHardware(vodengine.HWSettings) error
+}
+
+// SetHardware gives vod the hardware settings. It applies to streams that start
+// afterwards; a new device starts a probe in the background.
+func (a settingsApplier) SetHardware(h settings.HardwareSettings) {
+	e, ok := a.engine.(hardwareSetter)
+	if !ok {
+		return
+	}
+	err := e.SetHardware(vodengine.HWSettings{Accel: h.Mode, Device: h.Device, Decode: h.Decode, MaxSessions: h.MaxSessions, Prefer: h.Prefer})
+	if err != nil && a.log != nil {
+		a.log.Warn("hardware settings not applied", "err", err)
+	}
 }
 
 // SetServerSetting applies a server or library default change: the dashboard
@@ -673,6 +705,11 @@ func newVodEngine(cfg config.Config, database *sql.DB, store *catalog.Store, log
 			WorkDir:       cfg.TranscodeWorkDir,
 			CacheBytes:    cfg.TranscodeCacheBytes,
 			MaxConcurrent: cfg.TranscodeMaxConcurrent,
+			HWAccel:       cfg.HWAccel,
+			HWDevice:      cfg.HWAccelDevice,
+			HWDecode:      cfg.HWAccelDecode,
+			HWMaxSessions: cfg.HWAccelMaxSessions,
+			HWPrefer:      cfg.HWAccelPrefer,
 		},
 		IndexDB:      database,
 		IndexDialect: dialect,

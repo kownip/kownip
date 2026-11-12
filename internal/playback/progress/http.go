@@ -186,7 +186,8 @@ func (h *Handler) put(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	return api.WriteConditionalJSON(w, r, stateFrom(stored))
+	api.WriteJSON(w, http.StatusOK, stateFrom(stored))
+	return nil
 }
 
 func (h *Handler) delete(w http.ResponseWriter, r *http.Request) error {
@@ -229,8 +230,7 @@ func (h *Handler) get(w http.ResponseWriter, r *http.Request) error {
 	if err != nil {
 		return err
 	}
-	api.WriteJSON(w, http.StatusOK, stateFrom(stored))
-	return nil
+	return api.WriteConditionalJSON(w, r, stateFrom(stored))
 }
 
 type continueItem struct {
@@ -262,12 +262,9 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 	}
 
 	ctx := r.Context()
-	// Entries in libraries the user cannot see are dropped after the query, so
-	// read further than limit and stop once limit items are kept.
-	fetch := limit
-	if h.access != nil {
-		fetch = maxContinueScan
-	}
+	// Entries can be filtered or grouped by series after the query, so read
+	// further than limit and stop once limit distinct items are kept.
+	fetch := maxContinueScan
 	visible, err := identity.Visible(ctx, h.access)
 	if err != nil {
 		return err
@@ -277,6 +274,7 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 		return err
 	}
 	items := make([]continueItem, 0, limit)
+	seenSeries := make(map[string]bool)
 	for _, e := range entries {
 		if len(items) == limit {
 			break
@@ -303,6 +301,12 @@ func (h *Handler) continueWatching(w http.ResponseWriter, r *http.Request) error
 		if err != nil {
 			h.warn("progress: continue-watching: load item", "item_id", e.OwnerID, "owner_kind", e.OwnerKind, "error", err)
 			continue
+		}
+		if e.OwnerKind == KindEpisode && summary.SeriesID != "" {
+			if seenSeries[summary.SeriesID] {
+				continue
+			}
+			seenSeries[summary.SeriesID] = true
 		}
 		item := continueItem{
 			ItemID:     e.OwnerID,

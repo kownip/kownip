@@ -1,6 +1,7 @@
 package config
 
 import (
+	"slices"
 	"testing"
 	"time"
 )
@@ -13,7 +14,8 @@ func TestSettingsRegistryCoversConfig(t *testing.T) {
 		"MOSS_AUDIO_USE_DEFAULT_TRACK", "MOSS_RESUME_MIN_PERCENT", "MOSS_RESUME_MAX_PERCENT",
 		"MOSS_SERVER_NAME", "MOSS_LIBRARY_SCAN_INTERVAL", "MOSS_METADATA_LANGUAGE", "MOSS_METADATA_COUNTRY",
 		"MOSS_FFMPEG_PATH", "MOSS_TRANSCODE_WORK_DIR", "MOSS_TRANSCODE_CACHE_BYTES",
-		"MOSS_TRANSCODE_MAX_CONCURRENT", "MOSS_TRANSCODE_MAX_STREAMS",
+		"MOSS_TRANSCODE_MAX_CONCURRENT",
+		"MOSS_HWACCEL", "MOSS_HWACCEL_DEVICE", "MOSS_HWACCEL_DECODE", "MOSS_HWACCEL_MAX_SESSIONS", "MOSS_HWACCEL_PREFER", "MOSS_TRANSCODE_MAX_STREAMS",
 		"MOSS_TASK_WORKERS", "MOSS_TASK_DISK_SLOTS", "MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS",
 		"MOSS_TASK_AGE_AFTER", "MOSS_JOB_KEEP", "MOSS_JOB_MAX_AGE", "MOSS_JOB_LOG_MAX_AGE",
 		"MOSS_TMDB_RATE", "MOSS_TMDB_BURST", "MOSS_TMDB_TASK_SHARE",
@@ -210,6 +212,7 @@ func TestSettingsAdvanced(t *testing.T) {
 		"MOSS_HTTP_ADDR", "MOSS_DATA_DIR", "MOSS_WEB_DIR", "MOSS_DB_DRIVER", "MOSS_DB_DSN", "MOSS_LOG_LEVEL",
 		"MOSS_SEGMENT_DURATION_MS", "MOSS_PLAYBACK_LINK_TTL", "MOSS_FFMPEG_PATH",
 		"MOSS_TRANSCODE_CACHE_BYTES", "MOSS_TRANSCODE_MAX_CONCURRENT",
+		"MOSS_HWACCEL_DEVICE", "MOSS_HWACCEL_DECODE", "MOSS_HWACCEL_MAX_SESSIONS", "MOSS_HWACCEL_PREFER",
 		"MOSS_SESSION_TTL", "MOSS_SESSION_MAX_AGE", "MOSS_COOKIE_SECURE",
 		"MOSS_SIGNING_KEY", "MOSS_SETUP_CODE",
 		"MOSS_TASK_CPU_SLOTS", "MOSS_TASK_TMDB_SLOTS", "MOSS_TASK_AGE_AFTER", "MOSS_JOB_KEEP",
@@ -281,5 +284,21 @@ func TestZeroConfigUsesRetentionAndLimitDefaults(t *testing.T) {
 	rate, burst, share := Config{}.TMDBLimits()
 	if rate != DefaultTMDBRate || burst != DefaultTMDBBurst || share != 0.8 {
 		t.Errorf("limits = %v %d %v, want the defaults", rate, burst, share)
+	}
+}
+
+func TestHardwareDecodeAndPreferDefaultToARealChoice(t *testing.T) {
+	for key, want := range map[string]string{"MOSS_HWACCEL_DECODE": "off", "MOSS_HWACCEL_PREFER": "efficiency"} {
+		s, ok := LookupSetting(key)
+		if !ok {
+			t.Fatalf("%s: no such setting", key)
+		}
+		if s.Default != want || !slices.Contains(s.Options, want) || slices.Contains(s.Options, "") {
+			t.Errorf("%s: default %q, options %v", key, s.Default, s.Options)
+		}
+		// A value stored when the blank choice still existed keeps loading, as the default.
+		if v, err := s.Parse(""); err != nil || v.String != want {
+			t.Errorf("%s: Parse(\"\") = %v, %v; want %q", key, v, err, want)
+		}
 	}
 }

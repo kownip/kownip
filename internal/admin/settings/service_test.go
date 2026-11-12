@@ -54,7 +54,10 @@ type fakeApplier struct {
 	ttl           time.Duration
 	applied       []string
 	tasks         map[string]config.SettingValue
+	hardware      []HardwareSettings
 }
+
+func (a *fakeApplier) SetHardware(h HardwareSettings) { a.hardware = append(a.hardware, h) }
 
 func (a *fakeApplier) SetTaskSetting(key string, v config.SettingValue) {
 	if a.tasks == nil {
@@ -310,5 +313,34 @@ func TestPatchRejectsBadTaskSettings(t *testing.T) {
 				t.Error("a rejected patch applied a setting")
 			}
 		})
+	}
+}
+
+func TestHardwareSettingsApplyLiveTogether(t *testing.T) {
+	ctx := context.Background()
+	applier := &fakeApplier{}
+	cfg := testConfig()
+	cfg.HWAccelDevice, cfg.HWAccelMaxSessions, cfg.HWAccelDecode = "/dev/dri/renderD128", 2, "off"
+	svc := NewService(cfg, newFakeStore(nil), applier, Options{})
+	svc.withEnvLookup(func(string) (string, bool) { return "", false })
+
+	if _, err := svc.Patch(ctx, map[string]json.RawMessage{"MOSS_HWACCEL": rawJSON(t, "vaapi"), "MOSS_HWACCEL_PREFER": rawJSON(t, "speed")}); err != nil {
+		t.Fatal(err)
+	}
+	got := applier.hardware
+	if len(got) != 1 || got[0].Mode != "vaapi" || got[0].Prefer != "speed" || got[0].Decode != "off" || got[0].Device != "/dev/dri/renderD128" || got[0].MaxSessions != 2 {
+		t.Fatalf("applied %+v, want one call with vaapi, speed and the other values as they are", got)
+	}
+	resolved, _ := svc.Get(ctx)
+	for _, r := range resolved {
+		if r.RestartRequired {
+			t.Errorf("%s reports restart_required", r.Key)
+		}
+	}
+	if _, err := svc.Patch(ctx, map[string]json.RawMessage{"MOSS_TASK_WORKERS": rawJSON(t, 2)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(applier.hardware) != 1 {
+		t.Error("a patch of other settings applied the hardware settings")
 	}
 }

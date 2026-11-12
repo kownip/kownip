@@ -54,6 +54,9 @@ type Setting struct {
 	// for advanced settings. Only the few an operator changes in normal use are
 	// basic.
 	Advanced bool
+	// EmptyMeansDefault makes an empty value mean the default, so a value stored
+	// or set before the empty choice was removed from Options still loads.
+	EmptyMeansDefault bool
 	// Min is the smallest accepted value of an integer setting. Max is the
 	// largest, when it is above zero.
 	Min int
@@ -175,6 +178,29 @@ var settingsRegistry = []Setting{
 	{
 		Key: "MOSS_TRANSCODE_MAX_CONCURRENT", Advanced: true, Name: "admin.settings.transcode.max_concurrent", Label: "Concurrent transcodes", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
 		Description: "Running ffmpeg processes; 0 means unlimited.",
+	},
+	{
+		Key: "MOSS_HWACCEL", Name: "admin.settings.transcode.hwaccel", Label: "Hardware encoding", Page: "transcode", Type: TypeEnum, Default: "none", HasDefault: true, Writable: true,
+		Options:     []string{"none", "smart", "videotoolbox", "qsv", "vaapi", "nvenc", "amf", "rkmpp", "v4l2m2m"},
+		Description: "The GPU backend streams are encoded with; none turns hardware encoding off. KOW offers the backends vod's startup probe found usable (nvenc, amf, rkmpp and v4l2m2m are experimental). smart, which picks one by itself, is still accepted. Applies to streams that start afterwards.",
+	},
+	{
+		Key: "MOSS_HWACCEL_DEVICE", Advanced: true, Name: "admin.settings.transcode.hwaccel_device", Label: "Hardware device", Page: "transcode", Type: TypeString, Default: "", HasDefault: true, Writable: true,
+		Description: "The render node or GPU index, for example /dev/dri/renderD128; empty picks one. A new device is probed again in the background, and applies to streams that start afterwards.",
+	},
+	{
+		Key: "MOSS_HWACCEL_DECODE", Advanced: true, Name: "admin.settings.transcode.hwaccel_decode", Label: "Hardware decode", Page: "transcode", Type: TypeEnum, Default: "off", HasDefault: true, Writable: true, EmptyMeansDefault: true,
+		Options:     []string{"on", "off"},
+		Description: "Decode and scale on the GPU as well as encode. Only VideoToolbox does this today. Applies to streams that start afterwards.",
+	},
+	{
+		Key: "MOSS_HWACCEL_MAX_SESSIONS", Advanced: true, Name: "admin.settings.transcode.hwaccel_max_sessions", Label: "Hardware sessions", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
+		Description: "Concurrent hardware encodes before vod falls back to software; 0 means no limit. Applies to streams that start afterwards.",
+	},
+	{
+		Key: "MOSS_HWACCEL_PREFER", Advanced: true, Name: "admin.settings.transcode.hwaccel_prefer", Label: "Prefer hardware", Page: "transcode", Type: TypeEnum, Default: "efficiency", HasDefault: true, Writable: true, EmptyMeansDefault: true,
+		Options:     []string{"efficiency", "speed"},
+		Description: "efficiency prefers hardware to save CPU; speed prefers whichever encodes fastest. Applies to streams that start afterwards.",
 	},
 	{
 		Key: "MOSS_TRANSCODE_MAX_STREAMS", Name: "admin.settings.transcode.max_streams", Label: "Transcoded viewers", Page: "transcode", Type: TypeInteger, Default: "0", HasDefault: true, Min: 0, Writable: true,
@@ -322,6 +348,9 @@ func (s Setting) Parse(raw string) (SettingValue, error) {
 		}
 		return SettingValue{String: d.String()}, nil
 	case TypeEnum:
+		if raw == "" && s.EmptyMeansDefault {
+			raw = s.Default
+		}
 		for _, option := range s.Options {
 			if raw == option {
 				return SettingValue{String: raw}, nil
@@ -450,6 +479,16 @@ func ApplyStored(cfg Config, stored map[string]string) (Config, error) {
 			cfg.TranscodeMaxConcurrent = v.Integer
 		case "MOSS_TRANSCODE_WORK_DIR":
 			cfg.TranscodeWorkDir = v.String
+		case "MOSS_HWACCEL":
+			cfg.HWAccel = v.String
+		case "MOSS_HWACCEL_DEVICE":
+			cfg.HWAccelDevice = v.String
+		case "MOSS_HWACCEL_DECODE":
+			cfg.HWAccelDecode = v.String
+		case "MOSS_HWACCEL_MAX_SESSIONS":
+			cfg.HWAccelMaxSessions = v.Integer
+		case "MOSS_HWACCEL_PREFER":
+			cfg.HWAccelPrefer = v.String
 		case "MOSS_PLAYBACK_LINK_TTL":
 			d, _ := time.ParseDuration(v.String) // Parse already checked it
 			if d == 0 {
@@ -549,6 +588,19 @@ func configValue(cfg Config, key string) SettingValue {
 		return SettingValue{String: cfg.FFmpegPath}
 	case "MOSS_TRANSCODE_WORK_DIR":
 		return SettingValue{String: cfg.TranscodeWorkDir}
+	case "MOSS_HWACCEL":
+		if cfg.HWAccel == "" {
+			return SettingValue{String: "none"}
+		}
+		return SettingValue{String: cfg.HWAccel}
+	case "MOSS_HWACCEL_DEVICE":
+		return SettingValue{String: cfg.HWAccelDevice}
+	case "MOSS_HWACCEL_DECODE":
+		return SettingValue{String: cfg.HWAccelDecode}
+	case "MOSS_HWACCEL_MAX_SESSIONS":
+		return SettingValue{Integer: cfg.HWAccelMaxSessions}
+	case "MOSS_HWACCEL_PREFER":
+		return SettingValue{String: cfg.HWAccelPrefer}
 	case "MOSS_TRANSCODE_CACHE_BYTES":
 		return SettingValue{Integer: int(cfg.TranscodeCacheBytes)}
 	case "MOSS_TRANSCODE_MAX_CONCURRENT":

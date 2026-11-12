@@ -20,6 +20,7 @@ import (
 	"github.com/kownip/moss/internal/admin/adminsearch"
 	"github.com/kownip/moss/internal/admin/dashboard"
 	"github.com/kownip/moss/internal/admin/fs"
+	"github.com/kownip/moss/internal/admin/hardware"
 	"github.com/kownip/moss/internal/admin/jobsapi"
 	"github.com/kownip/moss/internal/admin/metricshistory"
 	"github.com/kownip/moss/internal/admin/settings"
@@ -80,6 +81,7 @@ func New(a *app.App) *Server {
 	settings.New(a.Settings, log).Routes(gated)
 	metricshistory.New(a.History, log).Routes(gated)
 	fs.New(log).Routes(gated)
+	hardware.New(a.Engine, log).Routes(gated)
 	useradmin.New(a.Users, a.Access, log).Routes(gated)
 	accessadmin.New(a.Access, log).Routes(gated)
 	streamsSection := streams.New(sessionViews{reg: a.Sessions, names: displayNames(a)}, log,
@@ -177,6 +179,7 @@ var adminRoutes = map[string]bool{
 	"GET /api/v1/admin/metrics":               true,
 	"GET /api/v1/admin/streams":               true,
 	"GET /api/v1/admin/fs":                    true,
+	"GET /api/v1/admin/transcode/hardware":    true,
 	"GET /api/v1/admin/users":                 true,
 	"POST /api/v1/admin/users":                true,
 	"GET /api/v1/admin/users/{id}":            true,

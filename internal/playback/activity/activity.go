@@ -68,6 +68,9 @@ type Event struct {
 	MaxHeight     int    `json:"max_height,omitempty"`
 	MaxBitrateBPS uint64 `json:"max_bitrate_bps,omitempty"`
 	BurnSubtitle  int    `json:"burn_subtitle,omitempty"`
+	// Encoder is the hardware backend a transcode start uses; empty means
+	// software.
+	Encoder string `json:"encoder,omitempty"`
 
 	DurationMS int64  `json:"duration_ms"`
 	Error      string `json:"error,omitempty"`
@@ -180,6 +183,7 @@ func (r *Recorder) onTranscode(e vodengine.TranscodeEvent) {
 		MaxHeight:     e.Spec.MaxHeight,
 		MaxBitrateBPS: e.Spec.MaxBitrateBPS,
 		BurnSubtitle:  e.Spec.BurnSubtitle,
+		Encoder:       e.Encoder,
 		DurationMS:    e.Duration.Milliseconds(),
 		Error:         errText(e.Err),
 	})
