@@ -153,7 +153,7 @@ function MovieSelectors({ movie, fileId, onFile, audio, onAudio, subtitle, onSub
   movie: Movie; fileId?: string; onFile: (id: string | undefined) => void; audio?: string; onAudio: (l: string | undefined) => void
   subtitle?: number; onSubtitle: (n: number | undefined, choices: SubtitleChoice[]) => void
 }) {
-  const files = movie.files.filter((f) => f.playable)
+  const files = movie.files
   const file = files.find((f) => f.id === fileId) ?? mainFile(movie.files)
   const audios = audioChoices(file)
   const subs = subtitleChoices(file)
@@ -265,7 +265,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
         <div className="td-more" inert={!selected}>
           <div className="td-more-in">
             <div className="td-acts">
-              {ep.playable && <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => playEp(from)} />}
+              <PlayBtn label={partial ? 'Continue' : 'Play'} progress={progress} onClick={() => playEp(from)} />
               <span className="td-grp">
                 <IconBtn label="Play from beginning" onClick={() => playEp(0)}><RefreshIcon /></IconBtn>
                 <IconBtn label={watched ? 'Mark unwatched' : 'Mark watched'} pressed={watched} onClick={() => toggleWatched(ep.id, progress, durationMs, ep.series_id)}><CheckIcon /></IconBtn>
@@ -631,7 +631,8 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   const progressById = new Map(seriesProgress.data?.items.map((entry) => [entry.episode_id, entry]) ?? [])
   const progress = title.kind === 'movie' ? movieProgress : itemId ? progressById.get(itemId) : undefined
   const movieFile = title.kind === 'movie' ? mainFile(title.movie.files) : undefined
-  const playable = title.kind === 'movie' ? !!movieFile?.playable : !!hero?.ep.playable
+  // An un-probed file plays too: moss probes it when the stream starts.
+  const playable = title.kind === 'movie' ? !!movieFile : !!hero
   const code = hero ? `S${hero.season.number}·E${hero.ep.number}` : ''
   const label = title.kind === 'movie' ? 'Play' : `${isPartial(progress) ? 'Resume' : 'Play'} ${code}`
   const watched = !!progress?.watched

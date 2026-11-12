@@ -2,12 +2,13 @@ import { trackNote } from './trackNote'
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { ApiError, AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
 import { KeyList } from '../help/KeyList'
 import { loadFiles } from '../title/api'
 import { demoFile, isDemo } from '../title/demo'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, loadSubtitle, saveSubtitle, loadItemAudio, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
 import { audioChoices, subtitleChoices } from '../title/specs'
+
 import { PlayContext, PlayLoadingContext, type PlayFn } from './context'
 import { clampBox, heightOf, sizeIndex, sizes, type Box } from './mini'
 import { luminance, scrimFor } from './scrim'
@@ -374,14 +375,21 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         if (restream) streamSub.current = res.tracks.subtitle ?? 0
         if (restream) setFetched({ url: `${getConfig().apiBase}${res.url}` })
       })
-      .catch(() => {
+      .catch((err) => {
         if (!live) return
-        if (!was) { setFailed({ message: "The server didn't start the stream. Check that it is reachable." }); return }
+        if (!was) {
+          const code = err instanceof ApiError ? err.code : undefined
+          setFailed({ message: code === 'probe_failed' ? 'Failed to probe this file. Try again.'
+            : code === 'probe_timeout' ? 'Probing this file is taking too long. Try again in a moment.'
+            : "The server didn't start the stream. Check that it is reachable." })
+          return
+        }
         setQuality(was.quality)
         setPick(was.pick)
         setAudioPick(was.audio)
         wantAudio.current = undefined
         setToast(was.quality !== quality ? "Couldn't change the quality" : was.audio !== audioPick ? "Couldn't change the audio" : "Couldn't change the subtitles")
+
       })
     return () => { live = false }
   }, [session.id, tries, demo, quality, sent, audioPick, wireless, initialPick]) // eslint-disable-line react-hooks/exhaustive-deps -- `sub` and `activeSub` only shape `sent`
