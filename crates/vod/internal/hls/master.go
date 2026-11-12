@@ -506,8 +506,11 @@ func appendVideoRange(out []byte, video *Track) []byte {
 	switch video.TransferChr {
 	case 1:
 		return append(out, ",VIDEO-RANGE=SDR"...)
-	case 16, 18:
+	case 16:
 		return append(out, ",VIDEO-RANGE=PQ"...)
+	case 18:
+		// Deliberate divergence from the reference, which labels HLG as PQ.
+		return append(out, ",VIDEO-RANGE=HLG"...)
 	}
 	return out
 }

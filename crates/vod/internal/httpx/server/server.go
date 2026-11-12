@@ -653,6 +653,12 @@ func hlsTracks(asset *httpx.Asset, tracks []media.Track) []*hls.Track {
 	for i := range tracks {
 		t := hls.TrackFromMediaInfo(&tracks[i].MediaInfo, tracks[i].Index, tracks[i].MediaInfo.CodecName, containerDefaults)
 		t.Forced = tracks[i].Forced
+		if v := tracks[i].MediaInfo.Video; v != nil && asset != nil {
+			// The demuxers leave Video.TransferChr empty, so the master's
+			// VIDEO-RANGE needs the source's real HDR signalling.
+			t.TransferChr = sourceTransferChr(asset, &tracks[i])
+			t.IsDovi = isDoviVideo(v)
+		}
 		// Embedded text subtitles (Matroska, task B1b; MP4 mov_text, task
 		// B1c) are addressed with -t<N>; a side-file .vtt asset keeps its
 		// un-tokened URLs.

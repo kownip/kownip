@@ -436,15 +436,29 @@ func transcodeBurnTrack(asset *httpx.Asset, number int) (*media.Track, error) {
 }
 
 // transcodeHDR mirrors the public Probe's HDR detection (root probeHDR): Dolby
-// Vision is PQ, ISO BMFF reads the SPS transfer characteristics, Matroska the
-// container's Colour element.
+// Vision is PQ, otherwise the source transfer characteristics decide.
 func transcodeHDR(asset *httpx.Asset, t *media.Track) bool {
 	v := t.MediaInfo.Video
 	if v == nil {
 		return false
 	}
-	if v.DoviProfile != 0 || v.DoviLevel != 0 {
+	if isDoviVideo(v) {
 		return true
+	}
+	chr := sourceTransferChr(asset, t)
+	return chr == 16 || chr == 18
+}
+
+func isDoviVideo(v *media.VideoInfo) bool {
+	return v.DoviProfile != 0 || v.DoviLevel != 0
+}
+
+// sourceTransferChr is the video track's transfer_characteristics: ISO BMFF
+// reads the AVC/HEVC SPS, Matroska the container's Colour element.
+func sourceTransferChr(asset *httpx.Asset, t *media.Track) uint8 {
+	v := t.MediaInfo.Video
+	if v == nil {
+		return 0
 	}
 	var chr uint8
 	switch asset.Format {
@@ -461,7 +475,7 @@ func transcodeHDR(asset *httpx.Asset, t *media.Track) bool {
 			chr = v.TransferChr
 		}
 	}
-	return chr == 16 || chr == 18
+	return chr
 }
 
 // transcodePlaylistTracks is the media playlist's track view: the output

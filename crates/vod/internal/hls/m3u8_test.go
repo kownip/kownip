@@ -444,7 +444,7 @@ func TestMasterShapes(t *testing.T) {
 	}{
 		{"1", "", ",VIDEO-RANGE=SDR"},
 		{"16", "", ",VIDEO-RANGE=PQ"},
-		{"18", "", ",VIDEO-RANGE=PQ"},
+		{"18", "", ",VIDEO-RANGE=HLG"}, // deliberate: reference says PQ
 		{"0", "dovi", ",VIDEO-RANGE=PQ"},
 		{"0", "", ""},
 	} {
