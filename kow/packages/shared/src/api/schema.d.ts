@@ -306,6 +306,41 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/transcode/hardware": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Hardware encoders found on the host
+         * @description What vod's startup probe found about the host's hardware video
+         *     encoders. vod really encodes a few seconds of test video with each
+         *     candidate, checks that the output sits on the segment grid, and
+         *     records how fast it ran. moss only reports it.
+         *
+         *     `enabled` is false when transcoding is off (no ffmpeg). `active` is the
+         *     backend new streams use; it is empty when streams are encoded in
+         *     software, which is the case when `MOSS_HWACCEL` is `none`, when no
+         *     backend passed, or while the probe is still running. `backends` is empty
+         *     in those cases too. A backend that failed carries a `reason`
+         *     (`encoder_missing`, `device_missing`, `permission_denied`,
+         *     `driver_error`, `session_limit`, `grid_failed`, `timeout` or `unknown`)
+         *     and a `detail` taken from ffmpeg's output. `experimental` means the
+         *     project has not verified that backend on real hardware. `speed` is video
+         *     seconds encoded per wall second at 1080p, and `first_segment` the
+         *     seconds to the first segment.
+         */
+        get: operations["getTranscodeHardware"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/fs": {
         parameters: {
             query?: never;
@@ -2636,7 +2671,7 @@ export interface components {
              *     know a key should still follow this flag.
              */
             advanced: boolean;
-            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today. */
+            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today. */
             restart_required: boolean;
             /** @description Only on `integer` rows. The smallest accepted value. */
             minimum?: number;
@@ -2824,6 +2859,8 @@ export interface components {
             /** Format: int64 */
             max_bitrate_bps?: number;
             burn_subtitle?: number;
+            /** @description On a transcode start: the hardware backend the stream encodes with. Omitted for software. */
+            encoder?: string;
             /** Format: int64 */
             duration_ms: number;
             error?: string;
@@ -3543,6 +3580,31 @@ export interface components {
             /** @description Absolute and symlink-resolved; send it back as root_path. */
             path: string;
         };
+        /** @description Body of `getTranscodeHardware`. */
+        TranscodeHardware: {
+            /** @description Transcoding is on. */
+            enabled: boolean;
+            /** @description The backend new streams use; empty means software. */
+            active: string;
+            backends: components["schemas"]["TranscodeBackend"][];
+        };
+        TranscodeBackend: {
+            /** @description videotoolbox, qsv, vaapi, nvenc, amf, rkmpp, v4l2m2m or software. */
+            name: string;
+            usable: boolean;
+            /** @description Why it is not usable. Omitted when it is. */
+            reason?: string;
+            /** @description The tail of ffmpeg's error output. */
+            detail?: string;
+            /** @description Not verified on real hardware by the project. */
+            experimental: boolean;
+            /** @description Output codecs that passed the probe. */
+            codecs: string[];
+            /** @description Video seconds per wall second at 1080p. */
+            speed: number;
+            /** @description Seconds to the first segment. */
+            first_segment: number;
+        };
         /**
          * @description Body of `getStreams`, and the dashboard's `streams` section. `items` is
          *     capped at 50; `active` and `transcodes` count every open session.
@@ -4219,6 +4281,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Streams"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    getTranscodeHardware: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The probe report. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["TranscodeHardware"];
                 };
             };
             401: components["responses"]["Unauthenticated"];

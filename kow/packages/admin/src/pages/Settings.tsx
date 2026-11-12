@@ -9,12 +9,16 @@ import {
   tabPanelId,
   Surface,
   ErrorIcon,
+  ResetIcon,
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
-import { usePatchSettings, useSettings } from '../api/hooks'
+import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
 import { useSearchParams } from 'react-router'
 import { AREAS, areaOf, draftOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
+import { HardwareAdvice } from './HardwareAdvice'
+import { HardwareReport } from './HardwareReport'
+import { advise, backendChoices, defaultBackend, hardwareOn, usableBackends } from './hardwareModel'
 import './pages.css'
 import './Settings.css'
 
@@ -45,9 +49,16 @@ interface RowProps {
   error?: string
   onSave: (key: string, value: SettingValue | null) => void
   onInvalid: (key: string, message: string | undefined) => void
+  /** Replaces the choices moss lists, for an enum whose valid values depend on this machine. */
+  options?: string[]
 }
 
-function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid }: RowProps) {
+/** The hardware acceleration keys, shown in their own section of the Transcoding tab. */
+const isHardware = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('MOSS_HWACCEL')
+const isTracks = (s: Pick<ServerSetting, 'key'>) => /^(MOSS_AUDIO_|MOSS_SUBTITLE_)/.test(s.key)
+const isResume = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('MOSS_RESUME_')
+
+function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid, options }: RowProps) {
   const labelId = useId()
   const hintId = useId()
   const [draft, setDraft] = useState(draftOf(setting))
@@ -79,11 +90,14 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
     )
   } else if (!setting.writable) {
     control = <span className="set-readonly">{draftOf(setting) || 'Not set'}</span>
-  } else if (setting.type === 'enum' && setting.options) {
+  } else if (setting.type === 'enum' && (options ?? setting.options)?.length === 1) {
+    // One choice is no choice: show it, fixed.
+    control = <span className="set-readonly">{(options ?? setting.options)![0]}</span>
+  } else if (setting.type === 'enum' && (options ?? setting.options)) {
     control = (
       <Segmented
         label={label}
-        options={setting.options}
+        options={(options ?? setting.options)!}
         value={draftOf(setting)}
         disabled={saving}
         onChange={(value) => onSave(setting.key, value)}
@@ -111,6 +125,8 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
   }
 
   const hasDefault = setting.default !== undefined && setting.default !== ''
+  // A choice with one option has nothing to reset to.
+  const fixed = setting.type === 'enum' && (options ?? setting.options)?.length === 1
   return (
     <li className="set-row" data-writable={setting.writable || undefined} data-advanced={advanced || undefined}>
       <div className="set-text">
@@ -121,7 +137,7 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
         <span className="set-desc">{setting.description}</span>
         <span className="set-meta" id={hintId}>
           <code>{setting.key}</code>
-          <span className="set-source" data-source={setting.source}>{SOURCE_LABEL[setting.source]}</span>
+          {SOURCE_LABEL[setting.source] && <span className="set-source" data-source={setting.source}>{SOURCE_LABEL[setting.source]}</span>}
           {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {String(setting.default)}</span>}
           {setting.restart_required && <span>Restart needed</span>}
         </span>
@@ -129,10 +145,12 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
       </div>
       <div className="set-control">
         {control}
-        <span className="set-stamp" role="status">{saved ? 'Saved' : ''}</span>
-        {setting.writable && setting.source === 'stored' && (
-          <button type="button" className="btn text" disabled={saving} onClick={reset}>Reset</button>
+        {setting.writable && setting.source === 'stored' && !fixed && (
+          <button type="button" className="set-reset" aria-label={`Reset ${label}`} title="Reset to default" disabled={saving} onClick={reset}>
+            <ResetIcon />
+          </button>
         )}
+        <span className="set-stamp" role="status">{saved ? 'Saved' : ''}</span>
       </div>
     </li>
   )
@@ -146,21 +164,50 @@ export function Settings() {
   const [savingKey, setSavingKey] = useState<string>()
   const [loopback, setLoopback] = useState(false)
   const [params, setParams] = useSearchParams()
-  const stamp = useRef<number>(undefined)
 
-  useEffect(() => () => window.clearTimeout(stamp.current), [])
+  // The "Saved" stamp stays for a moment. Saving another key replaces it and restarts the wait.
+  useEffect(() => {
+    if (!savedKey) return
+    const gone = window.setTimeout(() => setSavedKey(undefined), 2200)
+    return () => window.clearTimeout(gone)
+  }, [savedKey])
 
   const items = settingsQ.data?.items
   const [advanced, setAdvanced] = useAdvanced()
   const sections = useMemo(
     () => AREAS.map((area) => ({
       ...area,
-      rows: area.id === 'general' ? [] : (items ?? []).filter((s) => areaOf(s) === area.id && (advanced || !isAdvanced(s))),
+      rows: area.id === 'general' ? [] : (items ?? []).filter((s) => s.key !== 'MOSS_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
     })).filter((area) => area.id === 'general' || area.rows.length > 0),
     [items, advanced],
   )
   const openIndex = Math.max(0, sections.findIndex((g) => g.id === params.get('area')))
   const open = sections.find((g) => g.id === params.get('area')) ?? sections[0]
+  // Only the Transcoding tab shows the probe report, so only it asks moss for it.
+  // After a hardware change the report is asked for again for a minute: a new device is probed in the background.
+  const [watching, setWatching] = useState(false)
+  useEffect(() => {
+    if (!watching) return
+    const stop = window.setTimeout(() => setWatching(false), 60_000)
+    return () => window.clearTimeout(stop)
+  }, [watching])
+  const hardwareQ = useTranscodeHardware(open?.id === 'transcoding', watching)
+  // A suggestion about the saved choice. It appears the first time the pointer enters the hardware section, once for
+  // each visit to the tab, and stays until it is closed or says something new.
+  const advice = advise(hardwareQ.data?.backends, String(items?.find((s) => s.key === 'MOSS_HWACCEL')?.value ?? 'none'))
+  const [visit, setVisit] = useState({ tab: open?.id, seen: false })
+  if (visit.tab !== open?.id) setVisit({ tab: open?.id, seen: false })
+  const [dismissed, setDismissed] = useState<string>()
+  const enterHardware = () => setVisit((v) => (v.seen ? v : { ...v, seen: true }))
+  // A touch screen has no hover, so there the notice appears when the section is scrolled into view.
+  const [hardwareEl, setHardwareEl] = useState<HTMLElement | null>(null)
+  useEffect(() => {
+    if (!hardwareEl || typeof IntersectionObserver === 'undefined' || !window.matchMedia?.('(hover: none)').matches) return
+    const watch = new IntersectionObserver((entries) => { if (entries.some((e) => e.isIntersecting)) enterHardware() }, { rootMargin: '0px 0px -40% 0px' })
+    watch.observe(hardwareEl)
+    return () => watch.disconnect()
+  }, [hardwareEl])
+  const notice = advice && visit.seen && dismissed !== advice.text ? <HardwareAdvice advice={advice} onClose={() => setDismissed(advice.text)} /> : null
   // Switching Advanced off hides the tab you were on and shows the first one. The address follows, or
   // switching it on again would jump back to the tab that was hidden. Not before the settings have loaded:
   // until then only General exists, and a link to another tab must survive.
@@ -172,7 +219,8 @@ export function Settings() {
   const [last, setLast] = useState({ index: openIndex, dir: undefined as 'fwd' | 'back' | undefined })
   if (last.index !== openIndex) setLast({ index: openIndex, dir: openIndex > last.index ? 'fwd' : 'back' })
   const dir = last.dir
-  const changeable = (items ?? []).filter((s) => s.writable).length
+  const visibleItems = (items ?? []).filter((s) => s.key !== 'MOSS_LOG_LEVEL')
+  const changeable = visibleItems.filter((s) => s.writable).length
 
   const setError = (key: string, message: string | undefined) =>
     setErrors((prev) => {
@@ -188,9 +236,8 @@ export function Settings() {
     patch.mutate({ [key]: value }, {
       onSuccess: () => {
         setLoopback(false)
+        if (isHardware({ key })) setWatching(true)
         setSavedKey(key)
-        window.clearTimeout(stamp.current)
-        stamp.current = window.setTimeout(() => setSavedKey(undefined), 2200)
       },
       onError: (error) => {
         const result = refusal(error)
@@ -200,6 +247,83 @@ export function Settings() {
       onSettled: () => setSavingKey(undefined),
     })
   }
+
+  const switchHardware = (next: boolean, start: string | undefined) => save('MOSS_HWACCEL', next ? (start ?? 'none') : 'none')
+
+  const hardwareBlock = (rows: ServerSetting[]) => {
+    const mode = String(items?.find((s) => s.key === 'MOSS_HWACCEL')?.value ?? 'none')
+    const on = hardwareOn(mode)
+    const backends = hardwareQ.data?.backends
+    const start = defaultBackend(backends)
+    const nothingUsable = usableBackends(backends).length === 0
+    return (
+      <div className="set-stack">
+        <Surface variant="panel" className="set-panel">
+          <ul className="set-rows">
+            <li className="set-row">
+              <div className="set-text">
+                <span className="set-name">Hardware Acceleration</span>
+                <span className="set-desc">
+                  {on || start || !hardwareQ.data?.backends.length
+                    ? 'Encode on the GPU instead of the CPU. Turning it on uses the fastest backend the probe found; you can change it below.'
+                    : 'No usable hardware was found on this machine, so streams are encoded in software.'}
+                </span>
+              </div>
+              <div className="set-control">
+                <Switch
+                  label={on ? 'On' : 'Off'}
+                  checked={on}
+                  disabled={savingKey === 'MOSS_HWACCEL' || (!on && (hardwareQ.isPending || nothingUsable))}
+                  onChange={(next) => switchHardware(next, start)}
+                />
+              </div>
+            </li>
+          </ul>
+        </Surface>
+        <HardwareReport watching={watching} />
+        <div className="set-expand" data-open={on} inert={!on}>
+          <div className="set-expand-inner">
+            <Surface variant="panel" className="set-panel">
+              <ul className="set-rows">
+                {rows.map((setting) => (
+                  <SettingRow
+                    key={setting.key}
+                    setting={setting}
+                    advanced={isAdvanced(setting)}
+                    saving={savingKey === setting.key}
+                    saved={savedKey === setting.key}
+                    error={errors[setting.key]}
+                    onSave={save}
+                    onInvalid={setError}
+                    options={setting.key === 'MOSS_HWACCEL' ? backendChoices(backends, mode) : undefined}
+                  />
+                ))}
+              </ul>
+            </Surface>
+          </div>
+        </div>
+      </div>
+    )
+  }
+
+  const rowsPanel = (rows: ServerSetting[]) => (
+    <Surface variant="panel" className="set-panel">
+      <ul className="set-rows">
+        {rows.map((setting) => (
+          <SettingRow
+            key={setting.key}
+            setting={setting}
+            advanced={isAdvanced(setting)}
+            saving={savingKey === setting.key}
+            saved={savedKey === setting.key}
+            error={errors[setting.key]}
+            onSave={save}
+            onInvalid={setError}
+          />
+        ))}
+      </ul>
+    </Surface>
+  )
 
   const loading = settingsQ.isPending
   const failed = settingsQ.isError && !settingsQ.data
@@ -211,7 +335,7 @@ export function Settings() {
       </div>
       <div className="set-leadrow">
         <p className="set-lead">
-          {loading || failed ? '' : `${changeable} of ${items?.length ?? 0} settings can be changed here. `}
+          {loading || failed ? '' : `${changeable} of ${visibleItems.length} settings can be changed here. `}
           A change applies at once and never interrupts a job that is already running.
         </p>
         {!loading && !failed && <Switch label="Advanced" checked={advanced} onChange={setAdvanced} />}
@@ -257,29 +381,75 @@ export function Settings() {
               id={tabPanelId(open.id)}
               aria-labelledby={`tab-${open.id}`}
             >
-              <div className="set-intro">
-                <h2>{open.title}</h2>
-                <p>{open.about}</p>
-              </div>
-              {open.id === 'general' ? (
-                <SettingsGeneral />
-              ) : (
-                <Surface variant="panel" className="set-panel">
-                  <ul className="set-rows">
-                    {open.rows.map((setting) => (
-                      <SettingRow
-                        key={setting.key}
-                        setting={setting}
-                        advanced={isAdvanced(setting)}
-                        saving={savingKey === setting.key}
-                        saved={savedKey === setting.key}
-                        error={errors[setting.key]}
-                        onSave={save}
-                        onInvalid={setError}
-                      />
-                    ))}
-                  </ul>
-                </Surface>
+              {/* Each intro sits beside its own content in a block, so a sticky intro can only travel
+                  within its block and two intros never overlap. */}
+              {(open.id !== 'metadata' && open.id !== 'server' && open.id !== 'playback' || open.rows.some((r) =>
+                open.id === 'metadata' ? !r.key.startsWith('MOSS_SEARCH_') : open.id === 'playback' ? !isTracks(r) && !isResume(r) : !/^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key)
+              )) && <div className="set-block" ref={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? setHardwareEl : undefined} onMouseEnter={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? enterHardware : undefined}>
+                <div className="set-intro">
+                  <h2>{open.title}</h2>
+                  <p>{open.about}</p>
+                  {open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) && notice}
+                </div>
+                {open.id === 'general' ? (
+                  <SettingsGeneral />
+                ) : open.id === 'transcoding' ? (
+                  <>
+                    {open.rows.some((r) => !isHardware(r)) && rowsPanel(open.rows.filter((r) => !isHardware(r)))}
+                    {/* With no other transcoding rows the area's own intro already sits beside the hardware panel. */}
+                    {open.rows.some(isHardware) && !open.rows.some((r) => !isHardware(r)) && hardwareBlock(open.rows.filter(isHardware))}
+                  </>
+                ) : rowsPanel(open.rows.filter((r) =>
+                  !(open.id === 'metadata' && r.key.startsWith('MOSS_SEARCH_')) &&
+                  !(open.id === 'playback' && (isTracks(r) || isResume(r))) &&
+                  !(open.id === 'server' && /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key))
+                ))}
+              </div>}
+              {open.id === 'playback' && open.rows.some(isTracks) && (
+                <div className="set-block">
+                  <div className="set-intro">
+                    <h2>Audio and subtitles</h2>
+                    <p>Choose server defaults for audio and subtitle track selection.</p>
+                  </div>
+                  {rowsPanel(open.rows.filter(isTracks))}
+                </div>
+              )}
+              {open.id === 'playback' && open.rows.some(isResume) && (
+                <div className="set-block">
+                  <div className="set-intro">
+                    <h2>Resume and watched</h2>
+                    <p>Choose when playback can be resumed and when a title is marked watched.</p>
+                  </div>
+                  {rowsPanel(open.rows.filter(isResume))}
+                </div>
+              )}
+              {open.id === 'metadata' && open.rows.some((r) => r.key.startsWith('MOSS_SEARCH_')) && (
+                <div className="set-block">
+                  <div className="set-intro">
+                    <h2>Search</h2>
+                    <p>Control online searches, metadata retention, and which translated titles are searchable.</p>
+                  </div>
+                  {rowsPanel(open.rows.filter((r) => r.key.startsWith('MOSS_SEARCH_')))}
+                </div>
+              )}
+              {open.id === 'server' && open.rows.some((r) => /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key)) && (
+                <div className="set-block">
+                  <div className="set-intro">
+                    <h2>Sign-in and setup</h2>
+                    <p>Startup settings for the first-run setup and secure sign-in cookies.</p>
+                  </div>
+                  {rowsPanel(open.rows.filter((r) => /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key)))}
+                </div>
+              )}
+              {open.id === 'transcoding' && open.rows.some(isHardware) && open.rows.some((r) => !isHardware(r)) && (
+                <div className="set-block" ref={setHardwareEl} onMouseEnter={enterHardware}>
+                  <div className="set-intro">
+                    <h2>Hardware Acceleration</h2>
+                    <p>Encode on the GPU instead of the CPU. moss probes this machine when it starts and fills in what works. A change applies to streams that start afterwards; ones already playing keep their encoder.</p>
+                    {notice}
+                  </div>
+                  {hardwareBlock(open.rows.filter(isHardware))}
+                </div>
               )}
             </section>
           )}

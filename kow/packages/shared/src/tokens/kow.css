@@ -31,6 +31,10 @@
   --pill-negative-bg: #2c1a20; --pill-negative-ink: #e5566f;
   --pill-warning-bg: #2b2414;  --pill-warning-ink: #e5a93b;
   --pill-neutral-bg: #222;     --pill-neutral-ink: #fff;
+  /* a notice: glass tinted with the warning hue, so it reads as a message and not as another card */
+  --notice-tint: color-mix(in srgb, var(--warning) 12%, transparent);
+  --notice-tint-strong: color-mix(in srgb, var(--warning) 30%, transparent);
+  --notice-line: color-mix(in srgb, var(--warning) 55%, transparent);
 
   /* One material base under every translucent surface, content and chrome. The 9% white fill
      sits over the backdrop and this base is composited over it. Defined once so a component

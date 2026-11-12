@@ -430,6 +430,41 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Streams" }
+  /api/v1/admin/transcode/hardware:
+    get:
+      operationId: getTranscodeHardware
+      summary: Hardware encoders found on the host
+      description: |
+        What vod's startup probe found about the host's hardware video
+        encoders. vod really encodes a few seconds of test video with each
+        candidate, checks that the output sits on the segment grid, and
+        records how fast it ran. moss only reports it.
+
+        `enabled` is false when transcoding is off (no ffmpeg). `active` is the
+        backend new streams use; it is empty when streams are encoded in
+        software, which is the case when `MOSS_HWACCEL` is `none`, when no
+        backend passed, or while the probe is still running. `backends` is empty
+        in those cases too. A backend that failed carries a `reason`
+        (`encoder_missing`, `device_missing`, `permission_denied`,
+        `driver_error`, `session_limit`, `grid_failed`, `timeout` or `unknown`)
+        and a `detail` taken from ffmpeg's output. `experimental` means the
+        project has not verified that backend on real hardware. `speed` is video
+        seconds encoded per wall second at 1080p, and `first_segment` the
+        seconds to the first segment.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The probe report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/TranscodeHardware" }
   /api/v1/admin/fs:
     get:
       operationId: listDirectories
@@ -4024,7 +4059,7 @@ components:
             know a key should still follow this flag.
         restart_required:
           type: boolean
-          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today.
+          description: The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today.
         minimum:
           type: integer
           description: Only on `integer` rows. The smallest accepted value.
@@ -4259,6 +4294,7 @@ components:
         max_height: { type: integer }
         max_bitrate_bps: { type: integer, format: int64 }
         burn_subtitle: { type: integer }
+        encoder: { type: string, description: "On a transcode start: the hardware backend the stream encodes with. Omitted for software." }
         duration_ms: { type: integer, format: int64 }
         error: { type: string }
     Rating:
@@ -5129,6 +5165,28 @@ components:
       properties:
         name: { type: string }
         path: { type: string, description: "Absolute and symlink-resolved; send it back as root_path." }
+    TranscodeHardware:
+      description: Body of `getTranscodeHardware`.
+      type: object
+      required: [enabled, active, backends]
+      properties:
+        enabled: { type: boolean, description: "Transcoding is on." }
+        active: { type: string, description: "The backend new streams use; empty means software." }
+        backends:
+          type: array
+          items: { $ref: "#/components/schemas/TranscodeBackend" }
+    TranscodeBackend:
+      type: object
+      required: [name, usable, experimental, codecs, speed, first_segment]
+      properties:
+        name: { type: string, description: "videotoolbox, qsv, vaapi, nvenc, amf, rkmpp, v4l2m2m or software." }
+        usable: { type: boolean }
+        reason: { type: string, description: "Why it is not usable. Omitted when it is." }
+        detail: { type: string, description: "The tail of ffmpeg's error output." }
+        experimental: { type: boolean, description: "Not verified on real hardware by the project." }
+        codecs: { type: array, items: { type: string }, description: "Output codecs that passed the probe." }
+        speed: { type: number, description: "Video seconds per wall second at 1080p." }
+        first_segment: { type: number, description: "Seconds to the first segment." }
     Streams:
       description: |
         Body of `getStreams`, and the dashboard's `streams` section. `items` is

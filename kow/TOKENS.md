@@ -274,6 +274,8 @@ Contrast against `bg` (dark) and `bg` (light), AA needs 4.5 for text:
 | `info` | 7.8 | 6.2 |
 
 Rules:
+- A notice is panel glass with a gradient from `--notice-tint-strong` to `--notice-tint` and a ring of `--notice-line` (both the warning hue,
+  mixed from `--warning`) laid over it, so it reads as a message and not as another card.
 - One accent. Status colours are not used for buttons or branding.
 - A status never relies on colour alone: badge text says the state ("Failed",
   "Running"), and an icon shape differs per state.

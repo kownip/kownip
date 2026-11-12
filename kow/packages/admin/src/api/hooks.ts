@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useToast, ApiError } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 
@@ -438,12 +438,26 @@ export function useSettings() {
   return useQuery({ queryKey: ['settings'], queryFn: getSettings, refetchInterval: 15000 })
 }
 
+/** What vod's startup probe found. It keeps asking while the probe is still running (the report is empty). */
+export function useTranscodeHardware(enabled = true, watching = false) {
+  return useQuery({
+    queryKey: ['transcode-hardware'],
+    queryFn: getTranscodeHardware,
+    enabled,
+    refetchInterval: (q) => (watching || (q.state.data?.enabled && q.state.data.backends.length === 0) ? 3000 : false),
+  })
+}
+
 /** Change settings. moss answers with the whole list, which replaces the cache so every row is current. */
 export function usePatchSettings() {
   const queryClient = useQueryClient()
   return useMutation({
     mutationFn: patchSettings,
-    onSuccess: (settings) => queryClient.setQueryData(['settings'], settings),
+    onSuccess: (settings, patch) => {
+      queryClient.setQueryData(['settings'], settings)
+      // A hardware setting changes which encoder new streams get, and a new device is probed again.
+      if (Object.keys(patch).some((k) => k.startsWith('MOSS_HWACCEL'))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
+    },
   })
 }
 

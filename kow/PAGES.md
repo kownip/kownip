@@ -33,15 +33,23 @@ key and where the value comes from on the left, and the control on the right (un
 
 - The page reads moss's list and only decides where a key is shown (`settingsModel.ts`), so a new
   setting appears without a release; an unknown key lands in Maintenance with a label made from its
-  name.
+  name. Log level is managed on Developer under Diagnostics, so it is omitted here.
+- Related rows can have their own label column and panel within a tab, as with Search in Metadata and
+  Sign-in and setup in Server. Each label sticks only within its own section.
 - One save model: every control saves itself (a text field on blur or Enter, a `Segmented` choice on
-  pick), the row shows a quiet "Saved", and "Reset" sends `null` for a value set in KOW. moss's refusal
+  pick), the row shows a quiet "Saved" that hangs under the control without moving it, and the reset icon
+  (not shown for a choice with one option) sends `null` for a value set in KOW. moss's refusal
   reason shows under the row; a `loopback_only` refusal becomes a banner.
+- **Hardware Acceleration** (Transcoding): its own label column, then three panels: the On/Off switch, "Encoders
+  Found" (what the probe measured), and the hardware rows, which expand when the switch is on. Everything saves
+  at once and applies to new streams. A notice (panel glass tinted with `--notice-tint`, closable) sits under the
+  label when the saved choice is not the best one for this machine. It shows once per visit to the tab: the first
+  time the pointer enters the section, or on a touch screen when the section scrolls into view.
 - Controls come from `components/Fields` (`TextInput`, `Segmented`, `Switch`, `ChoiceList`). Read-only
   and secret rows show the value or "Configured" and have no control.
 - Tabs, in order: **General** (KOW's own preferences, stored per browser, not in moss: Appearance with
   Theme and Reduce transparency, then Refresh with the refresh interval), then **Libraries**,
-  **Playback**, **Metadata**, **Transcoding**, **Server**, **Maintenance** (moss's settings). A tab
+  **Playback**, **Metadata**, **Tasks**, **Transcoding**, **Server**, **Maintenance** (moss's settings). A tab
   with no visible rows is not shown. Which tab a moss key lands in is decided in `settingsModel.ts`;
   an unknown key goes to Maintenance and counts as advanced. Time format, table density and a reset of
   saved table layouts are a later task, not part of General yet.

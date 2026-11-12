@@ -149,6 +149,9 @@ export const deleteLibrary = (id: string, deleteFiles = false) =>
   )
 export const getDashboard = (q: { jobs: number; activity: number }) =>
   request<Dashboard>(`/api/v1/admin/dashboard?jobs=${q.jobs}&activity=${q.activity}`)
+export type TranscodeHardware = components['schemas']['TranscodeHardware']
+export type TranscodeBackend = components['schemas']['TranscodeBackend']
+export const getTranscodeHardware = () => request<TranscodeHardware>('/api/v1/admin/transcode/hardware')
 export const getSettings = () => request<ServerSettings>('/api/v1/admin/config')
 export const patchSettings = (patch: SettingsPatch) =>
   request<ServerSettings>('/api/v1/admin/config', { method: 'PATCH', body: patch })
