@@ -58,6 +58,15 @@ const (
 	// unchanged.
 	CodecTTML   // stpp (TTML in MP4)
 	CodecCEA608 // c608 / c708 closed captions
+
+	// Recognised-only audio codecs: Probe lists them and the audio-only
+	// transcode converts them to AAC, but no target packages them (no
+	// supported-codec mask includes them, so a remux never carries them).
+	// Appended last so every existing codec's bit position is unchanged.
+	CodecTrueHD
+	CodecPCM // every PCM flavour; the sample format is not modelled
+	CodecALAC
+	CodecMP2
 )
 
 // CodecFlag ports VOD_CODEC_FLAG (vod/media_format.h:121).
@@ -110,14 +119,14 @@ func TrackMaskSetBit(m *TrackMask, bit uint32) {
 
 // Limit constants. Sources cited so drift is detectable by re-reading the C.
 const (
-	MaxTrackCount  = 64          // vod/media_format.h:32
-	MaxTrackIndex  = 2           // MAX_TRACK_INDEX_LEN
-	MaxFrameSize   = 10 * 1024 * 1024 // vod/media_format.h:24
-	MaxDurationSec = 1_000_000   // vod/media_format.h:35
-	MaxClipDuration     = 90_000_000  // 25h  (vod/media_format.h:36)
-	MaxSequenceDuration = 864_000_000 // 10d  (vod/media_format.h:37)
+	MaxTrackCount       = 64               // vod/media_format.h:32
+	MaxTrackIndex       = 2                // MAX_TRACK_INDEX_LEN
+	MaxFrameSize        = 10 * 1024 * 1024 // vod/media_format.h:24
+	MaxDurationSec      = 1_000_000        // vod/media_format.h:35
+	MaxClipDuration     = 90_000_000       // 25h  (vod/media_format.h:36)
+	MaxSequenceDuration = 864_000_000      // 10d  (vod/media_format.h:37)
 
-	MinSegmentDuration = 500    // vod/segmenter.h:11
+	MinSegmentDuration = 500     // vod/segmenter.h:11
 	MaxSegmentDuration = 600_000 // vod/segmenter.h:12
 
 	HLSTimescale  = 90_000 // vod/hls/hls_muxer.h:13
@@ -159,8 +168,8 @@ const (
 		ParseFlagFramesSize | ParseFlagFramesOffset | ParseFlagFramesIsKey
 	ParseFlagFramesAllExceptOffsets = ParseFlagFramesDuration |
 		ParseFlagFramesPTSDelay | ParseFlagFramesSize | ParseFlagFramesIsKey
-	ParseFlagParsedExtraData     = ParseFlagExtraDataParse | ParseFlagExtraData
-	ParseFlagParsedExtraDataSize = ParseFlagExtraDataParse | ParseFlagExtraDataSize
+	ParseFlagParsedExtraData            = ParseFlagExtraDataParse | ParseFlagExtraData
+	ParseFlagParsedExtraDataSize        = ParseFlagExtraDataParse | ParseFlagExtraDataSize
 	ParseFlagDurationLimitsAndTotalSize = ParseFlagDurationLimits |
 		ParseFlagTotalSizeEstimate
 	ParseBasicMetadataOnly uint32 = 0
@@ -226,17 +235,17 @@ type Tags struct {
 
 // MediaInfo ports media_info_t (vod/media_format.h:235-258).
 type MediaInfo struct {
-	MediaType  MediaType
-	Format     uint32 // 4CC, little-endian in the file (mp4) — see CONTEXT.md §2.3
-	TrackID    uint32
-	Timescale  uint32
+	MediaType       MediaType
+	Format          uint32 // 4CC, little-endian in the file (mp4) — see CONTEXT.md §2.3
+	TrackID         uint32
+	Timescale       uint32
 	FramesTimescale uint32
 
-	FullDuration   uint64
-	Duration       uint64
-	DurationMillis uint32
-	Bitrate        uint32
-	AvgBitrate     uint32
+	FullDuration     uint64
+	Duration         uint64
+	DurationMillis   uint32
+	Bitrate          uint32
+	AvgBitrate       uint32
 	MinFrameDuration uint32 // video only
 
 	CodecID   CodecID
@@ -306,18 +315,18 @@ type Track struct {
 	// blob (a warm start carries the converted documents instead).
 	SubtitlePayloads [][]byte
 
-	Frames           []Frame
-	FrameCount       uint32
-	KeyFrameCount    uint32
-	TotalFramesSize  uint64
+	Frames              []Frame
+	FrameCount          uint32
+	KeyFrameCount       uint32
+	TotalFramesSize     uint64
 	TotalFramesDuration uint64
 
-	FirstFrameIndex       uint32
-	FirstFrameTimeOffset  uint64
-	ClipStartTime         int64
-	OriginalClipTime      int64
-	ClipFromFrameOffset   int32
-	ClipTo                uint32 // UINT_MAX when unbounded
+	FirstFrameIndex      uint32
+	FirstFrameTimeOffset uint64
+	ClipStartTime        int64
+	OriginalClipTime     int64
+	ClipFromFrameOffset  int32
+	ClipTo               uint32 // UINT_MAX when unbounded
 
 	// RawStsd is the source's stsd atom, copied verbatim when
 	// ParseFlagSaveRawAtoms is set (RTA_STSD, media_format.h:164-168); the init
@@ -355,14 +364,14 @@ type ParseParams struct {
 // ClipTiming ports media_clip_timing_t (vod/media_set.h:88-99): the master
 // timeline, in milliseconds.
 type ClipTiming struct {
-	Durations        []uint32 // per-clip durations (ms)
-	Times            []uint64 // per-clip start times (ms)
-	OriginalTimes    []uint64
-	SegmentBaseTime  uint64 // time of segment 0, or SegmentBaseTimeRelative
-	TotalDuration    uint64
-	FirstTime        uint64
-	OriginalFirstTime uint64
-	FirstClipStartOffset uint64
+	Durations                   []uint32 // per-clip durations (ms)
+	Times                       []uint64 // per-clip start times (ms)
+	OriginalTimes               []uint64
+	SegmentBaseTime             uint64 // time of segment 0, or SegmentBaseTimeRelative
+	TotalDuration               uint64
+	FirstTime                   uint64
+	OriginalFirstTime           uint64
+	FirstClipStartOffset        uint64
 	FirstSegmentAlignmentOffset uint32
 }
 
@@ -371,8 +380,8 @@ const SegmentBaseTimeRelative = ^uint64(0)
 
 // UINT_MAX equivalents used by the reference for "unbounded".
 const (
-	UnboundedClipTo     uint32 = ^uint32(0)
-	UnboundedRangeEnd   uint64 = ^uint64(0)
+	UnboundedClipTo   uint32 = ^uint32(0)
+	UnboundedRangeEnd uint64 = ^uint64(0)
 )
 
 // Clip ports media_clip_t (vod/media_clip.h) at the level we need: a chunk of

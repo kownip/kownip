@@ -558,7 +558,8 @@ func codecMediaType(c media.CodecID) media.MediaType {
 	case media.CodecAVC, media.CodecHEVC, media.CodecVP8, media.CodecVP9, media.CodecAV1:
 		return media.MediaTypeVideo
 	case media.CodecAAC, media.CodecAC3, media.CodecEAC3, media.CodecMP3,
-		media.CodecDTS, media.CodecVorbis, media.CodecOpus, media.CodecFLAC:
+		media.CodecDTS, media.CodecVorbis, media.CodecOpus, media.CodecFLAC,
+		media.CodecTrueHD, media.CodecPCM, media.CodecALAC, media.CodecMP2:
 		return media.MediaTypeAudio
 	case media.CodecWebVTT, media.CodecSRT, media.CodecASS, media.CodecSSA,
 		media.CodecMovText, media.CodecPGS, media.CodecVobSub, media.CodecDVBSub:

@@ -88,6 +88,9 @@ var audioDecoders = map[string][]string{
 	"vorbis": {"vorbis", "libvorbis"},
 	"mp3":    {"mp3", "mp3float"},
 	"mp2":    {"mp2", "mp2float"},
+	// "pcm" stands for every PCM flavour (the parser does not model the sample
+	// format); any common one proves the build has the family.
+	"pcm": {"pcm_s16le", "pcm_s24le", "pcm_s32le", "pcm_f32le"},
 }
 
 // CanDecodeAudio reports whether the installed ffmpeg has a decoder for the

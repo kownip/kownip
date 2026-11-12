@@ -175,6 +175,16 @@ var CodecTypes = []CodecType{
 	{`A_DTS`, media.CodecDTS, FormatMP4A, false},
 	{`A_FLAC`, media.CodecFLAC, FormatFLAC, true},
 
+	// Recognised-only audio (not in the reference table): Probe lists the
+	// track and the audio-only transcode converts it. Format 0 and no
+	// extra data: nothing here is packaged.
+	{`A_TRUEHD`, media.CodecTrueHD, 0, false},
+	{`A_PCM/INT/LIT`, media.CodecPCM, 0, false},
+	{`A_PCM/INT/BIG`, media.CodecPCM, 0, false},
+	{`A_PCM/FLOAT/IEEE`, media.CodecPCM, 0, false},
+	{`A_ALAC`, media.CodecALAC, 0, false},
+	{`A_MPEG/L2`, media.CodecMP2, 0, false},
+
 	// Subtitle tracks (task B1a). Format 0: no ISO sample entry is written
 	// for them in this phase. Text formats are converted to WebVTT documents;
 	// the image formats are recognised only so Probe can list them and

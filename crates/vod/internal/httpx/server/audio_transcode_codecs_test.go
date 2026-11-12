@@ -23,25 +23,23 @@ type audioSource struct {
 	args     []string // extra encoder arguments
 	channels int
 	want     string // codec_name ffprobe reports for the source
-	// gap is set when vod's MKV parser does not recognise the codec (see
-	// internal/mkv codec table), so the track never reaches the engine and the
-	// request for it is a 404. It pins that known gap (backlog B7 follow-up);
-	// when the parser learns the codec, this case fails and moves to the
-	// working path by clearing gap.
-	gap bool
+	ext      string // container extension, ".mkv" when empty
 }
 
 var audioSources = []audioSource{
-	{"ac3", "ac3", []string{"-b:a", "384k"}, 6, "ac3", false},
-	{"eac3", "eac3", []string{"-b:a", "448k"}, 6, "eac3", false},
-	{"dts", "dca", []string{"-strict", "-2", "-b:a", "768k"}, 6, "dts", false},
-	{"truehd", "truehd", []string{"-strict", "-2"}, 6, "truehd", true},
-	{"flac", "flac", nil, 2, "flac", false},
-	{"opus", "libopus", []string{"-b:a", "128k"}, 2, "opus", false},
-	{"vorbis", "vorbis", []string{"-strict", "-2", "-b:a", "128k"}, 2, "vorbis", false},
-	{"mp3", "libmp3lame", []string{"-b:a", "192k"}, 2, "mp3", false},
-	{"pcm_s16le", "pcm_s16le", nil, 2, "pcm_s16le", true},
-	{"pcm_s24le", "pcm_s24le", nil, 2, "pcm_s24le", true},
+	{"ac3", "ac3", []string{"-b:a", "384k"}, 6, "ac3", ""},
+	{"eac3", "eac3", []string{"-b:a", "448k"}, 6, "eac3", ""},
+	{"dts", "dca", []string{"-strict", "-2", "-b:a", "768k"}, 6, "dts", ""},
+	{"truehd", "truehd", []string{"-strict", "-2"}, 6, "truehd", ""},
+	{"flac", "flac", nil, 2, "flac", ""},
+	{"opus", "libopus", []string{"-b:a", "128k"}, 2, "opus", ""},
+	{"vorbis", "vorbis", []string{"-strict", "-2", "-b:a", "128k"}, 2, "vorbis", ""},
+	{"mp3", "libmp3lame", []string{"-b:a", "192k"}, 2, "mp3", ""},
+	{"pcm_s16le", "pcm_s16le", nil, 2, "pcm_s16le", ""},
+	{"pcm_s24le", "pcm_s24le", nil, 2, "pcm_s24le", ""},
+	{"alac", "alac", nil, 2, "alac", ""},
+	{"mp2", "mp2", []string{"-b:a", "192k"}, 2, "mp2", ""},
+	{name: "alac_mp4", encoder: "alac", channels: 2, want: "alac", ext: ".mp4"},
 }
 
 // makeAudioSource writes an H.264 + audio MKV and returns its file name in dir.
@@ -57,7 +55,11 @@ func makeAudioSource(t *testing.T, ffmpeg, dir string, s audioSource) string {
 			t.Skipf("ffmpeg has no %s encoder", enc)
 		}
 	}
-	name := "avc_" + s.name + ".mkv"
+	ext := s.ext
+	if ext == "" {
+		ext = ".mkv"
+	}
+	name := "avc_" + s.name + ext
 	args := []string{"-hide_banner", "-loglevel", "error", "-y",
 		"-f", "lavfi", "-i", "testsrc2=size=320x180:rate=25",
 		"-f", "lavfi", "-i", "sine=frequency=440:sample_rate=48000",
@@ -98,13 +100,6 @@ func TestAudioTranscodeSourceCodecs(t *testing.T) {
 
 			kbps := map[int]int{6: 384, 2: 128}[s.channels]
 			token := "v1-a1-qaac" + strconv.Itoa(s.channels) + "r" + strconv.Itoa(kbps)
-			if s.gap {
-				rec := rig.serve("GET", "/hlsfmp4/"+name+"/master-"+token+".m3u8", "")
-				if rec.Code != 404 || !strings.Contains(rec.Body.String(), "selected audio stream does not exist") {
-					t.Fatalf("known gap changed: status %d: %s (if %s is now served, clear its gap flag)", rec.Code, rec.Body.String(), s.name)
-				}
-				return
-			}
 			master := string(rig.get(t, name, "master-"+token+".m3u8"))
 			for _, want := range []string{"#EXT-X-MEDIA:TYPE=AUDIO", "mp4a.40.2", "avc1"} {
 				if !strings.Contains(master, want) {

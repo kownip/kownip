@@ -27,6 +27,13 @@ const (
 	fmtOpus  = 0x7375704f
 	fmtFLAC  = 0x43614c66
 
+	// Recognised-only audio sample entries (listed by Probe, converted by the
+	// audio-only transcode, never packaged).
+	fmtALAC = 0x63616c61 // "alac"
+	fmtMLPA = 0x61706c6d // "mlpa" TrueHD
+	fmtIPCM = 0x6d637069 // "ipcm" integer PCM
+	fmtFPCM = 0x6d637066 // "fpcm" float PCM
+
 	hdlrVide = 0x65646976
 	hdlrSoun = 0x6e756f73
 
@@ -223,6 +230,15 @@ func processTrak(ctx *moovContext, trakBox atomInfo) error {
 			extraDataRequired = false
 		case fmtOpus:
 			mp.info.CodecID = media.CodecOpus
+		case fmtALAC:
+			mp.info.CodecID = media.CodecALAC
+			extraDataRequired = false
+		case fmtMLPA:
+			mp.info.CodecID = media.CodecTrueHD
+			extraDataRequired = false
+		case fmtIPCM, fmtFPCM:
+			mp.info.CodecID = media.CodecPCM
+			extraDataRequired = false
 		}
 	case media.MediaTypeSubtitle:
 		// Task B1c: only tx3g is converted to WebVTT in this build. The other

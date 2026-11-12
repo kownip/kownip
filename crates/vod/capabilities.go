@@ -279,7 +279,7 @@ var transcodeVideoInputs = map[string]bool{
 var audioConvertInputs = map[string]bool{
 	"aac": true, "ac3": true, "eac3": true, "dts": true, "truehd": true,
 	"flac": true, "opus": true, "vorbis": true, "mp3": true, "mp2": true,
-	"pcm_s16le": true, "pcm_s24le": true, "pcm_s32le": true, "alac": true,
+	"pcm": true, "alac": true,
 }
 
 // burnInFormats are the image subtitle formats the filter graph can draw into

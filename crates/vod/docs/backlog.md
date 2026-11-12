@@ -494,17 +494,17 @@ and MP3 pass. (iii) the `eac3` output codec: `TestAudioTranscodeToEAC3` serves a
 that probes, decodes and joins within one E-AC-3 frame. Still open: the "video is never audio-converted for non-AAC
 outputs" case is untested, and MP4 and WebM sources are covered only for E-AC-3 (MP4).
 
-**Found by that test, open (needs its own gate and a decision): vod's MKV parser does not recognise TrueHD, PCM, ALAC
-or MP2 audio.** The codec table in `internal/mkv/mkv.go` has no `A_TRUEHD`, `A_PCM/*`, `A_ALAC` or `A_MPEG/L2`, so such
-a track is dropped when the file is opened: the audio-only request answers 404 "the selected audio stream does not
-exist", and a file whose only audio is TrueHD (a common Blu-ray remux) has no audio track at all in the probe. Yet
-`audioConvertInputs` in `capabilities.go` lists `truehd`, `pcm_s16le`, `pcm_s24le`, `pcm_s32le`, `alac` and `mp2` as
-convertible, so the static table promises more than any parser can deliver. The test pins this
-(`gap: true` for truehd, pcm_s16le, pcm_s24le) so it fails when the parser learns a codec. Decision needed: teach the
-MKV/MP4 parsers these codecs as convertible-only tracks (never remuxable; the nginx-vod-module reference ignores
-them, so goldens must not change for the corpus) or trim `audioConvertInputs` to what can be reached. Gate (to write
-first): a TrueHD 5.1 MKV is probed with an audio track and the audio-only request converts it to AAC with the
-end-to-end checks above; `make -C tests ci` goldens unchanged.
+**Found by that test, done 2026-11-12 (recognise-and-convert): vod's parsers did not recognise TrueHD, PCM, ALAC or MP2
+audio.** The MKV codec table had no `A_TRUEHD`, `A_PCM/*`, `A_ALAC` or `A_MPEG/L2`, so such a track was dropped when the
+file was opened (404 "the selected audio stream does not exist"; a TrueHD-only Blu-ray remux had no audio track in the
+probe). Now the MKV table (and MP4 `alac`, `mlpa`, `ipcm`, `fpcm`) lists them as recognised-only audio: new
+`media.CodecTrueHD`, `CodecPCM` (every PCM flavour; probe name `pcm`), `CodecALAC`, `CodecMP2`, appended after
+`CodecCEA608` so no existing codec mask changes. No supported-codec mask includes them, so a remux never carries them; the
+only way to serve them is the audio-only AAC conversion. `audioConvertInputs` lists `pcm` instead of the `pcm_*` names.
+`TestAudioTranscodeSourceCodecs` now converts truehd, pcm_s16le, pcm_s24le, alac, mp2 (MKV) and alac (MP4) like the
+other codecs; `make -C tests ci` and `go test ./...` are green with goldens unchanged. `ContainerIndex` counts dropped
+tracks too, so `-map 0:<n>` was and stays correct. Packaging these codecs for direct stream is not planned: see
+kownip/vod issue 9 (needs research).
 Moss-side gaps are in `moss/docs/BACKLOG.md`, "Playback selection".
 
 ### B8. Hardware acceleration (decided 2026-11-10; design in `docs/plans/b8-hardware-acceleration.md`)

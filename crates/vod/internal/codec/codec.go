@@ -1015,6 +1015,14 @@ func TrackName(id media.CodecID) string {
 		return "opus"
 	case media.CodecFLAC:
 		return "flac"
+	case media.CodecTrueHD:
+		return "truehd"
+	case media.CodecPCM:
+		return "pcm"
+	case media.CodecALAC:
+		return "alac"
+	case media.CodecMP2:
+		return "mp2"
 	case media.CodecWebVTT:
 		return "webvtt"
 	// Subtitle formats (task B1a). S_TEXT/SSA shares ffmpeg's ass decoder,
