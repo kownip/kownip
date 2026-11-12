@@ -93,6 +93,7 @@ type TranscodeReason string
 const (
 	TranscodeReasonCodecUnsupported TranscodeReason = "codec_unsupported"
 	TranscodeReasonQuality          TranscodeReason = "quality"
+	TranscodeReasonResolution       TranscodeReason = "resolution"
 	TranscodeReasonBurnSubtitle     TranscodeReason = "burn_subtitle"
 )
 
@@ -353,7 +354,7 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 			}
 			target.Protocol = combo.protocol
 			target.Packager = combo.packager
-			target.Transcode = transcodeSpec(preset, profile, burn)
+			target.Transcode = transcodeSpec(preset, transcodeProfile(profile, info.Tracks, video), burn)
 
 			verdict, err := canServe(info, target)
 			if err != nil {
@@ -465,6 +466,12 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 	audioExcluded := !audioFitsProfile(info.Tracks, audio, profile)
 	videoExcluded := !videoFitsProfile(info.Tracks, video, profile)
 	excluded := audioExcluded || videoExcluded
+	// A video that is only too large is a resolution transcode; any unsupported
+	// codec makes it a codec one.
+	mismatch := TranscodeReasonCodecUnsupported
+	if !audioExcluded && videoExcluded && videoCodecFits(info.Tracks, video, profile) {
+		mismatch = TranscodeReasonResolution
+	}
 	if !transcodeTried && !tracksFitProfile(info.Tracks, video, audio, profile) {
 		transcodeTried = true
 		if audioExcluded && videoFitsProfile(info.Tracks, video, profile) {
@@ -472,7 +479,7 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 				return sel, nil
 			}
 		}
-		if sel, ok := tryTranscode(TranscodeReasonCodecUnsupported); ok {
+		if sel, ok := tryTranscode(mismatch); ok {
 			return sel, nil
 		}
 	}
@@ -516,7 +523,7 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 	}
 
 	if !transcodeTried {
-		if sel, ok := tryTranscode(TranscodeReasonCodecUnsupported); ok {
+		if sel, ok := tryTranscode(mismatch); ok {
 			return sel, nil
 		}
 	}
@@ -535,7 +542,11 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 			reason = vodengine.ReasonTranscodeUnavailable
 		}
 		if videoExcluded {
-			reasons = append(reasons, UnavailableTrack{Type: string(vodengine.TrackVideo), Number: video, Reason: string(reason)})
+			videoReason := string(reason)
+			if videoCodecFits(info.Tracks, video, profile) && caps.Transcode != nil {
+				videoReason = ReasonResolutionExceeded
+			}
+			reasons = append(reasons, UnavailableTrack{Type: string(vodengine.TrackVideo), Number: video, Reason: videoReason})
 		}
 		if audioExcluded {
 			reasons = append(reasons, UnavailableTrack{Type: string(vodengine.TrackAudio), Number: audio, Reason: string(reason)})
@@ -546,7 +557,7 @@ func SelectWithDefaults(info *vodengine.MediaInfo, caps vodengine.Capabilities, 
 	}
 	cp := &CannotPlayError{Reasons: reasons, Err: lastErr}
 	if excluded {
-		cp.Message = excludedMessage(info.Tracks, video, audio, videoExcluded, audioExcluded, caps.Transcode != nil)
+		cp.Message = excludedMessage(info.Tracks, video, audio, videoExcluded, audioExcluded, caps.Transcode != nil, profile)
 	}
 	return Selection{}, cp
 }
@@ -978,7 +989,7 @@ func tracksFitProfile(tracks []vodengine.Track, video, audio int, profile Client
 		t := &tracks[i]
 		switch {
 		case t.Type == vodengine.TrackVideo && t.Number == video:
-			if !codecAllowed(t, profile.VideoCodecs) {
+			if !codecAllowed(t, profile.VideoCodecs) || !videoWithinLimits(t, profile) {
 				return false
 			}
 		case t.Type == vodengine.TrackAudio && t.Number == audio:
@@ -1086,27 +1097,61 @@ func sameCodecFamily(entry, name, full string) bool {
 // normalizeLanguage uses the same canonical track codes as the series inventory.
 func normalizeLanguage(lang string) string { return languagecode.Normalize(lang) }
 
-// excludedMessage says why a stream that the client cannot decode was refused
-// rather than remuxed: which codec, and whether the server could have converted it.
-func excludedMessage(tracks []vodengine.Track, video, audio int, videoExcluded, audioExcluded, transcodeOn bool) string {
+// ReasonResolutionExceeded is the UnavailableTrack reason for a video larger
+// than the profile's max_width or max_height when no downscale was available.
+const ReasonResolutionExceeded = "resolution_exceeded"
+
+// videoCodecFits is whether the selected video's codec is in the profile,
+// whatever its size.
+func videoCodecFits(tracks []vodengine.Track, video int, profile ClientProfile) bool {
+	for i := range tracks {
+		t := &tracks[i]
+		if t.Type == vodengine.TrackVideo && t.Number == video {
+			return codecAllowed(t, profile.VideoCodecs)
+		}
+	}
+	return true
+}
+
+// excludedMessage says why a stream that the client cannot decode or show was
+// refused rather than remuxed: which codec or size, and whether the server could
+// have converted it.
+func excludedMessage(tracks []vodengine.Track, video, audio int, videoExcluded, audioExcluded, transcodeOn bool, profile ClientProfile) string {
 	var parts []string
 	for i := range tracks {
 		t := &tracks[i]
 		switch {
 		case videoExcluded && t.Type == vodengine.TrackVideo && t.Number == video:
-			parts = append(parts, "video "+codecLabel(t))
+			if codecAllowed(t, profile.VideoCodecs) && t.Video != nil {
+				parts = append(parts, fmt.Sprintf("video is %dx%d, larger than the %s this client can show", t.Video.Width, t.Video.Height, limitLabel(profile)))
+			} else {
+				parts = append(parts, "video "+codecLabel(t)+" isn't supported by this client")
+			}
 		case audioExcluded && t.Type == vodengine.TrackAudio && t.Number == audio:
-			parts = append(parts, "audio "+codecLabel(t))
+			parts = append(parts, "audio "+codecLabel(t)+" isn't supported by this client")
 		}
 	}
 	if len(parts) == 0 {
 		return ""
 	}
-	what := strings.Join(parts, " and ")
+	what := strings.Join(parts, " and its ")
 	if transcodeOn {
-		return fmt.Sprintf("This file's %s isn't supported by this client, and the server couldn't convert it.", what)
+		return fmt.Sprintf("This file's %s, and the server couldn't convert it.", what)
 	}
-	return fmt.Sprintf("This file's %s isn't supported by this client, and transcoding is turned off on the server.", what)
+	return fmt.Sprintf("This file's %s, and transcoding is turned off on the server.", what)
+}
+
+// limitLabel words the profile's size limit: "1920x1080", or one side when
+// only one is set.
+func limitLabel(p ClientProfile) string {
+	switch {
+	case p.MaxWidth > 0 && p.MaxHeight > 0:
+		return fmt.Sprintf("%dx%d", p.MaxWidth, p.MaxHeight)
+	case p.MaxWidth > 0:
+		return fmt.Sprintf("%d pixels wide", p.MaxWidth)
+	default:
+		return fmt.Sprintf("%d pixels tall", p.MaxHeight)
+	}
 }
 
 func codecLabel(t *vodengine.Track) string {
@@ -1118,4 +1163,37 @@ func codecLabel(t *vodengine.Track) string {
 		return "codec"
 	}
 	return name + " codec"
+}
+
+// videoWithinLimits reports whether the track fits the profile's max_width and
+// max_height. A track the probe gave no size for is taken to fit.
+func videoWithinLimits(t *vodengine.Track, profile ClientProfile) bool {
+	if t.Video == nil {
+		return true
+	}
+	return (profile.MaxWidth <= 0 || t.Video.Width <= profile.MaxWidth) &&
+		(profile.MaxHeight <= 0 || t.Video.Height <= profile.MaxHeight)
+}
+
+// transcodeProfile is the profile with MaxHeight tightened so a transcode of
+// the selected video fits max_width as well: vod's spec has a height cap and no
+// width, so the width limit is turned into the height that keeps the aspect.
+func transcodeProfile(profile ClientProfile, tracks []vodengine.Track, video int) ClientProfile {
+	if profile.MaxWidth <= 0 {
+		return profile
+	}
+	for i := range tracks {
+		t := &tracks[i]
+		if t.Type != vodengine.TrackVideo || t.Number != video || t.Video == nil || t.Video.Width <= 0 || t.Video.Height <= 0 {
+			continue
+		}
+		if t.Video.Width > profile.MaxWidth {
+			h := profile.MaxWidth * t.Video.Height / t.Video.Width
+			if profile.MaxHeight <= 0 || h < profile.MaxHeight {
+				profile.MaxHeight = h
+			}
+		}
+		break
+	}
+	return profile
 }
