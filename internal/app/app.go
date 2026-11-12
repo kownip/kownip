@@ -73,6 +73,8 @@ type App struct {
 	// later). New starts it and Close stops it. Scans starts scan jobs.
 	Tasks *tasks.Scheduler
 	Scans *scan.Starter
+	// Scanner probes one file on demand for playback.
+	Scanner *scan.Scanner
 	// Metadata starts library and per-title metadata work; Reindex rebuilds the
 	// search index as a job.
 	Metadata *metadata.Tasks
@@ -369,17 +371,18 @@ func New(ctx context.Context, cfg config.Config, deps Deps) (*App, error) {
 	libraryScanInterval.Store(int64(config.ScanIntervalSeconds(cfg.LibraryScanInterval)))
 
 	a := &App{
-		Config: cfg,
-		Logger: logger,
-		DB:     database,
-		Store:  store,
-		Users:  userService,
-		Access: accessService,
-		Engine: engine,
-		Search: searchIndex,
-		Online: online,
-		Tasks:  taskSched,
-		Scans:  scans,
+		Config:  cfg,
+		Logger:  logger,
+		DB:      database,
+		Store:   store,
+		Users:   userService,
+		Access:  accessService,
+		Engine:  engine,
+		Search:  searchIndex,
+		Online:  online,
+		Tasks:   taskSched,
+		Scans:   scans,
+		Scanner: scanner,
 
 		Metadata: metaTasks,
 		Reindex:  search.NewStarter(taskSched),

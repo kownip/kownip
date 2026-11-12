@@ -79,6 +79,53 @@ func TestProbeRechecksBeforeRunning(t *testing.T) {
 	}
 }
 
+// ProbeNow probes a file the scan left unprobed and saves the result; a file
+// that already has one is returned without asking the engine; a failure
+// leaves the row unprobed so the next play tries again.
+func TestProbeNow(t *testing.T) {
+	ctx := context.Background()
+	f := newFixture(t)
+	f.write("Broken (2000).mkv", "xx")
+	f.engine.failPaths["Broken (2000).mkv"] = true
+	f.write("Fine (2001).mkv", "yy")
+	f.scan()
+	broken, fine := f.file("Broken (2000).mkv"), f.file("Fine (2001).mkv")
+
+	before := f.probes()
+	if _, err := f.scanner.ProbeNow(ctx, broken.ID); err == nil {
+		t.Fatal("ProbeNow of a file the engine refuses returned no error")
+	}
+	if !f.file("Broken (2000).mkv").ProbedAt.IsZero() {
+		t.Error("a failed probe stamped the file")
+	}
+
+	delete(f.engine.failPaths, "Broken (2000).mkv")
+	got, err := f.scanner.ProbeNow(ctx, broken.ID)
+	if err != nil {
+		t.Fatal(err)
+	}
+	if got.ProbedAt.IsZero() || len(got.MediaInfo) == 0 || got.Container != "matroska" {
+		t.Errorf("returned file = %+v", got)
+	}
+	if saved := f.file("Broken (2000).mkv"); saved.ProbedAt.IsZero() {
+		t.Error("ProbeNow did not save the result")
+	}
+	if tracks, _ := f.store.ListTracks(ctx, broken.ID); len(tracks) != 3 {
+		t.Errorf("tracks = %d, want 3", len(tracks))
+	}
+	afterBroken := f.probes()
+	if afterBroken-before != 2 {
+		t.Errorf("engine probed %d times for the broken file, want 2", afterBroken-before)
+	}
+
+	if _, err := f.scanner.ProbeNow(ctx, fine.ID); err != nil {
+		t.Fatal(err)
+	}
+	if f.probes() != afterBroken {
+		t.Error("ProbeNow probed a file that already had a result")
+	}
+}
+
 // A probe error the parser says is final is permanent: one attempt, no backoff.
 func TestProbeUnsupportedFormatIsPermanent(t *testing.T) {
 	f := newFixture(t)

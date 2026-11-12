@@ -118,7 +118,9 @@ func (s *Server) startPlayback(w http.ResponseWriter, r *http.Request) error {
 		return api.Conflict("no_playable_file", "item %q has no files", itemID)
 	}
 	if !file.Playable {
-		return api.Conflict("not_probed", "file %q has not been probed", file.ID)
+		// The real server probes on demand; the mock's un-probed files stand
+		// for ones the probe fails on.
+		return api.Errorf(http.StatusUnprocessableEntity, "probe_failed", "failed to probe file %s", file.ID)
 	}
 
 	mode, reason := "remux", ""

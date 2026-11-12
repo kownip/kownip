@@ -427,6 +427,99 @@ func TestUnprobed(t *testing.T) {
 	}
 }
 
+// fakeProber answers ProbeNow with a fixed result and records the calls.
+type fakeProber struct {
+	file  catalog.VideoFile
+	err   error
+	block bool // wait for ctx instead of answering
+	calls []string
+}
+
+func (p *fakeProber) ProbeNow(ctx context.Context, id string) (catalog.VideoFile, error) {
+	p.calls = append(p.calls, id)
+	if p.block {
+		<-ctx.Done()
+		return catalog.VideoFile{}, ctx.Err()
+	}
+	return p.file, p.err
+}
+
+func TestUnprobedProbedOnDemand(t *testing.T) {
+	prober := &fakeProber{file: probedFile("f1", "", "z.mkv")}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {unprobedFile("f1")},
+	}}, fakeEngine{}, nil, WithProber(prober, time.Second))
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if !reflect.DeepEqual(prober.calls, []string{"f1"}) {
+		t.Errorf("probe calls = %v, want [f1]", prober.calls)
+	}
+}
+
+func TestProbedFileIsNotProbedAgain(t *testing.T) {
+	prober := &fakeProber{}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {probedFile("f1", "", "a.mkv"), unprobedFile("f2")},
+	}}, fakeEngine{}, nil, WithProber(prober, time.Second))
+	if status, raw := post(t, ts, "m1", validBody); status != http.StatusOK {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if len(prober.calls) != 0 {
+		t.Errorf("probe calls = %v, want none", prober.calls)
+	}
+}
+
+func TestProbeFailedEveryAttempt(t *testing.T) {
+	prober := &fakeProber{err: errors.New("moov atom not found")}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {unprobedFile("f1")},
+	}}, fakeEngine{}, nil, WithProber(prober, time.Second))
+	for i := 0; i < 2; i++ {
+		status, raw := post(t, ts, "m1", validBody)
+		if status != http.StatusUnprocessableEntity {
+			t.Fatalf("attempt %d: status = %d, body = %s", i, status, raw)
+		}
+		if code := decodeError(t, raw).Error.Code; code != "probe_failed" {
+			t.Errorf("code = %q, want probe_failed", code)
+		}
+		if strings.Contains(string(raw), "moov") {
+			t.Errorf("body leaks the probe error: %s", raw)
+		}
+	}
+	if len(prober.calls) != 2 {
+		t.Errorf("probe calls = %d, want 2 (a retry on every play)", len(prober.calls))
+	}
+}
+
+func TestProbeTimeout(t *testing.T) {
+	prober := &fakeProber{block: true}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {unprobedFile("f1")},
+	}}, fakeEngine{}, nil, WithProber(prober, 20*time.Millisecond))
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusServiceUnavailable {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+	if code := decodeError(t, raw).Error.Code; code != "probe_timeout" {
+		t.Errorf("code = %q, want probe_timeout", code)
+	}
+}
+
+func TestProbeSupersededFileFails(t *testing.T) {
+	// The file changed while it was probed: ProbeNow hands back the row
+	// without a result.
+	prober := &fakeProber{file: unprobedFile("f1")}
+	ts := newServer(t, fakeItems{files: map[string][]catalog.VideoFile{
+		"m1": {unprobedFile("f1")},
+	}}, fakeEngine{}, nil, WithProber(prober, time.Second))
+	status, raw := post(t, ts, "m1", validBody)
+	if status != http.StatusUnprocessableEntity {
+		t.Fatalf("status = %d, body = %s", status, raw)
+	}
+}
+
 func TestCannotPlay(t *testing.T) {
 	engine := fakeEngine{canServe: func(*vodengine.MediaInfo, vodengine.Target) (vodengine.Verdict, error) {
 		return vodengine.Verdict{
