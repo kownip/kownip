@@ -62,6 +62,18 @@ test('a single-choice menu exposes menuitemradio and aria-checked, not aria-curr
   expect(library).not.toHaveAttribute('aria-current')
 })
 
+test('keyboard opening can focus the selected item and navigate from it', () => {
+  const { trigger } = renderMenu(
+    [toggle('First', false), toggle('Current', true), toggle('Next', false)],
+    { selection: 'single', focusSelectedOnKeyboardOpen: true },
+  )
+  fireEvent.click(trigger, { detail: 0 })
+  const current = screen.getByRole('menuitemradio', { name: 'Current' })
+  expect(current).toHaveFocus()
+  fireEvent.keyDown(current, { key: 'ArrowDown' })
+  expect(screen.getByRole('menuitemradio', { name: 'Next' })).toHaveFocus()
+})
+
 test('a multi-choice menu exposes menuitemcheckbox independently of closeOnSelect', () => {
   const { trigger } = renderMenu(
     [toggle('Library', true), toggle('Kind', false)],

@@ -6,7 +6,7 @@ import { Menu, type MenuEntry } from './Menu'
 /** The header's account button and its menu, the same in the app and the admin portal. Each side says where
     these go (its own routing); leave `onSettings` out to hide
     Administration from someone who cannot manage the server. */
-export function AccountMenu({ onPreferences, onKeyboard, onSettings, keyboardNavigation }: { onPreferences: () => void; onKeyboard: () => void; onSettings?: () => void; keyboardNavigation?: boolean }) {
+export function AccountMenu({ onPreferences, onSettings, keyboardNavigation }: { onPreferences: () => void; onSettings?: () => void; keyboardNavigation?: boolean }) {
   const { state, signOut } = useAuth()
   const user = state.status === 'signedIn' ? state.user : null
   const name = user ? user.display_name || user.username : 'Account'
@@ -14,9 +14,7 @@ export function AccountMenu({ onPreferences, onKeyboard, onSettings, keyboardNav
   const role = user?.is_admin ? 'Administrator' : 'Member'
   const items: MenuEntry[] = [
     { ...ACCOUNT_ITEMS.preferences, onSelect: onPreferences },
-    { ...ACCOUNT_ITEMS.keyboard, onSelect: onKeyboard },
-    'separator',
-    ...(onSettings ? [{ ...ACCOUNT_ITEMS.settings, onSelect: onSettings }] : []),
+    ...(onSettings ? ['separator' as const, { ...ACCOUNT_ITEMS.settings, onSelect: onSettings }] : []),
     'separator',
     { ...ACCOUNT_ITEMS.signOut, onSelect: () => void signOut() },
   ]

@@ -21,8 +21,7 @@ function moss(routes: Record<string, () => Response>) {
   )
 }
 
-function renderAt(path: string) {
-  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+function renderAt(path: string, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
@@ -33,6 +32,14 @@ function renderAt(path: string) {
     </QueryClientProvider>,
   )
 }
+
+test('Home accepts libraries cached by the admin portal', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, admin) })
+  const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  client.setQueryData(['libraries'], { items: [] })
+  renderAt('/', client)
+  expect(await screen.findByRole('button', { name: 'Account menu' })).toBeInTheDocument()
+})
 
 beforeEach(() => localStorage.clear())
 afterEach(() => {

@@ -32,7 +32,6 @@ function Frame() {
       account={
         <AccountMenu
           onPreferences={() => appNavigate('/preferences')}
-          onKeyboard={() => appNavigate('/preferences/keyboard')}
           onSettings={() => navigate('/dashboard')}
         />
       }

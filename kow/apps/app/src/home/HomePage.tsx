@@ -660,7 +660,6 @@ export function TopBar() {
         <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>
         <AccountMenu keyboardNavigation
           onPreferences={() => navigate('/preferences')}
-          onKeyboard={() => navigate('/preferences/keyboard')}
           onSettings={state.status === 'signedIn' && state.user.is_admin ? () => navigate('/admin') : undefined}
         />
       </div>

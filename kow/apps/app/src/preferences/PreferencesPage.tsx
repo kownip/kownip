@@ -1,14 +1,13 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router'
 import {
-  AccountMenu, AppearanceIcon, Backdrop, KeyboardIcon, LibrariesIcon, LockIcon, Panel, PlayIcon, SettingsIcon, Shell, Switch, slideTo,
+  AccountMenu, AppearanceIcon, Backdrop, LibrariesIcon, LockIcon, Panel, PlayIcon, SettingsIcon, Shell, Switch, slideTo,
   TextInput, changePassword, passwordProblem, passwordRefusal, useAuth, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
 import { APPEARANCE, PLAYBACK } from './plan'
 import { SettingsTabs } from './SettingsTabs'
 import { loadAdmin } from '../adminChunk'
-import { KeyList } from '../help/KeyList'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
 
@@ -19,7 +18,6 @@ const SECTIONS: Section[] = [
   { key: 'playback', label: 'Playback', icon: <PlayIcon />, wide: true, body: () => <Playback /> },
   { key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, body: () => <Shortcuts /> },
   { key: 'security', label: 'Security', icon: <LockIcon />, body: () => <Security /> },
-  { key: 'keyboard', label: 'Keyboard Shortcuts', short: 'Keys', icon: <KeyboardIcon />, body: () => <Keyboard /> },
 ]
 
 function Appearance() {
@@ -93,14 +91,6 @@ function Security() {
   )
 }
 
-function Keyboard() {
-  return (
-    <Panel title="Keyboard Shortcuts">
-      <KeyList />
-    </Panel>
-  )
-}
-
 /** The signed-in person's own settings, in the same frame as the admin portal (header, rail, canvas) with only
     their pages. Everything here is per user; what the server does is in the admin portal. */
 export function PreferencesPage() {
@@ -134,7 +124,6 @@ export function PreferencesPage() {
         account={
           <AccountMenu
             onPreferences={() => navigate('/preferences')}
-            onKeyboard={() => navigate('/preferences/keyboard')}
             onSettings={admin ? openSystem : undefined}
           />
         }

@@ -80,11 +80,13 @@ interface MenuProps {
   openOnFocus?: boolean
   /** Up from the first entry returns to the trigger. */
   returnOnFirstUp?: boolean
+  /** When opened by keyboard, focus the checked item (or the first item if none is checked). */
+  focusSelectedOnKeyboardOpen?: boolean
   /** Told each time the panel opens or closes, for a host that must stay put while it is open. */
   onOpenChange?: (open: boolean) => void
 }
 
-type FocusTarget = 'first' | 'last' | null
+type FocusTarget = 'first' | 'last' | 'selected' | null
 
 const ITEM_SELECTOR = '[role="menuitem"], [role="menuitemradio"], [role="menuitemcheckbox"]'
 
@@ -114,6 +116,7 @@ export function Menu({
   onOpenChange,
   openOnFocus = false,
   returnOnFirstUp = false,
+  focusSelectedOnKeyboardOpen = false,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
   // Close an open menu when its host disables the trigger.
@@ -134,7 +137,7 @@ export function Menu({
   /** Focus an entry and keep it inside the panel's scroll area. */
   const focusAt = useCallback((target: Exclude<FocusTarget, null>) => {
     const list = entries()
-    const entry = target === 'first' ? list[0] : list[list.length - 1]
+    const entry = target === 'selected' ? list.find((item) => item.getAttribute('aria-checked') === 'true') ?? list[0] : target === 'first' ? list[0] : list[list.length - 1]
     if (!entry) return
     entry.focus()
     entry.scrollIntoView?.({ block: 'nearest' })
@@ -287,7 +290,7 @@ export function Menu({
         onClick={(event) => {
           if (open && openOnFocus && event.detail === 0) focusAt('first')
           else if (open) close(true)
-          else openWith(null)
+          else openWith(focusSelectedOnKeyboardOpen && event.detail === 0 ? 'selected' : null)
         }}
         onKeyDown={onTriggerKeyDown}
       >

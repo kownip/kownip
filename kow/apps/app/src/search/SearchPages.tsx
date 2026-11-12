@@ -24,7 +24,6 @@ export function Frame({ title, children }: { title: string; children: ReactNode 
         account={
           <AccountMenu
             onPreferences={() => navigate('/preferences')}
-            onKeyboard={() => navigate('/preferences/keyboard')}
             onSettings={admin ? () => navigate('/admin') : undefined}
           />
         }

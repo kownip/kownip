@@ -68,7 +68,7 @@ type ContinueItem = components['schemas']['ContinueItem']
 
 /** The libraries the user may see, in moss's order. */
 export function useLibraries(): Library[] {
-  const res = useQuery({ queryKey: ['libraries'], queryFn: async () => (await request<{ items: Library[] }>('/api/v1/libraries')).items, staleTime: 60_000 })
+  const res = useQuery({ queryKey: ['libraries'], queryFn: () => request<{ items: Library[] }>('/api/v1/libraries'), select: (data) => data.items, staleTime: 60_000 })
   return res.data ?? []
 }
 

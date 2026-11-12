@@ -1,3 +1,4 @@
+import { Fragment } from 'react'
 import './KeyboardHelp.css'
 
 /** Every keyboard shortcut of the client, as [keys, what it does]. */
@@ -20,11 +21,11 @@ export const KEYS: [string, string][] = [
   ['Home', 'Put the search box back where it was, with its top grip focused'],
 ]
 
-export function KeyList() {
+export function KeyList({ keys = KEYS }: { keys?: [string, string][] }) {
   return (
     <dl className="kb-keys">
-      {KEYS.map(([key, what]) => (
-        <div key={`${key}:${what}`}><dt><kbd>{key}</kbd></dt><dd>{what}</dd></div>
+      {keys.map(([key, what]) => (
+        <div key={`${key}:${what}`}><dt>{key.split(' / ').map((part, index) => <Fragment key={part}>{index > 0 && ' / '}<kbd>{part}</kbd></Fragment>)}</dt><dd>{what}</dd></div>
       ))}
     </dl>
   )

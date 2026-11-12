@@ -1,7 +1,8 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type CSSProperties, type KeyboardEvent, type PointerEvent as ReactPointerEvent, type ReactNode, type RefObject } from 'react'
 import { matchPath, useLocation, useNavigate } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { AudioIcon, BackIcon, CastIcon, FullscreenIcon, MiniPlayerIcon, MutedIcon, OpenPlayerIcon, PauseIcon, PlayIcon, ResizeIcon, SkipBackIcon, SkipForwardIcon, CloseIcon, Menu, Preview, QualityIcon, SubtitlesIcon, VolumeIcon, getConfig } from '@kow/shared'
+import { KeyList } from '../help/KeyList'
 import { loadFiles } from '../title/api'
 import { demoFile, isDemo } from '../title/demo'
 import { PROFILE, QUALITIES, requestPlayback, saveProgress, loadSubtitle, saveSubtitle, loadItemAudio, saveItemAudio, clearItemAudio, clearItemSubtitle, type Quality, type SubtitlePick } from '../title/playback'
@@ -36,6 +37,13 @@ interface Session { id: string; title: string; sub: string; start: number; subti
 /** A round glass button: its own pane floating over the picture, never inside another glass. */
 /** Keys that answer with an animation on the controls. */
 const SHORTCUTS: Record<string, true> = { ' ': true, k: true, j: true, l: true, ArrowLeft: true, ArrowRight: true, m: true, f: true }
+const PLAYER_KEYS: [string, string][] = [
+  ['?', 'Show keyboard shortcuts'], ['Space / K', 'Play or pause'], ['J / L', 'Back or forward 10 seconds'],
+  ['← / →', 'Back or forward 5 seconds'], ['↑ / ↓', 'Adjust volume'], ['M', 'Mute or unmute'],
+  ['F', 'Fullscreen'], ['A', 'Audio'], ['S', 'Subtitles'], ['V', 'Video quality'],
+  ['I', 'Miniplayer'], ['C', 'AirPlay / Cast'], ['⇧P', 'Previous episode · Coming soon'],
+  ['⇧N', 'Next episode · Coming soon'], ['Esc', 'Close a menu or stop playback'],
+]
 
 function Btn({ label, onClick, className = '', ping, tip, children }: { label: string; onClick: () => void; className?: string; ping?: number; tip?: boolean; children: ReactNode }) {
   return (
@@ -223,6 +231,7 @@ interface PlayerProps {
 /** One stream. Mounted for as long as something is playing, on the player page or in the corner: the video element
     never moves in the tree, so changing mode never reloads it. */
 function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: PlayerProps) {
+  const [helpOpen, setHelpOpen] = useState(false)
   const queryClient = useQueryClient()
   const video = useRef<HTMLVideoElement>(null)
   const root = useRef<HTMLDivElement>(null)
@@ -546,10 +555,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const minimize = () => { if (document.fullscreenElement) void document.exitFullscreen(); save(); onMinimize() }
 
   const key = (e: KeyboardEvent) => {
+    if (helpOpen) {
+      if (e.key === '?') { e.preventDefault(); setHelpOpen(false) }
+      return
+    }
+    if (e.ctrlKey || e.metaKey || e.altKey) return
     // Space always pauses and plays, whatever has focus; Enter still presses the focused button. (An open menu stops its own
     // keys before they get here, so Space still picks the menu's focused row.)
     if ((e.target as HTMLElement).closest('button') && e.key === 'Enter') return
-    if ((e.target as HTMLElement).closest('input') && e.key !== ' ') { wake(); return } // the volume slider takes its own keys
+    if ((e.target as HTMLElement).closest('input') && ['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight', 'Home', 'End'].includes(e.key)) { wake(); return } // the volume slider takes its own keys
     // A menu button opens on the arrows and closes on Escape: those keys are the menu's, not volume or Stop.
     if ((e.target as HTMLElement).closest('[aria-haspopup="menu"]') && (e.key === 'ArrowUp' || e.key === 'ArrowDown' || (e.key === 'Escape' && (e.target as HTMLElement).closest('[aria-expanded="true"]')))) { wake(); return }
     // Controls that are hidden come up first, showing the icon as it is; only then does the shortcut's animation play.
@@ -558,10 +572,21 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
       window.clearTimeout(lateTimer.current)
       lateTimer.current = window.setTimeout(() => setLate(false), LATE_MS)
     }
+    const openControl = (label: string, unavailable: string) => {
+      const button = root.current?.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)
+      if (!button) { setToast(unavailable); return }
+      button.focus()
+      button.click()
+    }
     const map: Record<string, () => void> = {
       ' ': toggle, k: toggle, j: () => skip(-SKIP), l: () => skip(SKIP), ArrowLeft: () => skip(-5), ArrowRight: () => skip(5),
       ArrowUp: () => nudge(0.1), ArrowDown: () => nudge(-0.1),
       m: () => mute(true), f: fullscreen, Escape: stop, // in browser fullscreen, Esc only leaves fullscreen first
+      '?': () => setHelpOpen(true),
+      a: () => openControl('Audio', 'No other audio tracks for this title'),
+      s: () => openControl('Subtitles', 'No subtitles for this title'),
+      v: () => openControl('Video quality', 'Video quality is unavailable'),
+      i: minimize, c: () => { if (cast.can) cast.open(); else setToast('AirPlay / Cast is unavailable') },
     }
     const act = map[e.key]
     if (act) { e.preventDefault(); act() }
@@ -671,15 +696,15 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               </div>
               <span className="pl-sp" />
               {cast.can && <Btn label="Cast to a screen" onClick={cast.open}><CastIcon /></Btn>}
-              <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick onOpenChange={(o) => { menuUp.current = o; wake() }}
+              <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                 items={[{ group: 'Video quality' }, ...QUALITIES.map((q) => ({ label: q.label, checked: q.id === quality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
               {audios.length > 1 && (
-                <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick onOpenChange={(o) => { menuUp.current = o; wake() }}
+                <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                   items={[{ group: 'Audio' }, { label: 'Use series or account default', onSelect: useDefaultAudio }, 'separator', ...audios.map((a) => ({ label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) }))]} footer={audioNote}><AudioIcon /></Menu>
               )}
               {choices.length === 0
                 ? <Btn label="Subtitles" onClick={() => setToast('No subtitles for this title')}><SubtitlesIcon /></Btn>
-                : <Menu label="Subtitles" triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick onOpenChange={(o) => { menuUp.current = o; wake() }}
+                : <Menu label="Subtitles" triggerLabel="Subtitles" triggerClassName={`kow-glass kow-glass--control pl-btn${activeSub ? ' pl-on' : ''}`} triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                     items={[{ group: 'Subtitles' }, { label: 'Use series or account default', onSelect: useDefaultSubtitle }, 'separator', { label: 'Off', checked: activeSub === 0, onSelect: () => pickSub('off') },
                       ...choices.map((c) => ({ label: c.picture ? `${c.label} · burned in` : c.label, checked: activeSub === c.number, onSelect: () => pickSub(c) }))]}><SubtitlesIcon /></Menu>}
               <Btn label="Fullscreen" onClick={fullscreen} ping={pings.full ?? 0}><FullscreenIcon /></Btn>
@@ -704,6 +729,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         </div>
       )}
 
+      {full && helpOpen && <Preview title="Keyboard shortcuts" container={root} onClose={() => setHelpOpen(false)}><KeyList keys={PLAYER_KEYS} /></Preview>}
       {failed && (
         <div className="pl-error" role="alert">
           <div><h2>Can't play this</h2><p>{failed.message}</p>

@@ -80,7 +80,7 @@ test('the open tab is kept in the address, so a refresh stays on it', () => {
 
 test('the rail names are in Title Case', () => {
   renderAt('/preferences/appearance')
-  for (const name of ['Appearance', 'Playback', 'Shortcuts and Pins', 'Security', 'Keyboard Shortcuts']) {
+  for (const name of ['Appearance', 'Playback', 'Shortcuts and Pins', 'Security']) {
     expect(screen.getAllByRole('link', { name }).length).toBeGreaterThan(0)
   }
 })
@@ -108,4 +108,10 @@ test('Administration is the first rail item, in its own section above the prefer
   await waitFor(() => screen.getAllByRole('link', { name: 'Administration' }))
   const labels = within(screen.getByRole('navigation', { name: 'Main' })).getAllByRole('link').map((a) => a.getAttribute('aria-label'))
   expect(labels.slice(0, 3)).toEqual(['Back to app', 'Administration', 'Appearance'])
+})
+
+test('the removed keyboard preferences route redirects to Appearance', () => {
+  renderAt('/preferences/keyboard')
+  expect(screen.getByRole('heading', { name: 'Appearance' })).toBeInTheDocument()
+  expect(screen.queryByRole('link', { name: 'Keyboard Shortcuts' })).not.toBeInTheDocument()
 })
