@@ -130,6 +130,9 @@ func (m *Manager) resumeLocked(r *run) {
 func (m *Manager) supervise(r *run) {
 	defer m.wg.Done()
 	waitErr := r.proc.Wait()
+	if waitErr == nil {
+		m.awaitFinalUpload(r)
+	}
 	r.unregister()
 	r.release()
 
@@ -162,6 +165,32 @@ func (m *Manager) supervise(r *run) {
 	m.emitLocked(ev)
 	m.mu.Unlock()
 	m.flush()
+}
+
+// awaitFinalUpload gives a run that exited cleanly a moment to deliver its last
+// segment. ffmpeg does not wait for the reply to its last PUT, so it can exit
+// while that request is still on its way; unregistering at once would turn the
+// request away and the segment would be 404 for good (measured: about 1 run in
+// 25 of the audio conversion test under load). It returns as soon as the run's
+// last segment is stored. A run that really ended short, or that vod is
+// stopping, waits no longer than ExitGrace.
+func (m *Manager) awaitFinalUpload(r *run) {
+	timer := time.NewTimer(m.cfg.ExitGrace)
+	defer timer.Stop()
+	for {
+		m.mu.Lock()
+		done := r.stopping || r.next >= r.s.key.Segments()
+		ch := r.s.changed
+		m.mu.Unlock()
+		if done {
+			return
+		}
+		select {
+		case <-ch:
+		case <-timer.C:
+			return
+		}
+	}
 }
 
 // forgetLocked removes a run that has exited from both lists.

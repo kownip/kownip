@@ -68,7 +68,13 @@ func makeAudioSource(t *testing.T, ffmpeg, dir string, s audioSource) string {
 		"-g", "25", "-keyint_min", "25", "-sc_threshold", "0",
 		"-c:a", s.encoder, "-ac", strconv.Itoa(s.channels)}
 	args = append(append(args, s.args...), filepath.Join(dir, name))
-	if out, err := exec.Command(ffmpeg, args...).CombinedOutput(); err != nil {
+	out, err = exec.Command(ffmpeg, args...).CombinedOutput()
+	if err != nil {
+		// ffmpeg's experimental dts encoder sometimes dies with a bus error; the
+		// same command works on a second try.
+		out, err = exec.Command(ffmpeg, args...).CombinedOutput()
+	}
+	if err != nil {
 		t.Fatalf("make %s source: %v\n%s", s.name, err, out)
 	}
 	return name

@@ -137,6 +137,9 @@ type Config struct {
 	OnEvent      func(Event)
 	Now          func() time.Time // nil = time.Now
 	ReapInterval time.Duration    // 0 = 5 s
+	// ExitGrace is how long a run that exited cleanly before its last segment
+	// is given for that segment's upload to arrive. 0 = 2 s.
+	ExitGrace time.Duration
 }
 
 // Manager owns every stream and every ffmpeg run of one process.
@@ -173,7 +176,7 @@ func New(cfg Config) (*Manager, error) {
 		return nil, errors.New("transcode session: Loopback is nil")
 	}
 	if cfg.MaxConcurrent < 0 || cfg.IdleTimeout < 0 || cfg.SegmentTimeout < 0 ||
-		cfg.MaxAhead < 0 || cfg.Threads < 0 || cfg.ReapInterval < 0 {
+		cfg.MaxAhead < 0 || cfg.Threads < 0 || cfg.ReapInterval < 0 || cfg.ExitGrace < 0 {
 		return nil, errors.New("transcode session: negative limit")
 	}
 	if cfg.IdleTimeout == 0 {
@@ -190,6 +193,9 @@ func New(cfg Config) (*Manager, error) {
 	}
 	if cfg.ReapInterval == 0 {
 		cfg.ReapInterval = 5 * time.Second
+	}
+	if cfg.ExitGrace == 0 {
+		cfg.ExitGrace = 2 * time.Second
 	}
 	if cfg.Starter == nil {
 		cfg.Starter = proc.ExecStarter()

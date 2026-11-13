@@ -111,6 +111,7 @@ func newHarnessCap(t *testing.T, storage string, capBytes int64, mutate func(cfg
 		OnEvent:      h.onEvent,
 		Now:          h.clock.Now,
 		ReapInterval: time.Hour,
+		ExitGrace:    50 * time.Millisecond,
 	}
 	if mutate != nil {
 		mutate(&cfg, h.starter)
@@ -595,6 +596,26 @@ func TestExitZeroBeforeSegmentIsPastEnd(t *testing.T) {
 		h.waitFor("the request to wait on the run", func() bool { return h.waitersOf(fr) == 1 })
 		fr.process().finish(nil, "")
 		h.wantErr(ch, ErrPastEnd)
+	})
+}
+
+// ffmpeg does not wait for the reply to its last PUT, so it can exit before the
+// upload of its last segment has reached vod. The segment must still be stored.
+func TestLastUploadArrivingAfterCleanExit(t *testing.T) {
+	forEachStorage(t, func(t *testing.T, storage string) {
+		h := newHarness(t, storage, func(cfg *Config, _ *fakeStarter) { cfg.ExitGrace = 5 * time.Second })
+		defer h.finish()
+
+		last := h.key.Segments() - 1
+		ch := h.request(bg, last)
+		h.waitFor("the run to start", func() bool { return h.reg.count() == 1 })
+		fr := h.run(0)
+		fr.process().finish(nil, "")
+		time.Sleep(50 * time.Millisecond) // the exit is seen before the upload lands
+		fr.emit(last)
+		if got := h.body(ch); got == "" {
+			t.Fatal("last segment is empty")
+		}
 	})
 }
 

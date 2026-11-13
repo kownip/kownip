@@ -155,6 +155,11 @@ func captureTranscodeRun(t *testing.T, srv *httptest.Server) {
 	if resp.StatusCode != http.StatusOK {
 		t.Fatalf("transcoded segment = %d, want 200", resp.StatusCode)
 	}
+	// Read the whole segment: closing early makes the server's body write fail,
+	// which is logged at Warn.
+	if _, err := io.Copy(io.Discard, resp.Body); err != nil {
+		t.Fatalf("read transcoded segment: %v", err)
+	}
 }
 
 // TestWarnLevelPlaybackIsSilent is the backlog gate: at Warn, a full playback
