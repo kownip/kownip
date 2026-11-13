@@ -69,9 +69,18 @@ function useScrim(video: RefObject<HTMLVideoElement | null>, root: RefObject<HTM
     canvas.width = W; canvas.height = H
     const ctx = canvas.getContext('2d', { willReadFrequently: true })
     if (!ctx) return
+    let skippedHighResolution = false
     const measure = () => {
       const v = video.current, host = root.current
       if (!v || !host || v.readyState < 2 || !v.videoWidth) return
+      // Safari can spend hundreds of milliseconds reading back a 4K video frame even into a tiny canvas.
+      // Keep the CSS scrim instead of blocking player controls on high-resolution video.
+      if (v.videoWidth * v.videoHeight > 1920 * 1080) {
+        if (!skippedHighResolution) host.querySelectorAll<HTMLElement>('.pl-btn').forEach((el) => el.style.removeProperty('--pl-scrim'))
+        skippedHighResolution = true
+        return
+      }
+      skippedHighResolution = false
       try { ctx.drawImage(v, 0, 0, W, H) } catch { return }
       let px: Uint8ClampedArray
       try { px = ctx.getImageData(0, 0, W, H).data } catch { return }
