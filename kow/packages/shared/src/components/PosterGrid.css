@@ -9,6 +9,10 @@
 .poster-detail { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; color: var(--faint); font-size: var(--fs-sm); font-variant-numeric: tabular-nums; }
 .poster-sk { background: var(--raised); box-shadow: none; }
 .poster-sk-line { display: block; width: 70%; height: 12px; margin-top: 8px; border-radius: 6px; background: var(--raised); }
+/* A strip is the grid's cell in one row: 110px wide, scrolling sideways, never wrapping. */
+.poster-strip { list-style: none; margin: 0; padding: 0 0 4px; display: flex; gap: var(--gap); overflow-x: auto; scrollbar-width: thin; }
+.poster-strip .poster-card { flex: none; width: 110px; }
+.poster-strip .poster-end { justify-content: center; }
 @media (max-width: 860px) {
   .poster-grid { grid-template-columns: repeat(2, minmax(0, 1fr)); gap: 22px 12px; }
 }

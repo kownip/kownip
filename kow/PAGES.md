@@ -299,6 +299,11 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   Libraries shows one slim row per
   library on a phone: name, last scan, and the `⋯` menu. On a phone the `ToolGroup float` selection
   actions are a glass pill above the bottom nav, and the table settings button is hidden.
+- Browse (`apps/app/src/libraries/`): `AppShell` is the client frame (Back to app, Search, Browse with its
+  library tree in `ShellItem.sub`, wide rail only). A fold is `FoldToggle`, a state word is `Pill`, a row of
+  recent titles is `PosterStrip`, a per-browser setting (view, folds, pins) is `useStored`.
+- A one-time tip on an element: `Spotlight` (`components/Spotlight.tsx`). It takes a stable `target` finder, a title and a
+  body, and calls `onClose`; keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
 - Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`
   (the scrub lens for any bar of items, see above).
 

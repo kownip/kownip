@@ -1,10 +1,12 @@
-import { afterEach, expect, test, vi } from 'vitest'
-import { cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
+import { afterEach, beforeEach, expect, test, vi } from 'vitest'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, useLocation } from 'react-router'
 import { AuthProvider } from '@kow/shared'
 import { AppRoutes } from '../App'
 import { PlayerProvider } from '../player/PlayerHost'
+
+beforeEach(() => localStorage.setItem('kow.tip.slash', '1')) // the first-search tip has its own test
 
 afterEach(() => {
   cleanup()
@@ -92,6 +94,28 @@ test('shows a skeleton of the hero and a shelf until Home has loaded', async () 
   release()
   await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
   expect(screen.queryByRole('region', { name: 'Loading' })).not.toBeInTheDocument()
+})
+
+test.each(['load', 'error'] as const)('keeps the initial hero skeleton until its backdrop reports %s', async (result) => {
+  const images: ControlledImage[] = []
+  class ControlledImage {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    src = ''
+    constructor() { images.push(this) }
+    decode() { return Promise.resolve() }
+  }
+  vi.stubGlobal('Image', ControlledImage)
+  await home(false, undefined, false, true)
+  await waitFor(() => expect(images.some((image) => image.src.includes('/images/initial'))).toBe(true))
+  expect(screen.getByRole('region', { name: 'Loading' }).closest('[aria-busy]')).toHaveAttribute('aria-busy', 'true')
+  expect(screen.queryByRole('region', { name: /Resume.*Ashfall Tapes/i })).not.toBeInTheDocument()
+  const image = images.find((entry) => entry.src.includes('/images/initial'))!
+  await act(async () => { if (result === 'load') image.onload?.(); else image.onerror?.(); await Promise.resolve() })
+  const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const background = (hero.querySelector('.hero-fill > .hero-picture') as HTMLElement).style.background
+  if (result === 'load') expect(background).toContain('/images/initial')
+  else expect(background).not.toMatch(/url\(|gradient/)
 })
 
 test('a title in Continue watching opens at its current episode', async () => {
@@ -688,10 +712,10 @@ test('typing a query marks the first result, and Enter in the field opens it', a
   const field = await screen.findByRole('searchbox', { name: 'Search' })
   expect(document.querySelector('[data-pick]')).toBeNull()
   fireEvent.change(field, { target: { value: 'dune' } })
-  // no titles in this mock moss, so the first result is the online search
+  // no titles in this mock moss, so the first result is the link to the search page
   await waitFor(() => expect(document.querySelector('.hm-hit')).toHaveAttribute('data-pick'))
   fireEvent.keyDown(field, { key: 'Enter' })
-  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/search/online?q=dune'))
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent('/search?q=dune'))
 })
 
 test('Tab and Shift+Tab keep normal browser navigation on Home', async () => {
@@ -715,7 +739,7 @@ test('Up and Down move between the navigation, hero, actions and rows', async ()
   const poster = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
   const hint = vi.fn()
   document.addEventListener('kow:poster-hint', hint, { once: true })
-  const hero = screen.getByRole('region', { name: /Resume|Featured/ })
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
   const action = within(hero).getAllByRole('button')[0]!
   const nav = screen.getByRole('link', { name: 'KOW home' })
   nav.focus()
@@ -772,7 +796,7 @@ test('moving from the Home hero to its buttons dismisses the hint', async () => 
 test('scrolling pointer events cannot dismiss the hint after quickly entering the rows', async () => {
   const shelf = await home()
   const poster = await waitFor(() => shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ }))
-  const hero = screen.getByRole('region', { name: /Resume|Featured/ })
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
   const events: unknown[] = []
   const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
   document.addEventListener('kow:poster-hint', hint)
@@ -859,14 +883,30 @@ test('arrow keys step through the hero after its content loads', async () => {
   await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
 })
 
-test('repeated hero arrow keys do not wait for artwork to load', async () => {
+test('hero steps wait for artwork while repeated keys supersede pending steps', async () => {
   await home(false, undefined, true)
   const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const images: ControlledImage[] = []
+  class ControlledImage {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    src = ''
+    constructor() { images.push(this) }
+    decode() { return Promise.resolve() }
+  }
+  vi.stubGlobal('Image', ControlledImage)
   hero.focus()
   fireEvent.keyDown(hero, { key: 'ArrowRight' })
-  expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Saltmarsh/))
+  await waitFor(() => expect(images.some((image) => image.src.includes('/images/backdrop'))).toBe(true))
+  const first = images.find((image) => image.src.includes('/images/backdrop'))!
+  expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Ashfall Tapes/))
   fireEvent.keyDown(hero, { key: 'ArrowLeft', repeat: true })
   expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Ashfall Tapes/))
+  await act(async () => { first.onload?.(); await Promise.resolve() })
+  expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Ashfall Tapes/))
+  fireEvent.keyDown(hero, { key: 'ArrowRight', repeat: true })
+  await waitFor(() => expect(hero).toHaveAttribute('aria-label', expect.stringMatching(/Saltmarsh/)))
+  expect((hero.querySelector('.hero-fill > .hero-picture') as HTMLElement).style.background).toContain('/images/backdrop')
 })
 
 test('keyboard navigation tracks the hero title in its source row', async () => {
@@ -885,3 +925,40 @@ test('keyboard navigation tracks the hero title in its source row', async () => 
   expect(current).toHaveFocus()
 })
 
+
+test('Enter on an empty search opens the search page', async () => {
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  const field = await screen.findByRole('searchbox', { name: 'Search' })
+  fireEvent.keyDown(field, { key: 'Enter' })
+  await waitFor(() => expect(screen.getByTestId('where')).toHaveTextContent(/^\/search$/))
+})
+
+test('the first time search opens, a tip spotlights the / shortcut once', async () => {
+  localStorage.removeItem('kow.tip.slash')
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  expect(await screen.findByRole('dialog', { name: 'Tip: search shortcut' })).toBeInTheDocument()
+  const gotIt = screen.getByRole('button', { name: 'Got it' })
+  fireEvent.pointerDown(gotIt)
+  fireEvent.click(gotIt)
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tip: search shortcut' })).toBeNull())
+  expect(screen.getByRole('searchbox', { name: 'Search' })).toHaveFocus() // search stays open, ready to type in
+  expect(localStorage.getItem('kow.tip.slash')).toBe('1')
+})
+
+test('Escape on the tip closes only the tip, and typing still reaches the search', async () => {
+  localStorage.removeItem('kow.tip.slash')
+  await home()
+  await screen.findByRole('button', { name: 'Search' })
+  fireEvent.keyDown(document.body, { key: '/' })
+  await screen.findByRole('dialog', { name: 'Tip: search shortcut' })
+  fireEvent.keyDown(document.body, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Tip: search shortcut' })).toBeNull())
+  const field = screen.getByRole('searchbox', { name: 'Search' })
+  expect(field).toHaveFocus()
+  fireEvent.change(field, { target: { value: 'dune' } })
+  expect(field).toHaveValue('dune')
+})

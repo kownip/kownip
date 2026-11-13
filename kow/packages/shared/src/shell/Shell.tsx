@@ -20,6 +20,11 @@ export interface ShellItem {
   icon: ReactNode
   /** Takes over the navigation (a page transition, say) instead of a plain link. */
   onSelect?: () => void
+  /** A list of its own under the destination (Browse's pinned libraries and servers). Wide rail only: the phone's
+      tab bar and a collapsed rail have no room for it. */
+  sub?: ReactNode
+  /** Folds `sub` away (it unfolds again when false). The page decides, usually from the route. */
+  folded?: boolean
 }
 
 export interface ShellProps {
@@ -218,6 +223,7 @@ function Rail({ groups, exit, primary, morePath, open, onToggle }: Pick<ShellPro
                     {item.label}
                   </span>
                 </NavLink>
+                {item.sub && <div className="rail-sub" data-folded={item.folded || undefined} inert={item.folded}><div className="rail-sub-in">{item.sub}</div></div>}
               </li>
             ))}
           </Fragment>

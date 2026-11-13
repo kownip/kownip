@@ -3,7 +3,7 @@ import { cleanup, render, screen } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AuthProvider, ToastProvider } from '@kow/shared'
-import { OnlineSearchPage } from './SearchPages'
+import { SearchPage } from './SearchPages'
 
 afterEach(() => {
   cleanup()
@@ -26,9 +26,9 @@ function page(q: string) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[`/search/online?q=${q}`]}>
+        <MemoryRouter initialEntries={[`/search?online=1&q=${q}`]}>
           <ToastProvider>
-            <Routes><Route path="search/online" element={<OnlineSearchPage />} /></Routes>
+            <Routes><Route path="search" element={<SearchPage />} /></Routes>
           </ToastProvider>
         </MemoryRouter>
       </AuthProvider>

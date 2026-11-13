@@ -372,6 +372,15 @@ whether the accent stays `#5e6ad2`.
 - **Kept:** near-black base, 1px translucent borders, no shadows, one accent
   used sparingly, 150ms transitions, Inter, `lg` radius at most.
 
+## Added with the Browse page
+
+`Pill` (`neutral|positive|negative|warning|running`, a word with a shape), `FoldToggle` (chevron that
+rotates on `--dur-fast`/`--ease-soft`), `PosterStrip` (one scrolling row of poster cells),
+`Spotlight` (a vignette, a ring and a glass `sheet` card with an arrow pointing at one element, for a one-time tip; the
+caller owns whether it shows), `useStored`
+(JSON in `localStorage`), `ShellItem.sub`, and
+the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTableIcon`.
+
 ## Not yet done
 
 - Icon set: one set, not chosen.

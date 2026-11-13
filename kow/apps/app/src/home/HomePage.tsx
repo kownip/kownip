@@ -1,6 +1,6 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
 import { useNavigate } from 'react-router'
-import { useQuery, useQueryClient } from '@tanstack/react-query'
+import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
   UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, recentSearches, rememberSearch, searchHitPath,
@@ -9,6 +9,7 @@ import {
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
+import { SlashTip } from './SlashTip'
 import { useCollectionRows, useContinueWatching, useHomeRows, useLibraries, useLibraryRows, usePinnedShortcuts, type HomeRow } from './useHomeRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
@@ -116,20 +117,20 @@ function Shelf({ name, items, all, wide, preview, reveal, fade, heroTitle }: { n
 
 /** Home before moss has answered: the hero's frame and a shelf of card-shaped blocks, so the page fills in rather than
     jumping. Marked `aria-busy`, and its hero is labelled Loading. */
+function HeroLoading({ sectionRef }: { sectionRef?: RefObject<HTMLElement | null> }) {
+  return <Hero sectionRef={sectionRef} label="Loading" art="var(--skeleton)" hue={0}>
+    <p className="hero-eyebrow"><SkeletonBar width={96} /></p>
+    <h1><SkeletonBar width="min(420px, 60%)" className="hm-sk-title" /></h1>
+    <p className="hero-meta"><SkeletonBar width={220} /></p>
+    <p className="hero-eyebrow"><SkeletonBar width="min(520px, 90%)" /></p>
+    <HeroActions><SkeletonBar className="hm-sk-btn" /><SkeletonBar className="hm-sk-btn hm-sk-btn--details" /><SkeletonBar className="hm-sk-btn hm-sk-btn--icon" /></HeroActions>
+  </Hero>
+}
+
 function HomeLoading() {
   return (
     <div className="hm-loading" aria-busy="true">
-      <Hero label="Loading" art="var(--skeleton)" hue={0}>
-        <p className="hero-eyebrow"><SkeletonBar width={96} /></p>
-        <h1><SkeletonBar width="min(420px, 60%)" className="hm-sk-title" /></h1>
-        <p className="hero-meta"><SkeletonBar width={220} /></p>
-        <p className="hero-eyebrow"><SkeletonBar width="min(520px, 90%)" /></p>
-        <HeroActions>
-          <SkeletonBar className="hm-sk-btn" />
-          <SkeletonBar className="hm-sk-btn hm-sk-btn--details" />
-          <SkeletonBar className="hm-sk-btn hm-sk-btn--icon" />
-        </HeroActions>
-      </Hero>
+      <HeroLoading />
       <section className="hm-shelf" aria-hidden="true">
         <h2><SkeletonBar width={160} className="hm-sk-name" /></h2>
         <div className="hm-row hm-row--sk">
@@ -145,32 +146,42 @@ function HomeLoading() {
   )
 }
 
-function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, readyArt }: { readyArt?: { id: string; kind: Title['kind']; art: string }; t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
+type HeroDetail = components['schemas']['Movie'] | components['schemas']['Series']
+type ReadyHero = { detail?: HeroDetail; art: string; logo?: string }
+
+async function prepareHero(client: QueryClient, t: Title): Promise<ReadyHero> {
+  const detail = await client.fetchQuery({
+    queryKey: ['home-hero-art', t.kind, t.id],
+    queryFn: () => request<HeroDetail>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`),
+    staleTime: 60_000,
+  }).catch(() => undefined)
+  const backdrop = posterSrc(detail?.backdrop_url, getConfig().apiBase)
+  const logo = posterSrc(detail?.logo_url, getConfig().apiBase)
+  const load = (url?: string) => !url ? Promise.resolve(false) : new Promise<boolean>((resolve) => {
+    const image = new Image()
+    const finish = (ok: boolean) => { window.clearTimeout(timer); image.onload = null; image.onerror = null; resolve(ok) }
+    const timer = window.setTimeout(() => finish(false), 10_000)
+    image.onload = () => { void (image.decode?.() ?? Promise.resolve()).then(() => finish(true), () => finish(false)) }
+    image.onerror = () => finish(false)
+    image.src = url
+  })
+  const [hasBackdrop, hasLogo] = await Promise.all([load(backdrop), load(logo)])
+  return { detail, art: hasBackdrop ? `url("${backdrop}") center / cover` : 'var(--ground)', logo: hasLogo ? logo : undefined }
+}
+
+const heroReadyQuery = (client: QueryClient, t: Title) => ({
+  queryKey: ['home-hero-ready', t.kind, t.id], queryFn: () => prepareHero(client, t), staleTime: 60_000,
+})
+
+function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, ready }: { ready: ReadyHero; t: Title; sectionRef: RefObject<HTMLElement | null>; next?: Title; previous?: Title; onNext?: () => void; onPrevious?: () => void; slide?: { direction: number; sequence: number } }) {
   const toast = useToast()
   const navigate = useNavigate()
   const { play: playTitle } = usePlayTitle()
-  const { data: detail, isPending } = useQuery({
-    queryKey: ['home-hero-art', t.kind, t.id],
-    queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`),
-    staleTime: 60_000,
-  })
-  const backdrop = posterSrc(detail?.backdrop_url, getConfig().apiBase)
-  const fallbackArt = art(t, true)
-  const [heroArt, setHeroArt] = useState(fallbackArt)
-  useEffect(() => {
-    if (isPending || !backdrop) return
-    let active = true
-    const image = new Image()
-    image.onload = () => { if (active) setHeroArt(`url("${backdrop}") center / cover`) }
-    image.onerror = () => { if (active) setHeroArt(fallbackArt) }
-    image.src = backdrop
-    return () => { active = false }
-  }, [backdrop, fallbackArt, isPending])
-  const logo = posterSrc(detail?.logo_url, getConfig().apiBase)
+  const { detail, logo } = ready
   const r = t.resume
   const meta = [r?.label, t.year || undefined, t.genres.join(', ') || undefined].filter(Boolean).join(' · ')
   return (
-    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={readyArt?.id === t.id && readyArt.kind === t.kind ? readyArt.art : !isPending && !backdrop ? fallbackArt : heroArt} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
+    <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
       <HeroTitle key={logo} title={t.title} src={logo} />
       {detail?.tagline && <p className="hero-eyebrow">“{detail.tagline}”</p>}
@@ -238,6 +249,9 @@ function Finder({ close }: { close: () => void }) {
   const found = useCatalogSearch(q)
   const pages = SETTINGS.filter((s) => needle && s.toLowerCase().includes(needle))
   const [recents, setRecents] = useState(recentSearches)
+  // The search page: with a query it opens on it, without one it opens empty.
+  const slashHint = useCallback(() => panel.current?.querySelector<HTMLElement>('.hm-field kbd') ?? null, [])
+  const toSearch = () => { const t = q.trim(); if (t) rememberSearch(t); navigate(t ? `/search?${new URLSearchParams({ q: t })}` : '/search'); close() }
   const open = (hit: SearchHit) => {
     rememberSearch(q)
     const path = searchHitPath(hit)
@@ -273,6 +287,7 @@ function Finder({ close }: { close: () => void }) {
       if (at === field.current) {
         // Enter picks the first result, the one marked while a query is typed (see `data-pick`).
         if (e.key === 'Enter' && !e.isComposing && field.current?.value.trim() && hits[0]) { e.preventDefault(); hits[0].click(); return }
+        if (e.key === 'Enter' && !e.isComposing && !field.current?.value.trim()) { e.preventDefault(); el.querySelector<HTMLElement>('.hm-go')?.click(); return }
         if (e.key === 'ArrowDown') go(hits[0])
         return
       }
@@ -417,7 +432,10 @@ function Finder({ close }: { close: () => void }) {
           <span className="tip-keys">Arrow keys to move (Shift for further) · Enter to {large ? 'shrink' : 'enlarge'} · Home to reset</span>
         </span>
       </button>
-      <label className="hm-field"><SearchIcon /><input ref={field} type="search" placeholder="Search titles, libraries, settings" aria-label="Search" aria-keyshortcuts="/" value={q} onChange={(e) => setQ(e.target.value)} />{!q && <kbd aria-hidden="true">/</kbd>}</label>
+      <div className="hm-search">
+        <label className="hm-field"><SearchIcon /><input ref={field} type="search" placeholder="Search titles, libraries, settings" aria-label="Search" aria-keyshortcuts="/" value={q} onChange={(e) => setQ(e.target.value)} />{!q && <kbd aria-hidden="true">/</kbd>}</label>
+        <button type="button" className="hm-go" aria-label="Open search page" title="Open search page" onClick={toSearch}><SearchIcon /></button>
+      </div>
       <div className="hm-chips" role="group" aria-label="Filter results">
         {CHIPS.map((c) => <button key={c} type="button" aria-pressed={chip === c} onClick={() => setChip(c)}>{c}</button>)}
       </div>
@@ -432,9 +450,9 @@ function Finder({ close }: { close: () => void }) {
         {showTitles && needle && <p className="hm-lab" aria-live="polite">Titles <span>{found.failed ? 'unavailable' : found.loading && found.titles.length === 0 ? '…' : found.titles.length}</span></p>}
         {showTitles && found.titles.slice(0, 5).map((h) => <SearchResult key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}
         {showTitles && needle && (
-          <button type="button" className="hm-hit hm-hit--online" onClick={() => { rememberSearch(q); navigate(`/search/online?${new URLSearchParams({ q: q.trim() })}`); close() }}>
+          <button type="button" className="hm-hit hm-hit--online" onClick={toSearch}>
             <span className="hm-mini hm-mini--glyph"><GlobeIcon /></span>
-            <span className="hm-ht"><b>Search online for “{q.trim()}”</b><span>Not in your libraries · look it up and request it</span></span>
+            <span className="hm-ht"><b>See all results for “{q.trim()}”</b><span>Filter further, or look it up online</span></span>
           </button>
         )}
         {(chip === 'All' || chip === 'Libraries') && found.libraries.length > 0 && <p className="hm-lab">Libraries <span>{found.libraries.length}</span></p>}
@@ -451,6 +469,7 @@ function Finder({ close }: { close: () => void }) {
         {chip === 'My requests' && <p className="hm-lab">No requests in this mock</p>}
       </div>
      </div>
+     <SlashTip target={slashHint} />
     </Pane>
   )
 }
@@ -495,6 +514,9 @@ function BrowseMenu({ close, focusOnOpen }: { close: () => void; focusOnOpen: bo
           </li>
         ))}
       </ul>
+      <button type="button" className="hm-item" onClick={() => { navigate('/library'); close() }}>
+        <LibrariesIcon /><span>Browse all libraries</span>
+      </button>
       {libraries.length === 0 && <p className="hm-lab">No libraries yet</p>}
     </Pane>
   )
@@ -610,7 +632,9 @@ function NavBtn({ label, icon, ...rest }: { label: string; icon?: ReactNode } & 
   )
 }
 
-export function TopBar() {
+/** The top bar. `current` is the page it is on: the capsule rests under that item (Home on the front page, the others when
+    the browse frame is showing their page). */
+export function TopBar({ current = 'home' }: { current?: 'home' | 'browse' | 'search' | null }) {
   const { Bar, Round } = useChrome()
   const toast = useToast()
   const { state } = useAuth()
@@ -634,8 +658,8 @@ export function TopBar() {
     <Bar>
       <a className="hm-brand" href="#/" aria-label="KOW home"><KowMark /><span className="wm">KOW</span></a>
       <NavStrip>
-        <NavBtn label="Home" icon={<HomeIcon />} aria-current="page" />
-        <Popover keyboardNavigation trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<CategoriesIcon />} aria-haspopup="menu" aria-expanded={open}
+        <NavBtn label="Home" icon={<HomeIcon />} aria-current={current === 'home' ? 'page' : undefined} onClick={current === 'home' ? undefined : () => navigate('/')} />
+        <Popover keyboardNavigation trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<CategoriesIcon />} aria-haspopup="menu" aria-expanded={open} aria-current={current === 'browse' ? 'page' : undefined}
           onFocus={(event) => { if (!open && (event.currentTarget.matches(':focus-visible') || event.currentTarget.hasAttribute('data-keyboard-navigation'))) { browseFocus.current = false; toggle() } }}
           onClick={() => {
             browseFocus.current = true
@@ -650,7 +674,7 @@ export function TopBar() {
           }} />}>
           {(close) => <BrowseMenu close={close} focusOnOpen={browseFocus.current} />}
         </Popover>
-        <Popover anchor="screen" open={searching} onOpenChange={setSearching} panelStyle={{ '--dx': `${spot.x}px`, '--dy': `${spot.y}px`, '--finder-w': large ? '880px' : '620px', '--finder-h': large ? `${LARGE_LIST}px` : '52vh', '--finder-s': large ? FINDER_SCALE : 1 } as CSSProperties} trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} onClick={toggle} />}>
+        <Popover anchor="screen" open={searching} onOpenChange={setSearching} panelStyle={{ '--dx': `${spot.x}px`, '--dy': `${spot.y}px`, '--finder-w': large ? '880px' : '620px', '--finder-h': large ? `${LARGE_LIST}px` : '52vh', '--finder-s': large ? FINDER_SCALE : 1 } as CSSProperties} trigger={({ toggle, open }) => <NavBtn label="Search" icon={<SearchIcon />} aria-haspopup="dialog" aria-expanded={open} aria-current={current === 'search' ? 'page' : undefined} onClick={toggle} />}>
           {(close) => <Finder close={close} />}
         </Popover>
         <span className="hm-nav-sep" aria-hidden="true" />
@@ -673,7 +697,6 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
   const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
   const [slide, setSlide] = useState<{ direction: number; sequence: number }>()
-  const [readyArt, setReadyArt] = useState<{ id: string; kind: Title['kind']; art: string }>()
   const pendingStep = useRef<Title | undefined>(undefined)
   const hero = useRef<HTMLElement>(null)
   const page = useRef<HTMLDivElement>(null)
@@ -691,14 +714,20 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const collections = useCollectionRows()
   const libraryRows = useLibraryRows()
   const featured = hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
+  const { data: readyHero } = useQuery({
+    queryKey: ['home-hero-ready', featured?.kind, featured?.id],
+    queryFn: () => prepareHero(client, featured!),
+    enabled: !!featured,
+    staleTime: 60_000,
+  })
   useLayoutEffect(() => {
-    if (!returning.current || !hero.current) return
+    if (!returning.current || !hero.current || !readyHero) return
     const target = returning.current.target === 'hero' ? hero.current : hero.current.querySelector<HTMLElement>('[data-hero-play]')
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
     returning.current = undefined
     returningHero = undefined
-  }, [featured])
+  }, [featured, readyHero])
   // The hero's next arrow steps through the row the hero is showing from (Continue watching, else the first row), the
   // way the shelf lists it, and comes back round to the start.
   const heroRow = (resuming.length > 0 ? resuming : rows[0]?.items ?? []).slice(0, MAX_ROW)
@@ -776,7 +805,6 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   }, [client, heroRowKey, resumeReady, rowsReady])
   const preview = useHeroIntent<Title>(hero, (item) => {
     pendingStep.current = undefined
-    setReadyArt((current) => current?.id === item.id && current.kind === item.kind ? current : undefined)
     const requestId = ++previewRequest.current
     const show = () => {
       if (requestId !== previewRequest.current) return
@@ -788,20 +816,8 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
       }
       setHovered(item)
     }
-    if (isKeyboardInput() || currentHero.current.featured?.id === item.id) return show()
-    void client.fetchQuery({
-      queryKey: ['home-hero-art', item.kind, item.id],
-      queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
-      staleTime: 60_000,
-    }).then(async (detail) => {
-      const urls = [detail.backdrop_url, detail.logo_url].map((url) => posterSrc(url, getConfig().apiBase)).filter((url): url is string => !!url)
-      await Promise.all(urls.map((url) => new Promise<void>((resolve) => {
-        const image = new Image()
-        image.onload = () => { void (image.decode?.() ?? Promise.resolve()).catch(() => {}).then(resolve) }
-        image.onerror = () => resolve()
-        image.src = url
-      })))
-    }).catch(() => {}).then(show)
+    if (currentHero.current.featured?.id === item.id) return show()
+    void client.fetchQuery(heroReadyQuery(client, item)).then(show)
   })
   const previous = heroRow.length > 1 ? heroRow[(at - 1 + heroRow.length) % heroRow.length] : undefined
   const next = heroRow.length > 1 ? heroRow[(at + 1) % heroRow.length] : undefined
@@ -813,26 +829,15 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     if (!item) return
     pendingStep.current = item
     const requestId = ++previewRequest.current
-    setReadyArt(undefined)
-    setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 }))
-    setHovered(item)
-    void client.fetchQuery({
-      queryKey: ['home-hero-art', item.kind, item.id],
-      queryFn: () => request<components['schemas']['Movie'] | components['schemas']['Series']>(`/api/v1/${item.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(item.id)}`),
-      staleTime: 60_000,
-    }).then(async (detail) => {
-      const url = posterSrc(detail.backdrop_url, getConfig().apiBase)
-      if (!url) return art(item, true)
-      const loaded = await new Promise<boolean>((resolve) => {
-        const image = new Image()
-        image.onload = () => { void (image.decode?.() ?? Promise.resolve()).catch(() => {}).then(() => resolve(true)) }
-        image.onerror = () => resolve(false)
-        image.src = url
-      })
-      return loaded ? `url("${url}") center / cover` : art(item, true)
-    }).catch(() => art(item, true)).then((image) => {
+    // Returning to the displayed item cancels an outstanding step without a needless slide.
+    if (current?.id === item.id && current.kind === item.kind) {
+      pendingStep.current = undefined
+      return
+    }
+    void client.fetchQuery(heroReadyQuery(client, item)).then(() => {
       if (requestId !== previewRequest.current) return
-      setReadyArt({ id: item.id, kind: item.kind, art: image })
+      setSlide((s) => ({ direction, sequence: (s?.sequence ?? 0) + 1 }))
+      setHovered(item)
     })
   }, [client])
   const hasHero = !!featured
@@ -841,7 +846,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     const step = (event: Event) => stepHero((event as CustomEvent<number>).detail)
     el?.addEventListener('hero-step', step)
     return () => el?.removeEventListener('hero-step', step)
-  }, [stepHero, hasHero])
+  }, [stepHero, hasHero, readyHero])
   const shelves = (list: HomeRow[], heroSource = false) => list.map((row, index) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} heroTitle={heroSource && index === 0 ? featured : undefined} />)
   const loading = !resumeReady || !rowsReady
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
@@ -852,7 +857,7 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
         <TopBar />
         <main>
           {loading && !featured && <HomeLoading />}
-          {featured && <Billboard t={featured} sectionRef={hero} slide={slide} readyArt={readyArt} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} />}
+          {featured && (readyHero ? <Billboard t={featured} sectionRef={hero} slide={slide} ready={readyHero} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} /> : <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>)}
           {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}

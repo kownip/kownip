@@ -4,7 +4,8 @@ import { HashRouter, Route, Routes } from 'react-router'
 import { AuthPending, AuthProvider, Login, RequireAuth, ToastProvider } from '@kow/shared'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
-import { DiscoverPage, OnlineSearchPage } from './search/SearchPages'
+import { DiscoverPage, SearchPage } from './search/SearchPages'
+import { LibrariesPage } from './libraries/LibrariesPage'
 import { LibraryPage, TitlePage } from './title/TitlePages'
 import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
@@ -41,10 +42,11 @@ export function AppRoutes() {
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
       <Route path="admin/*" element={<AdminEntry />} />
       <Route path="preferences/:section?" element={<RequireAuth><ToastProvider><PreferencesPage /></ToastProvider></RequireAuth>} />
-      <Route path="search/online" element={<RequireAuth><ToastProvider><OnlineSearchPage /></ToastProvider></RequireAuth>} />
+      <Route path="search" element={<RequireAuth><ToastProvider><SearchPage /></ToastProvider></RequireAuth>} />
       <Route path="discover/:id" element={<RequireAuth><ToastProvider><DiscoverPage /></ToastProvider></RequireAuth>} />
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
+      <Route path="library" element={<RequireAuth><ToastProvider><LibrariesPage /></ToastProvider></RequireAuth>} />
       <Route path="library/:id" element={<RequireAuth><ToastProvider><LibraryPage /></ToastProvider></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>

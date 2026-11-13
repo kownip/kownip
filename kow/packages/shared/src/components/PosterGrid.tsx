@@ -47,6 +47,23 @@ export function PosterGrid({ items, label, action }: { items: PosterItem[]; labe
   )
 }
 
+/** One row of posters that scrolls sideways, for a preview of what a library holds: the same cell as the grid,
+    at a fixed width. `end` is a last cell after the posters (a link to the rest). */
+export function PosterStrip({ items, label, end }: { items: PosterItem[]; label: string; end?: ReactNode }) {
+  return (
+    <ul className="poster-strip" aria-label={label}>
+      {items.map((item) => (
+        <li key={item.id} className="poster-card">
+          <Poster item={item} />
+          <span className="poster-title" title={item.title}>{item.title}</span>
+          {item.detail && <span className="poster-detail" title={item.detail}>{item.detail}</span>}
+        </li>
+      ))}
+      {end && <li className="poster-card poster-end">{end}</li>}
+    </ul>
+  )
+}
+
 /** The grid's loading state: the same cells, quiet. */
 export function PosterGridSkeleton({ count = 12 }: { count?: number }) {
   return (

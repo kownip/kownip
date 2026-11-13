@@ -1,0 +1,44 @@
+.spot { position: fixed; inset: 0; z-index: 1000; }
+
+/* The vignette: a clear focus at the target, then a long eased fall-off into a dim and blur that deepen with distance
+   (a limelight). The page behind is the thing being dimmed, so this is a scrim, not a material role. */
+.spot-dim {
+  position: fixed; inset: 0; border: 0; padding: 0; cursor: default;
+  background: radial-gradient(ellipse var(--rx) var(--ry) at var(--x) var(--y),
+    transparent 0%,
+    color-mix(in srgb, var(--scrim) 2%, transparent) 8%,
+    color-mix(in srgb, var(--scrim) 5%, transparent) 16%,
+    color-mix(in srgb, var(--scrim) 10%, transparent) 26%,
+    color-mix(in srgb, var(--scrim) 18%, transparent) 38%,
+    color-mix(in srgb, var(--scrim) 29%, transparent) 52%,
+    color-mix(in srgb, var(--scrim) 43%, transparent) 66%,
+    color-mix(in srgb, var(--scrim) 60%, transparent) 82%,
+    color-mix(in srgb, var(--scrim) 78%, transparent) 100%);
+  -webkit-backdrop-filter: blur(3px); backdrop-filter: blur(3px); /* material-allow: the vignette blurs the page behind it, it is not a surface */
+  -webkit-mask-image: radial-gradient(ellipse var(--rx) var(--ry) at var(--x) var(--y), transparent 0%, rgb(0 0 0 / 0.04) 10%, rgb(0 0 0 / 0.12) 22%, rgb(0 0 0 / 0.25) 36%, rgb(0 0 0 / 0.42) 52%, rgb(0 0 0 / 0.63) 68%, rgb(0 0 0 / 0.84) 84%, #000 100%);
+  mask-image: radial-gradient(ellipse var(--rx) var(--ry) at var(--x) var(--y), transparent 0%, rgb(0 0 0 / 0.04) 10%, rgb(0 0 0 / 0.12) 22%, rgb(0 0 0 / 0.25) 36%, rgb(0 0 0 / 0.42) 52%, rgb(0 0 0 / 0.63) 68%, rgb(0 0 0 / 0.84) 84%, #000 100%);
+  animation: spot-fade var(--dur-slow) var(--ease-soft);
+}
+
+/* A hairline a few pixels off the target, so it reads as lit rather than merely undimmed. */
+.spot-ring { position: fixed; margin: -5px; padding: 5px; box-sizing: content-box; border-radius: var(--radius-control); box-shadow: 0 0 0 1px var(--glass-line); pointer-events: none; animation: spot-fade var(--dur-slow) var(--ease-soft); }
+
+.spot-card { position: fixed; isolation: isolate; display: grid; gap: 8px; padding: 16px 18px 14px; font-size: var(--fs-sm); color: var(--text); animation: spot-rise var(--dur-base) var(--ease-out); }
+.spot-card[data-side="above"] { --rise: 6px; }
+.spot-card[data-side="below"] { --rise: -6px; }
+.spot-card b { font-size: var(--fs-md); font-weight: 600; }
+.spot-card p { margin: 0; color: var(--muted); line-height: 1.5; }
+.spot-card kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border: 1px solid var(--control); border-radius: 6px; color: var(--text); font: 500 var(--fs-xs)/1 var(--font); vertical-align: 1px; }
+.spot-card .btn { justify-self: end; margin-top: 4px; }
+
+/* The card is the `tip` material (the fill of the help icon's tooltip), drawn on its own layer behind the words so the
+   arrow can be part of the same shape: the arrow is a triangle of the same fill sharing the layer's edge, and one
+   hairline outlines the whole silhouette, so there is no seam where the arrow meets the box. */
+.spot-card > * { position: relative; }
+.spot-card > .spot-shape { position: absolute; inset: 0; z-index: -1; border: 0; pointer-events: none; filter: drop-shadow(1px 0 0 var(--glass-line)) drop-shadow(-1px 0 0 var(--glass-line)) drop-shadow(0 1px 0 var(--glass-line)) drop-shadow(0 -1px 0 var(--glass-line)); }
+.spot-arrow { position: absolute; left: var(--arrow); width: 16px; height: 16px; background: var(--mat-tip-fill); clip-path: polygon(0 0, 100% 0, 0 100%); translate: -50% 0; }
+.spot-card[data-side="below"] .spot-arrow { top: -7.5px; rotate: 45deg; }
+.spot-card[data-side="above"] .spot-arrow { bottom: -7.5px; rotate: 225deg; }
+
+@keyframes spot-fade { from { opacity: 0; } }
+@keyframes spot-rise { from { opacity: 0; translate: 0 var(--rise); } }

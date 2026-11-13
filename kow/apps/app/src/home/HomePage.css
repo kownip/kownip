@@ -78,6 +78,12 @@ a.hm-item { text-decoration: none; }
 .hm-field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-control); color: var(--muted); }
 .hm-field svg { width: 20px; height: 20px; flex: none; }
 .hm-field kbd { flex: none; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--control); border-radius: 6px; color: var(--muted); font: 500 var(--fs-xs)/1 var(--font); pointer-events: none; }
+.hm-search { display: flex; gap: 8px; }
+.hm-search .hm-field { flex: 1; min-width: 0; }
+.hm-go { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: var(--radius-control); background: var(--text); color: var(--ground); cursor: pointer; }
+.hm-go svg { width: 20px; height: 20px; }
+.hm-go:hover { opacity: 0.85; }
+.hm-go:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 .hm-field input { flex: 1; min-width: 0; border: 0; outline: 0; background: none; color: var(--text); font: inherit; }
 .hm-grip { position: relative; display: block; width: 100%; height: 14px; margin: -6px 0 4px; padding: 0; border: 0; background: none; cursor: grab; touch-action: none; }
 .hm-grip:active { cursor: grabbing; }
@@ -103,7 +109,7 @@ a.hm-item { text-decoration: none; }
 .hm-hit { display: flex; align-items: center; gap: 12px; padding: 8px; border: 0; border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 /* While the field has the cursor, the first result is the one Enter picks. */
-.hm-field:focus-within ~ .hm-results .hm-hit[data-pick] { background: var(--active); }
+.hm-search:has(.hm-field:focus-within) ~ .hm-results .hm-hit[data-pick] { background: var(--active); }
 .hm-hit:focus-visible { outline-offset: -2px; } /* inside the row: the list scrolls, so it clips a ring drawn outside */
 .hm-hit--static { cursor: default; }
 .hm-mini { width: calc(34px * var(--finder-s, 1)); height: calc(48px * var(--finder-s, 1)); flex: none; border-radius: 6px; }

@@ -32,7 +32,7 @@ export function Popover({ trigger, children, align = 'start', anchor = 'trigger'
 
   useEffect(() => {
     if (!open) return
-    const away = (e: PointerEvent) => { if (!wrap.current?.contains(e.target as Node) && !panel.current?.contains(e.target as Node)) dismiss() }
+    const away = (e: PointerEvent) => { const at = e.target as Element; if (!wrap.current?.contains(at) && !panel.current?.contains(at) && !at.closest?.('[data-spotlight]')) dismiss() } // a spotlight over the panel is part of it
     const esc = (e: KeyboardEvent) => { if (e.key === 'Escape') dismiss() }
     document.addEventListener('pointerdown', away)
     document.addEventListener('keydown', esc)

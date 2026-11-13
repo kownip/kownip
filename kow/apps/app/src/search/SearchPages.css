@@ -24,3 +24,11 @@
   .sr-detail { grid-template-columns: minmax(0, 1fr); }
   .sr-cover { width: 120px; }
 }
+.sr-adv { display: grid; gap: 16px; }
+.sr-group { display: grid; gap: 6px; border: 0; margin: 0; padding: 0; min-width: 0; }
+.sr-group legend, .sr-legend { padding: 0; color: var(--muted); font-size: var(--fs-xs); }
+.sr-group select, .sr-group input[type='number'] { max-width: 260px; min-height: 40px; padding: 0 12px; border: 1px solid var(--control); border-radius: var(--radius-item); background: none; color: var(--text); font: inherit; }
+.sr-group select:disabled, .sr-group input:disabled { opacity: 0.5; }
+.sr-check { display: inline-flex; align-items: center; gap: 8px; margin-right: 16px; cursor: pointer; }
+.sr-check[data-off] { opacity: 0.5; cursor: default; }
+.sr-online { margin: 0; }

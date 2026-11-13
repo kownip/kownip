@@ -55,8 +55,8 @@ test('a signed-out visit lands on the sign-in page', async () => {
 
 test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboard navigation on a search page', async (key) => {
   moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
-  renderAt('/search/online')
-  const search = await screen.findByRole('searchbox', { name: 'Search online' })
+  renderAt('/search')
+  const search = await screen.findByRole('searchbox', { name: 'Search' })
   fireEvent.keyDown(document.body, { key })
   expect(document.activeElement).not.toBe(document.body)
   expect(document.activeElement).toBeInstanceOf(HTMLElement)
