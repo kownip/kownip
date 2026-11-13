@@ -39,7 +39,7 @@ function Frame() {
   )
 }
 
-export function AppShell() {
+export function AdminShell() {
   return (
     <GlobalSearchProvider>
       <ToastProvider>

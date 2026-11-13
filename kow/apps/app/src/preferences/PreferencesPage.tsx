@@ -1,11 +1,12 @@
 import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
 import { Navigate, useNavigate, useParams } from 'react-router'
 import {
-  AccountMenu, AppearanceIcon, Backdrop, LibrariesIcon, LockIcon, Panel, PlayIcon, SettingsIcon, Shell, Switch, slideTo,
+  AppearanceIcon, LibrariesIcon, LockIcon, Panel, PlayIcon, Switch, slideTo,
   TextInput, changePassword, passwordProblem, passwordRefusal, useAuth, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
 import { APPEARANCE, PLAYBACK } from './plan'
+import { PreferencesShell } from './PreferencesShell'
 import { SettingsTabs } from './SettingsTabs'
 import { loadAdmin } from '../adminChunk'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
@@ -110,29 +111,15 @@ export function PreferencesPage() {
   // Only an admin sees the way into the system configuration; it slides over, and the admin chunk is fetched first.
   const openSystem = () => void slideTo(navigate, '/admin/dashboard', 'forward', loadAdmin)
   return (
-    <>
-      <Backdrop />
-      <Shell
-        groups={[
-          // Administration is its own section, first under "Back to app", and only for an admin.
-          ...(admin ? [[{ to: '/admin/dashboard', label: 'Administration', short: 'Admin', icon: <SettingsIcon />, onSelect: openSystem }]] : []),
-          SECTIONS.map((s) => ({ to: `/preferences/${s.key}`, label: s.label, short: s.short, icon: s.icon })),
-        ]}
-        exit={{ href: '#/', label: 'Back to app' }}
-        brandHref="#/"
-        brandLabel="Back to app"
-        account={
-          <AccountMenu
-            onPreferences={() => navigate('/preferences')}
-            onSettings={admin ? openSystem : undefined}
-          />
-        }
-      >
-        <div className="pf-page" data-wide={current.wide || undefined}>
-          <h1>{current.label}</h1>
-          {current.body()}
-        </div>
-      </Shell>
-    </>
+    <PreferencesShell
+      sections={SECTIONS.map((s) => ({ to: `/preferences/${s.key}`, label: s.label, short: s.short, icon: s.icon }))}
+      admin={admin}
+      openAdmin={openSystem}
+    >
+      <div className="pf-page" data-wide={current.wide || undefined}>
+        <h1>{current.label}</h1>
+        {current.body()}
+      </div>
+    </PreferencesShell>
   )
 }

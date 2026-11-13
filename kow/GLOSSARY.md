@@ -27,9 +27,24 @@ that meaning), **open** (needs a decision). Decisions below were made in the Hom
 | **Pinned shortcut** | A personal shortcut shown in the nav bar, at most five. Per user, stored in moss. | decided |
 | **Filter** | One rule of a personal shortcut (a kind, a tag, later a library or year). A shortcut's titles are those matching all of its filters. In the UI, a filter is a chip. | decided |
 | **Collection** | An admin-made, named, hand-picked and ordered group of titles, shown as a horizontally scrolling row on Home ("IMDb's top shows"). Only admins edit it. Which collections a user sees can differ per user, so Homes differ. Not rule-based; do not reuse the shortcut shape. A shortcut page may contain collections as rows. | decided; moss plan 14.4 |
-| **Search online** | The last line item of the Titles section when no exact match exists. Opens the online search page (advanced options), the only place moss queries metadata servers live. Requests start there. | decided; moss plan 14.5 |
+| **Search page** | `#/search`: the full search, with an Advanced panel (type, library, year) and an online option. Opened by the search icon button, or Enter on an empty search, in the Home search pane. Its online option is the only place moss queries metadata servers live. Requests start there. | decided; moss plan 14.5 |
+| **Search online** | The Titles section's last line item ("See all results for…") now opens the search page; ticking **Search online instead** there is what asks the metadata providers. | decided |
 | **Search** | One list of titles, libraries and settings with filter chips (All, Titles, Libraries, My requests, Settings). It also offers requests. | decided |
 | **My list** | The user's own saved titles to watch later. | provisional |
+
+## Shells (page frames)
+
+One shared layout, `Shell` (`packages/shared/src/shell/Shell.tsx`), draws the left rail and the content beside it. Each
+area wraps it in its own shell that supplies the nav items. Use these names in code, docs and briefs.
+
+| Term | Meaning | Status |
+|---|---|---|
+| **Shell** | The shared left-rail layout (`Shell`). Never used bare by a page: a page sits in one of the shells below. | decided |
+| **App shell** | The client's frame: Back to app, Search, then Browse with its libraries underneath. `apps/app/src/AppShell.tsx`. The library pages use it. | decided |
+| **Preferences shell** | The frame of the user's preferences: Back to app, Administration (admins only), then the preference sections. `apps/app/src/preferences/PreferencesShell.tsx`. | decided |
+| **Admin shell** | The admin portal's frame: Back to Preferences, then the admin nav groups. `packages/admin/src/components/AdminShell.tsx`. | decided |
+
+Home, the title page and the search pages use none of these: they sit under the Home **top bar** (`TopBar`).
 
 ## Requests and status
 

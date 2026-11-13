@@ -254,7 +254,7 @@ Classified from file names only; step 10 checks each file's importers.
 | Package | Contents |
 |---|---|
 | `shared` | `api/client.ts`, `api/auth.tsx`, `api/schema.d.ts`; `RequireAuth` (takes an `admin` option), `AuthCard`, `Login`; `Glass`, `Surface`, `Panel`, `Drawer`, `Fields`, `Menu`, `ConfirmDialog`, `Toast` and `useToast`, `Skeleton`, `ProgressBar`, `PosterGrid`, `Tile`, `Backdrop`, `Tabs`; all of `icons/`; `materials/`; `styles/base.css`; `tokens/`; fonts; `usePhone`, `useNow`, `useHideOnScroll`, `useMagnifier`; `prefs.ts`, `config.ts` |
-| `admin` | `AppShell`, `Sidebar`, `Header`, `navItems`, `Toolbar`, `DataTable`, `Pagination`, `Rows`, `ListPage`, `Outline`, `PasswordDrawer`, `tablePrefs`; every file in `pages/` (Dashboard, Libraries, Jobs, Settings, Users, ApiDocs, Setup, and so on); `api/dashboard.ts`, `api/users.ts`, `api/hooks.ts`, `api/openapi.json`; `useRowSelection`, `useScrollSpy`, `useSidebar`, `useNavPrimary`, `useGlobalSearch`; `scripts/gen-openapi.mjs` |
+| `admin` | `AdminShell`, `Sidebar`, `Header`, `navItems`, `Toolbar`, `DataTable`, `Pagination`, `Rows`, `ListPage`, `Outline`, `PasswordDrawer`, `tablePrefs`; every file in `pages/` (Dashboard, Libraries, Jobs, Settings, Users, ApiDocs, Setup, and so on); `api/dashboard.ts`, `api/users.ts`, `api/hooks.ts`, `api/openapi.json`; `useRowSelection`, `useScrollSpy`, `useSidebar`, `useNavPrimary`, `useGlobalSearch`; `scripts/gen-openapi.mjs` |
 | `app` (client) | new: its own shell, routes and screens; `hls.js` and the subtitle renderers (later) |
 
 `PasswordDrawer` is admin-only for now (the client's account screen will need it;
@@ -291,7 +291,7 @@ Findings that change the plan (checked by hand against the source):
   `pages/JobPage` also import. The file is 66 lines of list-page states, banners and
   drawer sections. `shared` cannot depend on an admin file, so step 12 splits it: the
   drawer rules move next to `Drawer`, and the rest stays with `Toolbar` in admin.
-- **`useHideOnScroll` moves to admin.** Only `AppShell` uses it.
+- **`useHideOnScroll` moves to admin.** Only `AdminShell` uses it.
 - **`Glass` has no importer outside its test.** It is dead code today. Keep it in
   `shared` as a material primitive (the client's chrome will use it), and say so in the
   export surface rather than leaving it unexplained.
