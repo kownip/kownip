@@ -39,7 +39,7 @@ pub trait BaseMetadata: Any + Send + Sync {
     /// The parsed tracks (metadata only, no frames) in the order the demuxer
     /// will emit them. The MP4 reader sorts video first when key-frame
     /// alignment is on (mp4_parser.c:3232-3236).
-    fn tracks(&self) -> &[Track];
+    fn tracks(&self) -> Vec<Track>;
     /// The "longest track wins" summary (mp4_parser.c:2980-2985).
     fn duration_and_timescale(&self) -> (u64, u32);
     fn as_any(&self) -> &dyn Any;

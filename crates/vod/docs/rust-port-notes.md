@@ -4,13 +4,15 @@ Written while porting; the parent decides on anything under "Decisions".
 
 ## Go bugs ported as they are
 
-(none yet)
+- MP4 track-count guard checks `> MAX_TRACK_COUNT` before insertion, so it admits 65 tracks and rejects the 66th.
 
 ## Go tests not ported
 
 | Go test | Reason |
 |---|---|
 | `httpfile_test.go` `TestStatsOfNonPackageFile`, the `StatsOf(nil)` half | A Rust reference is never nil; the foreign-file half is ported. |
+| `mp4/edge_test.go` `TestInterfaceSeats`, nil metadata case | Rust trait references cannot be nil; the wrong-metadata type case is tested instead. |
+| `mp4/mp4_fuzz_test.go` `FuzzMP4`, generated fuzz cases | Checked-in seeds run as tests; no Rust fuzzing harness has been set up yet. |
 
 ## Differences from Go that are not bugs
 
@@ -27,3 +29,9 @@ Written while porting; the parent decides on anything under "Decisions".
   path element, so the check cannot fire.
 - `gofmt::quote` approximates `unicode.IsPrint` (no general-category tables in
   std); it differs from `strconv.Quote` only for rare non-printable code points.
+
+- Track labels and titles use `media::ByteString` to retain the arbitrary bytes that Go strings can carry.
+
+## Decisions
+
+- MP4 `uncompress_moov` still approximates Go zlib error text for some malformed streams; exact diagnostics require a Go-compatible deflate decoder. Decide whether to port one for diagnostic parity.

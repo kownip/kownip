@@ -249,20 +249,53 @@ pub struct AudioInfo {
 /// The reference's language_id_t (vod/language_code.h).
 pub type LanguageId = u32;
 
+/// A Go string, preserving non-UTF-8 container metadata byte for byte.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct ByteString(pub Vec<u8>);
+
+impl ByteString {
+    pub fn as_bytes(&self) -> &[u8] {
+        &self.0
+    }
+    pub fn is_empty(&self) -> bool {
+        self.0.is_empty()
+    }
+}
+impl From<Vec<u8>> for ByteString {
+    fn from(value: Vec<u8>) -> Self {
+        Self(value)
+    }
+}
+impl From<String> for ByteString {
+    fn from(value: String) -> Self {
+        Self(value.into_bytes())
+    }
+}
+impl From<&str> for ByteString {
+    fn from(value: &str) -> Self {
+        Self(value.as_bytes().to_vec())
+    }
+}
+impl PartialEq<&str> for ByteString {
+    fn eq(&self, other: &&str) -> bool {
+        self.0 == other.as_bytes()
+    }
+}
+
 /// Ports media_tags_t (vod/media_format.h:228-233).
 #[derive(Clone, Debug, Default, PartialEq, Eq)]
 pub struct Tags {
     pub language: LanguageId,
     /// RFC 5646 name.
     pub lang_str: String,
-    pub label: String,
+    pub label: ByteString,
     pub is_default: bool,
 
     /// The container's own track title, set only when the container actually
     /// carried one (Matroska TrackName). `label` stays the manifest label and
     /// keeps its language fallback, so Probe can report a title without
     /// exposing the fallback as one.
-    pub title: String,
+    pub title: ByteString,
 }
 
 /// Ports media_info_t (vod/media_format.h:235-258).

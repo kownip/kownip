@@ -27,6 +27,32 @@ pub fn quote(s: &str) -> String {
     out
 }
 
+/// `%q` on a `[]byte`: like [`quote`], with every byte that is not valid UTF-8
+/// written as `\xNN`.
+pub fn quote_bytes(b: &[u8]) -> String {
+    let mut out = String::from("\"");
+    let mut rest = b;
+    while !rest.is_empty() {
+        match std::str::from_utf8(rest) {
+            Ok(s) => {
+                out.push_str(&quote(s)[1..quote(s).len() - 1]);
+                break;
+            }
+            Err(e) => {
+                let (good, bad) = rest.split_at(e.valid_up_to());
+                if !good.is_empty() {
+                    let q = quote(std::str::from_utf8(good).unwrap());
+                    out.push_str(&q[1..q.len() - 1]);
+                }
+                out.push_str(&format!("\\x{:02x}", bad[0]));
+                rest = &bad[1..];
+            }
+        }
+    }
+    out.push('"');
+    out
+}
+
 /// An approximation of `unicode.IsPrint` (no general-category tables in std):
 /// controls, the common format and separator characters, private use and
 /// noncharacters are not printable.
