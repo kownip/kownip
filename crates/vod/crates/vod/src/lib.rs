@@ -7,6 +7,7 @@
 
 #[macro_use]
 pub mod error;
+pub mod capability;
 pub mod codec;
 pub mod context;
 pub mod ebml;
