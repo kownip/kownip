@@ -287,7 +287,7 @@ impl PartialEq<&str> for ByteString {
 pub struct Tags {
     pub language: LanguageId,
     /// RFC 5646 name.
-    pub lang_str: String,
+    pub lang_str: ByteString,
     pub label: ByteString,
     pub is_default: bool,
 

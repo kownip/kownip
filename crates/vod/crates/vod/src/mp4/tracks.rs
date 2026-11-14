@@ -117,7 +117,7 @@ pub(super) fn parse_mdhd(mp: &mut MetaParse, moov: &[u8], a: &AtomInfo) -> Resul
             ((language >> 5) & 31) as u8 + 0x60,
             (language & 31) as u8 + 0x60,
         ];
-        mp.info.tags.lang_str = String::from_utf8_lossy(&chars).into_owned();
+        mp.info.tags.lang_str = chars.to_vec().into();
     }
     Ok(())
 }
@@ -371,7 +371,7 @@ fn process_trak(
             mp.info.tags.title = title.to_vec().into();
         }
         mp.info.tags.label = if mp.info.tags.title.is_empty() {
-            mp.info.tags.lang_str.clone().into()
+            mp.info.tags.lang_str.clone()
         } else {
             mp.info.tags.title.clone()
         };

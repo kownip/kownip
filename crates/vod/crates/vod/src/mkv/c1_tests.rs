@@ -1,0 +1,171 @@
+use super::{frames::*, reader::*, *};
+use crate::media::{self, FrameReader};
+fn params() -> media::ParseParams {
+    media::ParseParams {
+        codecs_mask: u64::MAX,
+        max_frame_count: 1 << 20,
+        max_frames_size: 1 << 60,
+        ..Default::default()
+    }
+}
+fn corpus(name: &str) -> Vec<u8> {
+    let root = std::env::var_os("VOD_TEST_CORPUS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files")
+        });
+    std::fs::read(root.join(name)).unwrap()
+}
+fn window(data: &[u8], full: &BaseMetadata, start: u64, end: u64) -> (ReadRequest, BaseMetadata) {
+    let req = get_read_frames_request(full, start, end).unwrap();
+    assert!(req.has_frames);
+    let layout = get_file_layout(data).unwrap();
+    let parts = metadata_parts(data, &layout, u64::MAX).unwrap();
+    let mut md = parse_metadata(&params(), &parts, &SourceTags::default()).unwrap();
+    md.layout = full.layout.clone();
+    md.start_time = req.start_time;
+    md.end_time = req.end_time;
+    md.max_frame_count = u32::MAX;
+    let end = (req.offset + req.size).min(data.len() as u64);
+    parse_frame_window(
+        &data[req.offset as usize..end as usize],
+        &mut md,
+        req.offset,
+    )
+    .unwrap();
+    (req, md)
+}
+// TestC1AbsoluteOffsetsServableFromFile.
+#[test]
+fn absolute_offsets_servable_from_file() {
+    for name in ["avc_aac.mkv", "vp9_opus.mkv", "avc_flac.mkv"] {
+        let data = corpus(name);
+        let md = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
+        assert!(!md.frame_window.is_empty());
+        for track in &md.tracks {
+            for frame in &track.frames {
+                assert!(frame.offset + frame.size as u64 <= data.len() as u64);
+            }
+        }
+        let frame = md.tracks[0].frames[0];
+        assert!(frame.offset >= md.read_offset);
+        let mut r = MemoryReader::new(&data);
+        r.start_frame(&frame, 0);
+        let (bytes, done) = r.read().unwrap();
+        assert!(done);
+        assert_eq!(bytes.len(), frame.size as usize);
+    }
+}
+// TestC1D1TrailingDurationsExact and TestC1TailWindowTrailingDurationIsRequestLocal.
+#[test]
+fn trailing_duration_and_request_local_tail() {
+    let data = corpus("avc_aac.mkv");
+    let full = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
+    assert_eq!(full.tracks[0].frames.last().unwrap().duration, 33);
+    let last = full.tracks[1].frames.last().unwrap();
+    assert_eq!((last.offset, last.size, last.duration), (3201482, 289, 21));
+    let (_, tail) = window(&data, &full, 12000, 16000);
+    assert!(tail.tracks[0].frames.is_empty());
+    assert_eq!(tail.tracks[1].frames.len(), 1);
+    let f = tail.tracks[1].frames[0];
+    assert_eq!((f.offset, f.size), (last.offset, last.size));
+    assert_eq!(f.duration, 0);
+}
+fn real_fixture() -> Option<Vec<u8>> {
+    let path = std::env::var_os("VOD_TEST_REAL")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                .join("../../tests/corpus/real/real_world_1min.mkv")
+        });
+    std::fs::read(path).ok()
+}
+fn select(track: &media::Track, start: u64, end: u64) -> Vec<media::Frame> {
+    let mut dts = track.first_frame_time_offset;
+    track
+        .frames
+        .iter()
+        .filter_map(|f| {
+            let at = dts;
+            dts += f.duration as u64;
+            if at >= start && at < end {
+                Some(*f)
+            } else {
+                None
+            }
+        })
+        .collect()
+}
+// TestC1RealFixtureOffsetsAbsolute, TestC1WindowedRetimeNeedsSuccessorPastWindow,
+// and TestC1TailPastLastCueReadsLastCluster.
+#[test]
+fn real_fixture_offsets_and_windows() {
+    let synth = BaseMetadata {
+        tracks: vec![media::Track {
+            media_info: media::MediaInfo {
+                track_id: 1,
+                ..Default::default()
+            },
+            ..Default::default()
+        }],
+        duration: 2000,
+        layout: FileLayout {
+            segment_size: 200,
+            ..Default::default()
+        },
+        cues: vec![
+            CueEntry {
+                track: 1,
+                time: 0,
+                cluster_pos: 0,
+                ..Default::default()
+            },
+            CueEntry {
+                track: 1,
+                time: 1000,
+                cluster_pos: 100,
+                ..Default::default()
+            },
+        ],
+        timescale: 1000,
+        duration_unknown: false,
+        default_durs: vec![],
+        start_time: 0,
+        end_time: 0,
+        max_frame_count: 0,
+        parse_frames: false,
+        read_offset: 0,
+        frame_window: vec![],
+    };
+    let req = get_read_frames_request(&synth, 1500, 1800).unwrap();
+    assert!(req.has_frames);
+    assert_eq!(req.offset, 100);
+    let Some(data) = real_fixture() else { return };
+    let full = parse_all_impl(&data, &params(), &SourceTags::default()).unwrap();
+    for track in &full.tracks {
+        for f in &track.frames {
+            assert!(
+                f.offset >= full.read_offset
+                    && f.offset + f.size as u64
+                        <= full.read_offset + full.frame_window.len() as u64
+            );
+        }
+    }
+    let (req, partial) = window(&data, &full, 8000, 12000);
+    let a = select(&full.tracks[0], req.start_time, req.end_time);
+    let b = select(&partial.tracks[0], req.start_time, req.end_time);
+    assert_eq!((a.len(), b.len()), (87, 85));
+    assert_eq!(
+        a.iter().find(|f| f.offset == 56952295).unwrap().duration,
+        42
+    );
+    assert_eq!(
+        b.iter().find(|f| f.offset == 56952295).unwrap().duration,
+        125
+    );
+    assert_ne!(a, b);
+    let req = get_read_frames_request(&full, 60143, 64000).unwrap();
+    assert!(req.has_frames);
+    assert_eq!(req.offset, 289714090);
+    assert!(req.offset + req.size >= data.len() as u64);
+}

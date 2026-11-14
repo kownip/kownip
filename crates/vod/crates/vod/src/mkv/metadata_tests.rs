@@ -1,0 +1,298 @@
+use super::reader::*;
+use super::*;
+use crate::media;
+fn elem(id: u32, payload: &[u8]) -> Vec<u8> {
+    assert!(payload.len() < 127);
+    let bytes = id.to_be_bytes();
+    let at = bytes.iter().position(|v| *v != 0).unwrap_or(3);
+    let mut out = bytes[at..].to_vec();
+    out.push(0x80 | payload.len() as u8);
+    out.extend_from_slice(payload);
+    out
+}
+fn uint(v: u64) -> Vec<u8> {
+    let b = v.to_be_bytes();
+    let p = b.iter().position(|x| *x != 0).unwrap_or(7);
+    b[p..].to_vec()
+}
+fn video(default: Option<u64>, name: Option<&str>, forced: u64, transfer: u64) -> Vec<u8> {
+    let mut v = elem(ID_VIDEO_PIXEL_WIDTH, &uint(640));
+    v.extend(elem(ID_VIDEO_PIXEL_HEIGHT, &uint(360)));
+    v.extend(elem(
+        ID_VIDEO_COLOUR,
+        &elem(ID_VIDEO_TRANSFER_CHARACTERISTICS, &uint(transfer)),
+    ));
+    let mut fields = elem(ID_TRACK_NUMBER, &uint(1));
+    for (id, bytes) in [
+        (ID_TRACK_TYPE, uint(1)),
+        (ID_TRACK_CODEC_ID, b"V_MPEG4/ISO/AVC".to_vec()),
+        (ID_TRACK_CODEC_PRIVATE, vec![1]),
+        (ID_TRACK_DEFAULT_DURATION, uint(33333333)),
+        (ID_TRACK_LANGUAGE, b"und".to_vec()),
+        (ID_TRACK_FLAG_FORCED, uint(forced)),
+        (ID_TRACK_VIDEO, v),
+    ] {
+        fields.extend(elem(id, &bytes));
+    }
+    if let Some(d) = default {
+        fields.extend(elem(ID_TRACK_FLAG_DEFAULT, &uint(d)));
+    }
+    if let Some(n) = name {
+        fields.extend(elem(ID_TRACK_NAME, n.as_bytes()));
+    }
+    elem(ID_TRACK_ENTRY, &fields)
+}
+fn params() -> media::ParseParams {
+    media::ParseParams {
+        codecs_mask: u64::MAX,
+        ..Default::default()
+    }
+}
+// TestMKVProbeFields and TestMKVFlagDefaultAbsentIsTrue.
+#[test]
+fn probe_fields_and_default_flag() {
+    let raw = parse_tracks(&video(Some(1), Some("Main"), 1, 16)).unwrap();
+    assert_eq!(raw.len(), 1);
+    assert!(raw[0].default_flag);
+    assert!(raw[0].forced_flag);
+    assert!(raw[0].name_set);
+    assert_eq!(raw[0].name, b"Main");
+    assert_eq!(raw[0].transfer_char, 16);
+    let tracks = build_tracks(&raw, 1000, 12021, &params(), &SourceTags::default()).unwrap();
+    assert_eq!(tracks.len(), 1);
+    let t = &tracks[0];
+    assert!(t.media_info.tags.is_default);
+    assert_eq!(t.media_info.tags.title, "Main");
+    assert_eq!(t.media_info.tags.label, "Main");
+    assert!(t.forced);
+    assert_eq!(t.media_info.video.as_ref().unwrap().colour_transfer, 16);
+    let raw = parse_tracks(&video(None, None, 0, 1)).unwrap();
+    assert!(raw[0].default_flag);
+    assert!(!raw[0].name_set);
+    let raw = parse_tracks(&video(Some(0), None, 0, 1)).unwrap();
+    assert!(!raw[0].default_flag);
+    let tracks = build_tracks(&raw, 1000, 12021, &params(), &SourceTags::default()).unwrap();
+    assert!(!tracks[0].media_info.tags.is_default);
+    assert_eq!(tracks[0].media_info.tags.title, "");
+    assert_eq!(tracks[0].media_info.tags.label, "und");
+}
+// TestMKVSubtitleDefaultLanguage from language_default_test.go.
+#[test]
+fn subtitle_default_language() {
+    let mk = |lang: Vec<u8>| {
+        let mut fields = elem(ID_TRACK_NUMBER, &uint(2));
+        fields.extend(elem(ID_TRACK_TYPE, &uint(0x11)));
+        fields.extend(elem(ID_TRACK_CODEC_ID, b"S_TEXT/ASS"));
+        fields.extend(lang);
+        elem(ID_TRACK_ENTRY, &fields)
+    };
+    let raw = parse_tracks(&mk(elem(0x22b59d, b"en-US"))).unwrap();
+    assert_eq!(raw[0].language, b"eng");
+    let tracks = build_tracks(&raw, 1000, 12021, &params(), &SourceTags::default()).unwrap();
+    assert_eq!(tracks.len(), 1);
+    let tags = &tracks[0].media_info.tags;
+    assert_eq!(tags.lang_str, "eng");
+    assert_ne!(tags.language, 0);
+    assert_eq!(tags.label, "English");
+    let raw = parse_tracks(&mk(elem(ID_TRACK_LANGUAGE, b"und"))).unwrap();
+    let tracks = build_tracks(&raw, 1000, 12021, &params(), &SourceTags::default()).unwrap();
+    assert_eq!(tracks[0].media_info.tags.lang_str, "und");
+    assert_eq!(tracks[0].media_info.tags.label, "und");
+}
+
+// Duration, track-count, frame-count, GOP-size and EBML error-class limits.
+#[test]
+fn duration_and_track_count_limits() {
+    let mut parts = vec![Vec::new(); SECTION_COUNT];
+    let mut info = elem(ID_TIMECODE_SCALE, &uint(1_000_000));
+    let limit = (media::MAX_DURATION_SEC as u64 * 1000) as f64;
+    info.extend(elem(ID_DURATION, &limit.to_be_bytes()));
+    parts[SECTION_INFO] = info.clone();
+    parts[SECTION_LAYOUT] = vec![0; 16];
+    assert!(parse_metadata(&params(), &parts, &SourceTags::default())
+        .unwrap()
+        .tracks
+        .is_empty());
+    parts[SECTION_INFO] = elem(ID_TIMECODE_SCALE, &uint(1_000_000));
+    parts[SECTION_INFO].extend(elem(ID_DURATION, &(limit + 1.0).to_be_bytes()));
+    assert!(parse_metadata(&params(), &parts, &SourceTags::default())
+        .unwrap_err()
+        .is(&ERR_BAD_DATA));
+    let mk = |n| {
+        (0..n)
+            .map(|i| RawTrack {
+                num: i + 1,
+                typ: 1,
+                codec_id: b"V_MPEG4/ISO/AVC".to_vec(),
+                codec_private: vec![1, 0x64, 0],
+                pixel_width: 320,
+                pixel_height: 240,
+                default_duration: 33333333,
+                ..Default::default()
+            })
+            .collect::<Vec<_>>()
+    };
+    for n in [64, 65] {
+        assert_eq!(
+            build_tracks(&mk(n), 1000, 12000, &params(), &SourceTags::default())
+                .unwrap()
+                .len(),
+            n as usize
+        );
+    }
+    assert!(
+        build_tracks(&mk(66), 1000, 12000, &params(), &SourceTags::default())
+            .unwrap_err()
+            .is(&ERR_BAD_REQUEST)
+    );
+    assert!(!media::track_count_exceeded(64));
+    assert!(media::track_count_exceeded(65));
+}
+fn corpus(name: &str) -> Vec<u8> {
+    let root = std::env::var_os("VOD_TEST_CORPUS")
+        .map(std::path::PathBuf::from)
+        .unwrap_or_else(|| {
+            std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("../../tests/corpus/files")
+        });
+    std::fs::read(root.join(name)).unwrap()
+}
+#[test]
+fn frame_count_and_error_limits() {
+    let data = corpus("avc_aac.mkv");
+    let mut p = params();
+    p.max_frame_count = 8;
+    assert!(parse_all(&data, &p).unwrap_err().is(&ERR_BAD_DATA));
+    let tracks = parse_all(&data, &params()).unwrap();
+    assert!(tracks.iter().map(|t| t.frame_count).sum::<u32>() < media::DEFAULT_MAX_FRAME_COUNT);
+    for cut in [40, 52, 100, 754, 1000, data.len() - 100] {
+        if let Err(e) = parse_all(&data[..cut], &params()) {
+            assert!(
+                e.is(&ERR_BAD_DATA) || e.is(&ERR_BAD_REQUEST) || e.is(&crate::ebml::ERR_BAD_DATA),
+                "cut {cut}: {e}"
+            );
+        }
+    }
+}
+#[test]
+fn gop_size_limit() {
+    use super::frames::{FrameParser, TrackParseCtx};
+    let mut parser = FrameParser {
+        buf_base: 0,
+        contexts: vec![TrackParseCtx {
+            track_number: 1,
+            ..Default::default()
+        }],
+        av: vec![0],
+        subs: Default::default(),
+        timescale: 1000,
+        state: 0,
+        start_time: 0,
+        end_time: 0,
+        max_frames: 0,
+        cluster_tcs: vec![],
+    };
+    let block = [0x81, 0, 0, 0];
+    for _ in 0..601 {
+        parser.parse_block(&block, 0, 0, 0, 0).unwrap();
+    }
+    assert!(parser
+        .parse_block(&block, 0, 0, 0, 0)
+        .unwrap_err()
+        .is(&ERR_BAD_DATA));
+    assert!(!media::gop_size_exceeded(600));
+    assert!(media::gop_size_exceeded(601));
+}
+
+// TestSubtitleCodecMapping: all text and image codecs and type contradiction.
+#[test]
+fn subtitle_codec_mapping() {
+    use media::{CodecId as C, MediaType as M};
+    let mut raw = vec![
+        RawTrack {
+            num: 1,
+            typ: 1,
+            codec_id: b"V_MPEG4/ISO/AVC".to_vec(),
+            codec_private: vec![1, 2, 3, 4, 5],
+            default_flag: true,
+            default_duration: 40000000,
+            pixel_width: 320,
+            pixel_height: 180,
+            ..Default::default()
+        },
+        RawTrack {
+            num: 2,
+            typ: 2,
+            codec_id: b"A_AAC".to_vec(),
+            codec_private: vec![0x12, 0x10],
+            default_flag: true,
+            sample_rate: 48000.0,
+            channels: 2,
+            ..Default::default()
+        },
+    ];
+    let ids: [&[u8]; 7] = [
+        b"S_TEXT/UTF8",
+        b"S_TEXT/ASS",
+        b"S_TEXT/SSA",
+        b"S_TEXT/WEBVTT",
+        b"S_HDMV/PGS",
+        b"S_VOBSUB",
+        b"S_DVBSUB",
+    ];
+    for (i, id) in ids.iter().enumerate() {
+        raw.push(RawTrack {
+            num: i as u64 + 3,
+            typ: 0x11,
+            codec_id: id.to_vec(),
+            default_flag: true,
+            forced_flag: i == 1,
+            language: match i {
+                0 => b"eng".to_vec(),
+                1 => b"jpn".to_vec(),
+                _ => vec![],
+            },
+            name: if i == 1 { b"Signs".to_vec() } else { vec![] },
+            name_set: i == 1,
+            ..Default::default()
+        });
+    }
+    raw.push(RawTrack {
+        num: 10,
+        typ: 1,
+        codec_id: b"S_TEXT/UTF8".to_vec(),
+        ..Default::default()
+    });
+    let tracks = build_tracks(&raw, 1000, 12000, &params(), &SourceTags::default()).unwrap();
+    let subs: Vec<_> = tracks
+        .iter()
+        .filter(|t| t.media_info.media_type == M::Subtitle)
+        .collect();
+    let codecs = [
+        C::SRT,
+        C::ASS,
+        C::SSA,
+        C::WebVTT,
+        C::PGS,
+        C::VobSub,
+        C::DVBSub,
+    ];
+    assert_eq!(subs.len(), codecs.len());
+    for (i, t) in subs.iter().enumerate() {
+        let info = &t.media_info;
+        assert_eq!(info.codec_id, codecs[i]);
+        assert_eq!(
+            info.tags.lang_str,
+            match i {
+                0 => "eng",
+                1 => "jpn",
+                _ => "",
+            }
+        );
+        assert_eq!(info.tags.title, if i == 1 { "Signs" } else { "" });
+        assert_eq!(t.forced, i == 1);
+        assert!(info.tags.is_default);
+        assert_eq!(t.index, i as u32);
+        assert_eq!(info.format, 0);
+        assert!(info.video.is_none() && info.audio.is_none());
+    }
+}

@@ -1,0 +1,1143 @@
+//! Matroska frame window planning and cluster parsing.
+use super::{
+    reader::{BaseMetadata, CueEntry},
+    ERR_BAD_DATA, READ_FRAMES_EXTRA_SIZE,
+};
+use crate::error::Error;
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct ReadRequest {
+    pub offset: u64,
+    pub size: u64,
+    pub start_time: u64,
+    pub end_time: u64,
+    pub has_frames: bool,
+}
+pub(super) fn get_read_frames_request(
+    md: &BaseMetadata,
+    start_time: u64,
+    end_time: u64,
+) -> Result<ReadRequest, Error> {
+    let mut out = ReadRequest {
+        start_time,
+        end_time,
+        ..Default::default()
+    };
+    if md.cues.is_empty() || md.duration_unknown {
+        if md.layout.segment_size == 0 {
+            return Ok(out);
+        }
+        out.offset = md.layout.position_reference;
+        out.size = md.layout.segment_size;
+        out.start_time = 0;
+        out.end_time = if md.duration_unknown {
+            u64::MAX
+        } else {
+            md.duration
+        };
+        out.has_frames = true;
+        return Ok(out);
+    }
+    let mut read_offset = u64::MAX;
+    let mut initial_time = 0u64;
+    let mut prev_cluster_pos = u64::MAX;
+    let mut prev_time = 0u64;
+    let mut seen_mask = 0u64;
+    let mut done_mask = 0u64;
+    let mut align = true;
+    let mut i = 0;
+    let index = loop {
+        let (index, done, cur_mask) = if i < md.cues.len() {
+            let index = md.cues[i];
+            i += 1;
+            let cur_mask = md
+                .tracks
+                .iter()
+                .position(|t| t.media_info.track_id == index.track as u32)
+                .and_then(|n| 1u64.checked_shl(n as u32))
+                .unwrap_or(0);
+            seen_mask |= cur_mask;
+            (index, false, cur_mask)
+        } else {
+            (
+                CueEntry {
+                    time: md.duration,
+                    cluster_pos: md.layout.segment_size,
+                    ..Default::default()
+                },
+                true,
+                0,
+            )
+        };
+        if read_offset == u64::MAX {
+            if align && out.start_time <= index.time && !done {
+                out.start_time = index.time;
+                read_offset = index.cluster_pos;
+                initial_time = index.time;
+            } else if (out.start_time < index.time || done && out.start_time <= index.time)
+                && prev_cluster_pos != u64::MAX
+            {
+                read_offset = prev_cluster_pos;
+                initial_time = prev_time;
+            }
+        }
+        if done {
+            break index;
+        }
+        if out.end_time <= index.time {
+            if align {
+                out.end_time = index.time;
+                align = false;
+            }
+            done_mask |= cur_mask;
+            if seen_mask & !done_mask == 0 {
+                break index;
+            }
+        }
+        prev_cluster_pos = index.cluster_pos;
+        prev_time = index.time;
+    };
+    if read_offset == u64::MAX {
+        return Ok(out);
+    }
+    if index.cluster_pos <= read_offset {
+        return Err(Error::wrap(
+            format!(
+                "mkv_get_read_frames_request: end cue pos is less than start cue pos: {}",
+                *ERR_BAD_DATA
+            ),
+            &ERR_BAD_DATA,
+        ));
+    }
+    out.offset = read_offset.wrapping_add(md.layout.position_reference);
+    out.size = index
+        .cluster_pos
+        .wrapping_add(index.relative_pos)
+        .wrapping_sub(read_offset);
+    let all_mask = if md.tracks.len() < 64 {
+        (1u64 << md.tracks.len()) - 1
+    } else {
+        u64::MAX
+    };
+    let extra = if all_mask & !seen_mask != 0 {
+        let mut duration = 1000u64;
+        if index.time > initial_time.wrapping_add(duration) {
+            duration = index.time - initial_time;
+        }
+        out.size.wrapping_mul(1000) / duration
+    } else {
+        READ_FRAMES_EXTRA_SIZE
+    };
+    out.size = out.size.wrapping_add(extra);
+    out.has_frames = true;
+    Ok(out)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::{
+        media,
+        mkv::reader::{self, FileLayout, SourceTags},
+    };
+    // TestGetReadFramesRequestExtra from internal/mkv/mkv_test.go.
+    #[test]
+    fn read_frames_request_extra() {
+        let path = std::env::var_os("VOD_TEST_CORPUS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/corpus/files")
+            });
+        let data = match std::fs::read(path.join("avc_aac.mkv")) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => panic!("{e}"),
+        };
+        let layout = reader::get_file_layout(&data).unwrap();
+        let mut parts = vec![vec![]; reader::SECTION_COUNT];
+        for section in &layout.positions {
+            parts[section.index] = reader::section_data(&data, section.pos, section.id, u64::MAX)
+                .unwrap()
+                .0
+                .to_vec();
+        }
+        parts[reader::SECTION_LAYOUT].extend(layout.position_reference.to_le_bytes());
+        parts[reader::SECTION_LAYOUT].extend(layout.segment_size.to_le_bytes());
+        let mut md = reader::parse_metadata(
+            &media::ParseParams {
+                codecs_mask: u64::MAX,
+                ..Default::default()
+            },
+            &parts,
+            &SourceTags::default(),
+        )
+        .unwrap();
+        md.layout = layout;
+        assert!(md.cues.iter().all(|c| c.track == 1));
+        let req = get_read_frames_request(&md, 0, md.duration).unwrap();
+        assert!(req.has_frames);
+        assert!(req.size - (md.layout.segment_size - 702) > READ_FRAMES_EXTRA_SIZE);
+        let mut synthetic = BaseMetadata {
+            tracks: vec![
+                media::Track {
+                    media_info: media::MediaInfo {
+                        track_id: 1,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+                media::Track {
+                    media_info: media::MediaInfo {
+                        track_id: 2,
+                        ..Default::default()
+                    },
+                    ..Default::default()
+                },
+            ],
+            duration: 2000,
+            layout: FileLayout {
+                segment_size: 200,
+                ..Default::default()
+            },
+            cues: vec![
+                CueEntry {
+                    track: 1,
+                    time: 0,
+                    cluster_pos: 0,
+                    ..Default::default()
+                },
+                CueEntry {
+                    track: 2,
+                    time: 0,
+                    cluster_pos: 0,
+                    ..Default::default()
+                },
+                CueEntry {
+                    track: 1,
+                    time: 1000,
+                    cluster_pos: 100,
+                    ..Default::default()
+                },
+                CueEntry {
+                    track: 2,
+                    time: 1000,
+                    cluster_pos: 100,
+                    ..Default::default()
+                },
+            ],
+            ..Default::default()
+        };
+        let request = get_read_frames_request(&synthetic, 0, 2000).unwrap();
+        assert!(request.has_frames);
+        assert_eq!((request.offset, request.size), (0, 251));
+        synthetic.cues.retain(|c| c.track == 1);
+        assert_eq!(
+            get_read_frames_request(&synthetic, 0, 2000).unwrap().size,
+            300
+        );
+    }
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct GopEntry {
+    pub timecode: u64,
+    pub unsorted_timecode: u64,
+    pub frame_idx: isize,
+    pub unsorted_idx: isize,
+    pub laces: u32,
+    pub cluster_tc: u64,
+}
+#[derive(Clone, Debug, Default)]
+pub(super) struct TrackParseCtx {
+    pub track_number: u64,
+    pub done: bool,
+    pub frames: Vec<crate::media::Frame>,
+    pub frame_count: u32,
+    pub key_frame_count: u32,
+    pub total_size: u64,
+    pub total_duration: u64,
+    pub first_timecode: u64,
+    pub gop: Vec<GopEntry>,
+    pub min_pts_delay: i64,
+    pub frame_tcs: Vec<u64>,
+    pub block_first: Vec<bool>,
+    pub subtitle: bool,
+    pub md_index: usize,
+    pub sub_blocks: Vec<crate::media::SubtitleBlock>,
+    pub truncated: bool,
+    pub capture_subtitle: bool,
+    pub sub_data: Vec<Vec<u8>>,
+    pub sub_data_bytes: u64,
+}
+pub(super) fn sort_gop_frames(gop: &mut [GopEntry]) {
+    if gop.len() < 2 {
+        return;
+    }
+    let limit = gop.len() - 2;
+    for i in 0..limit {
+        let mut done = true;
+        for j in 1..=limit - i {
+            if gop[j - 1].timecode <= gop[j].timecode {
+                continue;
+            }
+            let (a, b) = gop.split_at_mut(j);
+            let (a, b) = (&mut a[j - 1], &mut b[0]);
+            std::mem::swap(&mut a.timecode, &mut b.timecode);
+            std::mem::swap(&mut a.frame_idx, &mut b.frame_idx);
+            std::mem::swap(&mut a.laces, &mut b.laces);
+            std::mem::swap(&mut a.cluster_tc, &mut b.cluster_tc);
+            done = false;
+        }
+        if done {
+            break;
+        }
+    }
+}
+pub(super) fn spread_laces(
+    frames: &mut [crate::media::Frame],
+    first: usize,
+    laces: u32,
+    duration: u32,
+) {
+    let mut prev = 0u32;
+    for i in 0..laces {
+        let target = (duration as u64 * (i as u64 + 1) / laces as u64) as u32;
+        frames[first + i as usize].duration = target.wrapping_sub(prev);
+        prev = target;
+    }
+}
+pub(super) fn update_frame_timestamps(tc: &mut TrackParseCtx) {
+    if tc.gop.len() > 2 {
+        sort_gop_frames(&mut tc.gop);
+    }
+    if tc.gop.is_empty() {
+        return;
+    }
+    let last = tc.gop.len() - 1;
+    if tc.gop[0].frame_idx >= 0 {
+        for i in 0..last {
+            let e = tc.gop[i];
+            let delay = (e.unsorted_timecode as i64).wrapping_sub(e.timecode as i64);
+            tc.frames[e.unsorted_idx as usize].pts_delay = delay as i32 as u32;
+            tc.min_pts_delay = tc.min_pts_delay.min(delay);
+            let duration = tc.gop[i + 1].timecode.wrapping_sub(e.timecode);
+            spread_laces(
+                &mut tc.frames,
+                e.frame_idx as usize,
+                e.laces,
+                duration as u32,
+            );
+            tc.total_duration = tc.total_duration.wrapping_add(duration);
+        }
+    } else {
+        for e in &tc.gop[..last] {
+            let delay = (e.unsorted_timecode as i64).wrapping_sub(e.timecode as i64);
+            tc.min_pts_delay = tc.min_pts_delay.min(delay);
+        }
+    }
+    tc.gop.clear();
+}
+pub(super) fn retime_presentations(tc: &mut TrackParseCtx) {
+    let n = tc.frames.len();
+    if n == 0 || tc.frame_tcs.len() != n || tc.block_first.len() != n {
+        return;
+    }
+    let starts: Vec<usize> = (0..n).filter(|i| tc.block_first[*i]).collect();
+    if starts.is_empty() {
+        return;
+    }
+    let mut order = starts.clone();
+    order.sort_by_key(|&i| tc.frame_tcs[i]);
+    let mut span = vec![0u32; n];
+    for (i, &s) in starts.iter().enumerate() {
+        span[s] = (starts.get(i + 1).copied().unwrap_or(n) - s) as u32;
+    }
+    let mut total = 0u64;
+    for (i, &s) in order.iter().enumerate() {
+        if i + 1 == order.len() {
+            for frame in &tc.frames[s..] {
+                total = total.wrapping_add(frame.duration as u64);
+            }
+            continue;
+        }
+        let dur = tc.frame_tcs[order[i + 1]].wrapping_sub(tc.frame_tcs[s]);
+        spread_laces(&mut tc.frames, s, span[s], dur as u32);
+        total = total.wrapping_add(dur);
+    }
+    tc.total_duration = total;
+}
+
+#[cfg(test)]
+mod retime_tests {
+    use super::*;
+    use crate::media;
+    fn entry(tc: u64, index: isize) -> GopEntry {
+        GopEntry {
+            timecode: tc,
+            unsorted_timecode: tc,
+            frame_idx: index,
+            unsorted_idx: index,
+            laces: 1,
+            ..Default::default()
+        }
+    }
+    fn feed(tc: &mut TrackParseCtx, timecode: u64, key: bool) {
+        tc.gop.push(entry(timecode, -1));
+        if key {
+            update_frame_timestamps(tc);
+            tc.gop.push(entry(timecode, -1));
+        }
+        tc.frames.push(media::Frame::default());
+        tc.frame_tcs.push(timecode);
+        tc.block_first.push(true);
+        let last = tc.gop.last_mut().unwrap();
+        last.frame_idx = tc.frames.len() as isize - 1;
+        last.unsorted_idx = last.frame_idx;
+        last.laces = 1;
+        if tc.frame_count == 0 {
+            tc.first_timecode = timecode;
+        }
+        tc.frame_count += 1;
+    }
+    // TestSortGOPFramesBFrameTail and TestUpdateFrameTimestampsBFrameDurations.
+    #[test]
+    fn b_frame_sort_and_durations() {
+        let mut g = [
+            entry(0, 0),
+            entry(126, 1),
+            entry(42, 2),
+            entry(84, 3),
+            entry(168, -1),
+        ];
+        sort_gop_frames(&mut g);
+        for (i, e) in g.iter().enumerate() {
+            assert_eq!(e.timecode, [0, 42, 84, 126, 168][i]);
+            assert_eq!(e.frame_idx, [0, 2, 3, 1, -1][i]);
+            assert_eq!(e.unsorted_timecode, [0, 126, 42, 84, 168][i]);
+            assert_eq!(e.unsorted_idx, [0, 1, 2, 3, -1][i]);
+        }
+        let mut tc = TrackParseCtx::default();
+        for (n, key) in [(0, true), (126, false), (42, false), (84, false)] {
+            feed(&mut tc, n, key);
+        }
+        tc.gop.push(entry(168, -1));
+        update_frame_timestamps(&mut tc);
+        assert_eq!(
+            tc.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
+            [42, 42, 42, 42]
+        );
+        assert_eq!(tc.total_duration, 168);
+        assert_eq!(tc.min_pts_delay, -42);
+        assert_eq!(tc.frames[1].pts_delay as i32, 84);
+        assert_eq!(tc.frames[2].pts_delay as i32, -42);
+    }
+    // TestRetimeOpenGOPBoundary and TestRetimeOrderedUnchanged.
+    #[test]
+    fn retime_open_gop_and_ordered() {
+        let mut tc = TrackParseCtx::default();
+        for (n, key) in [
+            (0, true),
+            (84, false),
+            (42, false),
+            (126, true),
+            (100, false),
+            (168, false),
+            (210, true),
+        ] {
+            feed(&mut tc, n, key);
+        }
+        tc.gop.push(entry(252, -1));
+        update_frame_timestamps(&mut tc);
+        assert_eq!(tc.total_duration, 278);
+        retime_presentations(&mut tc);
+        assert_eq!(
+            tc.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
+            [42, 16, 42, 42, 26, 42, 42]
+        );
+        assert_eq!(tc.total_duration, 252);
+        let mut tc = TrackParseCtx::default();
+        for (n, key) in [
+            (0, true),
+            (42, false),
+            (83, false),
+            (126, true),
+            (168, false),
+            (210, true),
+        ] {
+            feed(&mut tc, n, key);
+        }
+        tc.gop.push(entry(252, -1));
+        update_frame_timestamps(&mut tc);
+        let before = tc.frames.clone();
+        let total = tc.total_duration;
+        retime_presentations(&mut tc);
+        assert_eq!(tc.frames, before);
+        assert_eq!(tc.total_duration, total);
+        assert_eq!(tc.total_duration, 252);
+    }
+}
+
+sentinel!(pub(super) ERR_ALL_DONE, "mkv: all tracks done");
+const WAIT_START: u8 = 0;
+const WAIT_END: u8 = 1;
+const DONE: u8 = 2;
+
+pub(super) struct FrameParser {
+    pub buf_base: u64,
+    pub contexts: Vec<TrackParseCtx>,
+    pub av: Vec<usize>,
+    pub subs: std::collections::HashMap<u64, usize>,
+    pub timescale: u32,
+    pub state: u8,
+    pub start_time: u64,
+    pub end_time: u64,
+    pub max_frames: u32,
+    pub cluster_tcs: Vec<u64>,
+}
+fn frame_bad(s: &str) -> Error {
+    Error::wrap(format!("{s}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
+}
+impl FrameParser {
+    pub fn parse_block(
+        &mut self,
+        buf: &[u8],
+        buf_off: usize,
+        cluster_tc: u64,
+        key_param: i32,
+        block_duration: u64,
+    ) -> Result<(), Error> {
+        let mut c = crate::ebml::Cursor::over(buf);
+        let (track_num, _) = c
+            .read_num(8, true)
+            .map_err(|e| Error::wrap(format!("mkv_parse_frame: track number: {e}"), &e))?;
+        let idx = self
+            .av
+            .iter()
+            .copied()
+            .find(|&i| self.contexts[i].track_number == track_num);
+        let Some(idx) = idx else {
+            if let Some(&idx) = self.subs.get(&track_num) {
+                return self.parse_subtitle_block(
+                    idx,
+                    buf,
+                    c.pos,
+                    buf_off,
+                    cluster_tc,
+                    block_duration,
+                );
+            }
+            return Ok(());
+        };
+        if self.contexts[idx].done {
+            return Ok(());
+        }
+        if buf.len() - c.pos < 3 {
+            return Err(frame_bad("mkv_parse_frame: block too small"));
+        }
+        let rel = i16::from_be_bytes([buf[c.pos], buf[c.pos + 1]]) as i64;
+        let flags = buf[c.pos + 2];
+        let signed = (cluster_tc as i64).wrapping_add(rel);
+        if signed < 0 {
+            return Err(frame_bad("mkv_parse_frame: negative timecode"));
+        }
+        let frame_tc = signed as u64;
+        let tc = &mut self.contexts[idx];
+        if tc.gop.len() > super::MAX_GOP_FRAMES {
+            return Err(frame_bad("mkv_parse_frame: gop size exceeds the limit"));
+        }
+        tc.gop.push(GopEntry {
+            timecode: frame_tc,
+            unsorted_timecode: frame_tc,
+            frame_idx: -1,
+            unsorted_idx: -1,
+            cluster_tc,
+            ..Default::default()
+        });
+        let key = if key_param == -1 {
+            i32::from(flags & 0x80 != 0)
+        } else {
+            key_param
+        };
+        if key == 0 {
+            if self.state == WAIT_START {
+                return Ok(());
+            }
+        } else {
+            update_frame_timestamps(tc);
+            tc.gop.push(GopEntry {
+                timecode: frame_tc,
+                unsorted_timecode: frame_tc,
+                frame_idx: -1,
+                unsorted_idx: -1,
+                cluster_tc,
+                ..Default::default()
+            });
+            match self.state {
+                WAIT_START => {
+                    if frame_tc < self.start_time {
+                        return Ok(());
+                    }
+                    if self.av.first() == Some(&idx) {
+                        self.state = WAIT_END;
+                    }
+                }
+                WAIT_END if frame_tc >= self.end_time && self.av.first() == Some(&idx) => {
+                    self.state = DONE;
+                    self.contexts[idx].done = true;
+                    if self.av.iter().all(|&i| self.contexts[i].done) {
+                        return Err(ERR_ALL_DONE.clone());
+                    }
+                    return Ok(());
+                }
+                DONE => {
+                    self.contexts[idx].done = true;
+                    if self.av.iter().all(|&i| self.contexts[i].done) {
+                        return Err(ERR_ALL_DONE.clone());
+                    }
+                    return Ok(());
+                }
+                _ => {}
+            }
+        }
+        let (sizes, header) = super::lacing::parse_laces(&buf[c.pos + 3..], flags)?;
+        if sizes.len() > super::MAX_LACES {
+            return Err(frame_bad("mkv_parse_frame: too many laces"));
+        }
+        let tc = &mut self.contexts[idx];
+        let mut off = buf_off + c.pos + 3 + header;
+        for (i, &size) in sizes.iter().enumerate() {
+            if tc.frame_count >= self.max_frames {
+                return Err(frame_bad("mkv_parse_frame: frame count exceeds the limit"));
+            }
+            tc.frames.push(crate::media::Frame {
+                offset: self.buf_base.wrapping_add(off as u64),
+                size,
+                key_frame: key as u32,
+                ..Default::default()
+            });
+            tc.frame_tcs.push(frame_tc);
+            tc.block_first.push(i == 0);
+            off += size as usize;
+            if i == 0 {
+                let gop = tc.gop.last_mut().unwrap();
+                gop.frame_idx = tc.frames.len() as isize - 1;
+                gop.unsorted_idx = gop.frame_idx;
+                gop.laces = sizes.len() as u32;
+                if tc.frame_count == 0 {
+                    tc.first_timecode = frame_tc;
+                }
+            }
+            tc.frame_count += 1;
+            tc.key_frame_count = tc.key_frame_count.wrapping_add(key as u32);
+            tc.total_size = tc.total_size.wrapping_add(size as u64);
+        }
+        Ok(())
+    }
+    fn parse_subtitle_block(
+        &mut self,
+        idx: usize,
+        buf: &[u8],
+        pos: usize,
+        buf_off: usize,
+        cluster_tc: u64,
+        block_duration: u64,
+    ) -> Result<(), Error> {
+        if buf.len() - pos < 3 {
+            return Err(frame_bad("mkv_parse_frame: block too small"));
+        }
+        let rel = i16::from_be_bytes([buf[pos], buf[pos + 1]]) as i64;
+        let signed = (cluster_tc as i64).wrapping_add(rel);
+        if signed < 0 {
+            return Err(frame_bad("mkv_parse_frame: negative timecode"));
+        }
+        let start_ms = crate::media::rescale_time(signed as u64, self.timescale, 1000) as u32;
+        let duration_ms = if block_duration > 0 {
+            crate::media::rescale_time(block_duration, self.timescale, 1000) as u32
+        } else {
+            0
+        };
+        let (sizes, header) = super::lacing::parse_laces(&buf[pos + 3..], buf[pos + 2])?;
+        let mut off = buf_off + pos + 3 + header;
+        let tc = &mut self.contexts[idx];
+        for size in sizes {
+            if tc.sub_blocks.len() >= super::MAX_SUBTITLE_BLOCKS {
+                tc.truncated = true;
+                return Ok(());
+            }
+            tc.sub_blocks.push(crate::media::SubtitleBlock {
+                offset: self.buf_base.wrapping_add(off as u64),
+                size,
+                start_ms,
+                duration_ms,
+            });
+            if tc.capture_subtitle {
+                let rel = off - buf_off;
+                if tc.sub_data_bytes.wrapping_add(size as u64)
+                    > super::MAX_SUBTITLE_PAYLOAD_BYTES as u64
+                {
+                    tc.truncated = true;
+                    tc.capture_subtitle = false;
+                    tc.sub_data.clear();
+                } else if rel
+                    .checked_add(size as usize)
+                    .is_some_and(|end| end <= buf.len())
+                {
+                    tc.sub_data.push(buf[rel..rel + size as usize].to_vec());
+                    tc.sub_data_bytes += size as u64;
+                } else {
+                    tc.capture_subtitle = false;
+                    tc.sub_data.clear();
+                }
+            }
+            off += size as usize;
+        }
+        Ok(())
+    }
+}
+
+impl FrameParser {
+    pub fn new(md: &BaseMetadata) -> Self {
+        use crate::media::{CodecId as C, MediaType as M};
+        let mut contexts = Vec::new();
+        let mut av = Vec::new();
+        let mut subs = std::collections::HashMap::new();
+        for (i, track) in md.tracks.iter().enumerate() {
+            let subtitle = track.media_info.media_type == M::Subtitle;
+            let number = track.media_info.track_id as u64;
+            let capture_subtitle = subtitle
+                && matches!(
+                    track.media_info.codec_id,
+                    C::SRT | C::ASS | C::SSA | C::WebVTT
+                );
+            contexts.push(TrackParseCtx {
+                track_number: number,
+                md_index: i,
+                subtitle,
+                capture_subtitle,
+                ..Default::default()
+            });
+            if subtitle {
+                subs.insert(number, i);
+            } else {
+                av.push(i);
+            }
+        }
+        Self {
+            buf_base: 0,
+            contexts,
+            av,
+            subs,
+            timescale: md.timescale,
+            state: WAIT_START,
+            start_time: md.start_time,
+            end_time: md.end_time,
+            max_frames: md.max_frame_count,
+            cluster_tcs: vec![],
+        }
+    }
+    pub(super) fn parse_block_group(
+        &mut self,
+        c: &mut crate::ebml::Cursor<'_>,
+        end: usize,
+        cluster_tc: u64,
+    ) -> Result<(), Error> {
+        use std::cell::Cell;
+        let block_off = Cell::new(0usize);
+        let block_end = Cell::new(0usize);
+        let references = Cell::new(0u32);
+        let duration = Cell::new(0u64);
+        {
+            let mut fields = [
+                crate::ebml::Spec::custom(super::ID_BLOCK, |c, end| {
+                    block_off.set(c.pos);
+                    block_end.set(end);
+                    Ok(())
+                })
+                .truncated(),
+                crate::ebml::Spec::custom(super::ID_REFERENCE_BLOCK, |_, _| {
+                    references.set(references.get() + 1);
+                    Ok(())
+                }),
+                crate::ebml::Spec::uint(super::ID_BLOCK_DURATION, |v| duration.set(v.uint)),
+            ];
+            crate::ebml::Cursor::new(c.buf, c.pos, end - c.pos).parse_master(&mut fields)?;
+        }
+        if block_off.get() == block_end.get() {
+            return Err(frame_bad(
+                "mkv_block_group: block group without block element",
+            ));
+        }
+        self.parse_block(
+            &c.buf[block_off.get()..block_end.get()],
+            block_off.get(),
+            cluster_tc,
+            i32::from(references.get() == 0),
+            duration.get(),
+        )
+    }
+    pub(super) fn finish_tracks(&mut self, default_durs: &[u64]) {
+        for &i in &self.av {
+            let tc = &mut self.contexts[i];
+            if tc.frame_count == 0 {
+                continue;
+            }
+            let default_dur = default_durs.get(tc.md_index).copied().unwrap_or(0);
+            if !tc.done && !tc.gop.is_empty() {
+                let mut last = tc.gop.last().unwrap().timecode;
+                for e in &tc.gop {
+                    if e.frame_idx >= 0 && e.timecode > last {
+                        last = e.timecode;
+                    }
+                }
+                let mut last_cluster = 0;
+                let mut max_time = 0;
+                for e in tc.gop.iter().rev() {
+                    if e.frame_idx >= 0 {
+                        max_time = max_time.max(e.timecode);
+                    }
+                }
+                for e in tc.gop.iter().rev() {
+                    if e.frame_idx >= 0 {
+                        last_cluster = e.cluster_tc;
+                        break;
+                    }
+                }
+                let next = self
+                    .cluster_tcs
+                    .iter()
+                    .copied()
+                    .find(|&v| v > last_cluster && v > max_time);
+                let dummy = next.unwrap_or_else(|| {
+                    if default_dur > 0 {
+                        last.wrapping_add(default_dur)
+                    } else if tc.frame_count > 0 && tc.total_duration / tc.frame_count as u64 > 0 {
+                        last.wrapping_add(tc.total_duration / tc.frame_count as u64)
+                    } else {
+                        last
+                    }
+                });
+                tc.gop.push(GopEntry {
+                    timecode: dummy,
+                    unsorted_timecode: dummy,
+                    frame_idx: -1,
+                    unsorted_idx: -1,
+                    ..Default::default()
+                });
+                update_frame_timestamps(tc);
+            }
+            retime_presentations(tc);
+            if tc.min_pts_delay != 0 {
+                for frame in &mut tc.frames {
+                    frame.pts_delay =
+                        (frame.pts_delay as i32).wrapping_sub(tc.min_pts_delay as i32) as u32;
+                }
+            }
+        }
+    }
+    pub fn parse_clusters(&mut self, buf: &[u8], default_durs: &[u64]) -> Result<(), Error> {
+        use std::cell::{Cell, RefCell};
+        let mut c = crate::ebml::Cursor::over(buf);
+        while c.pos < c.end {
+            let (id, _) = c.read_id()?;
+            if id != super::ID_CLUSTER {
+                c.parse_element(None)?;
+                continue;
+            }
+            let size = c.read_size(true)?;
+            let end = c.pos + size as usize;
+            if end > c.end {
+                return Err(frame_bad("mkv cluster overflows scope"));
+            }
+            let timecode = Cell::new(0u64);
+            let parser = RefCell::new(&mut *self);
+            let result = {
+                let mut fields = [
+                    crate::ebml::Spec::uint(super::ID_CLUSTER_TIMECODE, |v| timecode.set(v.uint)),
+                    crate::ebml::Spec::custom(super::ID_SIMPLE_BLOCK, |c, end| {
+                        parser.borrow_mut().parse_block(
+                            &c.buf[c.pos..end],
+                            c.pos,
+                            timecode.get(),
+                            -1,
+                            0,
+                        )
+                    })
+                    .truncated(),
+                    crate::ebml::Spec::custom(super::ID_BLOCK_GROUP, |c, end| {
+                        parser
+                            .borrow_mut()
+                            .parse_block_group(c, end, timecode.get())
+                    })
+                    .truncated(),
+                ];
+                crate::ebml::Cursor::new(c.buf, c.pos, end - c.pos).parse_master(&mut fields)
+            };
+            c.pos = end;
+            match result {
+                Ok(()) => self.cluster_tcs.push(timecode.get()),
+                Err(e) if e.is(&ERR_ALL_DONE) => break,
+                Err(e) => return Err(e),
+            }
+        }
+        self.finish_tracks(default_durs);
+        Ok(())
+    }
+    pub fn apply_to(self, md: &mut BaseMetadata) {
+        for (i, tc) in self.contexts.iter().enumerate() {
+            let t = &mut md.tracks[i];
+            if tc.subtitle {
+                t.subtitle_blocks = tc.sub_blocks.clone();
+                t.subtitle_truncated = tc.truncated;
+                if !tc.sub_data.is_empty() && tc.sub_data.len() == tc.sub_blocks.len() {
+                    t.subtitle_payloads = Some(tc.sub_data.clone());
+                }
+            } else {
+                t.frames = tc.frames.clone();
+                t.frame_count = tc.frame_count;
+                t.key_frame_count = tc.key_frame_count;
+                t.total_frames_size = tc.total_size;
+                t.total_frames_duration = tc.total_duration;
+                t.first_frame_time_offset = tc.first_timecode;
+            }
+        }
+        if md.duration_unknown {
+            let end = self
+                .av
+                .iter()
+                .map(|&i| &self.contexts[i])
+                .filter(|tc| tc.frame_count != 0)
+                .map(|tc| tc.first_timecode.wrapping_add(tc.total_duration))
+                .max()
+                .unwrap_or(0);
+            if end != 0 {
+                md.duration = end;
+                md.duration_unknown = false;
+                let millis = crate::media::rescale_time(end, md.timescale, 1000) as u32;
+                for t in &mut md.tracks {
+                    t.media_info.duration = end;
+                    t.media_info.full_duration = end;
+                    t.media_info.duration_millis = millis;
+                }
+            }
+        }
+    }
+}
+
+pub(super) fn metadata_parts(
+    data: &[u8],
+    layout: &super::reader::FileLayout,
+    mut limit: u64,
+) -> Result<Vec<Vec<u8>>, Error> {
+    use super::reader::*;
+    let mut parts = vec![vec![]; SECTION_COUNT];
+    for sp in &layout.positions {
+        let want = [super::ID_INFO, super::ID_TRACKS, super::ID_CUES][sp.index];
+        let (payload, _) = section_data(data, sp.pos, want, limit)?;
+        parts[sp.index] = payload.to_vec();
+        limit -= payload.len() as u64;
+    }
+    parts[SECTION_LAYOUT].extend_from_slice(&layout.position_reference.to_le_bytes());
+    parts[SECTION_LAYOUT].extend_from_slice(&layout.segment_size.to_le_bytes());
+    Ok(parts)
+}
+pub(super) fn parse_frame_window(
+    window: &[u8],
+    md: &mut BaseMetadata,
+    window_base: u64,
+) -> Result<(), Error> {
+    let mut parser = FrameParser::new(md);
+    parser.buf_base = window_base;
+    parser.parse_clusters(window, &md.default_durs)?;
+    parser.apply_to(md);
+    for track in &mut md.tracks {
+        super::dts_derive::derive_dts_in_window(track, window, window_base);
+    }
+    Ok(())
+}
+pub(super) fn parse_all_impl(
+    data: &[u8],
+    params: &crate::media::ParseParams,
+    src: &super::reader::SourceTags,
+) -> Result<BaseMetadata, Error> {
+    use crate::media;
+    let layout = super::reader::get_file_layout(data)?;
+    let parts = metadata_parts(data, &layout, u64::MAX)?;
+    let mut md = super::reader::parse_metadata(params, &parts, src)?;
+    md.layout = layout;
+    if let Some(range) = params.range {
+        let scale = if range.timescale == 0 {
+            1000
+        } else {
+            range.timescale
+        };
+        md.start_time = media::rescale_time(range.start, scale, md.timescale);
+        md.end_time = media::rescale_time(range.end, scale, md.timescale);
+    } else {
+        md.start_time = 0;
+        md.end_time = md.duration;
+    }
+    md.max_frame_count = if params.max_frame_count == 0 {
+        u32::MAX
+    } else {
+        params.max_frame_count
+    };
+    let req = get_read_frames_request(&md, md.start_time, md.end_time)?;
+    if !req.has_frames {
+        return Ok(md);
+    }
+    md.start_time = req.start_time;
+    md.end_time = req.end_time;
+    md.read_offset = req.offset;
+    let mut size = req.size;
+    if req.offset.wrapping_add(size) > data.len() as u64 {
+        if req.offset >= data.len() as u64 {
+            return Err(frame_bad("mkv frame window beyond buffer"));
+        }
+        size = data.len() as u64 - req.offset;
+    }
+    let window = &data[req.offset as usize..(req.offset + size) as usize];
+    parse_frame_window(window, &mut md, req.offset)?;
+    md.frame_window = window.to_vec();
+    Ok(md)
+}
+pub fn parse_all(
+    data: &[u8],
+    params: &crate::media::ParseParams,
+) -> Result<Vec<crate::media::Track>, Error> {
+    Ok(parse_all_impl(data, params, &super::reader::SourceTags::default())?.tracks)
+}
+
+#[cfg(test)]
+mod golden_tests {
+    use super::*;
+    use sha2::{Digest, Sha256};
+    fn corpus() -> std::path::PathBuf {
+        std::env::var_os("VOD_TEST_CORPUS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/corpus/files")
+            })
+    }
+    fn params() -> crate::media::ParseParams {
+        crate::media::ParseParams {
+            codecs_mask: u64::MAX,
+            ..Default::default()
+        }
+    }
+    // TestLastFrameDurationD1 and TestCuesLessAccepted from mkv_test.go.
+    #[test]
+    fn last_frame_duration_d1() {
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../internal/mkv/testdata/frames");
+        for name in ["avc_aac.mkv", "vp9_opus.mkv", "avc_flac.mkv"] {
+            let data = std::fs::read(corpus().join(name)).unwrap();
+            let g: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(root.join(format!("{name}.json"))).unwrap())
+                    .unwrap();
+            let tracks = parse_all(&data, &params()).unwrap();
+            for (track, want) in tracks.iter().zip(g["tracks"].as_array().unwrap()) {
+                let frames = &track.frames;
+                let expected = want["frames"].as_array().unwrap();
+                let got_last = frames.last().unwrap().duration as i64;
+                let want_last = expected.last().unwrap()["duration"].as_i64().unwrap();
+                let one_frame = expected[expected.len() - 2]["duration"].as_i64().unwrap();
+                assert!((got_last - want_last).abs() <= one_frame);
+                assert_ne!(got_last, 990);
+                let total: u64 = frames.iter().map(|f| f.duration as u64).sum();
+                assert!(
+                    (total as i64 - want["total_duration"].as_i64().unwrap()).abs() <= one_frame
+                );
+            }
+        }
+    }
+    #[test]
+    fn cues_less_accepted() {
+        let data = std::fs::read(corpus().join("avc_aac_nocues.mkv")).unwrap();
+        let md = parse_all_impl(
+            &data,
+            &params(),
+            &super::super::reader::SourceTags::default(),
+        )
+        .unwrap();
+        assert!(!md.tracks.is_empty());
+        assert_ne!(md.duration, 0);
+    }
+    // TestGoldens from internal/mkv/mkv_test.go.
+    #[test]
+    fn ffprobe_goldens() {
+        let corpus = std::env::var_os("VOD_TEST_CORPUS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+                    .join("../../tests/corpus/files")
+            });
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
+            .join("../../internal/mkv/testdata/frames");
+        for name in ["avc_aac.mkv", "vp9_opus.mkv", "avc_flac.mkv"] {
+            let data = std::fs::read(corpus.join(name)).unwrap();
+            let g: serde_json::Value =
+                serde_json::from_slice(&std::fs::read(root.join(format!("{name}.json"))).unwrap())
+                    .unwrap();
+            assert_eq!(g["source"], "ffprobe");
+            assert_eq!(
+                format!("{:x}", Sha256::digest(&data)),
+                g["input_sha256"].as_str().unwrap()
+            );
+            let tracks = parse_all(
+                &data,
+                &crate::media::ParseParams {
+                    codecs_mask: u64::MAX,
+                    ..Default::default()
+                },
+            )
+            .unwrap();
+            let expected = g["tracks"].as_array().unwrap();
+            assert_eq!(tracks.len(), expected.len(), "{name}");
+            for (i, (track, want)) in tracks.iter().zip(expected).enumerate() {
+                let mt = if want["media_type"] == "video" {
+                    crate::media::MediaType::Video
+                } else {
+                    crate::media::MediaType::Audio
+                };
+                assert_eq!(track.media_info.media_type, mt);
+                assert_eq!(track.media_info.timescale, 1000);
+                let frames = want["frames"].as_array().unwrap();
+                assert_eq!(
+                    track.frames.len() as u64,
+                    want["packet_count"].as_u64().unwrap(),
+                    "{name} track {i}"
+                );
+                let mut keys = 0u64;
+                for (j, (f, w)) in track.frames.iter().zip(frames).enumerate() {
+                    assert_eq!(
+                        f.size as u64,
+                        w["size"].as_u64().unwrap(),
+                        "{name} track {i} frame {j}"
+                    );
+                    assert_eq!(
+                        f.key_frame as u64,
+                        w["key"].as_u64().unwrap(),
+                        "{name} track {i} frame {j}"
+                    );
+                    assert_eq!(
+                        f.pts_delay as u64,
+                        w["pts_delay"].as_u64().unwrap(),
+                        "{name} track {i} frame {j}"
+                    );
+                    let d = w["duration"].as_u64().unwrap();
+                    if j + 1 == track.frames.len() && f.duration as u64 != d {
+                        assert!(!(f.duration as u64 > d * 2 && f.duration as u64 > 10 * (d + 1)));
+                    } else {
+                        assert_eq!(f.duration as u64, d, "{name} track {i} frame {j}");
+                    }
+                    if f.key_frame != 0 {
+                        keys += 1;
+                    }
+                }
+                assert_eq!(keys, want["key_frames"].as_u64().unwrap());
+            }
+        }
+    }
+}
