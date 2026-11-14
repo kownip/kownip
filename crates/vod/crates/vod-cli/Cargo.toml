@@ -1,0 +1,11 @@
+[package]
+name = "vod-cli"
+version.workspace = true
+edition.workspace = true
+
+[[bin]]
+name = "vod"
+path = "src/main.rs"
+
+[dependencies]
+vod = { path = "../vod" }
