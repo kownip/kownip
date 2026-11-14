@@ -4,3 +4,9 @@ version.workspace = true
 edition.workspace = true
 
 [dependencies]
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "time", "sync", "macros", "net", "io-util"] }
+tokio-util = "0.7.20"
+reqwest = { version = "0.13", default-features = false, features = ["rustls"] }
+
+[dev-dependencies]
+tempfile = "3"

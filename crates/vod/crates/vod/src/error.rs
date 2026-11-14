@@ -161,6 +161,10 @@ sentinel!(
     pub DEADLINE_EXCEEDED, "context deadline exceeded"
 );
 sentinel!(
+    /// `os.ErrClosed`.
+    pub ERR_CLOSED, "file already closed"
+);
+sentinel!(
     /// `io.ErrClosedPipe`.
     pub ERR_CLOSED_PIPE, "io: read/write on closed pipe"
 );

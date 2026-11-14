@@ -8,6 +8,10 @@
 #[macro_use]
 pub mod error;
 pub mod codec;
+pub mod context;
 pub mod ebml;
+pub mod gofmt;
+pub mod gotime;
 pub mod media;
+pub mod source;
 pub mod verr;
