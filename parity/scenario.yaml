@@ -1,0 +1,2020 @@
+# moss parity scenario
+#
+# One fixed, ordered request list. Run by record/ and replay/ against a fresh
+# server with the fixture tree from server.py. Steps marked with "wait" poll
+# and are not recorded; everything else is.
+
+steps:
+  # --- people who are not signed in ---------------------------------------
+  - name: health
+    path: /healthz
+    as: anon
+    expect_status: 200
+    check: [{path: status, equals: ok}]
+
+  - name: server info
+    path: /api/v1/server
+    as: anon
+    expect_status: 200
+    check: [{path: spec_version, not_equals: ""}]
+
+  - name: health head
+    method: HEAD
+    path: /healthz
+    as: anon
+    expect_status: 200
+
+  # The startup metadata.changes task runs in a goroutine in Go, so whether the
+  # first scrape sees it was a race in the oracle itself. /metrics is public, so
+  # this waits for the task's outcome line (the jobs API needs a session, and
+  # there is none before setup). Every later step that can observe the task --
+  # the queue, the dashboard's job section, the jobs list, the second scrape --
+  # is after this point.
+  - name: wait for the startup metadata changes task
+    wait:
+      path: /metrics
+      body_contains: 'moss_tasks_total{kind="metadata.changes"'
+      timeout_s: 60
+    as: anon
+
+  - name: metrics scrape
+    path: /metrics
+    as: anon
+    expect_status: 200
+    normalize: prometheus
+
+  - name: setup state before setup
+    path: /api/v1/auth/setup
+    as: anon
+    expect_status: 200
+    check: [{path: needs_setup, equals: true}]
+
+  - name: sign in before setup
+    method: POST
+    path: /api/v1/auth/login
+    as: anon
+    json: {username: admin, password: no-such-user}
+    expect_status: 401
+
+  - name: me while signed out
+    path: /api/v1/auth/me
+    as: anon
+    expect_status: 401
+
+  - name: openapi while signed out
+    path: /openapi.yaml
+    as: anon
+    expect_status: 401
+
+  - name: unknown api path
+    path: /api/v1/no-such-endpoint
+    as: anon
+    expect_status: 404
+
+  - name: wrong method on health
+    method: POST
+    path: /healthz
+    as: anon
+    expect_status: 405
+
+  - name: uncleaned api path
+    path: /api/v1//libraries
+    as: anon
+    expect_status: 307
+
+  - name: web root redirect
+    path: /
+    as: anon
+    expect_status: 302
+
+  - name: web app redirect
+    path: /app
+    as: anon
+    expect_status: 308
+
+  - name: legacy admin redirect
+    path: /admin
+    as: anon
+    expect_status: 308
+
+  - name: web app index
+    path: /app/
+    as: anon
+    expect_status: 200
+
+  - name: web app asset
+    path: /app/assets/x.js
+    as: anon
+    expect_status: 200
+
+  - name: web app unknown file
+    path: /app/no-such-page.html
+    as: anon
+    expect_status: 404
+
+  # --- first run setup ------------------------------------------------------
+  - name: setup wrong code
+    method: POST
+    path: /api/v1/auth/setup
+    as: anon
+    json: {setup_code: wrong-code, username: admin, display_name: Admin, password: parity-admin-password}
+    expect_status: 403
+
+  - name: setup
+    method: POST
+    path: /api/v1/auth/setup
+    as: anon
+    json:
+      setup_code: moss-parity-setup-code
+      username: admin
+      display_name: Admin
+      password: parity-admin-password
+    expect_status: 200
+    save: {admin_token: "json:token"}
+
+  - name: setup already done
+    method: POST
+    path: /api/v1/auth/setup
+    as: anon
+    json: {setup_code: moss-parity-setup-code, username: admin, display_name: Admin, password: parity-admin-password}
+    expect_status: 409
+
+  - name: setup state after setup
+    path: /api/v1/auth/setup
+    as: admin
+    expect_status: 200
+    check: [{path: needs_setup, equals: false}]
+
+  - name: me
+    path: /api/v1/auth/me
+    as: admin
+    expect_status: 200
+    save: {admin_id: "json:id"}
+
+  - name: me with cookie
+    path: /api/v1/auth/me
+    as: admin
+    auth: cookie
+    expect_status: 200
+
+  - name: openapi yaml
+    path: /openapi.yaml
+    as: admin
+    expect_status: 200
+
+  - name: openapi json
+    path: /openapi.json
+    as: admin
+    expect_status: 200
+
+  # --- admin settings -------------------------------------------------------
+  - name: admin config
+    path: /api/v1/admin/config
+    as: admin
+    expect_status: 200
+
+  - name: admin config patch
+    method: PATCH
+    path: /api/v1/admin/config
+    as: admin
+    json: {MOSS_SERVER_NAME: Parity Server, MOSS_LIBRARY_SCAN_INTERVAL: "6h", MOSS_RESUME_MIN_PERCENT: 5}
+    expect_status: 200
+
+  - name: admin config after patch
+    path: /api/v1/admin/config
+    as: admin
+    expect_status: 200
+
+  - name: admin config unknown key
+    method: PATCH
+    path: /api/v1/admin/config
+    as: admin
+    json: {MOSS_NO_SUCH_SETTING: yes}
+    expect_status: 400
+
+  - name: admin config bad value
+    method: PATCH
+    path: /api/v1/admin/config
+    as: admin
+    json: {MOSS_LIBRARY_SCAN_INTERVAL: "3m"}
+    expect_status: 400
+
+  # --- libraries ------------------------------------------------------------
+  - name: libraries empty
+    canonical_sort: name
+    path: /api/v1/libraries
+    as: admin
+    expect_status: 200
+    check: [{path: items, equals: []}]
+
+  - name: create movies library
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    json: {name: Movies, kind: movies, root_path: "{rundir}/lib/movies", scan_interval_s: 0}
+    expect_status: 201
+    save: {lib_movies: "json:id"}
+
+  - name: create shows library
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    json: {name: Shows, kind: shows, root_path: "{rundir}/lib/shows", scan_interval_s: 0}
+    expect_status: 201
+    save: {lib_shows: "json:id"}
+
+  - name: create library bad kind
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    json: {name: Music, kind: music, root_path: "{rundir}/lib/movies"}
+    expect_status: 400
+
+  - name: create library duplicate root
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    json: {name: Movies Again, kind: movies, root_path: "{rundir}/lib/movies"}
+    expect_status: 409
+
+  - name: create library missing root
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    json: {name: Missing, kind: movies, root_path: "{rundir}/lib/does-not-exist"}
+    expect_status: 400
+
+  - name: create library bad json
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    raw: "{"
+    expect_status: 400
+
+  - name: create library unknown field
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    json: {name: Typo, kind: movies, root_path: "{rundir}/lib/movies", nonsense: true}
+    expect_status: 400
+
+  - name: create library oversized body
+    method: POST
+    path: /api/v1/libraries
+    as: admin
+    raw:
+      prefix: '{"name":"'
+      repeat: a
+      times: 1100000
+      suffix: '"}'
+    expect_status: 413
+
+  - name: libraries after create
+    canonical_sort: name
+    path: /api/v1/libraries
+    as: admin
+    expect_status: 200
+
+  - name: library detail
+    path: /api/v1/libraries/{lib_movies}
+    as: admin
+    expect_status: 200
+    # Go bug at a95712f: catalog.libraryCounts appends WHERE without
+    # db.Rebind, so Postgres rejects it. The Postgres recording keeps Go's 500.
+    expect_status_db: {sqlite: 200, postgres: 500}
+    save: {lib_etag: "header?:ETag"}
+
+  - name: library detail not modified
+    path: /api/v1/libraries/{lib_movies}
+    as: admin
+    headers: {If-None-Match: "{lib_etag}"}
+    expect_status: 304
+    # Go bug at a95712f: catalog.libraryCounts appends WHERE without db.Rebind,
+    # so Postgres rejects it and answers 500. The Postgres recording keeps that.
+    expect_status_db: {sqlite: 304, postgres: 500}
+
+  - name: library detail unknown
+    path: /api/v1/libraries/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: library patch
+    method: PATCH
+    path: /api/v1/libraries/{lib_movies}
+    as: admin
+    json: {scan_interval_s: 0}
+    expect_status: 200
+    # Go bug at a95712f: catalog.libraryCounts appends WHERE without db.Rebind,
+    # so Postgres rejects it and answers 500. The Postgres recording keeps that.
+    expect_status_db: {sqlite: 200, postgres: 500}
+
+  - name: library patch bad interval
+    method: PATCH
+    path: /api/v1/libraries/{lib_movies}
+    as: admin
+    json: {scan_interval_s: -5}
+    expect_status: 400
+
+  - name: library import preview
+    path: /api/v1/libraries/import/preview?path={rundir}/import
+    as: admin
+    expect_status: 200
+
+  - name: library import preview missing path
+    path: /api/v1/libraries/import/preview
+    as: admin
+    expect_status: 400
+
+  - name: library import
+    method: POST
+    path: /api/v1/libraries/import
+    as: admin
+    json:
+      items:
+        - {name: Extra Movies, kind: movies, root_path: "{rundir}/import/Extra Movies"}
+      scan_interval_s: 0
+    expect_status: 200
+    save: {lib_imported: "json:results[0].library.id"}
+
+  - name: imported library detail
+    path: /api/v1/libraries/{lib_imported}
+    as: admin
+    expect_status: 200
+    # Go bug at a95712f: catalog.libraryCounts appends WHERE without db.Rebind,
+    # so Postgres rejects it and answers 500. The Postgres recording keeps that.
+    expect_status_db: {sqlite: 200, postgres: 500}
+
+  - name: delete imported library
+    method: DELETE
+    path: /api/v1/libraries/{lib_imported}
+    as: admin
+    expect_status: 204
+
+  - name: imported library gone
+    path: /api/v1/libraries/{lib_imported}
+    as: admin
+    expect_status: 404
+
+  # --- scans ----------------------------------------------------------------
+  - name: scan movies
+    method: POST
+    path: /api/v1/libraries/{lib_movies}/scan
+    as: admin
+    expect_status: 202
+    save: {job_scan_movies: "json:id"}
+
+  - name: wait for movies scan
+    wait:
+      path: /api/v1/jobs/{job_scan_movies}
+      json: state
+      in: [completed, failed, canceled]
+      timeout_s: 120
+
+  - name: wait for movies metadata
+    wait_jobs: {kind: metadata, key: "{lib_movies}", timeout_s: 120}
+
+  - name: movies scan detail
+    path: /api/v1/jobs/{job_scan_movies}
+    as: admin
+    expect_status: 200
+
+  - name: movies scan latest
+    path: /api/v1/libraries/{lib_movies}/scan
+    as: admin
+    expect_status: 200
+
+  - name: scan shows
+    method: POST
+    path: /api/v1/libraries/{lib_shows}/scan
+    as: admin
+    expect_status: 202
+    save: {job_scan_shows: "json:id"}
+
+  - name: wait for shows scan
+    wait:
+      path: /api/v1/jobs/{job_scan_shows}
+      json: state
+      in: [completed, failed, canceled]
+      timeout_s: 120
+
+  - name: wait for shows metadata
+    wait_jobs: {kind: metadata, key: "{lib_shows}", timeout_s: 120}
+
+  - name: shows scan latest
+    path: /api/v1/libraries/{lib_shows}/scan
+    as: admin
+    expect_status: 200
+
+  - name: scan unknown library
+    method: POST
+    path: /api/v1/libraries/00000000-0000-4000-8000-000000000000/scan
+    as: admin
+    expect_status: 404
+
+  - name: library files unprobed
+    path: /api/v1/libraries/{lib_movies}/files?state=unprobed&limit=2
+    as: admin
+    expect_status: 200
+
+  - name: library files failed
+    path: /api/v1/libraries/{lib_movies}/files?state=failed
+    as: admin
+    expect_status: 200
+
+  - name: library files bad state
+    path: /api/v1/libraries/{lib_movies}/files?state=what
+    as: admin
+    expect_status: 400
+
+  # --- metadata refresh -----------------------------------------------------
+  - name: metadata refresh library
+    method: POST
+    path: /api/v1/libraries/{lib_movies}/metadata/refresh
+    as: admin
+    expect_status: 202
+    save: {job_meta_movies: "json:id"}
+
+  - name: wait for library metadata refresh
+    wait:
+      path: /api/v1/jobs/{job_meta_movies}
+      json: state
+      in: [completed, failed, canceled]
+      timeout_s: 120
+
+  - name: library metadata refresh latest
+    path: /api/v1/libraries/{lib_movies}/metadata/refresh
+    as: admin
+    expect_status: 200
+
+  # --- jobs -----------------------------------------------------------------
+  - name: jobs list
+    path: /api/v1/jobs
+    as: admin
+    expect_status: 200
+
+  - name: jobs list completed
+    path: /api/v1/jobs?state=completed
+    as: admin
+    expect_status: 200
+
+  - name: jobs list bad state
+    path: /api/v1/jobs?state=sleeping
+    as: admin
+    expect_status: 400
+
+  - name: job detail
+    path: /api/v1/jobs/{job_scan_movies}
+    as: admin
+    expect_status: 200
+
+  - name: job detail unknown
+    path: /api/v1/jobs/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: job logs
+    path: /api/v1/jobs/{job_scan_movies}/logs
+    as: admin
+    expect_status: 200
+
+  - name: job logs after sequence
+    path: /api/v1/jobs/{job_scan_movies}/logs?after=1&limit=10
+    as: admin
+    expect_status: 200
+
+  - name: job logs bad after
+    path: /api/v1/jobs/{job_scan_movies}/logs?after=-1
+    as: admin
+    expect_status: 400
+
+  - name: job tasks
+    path: /api/v1/jobs/{job_scan_movies}/tasks
+    as: admin
+    expect_status: 200
+
+  - name: job cancel completed
+    method: POST
+    path: /api/v1/jobs/{job_scan_movies}/cancel
+    as: admin
+    expect_status: 409
+
+  - name: job pause completed
+    method: POST
+    path: /api/v1/jobs/{job_scan_movies}/pause
+    as: admin
+    expect_status: 409
+
+  - name: job resume completed
+    method: POST
+    path: /api/v1/jobs/{job_scan_movies}/resume
+    as: admin
+    expect_status: 409
+
+  - name: job promote completed
+    method: POST
+    path: /api/v1/jobs/{job_scan_movies}/promote
+    as: admin
+    expect_status: 409
+
+  - name: task detail of a finished task
+    path: /api/v1/tasks/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: retry a finished task
+    method: POST
+    path: /api/v1/tasks/00000000-0000-4000-8000-000000000000/retry
+    as: admin
+    expect_status: 404
+
+  - name: queue
+    path: /api/v1/admin/queue
+    as: admin
+    expect_status: 200
+
+  - name: queue log stream
+    path: /api/v1/admin/queue/logs/stream
+    as: admin
+    stream: {events: 0, timeout_s: 1}
+
+  - name: job log stream
+    path: /api/v1/jobs/{job_scan_movies}/logs
+    as: admin
+    headers: {Accept: text/event-stream}
+    stream: {until_close: true, timeout_s: 10}
+
+  # --- search reindex -------------------------------------------------------
+  - name: search reindex
+    method: POST
+    path: /api/v1/admin/search/reindex
+    as: admin
+    expect_status: 202
+    save: {job_reindex: "json:id"}
+
+  - name: wait for reindex
+    wait:
+      path: /api/v1/jobs/{job_reindex}
+      json: state
+      in: [completed, failed, canceled]
+      timeout_s: 120
+
+  # --- identity captures ----------------------------------------------------
+  # Search, not a title list, so the ids do not depend on scan order.
+  - name: search batman for id
+    canonical_sort: title
+    path: /api/v1/search?q=batman
+    as: admin
+    expect_status: 200
+    save: {movie_batman: "json:items[0].id"}
+
+  - name: search amelie for id
+    canonical_sort: title
+    path: /api/v1/search?q=am%C3%A9lie
+    as: admin
+    expect_status: 200
+    save: {movie_amelie: "json:items[0].id"}
+
+  - name: search breaking bad for id
+    canonical_sort: title
+    path: /api/v1/search?q=breaking%20bad
+    as: admin
+    expect_status: 200
+    save: {series_breaking_bad: "json:items[0].id"}
+
+  # --- browse ---------------------------------------------------------------
+  - name: titles
+    canonical_sort: title
+    path: /api/v1/titles
+    as: admin
+    expect_status: 200
+
+  - name: titles by title page 1
+    canonical_sort: title
+    path: /api/v1/titles?sort=title&limit=2
+    as: admin
+    expect_status: 200
+    save: {cursor_titles_1: "json:next_cursor"}
+
+  - name: titles by title page 2
+    canonical_sort: title
+    path: /api/v1/titles?sort=title&limit=2&cursor={cursor_titles_1}
+    as: admin
+    expect_status: 200
+    save: {cursor_titles_2: "json:next_cursor"}
+
+  - name: titles by title page 3
+    canonical_sort: title
+    path: /api/v1/titles?sort=title&limit=2&cursor={cursor_titles_2}
+    as: admin
+    expect_status: 200
+    save: {cursor_titles_3: "json:next_cursor"}
+
+  - name: titles by title page 4
+    canonical_sort: title
+    path: /api/v1/titles?sort=title&limit=2&cursor={cursor_titles_3}
+    as: admin
+    expect_status: 200
+    check: [{path: next_cursor, is_null: true}]
+
+  - name: titles by release desc
+    canonical_sort: title
+    path: /api/v1/titles?sort=release_desc
+    as: admin
+    expect_status: 200
+
+  - name: titles by added
+    canonical_sort: title
+    path: /api/v1/titles?sort=added_desc
+    as: admin
+    expect_status: 200
+
+  - name: titles by rating desc
+    canonical_sort: title
+    path: /api/v1/titles?sort=rating_desc&kind=movie
+    as: admin
+    expect_status: 200
+    # every stub title has the same rating, and Go breaks the tie by id
+    canonical_sort: title
+
+  - name: titles bad sort
+    path: /api/v1/titles?sort=random
+    as: admin
+    expect_status: 400
+
+  - name: titles bad cursor
+    path: /api/v1/titles?cursor=not-a-cursor
+    as: admin
+    expect_status: 400
+
+  - name: titles by year
+    canonical_sort: title
+    path: /api/v1/titles?kind=movie&year=1989
+    as: admin
+    expect_status: 200
+
+  - name: titles by genre
+    canonical_sort: title
+    path: /api/v1/titles?genre=Action
+    as: admin
+    expect_status: 200
+
+  - name: titles by tag
+    canonical_sort: title
+    path: /api/v1/titles?tag=superhero
+    as: admin
+    expect_status: 200
+
+  - name: titles in library
+    canonical_sort: title
+    path: /api/v1/titles?library_id={lib_movies}
+    as: admin
+    expect_status: 200
+
+  - name: library titles
+    canonical_sort: title
+    path: /api/v1/libraries/{lib_movies}/titles?sort=title&limit=2
+    as: admin
+    expect_status: 200
+
+  - name: library titles filtered
+    canonical_sort: title
+    path: /api/v1/libraries/{lib_movies}/titles?q=dune
+    as: admin
+    expect_status: 200
+
+  - name: library titles bad sort
+    path: /api/v1/libraries/{lib_movies}/titles?sort=nope
+    as: admin
+    expect_status: 400
+
+  - name: collections
+    canonical_sort: name
+    path: /api/v1/collections
+    as: admin
+    expect_status: 200
+    save: {collection_batman: "json:items[0].id"}
+
+  - name: collection detail
+    path: /api/v1/collections/{collection_batman}
+    as: admin
+    expect_status: 200
+    save: {movie_batman: "json:items[0].id"}
+
+  - name: collection unknown
+    path: /api/v1/collections/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: library collections
+    canonical_sort: name
+    path: /api/v1/libraries/{lib_movies}/collections?min_items=2
+    as: admin
+    expect_status: 200
+
+  - name: shows library collections
+    canonical_sort: name
+    path: /api/v1/libraries/{lib_shows}/collections
+    as: admin
+    expect_status: 200
+
+  - name: titles in collection
+    canonical_sort: title
+    path: /api/v1/titles?collection_id={collection_batman}
+    as: admin
+    expect_status: 200
+
+  - name: rows
+    canonical_sort: title
+    path: /api/v1/rows
+    as: admin
+    expect_status: 200
+
+  # No limit: pages of an added_desc row split on a random id, so the
+  # contents of a page would differ between runs.
+  - name: row just added
+    canonical_sort: title
+    path: /api/v1/rows/just_added
+    as: admin
+    expect_status: 200
+
+  - name: row top rated
+    canonical_sort: title
+    path: /api/v1/rows/top_rated
+    as: admin
+    expect_status: 200
+    canonical_sort: title
+
+  - name: row unknown
+    path: /api/v1/rows/no_such_row
+    as: admin
+    expect_status: 404
+
+  - name: row wrong sort
+    path: /api/v1/rows/just_added?sort=title
+    as: admin
+    expect_status: 400
+
+  # --- movies, series, episodes --------------------------------------------
+  - name: movie detail
+    path: /api/v1/movies/{movie_batman}
+    as: admin
+    expect_status: 200
+    save: {movie_etag: "header:ETag", file_batman: "json:files[0].id"}
+
+  - name: movie detail not modified
+    path: /api/v1/movies/{movie_batman}
+    as: admin
+    headers: {If-None-Match: "{movie_etag}"}
+    expect_status: 304
+
+  - name: movie detail unknown
+    path: /api/v1/movies/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: series detail
+    path: /api/v1/series/{series_breaking_bad}
+    as: admin
+    expect_status: 200
+    save: {season_1: "json:seasons[0].id", series_etag: "header:ETag"}
+
+  - name: series detail not modified
+    path: /api/v1/series/{series_breaking_bad}
+    as: admin
+    headers: {If-None-Match: "{series_etag}"}
+    expect_status: 304
+
+  - name: series detail unknown
+    path: /api/v1/series/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: series languages
+    path: /api/v1/series/{series_breaking_bad}/languages
+    as: admin
+    expect_status: 200
+
+  - name: series progress
+    path: /api/v1/series/{series_breaking_bad}/progress
+    as: admin
+    expect_status: 200
+    save: {series_progress_etag: "header:ETag", next_episode: "json:next_episode_id"}
+
+  - name: series progress not modified
+    path: /api/v1/series/{series_breaking_bad}/progress
+    as: admin
+    headers: {If-None-Match: "{series_progress_etag}"}
+    expect_status: 304
+
+  - name: season episodes
+    path: /api/v1/seasons/{season_1}/episodes
+    as: admin
+    expect_status: 200
+    save: {episode_1: "json:items[0].id", file_episode: "json:items[0].files[0].id"}
+
+  - name: episode detail
+    path: /api/v1/episodes/{episode_1}
+    as: admin
+    expect_status: 200
+
+  - name: episode detail unknown
+    path: /api/v1/episodes/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  # --- images ---------------------------------------------------------------
+  - name: movie poster
+    path: /images/movies/{movie_batman}/poster
+    as: admin
+    expect_status: 200
+
+  - name: movie backdrop
+    path: /images/movies/{movie_batman}/backdrop
+    as: admin
+    expect_status: 200
+
+  - name: movie logo missing
+    path: /images/movies/{movie_batman}/logo
+    as: admin
+    expect_status: 404
+
+  - name: series poster
+    path: /images/series/{series_breaking_bad}/poster
+    as: admin
+    expect_status: 200
+
+  - name: series backdrop
+    path: /images/series/{series_breaking_bad}/backdrop
+    as: admin
+    expect_status: 200
+
+  - name: series logo missing
+    path: /images/series/{series_breaking_bad}/logo
+    as: admin
+    expect_status: 404
+
+  - name: season poster missing
+    path: /images/seasons/{season_1}/poster
+    as: admin
+    expect_status: 404
+
+  - name: episode thumb
+    path: /images/episodes/{episode_1}/thumb
+    as: admin
+    expect_status: 200
+
+  - name: image unknown movie
+    path: /images/movies/00000000-0000-4000-8000-000000000000/poster
+    as: admin
+    expect_status: 404
+
+  # --- search ---------------------------------------------------------------
+  - name: search batman
+    canonical_sort: title
+    path: /api/v1/search?q=batman
+    as: admin
+    expect_status: 200
+
+  - name: search accent
+    canonical_sort: title
+    path: /api/v1/search?q=am%C3%A9lie
+    as: admin
+    expect_status: 200
+
+  - name: search unaccented
+    canonical_sort: title
+    path: /api/v1/search?q=amelie
+    as: admin
+    expect_status: 200
+
+  - name: search apostrophe
+    canonical_sort: title
+    path: /api/v1/search?q=ocean%27s
+    as: admin
+    expect_status: 200
+
+  - name: search apostrophe dropped
+    canonical_sort: title
+    path: /api/v1/search?q=oceans
+    as: admin
+    expect_status: 200
+
+  - name: search non latin
+    canonical_sort: title
+    path: /api/v1/search?q=%E6%9D%B1%E4%BA%AC
+    as: admin
+    expect_status: 200
+    check: [{path: items, equals: []}]
+
+  - name: search no hits
+    canonical_sort: title
+    path: /api/v1/search?q=zzz-nothing
+    as: admin
+    expect_status: 200
+    check: [{path: items, equals: []}]
+
+  - name: search series
+    canonical_sort: title
+    path: /api/v1/search?q=breaking%20bad
+    as: admin
+    expect_status: 200
+
+  - name: search kind filter
+    canonical_sort: title
+    path: /api/v1/search?q=a&kind=movie
+    as: admin
+    expect_status: 200
+
+  - name: search library filter
+    canonical_sort: title
+    path: /api/v1/search?q=a&library_id={lib_shows}
+    as: admin
+    expect_status: 200
+
+  # A search page split would land on a random ref_id tiebreak, so the whole
+  # result set is recorded instead; the cursor itself is covered below.
+  - name: search all batman results
+    canonical_sort: title
+    path: /api/v1/search?q=batman
+    as: admin
+    expect_status: 200
+
+  - name: search bad cursor
+    path: /api/v1/search?q=a&cursor=garbage
+    as: admin
+    expect_status: 400
+
+  - name: search missing query
+    path: /api/v1/search
+    as: admin
+    expect_status: 400
+
+  - name: search bad limit
+    path: /api/v1/search?q=a&limit=0
+    as: admin
+    expect_status: 400
+
+  - name: online search
+    canonical_sort: title
+    path: /api/v1/search/online?q=dune
+    as: admin
+    expect_status: 200
+
+  - name: online search with year
+    canonical_sort: title
+    path: /api/v1/search/online?q=dune&year=1984
+    as: admin
+    expect_status: 200
+
+  - name: online search no hits
+    canonical_sort: title
+    path: /api/v1/search/online?q=zzz-nothing
+    as: admin
+    expect_status: 200
+
+  - name: online search non latin
+    canonical_sort: title
+    path: /api/v1/search/online?q=%E6%9D%B1%E4%BA%AC
+    as: admin
+    expect_status: 200
+
+  - name: admin search
+    canonical_sort: title
+    path: /api/v1/admin/search?q=batman
+    as: admin
+    expect_status: 200
+
+  - name: admin search files
+    canonical_sort: title
+    path: /api/v1/admin/search?q=.mp4&kind=file&limit=3
+    as: admin
+    expect_status: 200
+
+  - name: admin search missing query
+    path: /api/v1/admin/search
+    as: admin
+    expect_status: 400
+
+  # --- metadata -------------------------------------------------------------
+  - name: titles by genre for metadata id
+    path: /api/v1/titles?genre=Comedy&kind=movie
+    as: admin
+    expect_status: 200
+    save: {metadata_amelie: "json:items[0].metadata_id"}
+
+  - name: title metadata
+    path: /api/v1/metadata/{metadata_amelie}
+    as: admin
+    expect_status: 200
+
+  - name: title metadata unknown
+    path: /api/v1/metadata/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: refresh one title
+    method: POST
+    path: /api/v1/metadata/{metadata_amelie}/refresh
+    as: admin
+    expect_status: 202
+    save: {job_title_refresh: "json:queued"}
+
+  - name: wait for title refresh
+    wait_jobs: {kind: metadata, timeout_s: 120}
+
+  # --- playback -------------------------------------------------------------
+  - name: playback bad profile
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: admin
+    json: {profile: {}}
+    expect_status: 400
+
+  - name: playback unknown item
+    method: POST
+    path: /api/v1/items/00000000-0000-4000-8000-000000000000/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+    expect_status: 404
+
+  - name: playback unsupported codecs
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [vp9], audio_codecs: [opus]}
+    expect_status: 422
+
+  - name: playback hls fmp4
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac], max_width: 1920, max_height: 1080}
+      client_name: parity-fmp4
+    expect_status: 200
+    save:
+      play_url: "json:url"
+      play_dir: "url:dir:json:url"
+      play_master: "url:file:json:url"
+
+  - name: playback master playlist
+    path: "{play_url}"
+    as: admin
+    expect_status: 200
+    save: {variant: "lines.first"}
+
+  - name: playback media playlist
+    path: "{play_dir}/{variant}"
+    as: admin
+    expect_status: 200
+    save: {segment: "lines.first"}
+
+  - name: playback segment
+    path: "{play_dir}/{segment}"
+    as: admin
+    expect_status: 200
+
+  - name: playback hls mpegts
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [mpegts], video_codecs: [h264], audio_codecs: [aac]}
+      client_name: parity-mpegts
+    expect_status: 200
+    save: {play_mpegts: "json:url"}
+
+  - name: playback mpegts master
+    path: "{play_mpegts}"
+    as: admin
+    expect_status: 200
+
+  - name: playback dash
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: admin
+    json:
+      profile: {protocols: [dash], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+      client_name: parity-dash
+    expect_status: 200
+    save: {play_dash: "json:url"}
+
+  - name: playback dash manifest
+    path: "{play_dash}"
+    as: admin
+    expect_status: 200
+
+  - name: playback with subtitles
+    method: POST
+    path: /api/v1/items/{movie_amelie}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+      preferences: {subtitle_languages: [en], subtitle_mode: "on"}
+      client_name: parity-subs
+    expect_status: 200
+    save: {play_subs: "json:url", subtitle_url: "json:subtitle.url", play_subs_dir: "url:dir:json:url"}
+
+  - name: playback subtitle document
+    path: "{subtitle_url}"
+    as: admin
+    expect_status: 200
+
+  - name: playback episode
+    method: POST
+    path: /api/v1/items/{episode_1}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+      client_name: parity-episode
+    expect_status: 200
+    save: {play_episode: "json:url"}
+
+  - name: playback episode master
+    path: "{play_episode}"
+    as: admin
+    expect_status: 200
+
+  - name: playback quality needs transcode
+    method: POST
+    path: /api/v1/items/{movie_amelie}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac], max_height: 240}
+      quality: 480p
+    expect_status: 422
+
+  - name: video bad token
+    path: /video/not-a-real-token/hls/00000000-0000-4000-8000-000000000000/master.m3u8
+    as: anon
+    expect_status: 401
+
+  # let the activity recorder drain before reading it
+  - name: settle before activity
+    sleep: 0.3
+
+  - name: activity
+    path: /api/v1/activity?limit=10
+    as: admin
+    expect_status: 200
+    numbers: [duration_ms]
+
+  - name: activity bad limit
+    path: /api/v1/activity?limit=0
+    as: admin
+    expect_status: 400
+
+  - name: admin streams
+    path: /api/v1/admin/streams
+    as: admin
+    expect_status: 200
+
+  - name: dashboard
+    path: /api/v1/admin/dashboard
+    as: admin
+    expect_status: 200
+    numbers: [uptime_s, alloc_bytes, sys_bytes, free_bytes, total_bytes, duration_ms]
+
+  - name: dashboard bad jobs
+    path: /api/v1/admin/dashboard?jobs=99999
+    as: admin
+    expect_status: 400
+
+  # One bucket, so the sample list length does not depend on when in the run
+  # this is asked. Wait for a sample taken while the five playback sessions are
+  # live: an earlier tick would carry streams 0, and the two steps below average
+  # whatever ticks the bucket holds. Sessions never close during the run
+  # (MOSS_SESSION_IDLE is 24h), so every later tick also carries 5.
+  - name: wait for the metrics sampler
+    wait:
+      path: /api/v1/admin/metrics?window=10s&step=10s
+      json: samples[0].streams
+      equals: 5
+      timeout_s: 30
+
+  - name: metrics history
+    path: /api/v1/admin/metrics?window=10s&step=10s
+    as: admin
+    expect_status: 200
+    numbers: [process_pct, host_pct, out_bytes_per_s]
+
+  - name: metrics history five minutes
+    path: /api/v1/admin/metrics?window=5m&step=5m
+    as: admin
+    expect_status: 200
+    numbers: [process_pct, host_pct, out_bytes_per_s]
+
+  - name: metrics history bad window
+    path: /api/v1/admin/metrics?window=nope
+    as: admin
+    expect_status: 400
+
+  - name: metrics history bad step
+    path: /api/v1/admin/metrics?window=1m&step=7s
+    as: admin
+    expect_status: 400
+
+  - name: transcode hardware
+    path: /api/v1/admin/transcode/hardware
+    as: admin
+    expect_status: 200
+
+  - name: admin fs library root
+    path: /api/v1/admin/fs?path={rundir}/lib
+    as: admin
+    expect_status: 200
+
+  - name: admin fs relative path
+    path: /api/v1/admin/fs?path=relative/dir
+    as: admin
+    expect_status: 400
+
+  - name: admin fs unknown path
+    path: /api/v1/admin/fs?path={rundir}/no-such-dir
+    as: admin
+    expect_status: 404
+
+  # --- progress -------------------------------------------------------------
+  - name: progress get absent
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    expect_status: 404
+
+  - name: progress put
+    method: PUT
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    json: {position_ms: 600000, duration_ms: 7200000, file_id: "{file_batman}"}
+    expect_status: 200
+
+  - name: progress get
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    expect_status: 200
+
+  - name: continue watching
+    path: /api/v1/continue-watching
+    as: admin
+    expect_status: 200
+
+  - name: playback reports the resume position
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: admin
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+      client_name: parity-resume
+    expect_status: 200
+    check: [{path: resume_position_ms, equals: 600000}]
+
+  - name: progress put watched
+    method: PUT
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    json: {position_ms: 7000000, duration_ms: 7200000, watched: true}
+    expect_status: 200
+
+  - name: continue watching after watched
+    path: /api/v1/continue-watching
+    as: admin
+    expect_status: 200
+
+  - name: progress put bad body
+    method: PUT
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    json: {position_ms: -1, duration_ms: 7200000}
+    expect_status: 400
+
+  - name: progress put episode
+    method: PUT
+    path: /api/v1/items/{episode_1}/progress
+    as: admin
+    json: {position_ms: 30000, duration_ms: 12000, file_id: "{file_episode}"}
+    expect_status: 400
+
+  - name: progress put episode valid
+    method: PUT
+    path: /api/v1/items/{episode_1}/progress
+    as: admin
+    json: {position_ms: 6000, duration_ms: 12000, file_id: "{file_episode}"}
+    expect_status: 200
+
+  - name: series progress after episode
+    path: /api/v1/series/{series_breaking_bad}/progress
+    as: admin
+    expect_status: 200
+
+  - name: progress delete
+    method: DELETE
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    expect_status: 204
+
+  - name: progress get after delete
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    expect_status: 404
+
+  - name: progress delete absent
+    method: DELETE
+    path: /api/v1/items/{movie_batman}/progress
+    as: admin
+    expect_status: 204
+
+  # --- preferences ----------------------------------------------------------
+  - name: preference absent
+    path: /api/v1/me/preferences/subtitle-style
+    as: admin
+    expect_status: 404
+
+  - name: preference put
+    method: PUT
+    path: /api/v1/me/preferences/subtitle-style
+    as: admin
+    json: {value: {version: 1, font_size: 22, colour: "#ffcc00"}}
+    expect_status: 200
+
+  - name: preference get
+    path: /api/v1/me/preferences/subtitle-style
+    as: admin
+    expect_status: 200
+
+  - name: preference put unknown key
+    method: PUT
+    path: /api/v1/me/preferences/no-such-preference
+    as: admin
+    json: {value: {a: 1}}
+    expect_status: 404
+
+  - name: preference delete
+    method: DELETE
+    path: /api/v1/me/preferences/subtitle-style
+    as: admin
+    expect_status: 204
+
+  - name: preference get after delete
+    path: /api/v1/me/preferences/subtitle-style
+    as: admin
+    expect_status: 404
+
+  - name: user settings
+    path: /api/v1/me/settings
+    as: admin
+    expect_status: 200
+
+  # --- shortcuts ------------------------------------------------------------
+  - name: shortcuts empty
+    canonical_sort: name
+    path: /api/v1/me/shortcuts
+    as: admin
+    expect_status: 200
+    check: [{path: items, equals: []}]
+
+  - name: shortcut create
+    method: POST
+    path: /api/v1/me/shortcuts
+    as: admin
+    json:
+      name: Action movies
+      filter: {kind: movie, genre: Action}
+      pinned: false
+      position: 0
+    expect_status: 201
+    save: {shortcut_id: "json:id"}
+
+  - name: shortcut create bad name
+    method: POST
+    path: /api/v1/me/shortcuts
+    as: admin
+    json: {name: ""}
+    expect_status: 400
+
+  - name: shortcut patch unknown
+    method: PATCH
+    path: /api/v1/me/shortcuts/00000000-0000-4000-8000-000000000000
+    as: admin
+    json: {pinned: true}
+    expect_status: 404
+
+  - name: shortcut patch
+    method: PATCH
+    path: /api/v1/me/shortcuts/{shortcut_id}
+    as: admin
+    json: {pinned: true, position: 3}
+    expect_status: 200
+
+  - name: shortcuts list
+    canonical_sort: name
+    path: /api/v1/me/shortcuts
+    as: admin
+    expect_status: 200
+
+  - name: shortcut delete
+    method: DELETE
+    path: /api/v1/me/shortcuts/{shortcut_id}
+    as: admin
+    expect_status: 204
+
+  - name: shortcut delete absent
+    method: DELETE
+    path: /api/v1/me/shortcuts/{shortcut_id}
+    as: admin
+    expect_status: 404
+
+  # --- users, roles and grants ---------------------------------------------
+  - name: users list
+    canonical_sort: username
+    path: /api/v1/admin/users
+    as: admin
+    expect_status: 200
+
+  - name: create viewer
+    method: POST
+    path: /api/v1/admin/users
+    as: admin
+    json: {username: viewer, display_name: Viewer, password: viewer-password-1, is_admin: false}
+    expect_status: 201
+    save: {user_viewer: "json:id"}
+
+  - name: create viewer duplicate
+    method: POST
+    path: /api/v1/admin/users
+    as: admin
+    json: {username: viewer, display_name: Viewer, password: viewer-password-1}
+    expect_status: 409
+
+  - name: create user bad password
+    method: POST
+    path: /api/v1/admin/users
+    as: admin
+    json: {username: weak, password: short}
+    expect_status: 400
+
+  - name: users page 1
+    canonical_sort: username
+    path: /api/v1/admin/users?limit=1
+    as: admin
+    expect_status: 200
+    save: {cursor_users: "json:next_cursor"}
+
+  - name: users page 2
+    canonical_sort: username
+    path: /api/v1/admin/users?limit=1&cursor={cursor_users}
+    as: admin
+    expect_status: 200
+    check: [{path: next_cursor, is_null: true}]
+
+  - name: users bad limit
+    path: /api/v1/admin/users?limit=0
+    as: admin
+    expect_status: 400
+
+  - name: users bad cursor
+    path: /api/v1/admin/users?cursor=!!notbase64
+    as: admin
+    expect_status: 400
+
+  - name: user detail
+    path: /api/v1/admin/users/{user_viewer}
+    as: admin
+    expect_status: 200
+
+  - name: user detail unknown
+    path: /api/v1/admin/users/00000000-0000-4000-8000-000000000000
+    as: admin
+    expect_status: 404
+
+  - name: user patch
+    method: PATCH
+    path: /api/v1/admin/users/{user_viewer}
+    as: admin
+    json: {display_name: Viewer One}
+    expect_status: 200
+
+  - name: user patch duplicate name
+    method: PATCH
+    path: /api/v1/admin/users/{user_viewer}
+    as: admin
+    json: {username: admin}
+    expect_status: 400
+
+  - name: roles list
+    canonical_sort: name
+    path: /api/v1/admin/roles
+    as: admin
+    expect_status: 200
+
+  - name: create role
+    method: POST
+    path: /api/v1/admin/roles
+    as: admin
+    json: {name: viewers}
+    expect_status: 201
+    save: {role_viewers: "json:id"}
+
+  - name: create role duplicate
+    method: POST
+    path: /api/v1/admin/roles
+    as: admin
+    json: {name: viewers}
+    expect_status: 409
+
+  - name: rename role
+    method: PATCH
+    path: /api/v1/admin/roles/{role_viewers}
+    as: admin
+    json: {name: viewers-renamed}
+    expect_status: 200
+
+  - name: user roles
+    path: /api/v1/admin/users/{user_viewer}/roles
+    as: admin
+    expect_status: 200
+
+  - name: set user roles
+    method: PUT
+    path: /api/v1/admin/users/{user_viewer}/roles
+    as: admin
+    json: {role_ids: ["{role_viewers}"]}
+    expect_status: 200
+
+  - name: user roles after grant
+    path: /api/v1/admin/users/{user_viewer}/roles
+    as: admin
+    expect_status: 200
+
+  - name: library access
+    path: /api/v1/admin/libraries/{lib_movies}/access
+    as: admin
+    expect_status: 200
+
+  - name: set library access
+    method: PUT
+    path: /api/v1/admin/libraries/{lib_movies}/access
+    as: admin
+    json: {role_ids: ["{role_viewers}"], user_ids: []}
+    expect_status: 200
+
+  - name: library access after grant
+    path: /api/v1/admin/libraries/{lib_movies}/access
+    as: admin
+    expect_status: 200
+
+  - name: library access unknown library
+    path: /api/v1/admin/libraries/00000000-0000-4000-8000-000000000000/access
+    as: admin
+    expect_status: 404
+
+  # --- the plain user -------------------------------------------------------
+  - name: viewer sign in
+    method: POST
+    path: /api/v1/auth/login
+    as: anon
+    json: {username: viewer, password: viewer-password-1}
+    expect_status: 200
+    save: {user_token: "json:token"}
+
+  - name: viewer sign in wrong password
+    method: POST
+    path: /api/v1/auth/login
+    as: anon
+    json: {username: viewer, password: wrong-password}
+    expect_status: 401
+
+  - name: viewer me
+    path: /api/v1/auth/me
+    as: user
+    expect_status: 200
+
+  - name: viewer libraries
+    canonical_sort: name
+    path: /api/v1/libraries
+    as: user
+    expect_status: 200
+
+  - name: viewer sees granted library
+    path: /api/v1/libraries/{lib_movies}
+    as: user
+    expect_status: 200
+    # Go bug at a95712f: catalog.libraryCounts appends WHERE without db.Rebind,
+    # so Postgres rejects it and answers 500. The Postgres recording keeps that.
+    expect_status_db: {sqlite: 200, postgres: 500}
+
+  - name: viewer cannot see other library
+    path: /api/v1/libraries/{lib_shows}
+    as: user
+    expect_status: 404
+
+  - name: viewer cannot list other library titles
+    path: /api/v1/libraries/{lib_shows}/titles
+    as: user
+    expect_status: 404
+
+  - name: viewer titles
+    canonical_sort: title
+    path: /api/v1/titles
+    as: user
+    expect_status: 200
+
+  - name: viewer movie
+    path: /api/v1/movies/{movie_batman}
+    as: user
+    expect_status: 200
+
+  - name: viewer cannot see series
+    path: /api/v1/series/{series_breaking_bad}
+    as: user
+    expect_status: 404
+
+  - name: viewer search
+    canonical_sort: title
+    path: /api/v1/search?q=batman
+    as: user
+    expect_status: 200
+
+  - name: viewer online search
+    canonical_sort: title
+    path: /api/v1/search/online?q=dune
+    as: user
+    expect_status: 200
+
+  - name: viewer controls
+    canonical_sort: title
+    path: /api/v1/rows/just_added
+    as: user
+    expect_status: 200
+
+  - name: viewer image
+    path: /images/movies/{movie_batman}/poster
+    as: user
+    expect_status: 200
+
+  - name: viewer cannot see series image
+    path: /images/series/{series_breaking_bad}/poster
+    as: user
+    expect_status: 404
+
+  - name: viewer progress put
+    method: PUT
+    path: /api/v1/items/{movie_batman}/progress
+    as: user
+    json: {position_ms: 1000, duration_ms: 7200000}
+    expect_status: 200
+
+  - name: viewer continue watching
+    path: /api/v1/continue-watching
+    as: user
+    expect_status: 200
+
+  - name: viewer playback
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: user
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+      client_name: parity-viewer
+    expect_status: 200
+
+  - name: viewer cannot play hidden item
+    method: POST
+    path: /api/v1/items/{episode_1}/playback
+    as: user
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+    expect_status: 404
+
+  - name: viewer preferences
+    path: /api/v1/me/settings
+    as: user
+    expect_status: 200
+
+  - name: viewer shortcuts
+    canonical_sort: name
+    path: /api/v1/me/shortcuts
+    as: user
+    expect_status: 200
+
+  - name: viewer dashboard forbidden
+    path: /api/v1/admin/dashboard
+    as: user
+    expect_status: 403
+
+  - name: viewer config forbidden
+    path: /api/v1/admin/config
+    as: user
+    expect_status: 403
+
+  - name: viewer config patch forbidden
+    method: PATCH
+    path: /api/v1/admin/config
+    as: user
+    json: {MOSS_SERVER_NAME: nope}
+    expect_status: 403
+
+  - name: viewer users forbidden
+    path: /api/v1/admin/users
+    as: user
+    expect_status: 403
+
+  - name: viewer create user forbidden
+    method: POST
+    path: /api/v1/admin/users
+    as: user
+    json: {username: sneaky, password: sneaky-password-1}
+    expect_status: 403
+
+  - name: viewer roles forbidden
+    path: /api/v1/admin/roles
+    as: user
+    expect_status: 403
+
+  - name: viewer jobs forbidden
+    path: /api/v1/jobs
+    as: user
+    expect_status: 403
+
+  - name: viewer queue forbidden
+    path: /api/v1/admin/queue
+    as: user
+    expect_status: 403
+
+  - name: viewer activity forbidden
+    path: /api/v1/activity
+    as: user
+    expect_status: 403
+
+  - name: viewer streams forbidden
+    path: /api/v1/admin/streams
+    as: user
+    expect_status: 403
+
+  - name: viewer hardware forbidden
+    path: /api/v1/admin/transcode/hardware
+    as: user
+    expect_status: 403
+
+  - name: viewer fs forbidden
+    path: /api/v1/admin/fs?path=/
+    as: user
+    expect_status: 403
+
+  - name: viewer metrics history forbidden
+    path: /api/v1/admin/metrics
+    as: user
+    expect_status: 403
+
+  - name: viewer reindex forbidden
+    method: POST
+    path: /api/v1/admin/search/reindex
+    as: user
+    expect_status: 403
+
+  - name: viewer admin search forbidden
+    path: /api/v1/admin/search?q=a
+    as: user
+    expect_status: 403
+
+  - name: viewer create library forbidden
+    method: POST
+    path: /api/v1/libraries
+    as: user
+    json: {name: Sneaky, kind: movies, root_path: "{rundir}/lib/movies"}
+    expect_status: 403
+
+  - name: viewer scan forbidden
+    method: POST
+    path: /api/v1/libraries/{lib_movies}/scan
+    as: user
+    expect_status: 403
+
+  - name: viewer library files forbidden
+    path: /api/v1/libraries/{lib_movies}/files
+    as: user
+    expect_status: 403
+
+  - name: viewer delete library forbidden
+    method: DELETE
+    path: /api/v1/libraries/{lib_movies}
+    as: user
+    expect_status: 403
+
+  - name: viewer library access forbidden
+    path: /api/v1/admin/libraries/{lib_movies}/access
+    as: user
+    expect_status: 403
+
+  - name: viewer openapi forbidden
+    path: /openapi.yaml
+    as: user
+    expect_status: 403
+
+  # The startup changes job must be settled here too (the scrape counts its
+  # task), so wait on the job list rather than relying on the earlier scrape.
+  - name: wait for the startup metadata changes job
+    wait_jobs: {kind: metadata, key: "changes:tmdb", timeout_s: 60}
+    as: admin
+
+  - name: viewer metrics scrape
+    path: /metrics
+    as: user
+    expect_status: 200
+    normalize: prometheus
+
+  # --- signed out again -----------------------------------------------------
+  - name: logout
+    method: POST
+    path: /api/v1/auth/logout
+    as: user
+    expect_status: 204
+
+  - name: me after logout
+    path: /api/v1/auth/me
+    as: anon
+    expect_status: 401
+
+  - name: logout signed out
+    method: POST
+    path: /api/v1/auth/logout
+    as: anon
+    expect_status: 204
+
+  # --- signed out: every gated route answers 401 ---------------------------
+  - name: signed out libraries
+    path: /api/v1/libraries
+    as: anon
+    expect_status: 401
+
+  - name: signed out titles
+    path: /api/v1/titles
+    as: anon
+    expect_status: 401
+
+  - name: signed out search
+    path: /api/v1/search?q=batman
+    as: anon
+    expect_status: 401
+
+  - name: signed out jobs
+    path: /api/v1/jobs
+    as: anon
+    expect_status: 401
+
+  - name: signed out dashboard
+    path: /api/v1/admin/dashboard
+    as: anon
+    expect_status: 401
+
+  - name: signed out users
+    path: /api/v1/admin/users
+    as: anon
+    expect_status: 401
+
+  - name: signed out config
+    path: /api/v1/admin/config
+    as: anon
+    expect_status: 401
+
+  - name: signed out queue
+    path: /api/v1/admin/queue
+    as: anon
+    expect_status: 401
+
+  - name: signed out activity
+    path: /api/v1/activity
+    as: anon
+    expect_status: 401
+
+  - name: signed out preferences
+    path: /api/v1/me/preferences/subtitle-style
+    as: anon
+    expect_status: 401
+
+  - name: signed out settings
+    path: /api/v1/me/settings
+    as: anon
+    expect_status: 401
+
+  - name: signed out shortcuts
+    path: /api/v1/me/shortcuts
+    as: anon
+    expect_status: 401
+
+  - name: signed out continue watching
+    path: /api/v1/continue-watching
+    as: anon
+    expect_status: 401
+
+  - name: signed out progress
+    path: /api/v1/items/{movie_batman}/progress
+    as: anon
+    expect_status: 401
+
+  - name: signed out image
+    path: /images/movies/{movie_batman}/poster
+    as: anon
+    expect_status: 401
+
+  - name: signed out playback
+    method: POST
+    path: /api/v1/items/{movie_batman}/playback
+    as: anon
+    json:
+      profile: {protocols: [hls], packagers: [fmp4], video_codecs: [h264], audio_codecs: [aac]}
+    expect_status: 401
+
+  - name: signed out library files
+    path: /api/v1/libraries/{lib_movies}/files
+    as: anon
+    expect_status: 401
+
+  - name: signed out scan
+    method: POST
+    path: /api/v1/libraries/{lib_movies}/scan
+    as: anon
+    expect_status: 401
+
+  - name: signed out roles
+    path: /api/v1/admin/roles
+    as: anon
+    expect_status: 401
+
+  - name: signed out metadata
+    path: /api/v1/metadata/{metadata_amelie}
+    as: anon
+    expect_status: 401
+
+  # --- password change, role cleanup, library deletion ---------------------
+  - name: password wrong current
+    method: POST
+    path: /api/v1/auth/password
+    as: admin
+    json: {current_password: not-the-password, new_password: admin-password-2}
+    expect_status: 401
+
+  - name: password too short
+    method: POST
+    path: /api/v1/auth/password
+    as: admin
+    json: {current_password: parity-admin-password, new_password: short}
+    expect_status: 400
+
+  - name: password change
+    method: POST
+    path: /api/v1/auth/password
+    as: admin
+    json: {current_password: parity-admin-password, new_password: admin-password-2}
+    expect_status: 204
+
+  - name: sign in with new password
+    method: POST
+    path: /api/v1/auth/login
+    as: anon
+    json: {username: admin, password: admin-password-2}
+    expect_status: 200
+    save: {admin_token: "json:token"}
+
+  - name: user patch disable
+    method: PATCH
+    path: /api/v1/admin/users/{user_viewer}
+    as: admin
+    json: {disabled: true}
+    expect_status: 200
+
+  - name: disabled viewer cannot sign in
+    method: POST
+    path: /api/v1/auth/login
+    as: anon
+    json: {username: viewer, password: viewer-password-1}
+    expect_status: 401
+
+  - name: delete role
+    method: DELETE
+    path: /api/v1/admin/roles/{role_viewers}
+    as: admin
+    expect_status: 204
+
+  - name: delete role again
+    method: DELETE
+    path: /api/v1/admin/roles/{role_viewers}
+    as: admin
+    expect_status: 404
+
+  - name: delete library
+    method: DELETE
+    path: /api/v1/libraries/{lib_shows}
+    as: admin
+    expect_status: 204
+
+  - name: library deleted
+    path: /api/v1/libraries/{lib_shows}
+    as: admin
+    expect_status: 404
+
+  - name: libraries at the end
+    canonical_sort: name
+    path: /api/v1/libraries
+    as: admin
+    expect_status: 200

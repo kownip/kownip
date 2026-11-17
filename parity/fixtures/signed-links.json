@@ -1,0 +1,72 @@
+{
+ "note": "signedlink.New/IssueSession and users.hashToken from the Go oracle",
+ "signing_key": "000102030405060708090a0b0c0d0e0f101112131415161718191a1b1c1d1e1f",
+ "links": [
+  {
+   "file_id": "5f0e5c1e-6f3f-4a2e-9e0c-1234567890ab",
+   "session_id": "00112233445566778899aabbccddeeff",
+   "expires_unix": 1790000000,
+   "token": "MzY6NWYwZTVjMWUtNmYzZi00YTJlLTllMGMtMTIzNDU2Nzg5MGFiOjE3OTAwMDAwMDA6MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmbt3fAqLRdRIhwM285m-z8jf6pjza--unqxRbNrf3n-rQ"
+  },
+  {
+   "file_id": "5f0e5c1e-6f3f-4a2e-9e0c-1234567890ab",
+   "session_id": "",
+   "expires_unix": 1790000000,
+   "token": "MzY6NWYwZTVjMWUtNmYzZi00YTJlLTllMGMtMTIzNDU2Nzg5MGFiOjE3OTAwMDAwMDA6O2F3kv7kuN9KbwPEaNQ_NB-l6tBoX_G9Gm8RPJx4uoQ"
+  },
+  {
+   "file_id": "123",
+   "session_id": "42",
+   "expires_unix": 1790000001,
+   "token": "MzoxMjM6MTc5MDAwMDAwMTo0MrJo1ocgJc-0quCIklLpNDNgNmgLEMSUcek1UAAuw4KE"
+  },
+  {
+   "file_id": "file:with:colons",
+   "session_id": "session:with:colons",
+   "expires_unix": 1890000000,
+   "token": "MTY6ZmlsZTp3aXRoOmNvbG9uczoxODkwMDAwMDAwOnNlc3Npb246d2l0aDpjb2xvbnOufjeYMQZEwKp5fq5K6yFaSZbDpBMewbEVYqSUOQDO2g"
+  },
+  {
+   "file_id": "",
+   "session_id": "",
+   "expires_unix": 2000000000,
+   "token": "MDo6MjAwMDAwMDAwMDp4r5EvcnYvnEiybFt7tU_Mmq6I3F6pBKlMypIdlwFJLA"
+  }
+ ],
+ "rejects": [
+  {
+   "token": "MzY6NWYwZTVjMWUtNmYzZi00YTJlLTllMGMtMTIzNDU2Nzg5MGFiOjE3OTAwMDAwMDA6MDAxMTIyMzM0NDU1NjY3Nzg4OTlhYWJiY2NkZGVlZmbt3fAqLRdRIhwM285m-z8jf6pjza--unqxRbNrf3n-Ug",
+   "reason": "bad_signature"
+  },
+  {
+   "token": "not base64 !!",
+   "reason": "malformed"
+  },
+  {
+   "token": "c2hvcnQ",
+   "reason": "malformed"
+  },
+  {
+   "token": "NzpleHBpcmVkOjEwMDAwMDM2MDA6c_78pEzJOiuOyQaXMDjkRLIOUr9mw4PX5AG0oa6P4WzE",
+   "reason": "expired"
+  }
+ ],
+ "session_tokens": [
+  {
+   "token": "jJmfPIu_YpPMePVuy7XNF_7vAfy8lcTXRGDWOBdJm5o",
+   "sha256_hex": "a85024079700b1ece41c82142042391adebce308eaa6f59db7e3e77a363aefd5"
+  },
+  {
+   "token": "",
+   "sha256_hex": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+  },
+  {
+   "token": "0063f5f0c0e1b2a39485766778899aabbccddeeff00112233445566778899aabb",
+   "sha256_hex": "a3397dc00c9de3decdcc6c8882d9daa04b156192b540925bd8c3698cfe77236a"
+  },
+  {
+   "token": "unicode-tøken",
+   "sha256_hex": "bcb73a0ea1d77b7806409571fc83630a07f5e86c8b6b816a5f02102b491fe455"
+  }
+ ]
+}
