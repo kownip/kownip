@@ -1,0 +1,76 @@
+# Its own workspace: cargo-fuzz wants a separate lockfile and profile, and the
+# root workspace must not build a libFuzzer binary.
+[workspace]
+
+[package]
+name = "vod-fuzz"
+version = "0.0.0"
+edition = "2021"
+publish = false
+
+# `cargo fuzz` drives these; the package is excluded from the root workspace
+# because it needs a nightly toolchain and its own lockfile.
+[package.metadata]
+cargo-fuzz = true
+
+[dependencies]
+libfuzzer-sys = "0.4"
+vod = { path = ".." }
+
+[[bin]]
+name = "FuzzMP4"
+path = "fuzz_targets/fuzz_mp4.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "FuzzMKV"
+path = "fuzz_targets/fuzz_mkv.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "FuzzMKVExtra"
+path = "fuzz_targets/fuzz_mkv_extra.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "FuzzEBML"
+path = "fuzz_targets/fuzz_ebml.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "FuzzBuildASSFile"
+path = "fuzz_targets/fuzz_ass_file.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "FuzzConverters"
+path = "fuzz_targets/fuzz_converters.rs"
+test = false
+doc = false
+bench = false
+
+[[bin]]
+name = "FuzzBuildPGSFile"
+path = "fuzz_targets/fuzz_pgs_file.rs"
+test = false
+doc = false
+bench = false
+
+# A stable-toolchain smoke driver: deterministic mutations over the same seed
+# corpus and the same property functions. `cargo run --release --bin fuzz_smoke`.
+[[bin]]
+name = "fuzz_smoke"
+path = "src/bin/fuzz_smoke.rs"
+test = false
+doc = false
+bench = false
