@@ -1,5 +1,40 @@
 # vod
 
+A video-on-demand engine for serving HLS and DASH from MP4, MKV and WebM files.
+The current Rust CLI and library remux compressed frames without re-encoding;
+optional H.264/AAC transcoding is available when ffmpeg is configured. The
+original Go implementation remains the compatibility oracle while the Rust
+port is validated against it and the pinned nginx-vod-module reference.
+
+## Build and run (Rust)
+
+Install the toolchain pinned by `rust-toolchain.toml` (including rustfmt and
+clippy), then build the CLI:
+
+```bash
+cargo build --locked --release -p vod-cli
+```
+
+The executable is `target/release/vod` (the Go and Rust CLIs use the same
+`vod` command name). Run it against a media directory:
+
+```bash
+target/release/vod --help
+target/release/vod --root /srv/media --listen 127.0.0.1:8000
+```
+
+The Rust workspace gates are `make rust-build` and `make rust-check`. The
+latter requires the pinned local corpus and runs its verification before Rust
+format, lint and unit checks; it also requires the Go compatibility oracle.
+See `make -C tests help` and `tests/README.md` for reference and corpus gates. The
+corpus-dependent checks remain local because the pinned media corpus is not
+available in CI.
+
+## Go oracle and compatibility implementation
+
+The Go CLI and embeddable library below remain available as the compatibility
+oracle during the Rust port.
+
 A video-on-demand engine in Go: it serves HLS and DASH from MP4, MKV and WebM
 files by **remuxing** — the compressed frames are copied out of the source, never
 re-encoded. An optional transcode mode re-encodes to H.264/AAC HLS (MPEG-TS or
