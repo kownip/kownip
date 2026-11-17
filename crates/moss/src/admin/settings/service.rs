@@ -1,0 +1,427 @@
+//! The settings service: merges stored values, the environment and defaults,
+//! and applies changes live. Port of `internal/admin/settings/service.go`.
+
+use std::collections::{BTreeMap, HashMap};
+use std::future::Future;
+use std::pin::Pin;
+
+use serde_json::value::RawValue;
+
+use crate::gotime::Duration;
+use crate::platform::api::{self, Failure};
+use crate::platform::config::{
+    self, resolve, Config, Resolved, Setting, SettingType, SettingValue, Source,
+};
+use crate::platform::logging::Level;
+
+use super::workdir::{prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
+use super::Error;
+
+/// The applier's async return type, spelled once.
+pub type BoxFuture<'a, T> = Pin<Box<dyn Future<Output = T> + Send + 'a>>;
+
+/// Reads an environment variable, as `os.LookupEnv` does.
+pub type LookupEnv = Box<dyn Fn(&str) -> Option<String> + Send + Sync>;
+
+/// The persistence the service needs. [`super::store::Store`] implements it.
+pub trait Stored: Send + Sync {
+    /// Every stored setting, keyed by environment variable name.
+    fn all(&self) -> BoxFuture<'_, Result<BTreeMap<String, String>, Error>>;
+    /// Stores `set` and removes `remove` in one transaction.
+    fn apply(
+        &self,
+        set: BTreeMap<String, String>,
+        remove: Vec<String>,
+    ) -> BoxFuture<'_, Result<(), Error>>;
+}
+
+impl Stored for super::store::Store {
+    fn all(&self) -> BoxFuture<'_, Result<BTreeMap<String, String>, Error>> {
+        Box::pin(super::store::Store::all(self))
+    }
+
+    fn apply(
+        &self,
+        set: BTreeMap<String, String>,
+        remove: Vec<String>,
+    ) -> BoxFuture<'_, Result<(), Error>> {
+        Box::pin(async move { super::store::Store::apply(self, &set, &remove).await })
+    }
+}
+
+/// Receives a change that has already been validated and stored. Each method
+/// applies the new value without interrupting work started under the old one.
+///
+/// Go had one minimal interface plus optional ones a component satisfied to
+/// receive more; here every method has a default that ignores the change.
+pub trait Applier: Send + Sync {
+    /// The process log level.
+    fn set_log_level(&self, level: Level) {
+        let _ = level;
+    }
+    /// `MOSS_TRANSCODE_MAX_STREAMS`.
+    fn set_transcode_max_streams(&self, n: i64) {
+        let _ = n;
+    }
+    /// `MOSS_TRANSCODE_MAX_CONCURRENT`.
+    fn set_transcode_max_concurrent(&self, n: i64) {
+        let _ = n;
+    }
+    /// `MOSS_PLAYBACK_LINK_TTL`.
+    fn set_playback_link_ttl(&self, ttl: Duration) {
+        let _ = ttl;
+    }
+    /// A playback default: the track and resume settings.
+    fn set_playback_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
+    /// A server or library default.
+    fn set_server_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
+    /// A task scheduler setting: lane sizes, aging, retention, the TMDB
+    /// limiter.
+    fn set_task_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
+    /// A `MOSS_SEARCH_*` setting.
+    fn set_search_setting(&self, key: &str, value: &SettingValue) {
+        let _ = (key, value);
+    }
+    /// The five hardware acceleration settings in effect, after one patch
+    /// changed any of them. Streams that start afterwards use them.
+    fn set_hardware(&self, settings: HardwareSettings) {
+        let _ = settings;
+    }
+}
+
+/// The five hardware acceleration settings in effect.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct HardwareSettings {
+    /// `MOSS_HWACCEL`.
+    pub mode: String,
+    /// `MOSS_HWACCEL_DEVICE`.
+    pub device: String,
+    /// `MOSS_HWACCEL_DECODE`.
+    pub decode: String,
+    /// `MOSS_HWACCEL_MAX_SESSIONS`.
+    pub max_sessions: i64,
+    /// `MOSS_HWACCEL_PREFER`.
+    pub prefer: String,
+}
+
+/// The process facts the service needs beyond the configuration.
+#[derive(Default)]
+pub struct Options {
+    /// The transcode work dir the process started with, after stored values. A
+    /// different value in effect means a restart is required.
+    pub running_work_dir: String,
+    /// The stored work dir that boot found unusable and ignored. Until it is
+    /// changed, the settings report the environment or default value in its
+    /// place.
+    pub ignored_work_dir: String,
+    /// The library roots the work dir must stay out of. `None` means there are
+    /// no libraries to check against.
+    pub libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
+}
+
+/// Merges stored values, the environment and defaults, and applies changes
+/// live.
+pub struct Service {
+    cfg: Config,
+    store: std::sync::Arc<dyn Stored>,
+    applier: Option<std::sync::Arc<dyn Applier>>,
+    lookup_env: LookupEnv,
+    running_work_dir: String,
+    ignored_work_dir: String,
+    libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
+    /// Serialises patches so a later one sees the earlier one.
+    mu: tokio::sync::Mutex<()>,
+}
+
+impl Service {
+    /// Builds the service over `cfg`, the configuration `load` built from the
+    /// environment and defaults (before any stored values), and `store`.
+    pub fn new(
+        cfg: Config,
+        store: std::sync::Arc<dyn Stored>,
+        applier: Option<std::sync::Arc<dyn Applier>>,
+        opts: Options,
+    ) -> Service {
+        Service {
+            cfg,
+            store,
+            applier,
+            lookup_env: Box::new(|key| std::env::var(key).ok()),
+            running_work_dir: opts.running_work_dir,
+            ignored_work_dir: opts.ignored_work_dir,
+            libraries: opts.libraries,
+            mu: tokio::sync::Mutex::new(()),
+        }
+    }
+
+    /// Replaces the environment lookup; tests use it to pin a layer without
+    /// touching the process environment.
+    pub fn with_env_lookup(
+        mut self,
+        lookup: impl Fn(&str) -> Option<String> + Send + Sync + 'static,
+    ) -> Service {
+        self.lookup_env = Box::new(lookup);
+        self
+    }
+
+    /// Every setting with the value in effect and its source.
+    pub async fn get(&self) -> Result<Vec<Resolved>, Failure> {
+        let _guard = self.mu.lock().await;
+        self.get_locked().await
+    }
+
+    async fn get_locked(&self) -> Result<Vec<Resolved>, Failure> {
+        let mut stored = self.store.all().await.map_err(Failure::internal)?;
+        if stored.get(WORK_DIR_KEY).map(String::as_str) == Some(self.ignored_work_dir.as_str()) {
+            stored.remove(WORK_DIR_KEY);
+        }
+        let stored: HashMap<String, String> = stored.into_iter().collect();
+        let lookup = &self.lookup_env;
+        let mut resolved = resolve(&self.cfg, &stored, |key| lookup(key))
+            .map_err(|e| Failure::internal(Error::new(format!("settings: resolve: {e}"))))?;
+        for item in &mut resolved {
+            if item.key() == WORK_DIR_KEY {
+                item.restart_required = !same_path(item.value.text(), &self.running_work_dir);
+            }
+        }
+        Ok(resolved)
+    }
+
+    /// Validates every key and value, stores the whole patch in one
+    /// transaction, then applies each changed setting live. Nothing is stored
+    /// or applied when any part is rejected.
+    pub async fn patch(
+        &self,
+        patch: BTreeMap<String, Box<RawValue>>,
+    ) -> Result<Vec<Resolved>, Failure> {
+        let _guard = self.mu.lock().await;
+
+        if patch.is_empty() {
+            return Err(Failure::Api(
+                api::bad_request("invalid_setting", "at least one setting is required")
+                    .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
+            ));
+        }
+
+        let mut changes = Vec::with_capacity(patch.len());
+        for (key, raw) in &patch {
+            let Some(setting) = config::lookup_setting(key) else {
+                return Err(not_writable(key));
+            };
+            if !setting.writable {
+                return Err(not_writable(key));
+            }
+            if patch.contains_key(&setting.key) && *key != setting.key {
+                return Err(Failure::Api(
+                    api::bad_request(
+                        "invalid_setting",
+                        format!("{key} and {} name the same setting", setting.key),
+                    )
+                    .with_details(serde_json::json!({ "key": key })),
+                ));
+            }
+            let mut change = parse_change(&setting, raw)?;
+            if setting.key == WORK_DIR_KEY && !change.remove {
+                let raw_value = change
+                    .value
+                    .as_ref()
+                    .map(|value| value.text().to_string())
+                    .unwrap_or_default();
+                let resolved = self.check_work_dir(&raw_value).await?;
+                change.value = Some(SettingValue::Text(resolved));
+            }
+            changes.push(change);
+        }
+
+        let mut set: BTreeMap<String, String> = BTreeMap::new();
+        let mut remove: Vec<String> = Vec::new();
+        for change in &changes {
+            if change.remove {
+                remove.push(change.key.clone());
+                continue;
+            }
+            if let Some(value) = &change.value {
+                set.insert(change.key.clone(), change.setting.format(value));
+            }
+        }
+        self.store
+            .apply(set, remove)
+            .await
+            .map_err(|e| Failure::internal(Error::new(format!("settings: patch: {e}"))))?;
+
+        // Read the result back so a reset reports the environment or default it
+        // fell back to, and each change applies the value in effect.
+        let resolved = self.get_locked().await?;
+        let by_key: HashMap<&str, &Resolved> = resolved.iter().map(|r| (r.key(), r)).collect();
+        let mut hardware = false;
+        for change in &changes {
+            if let Some(r) = by_key.get(change.key.as_str()) {
+                self.apply(r);
+                hardware = hardware || change.key.starts_with("MOSS_HWACCEL");
+            }
+        }
+        // The hardware settings go to vod together: a new device re-probes, and
+        // one call per patch means one probe whatever the number of keys.
+        if hardware {
+            if let Some(applier) = &self.applier {
+                let text = |key: &str| {
+                    by_key
+                        .get(key)
+                        .map(|r| r.value.text().to_string())
+                        .unwrap_or_default()
+                };
+                let integer = |key: &str| by_key.get(key).map(|r| r.value.integer()).unwrap_or(0);
+                applier.set_hardware(HardwareSettings {
+                    mode: text("MOSS_HWACCEL"),
+                    device: text("MOSS_HWACCEL_DEVICE"),
+                    decode: text("MOSS_HWACCEL_DECODE"),
+                    max_sessions: integer("MOSS_HWACCEL_MAX_SESSIONS"),
+                    prefer: text("MOSS_HWACCEL_PREFER"),
+                });
+            }
+        }
+        Ok(resolved)
+    }
+
+    /// Validates a new work dir and returns its resolved path, the one that is
+    /// stored. Nothing is stored when it returns an error.
+    async fn check_work_dir(&self, raw: &str) -> Result<String, Failure> {
+        let roots = self.library_roots().await?;
+        match prepare_work_dir(raw, &roots, &self.running_work_dir, false) {
+            Ok((resolved, _created)) => Ok(resolved),
+            Err(reason) => Err(Failure::Api(invalid_value(WORK_DIR_KEY, &reason))),
+        }
+    }
+
+    async fn library_roots(&self) -> Result<Vec<String>, Failure> {
+        let Some(libraries) = &self.libraries else {
+            return Ok(Vec::new());
+        };
+        libraries
+            .root_paths()
+            .await
+            .map_err(|e| Failure::internal(Error::new(format!("settings: library roots: {e}"))))
+    }
+
+    /// Sends one effective value to the live components. It runs after the
+    /// store committed, so the API and the process agree. The transcode work
+    /// dir has no case: vod takes it when its engine is built.
+    fn apply(&self, r: &Resolved) {
+        let Some(applier) = &self.applier else {
+            return;
+        };
+        match r.key() {
+            "MOSS_LOG_LEVEL" => applier.set_log_level(Level::parse(r.value.text())),
+            "MOSS_TRANSCODE_MAX_STREAMS" => applier.set_transcode_max_streams(r.value.integer()),
+            "MOSS_TRANSCODE_MAX_CONCURRENT" => {
+                applier.set_transcode_max_concurrent(r.value.integer())
+            }
+            "MOSS_PLAYBACK_LINK_TTL" => {
+                if let Ok(d) = Duration::parse(r.value.text()) {
+                    applier.set_playback_link_ttl(d);
+                }
+            }
+            "MOSS_SUBTITLE_DEFAULT_LANGUAGE"
+            | "MOSS_SUBTITLE_DEFAULT_MODE"
+            | "MOSS_AUDIO_DEFAULT_LANGUAGE"
+            | "MOSS_AUDIO_USE_DEFAULT_TRACK"
+            | "MOSS_RESUME_MIN_PERCENT"
+            | "MOSS_RESUME_MAX_PERCENT" => applier.set_playback_setting(r.key(), &r.value),
+            "MOSS_SERVER_NAME" | "MOSS_LIBRARY_SCAN_INTERVAL" => {
+                applier.set_server_setting(r.key(), &r.value)
+            }
+            "MOSS_TASK_WORKERS"
+            | "MOSS_TASK_DISK_SLOTS"
+            | "MOSS_TASK_CPU_SLOTS"
+            | "MOSS_TASK_TMDB_SLOTS"
+            | "MOSS_TASK_AGE_AFTER"
+            | "MOSS_JOB_KEEP"
+            | "MOSS_JOB_MAX_AGE"
+            | "MOSS_JOB_LOG_MAX_AGE"
+            | "MOSS_TMDB_RATE"
+            | "MOSS_TMDB_BURST"
+            | "MOSS_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),
+            key if key.starts_with("MOSS_SEARCH_") => applier.set_search_setting(r.key(), &r.value),
+            _ => {}
+        }
+    }
+}
+
+fn not_writable(key: &str) -> Failure {
+    Failure::Api(
+        api::bad_request(
+            "invalid_setting",
+            format!("{key} is not a writable setting"),
+        )
+        .with_details(serde_json::json!({ "key": key })),
+    )
+}
+
+/// One validated patch entry.
+struct Change {
+    key: String,
+    setting: Setting,
+    value: Option<SettingValue>,
+    remove: bool,
+}
+
+/// Validates one patch entry. A JSON null resets the key.
+fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
+    let text = raw.get().trim();
+    if text == "null" {
+        return Ok(Change {
+            key: setting.key.clone(),
+            setting: setting.clone(),
+            value: None,
+            remove: true,
+        });
+    }
+    let value: serde_json::Value = serde_json::from_str(text).map_err(|e| {
+        Failure::internal(Error::new(format!("settings: decode {}: {e}", setting.key)))
+    })?;
+    let parsed = match setting.setting_type {
+        SettingType::Integer => {
+            let Some(n) = value.as_i64() else {
+                return Err(Failure::Api(invalid_value(
+                    &setting.key,
+                    "must be an integer",
+                )));
+            };
+            setting.parse(&n.to_string())
+        }
+        _ => {
+            let Some(text) = value.as_str() else {
+                return Err(Failure::Api(invalid_value(
+                    &setting.key,
+                    "must be a string",
+                )));
+            };
+            setting.parse(text)
+        }
+    };
+    match parsed {
+        Ok(value) => Ok(Change {
+            key: setting.key.clone(),
+            setting: setting.clone(),
+            value: Some(value),
+            remove: false,
+        }),
+        Err(e) => Err(Failure::Api(invalid_value(&setting.key, e.message()))),
+    }
+}
+
+fn invalid_value(key: &str, reason: &str) -> api::Error {
+    api::bad_request("invalid_value", format!("{key}: {reason}"))
+        .with_details(serde_json::json!({ "key": key, "reason": reason }))
+}
+
+/// The layer an effective value came from, for tests.
+pub fn source_of(resolved: &[Resolved], key: &str) -> Option<Source> {
+    resolved.iter().find(|r| r.key() == key).map(|r| r.source)
+}

@@ -1,0 +1,16 @@
+//! The admin portal's API. Port of `internal/admin`.
+
+#[cfg(test)]
+mod admin_tests;
+
+pub mod accessadmin;
+pub mod adminsearch;
+pub mod dashboard;
+pub mod fs;
+pub mod hardware;
+pub mod jobsapi;
+pub mod metricshistory;
+pub mod peer;
+pub mod settings;
+pub mod streams;
+pub mod useradmin;

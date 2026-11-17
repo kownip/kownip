@@ -1,0 +1,135 @@
+//! The stub's own tests: ports of `stub_test.go` and `variant_test.go`.
+
+use std::sync::Arc;
+
+use crate::catalog::metadata::tmdb::{Client, Config};
+use crate::catalog::metadata::{Provider, Query, SeriesProvider};
+use crate::platform::secrets::Secret;
+
+use super::Server;
+
+/// The stub must answer moss's own TMDB client the way TMDB does.
+#[tokio::test]
+async fn client_against_stub() {
+    let stub = Server::start(Vec::new()).await;
+    let client = Arc::new(
+        Client::new(Config {
+            api_key: Secret::new("stub-key"),
+            base_url: stub.url().to_string(),
+            ..Config::default()
+        })
+        .expect("client"),
+    );
+
+    let candidates = Provider::search_movie(
+        &*client,
+        &Query {
+            title: "amelie".to_string(),
+            year: 0,
+        },
+    )
+    .await
+    .expect("search amelie");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].external_id, "194");
+    assert_eq!(candidates[0].year, 2001);
+
+    let candidates = Provider::search_movie(
+        &*client,
+        &Query {
+            title: "dune".to_string(),
+            year: 2021,
+        },
+    )
+    .await
+    .expect("search dune");
+    assert_eq!(candidates.len(), 1);
+    assert_eq!(candidates[0].external_id, "438631");
+
+    let info = Provider::movie(&*client, "194").await.expect("movie");
+    assert_eq!(info.title, "Amélie");
+    assert_eq!(info.original_title, "Le Fabuleux Destin d'Amélie Poulain");
+    assert!(!info.posters.is_empty());
+    assert_eq!(info.aliases.len(), 1);
+    assert_eq!(info.aliases[0].country, "US");
+    assert_eq!(info.aliases[0].title, "Amelie from Montmartre");
+
+    let response = reqwest::get(&info.posters[0].url).await.expect("poster");
+    assert_eq!(response.status(), reqwest::StatusCode::OK);
+    assert_eq!(
+        response
+            .headers()
+            .get(reqwest::header::CONTENT_TYPE)
+            .and_then(|value| value.to_str().ok()),
+        Some("image/png")
+    );
+
+    let series = SeriesProvider::search_series(
+        &*client,
+        &Query {
+            title: "breaking bad".to_string(),
+            year: 0,
+        },
+    )
+    .await
+    .expect("search series");
+    assert_eq!(series.len(), 1);
+    assert_eq!(series[0].external_id, "1396");
+
+    let season = SeriesProvider::season(&*client, "1396", 1)
+        .await
+        .expect("season");
+    assert_eq!(season.episodes.len(), 3);
+    assert_eq!(season.episodes[1].title, "Cat's in the Bag...");
+
+    assert!(Provider::movie(&*client, "999999").await.is_err());
+    assert_eq!(stub.calls("/search/movie"), 2);
+    stub.close();
+}
+
+#[tokio::test]
+async fn poster_variant_control() {
+    let stub = Server::start(Vec::new()).await;
+    let root = stub.url().trim_end_matches("/3").to_string();
+    let poster = |root: String| async move {
+        let bytes = reqwest::get(format!("{root}/3/movie/268"))
+            .await
+            .expect("movie")
+            .bytes()
+            .await
+            .expect("bytes");
+        let body: serde_json::Value = serde_json::from_slice(&bytes).expect("json");
+        body["images"]["posters"][0]["file_path"]
+            .as_str()
+            .expect("poster path")
+            .to_string()
+    };
+    let a = poster(root.clone()).await;
+    let response = reqwest::Client::new()
+        .put(format!("{root}/3/__stub/poster/movie/268"))
+        .body(r#"{"variant":"b"}"#)
+        .send()
+        .await
+        .expect("variant");
+    assert_eq!(response.status(), reqwest::StatusCode::NO_CONTENT);
+    let b = poster(root.clone()).await;
+    assert_ne!(a, b, "poster path did not change");
+
+    let image = |path: String| {
+        let root = root.clone();
+        async move {
+            reqwest::get(format!("{root}/t/p/w500{path}"))
+                .await
+                .expect("image")
+                .bytes()
+                .await
+                .expect("bytes")
+        }
+    };
+    assert_ne!(
+        image(a).await,
+        image(b).await,
+        "poster bytes did not change"
+    );
+    stub.close();
+}

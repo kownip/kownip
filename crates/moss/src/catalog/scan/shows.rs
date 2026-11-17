@@ -1,0 +1,146 @@
+//! Resolving a shows library's files to series, seasons and episodes during one
+//! scan. Port of `internal/catalog/scan/shows.go`.
+
+use std::collections::HashMap;
+
+use super::parse::{parse_show, sort_title};
+use super::{Owner, ParsedShow};
+use crate::catalog::{self, Store};
+
+/// Resolves the series, seasons and episodes of a shows library during one
+/// scan, caching what it finds or creates.
+pub(crate) struct ShowIndex {
+    store: std::sync::Arc<Store>,
+    library_id: String,
+    series: HashMap<String, String>,
+    seasons: HashMap<String, String>,
+    episodes: HashMap<String, String>,
+    /// The series this index created, for the metadata hand-off.
+    pub(crate) created: Vec<String>,
+}
+
+impl ShowIndex {
+    /// A resolver for `library_id`.
+    pub(crate) fn new(store: std::sync::Arc<Store>, library_id: &str) -> ShowIndex {
+        ShowIndex {
+            store,
+            library_id: library_id.to_string(),
+            series: HashMap::new(),
+            seasons: HashMap::new(),
+            episodes: HashMap::new(),
+            created: Vec::new(),
+        }
+    }
+
+    /// The records for the file at `rel`; `None` for a file with no episode
+    /// marker or no determinable series title. A multi-episode file belongs to
+    /// its first episode.
+    pub(crate) async fn owner_for(&mut self, rel: &str) -> catalog::Result<Option<Owner>> {
+        let parsed = parse_show(rel);
+        if parsed.episodes.is_empty() || parsed.title.is_empty() {
+            return Ok(None);
+        }
+        let series_id = self.series_for(&parsed).await?;
+        let mut first = Owner::default();
+        for (i, reference) in parsed.episodes.iter().enumerate() {
+            let season_id = self.season_for(&series_id, reference.season).await?;
+            let episode_id = self
+                .episode_for(&series_id, &season_id, reference.number)
+                .await?;
+            if i == 0 {
+                first = Owner {
+                    kind: crate::catalog::OWNER_EPISODE.to_string(),
+                    id: episode_id,
+                    edition: String::new(),
+                };
+            }
+        }
+        Ok(Some(first))
+    }
+
+    async fn series_for(&mut self, parsed: &ParsedShow) -> catalog::Result<String> {
+        let key = parsed.key();
+        if let Some(id) = self.series.get(&key) {
+            return Ok(id.clone());
+        }
+        let series = match self
+            .store
+            .find_series(&self.library_id, &parsed.title, parsed.year)
+            .await
+        {
+            Ok(series) => series,
+            Err(catalog::Error::NotFound) => {
+                let mut series = catalog::Series {
+                    library_id: self.library_id.clone(),
+                    title: parsed.title.clone(),
+                    sort_title: sort_title(&parsed.title),
+                    year: parsed.year,
+                    ..catalog::Series::default()
+                };
+                self.store.create_series(&mut series).await?;
+                self.created.push(series.id.clone());
+                series
+            }
+            Err(e) => return Err(e),
+        };
+        if series.id.is_empty() {
+            return Err(catalog::Error::Message(
+                "scan: series has no id".to_string(),
+            ));
+        }
+        self.series.insert(key, series.id.clone());
+        Ok(series.id)
+    }
+
+    async fn season_for(&mut self, series_id: &str, number: i64) -> catalog::Result<String> {
+        let key = format!("{series_id}|{number}");
+        if let Some(id) = self.seasons.get(&key) {
+            return Ok(id.clone());
+        }
+        let season = match self.store.find_season(series_id, number).await {
+            Ok(season) => season,
+            Err(catalog::Error::NotFound) => {
+                let mut season = catalog::Season {
+                    series_id: series_id.to_string(),
+                    number,
+                    ..catalog::Season::default()
+                };
+                self.store.create_season(&mut season).await?;
+                season
+            }
+            Err(e) => return Err(e),
+        };
+        self.seasons.insert(key, season.id.clone());
+        Ok(season.id)
+    }
+
+    /// Finds or creates one episode. A created episode has no title yet; the
+    /// metadata refresh fills it in.
+    async fn episode_for(
+        &mut self,
+        series_id: &str,
+        season_id: &str,
+        number: i64,
+    ) -> catalog::Result<String> {
+        let key = format!("{season_id}|{number}");
+        if let Some(id) = self.episodes.get(&key) {
+            return Ok(id.clone());
+        }
+        let episode = match self.store.find_episode(season_id, number).await {
+            Ok(episode) => episode,
+            Err(catalog::Error::NotFound) => {
+                let mut episode = catalog::Episode {
+                    season_id: season_id.to_string(),
+                    series_id: series_id.to_string(),
+                    number,
+                    ..catalog::Episode::default()
+                };
+                self.store.save_episode(&mut episode).await?;
+                episode
+            }
+            Err(e) => return Err(e),
+        };
+        self.episodes.insert(key, episode.id.clone());
+        Ok(episode.id)
+    }
+}

@@ -1,0 +1,115 @@
+{
+ "note": "Go moss /video/ answers for the playback parity check (scripts/playback-parity.md)",
+ "cases": [
+  {
+   "name": "hls-fmp4",
+   "requests": [
+    {
+     "role": "master",
+     "status": 200,
+     "content_type": "application/vnd.apple.mpegurl",
+     "sha256": "11ea8e3bd6bb18fe263fa3a43cf63a46895551afd49c9e5fd1e623418d3f84bb"
+    },
+    {
+     "role": "media",
+     "status": 200,
+     "content_type": "application/vnd.apple.mpegurl",
+     "sha256": "a7bf4dbf3bdc512eb09272b87d6b2dbb4421ee2bfedc250be417d73b16580fed"
+    },
+    {
+     "role": "init",
+     "status": 200,
+     "content_type": "video/mp4",
+     "sha256": "e65a1fb3c230cab1cf182fd5cef723f47940146c66dfd617d459c3a7177c28bb"
+    },
+    {
+     "role": "segment",
+     "status": 200,
+     "content_type": "video/mp4",
+     "sha256": "e10816accdc0b5cd127ffd77d328b28b153d5addee6a0fccd7c1e13457bb3837"
+    }
+   ]
+  },
+  {
+   "name": "hls-mpegts",
+   "requests": [
+    {
+     "role": "master",
+     "status": 200,
+     "content_type": "application/vnd.apple.mpegurl",
+     "sha256": "11ea8e3bd6bb18fe263fa3a43cf63a46895551afd49c9e5fd1e623418d3f84bb"
+    },
+    {
+     "role": "media",
+     "status": 200,
+     "content_type": "application/vnd.apple.mpegurl",
+     "sha256": "e9806d545f924d966b55b3521886ff66807ab2d3fa0ce98dfe3e0991efbd5b83"
+    },
+    {
+     "role": "segment",
+     "status": 200,
+     "content_type": "video/MP2T",
+     "sha256": "884be6107565de6b311ee392aebb460dee50968782c78a2c56b89314fff2b6bb"
+    }
+   ]
+  },
+  {
+   "name": "dash-fmp4",
+   "requests": [
+    {
+     "role": "manifest",
+     "status": 200,
+     "content_type": "application/dash+xml",
+     "sha256": "96581b00d9376fd46467581f7ae9a2c19e003d82be7a50be3e4c8118bf8847cf"
+    },
+    {
+     "role": "init",
+     "status": 200,
+     "content_type": "video/mp4",
+     "sha256": "908646bc74810ea3c613c30e774b2ba25bd692cb357db4c10f60cd9fce5ddee1"
+    },
+    {
+     "role": "segment",
+     "status": 200,
+     "content_type": "video/mp4",
+     "sha256": "129943b6c4217b52d1282bf66c0a70f10bda2e32f7bd6f44495570602f20f094"
+    }
+   ]
+  },
+  {
+   "name": "subtitle",
+   "requests": [
+    {
+     "role": "master",
+     "status": 200,
+     "content_type": "application/vnd.apple.mpegurl",
+     "sha256": "d144ab045f9b641e7894673d28fe5a09ab09a18a3f4ade38bf6a6763f8c48c48"
+    },
+    {
+     "role": "media",
+     "status": 200,
+     "content_type": "application/vnd.apple.mpegurl",
+     "sha256": "a7bf4dbf3bdc512eb09272b87d6b2dbb4421ee2bfedc250be417d73b16580fed"
+    },
+    {
+     "role": "init",
+     "status": 200,
+     "content_type": "video/mp4",
+     "sha256": "8e049e10cc78e09f36f4a9b1d660949d79fb9245bd8744c5113eccbe132fb8e2"
+    },
+    {
+     "role": "segment",
+     "status": 200,
+     "content_type": "video/mp4",
+     "sha256": "ef836a1d65f0ae3686cacb41253d105a86da0c540794d772c5aa616475e6371e"
+    },
+    {
+     "role": "subtitle",
+     "status": 200,
+     "content_type": "text/vtt",
+     "sha256": "5a67d592c046ead9cc1d702b3a73552e4d6b13d90c16677427acd004e58ed8fa"
+    }
+   ]
+  }
+ ]
+}

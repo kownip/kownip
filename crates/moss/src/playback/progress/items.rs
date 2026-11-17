@@ -1,0 +1,124 @@
+//! The catalog view the progress handler needs. Port of
+//! `internal/playback/progress/items.go`.
+
+use async_trait::async_trait;
+
+use super::{KIND_EPISODE, KIND_MOVIE};
+use crate::catalog::{self, Store};
+use crate::playback::NextEpisode;
+
+/// The item data continue-watching needs to render a card. For an episode it is
+/// the series title and year, because the card represents the show; the episode
+/// itself is identified by id and the next episode object.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Summary {
+    /// The item id.
+    pub id: String,
+    /// The series id, for episodes.
+    pub series_id: String,
+    /// The card's title.
+    pub title: String,
+    /// The card's year.
+    pub year: i64,
+}
+
+/// The catalog view the progress handler needs. It is deliberately
+/// consumer-defined so HTTP tests do not need a database.
+#[async_trait]
+pub trait Items: Send + Sync {
+    /// Reports which kind of owner `id` names: `(kind, exists)`.
+    async fn item_kind(&self, id: &str) -> catalog::Result<(String, bool)>;
+    /// Whether `file_id` belongs to the item.
+    async fn file_exists(&self, kind: &str, item_id: &str, file_id: &str) -> catalog::Result<bool>;
+    /// The card data for an item.
+    async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary>;
+    /// The episode that follows `episode_id`.
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>>;
+    /// The ids of every episode of a series in watch order: seasons by number,
+    /// then episodes by number. The bool is false when the series does not
+    /// exist.
+    async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)>;
+}
+
+/// Adapts the catalog store to [`Items`].
+pub struct CatalogItems {
+    store: std::sync::Arc<Store>,
+}
+
+impl CatalogItems {
+    /// Wraps the catalog store.
+    pub fn new(store: std::sync::Arc<Store>) -> CatalogItems {
+        CatalogItems { store }
+    }
+}
+
+#[async_trait]
+impl Items for CatalogItems {
+    async fn item_kind(&self, id: &str) -> catalog::Result<(String, bool)> {
+        match self.store.get_movie(id).await {
+            Ok(_) => return Ok((KIND_MOVIE.to_string(), true)),
+            Err(catalog::Error::NotFound) => {}
+            Err(e) => return Err(e),
+        }
+        match self.store.get_episode(id).await {
+            Ok(_) => Ok((KIND_EPISODE.to_string(), true)),
+            Err(catalog::Error::NotFound) => Ok((String::new(), false)),
+            Err(e) => Err(e),
+        }
+    }
+
+    async fn file_exists(&self, kind: &str, item_id: &str, file_id: &str) -> catalog::Result<bool> {
+        let files = match kind {
+            KIND_MOVIE => self.store.list_movie_files(item_id).await?,
+            KIND_EPISODE => self.store.list_episode_files(item_id).await?,
+            _ => return Ok(false),
+        };
+        Ok(files.iter().any(|file| file.id == file_id))
+    }
+
+    async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary> {
+        match kind {
+            KIND_MOVIE => {
+                let movie = self.store.get_movie(id).await?;
+                Ok(Summary {
+                    id: movie.id,
+                    title: movie.title,
+                    year: movie.year,
+                    ..Summary::default()
+                })
+            }
+            KIND_EPISODE => {
+                let episode = self.store.get_episode(id).await?;
+                let series = self.store.get_series(&episode.series_id).await?;
+                Ok(Summary {
+                    id: episode.id,
+                    series_id: series.id,
+                    title: series.title,
+                    year: series.year,
+                })
+            }
+            _ => Err(catalog::Error::Message(format!(
+                "progress: summary: unknown owner kind {kind:?}"
+            ))),
+        }
+    }
+
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>> {
+        crate::playback::find_next_episode(&self.store, episode_id).await
+    }
+
+    async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)> {
+        match self.store.get_series(series_id).await {
+            Ok(_) => {}
+            Err(catalog::Error::NotFound) => return Ok((Vec::new(), false)),
+            Err(e) => return Err(e),
+        }
+        let mut ids = Vec::new();
+        for season in self.store.list_seasons(series_id).await? {
+            for episode in self.store.list_episodes(&season.id).await? {
+                ids.push(episode.id);
+            }
+        }
+        Ok((ids, true))
+    }
+}

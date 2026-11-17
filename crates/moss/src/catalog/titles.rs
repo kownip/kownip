@@ -1,0 +1,352 @@
+//! Title lists across libraries: one sort, a flat AND of filters and a page of
+//! movies and series the caller may see. Port of `internal/catalog/titles_list.go`.
+
+use super::*;
+use crate::platform::db::{self, DbRef};
+
+/// One query: a kind over one library, or over every library when `library` is
+/// empty.
+#[derive(Debug, Clone)]
+struct TitleBranch {
+    kind: String,
+    library: String,
+}
+
+impl Store {
+    /// Returns up to `q.limit` titles in `q`'s order. A caller who wants to know
+    /// whether another page exists asks for one more row than it shows.
+    pub async fn list_titles(&self, q: &TitleQuery) -> Result<Vec<TitleListing>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_titles_on(&mut db, q).await
+    }
+
+    /// As [`Self::list_titles`], on one held connection.
+    pub(crate) async fn list_titles_on(
+        &self,
+        db: &mut DbRef<'_>,
+        q: &TitleQuery,
+    ) -> Result<Vec<TitleListing>> {
+        if q.limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let sort = parse_title_sort(&q.sort).ok_or(Error::BadCursor)?;
+        if !q.search.is_empty() && q.scope.all && q.filter.library_ids.is_empty() {
+            return Err(Error::Message(
+                "list titles: search needs one library".to_string(),
+            ));
+        }
+        let mut out = Vec::new();
+        for branch in title_branches(q) {
+            let mut rows = self.title_branch_rows_on(db, q, sort, &branch).await?;
+            out.append(&mut rows);
+        }
+        out.sort_by(|a, b| compare_title_listings(sort, a, b));
+        out.truncate(q.limit as usize);
+        Ok(out)
+    }
+
+    /// Runs one branch query on one held connection.
+    async fn title_branch_rows_on(
+        &self,
+        db: &mut DbRef<'_>,
+        q: &TitleQuery,
+        sort: TitleSort,
+        branch: &TitleBranch,
+    ) -> Result<Vec<TitleListing>> {
+        let (query, args) = self.title_branch_sql(q, sort, branch)?;
+        let mut builder = db.query(&query);
+        for arg in args {
+            builder = builder.bind(arg);
+        }
+        let rows = builder.fetch_all_on(db).await?;
+        let key_column = self.title_key_alias(branch);
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let value = normalize_title_key(sort, row, &key_column)?;
+            let key = title_key_text(&value);
+            if branch.kind == TITLE_MOVIE {
+                out.push(TitleListing {
+                    kind: TITLE_MOVIE.to_string(),
+                    movie: MovieListing {
+                        movie: scan_movie_public(row)?,
+                        playable: row.get("playable")?,
+                        has_poster: row.get("has_poster")?,
+                    },
+                    series: SeriesListing {
+                        series: Series::default(),
+                        playable: false,
+                        has_poster: false,
+                    },
+                    key,
+                    value: value.clone(),
+                });
+            } else {
+                out.push(TitleListing {
+                    kind: TITLE_SERIES.to_string(),
+                    movie: MovieListing {
+                        movie: Movie::default(),
+                        playable: false,
+                        has_poster: false,
+                    },
+                    series: SeriesListing {
+                        series: scan_series_public(row)?,
+                        playable: row.get("playable")?,
+                        has_poster: row.get("has_poster")?,
+                    },
+                    key,
+                    value,
+                });
+            }
+        }
+        Ok(out)
+    }
+
+    fn title_key_alias(&self, _branch: &TitleBranch) -> String {
+        "sort_key".to_string()
+    }
+
+    /// The query of one branch: the kind's listing columns, the sort key, the
+    /// live-file rule, the filters, the cursor and the limit.
+    fn title_branch_sql(
+        &self,
+        q: &TitleQuery,
+        sort: TitleSort,
+        branch: &TitleBranch,
+    ) -> Result<(String, Vec<db::Value>)> {
+        let key = title_sort_key(sort, &branch.kind);
+        let (columns, owner_kind, owner_table) = match branch.kind.as_str() {
+            TITLE_MOVIE => (MOVIE_SELECT_COLS_PUB, OWNER_MOVIE, "movies"),
+            TITLE_SERIES => (SERIES_SELECT_COLS_PUB, OWNER_SERIES, "series"),
+            other => {
+                return Err(Error::Message(format!(
+                    "list titles: unknown kind {other:?}"
+                )))
+            }
+        };
+        let mut query = String::new();
+        let mut args: Vec<db::Value> = Vec::new();
+        match branch.kind.as_str() {
+            TITLE_MOVIE => {
+                query.push_str(&format!(
+                    "SELECT {columns}, \
+                     EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+                     EXISTS (SELECT 1 FROM images i \
+                         WHERE i.owner_kind = ? AND i.owner_id = movies.id AND i.kind = ?) AS has_poster, \
+                     {key} AS sort_key \
+                     FROM movies \
+                     WHERE EXISTS (SELECT 1 FROM video_files f \
+                         WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
+                ));
+                args.extend([
+                    OWNER_MOVIE.into(),
+                    OWNER_MOVIE.into(),
+                    IMAGE_POSTER.into(),
+                    OWNER_MOVIE.into(),
+                ]);
+            }
+            _ => {
+                // Go's join-shaped form (`JOIN video_files f ON f.owner_id =
+                // e.id`) with only `owner_kind` bound drove the plan from
+                // `video_files_owner (owner_kind, owner_id)`, so every series
+                // scanned every episode file (O30). The nested EXISTS is the
+                // same question in the order the indexes answer it: the series'
+                // episodes from `episodes_series (series_id, number)`, then each
+                // of their files with both columns bound.
+                query.push_str(&format!(
+                    "SELECT {columns}, \
+                     EXISTS (SELECT 1 FROM episodes e \
+                         WHERE e.series_id = series.id \
+                           AND EXISTS (SELECT 1 FROM video_files f \
+                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                                 AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
+                     EXISTS (SELECT 1 FROM images i \
+                         WHERE i.owner_kind = ? AND i.owner_id = series.id AND i.kind = ?) AS has_poster, \
+                     {key} AS sort_key \
+                     FROM series \
+                     WHERE EXISTS (SELECT 1 FROM episodes e \
+                         WHERE e.series_id = series.id \
+                           AND EXISTS (SELECT 1 FROM video_files f \
+                               WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                                 AND f.removed_at IS NULL))"
+                ));
+                args.extend([
+                    OWNER_EPISODE.into(),
+                    OWNER_SERIES.into(),
+                    IMAGE_POSTER.into(),
+                    OWNER_EPISODE.into(),
+                ]);
+            }
+        }
+        let mut add = |clause: String, clause_args: Vec<db::Value>| {
+            query.push_str(" AND ");
+            query.push_str(&clause);
+            args.extend(clause_args);
+        };
+        if !branch.library.is_empty() {
+            add(
+                "library_id = ?".to_string(),
+                vec![branch.library.clone().into()],
+            );
+        }
+        if q.filter.year != 0 {
+            add("year = ?".to_string(), vec![q.filter.year.into()]);
+        }
+        if branch.kind == TITLE_MOVIE && !q.filter.collection_id.is_empty() {
+            add(
+                "collection_id = ?".to_string(),
+                vec![q.filter.collection_id.clone().into()],
+            );
+        }
+        if !q.filter.genre.is_empty() {
+            // genres is a JSON array; the quoted name matches one element.
+            let raw = serde_json::to_string(&q.filter.genre)
+                .map_err(|e| Error::Message(e.to_string()))?;
+            add(
+                r#"genres LIKE ? ESCAPE '\'"#.to_string(),
+                vec![format!("%{}%", escape_like_public(&raw)).into()],
+            );
+        }
+        if !q.filter.tag.is_empty() {
+            add(
+                format!(
+                    "EXISTS (SELECT 1 FROM title_tags t WHERE t.title_kind = ? AND t.title_id = {owner_table}.id AND t.tag = ?)"
+                ),
+                vec![branch.kind.clone().into(), q.filter.tag.clone().into()],
+            );
+        }
+        if !q.search.is_empty() {
+            let (clause, search_args) =
+                self.title_search_public(owner_kind, &branch.library, &q.search);
+            add(clause, search_args);
+        }
+        if let Some(after) = &q.after {
+            if after.sort != sort_as_str(sort) {
+                return Err(Error::BadCursor);
+            }
+            let value = parse_title_key(sort, &after.key).ok_or(Error::BadCursor)?;
+            let op = if sort_is_desc(sort) { "<" } else { ">" };
+            add(
+                format!("({key} {op} ? OR ({key} = ? AND id {op} ?))"),
+                vec![value.clone().into(), value.into(), after.id.clone().into()],
+            );
+        }
+        let dir = if sort_is_desc(sort) { " DESC" } else { "" };
+        query.push_str(&format!(" ORDER BY {key}{dir}, id{dir} LIMIT ?"));
+        args.push(q.limit.into());
+        Ok((query, args))
+    }
+
+    fn title_search_public(
+        &self,
+        owner_kind: &str,
+        library_id: &str,
+        search: &str,
+    ) -> (String, Vec<db::Value>) {
+        self.search_clause(owner_kind, library_id, search)
+    }
+
+    /// The SQL of one branch of `q`, with its filters, cursor and limit.
+    ///
+    /// Public because the equal-results test (`tests/titles_equality.rs`) runs
+    /// it beside the pre-O30 text from Go, and an integration test only sees
+    /// public items; Go's `titleBranchSQL` was reachable from its own package
+    /// tests the same way. The query-plan test in `catalog::tests` is the other
+    /// caller.
+    pub fn title_branch_sql_for_test(
+        &self,
+        q: &TitleQuery,
+        kind: &str,
+        library: &str,
+    ) -> Result<(String, Vec<db::Value>)> {
+        let sort = parse_title_sort(&q.sort).ok_or(Error::BadCursor)?;
+        self.title_branch_sql(
+            q,
+            sort,
+            &TitleBranch {
+                kind: kind.to_string(),
+                library: library.to_string(),
+            },
+        )
+    }
+}
+
+impl From<TitleKey> for db::Value {
+    fn from(value: TitleKey) -> db::Value {
+        match value {
+            TitleKey::Int(v) => db::Value::I64(v),
+            TitleKey::Float(v) => db::Value::F64(v),
+            TitleKey::Text(v) => db::Value::Text(v),
+        }
+    }
+}
+
+/// Lists the queries a page needs.
+fn title_branches(q: &TitleQuery) -> Vec<TitleBranch> {
+    let mut kinds: Vec<String> = match q.filter.kind.as_str() {
+        TITLE_MOVIE | TITLE_SERIES => vec![q.filter.kind.clone()],
+        _ => vec![TITLE_MOVIE.to_string(), TITLE_SERIES.to_string()],
+    };
+    if !q.filter.collection_id.is_empty() {
+        kinds.retain(|k| k != TITLE_SERIES);
+    }
+    let libs: Vec<String> = if !q.filter.library_ids.is_empty() {
+        q.filter
+            .library_ids
+            .iter()
+            .filter(|id| q.scope.all || q.scope.libraries.iter().any(|seen| seen == *id))
+            .cloned()
+            .collect()
+    } else if q.scope.all {
+        vec![String::new()]
+    } else {
+        q.scope.libraries.clone()
+    };
+    let mut out = Vec::new();
+    let mut seen: Vec<String> = Vec::new();
+    for library in libs {
+        if seen.contains(&library) {
+            continue;
+        }
+        seen.push(library.clone());
+        for kind in &kinds {
+            out.push(TitleBranch {
+                kind: kind.clone(),
+                library: library.clone(),
+            });
+        }
+    }
+    out
+}
+
+fn escape_like_public(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for c in value.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+// The store's scan helpers are private to `store.rs`; the title list needs the
+// same column sets.
+const MOVIE_SELECT_COLS_PUB: &str = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
+    original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, \
+    content_rating, adult, ratings, genres, keywords, production_companies, production_countries, \
+    spoken_languages, collection_name, locked_fields, metadata_updated_at, collection_id, metadata_id";
+
+const SERIES_SELECT_COLS_PUB: &str =
+    "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
+    original_title, original_language, first_air_date, status, overview, tagline, homepage, \
+    content_rating, adult, ratings, genres, keywords, production_companies, production_countries, \
+    spoken_languages, networks, locked_fields, metadata_updated_at, metadata_id";
+
+pub(crate) fn scan_movie_public(row: &db::Row) -> Result<Movie> {
+    super::store::scan_movie_row(row)
+}
+
+pub(crate) fn scan_series_public(row: &db::Row) -> Result<Series> {
+    super::store::scan_series_row(row)
+}

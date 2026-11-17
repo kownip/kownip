@@ -1,0 +1,193 @@
+//! The `titles_metadata` side of a refresh: storing the provider's own
+//! description of a title, and the cache sweep. Port of
+//! `internal/catalog/metadata/titles.go`.
+
+use super::{Alias, Error, MovieInfo, Result, SeriesInfo, Service};
+use crate::catalog::{TitleAlias, TitleMetadata};
+use crate::gotime::{Duration, DAY};
+
+/// How long moss keeps provider data in `titles_metadata`: TMDB's terms forbid
+/// caching its data for more than 6 months.
+pub const MAX_TITLE_AGE: Duration = Duration(180 * DAY.0);
+
+/// Counts what a sweep did.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct SweepResult {
+    /// Library items whose metadata was fetched again.
+    pub refreshed: i64,
+    /// Discovery rows no library holds, deleted.
+    pub deleted: i64,
+    /// Refreshes that failed; their rows are retried on the next sweep.
+    pub failed: i64,
+}
+
+/// The `titles_metadata` part of the catalog, when it has one.
+pub(super) fn aliases_of(aliases: &[Alias]) -> Vec<TitleAlias> {
+    aliases
+        .iter()
+        .map(|a| TitleAlias {
+            language: a.language.clone(),
+            country: a.country.clone(),
+            r#type: a.r#type.clone(),
+            text: a.title.clone(),
+        })
+        .collect()
+}
+
+pub(super) fn first_url(images: &[super::ImageRef]) -> String {
+    images.first().map(|i| i.url.clone()).unwrap_or_default()
+}
+
+/// The primary provider's own description of the movie.
+pub(super) fn movie_title(info: &MovieInfo) -> TitleMetadata {
+    TitleMetadata {
+        kind: crate::catalog::TITLE_MOVIE.to_string(),
+        provider: info.provider.clone(),
+        provider_id: info.external_id.clone(),
+        title: info.title.clone(),
+        original_title: info.original_title.clone(),
+        original_language: info.original_language.clone(),
+        year: info.year,
+        date: info.release_date.clone(),
+        runtime_s: info.runtime_s,
+        status: info.status.clone(),
+        overview: info.overview.clone(),
+        tagline: info.tagline.clone(),
+        homepage: info.homepage.clone(),
+        content_rating: info.content_rating.clone(),
+        adult: info.adult,
+        genres: info.genres.clone(),
+        keywords: info.keywords.clone(),
+        production_companies: info.production_companies.clone(),
+        production_countries: info.production_countries.clone(),
+        spoken_languages: info.spoken_languages.clone(),
+        collection_name: info.collection_name.clone(),
+        poster_url: first_url(&info.posters),
+        aliases: aliases_of(&info.aliases),
+        ..TitleMetadata::default()
+    }
+}
+
+/// The primary provider's own description of the series.
+pub(super) fn series_title(info: &SeriesInfo) -> TitleMetadata {
+    TitleMetadata {
+        kind: crate::catalog::TITLE_SERIES.to_string(),
+        provider: info.provider.clone(),
+        provider_id: info.external_id.clone(),
+        title: info.title.clone(),
+        original_title: info.original_title.clone(),
+        original_language: info.original_language.clone(),
+        year: info.year,
+        date: info.first_air_date.clone(),
+        status: info.status.clone(),
+        overview: info.overview.clone(),
+        tagline: info.tagline.clone(),
+        homepage: info.homepage.clone(),
+        content_rating: info.content_rating.clone(),
+        adult: info.adult,
+        genres: info.genres.clone(),
+        keywords: info.keywords.clone(),
+        production_companies: info.production_companies.clone(),
+        production_countries: info.production_countries.clone(),
+        spoken_languages: info.spoken_languages.clone(),
+        networks: info.networks.clone(),
+        poster_url: first_url(&info.posters),
+        aliases: aliases_of(&info.aliases),
+        ..TitleMetadata::default()
+    }
+}
+
+/// Season and episode rows are keyed under their series, since providers
+/// number them within it.
+pub(super) fn season_provider_id(series_external_id: &str, season: i64) -> String {
+    format!("{series_external_id}/s{season}")
+}
+
+pub(super) fn episode_provider_id(series_external_id: &str, season: i64, episode: i64) -> String {
+    format!(
+        "{}e{episode}",
+        season_provider_id(series_external_id, season)
+    )
+}
+
+/// The year at the start of an ISO date; 0 when absent or malformed.
+pub(super) fn year_of_date(date: &str) -> i64 {
+    if date.len() < 4 {
+        return 0;
+    }
+    date[..4].parse().unwrap_or(0)
+}
+
+/// Stores `t` in titles_metadata and links the item to it.
+pub(super) async fn link_title(
+    service: &Service,
+    owner_kind: &str,
+    owner_id: &str,
+    mut t: TitleMetadata,
+) -> Result<String> {
+    let Some(titles) = service.store.titles() else {
+        return Ok(String::new());
+    };
+    t.detailed = true;
+    t.fetched_at = (service.now)();
+    titles
+        .upsert_title_metadata(&mut t)
+        .await
+        .map_err(|e| Error::Catalog(e).context("metadata: store title metadata"))?;
+    titles
+        .link_metadata(owner_kind, owner_id, &t.id)
+        .await
+        .map_err(|e| Error::Catalog(e).context("metadata: link title metadata"))?;
+    Ok(t.id)
+}
+
+impl Service {
+    /// Keeps `titles_metadata` within `max_age`: rows older than that are
+    /// fetched again when a library item links to them, and deleted otherwise.
+    pub async fn sweep_titles(
+        &self,
+        max_age: Duration,
+        cancel: &tokio_util::sync::CancellationToken,
+    ) -> Result<SweepResult> {
+        let mut result = SweepResult::default();
+        let Some(stale) = self.store.stale() else {
+            return Ok(result);
+        };
+        let max_age = if max_age.0 <= 0 || max_age.0 > MAX_TITLE_AGE.0 {
+            MAX_TITLE_AGE
+        } else {
+            max_age
+        };
+        let (linked, unlinked) = stale
+            .stale_titles((self.now)().sub(max_age))
+            .await
+            .map_err(Error::Catalog)?;
+        result.deleted = stale
+            .delete_title_metadata(&unlinked)
+            .await
+            .map_err(Error::Catalog)?;
+        for link in linked {
+            if cancel.is_cancelled() {
+                return Err(Error::Canceled);
+            }
+            let (outcome, error) = match link.owner_kind.as_str() {
+                crate::catalog::OWNER_MOVIE => self.refresh_movie(&link.owner_id, cancel).await,
+                crate::catalog::OWNER_SERIES => self.refresh_series(&link.owner_id, cancel).await,
+                _ => (Some(super::Outcome::Skipped), None),
+            };
+            match (outcome, error) {
+                (_, Some(e)) => {
+                    result.failed += 1;
+                    tracing::warn!(
+                        kind = %link.owner_kind,
+                        id = %link.owner_id,
+                        "metadata: refresh of an expired title failed: {e}"
+                    );
+                }
+                (Some(super::Outcome::Matched), None) => result.refreshed += 1,
+                _ => result.failed += 1,
+            }
+        }
+        Ok(result)
+    }
+}

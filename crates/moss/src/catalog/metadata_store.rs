@@ -1,0 +1,1124 @@
+//! The catalog writes a metadata refresh and a scan perform: provider-derived
+//! columns, external ids, provider payloads, images, credits, provider sync
+//! marks, purging, and the file lookups the walk needs. Port of the write half
+//! of `internal/catalog/metadata.go`, `credits.go` and the scan helpers of
+//! `internal/catalog/videofiles.go`.
+
+use std::collections::BTreeMap;
+
+use super::store::{
+    int_or_null, list_json, new_id, placeholders, rating_score, scan_file, str_or_null, FILE_BATCH,
+    FILE_COLS,
+};
+use super::*;
+use crate::gotime::Timestamp;
+use crate::platform::db;
+
+/// One provider-derived column written by [`Store::apply_movie_metadata`].
+type UpdateColumn<T> = (&'static str, fn(&T) -> db::Value);
+
+fn movie_update_columns() -> Vec<UpdateColumn<MovieUpdate>> {
+    vec![
+        ("title", |u: &MovieUpdate| u.title.clone().into()),
+        ("sort_title", |u: &MovieUpdate| u.sort_title.clone().into()),
+        ("original_title", |u: &MovieUpdate| {
+            str_or_null(&u.original_title)
+        }),
+        ("original_language", |u: &MovieUpdate| {
+            str_or_null(&u.original_language)
+        }),
+        ("year", |u: &MovieUpdate| int_or_null(u.year)),
+        ("release_date", |u: &MovieUpdate| {
+            str_or_null(&u.release_date)
+        }),
+        ("runtime_s", |u: &MovieUpdate| int_or_null(u.runtime_s)),
+        ("status", |u: &MovieUpdate| str_or_null(&u.status)),
+        ("overview", |u: &MovieUpdate| str_or_null(&u.overview)),
+        ("tagline", |u: &MovieUpdate| str_or_null(&u.tagline)),
+        ("homepage", |u: &MovieUpdate| str_or_null(&u.homepage)),
+        ("content_rating", |u: &MovieUpdate| {
+            str_or_null(&u.content_rating)
+        }),
+        ("adult", |u: &MovieUpdate| u.adult.into()),
+        ("ratings", |u: &MovieUpdate| str_or_null(&u.ratings)),
+        ("genres", |u: &MovieUpdate| list_json(&u.genres)),
+        ("keywords", |u: &MovieUpdate| list_json(&u.keywords)),
+        ("production_companies", |u: &MovieUpdate| {
+            list_json(&u.production_companies)
+        }),
+        ("production_countries", |u: &MovieUpdate| {
+            list_json(&u.production_countries)
+        }),
+        ("spoken_languages", |u: &MovieUpdate| {
+            list_json(&u.spoken_languages)
+        }),
+        ("collection_name", |u: &MovieUpdate| {
+            str_or_null(&u.collection_name)
+        }),
+    ]
+}
+
+fn series_update_columns() -> Vec<UpdateColumn<SeriesUpdate>> {
+    vec![
+        ("title", |u: &SeriesUpdate| u.title.clone().into()),
+        ("sort_title", |u: &SeriesUpdate| u.sort_title.clone().into()),
+        ("original_title", |u: &SeriesUpdate| {
+            str_or_null(&u.original_title)
+        }),
+        ("original_language", |u: &SeriesUpdate| {
+            str_or_null(&u.original_language)
+        }),
+        ("year", |u: &SeriesUpdate| int_or_null(u.year)),
+        ("first_air_date", |u: &SeriesUpdate| {
+            str_or_null(&u.first_air_date)
+        }),
+        ("status", |u: &SeriesUpdate| str_or_null(&u.status)),
+        ("overview", |u: &SeriesUpdate| str_or_null(&u.overview)),
+        ("tagline", |u: &SeriesUpdate| str_or_null(&u.tagline)),
+        ("homepage", |u: &SeriesUpdate| str_or_null(&u.homepage)),
+        ("content_rating", |u: &SeriesUpdate| {
+            str_or_null(&u.content_rating)
+        }),
+        ("adult", |u: &SeriesUpdate| u.adult.into()),
+        ("ratings", |u: &SeriesUpdate| str_or_null(&u.ratings)),
+        ("genres", |u: &SeriesUpdate| list_json(&u.genres)),
+        ("keywords", |u: &SeriesUpdate| list_json(&u.keywords)),
+        ("production_companies", |u: &SeriesUpdate| {
+            list_json(&u.production_companies)
+        }),
+        ("production_countries", |u: &SeriesUpdate| {
+            list_json(&u.production_countries)
+        }),
+        ("spoken_languages", |u: &SeriesUpdate| {
+            list_json(&u.spoken_languages)
+        }),
+        ("networks", |u: &SeriesUpdate| list_json(&u.networks)),
+    ]
+}
+
+fn episode_update_columns() -> Vec<UpdateColumn<EpisodeUpdate>> {
+    vec![
+        ("absolute_number", |u: &EpisodeUpdate| {
+            int_or_null(u.absolute_number)
+        }),
+        ("title", |u: &EpisodeUpdate| u.title.clone().into()),
+        ("overview", |u: &EpisodeUpdate| str_or_null(&u.overview)),
+        ("air_date", |u: &EpisodeUpdate| str_or_null(&u.air_date)),
+        ("runtime_s", |u: &EpisodeUpdate| int_or_null(u.runtime_s)),
+    ]
+}
+
+fn valid_match_status(status: &str) -> bool {
+    status == MATCH_UNMATCHED || status == MATCH_MATCHED || status == MATCH_MANUAL
+}
+
+/// The three writes of a metadata refresh share one shape: read the row's
+/// locked fields, build the SET list, write it, reindex and (for titles that
+/// live in a library) move the library stamp.
+#[allow(clippy::too_many_arguments)]
+async fn apply_update(
+    store: &Store,
+    table: &str,
+    id: &str,
+    what: &str,
+    status: &str,
+    columns: Vec<(&'static str, db::Value)>,
+    tail: Vec<(String, db::Value)>,
+    refs: Vec<IndexRef>,
+    touch: bool,
+) -> Result<()> {
+    if !valid_match_status(status) {
+        return Err(Error::Message(format!(
+            "catalog: {what}: invalid match status {status:?}"
+        )));
+    }
+    let mut tx = store.db().begin().await?;
+    let locked = match store.locked_fields(&mut tx, table, id, what).await? {
+        Some(locked) => locked,
+        None => return Err(Error::NotFound),
+    };
+    let now = store.now();
+    let mut sets = vec![
+        "match_status = ?".to_string(),
+        "metadata_updated_at = ?".to_string(),
+        "updated_at = ?".to_string(),
+    ];
+    let mut args = vec![
+        db::Value::Text(status.to_string()),
+        db::Value::I64(now),
+        db::Value::I64(now),
+    ];
+    for (name, value) in columns {
+        if locked.iter().any(|f| f == name) {
+            continue;
+        }
+        sets.push(format!("{name} = ?"));
+        args.push(value);
+    }
+    for (set, value) in tail {
+        sets.push(set);
+        args.push(value);
+    }
+    args.push(db::Value::Text(id.to_string()));
+    let query = store.q(&format!(
+        "UPDATE {table} SET {} WHERE id = ?",
+        sets.join(", ")
+    ));
+    let mut statement = tx.query(&query);
+    for arg in args {
+        statement = statement.bind(arg);
+    }
+    let affected = tx.execute(statement).await?;
+    if affected == 0 {
+        return Err(Error::NotFound);
+    }
+    store.reindex(&mut tx, &refs).await?;
+    if touch {
+        store.touch_row_library(&mut tx, table, id).await?;
+    }
+    tx.commit().await?;
+    Ok(())
+}
+
+impl Store {
+    // --- movie metadata -------------------------------------------------
+
+    /// Writes `u` over the movie's provider-derived columns except those named
+    /// in its `locked_fields`, and stamps `metadata_updated_at`, `updated_at`
+    /// and `match_status`.
+    pub async fn apply_movie_metadata(&self, movie_id: &str, u: &MovieUpdate) -> Result<()> {
+        let status = if u.match_status.is_empty() {
+            MATCH_MATCHED
+        } else {
+            u.match_status.as_str()
+        };
+        if !valid_match_status(status) {
+            return Err(Error::Message(format!(
+                "catalog: apply movie metadata: invalid match status {status:?}"
+            )));
+        }
+        let now = self.now();
+        let mut tx = self.db.begin().await?;
+        let row = tx
+            .query(&self.q("SELECT locked_fields FROM movies WHERE id = ?"))
+            .bind(movie_id)
+            .fetch_optional_tx(&mut tx)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        let locked: Vec<String> = match row.get::<Option<String>>("locked_fields")? {
+            Some(raw) if !raw.is_empty() => serde_json::from_str(&raw).map_err(|e| {
+                Error::Message(format!("catalog: apply movie metadata: locked fields: {e}"))
+            })?,
+            _ => Vec::new(),
+        };
+        let locked_has = |name: &str| locked.iter().any(|f| f == name);
+
+        let mut sets = vec![
+            "match_status = ?".to_string(),
+            "metadata_updated_at = ?".to_string(),
+            "updated_at = ?".to_string(),
+        ];
+        let mut args = vec![
+            db::Value::Text(status.to_string()),
+            db::Value::I64(now),
+            db::Value::I64(now),
+        ];
+        for (name, value) in movie_update_columns() {
+            if locked_has(name) {
+                continue;
+            }
+            sets.push(format!("{name} = ?"));
+            args.push(value(u));
+        }
+        if !locked_has("ratings") {
+            sets.push("rating = ?".to_string());
+            args.push(rating_score(&u.ratings));
+        }
+        if !locked_has("collection_name") {
+            let collection_id =
+                upsert_collection(&mut tx, self, movie_id, u.collection.as_ref(), now).await?;
+            sets.push("collection_id = ?".to_string());
+            args.push(collection_id);
+        }
+        args.push(db::Value::Text(movie_id.to_string()));
+        let query = self.q(&format!(
+            "UPDATE movies SET {} WHERE id = ?",
+            sets.join(", ")
+        ));
+        let mut statement = tx.query(&query);
+        for arg in args {
+            statement = statement.bind(arg);
+        }
+        tx.execute(statement).await?;
+        self.reindex(
+            &mut tx,
+            &[IndexRef {
+                kind: OWNER_MOVIE.to_string(),
+                id: movie_id.to_string(),
+                tree: false,
+            }],
+        )
+        .await?;
+        self.touch_row_library(&mut tx, "movies", movie_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Replaces the movie's locked field names.
+    pub async fn set_locked_fields(&self, movie_id: &str, fields: &[String]) -> Result<()> {
+        let affected = self
+            .db
+            .query(&self.q("UPDATE movies SET locked_fields = ?, updated_at = ? WHERE id = ?"))
+            .bind(list_json(fields))
+            .bind(self.now())
+            .bind(movie_id.to_string())
+            .execute(&self.db)
+            .await?;
+        expect_one(affected, "set locked fields")
+    }
+
+    /// Sets the movie's match status.
+    pub async fn set_match_status(&self, movie_id: &str, status: &str) -> Result<()> {
+        if !valid_match_status(status) {
+            return Err(Error::Message(format!(
+                "catalog: set match status: invalid status {status:?}"
+            )));
+        }
+        self.set_match_status_row("movies", OWNER_MOVIE, movie_id, status, "set match status")
+            .await
+    }
+
+    async fn set_match_status_row(
+        &self,
+        table: &str,
+        owner_kind: &str,
+        id: &str,
+        status: &str,
+        what: &str,
+    ) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let affected = tx
+            .query(&self.q(&format!(
+                "UPDATE {table} SET match_status = ?, updated_at = ? WHERE id = ?"
+            )))
+            .bind(status)
+            .bind(self.now())
+            .bind(id.to_string())
+            .execute_tx(&mut tx)
+            .await?;
+        expect_one(affected, what)?;
+        self.reindex(
+            &mut tx,
+            &[IndexRef {
+                kind: owner_kind.to_string(),
+                id: id.to_string(),
+                tree: false,
+            }],
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // --- external ids ---------------------------------------------------
+
+    /// Inserts or replaces the id for `(owner, provider)`.
+    pub async fn set_external_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        provider: &str,
+        external_id: &str,
+    ) -> Result<()> {
+        self.db
+            .query(&self.q(
+                "INSERT INTO external_ids (owner_kind, owner_id, provider, external_id) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (owner_kind, owner_id, provider) DO UPDATE SET external_id = excluded.external_id",
+            ))
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .bind(provider)
+            .bind(external_id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The owner id holding `external_id` at `provider`, or [`Error::NotFound`].
+    pub async fn find_by_external_id(
+        &self,
+        owner_kind: &str,
+        provider: &str,
+        external_id: &str,
+    ) -> Result<String> {
+        let row = self
+            .db
+            .query(&self.q(
+                "SELECT owner_id FROM external_ids \
+                 WHERE owner_kind = ? AND provider = ? AND external_id = ? ORDER BY owner_id LIMIT 1",
+            ))
+            .bind(owner_kind)
+            .bind(provider)
+            .bind(external_id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => Ok(row.get("owner_id")?),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    // --- provider data --------------------------------------------------
+
+    /// Inserts or replaces the raw payload for `(movie, provider)`.
+    pub async fn save_provider_data(
+        &self,
+        movie_id: &str,
+        provider: &str,
+        fetched_at: Timestamp,
+        payload: &[u8],
+    ) -> Result<()> {
+        self.db
+            .query(&self.q(
+                "INSERT INTO movie_provider_data (movie_id, provider, fetched_at, payload) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (movie_id, provider) DO UPDATE SET fetched_at = excluded.fetched_at, \
+                 payload = excluded.payload",
+            ))
+            .bind(movie_id.to_string())
+            .bind(provider)
+            .bind(fetched_at.0)
+            .bind(String::from_utf8_lossy(payload).into_owned())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The stored payload; [`Error::NotFound`] when absent.
+    pub async fn provider_data(
+        &self,
+        movie_id: &str,
+        provider: &str,
+    ) -> Result<(Vec<u8>, Timestamp)> {
+        let row = self
+            .db
+            .query(&self.q(
+                "SELECT payload, fetched_at FROM movie_provider_data WHERE movie_id = ? AND provider = ?",
+            ))
+            .bind(movie_id.to_string())
+            .bind(provider)
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        let payload: String = row.get("payload")?;
+        Ok((payload.into_bytes(), Timestamp(row.get("fetched_at")?)))
+    }
+
+    /// Replaces the owner's images of `image_kind` in one transaction.
+    pub async fn replace_images(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        image_kind: &str,
+        images: &[Image],
+    ) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        tx.query(&self.q("DELETE FROM images WHERE owner_kind = ? AND owner_id = ? AND kind = ?"))
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .bind(image_kind)
+            .execute_tx(&mut tx)
+            .await?;
+        let now = self.now();
+        for (i, img) in images.iter().enumerate() {
+            // created_at is offset by 1ms per image so list_images (ordered by
+            // created_at, then random id) keeps the caller's order.
+            tx.query(&self.q(
+                "INSERT INTO images (id, owner_kind, owner_id, kind, file_path, source_url, created_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            ))
+            .bind(new_id())
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .bind(image_kind)
+            .bind(img.file_path.clone())
+            .bind(str_or_null(&img.source_url))
+            .bind(now + i as i64)
+            .execute_tx(&mut tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // --- provider sync --------------------------------------------------
+
+    /// When `scope` of `provider`'s changes feed was last read; `None` when it
+    /// never was.
+    pub async fn provider_sync_at(&self, provider: &str, scope: &str) -> Result<Option<Timestamp>> {
+        let row = self
+            .db
+            .query(
+                &self.q("SELECT last_run_at FROM provider_sync WHERE provider = ? AND scope = ?"),
+            )
+            .bind(provider)
+            .bind(scope)
+            .fetch_optional(&self.db)
+            .await?;
+        Ok(row
+            .map(|row| row.get::<i64>("last_run_at"))
+            .transpose()?
+            .map(Timestamp))
+    }
+
+    /// Records when `scope` of `provider`'s changes feed was read.
+    pub async fn set_provider_sync_at(
+        &self,
+        provider: &str,
+        scope: &str,
+        at: Timestamp,
+    ) -> Result<()> {
+        self.db
+            .query(&self.q(
+                "INSERT INTO provider_sync (provider, scope, last_run_at) VALUES (?, ?, ?) \
+                 ON CONFLICT (provider, scope) DO UPDATE SET last_run_at = excluded.last_run_at",
+            ))
+            .bind(provider)
+            .bind(scope)
+            .bind(at.0)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    // --- credits --------------------------------------------------------
+
+    /// Atomically replaces one provider's credits for one owner.
+    pub async fn replace_credits(
+        &self,
+        kind: &str,
+        id: &str,
+        provider: &str,
+        credits: &[Credit],
+    ) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        tx.query(
+            &self.q("DELETE FROM credits WHERE owner_kind = ? AND owner_id = ? AND provider = ?"),
+        )
+        .bind(kind)
+        .bind(id.to_string())
+        .bind(provider)
+        .execute_tx(&mut tx)
+        .await?;
+        for c in credits {
+            if c.provider_id.is_empty() || (c.kind != "cast" && c.kind != "crew") {
+                return Err(Error::Message("catalog: invalid credit".to_string()));
+            }
+            let person_id = new_id();
+            tx.query(&self.q(
+                "INSERT INTO people (id, provider, provider_id, name, original_name, gender, \
+                 known_for_department, popularity, profile_path) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                 ON CONFLICT (provider, provider_id) DO UPDATE SET name = excluded.name, \
+                 original_name = excluded.original_name, gender = excluded.gender, \
+                 known_for_department = excluded.known_for_department, \
+                 popularity = excluded.popularity, profile_path = excluded.profile_path",
+            ))
+            .bind(person_id)
+            .bind(provider)
+            .bind(c.provider_id.clone())
+            .bind(c.name.clone())
+            .bind(c.original_name.clone())
+            .bind(c.gender)
+            .bind(c.known_for_department.clone())
+            .bind(c.popularity)
+            .bind(c.profile_path.clone())
+            .execute_tx(&mut tx)
+            .await?;
+            let person = tx
+                .query(&self.q("SELECT id FROM people WHERE provider = ? AND provider_id = ?"))
+                .bind(provider)
+                .bind(c.provider_id.clone())
+                .fetch_one_tx(&mut tx)
+                .await?;
+            let person_id: String = person.get("id")?;
+            tx.query(&self.q(
+                "INSERT INTO credits (id, owner_kind, owner_id, provider, person_id, provider_credit_id, \
+                 kind, character_name, department, job, billing_order, episode_count) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+            ))
+            .bind(new_id())
+            .bind(kind)
+            .bind(id.to_string())
+            .bind(provider)
+            .bind(person_id)
+            .bind(c.credit_id.clone())
+            .bind(c.kind.clone())
+            .bind(c.character.clone())
+            .bind(c.department.clone())
+            .bind(c.job.clone())
+            .bind(c.order)
+            .bind(c.episode_count)
+            .execute_tx(&mut tx)
+            .await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    // --- series and episode metadata ------------------------------------
+
+    /// Writes `u` over the series' provider-derived columns except those named
+    /// in its `locked_fields`.
+    pub async fn apply_series_metadata(&self, series_id: &str, u: &SeriesUpdate) -> Result<()> {
+        let status = if u.match_status.is_empty() {
+            MATCH_MATCHED
+        } else {
+            u.match_status.as_str()
+        };
+        let locked = self
+            .locked_fields_read("series", series_id, "apply series metadata")
+            .await?;
+        let columns = series_update_columns()
+            .into_iter()
+            .map(|(name, value)| (name, value(u)))
+            .collect();
+        let mut tail = Vec::new();
+        if !locked.iter().any(|f| f == "ratings") {
+            tail.push(("rating = ?".to_string(), rating_score(&u.ratings)));
+        }
+        apply_update(
+            self,
+            "series",
+            series_id,
+            "apply series metadata",
+            status,
+            columns,
+            tail,
+            vec![IndexRef {
+                kind: OWNER_SERIES.to_string(),
+                id: series_id.to_string(),
+                tree: true,
+            }],
+            true,
+        )
+        .await
+    }
+
+    /// Replaces the series' locked field names.
+    pub async fn set_series_locked_fields(&self, series_id: &str, fields: &[String]) -> Result<()> {
+        let affected = self
+            .db
+            .query(&self.q("UPDATE series SET locked_fields = ?, updated_at = ? WHERE id = ?"))
+            .bind(list_json(fields))
+            .bind(self.now())
+            .bind(series_id.to_string())
+            .execute(&self.db)
+            .await?;
+        expect_one(affected, "set series locked fields")
+    }
+
+    /// Sets the series' match status.
+    pub async fn set_series_match_status(&self, series_id: &str, status: &str) -> Result<()> {
+        if !valid_match_status(status) {
+            return Err(Error::Message(format!(
+                "catalog: set series match status: invalid status {status:?}"
+            )));
+        }
+        self.set_match_status_row(
+            "series",
+            OWNER_SERIES,
+            series_id,
+            status,
+            "set series match status",
+        )
+        .await
+    }
+
+    /// Writes `u` over the episode's provider-derived columns except those
+    /// named in its `locked_fields`.
+    pub async fn apply_episode_metadata(&self, episode_id: &str, u: &EpisodeUpdate) -> Result<()> {
+        let status = if u.match_status.is_empty() {
+            MATCH_MATCHED
+        } else {
+            u.match_status.as_str()
+        };
+        let columns = episode_update_columns()
+            .into_iter()
+            .map(|(name, value)| (name, value(u)))
+            .collect();
+        apply_update(
+            self,
+            "episodes",
+            episode_id,
+            "apply episode metadata",
+            status,
+            columns,
+            Vec::new(),
+            vec![IndexRef {
+                kind: OWNER_EPISODE.to_string(),
+                id: episode_id.to_string(),
+                tree: false,
+            }],
+            false,
+        )
+        .await
+    }
+
+    /// Replaces the episode's locked field names.
+    pub async fn set_episode_locked_fields(
+        &self,
+        episode_id: &str,
+        fields: &[String],
+    ) -> Result<()> {
+        let affected = self
+            .db
+            .query(&self.q("UPDATE episodes SET locked_fields = ?, updated_at = ? WHERE id = ?"))
+            .bind(list_json(fields))
+            .bind(self.now())
+            .bind(episode_id.to_string())
+            .execute(&self.db)
+            .await?;
+        expect_one(affected, "set episode locked fields")
+    }
+
+    /// Sets the episode's match status.
+    pub async fn set_episode_match_status(&self, episode_id: &str, status: &str) -> Result<()> {
+        if !valid_match_status(status) {
+            return Err(Error::Message(format!(
+                "catalog: set episode match status: invalid status {status:?}"
+            )));
+        }
+        self.set_match_status_row(
+            "episodes",
+            OWNER_EPISODE,
+            episode_id,
+            status,
+            "set episode match status",
+        )
+        .await
+    }
+
+    /// Inserts or replaces the raw payload for `(series, provider)`.
+    pub async fn save_series_provider_data(
+        &self,
+        series_id: &str,
+        provider: &str,
+        fetched_at: Timestamp,
+        payload: &[u8],
+    ) -> Result<()> {
+        self.db
+            .query(&self.q(
+                "INSERT INTO series_provider_data (series_id, provider, fetched_at, payload) \
+                 VALUES (?, ?, ?, ?) \
+                 ON CONFLICT (series_id, provider) DO UPDATE SET fetched_at = excluded.fetched_at, \
+                 payload = excluded.payload",
+            ))
+            .bind(series_id.to_string())
+            .bind(provider)
+            .bind(fetched_at.0)
+            .bind(String::from_utf8_lossy(payload).into_owned())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The stored series payload; [`Error::NotFound`] when absent.
+    pub async fn series_provider_data(
+        &self,
+        series_id: &str,
+        provider: &str,
+    ) -> Result<(Vec<u8>, Timestamp)> {
+        let row = self
+            .db
+            .query(&self.q(
+                "SELECT payload, fetched_at FROM series_provider_data WHERE series_id = ? AND provider = ?",
+            ))
+            .bind(series_id.to_string())
+            .bind(provider)
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        let payload: String = row.get("payload")?;
+        Ok((payload.into_bytes(), Timestamp(row.get("fetched_at")?)))
+    }
+
+    /// The row's locked fields, or `None` when the row does not exist.
+    async fn locked_fields(
+        &self,
+        tx: &mut db::Tx,
+        table: &str,
+        id: &str,
+        what: &str,
+    ) -> Result<Option<Vec<String>>> {
+        let row = tx
+            .query(&self.q(&format!("SELECT locked_fields FROM {table} WHERE id = ?")))
+            .bind(id.to_string())
+            .fetch_optional_tx(tx)
+            .await?;
+        let Some(row) = row else {
+            return Ok(None);
+        };
+        match row.get::<Option<String>>("locked_fields")? {
+            Some(raw) if !raw.is_empty() => serde_json::from_str(&raw)
+                .map(Some)
+                .map_err(|e| Error::Message(format!("catalog: {what}: locked fields: {e}"))),
+            _ => Ok(Some(Vec::new())),
+        }
+    }
+
+    /// [`Store::locked_fields`] outside a transaction.
+    async fn locked_fields_read(&self, table: &str, id: &str, what: &str) -> Result<Vec<String>> {
+        let mut tx = self.db.begin().await?;
+        let out = self.locked_fields(&mut tx, table, id, what).await?;
+        tx.rollback().await?;
+        out.ok_or(Error::NotFound)
+    }
+
+    // --- files ----------------------------------------------------------
+
+    /// The library root and the file's relative path for a live file, or
+    /// [`Error::NotFound`].
+    pub async fn locate(&self, id: &str) -> Result<(String, String)> {
+        let row = self
+            .db
+            .query(&self.q("SELECT l.root_path, f.rel_path FROM video_files f \
+                 JOIN libraries l ON l.id = f.library_id \
+                 WHERE f.id = ? AND f.removed_at IS NULL"))
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        Ok((row.get("root_path")?, row.get("rel_path")?))
+    }
+
+    /// The library's files (removed ones included) at the given paths, keyed by
+    /// path.
+    pub async fn files_by_path(
+        &self,
+        library_id: &str,
+        rels: &[String],
+    ) -> Result<BTreeMap<String, VideoFile>> {
+        let mut out = BTreeMap::new();
+        for batch in rels.chunks(FILE_BATCH) {
+            if batch.is_empty() {
+                continue;
+            }
+            let query = self.q(&format!(
+                "SELECT {} FROM video_files WHERE library_id = ? AND rel_path IN ({})",
+                FILE_COLS,
+                placeholders(batch.len())
+            ));
+            let mut statement = self.db.query(&query).bind(library_id.to_string());
+            for rel in batch {
+                statement = statement.bind(rel.clone());
+            }
+            for row in statement.fetch_all(&self.db).await? {
+                let file = scan_file(&row)?;
+                out.insert(file.rel_path.clone(), file);
+            }
+        }
+        Ok(out)
+    }
+
+    /// The library's live files that were never probed, by path after `after`,
+    /// and the count of all of them.
+    pub async fn unprobed_files(
+        &self,
+        library_id: &str,
+        after: &str,
+        limit: i64,
+    ) -> Result<(Vec<VideoFile>, i64)> {
+        const LIVE: &str = "library_id = ? AND removed_at IS NULL AND probed_at IS NULL";
+        let total: i64 = self
+            .db
+            .query(&self.q(&format!(
+                "SELECT COUNT(*) AS n FROM video_files WHERE {LIVE}"
+            )))
+            .bind(library_id.to_string())
+            .fetch_one(&self.db)
+            .await?
+            .get("n")?;
+        let mut query =
+            format!("SELECT id, rel_path, size, version FROM video_files WHERE {LIVE} AND rel_path > ? ORDER BY rel_path");
+        if limit > 0 {
+            query.push_str(" LIMIT ?");
+        }
+        let mut statement = self
+            .db
+            .query(&self.q(&query))
+            .bind(library_id.to_string())
+            .bind(after.to_string());
+        if limit > 0 {
+            statement = statement.bind(limit);
+        }
+        let mut files = Vec::new();
+        for row in statement.fetch_all(&self.db).await? {
+            files.push(VideoFile {
+                id: row.get("id")?,
+                rel_path: row.get("rel_path")?,
+                size: row.get("size")?,
+                version: row.get("version")?,
+                ..VideoFile::default()
+            });
+        }
+        Ok((files, total))
+    }
+
+    /// Deletes the library's files removed before `before`, then the titles and
+    /// show rows they leave empty. Returns how many files were purged.
+    pub async fn purge_removed(&self, library_id: &str, before: Timestamp) -> Result<i64> {
+        let mut tx = self.db.begin().await?;
+
+        let rows = tx
+            .query(&self.q("SELECT id, owner_kind, owner_id FROM video_files \
+                 WHERE library_id = ? AND removed_at IS NOT NULL AND removed_at < ?"))
+            .bind(library_id.to_string())
+            .bind(before.0)
+            .fetch_all_tx(&mut tx)
+            .await?;
+        let mut ids = Vec::with_capacity(rows.len());
+        let mut owners: Vec<(String, String)> = Vec::new();
+        for row in &rows {
+            ids.push(row.get::<String>("id")?);
+            let owner = (row.get("owner_kind")?, row.get("owner_id")?);
+            if !owners.contains(&owner) {
+                owners.push(owner);
+            }
+        }
+
+        for id in &ids {
+            tx.query(&self.q("DELETE FROM video_files WHERE id = ?"))
+                .bind(id.clone())
+                .execute_tx(&mut tx)
+                .await?;
+        }
+        for (kind, id) in &owners {
+            let left: i64 = tx
+                .query(&self.q(
+                    "SELECT COUNT(*) AS n FROM video_files WHERE owner_kind = ? AND owner_id = ?",
+                ))
+                .bind(kind.clone())
+                .bind(id.clone())
+                .fetch_one_tx(&mut tx)
+                .await?
+                .get("n")?;
+            if left > 0 || kind != OWNER_MOVIE {
+                continue;
+            }
+            for stmt in [
+                "DELETE FROM credits WHERE owner_kind = ? AND owner_id = ?",
+                "DELETE FROM external_ids WHERE owner_kind = ? AND owner_id = ?",
+                "DELETE FROM images WHERE owner_kind = ? AND owner_id = ?",
+                "DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id = ?",
+            ] {
+                tx.query(&self.q(stmt))
+                    .bind(kind.clone())
+                    .bind(id.clone())
+                    .execute_tx(&mut tx)
+                    .await?;
+            }
+            tx.query(&self.q("DELETE FROM movies WHERE id = ?"))
+                .bind(id.clone())
+                .execute_tx(&mut tx)
+                .await?;
+        }
+
+        // Shows: the purged episode files hand their owner rows to the emptied
+        // chain. Episodes and their refs go first, then the season and its
+        // refs, then the series and its refs.
+        let mut affected: Vec<(String, String)> = Vec::new();
+        for (kind, id) in &owners {
+            if kind != OWNER_EPISODE {
+                continue;
+            }
+            let left: i64 = tx
+                .query(&self.q(
+                    "SELECT COUNT(*) AS n FROM video_files WHERE owner_kind = ? AND owner_id = ?",
+                ))
+                .bind(kind.clone())
+                .bind(id.clone())
+                .fetch_one_tx(&mut tx)
+                .await?
+                .get("n")?;
+            if left > 0 {
+                continue;
+            }
+            let row = tx
+                .query(&self.q("SELECT season_id, series_id FROM episodes WHERE id = ?"))
+                .bind(id.clone())
+                .fetch_optional_tx(&mut tx)
+                .await?;
+            let Some(row) = row else { continue };
+            affected.push((row.get("season_id")?, row.get("series_id")?));
+        }
+        for (season_id, series_id) in &affected {
+            let episode_empty = "SELECT e.id FROM episodes e \
+                 WHERE e.season_id = ? AND NOT EXISTS ( \
+                 SELECT 1 FROM video_files f WHERE f.owner_kind = ? AND f.owner_id = e.id)";
+            let season_empty = "SELECT id FROM seasons WHERE id = ? AND NOT EXISTS ( \
+                 SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)";
+            let series_empty = "SELECT id FROM series WHERE id = ? AND NOT EXISTS ( \
+                 SELECT 1 FROM seasons se WHERE se.series_id = series.id)";
+            let season = db::Value::Text(season_id.clone());
+            let episode = db::Value::Text(OWNER_EPISODE.to_string());
+
+            let mut steps: Vec<(String, Vec<db::Value>)> = Vec::new();
+            for table in ["external_ids", "images", "credits"] {
+                steps.push((
+                    format!("DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({episode_empty})"),
+                    vec![db::Value::Text(OWNER_EPISODE.to_string()), season.clone(), episode.clone()],
+                ));
+            }
+            steps.push((
+                format!(
+                    "DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id IN ({episode_empty})"
+                ),
+                vec![episode.clone(), season.clone(), episode.clone()],
+            ));
+            steps.push((
+                format!("DELETE FROM episodes WHERE id IN ({episode_empty})"),
+                vec![season.clone(), episode.clone()],
+            ));
+            for table in ["external_ids", "images", "credits"] {
+                steps.push((
+                    format!(
+                        "DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({season_empty})"
+                    ),
+                    vec![db::Value::Text(OWNER_SEASON.to_string()), season.clone()],
+                ));
+            }
+            steps.push((
+                "DELETE FROM seasons WHERE id = ? AND NOT EXISTS ( \
+                 SELECT 1 FROM episodes e WHERE e.season_id = seasons.id)"
+                    .to_string(),
+                vec![season],
+            ));
+            for table in ["external_ids", "images", "credits"] {
+                steps.push((
+                    format!(
+                        "DELETE FROM {table} WHERE owner_kind = ? AND owner_id IN ({series_empty})"
+                    ),
+                    vec![
+                        db::Value::Text(OWNER_SERIES.to_string()),
+                        db::Value::Text(series_id.clone()),
+                    ],
+                ));
+            }
+            steps.push((
+                "DELETE FROM series WHERE id = ? AND NOT EXISTS ( \
+                 SELECT 1 FROM seasons se WHERE se.series_id = series.id)"
+                    .to_string(),
+                vec![db::Value::Text(series_id.clone())],
+            ));
+            for (sql, args) in steps {
+                let mut statement = tx.query(&self.q(&sql));
+                for arg in args {
+                    statement = statement.bind(arg);
+                }
+                tx.execute(statement).await?;
+            }
+        }
+        if self.index.is_some() && !ids.is_empty() {
+            if let Some(index) = &self.index {
+                index.prune_library(&mut tx, library_id).await?;
+            }
+        }
+        self.touch_library(&mut tx, library_id).await?;
+        tx.commit().await?;
+        Ok(ids.len() as i64)
+    }
+}
+
+/// Writes the provider's collection of the movie's library and returns its id,
+/// or NULL when the provider names none.
+async fn upsert_collection(
+    tx: &mut db::Tx,
+    store: &Store,
+    movie_id: &str,
+    reference: Option<&CollectionRef>,
+    now: i64,
+) -> Result<db::Value> {
+    let Some(reference) = reference else {
+        return Ok(db::Value::NullText);
+    };
+    if reference.provider_id.is_empty() {
+        return Ok(db::Value::NullText);
+    }
+    let library_id: String = tx
+        .query(&store.q("SELECT library_id FROM movies WHERE id = ?"))
+        .bind(movie_id.to_string())
+        .fetch_one_tx(tx)
+        .await?
+        .get("library_id")?;
+    tx.query(&store.q(
+        "INSERT INTO collections (id, library_id, provider, provider_id, name, overview, created_at) \
+         VALUES (?, ?, ?, ?, ?, ?, ?) \
+         ON CONFLICT (library_id, provider, provider_id) DO UPDATE SET name = excluded.name, \
+         overview = CASE WHEN excluded.overview IS NULL THEN collections.overview ELSE excluded.overview END",
+    ))
+    .bind(new_id())
+    .bind(library_id.clone())
+    .bind(reference.provider.clone())
+    .bind(reference.provider_id.clone())
+    .bind(reference.name.clone())
+    .bind(str_or_null(&reference.overview))
+    .bind(now)
+    .execute_tx(tx)
+    .await?;
+    let id: String = tx
+        .query(&store.q(
+            "SELECT id FROM collections WHERE library_id = ? AND provider = ? AND provider_id = ?",
+        ))
+        .bind(library_id)
+        .bind(reference.provider.clone())
+        .bind(reference.provider_id.clone())
+        .fetch_one_tx(tx)
+        .await?
+        .get("id")?;
+    Ok(db::Value::Text(id))
+}
+
+fn expect_one(affected: u64, what: &str) -> Result<()> {
+    if affected == 0 {
+        return Err(Error::NotFound);
+    }
+    let _ = what;
+    Ok(())
+}
+
+impl Store {
+    /// The libraries that existed when credits storage was installed and whose
+    /// backfill has not been enqueued yet.
+    pub async fn credits_backfill_libraries(&self) -> Result<Vec<String>> {
+        let rows = self
+            .db
+            .query("SELECT library_id FROM credits_backfill_pending ORDER BY library_id")
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(row.get("library_id")?);
+        }
+        Ok(out)
+    }
+
+    /// Records that a library's credits backfill was enqueued.
+    pub async fn complete_credits_backfill_enqueue(&self, id: &str) -> Result<()> {
+        self.db
+            .query(&self.q("DELETE FROM credits_backfill_pending WHERE library_id = ?"))
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+}

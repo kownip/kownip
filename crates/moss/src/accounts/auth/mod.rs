@@ -1,0 +1,600 @@
+//! Issues and checks sign-in sessions over the users store. It reads a bearer
+//! token or the session cookie and carries the signed-in user through the
+//! request. Port of `internal/accounts/auth`.
+
+use std::sync::{Mutex, MutexGuard};
+
+use axum::body::Body;
+use axum::response::Response;
+use http::header::{HeaderValue, SET_COOKIE};
+use http::StatusCode;
+use subtle::ConstantTimeEq;
+use thiserror::Error;
+
+use crate::accounts::users;
+use crate::gotime::{Duration, Timestamp, MINUTE};
+use crate::platform::config;
+
+/// The session cookie the web client carries.
+pub const COOKIE_NAME: &str = "moss_session";
+
+/// The sign-in behaviour the service applies.
+#[derive(Clone)]
+pub struct Config {
+    /// How long a session lasts without activity. Zero means
+    /// [`config::DEFAULT_AUTH_SESSION_TTL`].
+    pub ttl: Duration,
+    /// The hard cap from sign-in. Zero means
+    /// [`config::DEFAULT_AUTH_SESSION_MAX_AGE`].
+    pub max_age: Duration,
+    /// Marks the session cookie `Secure`.
+    pub cookie_secure: bool,
+    /// Presets the first-run setup code. Empty means a random code is generated
+    /// while no user exists.
+    pub setup_code: String,
+    /// The clock.
+    pub now: users::Clock,
+}
+
+impl Config {
+    /// The config of a server with `ttl`, `max_age`, cookies and a setup code.
+    pub fn new(ttl: Duration, max_age: Duration, cookie_secure: bool, setup_code: &str) -> Config {
+        Config {
+            ttl,
+            max_age,
+            cookie_secure,
+            setup_code: setup_code.to_string(),
+            now: std::sync::Arc::new(Timestamp::now),
+        }
+    }
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config::new(Duration::ZERO, Duration::ZERO, false, "")
+    }
+}
+
+/// An auth failure.
+#[derive(Debug, Error)]
+pub enum Error {
+    /// A username locked out by the limiter.
+    #[error("auth: too many failed sign-in attempts; retry after {0}")]
+    TooManyAttempts(Duration),
+    /// A setup code that does not match.
+    #[error("auth: invalid setup code")]
+    InvalidSetupCode,
+    /// A setup attempt after a user exists.
+    #[error("auth: already set up")]
+    AlreadySetUp,
+    /// The users store failed.
+    #[error(transparent)]
+    Users(#[from] users::Error),
+}
+
+/// The result of an auth operation.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A successful sign-in: the token to hand the client and the user it belongs
+/// to.
+#[derive(Debug, Clone)]
+pub struct LoginResult {
+    /// The session token.
+    pub token: String,
+    /// When the session expires without activity.
+    pub expires_at: Timestamp,
+    /// The signed-in user.
+    pub user: users::User,
+}
+
+/// A resolved session: the user, the session row and whether this request
+/// renewed its expiry.
+#[derive(Debug, Clone)]
+pub struct Authenticated {
+    /// The signed-in user.
+    pub user: users::User,
+    /// The session row.
+    pub session: users::AuthSession,
+    /// Whether this request renewed the expiry.
+    pub renewed: bool,
+}
+
+/// Signs users in, resolves tokens and renews sessions.
+pub struct Service {
+    users: std::sync::Arc<users::Service>,
+    cfg: Config,
+    limiter: Limiter,
+    setup_mu: tokio::sync::Mutex<()>,
+    setup_code: Mutex<String>,
+}
+
+impl Service {
+    /// A service over `users`.
+    pub fn new(users: std::sync::Arc<users::Service>, mut cfg: Config) -> Service {
+        if cfg.ttl == Duration::ZERO {
+            cfg.ttl = config::DEFAULT_AUTH_SESSION_TTL;
+        }
+        if cfg.max_age == Duration::ZERO {
+            cfg.max_age = config::DEFAULT_AUTH_SESSION_MAX_AGE;
+        }
+        let setup_code = cfg.setup_code.clone();
+        let limiter = Limiter::new(cfg.now.clone());
+        Service {
+            users,
+            cfg,
+            limiter,
+            setup_mu: tokio::sync::Mutex::new(()),
+            setup_code: Mutex::new(setup_code),
+        }
+    }
+
+    /// The configured sign-in behaviour.
+    pub fn config(&self) -> &Config {
+        &self.cfg
+    }
+
+    /// The users service.
+    pub fn users(&self) -> &std::sync::Arc<users::Service> {
+        &self.users
+    }
+
+    /// Checks a username and password and issues a session. A locked username is
+    /// refused before the password is checked, so the wait applies even to the
+    /// right password.
+    pub async fn login(&self, username: &str, password: &str) -> Result<LoginResult> {
+        if let Some(retry_after) = self.limiter.blocked(username) {
+            return Err(Error::TooManyAttempts(retry_after));
+        }
+        let user = match self.users.verify(username, password).await {
+            Ok(user) => user,
+            Err(e) => {
+                if matches!(e, users::Error::InvalidCredentials) {
+                    self.limiter.fail(username);
+                }
+                return Err(e.into());
+            }
+        };
+        self.limiter.reset(username);
+        self.issue(&user).await
+    }
+
+    /// Starts a session for `user`.
+    async fn issue(&self, user: &users::User) -> Result<LoginResult> {
+        let ttl = if self.cfg.max_age < self.cfg.ttl {
+            self.cfg.max_age
+        } else {
+            self.cfg.ttl
+        };
+        let issued = self.users.create_session(&user.id, ttl).await?;
+        Ok(LoginResult {
+            token: issued.token,
+            expires_at: issued.session.expires_at,
+            user: user.clone(),
+        })
+    }
+
+    /// Resolves `token` to an enabled user and records activity.
+    pub async fn authenticate(&self, token: &str) -> Result<Authenticated> {
+        let (mut session, user) = self.users.lookup_session(token).await?;
+        let now = (self.cfg.now)();
+        let touch = now.since_ms(session.last_seen_at) >= MINUTE.0 / 1_000_000;
+        let mut renew_to = now.add(self.cfg.ttl);
+        let max_expiry = session.created_at.add(self.cfg.max_age);
+        if max_expiry < renew_to {
+            renew_to = max_expiry;
+        }
+        let renew = session.expires_at.since_ms(now) < self.cfg.ttl.0 / 1_000_000 / 2
+            && renew_to > session.expires_at;
+        if touch || renew {
+            let last_seen = if touch { now } else { session.last_seen_at };
+            let expires = if renew { renew_to } else { session.expires_at };
+            match self
+                .users
+                .update_session(&session.id, last_seen, expires)
+                .await
+            {
+                Ok(()) => {
+                    session.last_seen_at = last_seen;
+                    session.expires_at = expires;
+                    return Ok(Authenticated {
+                        user,
+                        session,
+                        renewed: renew,
+                    });
+                }
+                Err(e) => {
+                    tracing::warn!(session = %session.id, error = %e, "auth: update session");
+                }
+            }
+        }
+        Ok(Authenticated {
+            user,
+            session,
+            renewed: false,
+        })
+    }
+
+    /// Replaces the password of the user `token` belongs to, after checking
+    /// `current`. It revokes the user's other sessions and keeps this one. A
+    /// wrong current password counts toward the same limiter as login.
+    pub async fn change_password(&self, token: &str, current: &str, password: &str) -> Result<()> {
+        let (session, user) = self.users.lookup_session(token).await?;
+        if let Some(retry_after) = self.limiter.blocked(&user.username) {
+            return Err(Error::TooManyAttempts(retry_after));
+        }
+        match self.users.verify(&user.username, current).await {
+            Ok(_) => {}
+            Err(e) => {
+                if matches!(e, users::Error::InvalidCredentials) {
+                    self.limiter.fail(&user.username);
+                }
+                return Err(e.into());
+            }
+        }
+        self.limiter.reset(&user.username);
+        self.users
+            .change_password(&user.id, password, &session.id)
+            .await?;
+        Ok(())
+    }
+
+    /// Revokes the session `token` belongs to. An unknown or invalid token is
+    /// not an error.
+    pub async fn logout(&self, token: &str) -> Result<()> {
+        let (session, _) = match self.users.lookup_session(token).await {
+            Ok(found) => found,
+            Err(users::Error::NotFound) => return Ok(()),
+            Err(e) => return Err(e.into()),
+        };
+        self.users.revoke_session(&session.id).await?;
+        Ok(())
+    }
+
+    /// Whether no user exists yet.
+    pub async fn needs_setup(&self) -> Result<bool> {
+        Ok(self.users.count().await? == 0)
+    }
+
+    /// The code the first admin must present, creating a random one if none was
+    /// preset. It reports `None` when users already exist.
+    pub async fn setup_code(&self) -> Result<Option<String>> {
+        let _guard = self.setup_mu.lock().await;
+        if !self.needs_setup().await? {
+            return Ok(None);
+        }
+        let mut code = self.lock_setup_code();
+        if code.is_empty() {
+            let mut raw = [0u8; 20];
+            getrandom::getrandom(&mut raw).map_err(|e| {
+                Error::Users(users::Error::Message(format!("generate setup code: {e}")))
+            })?;
+            *code = base32_encode(&raw);
+        }
+        Ok(Some(code.clone()))
+    }
+
+    /// Logs the setup code once when no user exists. When users exist it logs
+    /// nothing.
+    pub async fn announce_setup(&self) -> Result<()> {
+        if let Some(code) = self.setup_code().await? {
+            tracing::warn!(
+                setup_code = %code,
+                "no users yet: create the first admin with this setup code"
+            );
+        }
+        Ok(())
+    }
+
+    /// Creates the first admin and signs them in. The check and the insert run
+    /// under one lock, so concurrent attempts create at most one admin.
+    pub async fn setup(
+        &self,
+        code: &str,
+        username: &str,
+        display_name: &str,
+        password: &str,
+    ) -> Result<LoginResult> {
+        let _guard = self.setup_mu.lock().await;
+        if !self.needs_setup().await? {
+            return Err(Error::AlreadySetUp);
+        }
+        let expected = self.lock_setup_code().clone();
+        if expected.is_empty() || code.as_bytes().ct_eq(expected.as_bytes()).unwrap_u8() != 1 {
+            return Err(Error::InvalidSetupCode);
+        }
+        let user = self
+            .users
+            .create(username, display_name, password, true)
+            .await?;
+        *self.lock_setup_code() = String::new();
+        self.issue(&user).await
+    }
+
+    fn lock_setup_code(&self) -> MutexGuard<'_, String> {
+        match self.setup_code.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+}
+
+/// RFC 4648 base32 without padding, as Go's
+/// `base32.StdEncoding.WithPadding(base32.NoPadding)`.
+fn base32_encode(input: &[u8]) -> String {
+    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
+    let mut out = String::with_capacity(input.len().div_ceil(5) * 8);
+    for chunk in input.chunks(5) {
+        let mut buffer = [0u8; 5];
+        buffer[..chunk.len()].copy_from_slice(chunk);
+        let value = u64::from(buffer[0]) << 32
+            | u64::from(buffer[1]) << 24
+            | u64::from(buffer[2]) << 16
+            | u64::from(buffer[3]) << 8
+            | u64::from(buffer[4]);
+        let chars = chunk.len() * 8;
+        let symbols = chars.div_ceil(5);
+        for i in 0..symbols {
+            let shift = 35 - i * 5;
+            let index = (value >> shift) & 0x1f;
+            out.push(ALPHABET[index as usize] as char);
+        }
+    }
+    out
+}
+
+// --- limiter -----------------------------------------------------------
+
+/// How many consecutive failures a username gets before the limiter blocks it.
+const FREE_FAILURES: i64 = 10;
+/// The first block, doubled for every failure after it.
+const BASE_LOCK_MS: i64 = MINUTE.0 / 1_000_000;
+/// The cap on the doubling.
+const MAX_LOCK_MS: i64 = 15 * MINUTE.0 / 1_000_000;
+/// The bound on the memory the limiter may use.
+const MAX_ENTRIES: usize = 10_000;
+/// How long an idle entry is kept before it is pruned.
+const STALE_AFTER_MS: i64 = 60 * MINUTE.0 / 1_000_000;
+
+/// Slows repeated failed sign-ins per username, in memory. State is lost on
+/// restart.
+pub struct Limiter {
+    now: users::Clock,
+    entries: Mutex<std::collections::HashMap<String, Entry>>,
+}
+
+#[derive(Default, Clone, Copy)]
+struct Entry {
+    failures: i64,
+    locked_until: Timestamp,
+    last_fail: Timestamp,
+}
+
+impl Limiter {
+    /// A limiter that reads the clock through `now`.
+    pub fn new(now: users::Clock) -> Limiter {
+        Limiter {
+            now,
+            entries: Mutex::new(std::collections::HashMap::new()),
+        }
+    }
+
+    fn entries(&self) -> MutexGuard<'_, std::collections::HashMap<String, Entry>> {
+        match self.entries.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Whether `username` is locked out and how long is left.
+    pub fn blocked(&self, username: &str) -> Option<Duration> {
+        let key = username.to_lowercase();
+        let entries = self.entries();
+        let entry = entries.get(&key)?;
+        let now = (self.now)();
+        if now < entry.locked_until {
+            return Some(Duration((entry.locked_until.0 - now.0) * 1_000_000));
+        }
+        None
+    }
+
+    /// Records one failed sign-in for `username` and locks it after enough
+    /// consecutive failures.
+    pub fn fail(&self, username: &str) {
+        let key = username.to_lowercase();
+        let mut entries = self.entries();
+        let entry = entries.entry(key).or_default();
+        let now = (self.now)();
+        entry.failures += 1;
+        entry.last_fail = now;
+        if entry.failures >= FREE_FAILURES {
+            entry.locked_until = Timestamp(now.0 + lock_for(entry.failures - FREE_FAILURES));
+        }
+        if entries.len() > MAX_ENTRIES {
+            let entries = std::mem::take(&mut *entries);
+            let mut kept: std::collections::HashMap<String, Entry> = entries
+                .into_iter()
+                .filter(|(_, e)| {
+                    !(now.since_ms(e.last_fail) > STALE_AFTER_MS && now >= e.locked_until)
+                })
+                .collect();
+            kept.shrink_to_fit();
+            *self.entries() = kept;
+        }
+    }
+
+    /// Forgets the failures of `username`, so a success starts it clean.
+    pub fn reset(&self, username: &str) {
+        self.entries().remove(&username.to_lowercase());
+    }
+}
+
+/// The block length in milliseconds for the given number of failures past the
+/// free ones: 1m, 2m, 4m, 8m and then 15m.
+fn lock_for(over: i64) -> i64 {
+    if over >= 5 {
+        return MAX_LOCK_MS;
+    }
+    let wait = BASE_LOCK_MS << over;
+    if wait > MAX_LOCK_MS {
+        return MAX_LOCK_MS;
+    }
+    wait
+}
+
+// --- cookies -----------------------------------------------------------
+
+/// The `Set-Cookie` text for the session cookie, as Go's `http.Cookie.String`
+/// writes it.
+pub fn session_cookie(secure: bool, token: &str, expires_at: Timestamp) -> String {
+    let mut out = format!(
+        "{COOKIE_NAME}={token}; Path=/; Expires={}",
+        http_time(expires_at)
+    );
+    out.push_str(&format!("; Max-Age={}", max_age(expires_at)));
+    out.push_str("; HttpOnly");
+    if secure {
+        out.push_str("; Secure");
+    }
+    out.push_str("; SameSite=Lax");
+    out
+}
+
+/// The `Set-Cookie` text that expires the session cookie.
+pub fn clear_session_cookie(secure: bool) -> String {
+    let mut out = format!("{COOKIE_NAME}=; Path=/; Max-Age=0; HttpOnly");
+    if secure {
+        out.push_str("; Secure");
+    }
+    out.push_str("; SameSite=Lax");
+    out
+}
+
+/// The whole seconds until `expires_at`, never below one.
+///
+/// Go's `int(time.Until(expiresAt).Seconds())` truncates a nanosecond duration,
+/// so a whole-second TTL reads one second short after any real elapsed time.
+/// The port reads the wall clock at nanosecond precision for the same answer
+/// (the harness's `Set-Cookie` records `Max-Age=2591999` for Go's 720 h).
+pub fn max_age(expires_at: Timestamp) -> i64 {
+    let now = std::time::SystemTime::now()
+        .duration_since(std::time::UNIX_EPOCH)
+        .map(|d| i128::try_from(d.as_nanos()).unwrap_or(i128::MAX))
+        .unwrap_or(0);
+    max_age_at(expires_at, now)
+}
+
+/// [`max_age`] at a given nanosecond clock, for a deterministic test.
+fn max_age_at(expires_at: Timestamp, now_nanos: i128) -> i64 {
+    let expires_nanos = i128::from(expires_at.0) * 1_000_000;
+    let seconds = (expires_nanos - now_nanos) / 1_000_000_000;
+    if seconds < 1 {
+        return 1;
+    }
+    i64::try_from(seconds).unwrap_or(i64::MAX)
+}
+
+/// Go's `http.TimeFormat`: `Mon, 02 Jan 2006 15:04:05 GMT`.
+pub fn http_time(at: Timestamp) -> String {
+    const DAYS: [&str; 7] = ["Thu", "Fri", "Sat", "Sun", "Mon", "Tue", "Wed"];
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let millis = at.0;
+    let days = millis.div_euclid(86_400_000);
+    let rem_ms = millis.rem_euclid(86_400_000);
+    let (y, m, d) = civil_from_days(days);
+    let (h, mi, s) = (
+        rem_ms / 3_600_000,
+        (rem_ms % 3_600_000) / 60_000,
+        (rem_ms % 60_000) / 1000,
+    );
+    let weekday = DAYS[days.rem_euclid(7) as usize];
+    format!(
+        "{weekday}, {d:02} {} {y:04} {h:02}:{mi:02}:{s:02} GMT",
+        MONTHS[(m - 1) as usize]
+    )
+}
+
+/// The proleptic Gregorian date of a day count since the Unix epoch.
+fn civil_from_days(z: i64) -> (i64, i64, i64) {
+    let z = z + 719_468;
+    let era = if z >= 0 { z } else { z - 146_096 } / 146_097;
+    let doe = (z - era * 146_097) as u64;
+    let yoe = (doe - doe / 1460 + doe / 36524 - doe / 146_096) / 365;
+    let y = yoe as i64 + era * 400;
+    let doy = doe - (365 * yoe + yoe / 4 - yoe / 100);
+    let mp = (5 * doy + 2) / 153;
+    let d = (doy - (153 * mp + 2) / 5 + 1) as i64;
+    let m = if mp < 10 { mp + 3 } else { mp - 9 } as i64;
+    (if m <= 2 { y + 1 } else { y }, m, d)
+}
+
+// --- HTTP --------------------------------------------------------------
+
+/// The session token a request carries and whether it came from the cookie. A
+/// `Bearer` header wins over the cookie; a malformed `Bearer` header is not
+/// retried against the cookie.
+pub fn token_from(headers: &http::HeaderMap) -> (String, bool) {
+    if let Some(header) = headers.get(http::header::AUTHORIZATION) {
+        if let Ok(text) = header.to_str() {
+            if !text.is_empty() {
+                let (scheme, rest) = text.split_once(' ').unwrap_or((text, ""));
+                if scheme.eq_ignore_ascii_case("Bearer") {
+                    return (rest.trim().to_string(), false);
+                }
+            }
+        }
+    }
+    if let Some(cookie) = cookie_value(headers, COOKIE_NAME) {
+        if !cookie.is_empty() {
+            return (cookie, true);
+        }
+    }
+    (String::new(), false)
+}
+
+/// The value of cookie `name` in the `Cookie` headers.
+fn cookie_value(headers: &http::HeaderMap, name: &str) -> Option<String> {
+    for header in headers.get_all(http::header::COOKIE) {
+        let Ok(text) = header.to_str() else {
+            continue;
+        };
+        for part in text.split(';') {
+            let part = part.trim();
+            let Some((key, value)) = part.split_once('=') else {
+                continue;
+            };
+            if key.trim() == name {
+                return Some(value.trim().to_string());
+            }
+        }
+    }
+    None
+}
+
+/// Adds a `Set-Cookie` header to `response`.
+pub fn with_set_cookie(mut response: Response, cookie: &str) -> Response {
+    if let Ok(value) = HeaderValue::from_str(cookie) {
+        response.headers_mut().append(SET_COOKIE, value);
+    }
+    response
+}
+
+/// A 204 with no body.
+pub fn no_content() -> Response {
+    let mut response = Response::new(Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    response
+}
+
+/// A 429 `too_many_attempts` carrying Go's `Retry-After` header.
+pub fn too_many_attempts(retry_after: Duration, message: &str) -> crate::platform::api::Failure {
+    let seconds = (retry_after.0 as f64 / 1_000_000_000.0).ceil() as i64;
+    crate::platform::api::Failure::Api(
+        crate::platform::api::error(StatusCode::TOO_MANY_REQUESTS, "too_many_attempts", message)
+            .with_retry_after(seconds),
+    )
+}
+
+#[cfg(test)]
+mod tests;

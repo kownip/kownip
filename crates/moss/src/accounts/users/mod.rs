@@ -1,0 +1,1092 @@
+//! Local accounts: the user rows, their argon2id password credentials and their
+//! login sessions. A session holds only the hash of the token handed to the
+//! client. Port of `internal/accounts/users`.
+
+use std::collections::HashMap;
+use std::sync::{Mutex, MutexGuard};
+
+use argon2::{Algorithm, Argon2, Params, Version};
+use base64::engine::general_purpose::{GeneralPurpose, STANDARD_NO_PAD, URL_SAFE_NO_PAD};
+use base64::Engine as _;
+use subtle::ConstantTimeEq;
+use thiserror::Error;
+
+use crate::gotime::Timestamp;
+use crate::platform::db::{self, Db};
+
+// --- model -------------------------------------------------------------
+
+/// An account that can sign in to moss.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct User {
+    /// The user id.
+    pub id: String,
+    /// The sign-in name.
+    pub username: String,
+    /// The name shown in the UI.
+    pub display_name: String,
+    /// Whether the user is an administrator.
+    pub is_admin: bool,
+    /// Whether the account is disabled.
+    pub disabled: bool,
+    /// When the account was created.
+    pub created_at: Timestamp,
+    /// When the account last changed.
+    pub updated_at: Timestamp,
+}
+
+/// One login token issued to a user. The token itself is never stored, only
+/// its hash.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct AuthSession {
+    /// The session id.
+    pub id: String,
+    /// The user the session belongs to.
+    pub user_id: String,
+    /// When the session was issued.
+    pub created_at: Timestamp,
+    /// When the session was last used.
+    pub last_seen_at: Timestamp,
+    /// When the session expires without activity.
+    pub expires_at: Timestamp,
+    /// When the session was revoked, if it was.
+    pub revoked_at: Option<Timestamp>,
+}
+
+/// A users error.
+#[derive(Debug, Error)]
+pub enum Error {
+    /// A user or session that does not exist.
+    #[error("users: not found")]
+    NotFound,
+    /// A username another account already uses.
+    #[error("users: username taken")]
+    UsernameTaken,
+    /// A username outside the allowed shape.
+    #[error("users: invalid username: {0}")]
+    InvalidUsername(String),
+    /// A password too short or too long.
+    #[error("users: invalid password: {0}")]
+    InvalidPassword(String),
+    /// A display name that is empty or too long.
+    #[error("users: invalid display name: {0}")]
+    InvalidDisplayName(String),
+    /// A change that would leave no enabled administrator.
+    #[error("users: last enabled administrator")]
+    LastAdmin,
+    /// A failed sign-in. It covers an unknown user, a wrong password and a
+    /// disabled account alike, so a caller cannot tell them apart.
+    #[error("users: invalid credentials")]
+    InvalidCredentials,
+    /// The database failed.
+    #[error(transparent)]
+    Db(#[from] db::Error),
+    /// Anything else.
+    #[error("users: {0}")]
+    Message(String),
+}
+
+/// The result of a users operation.
+pub type Result<T> = std::result::Result<T, Error>;
+
+const MIN_USERNAME_CHARS: usize = 3;
+const MAX_USERNAME_CHARS: usize = 32;
+const MIN_PASSWORD_RUNES: usize = 12;
+const MAX_PASSWORD_BYTES: usize = 1024;
+const MAX_DISPLAY_NAME_RUNES: usize = 100;
+
+/// Whether `s` is 3-32 characters of `[a-z0-9._-]`. It does not normalise: an
+/// uppercase letter is rejected, not folded.
+pub fn validate_username(s: &str) -> Result<()> {
+    let bytes = s.as_bytes();
+    let ok = (MIN_USERNAME_CHARS..=MAX_USERNAME_CHARS).contains(&bytes.len())
+        && bytes.iter().all(|b| {
+            b.is_ascii_lowercase() || b.is_ascii_digit() || *b == b'.' || *b == b'_' || *b == b'-'
+        });
+    if ok {
+        return Ok(());
+    }
+    Err(Error::InvalidUsername(format!(
+        "{MIN_USERNAME_CHARS}-{MAX_USERNAME_CHARS} characters of a-z, 0-9, dot, underscore or dash"
+    )))
+}
+
+/// Whether `s` is 1-100 characters once trimmed.
+pub fn validate_display_name(s: &str) -> Result<()> {
+    let trimmed = s.trim();
+    if trimmed.chars().count() < 1 || s.chars().count() > MAX_DISPLAY_NAME_RUNES {
+        return Err(Error::InvalidDisplayName(format!(
+            "1-{MAX_DISPLAY_NAME_RUNES} characters"
+        )));
+    }
+    Ok(())
+}
+
+/// Whether `s` has at least 12 characters. The upper bound counts bytes, so an
+/// absurd input cannot be handed to the hash.
+pub fn validate_password(s: &str) -> Result<()> {
+    if s.chars().count() < MIN_PASSWORD_RUNES {
+        return Err(Error::InvalidPassword(format!(
+            "at least {MIN_PASSWORD_RUNES} characters"
+        )));
+    }
+    if s.len() > MAX_PASSWORD_BYTES {
+        return Err(Error::InvalidPassword(format!(
+            "at most {MAX_PASSWORD_BYTES} bytes"
+        )));
+    }
+    Ok(())
+}
+
+// --- passwords ---------------------------------------------------------
+
+/// Argon2id settings for new hashes. A stored hash carries its own parameters,
+/// so these can change without invalidating old ones.
+const ARGON_MEMORY: u32 = 19_456; // KiB
+const ARGON_TIME: u32 = 2;
+const ARGON_THREADS: u32 = 1;
+const ARGON_KEY_LEN: usize = 32;
+const ARGON_SALT_LEN: usize = 16;
+
+/// Bounds on parameters read back from a stored hash, so a damaged row cannot
+/// make a sign-in attempt expensive.
+const MAX_PARSED_MEMORY: u32 = 1 << 20;
+const MAX_PARSED_TIME: u32 = 16;
+const MAX_PARSED_THREADS: u32 = 16;
+const MAX_PARSED_KEY_LEN: usize = 256;
+
+/// The base64 alphabet of a PHC string: standard, no padding.
+const PHC_B64: GeneralPurpose = STANDARD_NO_PAD;
+
+/// Returns a PHC-formatted argon2id hash of `password`.
+pub fn hash_password(password: &str) -> Result<String> {
+    let mut salt = [0u8; ARGON_SALT_LEN];
+    getrandom::getrandom(&mut salt).map_err(|e| Error::Message(format!("read salt: {e}")))?;
+    let key = argon_key(
+        password.as_bytes(),
+        &salt,
+        ARGON_TIME,
+        ARGON_MEMORY,
+        ARGON_THREADS,
+        ARGON_KEY_LEN,
+    )
+    .map_err(|e| Error::Message(format!("hash password: {e}")))?;
+    Ok(format!(
+        "$argon2id$v={}$m={},t={},p={}${}${}",
+        argon2::Version::V0x13 as u32,
+        ARGON_MEMORY,
+        ARGON_TIME,
+        ARGON_THREADS,
+        PHC_B64.encode(salt),
+        PHC_B64.encode(key),
+    ))
+}
+
+fn argon_key(
+    password: &[u8],
+    salt: &[u8],
+    time: u32,
+    memory: u32,
+    threads: u32,
+    key_len: usize,
+) -> std::result::Result<Vec<u8>, argon2::Error> {
+    let params = Params::new(memory, time, threads, Some(key_len))?;
+    let argon = Argon2::new(Algorithm::Argon2id, Version::V0x13, params);
+    let mut out = vec![0u8; key_len];
+    argon.hash_password_into(password, salt, &mut out)?;
+    Ok(out)
+}
+
+/// Whether `password` matches `hash`. The parameters come from `hash`, so
+/// hashes written with other settings still verify; a malformed hash verifies
+/// nothing.
+pub fn verify_password(hash: &str, password: &str) -> bool {
+    let Some(params) = parse_password_hash(hash) else {
+        return false;
+    };
+    let key_len = params.key.len();
+    let Ok(got) = argon_key(
+        password.as_bytes(),
+        &params.salt,
+        params.time,
+        params.memory,
+        params.threads,
+        key_len,
+    ) else {
+        return false;
+    };
+    got.ct_eq(&params.key).into()
+}
+
+/// The settings a stored hash was written with.
+struct ArgonParams {
+    memory: u32,
+    time: u32,
+    threads: u32,
+    salt: Vec<u8>,
+    key: Vec<u8>,
+}
+
+/// Splits a PHC argon2id hash and rejects settings outside the bounds above.
+fn parse_password_hash(hash: &str) -> Option<ArgonParams> {
+    let parts: Vec<&str> = hash.split('$').collect();
+    if parts.len() != 6 || !parts[0].is_empty() || parts[1] != "argon2id" {
+        return None;
+    }
+    if parts[2] != format!("v={}", Version::V0x13 as u32) {
+        return None;
+    }
+    let mut params = ArgonParams {
+        memory: 0,
+        time: 0,
+        threads: 0,
+        salt: Vec::new(),
+        key: Vec::new(),
+    };
+    let fields: Vec<&str> = parts[3].split(',').collect();
+    if fields.len() != 3 {
+        return None;
+    }
+    for field in fields {
+        let (name, value) = field.split_once('=')?;
+        match name {
+            "m" => params.memory = value.parse::<u32>().ok()?,
+            "t" => params.time = value.parse::<u32>().ok()?,
+            "p" => {
+                // Go parses p as 8 bits, so 256 and above are malformed.
+                params.threads = value.parse::<u8>().ok()? as u32;
+            }
+            _ => return None,
+        }
+    }
+    if !(8..=MAX_PARSED_MEMORY).contains(&params.memory) {
+        return None;
+    }
+    if !(1..=MAX_PARSED_TIME).contains(&params.time) {
+        return None;
+    }
+    if !(1..=MAX_PARSED_THREADS).contains(&params.threads) {
+        return None;
+    }
+    params.salt = PHC_B64.decode(parts[4]).ok()?;
+    params.key = PHC_B64.decode(parts[5]).ok()?;
+    if params.salt.is_empty() || params.key.is_empty() || params.key.len() > MAX_PARSED_KEY_LEN {
+        return None;
+    }
+    Some(params)
+}
+
+// --- store -------------------------------------------------------------
+
+const USER_COLUMNS: &str = "id, username, display_name, is_admin, disabled, created_at, updated_at";
+const SESSION_COLUMNS: &str = "id, user_id, created_at, last_seen_at, expires_at, revoked_at";
+
+/// Keeps users, credentials and auth sessions.
+#[derive(Clone)]
+pub struct Store {
+    db: Db,
+}
+
+impl Store {
+    /// A store over `db`.
+    pub fn new(db: Db) -> Store {
+        Store { db }
+    }
+
+    /// Inserts `user` and its password hash in one transaction, so a user never
+    /// exists without credentials. A taken username reports
+    /// [`Error::UsernameTaken`].
+    pub async fn create_user(&self, user: &User, password_hash: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let existing = tx
+            .fetch_optional(
+                tx.query("SELECT 1 FROM users WHERE username = ?")
+                    .bind(user.username.clone()),
+            )
+            .await?;
+        if existing.is_some() {
+            return Err(Error::UsernameTaken);
+        }
+        let insert = const_format_insert();
+        let result = tx
+            .execute(
+                tx.query(insert)
+                    .bind(user.id.clone())
+                    .bind(user.username.clone())
+                    .bind(user.display_name.clone())
+                    .bind(user.is_admin)
+                    .bind(user.disabled)
+                    .bind(user.created_at.0)
+                    .bind(user.updated_at.0),
+            )
+            .await;
+        match result {
+            Err(e) if is_unique_violation(&e) => return Err(Error::UsernameTaken),
+            Err(e) => return Err(Error::Db(e)),
+            Ok(_) => {}
+        }
+        tx.execute(
+            tx.query(
+                "INSERT INTO credentials (user_id, password_hash, updated_at) VALUES (?, ?, ?)",
+            )
+            .bind(user.id.clone())
+            .bind(password_hash.to_string())
+            .bind(user.updated_at.0),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The user with `id`, or [`Error::NotFound`].
+    pub async fn user_by_id(&self, id: &str) -> Result<User> {
+        self.user_by_id_on(&mut crate::platform::db::DbRef::Db(&self.db), id)
+            .await
+    }
+
+    /// As [`Store::user_by_id`], on one held connection.
+    pub(crate) async fn user_by_id_on(
+        &self,
+        db: &mut crate::platform::db::DbRef<'_>,
+        id: &str,
+    ) -> Result<User> {
+        let query = format!("SELECT {USER_COLUMNS} FROM users WHERE id = ?");
+        let row = db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => scan_user(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The user with `username`, or [`Error::NotFound`].
+    pub async fn user_by_username(&self, username: &str) -> Result<User> {
+        let query = format!("SELECT {USER_COLUMNS} FROM users WHERE username = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(username.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_user(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Every user, ordered by username.
+    pub async fn list_users(&self) -> Result<Vec<User>> {
+        let rows = self
+            .db
+            .query(&format!(
+                "SELECT {USER_COLUMNS} FROM users ORDER BY username"
+            ))
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_user).collect()
+    }
+
+    /// Up to `limit` users whose username sorts after `after_username`, ordered
+    /// by username.
+    pub async fn list_users_page(&self, after_username: &str, limit: i64) -> Result<Vec<User>> {
+        let rows = self
+            .db
+            .query(&format!(
+                "SELECT {USER_COLUMNS} FROM users WHERE username > ? ORDER BY username LIMIT ?"
+            ))
+            .bind(after_username.to_string())
+            .bind(limit)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_user).collect()
+    }
+
+    /// Per user id, the newest `last_seen_at` of that user's sessions, revoked
+    /// ones included.
+    pub async fn last_seen_by_user(&self) -> Result<HashMap<String, Timestamp>> {
+        let rows = self
+            .db
+            .query("SELECT user_id, MAX(last_seen_at) AS last_seen FROM auth_sessions GROUP BY user_id")
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = HashMap::new();
+        for row in &rows {
+            out.insert(
+                row.get::<String>("user_id")?,
+                Timestamp(row.get::<i64>("last_seen")?),
+            );
+        }
+        Ok(out)
+    }
+
+    /// How many users are administrators and not disabled.
+    pub async fn count_enabled_admins(&self) -> Result<i64> {
+        let row = self
+            .db
+            .query("SELECT COUNT(*) AS n FROM users WHERE is_admin = ? AND disabled = ?")
+            .bind(true)
+            .bind(false)
+            .fetch_one(&self.db)
+            .await?;
+        Ok(row.get::<i64>("n")?)
+    }
+
+    /// Sets the display name of `id` and bumps `updated_at`.
+    pub async fn set_display_name(&self, id: &str, name: &str) -> Result<()> {
+        let n = self
+            .db
+            .query("UPDATE users SET display_name = ?, updated_at = ? WHERE id = ?")
+            .bind(name.to_string())
+            .bind(Timestamp::now().0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    /// How many users exist.
+    pub async fn count_users(&self) -> Result<i64> {
+        let row = self
+            .db
+            .query("SELECT COUNT(*) AS n FROM users")
+            .fetch_one(&self.db)
+            .await?;
+        Ok(row.get::<i64>("n")?)
+    }
+
+    /// The stored hash for `user_id`, or [`Error::NotFound`].
+    pub async fn password_hash(&self, user_id: &str) -> Result<String> {
+        let row = self
+            .db
+            .query("SELECT password_hash FROM credentials WHERE user_id = ?")
+            .bind(user_id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => Ok(row.get::<String>("password_hash")?),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Stores `hash` for `user_id`, creating the credentials row when the user
+    /// has none yet, and bumps the user's `updated_at`.
+    pub async fn set_password_hash(&self, user_id: &str, hash: &str) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let now = Timestamp::now().0;
+        let n = tx
+            .execute(
+                tx.query("UPDATE users SET updated_at = ? WHERE id = ?")
+                    .bind(now)
+                    .bind(user_id.to_string()),
+            )
+            .await?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        tx.execute(
+            tx.query(
+                "INSERT INTO credentials (user_id, password_hash, updated_at) VALUES (?, ?, ?) \
+                 ON CONFLICT (user_id) DO UPDATE SET password_hash = excluded.password_hash, \
+                 updated_at = excluded.updated_at",
+            )
+            .bind(user_id.to_string())
+            .bind(hash.to_string())
+            .bind(now),
+        )
+        .await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Sets the admin flag of `id` and bumps `updated_at`.
+    pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
+        self.set_flag("is_admin", id, admin).await
+    }
+
+    /// Sets the disabled flag of `id` and bumps `updated_at`.
+    pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
+        self.set_flag("disabled", id, disabled).await
+    }
+
+    async fn set_flag(&self, column: &str, id: &str, value: bool) -> Result<()> {
+        let query = format!("UPDATE users SET {column} = ?, updated_at = ? WHERE id = ?");
+        let n = self
+            .db
+            .query(&query)
+            .bind(value)
+            .bind(Timestamp::now().0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Inserts `session`, storing only `token_hash`.
+    pub async fn create_session(&self, session: &AuthSession, token_hash: &str) -> Result<()> {
+        self.db
+            .query(
+                "INSERT INTO auth_sessions (id, user_id, token_hash, created_at, last_seen_at, expires_at, revoked_at) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?)",
+            )
+            .bind(session.id.clone())
+            .bind(session.user_id.clone())
+            .bind(token_hash.to_string())
+            .bind(session.created_at.0)
+            .bind(session.last_seen_at.0)
+            .bind(session.expires_at.0)
+            .bind(session.revoked_at.map(|t| t.0))
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The session with `token_hash`, revoked or expired ones included, so the
+    /// caller decides what state means.
+    pub async fn session_by_token_hash(&self, token_hash: &str) -> Result<AuthSession> {
+        let query = format!("SELECT {SESSION_COLUMNS} FROM auth_sessions WHERE token_hash = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(token_hash.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_session(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Marks session `id` revoked at `at`. Revoking an already revoked session
+    /// is not an error; an unknown id reports [`Error::NotFound`].
+    pub async fn revoke_session(&self, id: &str, at: Timestamp) -> Result<()> {
+        let n = self
+            .db
+            .query("UPDATE auth_sessions SET revoked_at = ? WHERE id = ? AND revoked_at IS NULL")
+            .bind(at.0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        if n > 0 {
+            return Ok(());
+        }
+        let row = self
+            .db
+            .query("SELECT 1 FROM auth_sessions WHERE id = ?")
+            .bind(id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(_) => Ok(()),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Marks every open session of `user_id` revoked at `at`.
+    pub async fn revoke_user_sessions(&self, user_id: &str, at: Timestamp) -> Result<()> {
+        self.db
+            .query(
+                "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND revoked_at IS NULL",
+            )
+            .bind(at.0)
+            .bind(user_id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Marks every open session of `user_id` except `keep_id` revoked.
+    pub async fn revoke_other_sessions(
+        &self,
+        user_id: &str,
+        keep_id: &str,
+        at: Timestamp,
+    ) -> Result<()> {
+        self.db
+            .query(
+                "UPDATE auth_sessions SET revoked_at = ? WHERE user_id = ? AND id <> ? AND revoked_at IS NULL",
+            )
+            .bind(at.0)
+            .bind(user_id.to_string())
+            .bind(keep_id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Sets `last_seen_at` and `expires_at` of an open session. A revoked or
+    /// unknown id changes nothing and is not an error.
+    pub async fn update_session(
+        &self,
+        id: &str,
+        last_seen: Timestamp,
+        expires: Timestamp,
+    ) -> Result<()> {
+        self.db
+            .query("UPDATE auth_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ? AND revoked_at IS NULL")
+            .bind(last_seen.0)
+            .bind(expires.0)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+}
+
+fn scan_user(row: &db::Row) -> Result<User> {
+    Ok(User {
+        id: row.get("id")?,
+        username: row.get("username")?,
+        display_name: row.get("display_name")?,
+        is_admin: row.get("is_admin")?,
+        disabled: row.get("disabled")?,
+        created_at: Timestamp(row.get("created_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+fn scan_session(row: &db::Row) -> Result<AuthSession> {
+    Ok(AuthSession {
+        id: row.get("id")?,
+        user_id: row.get("user_id")?,
+        created_at: Timestamp(row.get("created_at")?),
+        last_seen_at: Timestamp(row.get("last_seen_at")?),
+        expires_at: Timestamp(row.get("expires_at")?),
+        revoked_at: row.get::<Option<i64>>("revoked_at")?.map(Timestamp),
+    })
+}
+
+fn const_format_insert() -> &'static str {
+    "INSERT INTO users (id, username, display_name, is_admin, disabled, created_at, updated_at) \
+     VALUES (?, ?, ?, ?, ?, ?, ?)"
+}
+
+/// Whether `err` is a duplicate key, which SQLite and Postgres word differently.
+fn is_unique_violation(err: &db::Error) -> bool {
+    let message = err.to_string();
+    message.contains("UNIQUE") || message.contains("duplicate key")
+}
+
+// --- service -----------------------------------------------------------
+
+/// How long a session lookup is reused. Every write that changes what a lookup
+/// returns evicts the entry at once, so on this instance the bound only covers
+/// writes made by another process.
+const SESSION_CACHE_TTL_MS: i64 = 30_000;
+
+const USER_ID_BYTES: usize = 16;
+const SESSION_ID_BYTES: usize = 16;
+const TOKEN_BYTES: usize = 32;
+
+/// The clock the service reads.
+pub type Clock = std::sync::Arc<dyn Fn() -> Timestamp + Send + Sync>;
+
+/// Applies the account rules over a [`Store`]: it validates input, hashes
+/// passwords, issues session tokens and checks a sign-in.
+pub struct Service {
+    store: Store,
+    now: Clock,
+    /// Verified against when there is no real hash to check, so an unknown user
+    /// costs the same time as a wrong password.
+    dummy_hash: String,
+    /// Serialises changes that can remove an administrator, so the last-admin
+    /// check and the write cannot interleave.
+    admin_mu: tokio::sync::Mutex<()>,
+    cache: Mutex<HashMap<String, CachedSession>>,
+}
+
+#[derive(Clone)]
+struct CachedSession {
+    session: AuthSession,
+    user: User,
+    cached_at: Timestamp,
+}
+
+impl Service {
+    /// A service over `store` that reads the system clock.
+    pub fn new(store: Store) -> Service {
+        Service::with_clock(store, std::sync::Arc::new(Timestamp::now) as Clock)
+    }
+
+    /// A service that reads the clock through `now`. Tests use it to control
+    /// expiry without sleeping.
+    pub fn with_clock(store: Store, now: Clock) -> Service {
+        Service {
+            store,
+            now,
+            dummy_hash: hash_password("dummy-password-for-timing").unwrap_or_default(),
+            admin_mu: tokio::sync::Mutex::new(()),
+            cache: Mutex::new(HashMap::new()),
+        }
+    }
+
+    /// The store, for callers that need a read the service does not offer.
+    pub fn store(&self) -> &Store {
+        &self.store
+    }
+
+    fn cache(&self) -> MutexGuard<'_, HashMap<String, CachedSession>> {
+        match self.cache.lock() {
+            Ok(guard) => guard,
+            Err(poisoned) => poisoned.into_inner(),
+        }
+    }
+
+    /// Validates `username` and `password`, hashes the password and inserts the
+    /// user. An empty `display_name` falls back to the username.
+    pub async fn create(
+        &self,
+        username: &str,
+        display_name: &str,
+        password: &str,
+        is_admin: bool,
+    ) -> Result<User> {
+        validate_username(username)?;
+        validate_password(password)?;
+        if !display_name.is_empty() {
+            validate_display_name(display_name)?;
+        }
+        let hash = hash_password(password)?;
+        let id = new_id(USER_ID_BYTES)?;
+        let display_name = if display_name.is_empty() {
+            username.to_string()
+        } else {
+            display_name.to_string()
+        };
+        let now = (self.now)();
+        let user = User {
+            id,
+            username: username.to_string(),
+            display_name,
+            is_admin,
+            disabled: false,
+            created_at: now,
+            updated_at: now,
+        };
+        self.store.create_user(&user, &hash).await?;
+        Ok(user)
+    }
+
+    /// The user with `id`, or [`Error::NotFound`].
+    pub async fn by_id(&self, id: &str) -> Result<User> {
+        self.store.user_by_id(id).await
+    }
+
+    /// As [`Service::by_id`], on one held connection.
+    pub(crate) async fn by_id_on(
+        &self,
+        db: &mut crate::platform::db::DbRef<'_>,
+        id: &str,
+    ) -> Result<User> {
+        self.store.user_by_id_on(db, id).await
+    }
+
+    /// The user with `username`, or [`Error::NotFound`].
+    pub async fn by_username(&self, username: &str) -> Result<User> {
+        self.store.user_by_username(username).await
+    }
+
+    /// Every user, ordered by username.
+    pub async fn list(&self) -> Result<Vec<User>> {
+        self.store.list_users().await
+    }
+
+    /// How many users exist.
+    pub async fn count(&self) -> Result<i64> {
+        self.store.count_users().await
+    }
+
+    /// Per user id, when that user last used a session.
+    pub async fn last_seen(&self) -> Result<HashMap<String, Timestamp>> {
+        self.store.last_seen_by_user().await
+    }
+
+    /// Up to `limit` users after `after_username`.
+    pub async fn list_page(&self, after_username: &str, limit: i64) -> Result<Vec<User>> {
+        self.store.list_users_page(after_username, limit).await
+    }
+
+    /// Validates and applies `update` to `id` and returns the result.
+    pub async fn update(&self, id: &str, update: Update) -> Result<User> {
+        if let Some(name) = &update.display_name {
+            validate_display_name(name)?;
+        }
+        if let Some(password) = &update.password {
+            validate_password(password)?;
+        }
+        let _guard = self.admin_mu.lock().await;
+
+        let user = self.store.user_by_id(id).await?;
+        let was_enabled_admin = user.is_admin && !user.disabled;
+        let mut will_be_enabled_admin = was_enabled_admin;
+        if update.is_admin.is_some() || update.disabled.is_some() {
+            let is_admin = update.is_admin.unwrap_or(user.is_admin);
+            let disabled = update.disabled.unwrap_or(user.disabled);
+            will_be_enabled_admin = is_admin && !disabled;
+        }
+        if was_enabled_admin && !will_be_enabled_admin {
+            let n = self.store.count_enabled_admins().await?;
+            if n <= 1 {
+                return Err(Error::LastAdmin);
+            }
+        }
+        if let Some(name) = &update.display_name {
+            self.store.set_display_name(id, name.trim()).await?;
+        }
+        if let Some(admin) = update.is_admin {
+            self.store.set_admin(id, admin).await?;
+        }
+        if let Some(disabled) = update.disabled {
+            self.store.set_disabled(id, disabled).await?;
+        }
+        // Demoting an administrator signs them out everywhere, so no session
+        // keeps the admin flag it was opened with (search decision Q9).
+        let mut revoke =
+            update.disabled == Some(true) || (update.is_admin == Some(false) && user.is_admin);
+        if let Some(password) = &update.password {
+            let hash = hash_password(password)?;
+            self.store.set_password_hash(id, &hash).await?;
+            revoke = true;
+        }
+        if revoke {
+            self.store.revoke_user_sessions(id, (self.now)()).await?;
+        }
+        self.evict_user(id);
+        self.store.user_by_id(id).await
+    }
+
+    /// Replaces the password of `id` and revokes every session except
+    /// `keep_session_id`. The caller has already checked the old password.
+    pub async fn change_password(
+        &self,
+        id: &str,
+        password: &str,
+        keep_session_id: &str,
+    ) -> Result<()> {
+        validate_password(password)?;
+        let hash = hash_password(password)?;
+        self.store.set_password_hash(id, &hash).await?;
+        let result = self
+            .store
+            .revoke_other_sessions(id, keep_session_id, (self.now)())
+            .await;
+        self.evict_user(id);
+        result
+    }
+
+    /// Validates `password` and replaces the stored hash of `id`.
+    pub async fn set_password(&self, id: &str, password: &str) -> Result<()> {
+        validate_password(password)?;
+        let hash = hash_password(password)?;
+        let result = self.store.set_password_hash(id, &hash).await;
+        self.evict_user(id);
+        result
+    }
+
+    /// Sets the admin flag of `id`.
+    pub async fn set_admin(&self, id: &str, admin: bool) -> Result<()> {
+        let result = self.store.set_admin(id, admin).await;
+        self.evict_user(id);
+        result
+    }
+
+    /// Sets the disabled flag of `id`.
+    pub async fn set_disabled(&self, id: &str, disabled: bool) -> Result<()> {
+        let result = self.store.set_disabled(id, disabled).await;
+        self.evict_user(id);
+        result
+    }
+
+    /// Checks a username and password. An unknown user, a wrong password and a
+    /// disabled account all report [`Error::InvalidCredentials`], and all spend
+    /// one hash verification.
+    pub async fn verify(&self, username: &str, password: &str) -> Result<User> {
+        let user = match self.store.user_by_username(username).await {
+            Ok(user) => user,
+            Err(Error::NotFound) => {
+                self.spend_dummy_hash(password);
+                return Err(Error::InvalidCredentials);
+            }
+            Err(e) => return Err(e),
+        };
+        let hash = match self.store.password_hash(&user.id).await {
+            Ok(hash) => hash,
+            Err(Error::NotFound) => {
+                self.spend_dummy_hash(password);
+                return Err(Error::InvalidCredentials);
+            }
+            Err(e) => return Err(e),
+        };
+        if password.len() > MAX_PASSWORD_BYTES || !verify_password(&hash, password) || user.disabled
+        {
+            return Err(Error::InvalidCredentials);
+        }
+        Ok(user)
+    }
+
+    /// Runs one hash verification that decides nothing, so a caller cannot time
+    /// an unknown user against a known one.
+    fn spend_dummy_hash(&self, password: &str) {
+        let _ = verify_password(&self.dummy_hash, password);
+    }
+
+    /// Issues a token for `user_id` that expires after `ttl`. Only the token's
+    /// hash is stored.
+    pub async fn create_session(
+        &self,
+        user_id: &str,
+        ttl: crate::gotime::Duration,
+    ) -> Result<NewSession> {
+        let mut raw = [0u8; TOKEN_BYTES];
+        getrandom::getrandom(&mut raw)
+            .map_err(|e| Error::Message(format!("read session token: {e}")))?;
+        let token = URL_SAFE_NO_PAD.encode(raw);
+        let id = new_id(SESSION_ID_BYTES)?;
+        let now = (self.now)();
+        let session = AuthSession {
+            id,
+            user_id: user_id.to_string(),
+            created_at: now,
+            last_seen_at: now,
+            expires_at: now.add(ttl),
+            revoked_at: None,
+        };
+        self.store
+            .create_session(&session, &hash_token(&token))
+            .await?;
+        Ok(NewSession { token, session })
+    }
+
+    /// The session and user a token belongs to. An unknown, revoked or expired
+    /// token, and a disabled or missing user, all report [`Error::NotFound`].
+    pub async fn lookup_session(&self, token: &str) -> Result<(AuthSession, User)> {
+        let hash = hash_token(token);
+        let now = (self.now)();
+        {
+            let cache = self.cache();
+            if let Some(hit) = cache.get(&hash) {
+                if now.0 - hit.cached_at.0 < SESSION_CACHE_TTL_MS && hit.session.expires_at > now {
+                    return Ok((hit.session.clone(), hit.user.clone()));
+                }
+            }
+        }
+        let session = self.store.session_by_token_hash(&hash).await?;
+        if session.revoked_at.is_some() || session.expires_at <= now {
+            self.evict_token(&hash);
+            return Err(Error::NotFound);
+        }
+        let user = match self.store.user_by_id(&session.user_id).await {
+            Ok(user) => user,
+            Err(Error::NotFound) => return Err(Error::NotFound),
+            Err(e) => return Err(e),
+        };
+        if user.disabled {
+            self.evict_token(&hash);
+            return Err(Error::NotFound);
+        }
+        self.cache().insert(
+            hash,
+            CachedSession {
+                session: session.clone(),
+                user: user.clone(),
+                cached_at: now,
+            },
+        );
+        Ok((session, user))
+    }
+
+    fn evict_token(&self, hash: &str) {
+        self.cache().remove(hash);
+    }
+
+    fn evict_session(&self, id: &str) {
+        self.cache().retain(|_, c| c.session.id != id);
+    }
+
+    fn evict_user(&self, id: &str) {
+        self.cache().retain(|_, c| c.user.id != id);
+    }
+
+    /// Revokes one session. Revoking it again is not an error; an unknown id
+    /// reports [`Error::NotFound`].
+    pub async fn revoke_session(&self, id: &str) -> Result<()> {
+        let result = self.store.revoke_session(id, (self.now)()).await;
+        self.evict_session(id);
+        result
+    }
+
+    /// Revokes every session of `user_id` that is still open.
+    pub async fn revoke_user_sessions(&self, user_id: &str) -> Result<()> {
+        let result = self.store.revoke_user_sessions(user_id, (self.now)()).await;
+        self.evict_user(user_id);
+        result
+    }
+
+    /// Records activity on session `id`.
+    pub async fn update_session(
+        &self,
+        id: &str,
+        last_seen: Timestamp,
+        expires: Timestamp,
+    ) -> Result<()> {
+        if let Err(e) = self.store.update_session(id, last_seen, expires).await {
+            self.evict_session(id);
+            return Err(e);
+        }
+        for c in self.cache().values_mut() {
+            if c.session.id == id {
+                c.session.last_seen_at = last_seen;
+                c.session.expires_at = expires;
+            }
+        }
+        Ok(())
+    }
+}
+
+/// A partial change to a user; `None` fields are left alone.
+#[derive(Debug, Default, Clone)]
+pub struct Update {
+    /// A new display name.
+    pub display_name: Option<String>,
+    /// A new admin flag.
+    pub is_admin: Option<bool>,
+    /// A new disabled flag.
+    pub disabled: Option<bool>,
+    /// A new password.
+    pub password: Option<String>,
+}
+
+/// A freshly issued login: the token handed to the client and the session row
+/// that was stored for it.
+#[derive(Debug, Clone)]
+pub struct NewSession {
+    /// The token to hand the client.
+    pub token: String,
+    /// The stored session.
+    pub session: AuthSession,
+}
+
+/// The stored form of a session token: hex of its SHA-256.
+pub fn hash_token(token: &str) -> String {
+    use sha2::Digest as _;
+    let sum = sha2::Sha256::digest(token.as_bytes());
+    hex::encode(sum)
+}
+
+/// `n` random bytes as hex.
+pub fn new_id(n: usize) -> Result<String> {
+    let mut bytes = vec![0u8; n];
+    getrandom::getrandom(&mut bytes).map_err(|e| Error::Message(format!("read id: {e}")))?;
+    Ok(hex::encode(bytes))
+}
+
+#[cfg(test)]
+mod tests;

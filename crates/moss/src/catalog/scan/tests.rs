@@ -1,0 +1,2667 @@
+//! The scan package's tests. Ports of `internal/catalog/scan/*_test.go`.
+//!
+//! The harness mirrors Go's `fixture`: a real scheduler over the test
+//! database, a fake clock that moves only on `advance`, a fake engine over the
+//! catalog, and an after-directory hook that holds a walk so a pause or a
+//! restart can be driven from the test. Calling `run_scheduler` again after
+//! `shutdown` is a restart.
+
+use std::sync::atomic::{AtomicUsize, Ordering};
+use std::sync::{Arc, Mutex};
+use std::time::{Duration as StdDuration, Instant};
+
+use async_trait::async_trait;
+use tokio_util::sync::CancellationToken;
+
+use crate::catalog::{self, Store};
+use crate::gotime::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
+use crate::platform::db::dbtest;
+use crate::platform::tasks::clock::FakeClock;
+use crate::platform::tasks::{self, Clock, JobState, Priority, Scheduler, TaskState};
+use crate::vodengine::{self, MediaInfo};
+
+use super::timer::{due, LibraryLister, TimedStarter};
+use super::*;
+
+/// How long a wait runs before the test fails, as Go's five-second deadlines.
+const WAIT: StdDuration = StdDuration::from_secs(5);
+
+/// The instant the fake scheduler clock starts at.
+fn t0() -> Timestamp {
+    Timestamp(1_700_000_000_000)
+}
+
+fn expect(what: &str, got: &Result, want: Result) {
+    assert_eq!(
+        got.failed.len(),
+        want.failed.len(),
+        "{what}: failed = {got:?}"
+    );
+    let mut got = got.clone();
+    let mut want = want;
+    got.failed.clear();
+    want.failed.clear();
+    assert_eq!(got, want, "{what}");
+}
+
+/// Polls an async condition, failing after the five-second deadline.
+async fn wait_async<F, Fut>(what: &str, mut cond: F)
+where
+    F: FnMut() -> Fut,
+    Fut: std::future::Future<Output = bool>,
+{
+    let deadline = Instant::now() + WAIT;
+    loop {
+        if cond().await {
+            return;
+        }
+        assert!(Instant::now() < deadline, "timed out waiting for {what}");
+        tokio::time::sleep(StdDuration::from_millis(2)).await;
+    }
+}
+
+// --- parse ---------------------------------------------------------------
+
+#[test]
+fn parse_movie() {
+    let tests = [
+        ("Dune (2021).mkv", "Dune", 2021, ""),
+        ("Dune (2021)/Dune (2021).mkv", "Dune", 2021, ""),
+        ("Dune (2021)/movie.mkv", "Dune", 2021, ""),
+        (
+            "Movies/Dune (2021)/Dune (2021) - 4K.mkv",
+            "Dune",
+            2021,
+            "4K",
+        ),
+        (
+            "Blade Runner (1982) {edition-Final Cut}.mkv",
+            "Blade Runner",
+            1982,
+            "Final Cut",
+        ),
+        ("Dune.2021.1080p.BluRay.x264-GRP.mkv", "Dune", 2021, ""),
+        ("The.Matrix.1999.2160p.mkv", "The Matrix", 1999, ""),
+        ("Dune.mkv", "Dune", 0, ""),
+        ("Some  Movie.mp4", "Some Movie", 0, ""),
+        (
+            "2001 A Space Odyssey (1968).mkv",
+            "2001 A Space Odyssey",
+            1968,
+            "",
+        ),
+        (
+            "Dune (2021) - Director's Cut.mkv",
+            "Dune",
+            2021,
+            "Director's Cut",
+        ),
+    ];
+    for (rel, title, year, edition) in tests {
+        let got = super::parse::parse_movie(rel);
+        assert_eq!(
+            (got.title.as_str(), got.year, got.edition.as_str()),
+            (title, year, edition),
+            "{rel}"
+        );
+    }
+    // Go accepts a backslash path too, as Windows would report it.
+    let got = super::parse::parse_movie(r"Dune (2021)\Dune (2021).mkv");
+    assert_eq!((got.title.as_str(), got.year), ("Dune", 2021));
+}
+
+#[test]
+fn parse_show() {
+    type Case = (&'static str, &'static str, i64, Vec<(i64, i64)>);
+    let tests: [Case; 17] = [
+        (
+            "Show Name (2019)/Season 01/Show Name - S01E02 - The Pilot.mkv",
+            "Show Name",
+            2019,
+            vec![(1, 2)],
+        ),
+        (
+            "Show Name (2019)/Season 01/Show Name - 1x02 - The Pilot.mkv",
+            "Show Name",
+            2019,
+            vec![(1, 2)],
+        ),
+        (
+            "Show.Name.S01E02.1080p.WEB-DL.x264-GRP.mkv",
+            "Show Name",
+            0,
+            vec![(1, 2)],
+        ),
+        (
+            "Show.Name.2020.S01E02.720p.mkv",
+            "Show Name",
+            2020,
+            vec![(1, 2)],
+        ),
+        (
+            "Show.Name.S01E01E02.1080p.mkv",
+            "Show Name",
+            0,
+            vec![(1, 1), (1, 2)],
+        ),
+        (
+            "Show.Name.S01E01-E02.1080p.mkv",
+            "Show Name",
+            0,
+            vec![(1, 1), (1, 2)],
+        ),
+        (
+            "Show.Name.S01E01E02E03.mkv",
+            "Show Name",
+            0,
+            vec![(1, 1), (1, 2), (1, 3)],
+        ),
+        ("show.name.s01e02.mkv", "show name", 0, vec![(1, 2)]),
+        (
+            "Show Name/Season 1/Show.Name.1x02.HDTV.mkv",
+            "Show Name",
+            0,
+            vec![(1, 2)],
+        ),
+        (
+            "Show Name (2020)/Season 01/S01E02 - The Pilot.mkv",
+            "Show Name",
+            2020,
+            vec![(1, 2)],
+        ),
+        (
+            "Show Name - S01E02 - The Pilot.mkv",
+            "Show Name",
+            0,
+            vec![(1, 2)],
+        ),
+        ("Show.Name.S00E05.1080p.mkv", "Show Name", 0, vec![(0, 5)]),
+        ("Show.Name.S01E100.mkv", "Show Name", 0, vec![(1, 100)]),
+        ("S01E02.mkv", "", 0, vec![(1, 2)]),
+        ("Dune (2021).mkv", "Dune", 2021, vec![]),
+        ("Show.Name.2020.1080p.mkv", "Show Name", 2020, vec![]),
+        // Go's backslash path, as Windows reports it.
+        (
+            r"Show Name (2020)\Season 01\Show Name - S01E02.mkv",
+            "Show Name",
+            2020,
+            vec![(1, 2)],
+        ),
+    ];
+    for (rel, title, year, episodes) in tests {
+        let got = super::parse::parse_show(rel);
+        assert_eq!(got.title, title, "{rel}");
+        assert_eq!(got.year, year, "{rel}");
+        let got_episodes: Vec<(i64, i64)> =
+            got.episodes.iter().map(|e| (e.season, e.number)).collect();
+        assert_eq!(got_episodes, episodes, "{rel}");
+    }
+}
+
+#[test]
+fn parsed_show_key() {
+    let a = super::parse::parse_show("Show.Name.S01E02.mkv");
+    let b = super::parse::parse_show("Show Name/Season 02/Show Name - S02E05.mkv");
+    assert_eq!(a.key(), b.key(), "same series got different keys");
+    let c = super::parse::parse_show("Show.Name.2020.S01E02.mkv");
+    assert_ne!(c.key(), a.key(), "different years share a key");
+}
+
+#[test]
+fn parsed_movie_key() {
+    let a = super::parse::parse_movie("Dune (2021)/Dune (2021).mkv");
+    let b = super::parse::parse_movie("dune (2021) - 4K.mkv");
+    assert_eq!(a.key(), b.key(), "same movie got different keys");
+    let c = super::parse::parse_movie("Dune (1984).mkv");
+    assert_ne!(c.key(), a.key(), "different years share a key");
+}
+
+#[test]
+fn sort_title() {
+    for (input, want) in [
+        ("The Matrix", "matrix"),
+        ("A Quiet Place", "quiet place"),
+        ("An Education", "education"),
+        ("Dune", "dune"),
+        ("The", "the"),
+    ] {
+        assert_eq!(super::parse::sort_title(input), want, "{input}");
+    }
+}
+
+#[test]
+fn is_video_file() {
+    for (name, want) in [
+        ("a.mkv", true),
+        ("dir/a.MP4", true),
+        ("a.srt", false),
+        ("a.nfo", false),
+        (".hidden.mkv", false),
+        ("dir/._a.mkv", false),
+        ("noext", false),
+    ] {
+        assert_eq!(super::parse::is_video_file(name), want, "{name}");
+    }
+}
+
+#[test]
+fn classify_outcome() {
+    for (succeeded, failed, want) in [
+        (3, 0, OUTCOME_OK),
+        (0, 0, OUTCOME_OK),
+        (2, 1, OUTCOME_PARTIAL),
+        (0, 3, OUTCOME_ALL_FAILED),
+    ] {
+        assert_eq!(
+            super::classify_outcome(succeeded, failed),
+            want,
+            "classify_outcome({succeeded}, {failed})"
+        );
+    }
+}
+
+#[test]
+fn dir_compare() {
+    let order = ["", "A", "A/a", "A/b", "B", "B/x/y", "C"];
+    for (i, a) in order.iter().enumerate() {
+        for (j, b) in order.iter().enumerate() {
+            let want = i.cmp(&j) as i32;
+            assert_eq!(
+                super::walk::dir_compare_for_test(a, b),
+                want,
+                "dir_compare({a:?}, {b:?})"
+            );
+        }
+    }
+    assert!(super::walk::is_ancestor_dir_for_test("", "A"));
+    assert!(super::walk::is_ancestor_dir_for_test("A", "A/b"));
+    assert!(!super::walk::is_ancestor_dir_for_test("A", "A"));
+    assert!(!super::walk::is_ancestor_dir_for_test("A", "AB"));
+    assert!(!super::walk::is_ancestor_dir_for_test("", ""));
+}
+
+#[test]
+fn result_json_lists_are_never_null() {
+    let empty = Result::default();
+    let json = crate::json::marshal(&empty).expect("marshal");
+    let text = String::from_utf8_lossy(&json);
+    assert!(text.contains(r#""failed":[]"#), "{text}");
+    assert!(text.contains(r#""failed_total":0"#), "{text}");
+    let with = Result {
+        found: 1,
+        failed: vec![FileError {
+            rel_path: "a.mkv".to_string(),
+            message: "bad".to_string(),
+        }],
+        ..Result::default()
+    };
+    let json = crate::json::marshal(&with).expect("marshal");
+    let text = String::from_utf8_lossy(&json);
+    assert!(
+        text.contains(r#""failed":[{"path":"a.mkv","message":"bad"}]"#),
+        "{text}"
+    );
+}
+
+#[test]
+fn tracks_from_carries_stream_details() {
+    let info = MediaInfo {
+        id: "x".into(),
+        container: "matroska".to_string(),
+        duration_ms: 7_200_000,
+        tracks: vec![
+            vodengine::Track {
+                number: 1,
+                track_type: vodengine::TRACK_VIDEO.to_string(),
+                codec_name: "hevc".to_string(),
+                default: true,
+                video: Some(vodengine::VideoInfo {
+                    width: 3840,
+                    height: 2160,
+                    hdr: "hdr10".to_string(),
+                    ..vodengine::VideoInfo::default()
+                }),
+                ..vodengine::Track::default()
+            },
+            vodengine::Track {
+                number: 1,
+                track_type: vodengine::TRACK_VIDEO.to_string(),
+                codec_name: "hevc".to_string(),
+                video: Some(vodengine::VideoInfo {
+                    width: 3840,
+                    height: 2160,
+                    hdr: "dolby_vision".to_string(),
+                    ..vodengine::VideoInfo::default()
+                }),
+                ..vodengine::Track::default()
+            },
+            vodengine::Track {
+                number: 1,
+                track_type: vodengine::TRACK_AUDIO.to_string(),
+                codec_name: "truehd".to_string(),
+                default: true,
+                audio: Some(vodengine::AudioInfo {
+                    channels: 8,
+                    layout: "7.1".to_string(),
+                    sample_rate: 48000,
+                }),
+                ..vodengine::Track::default()
+            },
+            vodengine::Track {
+                number: 1,
+                track_type: vodengine::TRACK_AUDIO.to_string(),
+                codec_name: "aac".to_string(),
+                audio: Some(vodengine::AudioInfo {
+                    channels: 2,
+                    layout: "stereo".to_string(),
+                    sample_rate: 48000,
+                }),
+                ..vodengine::Track::default()
+            },
+            vodengine::Track {
+                number: 1,
+                track_type: vodengine::TRACK_VIDEO.to_string(),
+                codec_name: "h264".to_string(),
+                video: Some(vodengine::VideoInfo {
+                    width: 1920,
+                    height: 1080,
+                    ..vodengine::VideoInfo::default()
+                }),
+                ..vodengine::Track::default()
+            },
+        ],
+        ..MediaInfo::default()
+    };
+    let tracks = tracks_from(&info);
+    assert_eq!(tracks.len(), 5);
+    let cases = [
+        ("hdr10", "hdr10", ""),
+        ("dolby vision", "dolby_vision", ""),
+        ("truehd atmos", "", "truehd"),
+        ("sdr aac", "", ""),
+        ("sdr h264", "", ""),
+    ];
+    for (i, (name, hdr, profile)) in cases.iter().enumerate() {
+        assert_eq!(tracks[i].hdr_format, *hdr, "{name}: hdr");
+        assert_eq!(tracks[i].profile, *profile, "{name}: profile");
+    }
+    assert_eq!(tracks[2].channels, 8);
+    assert_eq!(tracks[2].codec, "truehd");
+}
+
+// --- the scan harness ----------------------------------------------------
+
+/// An engine that answers from the catalog, like vod: it can only probe an id
+/// the file table resolves. Paths can be made to fail, to panic, or to block
+/// on a gate.
+struct FakeEngine {
+    store: Arc<Store>,
+    probes: AtomicUsize,
+    invalidated: Mutex<Vec<String>>,
+    fail_paths: Mutex<Vec<String>>,
+    panic_paths: Mutex<Vec<String>>,
+    gate: Mutex<Option<CancellationToken>>,
+}
+
+impl FakeEngine {
+    fn new(store: Arc<Store>) -> FakeEngine {
+        FakeEngine {
+            store,
+            probes: AtomicUsize::new(0),
+            invalidated: Mutex::new(Vec::new()),
+            fail_paths: Mutex::new(Vec::new()),
+            panic_paths: Mutex::new(Vec::new()),
+            gate: Mutex::new(None),
+        }
+    }
+
+    fn fail(&self, rel: &str) {
+        if let Ok(mut paths) = self.fail_paths.lock() {
+            paths.push(rel.to_string());
+        }
+    }
+
+    fn unfail(&self, rel: &str) {
+        if let Ok(mut paths) = self.fail_paths.lock() {
+            paths.retain(|path| path != rel);
+        }
+    }
+
+    fn panic_on(&self, rel: &str) {
+        if let Ok(mut paths) = self.panic_paths.lock() {
+            paths.push(rel.to_string());
+        }
+    }
+
+    /// Makes every probe block until the returned token is cancelled or the
+    /// attempt is cancelled.
+    fn gate_probes(&self) -> CancellationToken {
+        let token = CancellationToken::new();
+        if let Ok(mut gate) = self.gate.lock() {
+            *gate = Some(token.clone());
+        }
+        token
+    }
+
+    fn probes(&self) -> usize {
+        self.probes.load(Ordering::SeqCst)
+    }
+
+    fn invalidations(&self) -> usize {
+        self.invalidated.lock().map(|v| v.len()).unwrap_or(0)
+    }
+
+    fn invalidated_since(&self, n: usize) -> Vec<String> {
+        self.invalidated
+            .lock()
+            .map(|v| v.iter().skip(n).cloned().collect())
+            .unwrap_or_default()
+    }
+
+    fn clear_invalidated(&self) {
+        if let Ok(mut invalidated) = self.invalidated.lock() {
+            invalidated.clear();
+        }
+    }
+}
+
+#[async_trait]
+impl vodengine::Engine for FakeEngine {
+    async fn serve(&self, _request: vodengine::VodRequest) -> vodengine::VodResponse {
+        vodengine::VodResponse::default()
+    }
+
+    async fn probe(&self, id: &str, cancel: &CancellationToken) -> vodengine::Result<MediaInfo> {
+        self.store
+            .locate(id)
+            .await
+            .map_err(|_| vodengine::ERR_NOT_FOUND.clone())?;
+        let file = self
+            .store
+            .get_video_file(id)
+            .await
+            .map_err(|e| vodengine::Error::new(e.to_string()))?;
+        self.probes.fetch_add(1, Ordering::SeqCst);
+        let panics = self
+            .panic_paths
+            .lock()
+            .map(|paths| paths.contains(&file.rel_path))
+            .unwrap_or(false);
+        if panics {
+            panic!("parser bug");
+        }
+        let failing = self
+            .fail_paths
+            .lock()
+            .map(|paths| paths.contains(&file.rel_path))
+            .unwrap_or(false);
+        if failing {
+            return Err(vodengine::ERR_UNSUPPORTED_FORMAT.clone());
+        }
+        let gate = self.gate.lock().ok().and_then(|gate| gate.clone());
+        if let Some(gate) = gate {
+            tokio::select! {
+                _ = gate.cancelled() => {}
+                _ = cancel.cancelled() => {
+                    return Err(vodengine::Error::new("context canceled"));
+                }
+            }
+        }
+        Ok(MediaInfo {
+            id: id.into(),
+            container: "matroska".to_string(),
+            duration_ms: 7_200_000,
+            tracks: vec![
+                vodengine::Track {
+                    number: 1,
+                    track_type: vodengine::TRACK_VIDEO.to_string(),
+                    codec_name: "h264".to_string(),
+                    default: true,
+                    video: Some(vodengine::VideoInfo {
+                        width: 1920,
+                        height: 1080,
+                        ..vodengine::VideoInfo::default()
+                    }),
+                    ..vodengine::Track::default()
+                },
+                vodengine::Track {
+                    number: 1,
+                    track_type: vodengine::TRACK_AUDIO.to_string(),
+                    codec_name: "aac".to_string(),
+                    language: "eng".to_string(),
+                    default: true,
+                    audio: Some(vodengine::AudioInfo {
+                        channels: 6,
+                        ..vodengine::AudioInfo::default()
+                    }),
+                    ..vodengine::Track::default()
+                },
+                vodengine::Track {
+                    number: 2,
+                    track_type: vodengine::TRACK_AUDIO.to_string(),
+                    codec_name: "aac".to_string(),
+                    language: "fra".to_string(),
+                    audio: Some(vodengine::AudioInfo {
+                        channels: 2,
+                        ..vodengine::AudioInfo::default()
+                    }),
+                    ..vodengine::Track::default()
+                },
+            ],
+            ..MediaInfo::default()
+        })
+    }
+
+    async fn capabilities(&self) -> vodengine::Capabilities {
+        vodengine::SyncEngine::capabilities(self)
+    }
+
+    async fn can_serve(
+        &self,
+        info: &MediaInfo,
+        target: &vodengine::Target,
+    ) -> vodengine::Result<vodengine::Verdict> {
+        vodengine::SyncEngine::can_serve(self, info, target)
+    }
+
+    async fn location(&self, id: &str, target: &vodengine::Target) -> vodengine::Result<String> {
+        vodengine::SyncEngine::location(self, id, target)
+    }
+
+    async fn with_engine(
+        &self,
+        task: vodengine::EngineTask,
+    ) -> vodengine::Result<vodengine::TaskOutput> {
+        // The fake's answers are plain data, so its one hop is the calling
+        // thread's.
+        Ok(task(self))
+    }
+
+    async fn invalidate(&self, id: &str) {
+        if let Ok(mut invalidated) = self.invalidated.lock() {
+            invalidated.push(id.to_string());
+        }
+    }
+
+    async fn set_hardware(&self, _settings: &vodengine::HWSettings) -> vodengine::Result<()> {
+        Ok(())
+    }
+
+    async fn close(&self) -> vodengine::Result<()> {
+        Ok(())
+    }
+}
+
+impl vodengine::SyncEngine for FakeEngine {
+    fn capabilities(&self) -> vodengine::Capabilities {
+        vodengine::Capabilities::default()
+    }
+
+    fn can_serve(
+        &self,
+        _info: &MediaInfo,
+        _target: &vodengine::Target,
+    ) -> vodengine::Result<vodengine::Verdict> {
+        Ok(vodengine::Verdict::default())
+    }
+
+    fn location(&self, _id: &str, _target: &vodengine::Target) -> vodengine::Result<String> {
+        Ok(String::new())
+    }
+}
+
+/// The after-directory hook: records every finished directory and can hold the
+/// walk at one of them until the walk is cancelled (a pause or a shutdown).
+#[derive(Default)]
+struct WalkHook {
+    visited: Mutex<Vec<String>>,
+    hold: Mutex<Option<String>>,
+}
+
+impl WalkHook {
+    fn hold_at(&self, dir: &str) {
+        // A previous scan's visits must not satisfy a wait for this one.
+        if let Ok(mut visited) = self.visited.lock() {
+            visited.clear();
+        }
+        if let Ok(mut hold) = self.hold.lock() {
+            *hold = Some(dir.to_string());
+        }
+    }
+
+    fn visited(&self) -> Vec<String> {
+        self.visited.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+}
+
+#[async_trait]
+impl AfterDir for WalkHook {
+    async fn after_dir(&self, rel: &str, cancel: &CancellationToken) {
+        let hold = {
+            let mut visited = match self.visited.lock() {
+                Ok(visited) => visited,
+                Err(_) => return,
+            };
+            visited.push(rel.to_string());
+            let mut hold = match self.hold.lock() {
+                Ok(hold) => hold,
+                Err(_) => return,
+            };
+            if hold.as_deref() == Some(rel) {
+                *hold = None;
+                true
+            } else {
+                false
+            }
+        };
+        if hold {
+            cancel.cancelled().await;
+        }
+    }
+}
+
+struct Fixture {
+    db: dbtest::TestDb,
+    store: Arc<Store>,
+    engine: Arc<FakeEngine>,
+    scanner: Arc<Scanner>,
+    scheduler: Arc<Scheduler>,
+    starter: Starter,
+    /// The scheduler's clock: moves only in `advance`.
+    tclock: Arc<FakeClock>,
+    /// The scanner's clock (removal and probe times).
+    clock: Arc<Mutex<Timestamp>>,
+    hook: Arc<WalkHook>,
+    lib: catalog::Library,
+    root: std::path::PathBuf,
+    runs: Mutex<Vec<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    schedulers: Mutex<Vec<Arc<Scheduler>>>,
+}
+
+impl Fixture {
+    async fn new(kind: &str, name: &str) -> Fixture {
+        Fixture::with_grace(kind, name, None).await
+    }
+
+    async fn with_grace(kind: &str, name: &str, grace: Option<Duration>) -> Fixture {
+        let db = dbtest::open_test_db().await;
+        let store = Arc::new(Store::new(db.db().clone()));
+        let root = tempfile::tempdir().expect("temp dir").keep();
+        let mut lib = catalog::Library {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            storage_type: "local".to_string(),
+            root_path: root.to_string_lossy().into_owned(),
+            ..catalog::Library::default()
+        };
+        store.create_library(&mut lib).await.expect("library");
+        let engine = Arc::new(FakeEngine::new(Arc::clone(&store)));
+        let clock = Arc::new(Mutex::new(t0()));
+        let clock_read = Arc::clone(&clock);
+        let hook = Arc::new(WalkHook::default());
+        let mut scanner = Scanner::new(
+            Arc::clone(&store),
+            Arc::clone(&engine) as Arc<dyn vodengine::Engine>,
+        );
+        scanner.set_clock(Some(Arc::new(move || {
+            clock_read.lock().map(|c| *c).unwrap_or_default()
+        })));
+        if let Some(grace) = grace {
+            scanner.purge_grace = grace;
+        }
+        scanner.set_after_dir(Some(Arc::clone(&hook) as Arc<dyn AfterDir>));
+        let scanner = Arc::new(scanner);
+        let tclock = Arc::new(FakeClock::at_time(t0()));
+        let scheduler = Arc::new(Scheduler::new(
+            Arc::new(tasks::Store::new(db.db().clone())),
+            tasks::Options {
+                clock: Some(tclock.clone()),
+                flush_interval: Duration(5 * MILLISECOND.0),
+                ..tasks::Options::default()
+            },
+        ));
+        register(&scheduler, &scanner).expect("register");
+        let starter = Starter::new(Arc::clone(&scheduler), Arc::clone(&store));
+        let mut fixture = Fixture {
+            db,
+            store,
+            engine,
+            scanner,
+            scheduler,
+            starter,
+            tclock,
+            clock,
+            hook,
+            lib,
+            root,
+            runs: Mutex::new(Vec::new()),
+            schedulers: Mutex::new(Vec::new()),
+        };
+        fixture.run_scheduler();
+        fixture
+    }
+
+    async fn movies() -> Fixture {
+        Fixture::new(catalog::KIND_MOVIES, "Films").await
+    }
+
+    async fn shows() -> Fixture {
+        Fixture::new(catalog::KIND_SHOWS, "Shows").await
+    }
+
+    /// (Re)starts the scheduler over the fixture's database. Calling it after
+    /// `shutdown` is a restart.
+    fn run_scheduler(&mut self) {
+        let scheduler = Arc::new(Scheduler::new(
+            Arc::new(tasks::Store::new(self.db.db().clone())),
+            tasks::Options {
+                clock: Some(self.tclock.clone()),
+                flush_interval: Duration(5 * MILLISECOND.0),
+                ..tasks::Options::default()
+            },
+        ));
+        register(&scheduler, &self.scanner).expect("register");
+        self.starter = Starter::new(Arc::clone(&scheduler), Arc::clone(&self.store));
+        let cancel = CancellationToken::new();
+        let running = Arc::clone(&scheduler);
+        let token = cancel.clone();
+        let handle = tokio::spawn(async move {
+            let _ = running.run(token).await;
+        });
+        self.scheduler = Arc::clone(&scheduler);
+        if let Ok(mut runs) = self.runs.lock() {
+            runs.push((cancel, handle));
+        }
+        if let Ok(mut schedulers) = self.schedulers.lock() {
+            schedulers.push(scheduler);
+        }
+    }
+
+    /// Closes every scheduler this fixture started, as Go's cleanup does.
+    async fn shutdown(&self) {
+        let schedulers: Vec<Arc<Scheduler>> = self
+            .schedulers
+            .lock()
+            .map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default();
+        for scheduler in schedulers {
+            scheduler.close().await;
+        }
+        let runs: Vec<(CancellationToken, tokio::task::JoinHandle<()>)> = self
+            .runs
+            .lock()
+            .map(|mut list| std::mem::take(&mut *list))
+            .unwrap_or_default();
+        for (cancel, handle) in runs {
+            cancel.cancel();
+            handle.abort();
+        }
+    }
+
+    /// Restarts the scheduler on the same database.
+    async fn restart(&mut self) {
+        self.shutdown().await;
+        self.run_scheduler();
+    }
+
+    async fn stop(&self) {
+        self.shutdown().await;
+    }
+
+    fn write(&self, rel: &str, content: &str) {
+        let path = self.root.join(rel);
+        if let Some(parent) = path.parent() {
+            std::fs::create_dir_all(parent).expect("mkdir");
+        }
+        std::fs::write(path, content).expect("write");
+    }
+
+    fn advance(&self, d: Duration) {
+        self.tclock.advance(d);
+    }
+
+    fn add_clock(&self, d: Duration) {
+        if let Ok(mut clock) = self.clock.lock() {
+            *clock = Timestamp(clock.0 + d.0 / 1_000_000);
+        }
+    }
+
+    fn now(&self) -> Timestamp {
+        self.tclock.now()
+    }
+
+    async fn scan(&self) -> (Result, tasks::Job) {
+        let (result, job) = self.scan_job(&self.lib.id).await;
+        assert_eq!(
+            job.state,
+            JobState::Completed,
+            "scan job {}: {:?} ({})",
+            job.id,
+            job.state,
+            job.error
+        );
+        (result, job)
+    }
+
+    async fn scan_job(&self, library_id: &str) -> (Result, tasks::Job) {
+        let (job, _) = self
+            .starter
+            .start(library_id, "")
+            .await
+            .expect("start scan");
+        let finished = self.finish(&job.id).await;
+        let result = job_result(self.scheduler.store(), &finished)
+            .await
+            .expect("job result");
+        (result, finished)
+    }
+
+    /// Whether the job has pending tasks and every one waits for a future
+    /// `run_after`: nothing is running or due.
+    async fn backing_off(&self, job_id: &str) -> bool {
+        let store = self.scheduler.store();
+        let running = store
+            .job_tasks(job_id, TaskState::Running, 1)
+            .await
+            .unwrap_or_default();
+        if !running.is_empty() {
+            return false;
+        }
+        let pending = store
+            .job_tasks(job_id, TaskState::Pending, 0)
+            .await
+            .unwrap_or_default();
+        let now = self.now();
+        pending.iter().all(|task| task.run_after.0 > now.0) && !pending.is_empty()
+    }
+
+    /// Waits for the job to leave the active states, moving the scheduler's
+    /// clock past a retry backoff when nothing is running.
+    ///
+    /// The deadline is generous on purpose: this job walks a library and
+    /// retries probes, and on Postgres it takes 16-18 s on this machine while a
+    /// full suite runs, which is no sign of a hang.
+    async fn finish(&self, job_id: &str) -> tasks::Job {
+        let deadline = Instant::now() + StdDuration::from_secs(90);
+        loop {
+            let job = self
+                .scheduler
+                .store()
+                .get_job(job_id)
+                .await
+                .expect("get job");
+            if !job.state.active() {
+                return job;
+            }
+            assert!(
+                Instant::now() < deadline,
+                "job {job_id} still {:?}",
+                job.state
+            );
+            if self.backing_off(job_id).await {
+                self.advance(Duration(10 * MINUTE.0));
+            }
+            tokio::time::sleep(StdDuration::from_millis(2)).await;
+        }
+    }
+
+    async fn file(&self, rel: &str) -> catalog::VideoFile {
+        let files = self
+            .store
+            .list_video_files(&self.lib.id)
+            .await
+            .expect("files");
+        files
+            .into_iter()
+            .find(|file| file.rel_path == rel)
+            .unwrap_or_else(|| panic!("no video file {rel:?} in the catalog"))
+    }
+
+    async fn episode_files(&self) -> Vec<catalog::VideoFile> {
+        self.store
+            .list_video_files(&self.lib.id)
+            .await
+            .expect("files")
+    }
+
+    fn hold_walk_at(&self, dir: &str) {
+        self.hook.hold_at(dir);
+    }
+
+    fn visited(&self) -> Vec<String> {
+        self.hook.visited()
+    }
+
+    async fn pending_walk_tasks(&self, job_id: &str) -> Vec<tasks::Task> {
+        self.scheduler
+            .store()
+            .job_tasks(job_id, TaskState::Pending, 0)
+            .await
+            .expect("pending tasks")
+            .into_iter()
+            .filter(|task| task.kind == KIND_WALK)
+            .collect()
+    }
+
+    async fn checkpoint_of(&self, job_id: &str) -> serde_json::Value {
+        for task in self.pending_walk_tasks(job_id).await {
+            if let Some(checkpoint) = task.checkpoint {
+                return checkpoint;
+            }
+        }
+        panic!("no pending walk task");
+    }
+
+    async fn last_job_id(&self) -> String {
+        let jobs = self.scheduler.store().list_jobs(&[]).await.expect("jobs");
+        jobs.last().expect("a job").id.clone()
+    }
+
+    async fn probe_task_of(&self, rel: &str) -> tasks::Task {
+        let file = self.file(rel).await;
+        tasks::Task {
+            kind: KIND_PROBE.to_string(),
+            key: format!("{}@{}", file.id, file.version),
+            payload: Some(serde_json::json!({
+                "file_id": file.id,
+                "version": file.version,
+                "path": file.rel_path,
+            })),
+            priority: Priority::Normal,
+            ..tasks::Task::default()
+        }
+    }
+
+    fn walk_tree(&self) {
+        self.write("A/Alpha (2001).mkv", "1");
+        self.write("B/Bravo (2002).mkv", "2");
+        self.write("B/Bravo (2002) - 4K.mkv", "22");
+        self.write("C/Charlie (2003).mkv", "3");
+        self.write("D/Delta (2004).mkv", "4");
+    }
+}
+
+// --- scan lifecycle ------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_lifecycle() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021)/Dune (2021).mkv", "aaaa");
+    f.write("Dune (2021)/Dune (2021) - 4K.mkv", "bbbbbbbb");
+    f.write("Arrival (2016).mp4", "cc");
+    f.write("notes.txt", "not a video");
+    f.write(".hidden/Secret (2000).mkv", "hidden");
+
+    // First scan: three videos, two movies (the Dune files are versions of one).
+    let (result, _) = f.scan().await;
+    expect(
+        "first",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 3,
+            added: 3,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), 3, "probes");
+    let dune = f
+        .store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("dune");
+    f.store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .expect("arrival");
+    let plain = f.file("Dune (2021)/Dune (2021).mkv").await;
+    let four_k = f.file("Dune (2021)/Dune (2021) - 4K.mkv").await;
+    assert_eq!(plain.owner_id, dune.id);
+    assert_eq!(four_k.owner_id, dune.id);
+    assert_eq!(four_k.edition, "4K");
+    assert_eq!(plain.edition, "");
+    assert!(!plain.probed_at.is_zero());
+    assert_eq!(plain.container, "matroska");
+    assert_eq!(plain.duration_ms, 7_200_000);
+    assert!(!plain.media_info.is_empty());
+    let tracks = f.store.list_tracks(&plain.id).await.expect("tracks");
+    assert_eq!(tracks.len(), 3);
+    assert_eq!(tracks[2].width, 1920);
+    assert_eq!(tracks[0].channels, 6);
+    assert_eq!(tracks[0].language, "eng");
+    let library = f.store.get_library(&f.lib.id).await.expect("library");
+    assert!(!library.last_scan_at.is_zero(), "last_scan_at not recorded");
+
+    // Nothing changed: no probes, no invalidations.
+    let invalidated_before = f.engine.invalidations();
+    let (result, _) = f.scan().await;
+    expect(
+        "unchanged",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 3,
+            unchanged: 3,
+            ..Result::default()
+        },
+    );
+    assert!(
+        f.engine.invalidated_since(invalidated_before).is_empty(),
+        "unchanged scan invalidated"
+    );
+    assert_eq!(f.engine.probes(), 3);
+
+    // A file is replaced by different content: invalidate, re-probe, same id.
+    let invalidated_before = f.engine.invalidations();
+    f.write("Arrival (2016).mp4", "a longer replacement");
+    let old_version = f.file("Arrival (2016).mp4").await.version;
+    let arrival = f.file("Arrival (2016).mp4").await;
+    let (result, _) = f.scan().await;
+    expect(
+        "changed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 3,
+            updated: 1,
+            unchanged: 2,
+            ..Result::default()
+        },
+    );
+    let after = f.file("Arrival (2016).mp4").await;
+    assert_eq!(after.id, arrival.id);
+    assert_ne!(after.version, old_version);
+    assert!(!after.probed_at.is_zero());
+    let invalidated = f.engine.invalidated_since(invalidated_before);
+    assert_eq!(f.engine.probes(), 4);
+    assert_eq!(invalidated, vec![arrival.id.clone()]);
+
+    // A file disappears: flagged, not deleted; its movie stays.
+    let away = f.root.join("Arrival (2016).mp4");
+    let moved = f.root.join("Arrival (2016).mp4.away");
+    std::fs::rename(&away, &moved).expect("move away");
+    let invalidated_before = f.engine.invalidations();
+    let (result, _) = f.scan().await;
+    expect(
+        "removed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 2,
+            unchanged: 2,
+            removed: 1,
+            ..Result::default()
+        },
+    );
+    assert!(f.file("Arrival (2016).mp4").await.removed());
+    assert_eq!(
+        f.engine.invalidated_since(invalidated_before),
+        vec![arrival.id.clone()]
+    );
+    assert!(f.store.locate(&arrival.id).await.is_err());
+    f.store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .expect("movie lost when its file was removed");
+
+    // The same file comes back untouched: restored without a probe.
+    std::fs::rename(&moved, &away).expect("move back");
+    let probes_before = f.engine.probes();
+    let (result, _) = f.scan().await;
+    expect(
+        "restored",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 3,
+            unchanged: 2,
+            restored: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes_before);
+    assert!(!f.file("Arrival (2016).mp4").await.removed());
+    let tracks = f.store.list_tracks(&arrival.id).await.expect("tracks");
+    assert_eq!(tracks.len(), 3, "tracks lost across remove/restore");
+    f.stop().await;
+}
+
+/// A file whose probe fails for good is reported by its scan, is not asked
+/// again by later scans (the failed task blocks a new one), and is picked up
+/// by the automatic idle retry once the cause is fixed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_probe_failure_is_not_rescanned_but_idle_retried() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.write("Fine (2001).mkv", "yy");
+    f.engine.fail("Broken (2000).mkv");
+
+    let result = f.scan().await.0;
+    expect(
+        "first",
+        &result,
+        Result {
+            outcome: OUTCOME_PARTIAL.to_string(),
+            found: 2,
+            added: 2,
+            failed: vec![FileError::default()],
+            failed_total: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(result.failed[0].rel_path, "Broken (2000).mkv");
+    assert!(!result.failed[0].message.is_empty());
+    assert!(f.file("Broken (2000).mkv").await.probed_at.is_zero());
+    assert!(!f.file("Fine (2001).mkv").await.probed_at.is_zero());
+    let probes = f.engine.probes();
+
+    // A rescan asks again, but the failed task of this version blocks the new
+    // one: no probe runs, and the good file is untouched.
+    let result = f.scan().await.0;
+    expect(
+        "rescan",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 2,
+            updated: 1,
+            unchanged: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes);
+
+    // Fixed, and a day later the idle retry probes it without any scan.
+    f.engine.unfail("Broken (2000).mkv");
+    f.advance(Duration(25 * HOUR.0));
+    wait_async("the idle retry to probe the file", || async {
+        !f.file("Broken (2000).mkv").await.probed_at.is_zero()
+    })
+    .await;
+    let result = f.scan().await.0;
+    expect(
+        "settled",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 2,
+            unchanged: 2,
+            ..Result::default()
+        },
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_unreadable_directory_keeps_its_files() {
+    use std::os::unix::fs::PermissionsExt as _;
+    if rustix::process::getuid().as_raw() == 0 {
+        // Go skips this check when permissions do not apply to root.
+        return;
+    }
+    let f = Fixture::movies().await;
+    f.write("Locked/Vault (1999).mkv", "zz");
+    f.write("Open (2000).mkv", "oo");
+    let (result, _) = f.scan().await;
+    expect(
+        "first",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 2,
+            added: 2,
+            ..Result::default()
+        },
+    );
+
+    let locked = f.root.join("Locked");
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o000)).expect("chmod");
+    let result = f.scan().await.0;
+    expect(
+        "locked",
+        &result,
+        Result {
+            outcome: OUTCOME_PARTIAL.to_string(),
+            found: 1,
+            unchanged: 1,
+            failed: vec![FileError::default()],
+            failed_total: 1,
+            ..Result::default()
+        },
+    );
+    assert!(
+        !f.file("Locked/Vault (1999).mkv").await.removed(),
+        "files in an unreadable directory were flagged as removed"
+    );
+    std::fs::set_permissions(&locked, std::fs::Permissions::from_mode(0o755)).expect("chmod back");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_unavailable_root_removes_nothing() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.scan().await;
+
+    let gone = f.root.with_extension("unmounted");
+    std::fs::rename(&f.root, &gone).expect("move root");
+    let (_, job) = f.scan_job(&f.lib.id).await;
+    assert_eq!(job.state, JobState::Failed, "scan of a missing root");
+    assert!(!job.error.is_empty(), "failed job carries a message");
+    std::fs::rename(&gone, &f.root).expect("restore root");
+    assert!(
+        !f.file("Dune (2021).mkv").await.removed(),
+        "an unavailable root flagged files as removed"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_purges_after_grace_period() {
+    let f = Fixture::with_grace(catalog::KIND_MOVIES, "Films", Some(Duration(24 * HOUR.0))).await;
+    f.write("Dune (2021).mkv", "aa");
+    f.write("Arrival (2016).mkv", "bb");
+    f.scan().await;
+
+    std::fs::remove_file(f.root.join("Dune (2021).mkv")).expect("remove");
+    let (result, _) = f.scan().await;
+    expect(
+        "removed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            unchanged: 1,
+            removed: 1,
+            ..Result::default()
+        },
+    );
+
+    f.add_clock(Duration(23 * HOUR.0));
+    let (result, _) = f.scan().await;
+    expect(
+        "within grace",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            unchanged: 1,
+            ..Result::default()
+        },
+    );
+    f.store
+        .find_movie(&f.lib.id, "Dune", 2021)
+        .await
+        .expect("movie purged inside the grace period");
+
+    f.add_clock(Duration(2 * HOUR.0));
+    let (result, _) = f.scan().await;
+    expect(
+        "after grace",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            unchanged: 1,
+            purged: 1,
+            ..Result::default()
+        },
+    );
+    assert!(matches!(
+        f.store.find_movie(&f.lib.id, "Dune", 2021).await,
+        Err(catalog::Error::NotFound)
+    ));
+    f.store
+        .find_movie(&f.lib.id, "Arrival", 2016)
+        .await
+        .expect("unrelated movie lost");
+    f.stop().await;
+}
+
+/// A panic in the engine fails that file's task (after its attempts), not the
+/// process, and the other file is probed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_survives_probe_panic() {
+    let f = Fixture::movies().await;
+    f.write("Evil (2000).mkv", "xx");
+    f.write("Fine (2001).mkv", "yy");
+    f.engine.panic_on("Evil (2000).mkv");
+
+    let result = f.scan().await.0;
+    if result.added != 2 || result.failed.len() != 1 {
+        panic!("Result = {result:?}");
+    }
+    assert_eq!(result.failed[0].rel_path, "Evil (2000).mkv");
+    assert!(f.file("Evil (2000).mkv").await.probed_at.is_zero());
+    assert!(!f.file("Fine (2001).mkv").await.probed_at.is_zero());
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_reports_walk_progress() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.write("Sub/Arrival (2016).mkv", "bb");
+    let (_, job) = f.scan_job(&f.lib.id).await;
+
+    let progress: Progress = serde_json::from_str(job.progress.as_ref().expect("progress").get())
+        .expect("progress json");
+    assert_eq!(progress.phase, "walked");
+    assert_eq!(progress.found, 2);
+    // The walk and two probes.
+    assert_eq!(job.tasks_failed, 0);
+    assert_eq!(job.tasks_done, 3);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_failed_list_is_capped() {
+    let f = Fixture::movies().await;
+    let files = MAX_FAILED + 5;
+    for i in 0..files {
+        let rel = format!("Broken ({i:04}).mkv");
+        f.write(&rel, "xx");
+        f.engine.fail(&rel);
+    }
+
+    let result = f.scan().await.0;
+    assert_eq!(result.failed.len(), MAX_FAILED);
+    assert_eq!(result.failed_total, files as i64);
+    assert_eq!(result.outcome, OUTCOME_ALL_FAILED);
+    let json = crate::json::marshal(&result).expect("marshal");
+    let text = String::from_utf8_lossy(&json);
+    assert!(
+        text.contains(&format!(r#""failed_total":{files}"#)),
+        "{text}"
+    );
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_accepts_shows_libraries() {
+    let f = Fixture::shows().await;
+    f.write("Show (2020)/Season 1/Show - S01E01.mkv", "aa");
+    let (result, _) = f.scan().await;
+    expect(
+        "shows",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 1,
+            added: 1,
+            ..Result::default()
+        },
+    );
+    assert!(matches!(
+        f.starter.start("nope", "").await,
+        Err(catalog::Error::NotFound)
+    ));
+    f.stop().await;
+}
+
+// --- scan tasks ----------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn start_scan_promotes_active_job() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    f.hold_walk_at("");
+
+    assert!(f.starter.start_timed(&f.lib.id).await.expect("start timed"));
+    wait_async("the walk to start", || async { !f.visited().is_empty() }).await;
+    let active = f
+        .scheduler
+        .store()
+        .list_jobs(&[JobState::Queued, JobState::Running])
+        .await
+        .expect("jobs");
+    assert_eq!(active.len(), 1, "want one normal job made by the system");
+    assert_eq!(active[0].priority, Priority::Normal);
+    assert_eq!(active[0].created_by, "");
+
+    assert!(
+        !f.starter
+            .start_timed(&f.lib.id)
+            .await
+            .expect("timed on active"),
+        "StartTimed on an active scan must not start one"
+    );
+    let (job, promoted) = f.starter.start(&f.lib.id, "user-1").await.expect("start");
+    assert!(promoted);
+    assert_eq!(job.id, active[0].id);
+    assert_eq!(job.priority, Priority::Requested);
+    let (again, promoted) = f.starter.start(&f.lib.id, "user-2").await.expect("start");
+    assert!(promoted);
+    assert_eq!(again.id, job.id);
+    assert_eq!(again.priority, Priority::Requested);
+    assert!(!f
+        .starter
+        .start_timed(&f.lib.id)
+        .await
+        .expect("timed after promotion"));
+    let stored = f.scheduler.store().get_job(&job.id).await.expect("job");
+    assert_eq!(
+        stored.priority,
+        Priority::Requested,
+        "a timed start lowered it"
+    );
+    let active = f
+        .scheduler
+        .store()
+        .list_jobs(&[JobState::Queued, JobState::Running])
+        .await
+        .expect("jobs");
+    assert_eq!(active.len(), 1, "active scan jobs");
+
+    // Releasing the hold lets the scan finish; the library can be scanned again.
+    // Releasing the hold lets the scan finish; the library can be scanned again.
+    f.scheduler.cancel_job(&job.id).await.expect("cancel");
+    f.finish(&job.id).await;
+    let (fresh, promoted) = f.starter.start(&f.lib.id, "").await.expect("start after");
+    assert!(!promoted);
+    assert_ne!(fresh.id, job.id);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scans_of_different_libraries_are_independent() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    let mut other = catalog::Library {
+        name: "Other".to_string(),
+        kind: catalog::KIND_MOVIES.to_string(),
+        storage_type: "local".to_string(),
+        root_path: tempfile::tempdir()
+            .expect("dir")
+            .keep()
+            .to_string_lossy()
+            .into_owned(),
+        ..catalog::Library::default()
+    };
+    f.store.create_library(&mut other).await.expect("library");
+    let (a, _) = f.starter.start(&f.lib.id, "").await.expect("start a");
+    let (b, promoted) = f.starter.start(&other.id, "").await.expect("start b");
+    assert!(!promoted);
+    assert_ne!(a.id, b.id);
+    f.finish(&a.id).await;
+    f.finish(&b.id).await;
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn cancel_scan_job() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    let gate = f.engine.gate_probes(); // never released
+    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
+    wait_async("the probe to start", || async { f.engine.probes() == 1 }).await;
+    f.scheduler.cancel_job(&job.id).await.expect("cancel");
+    let done = f.finish(&job.id).await;
+    assert_eq!(done.state, JobState::Canceled);
+    let (_, promoted) = f.starter.start(&f.lib.id, "").await.expect("start after");
+    assert!(!promoted);
+    gate.cancel();
+    f.stop().await;
+}
+
+/// The probe handler checks that its work is still needed when it runs (the
+/// task may have waited in the queue for a long time) and does nothing when it
+/// is not.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_rechecks_before_running() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv"); // the scan leaves it unprobed
+    f.write("Fine (2001).mkv", "yy");
+    f.scan().await;
+    f.engine.unfail("Broken (2000).mkv");
+    let token = CancellationToken::new();
+
+    async fn run(
+        f: &Fixture,
+        name: &str,
+        task: tasks::Task,
+        want: usize,
+        token: &CancellationToken,
+    ) {
+        let before = f.engine.probes();
+        super::probe::probe(&f.scanner, task, token)
+            .await
+            .unwrap_or_else(|e| panic!("{name}: {e}"));
+        assert_eq!(f.engine.probes() - before, want, "{name}");
+    }
+
+    run(
+        &f,
+        "already probed at this version",
+        f.probe_task_of("Fine (2001).mkv").await,
+        0,
+        &token,
+    )
+    .await;
+
+    let mut gone = f.probe_task_of("Fine (2001).mkv").await;
+    gone.payload = Some(serde_json::json!({
+        "file_id": "no-such-file",
+        "version": "v",
+        "path": "x",
+    }));
+    run(&f, "file row gone", gone, 0, &token).await;
+
+    let broken = f.file("Broken (2000).mkv").await;
+    let mut stale = f.probe_task_of("Broken (2000).mkv").await;
+    stale.payload = Some(serde_json::json!({
+        "file_id": broken.id,
+        "version": "an-older-version",
+        "path": "x",
+    }));
+    run(&f, "version superseded", stale, 0, &token).await;
+    assert!(f.file("Broken (2000).mkv").await.probed_at.is_zero());
+
+    f.store
+        .mark_file_removed(&broken.id, Timestamp::now())
+        .await
+        .expect("mark removed");
+    run(
+        &f,
+        "file removed",
+        f.probe_task_of("Broken (2000).mkv").await,
+        0,
+        &token,
+    )
+    .await;
+    f.store
+        .mark_file_restored(&broken.id)
+        .await
+        .expect("restore");
+
+    run(
+        &f,
+        "still needed",
+        f.probe_task_of("Broken (2000).mkv").await,
+        1,
+        &token,
+    )
+    .await;
+    let got = f.file("Broken (2000).mkv").await;
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(got.container, "matroska");
+    let tracks = f.store.list_tracks(&broken.id).await.expect("tracks");
+    assert_eq!(tracks.len(), 3);
+    f.stop().await;
+}
+
+/// `probe_now` probes a file the scan left unprobed and saves the result; a
+/// file that already has one is returned without asking the engine; a failure
+/// leaves the row unprobed so the next play tries again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_now() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv");
+    f.write("Fine (2001).mkv", "yy");
+    f.scan().await;
+    let broken = f.file("Broken (2000).mkv").await;
+    let fine = f.file("Fine (2001).mkv").await;
+
+    let before = f.engine.probes();
+    assert!(
+        super::probe::probe_now(&f.scanner, &broken.id)
+            .await
+            .is_err(),
+        "ProbeNow of a file the engine refuses returned no error"
+    );
+    assert!(f.file("Broken (2000).mkv").await.probed_at.is_zero());
+
+    f.engine.unfail("Broken (2000).mkv");
+    let got = super::probe::probe_now(&f.scanner, &broken.id)
+        .await
+        .expect("probe now");
+    assert!(!got.probed_at.is_zero());
+    assert!(!got.media_info.is_empty());
+    assert_eq!(got.container, "matroska");
+    assert!(!f.file("Broken (2000).mkv").await.probed_at.is_zero());
+    let tracks = f.store.list_tracks(&broken.id).await.expect("tracks");
+    assert_eq!(tracks.len(), 3);
+    let after_broken = f.engine.probes();
+    assert_eq!(after_broken - before, 2);
+
+    super::probe::probe_now(&f.scanner, &fine.id)
+        .await
+        .expect("probe now fine");
+    assert_eq!(f.engine.probes(), after_broken);
+    f.stop().await;
+}
+
+/// A probe error the parser says is final is permanent: one attempt, no
+/// backoff.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_unsupported_format_is_permanent() {
+    let f = Fixture::movies().await;
+    f.write("Broken (2000).mkv", "xx");
+    f.engine.fail("Broken (2000).mkv");
+    f.scan().await;
+
+    let job_id = f.last_job_id().await;
+    let failed = f
+        .scheduler
+        .store()
+        .job_tasks(&job_id, TaskState::Failed, 0)
+        .await
+        .expect("failed tasks");
+    assert_eq!(failed.len(), 1, "one failed task");
+    assert_eq!(failed[0].attempts, 1, "permanent: no retry");
+    assert!(!failed[0].retry_at.is_zero(), "an idle retry is due");
+    assert_eq!(f.engine.probes(), 1);
+    f.stop().await;
+}
+
+/// An error that is not final (a panic, an I/O error) gets three attempts with
+/// the kind's backoff before the task fails.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn probe_retries_with_backoff() {
+    let f = Fixture::movies().await;
+    f.write("Evil (2000).mkv", "xx");
+    f.engine.panic_on("Evil (2000).mkv");
+
+    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
+    wait_async("the first attempt", || async { f.engine.probes() == 1 }).await;
+    wait_async("the backoff", || async { f.backing_off(&job.id).await }).await;
+    f.advance(Duration(59 * SECOND.0));
+    tokio::time::sleep(StdDuration::from_millis(20)).await;
+    assert_eq!(
+        f.engine.probes(),
+        1,
+        "retried before the one-minute backoff"
+    );
+    f.advance(Duration(2 * SECOND.0));
+    wait_async("the second attempt", || async { f.engine.probes() == 2 }).await;
+    wait_async("the second backoff", || async {
+        f.backing_off(&job.id).await
+    })
+    .await;
+    f.advance(Duration(9 * MINUTE.0));
+    tokio::time::sleep(StdDuration::from_millis(20)).await;
+    assert_eq!(
+        f.engine.probes(),
+        2,
+        "retried before the ten-minute backoff"
+    );
+    f.advance(Duration(2 * MINUTE.0));
+    let job = f.finish(&job.id).await;
+    assert_eq!(f.engine.probes(), 3);
+    assert_eq!(job.tasks_failed, 1);
+    assert_eq!(job.state, JobState::Completed);
+    f.stop().await;
+}
+
+/// A file that changes between its probe task being queued and the probe
+/// finishing is probed again at its new version, and the old result is dropped.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn version_supersession_during_probe() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    let gate = f.engine.gate_probes();
+
+    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
+    wait_async("the first probe to start", || async {
+        f.engine.probes() == 1
+    })
+    .await;
+    let v1 = f.file("Dune (2021).mkv").await;
+
+    f.write("Dune (2021).mkv", "a much longer replacement");
+    let (again, promoted) = f.starter.start(&f.lib.id, "").await.expect("start");
+    assert!(promoted);
+    assert_eq!(again.id, job.id);
+    wait_async("the walk to see the new version", || async {
+        f.file("Dune (2021).mkv").await.version != v1.version
+    })
+    .await;
+    gate.cancel();
+    f.finish(&job.id).await;
+
+    let got = f.file("Dune (2021).mkv").await;
+    assert_eq!(got.id, v1.id);
+    assert_ne!(got.version, v1.version);
+    assert!(!got.probed_at.is_zero());
+    assert_eq!(f.engine.probes(), 2, "old version discarded, new probed");
+    assert_eq!(f.engine.invalidated_since(0), vec![v1.id]);
+    f.stop().await;
+}
+
+// --- walk resume ---------------------------------------------------------
+
+/// Pausing a scan mid-walk saves a checkpoint; resuming continues after the
+/// last finished directory with the same scan id and counters, and the files
+/// of the finished directories are not indexed again.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn walk_resumes_from_checkpoint() {
+    let f = Fixture::movies().await;
+    f.walk_tree();
+    f.hold_walk_at("B");
+
+    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
+    wait_async("the walk to reach B", || async {
+        f.visited().iter().any(|dir| dir == "B")
+    })
+    .await;
+    f.scheduler.pause_job(&job.id).await.expect("pause");
+    wait_async("the walk to be requeued", || async {
+        !f.pending_walk_tasks(&job.id).await.is_empty()
+    })
+    .await;
+    let cp = f.checkpoint_of(&job.id).await;
+    assert_eq!(cp["last"], "B");
+    assert!(cp["scan_id"].as_str().is_some_and(|id| !id.is_empty()));
+    assert_eq!(cp["result"]["found"], 3);
+    assert_eq!(cp["result"]["added"], 3);
+    assert_eq!(f.visited(), vec!["", "A", "B"]);
+
+    f.scheduler.resume_job(&job.id).await.expect("resume");
+    let done = f.finish(&job.id).await;
+    assert_eq!(done.state, JobState::Completed, "{}", done.error);
+    assert_eq!(f.visited(), vec!["", "A", "B", "C", "D"]);
+    let result = job_result(f.scheduler.store(), &done)
+        .await
+        .expect("result");
+    expect(
+        "resumed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 5,
+            added: 5,
+            ..Result::default()
+        },
+    );
+    for rel in ["A/Alpha (2001).mkv", "D/Delta (2004).mkv"] {
+        let got = f.file(rel).await;
+        assert!(!got.removed(), "{rel} removed");
+        assert!(!got.probed_at.is_zero(), "{rel} unprobed");
+    }
+    assert_eq!(f.engine.probes(), 5, "one probe per file");
+    f.stop().await;
+}
+
+/// The removed-files pass uses the scan id kept across the resume: a file the
+/// walk saw before the interruption is not flagged, one that vanished from the
+/// part still to walk is.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn removed_files_pass_after_resume() {
+    let f = Fixture::movies().await;
+    f.walk_tree();
+    f.scan().await;
+    f.engine.clear_invalidated();
+
+    f.hold_walk_at("B");
+    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
+    wait_async("the walk to reach B", || async {
+        f.visited().iter().any(|dir| dir == "B")
+    })
+    .await;
+    f.scheduler.pause_job(&job.id).await.expect("pause");
+    wait_async("the walk to stop", || async {
+        f.pending_walk_tasks(&job.id).await.len() == 1
+    })
+    .await;
+
+    // While paused: one file vanishes from the part not yet walked, one from
+    // the part already walked.
+    let gone = "D/Delta (2004).mkv";
+    let walked = "A/Alpha (2001).mkv";
+    for rel in [gone, walked] {
+        std::fs::remove_file(f.root.join(rel)).expect("remove");
+    }
+    f.scheduler.resume_job(&job.id).await.expect("resume");
+    let done = f.finish(&job.id).await;
+    let result = job_result(f.scheduler.store(), &done)
+        .await
+        .expect("result");
+    // Found counts the three files seen before the pause and C after it; D is
+    // gone, and A, stamped before the pause, is left for the next scan.
+    expect(
+        "resumed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            unchanged: 4,
+            removed: 1,
+            ..Result::default()
+        },
+    );
+    assert!(
+        f.file(gone).await.removed(),
+        "{gone} was not flagged removed"
+    );
+    assert!(
+        !f.file(walked).await.removed(),
+        "{walked} was flagged although the interrupted scan had seen it"
+    );
+    assert_eq!(
+        f.engine.invalidated_since(0),
+        vec![f.file(gone).await.id],
+        "invalidated"
+    );
+
+    // The next scan, with a new id, catches the other one.
+    let (result, _) = f.scan().await;
+    expect(
+        "next scan",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 3,
+            unchanged: 3,
+            removed: 1,
+            ..Result::default()
+        },
+    );
+    assert!(f.file(walked).await.removed());
+    f.stop().await;
+}
+
+/// A restart (the scheduler closed and a new one run on the same database)
+/// resumes the walk from its checkpoint like a pause does.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn walk_resumes_after_restart() {
+    let mut f = Fixture::movies().await;
+    f.walk_tree();
+    f.hold_walk_at("C");
+
+    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
+    wait_async("the walk to reach C", || async {
+        f.visited().iter().any(|dir| dir == "C")
+    })
+    .await;
+    f.restart().await;
+    wait_async("the walk to be requeued", || async {
+        f.pending_walk_tasks(&job.id)
+            .await
+            .iter()
+            .any(|task| task.checkpoint.is_some())
+    })
+    .await;
+
+    let done = f.finish(&job.id).await;
+    assert_eq!(done.state, JobState::Completed, "{}", done.error);
+    assert_eq!(f.visited(), vec!["", "A", "B", "C", "D"]);
+    let result = job_result(f.scheduler.store(), &done)
+        .await
+        .expect("result");
+    expect(
+        "restarted",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 5,
+            added: 5,
+            ..Result::default()
+        },
+    );
+    f.stop().await;
+}
+
+// --- shows ---------------------------------------------------------------
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_show_lifecycle() {
+    let f = Fixture::shows().await;
+    const WIRE_E1: &str = "The Wire (2002)/Season 1/The Wire - S01E01 - The Target.mkv";
+    const WIRE_E2: &str = "The Wire (2002)/Season 1/The Wire - S01E02 - The Detail.mkv";
+    const WIRE_S2: &str = "The Wire (2002)/Season 2/The Wire - S02E01 - Ebb Tide.mkv";
+    const OTHER: &str = "Other Show/Season 1/other.show.1x01.mkv";
+    f.write(WIRE_E1, "aaaa");
+    f.write(WIRE_E2, "bbbbbbbb");
+    f.write(WIRE_S2, "cc");
+    f.write(OTHER, "dd");
+    f.write("notes.txt", "not a video");
+    f.write(".hidden/Secret - S01E01.mkv", "hidden");
+
+    // First scan: one series with two seasons plus another series.
+    let (result, _) = f.scan().await;
+    expect(
+        "first",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            added: 4,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), 4);
+    let wire = f
+        .store
+        .find_series(&f.lib.id, "The Wire", 2002)
+        .await
+        .expect("the wire");
+    assert_eq!(wire.sort_title, "wire");
+    assert_eq!(wire.match_status, catalog::MATCH_UNMATCHED);
+    f.store
+        .find_series(&f.lib.id, "Other Show", 0)
+        .await
+        .expect("other show");
+    let seasons = f.store.list_seasons(&wire.id).await.expect("seasons");
+    assert_eq!(seasons.len(), 2);
+    assert_eq!(seasons[0].number, 1);
+    assert_eq!(seasons[1].number, 2);
+    let episodes = f
+        .store
+        .list_episodes(&seasons[0].id)
+        .await
+        .expect("episodes");
+    assert_eq!(episodes.len(), 2);
+    assert_eq!(episodes[0].number, 1);
+    assert_eq!(episodes[1].number, 2);
+    assert_eq!(episodes[0].series_id, wire.id);
+    assert_eq!(episodes[0].season_id, seasons[0].id);
+
+    let e1 = f.file(WIRE_E1).await;
+    assert_eq!(e1.owner_kind, catalog::OWNER_EPISODE);
+    assert_eq!(e1.owner_id, episodes[0].id);
+    assert_eq!(e1.edition, "");
+    assert!(!e1.probed_at.is_zero());
+    assert_eq!(e1.container, "matroska");
+    assert_eq!(e1.duration_ms, 7_200_000);
+    assert!(!e1.media_info.is_empty());
+    let files = f
+        .store
+        .list_episode_files(&episodes[0].id)
+        .await
+        .expect("episode files");
+    assert_eq!(files.len(), 1);
+    assert_eq!(files[0].id, e1.id);
+    let tracks = f.store.list_tracks(&e1.id).await.expect("tracks");
+    assert_eq!(tracks.len(), 3);
+    let library = f.store.get_library(&f.lib.id).await.expect("library");
+    assert!(!library.last_scan_at.is_zero());
+
+    // Nothing changed: no probes, no new records, no invalidations.
+    let invalidated_before = f.engine.invalidations();
+    let (result, _) = f.scan().await;
+    expect(
+        "unchanged",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            unchanged: 4,
+            ..Result::default()
+        },
+    );
+    assert!(f.engine.invalidated_since(invalidated_before).is_empty());
+    assert_eq!(f.engine.probes(), 4);
+    let series = f.store.list_series(&f.lib.id).await.expect("series");
+    assert_eq!(series.len(), 2);
+
+    // A file is replaced by different content: invalidate, re-probe, same ids.
+    let invalidated_before = f.engine.invalidations();
+    let old_version = f.file(WIRE_E2).await.version;
+    let before = f.file(WIRE_E2).await;
+    f.write(WIRE_E2, "a longer replacement");
+    let (result, _) = f.scan().await;
+    expect(
+        "changed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            updated: 1,
+            unchanged: 3,
+            ..Result::default()
+        },
+    );
+    let after = f.file(WIRE_E2).await;
+    assert_eq!(after.id, before.id);
+    assert_eq!(after.owner_id, before.owner_id);
+    assert_ne!(after.version, old_version);
+    assert!(!after.probed_at.is_zero());
+    assert_eq!(f.engine.probes(), 5);
+    assert_eq!(
+        f.engine.invalidated_since(invalidated_before),
+        vec![before.id.clone()]
+    );
+
+    // A file disappears: flagged, not deleted; the series and episodes stay.
+    let s2 = f.file(WIRE_S2).await;
+    let away = f.root.join(WIRE_S2);
+    let moved = f.root.join(format!("{WIRE_S2}.away"));
+    std::fs::rename(&away, &moved).expect("move away");
+    let invalidated_before = f.engine.invalidations();
+    let (result, _) = f.scan().await;
+    expect(
+        "removed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 3,
+            unchanged: 3,
+            removed: 1,
+            ..Result::default()
+        },
+    );
+    assert!(f.file(WIRE_S2).await.removed());
+    assert_eq!(
+        f.engine.invalidated_since(invalidated_before),
+        vec![s2.id.clone()]
+    );
+    assert!(f.store.locate(&s2.id).await.is_err());
+    f.store.get_series(&wire.id).await.expect("series kept");
+    f.store
+        .get_episode(&s2.owner_id)
+        .await
+        .expect("episode kept");
+
+    // The same file comes back untouched: restored without a probe.
+    std::fs::rename(&moved, &away).expect("move back");
+    let probes_before = f.engine.probes();
+    let (result, _) = f.scan().await;
+    expect(
+        "restored",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            unchanged: 3,
+            restored: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), probes_before);
+    assert!(!f.file(WIRE_S2).await.removed());
+    let tracks = f.store.list_tracks(&s2.id).await.expect("tracks");
+    assert_eq!(tracks.len(), 3, "tracks lost across remove/restore");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_show_multi_episode_and_skipped_files() {
+    let f = Fixture::shows().await;
+    const FIRST: &str = "Show (2020)/Season 1/Show - S01E01E02 - Pilot.mkv";
+    const SECOND: &str = "Show (2020)/Season 1/Show - S01E03-E04 - Two Parter.mkv";
+    const EXTRAS: &str = "Show (2020)/Season 1/behind the scenes.mkv";
+    const NO_TITLE: &str = "S01E01.mkv";
+    f.write(FIRST, "aa");
+    f.write(SECOND, "bb");
+    f.write(EXTRAS, "cc");
+    f.write(NO_TITLE, "dd");
+
+    // The two multi-episode files are indexed; the extra without an episode
+    // marker and the episode without a discernible series title are skipped.
+    let (result, _) = f.scan().await;
+    expect(
+        "first",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            added: 2,
+            ..Result::default()
+        },
+    );
+    assert_eq!(f.engine.probes(), 2);
+    let files = f.episode_files().await;
+    assert_eq!(files.len(), 2, "video files");
+    for file in &files {
+        assert_ne!(file.rel_path, EXTRAS);
+        assert_ne!(file.rel_path, NO_TITLE);
+    }
+
+    let show = f
+        .store
+        .find_series(&f.lib.id, "Show", 2020)
+        .await
+        .expect("show");
+    let seasons = f.store.list_seasons(&show.id).await.expect("seasons");
+    assert_eq!(seasons.len(), 1);
+    let episodes = f
+        .store
+        .list_episodes(&seasons[0].id)
+        .await
+        .expect("episodes");
+    assert_eq!(episodes.len(), 4);
+
+    // One video file row per multi-episode file, owned by its first episode.
+    assert_eq!(f.file(FIRST).await.owner_id, episodes[0].id);
+    assert_eq!(f.file(SECOND).await.owner_id, episodes[2].id);
+    assert_eq!(
+        f.store
+            .list_episode_files(&episodes[0].id)
+            .await
+            .expect("files")
+            .len(),
+        1
+    );
+    assert_eq!(
+        f.store
+            .list_episode_files(&episodes[1].id)
+            .await
+            .expect("files")
+            .len(),
+        0,
+        "episode 2 has no file (the file belongs to episode 1)"
+    );
+
+    // Skipped files are still on disk and are still seen, but nothing is
+    // created for them on later scans either.
+    let (result, _) = f.scan().await;
+    expect(
+        "settled",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 4,
+            unchanged: 2,
+            ..Result::default()
+        },
+    );
+    let series = f.store.list_series(&f.lib.id).await.expect("series");
+    assert_eq!(series.len(), 1);
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn scan_show_purges_after_grace_period() {
+    let f = Fixture::with_grace(catalog::KIND_SHOWS, "Shows", Some(Duration(24 * HOUR.0))).await;
+    const REL: &str = "Show (2020)/Season 1/Show - S01E01.mkv";
+    f.write(REL, "aa");
+    f.scan().await;
+    let file = f.file(REL).await;
+    let series = f
+        .store
+        .find_series(&f.lib.id, "Show", 2020)
+        .await
+        .expect("series");
+
+    std::fs::remove_file(f.root.join(REL)).expect("remove");
+    let (result, _) = f.scan().await;
+    expect(
+        "removed",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: 0,
+            removed: 1,
+            ..Result::default()
+        },
+    );
+
+    f.add_clock(Duration(23 * HOUR.0));
+    let (result, _) = f.scan().await;
+    expect(
+        "within grace",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            ..Result::default()
+        },
+    );
+    f.store
+        .get_video_file(&file.id)
+        .await
+        .expect("file purged inside the grace period");
+
+    f.add_clock(Duration(2 * HOUR.0));
+    let (result, _) = f.scan().await;
+    expect(
+        "after grace",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            purged: 1,
+            ..Result::default()
+        },
+    );
+    assert!(matches!(
+        f.store.get_video_file(&file.id).await,
+        Err(catalog::Error::NotFound)
+    ));
+    // The emptied owner chain goes with the file: no episode, no season, no
+    // series.
+    assert!(matches!(
+        f.store.get_episode(&file.owner_id).await,
+        Err(catalog::Error::NotFound)
+    ));
+    let seasons = f.store.list_seasons(&series.id).await.expect("seasons");
+    assert_eq!(seasons.len(), 0);
+    assert!(matches!(
+        f.store.get_series(&series.id).await,
+        Err(catalog::Error::NotFound)
+    ));
+    f.stop().await;
+}
+
+// --- result readers ------------------------------------------------------
+
+/// `job_result` merges the walk's counters with the failed probe tasks.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn job_result_reads_failed_tasks() {
+    let f = Fixture::movies().await;
+    f.write("A (2001).mkv", "1");
+    f.write("B (2002).mkv", "2");
+    f.engine.fail("B (2002).mkv");
+    let (result, job) = f.scan_job(&f.lib.id).await;
+    assert_eq!(job.tasks_failed, 1);
+    expect(
+        "result",
+        &result,
+        Result {
+            outcome: OUTCOME_PARTIAL.to_string(),
+            found: 2,
+            added: 2,
+            failed: vec![FileError::default()],
+            failed_total: 1,
+            ..Result::default()
+        },
+    );
+    assert_eq!(result.failed[0].rel_path, "B (2002).mkv");
+    f.stop().await;
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn failed_probes_lists_failures_by_file() {
+    let f = Fixture::movies().await;
+    f.write("A (2001).mkv", "1");
+    f.write("B (2002).mkv", "2");
+    f.engine.fail("B (2002).mkv");
+    f.scan().await;
+
+    let got = failed_probes(f.scheduler.store())
+        .await
+        .expect("failed probes");
+    assert_eq!(got.len(), 1, "want one");
+    let bad = f.file("B (2002).mkv").await;
+    let probe = got.get(&bad.id).expect("the file's failure");
+    assert_eq!(probe.version, bad.version);
+    assert!(!probe.error.is_empty());
+    assert_eq!(probe.attempts, 1);
+    assert!(!probe.task_id.is_empty());
+    assert!(!probe.at.is_zero());
+    f.stop().await;
+}
+
+// --- the timer -----------------------------------------------------------
+
+struct FakeLister {
+    libs: Vec<catalog::Library>,
+}
+
+#[async_trait]
+impl LibraryLister for FakeLister {
+    async fn list_libraries(&self) -> catalog::Result<Vec<catalog::Library>> {
+        Ok(self.libs.clone())
+    }
+}
+
+#[derive(Default)]
+struct FakeStarter {
+    ids: Mutex<Vec<String>>,
+    error_for: Mutex<Vec<String>>,
+    busy: std::sync::atomic::AtomicBool,
+    start: Mutex<Option<tokio::sync::mpsc::UnboundedSender<String>>>,
+}
+
+impl FakeStarter {
+    fn ids(&self) -> Vec<String> {
+        self.ids.lock().map(|v| v.clone()).unwrap_or_default()
+    }
+
+    fn fail_for(&self, id: &str) {
+        if let Ok(mut ids) = self.error_for.lock() {
+            ids.push(id.to_string());
+        }
+    }
+
+    fn busy(&self) {
+        self.busy.store(true, Ordering::SeqCst);
+    }
+
+    fn on_start(&self) -> tokio::sync::mpsc::UnboundedReceiver<String> {
+        let (sender, receiver) = tokio::sync::mpsc::unbounded_channel();
+        if let Ok(mut start) = self.start.lock() {
+            *start = Some(sender);
+        }
+        receiver
+    }
+}
+
+#[async_trait]
+impl TimedStarter for FakeStarter {
+    async fn start_timed(&self, library_id: &str) -> catalog::Result<bool> {
+        if let Ok(mut ids) = self.ids.lock() {
+            ids.push(library_id.to_string());
+        }
+        if let Ok(start) = self.start.lock() {
+            if let Some(sender) = start.as_ref() {
+                let _ = sender.send(library_id.to_string());
+            }
+        }
+        let failed = self
+            .error_for
+            .lock()
+            .map(|ids| ids.iter().any(|id| id == library_id))
+            .unwrap_or(false);
+        if failed {
+            return Err(catalog::Error::Message("boom".to_string()));
+        }
+        Ok(!self.busy.load(Ordering::SeqCst))
+    }
+}
+
+/// The timer's starter over the fixture's real [`Starter`].
+struct FixtureStarter(Starter);
+
+#[async_trait]
+impl TimedStarter for FixtureStarter {
+    async fn start_timed(&self, library_id: &str) -> catalog::Result<bool> {
+        self.0.start_timed(library_id).await
+    }
+}
+
+#[tokio::test]
+async fn timer_starts_due_libraries() {
+    let now = Timestamp(1_000_000_000_000);
+    let libs = vec![
+        catalog::Library {
+            id: "due".to_string(),
+            scan_interval_s: 3600,
+            last_scan_at: Timestamp(now.0 - 2 * HOUR.0 / 1_000_000),
+            ..catalog::Library::default()
+        },
+        catalog::Library {
+            id: "never".to_string(),
+            scan_interval_s: 60,
+            ..catalog::Library::default()
+        },
+        catalog::Library {
+            id: "fresh".to_string(),
+            scan_interval_s: 3600,
+            last_scan_at: Timestamp(now.0 - 30 * SECOND.0 / 1_000_000),
+            ..catalog::Library::default()
+        },
+        catalog::Library {
+            id: "manual".to_string(),
+            ..catalog::Library::default()
+        },
+    ];
+    let starter = Arc::new(FakeStarter::default());
+    let mut timer = Timer::new(Arc::new(FakeLister { libs }), starter.clone());
+    timer.now = Arc::new(move || now);
+
+    timer.scan_due(&CancellationToken::new()).await;
+
+    assert_eq!(starter.ids(), vec!["due".to_string(), "never".to_string()]);
+}
+
+#[tokio::test]
+async fn timer_skips_active_scan_without_warning() {
+    let now = Timestamp(1_000_000_000_000);
+    let starter = Arc::new(FakeStarter::default());
+    starter.busy();
+    let warned = Arc::new(Mutex::new(Vec::<String>::new()));
+    let warned_ref = Arc::clone(&warned);
+    let mut timer = Timer::new(
+        Arc::new(FakeLister {
+            libs: vec![catalog::Library {
+                id: "lib".to_string(),
+                scan_interval_s: 60,
+                ..catalog::Library::default()
+            }],
+        }),
+        starter.clone(),
+    );
+    timer.now = Arc::new(move || now);
+    timer.warn = Arc::new(move |message| {
+        if let Ok(mut warned) = warned_ref.lock() {
+            warned.push(message.to_string());
+        }
+    });
+
+    timer.scan_due(&CancellationToken::new()).await;
+
+    assert_eq!(starter.ids().len(), 1, "one attempt");
+    assert!(
+        warned.lock().map(|w| w.is_empty()).unwrap_or(false),
+        "an active scan was logged as a warning"
+    );
+}
+
+#[tokio::test]
+async fn timer_logs_errors_and_continues() {
+    let now = Timestamp(1_000_000_000_000);
+    let starter = Arc::new(FakeStarter::default());
+    starter.fail_for("bad");
+    let warned = Arc::new(Mutex::new(Vec::<String>::new()));
+    let warned_ref = Arc::clone(&warned);
+    let mut timer = Timer::new(
+        Arc::new(FakeLister {
+            libs: vec![
+                catalog::Library {
+                    id: "bad".to_string(),
+                    scan_interval_s: 60,
+                    ..catalog::Library::default()
+                },
+                catalog::Library {
+                    id: "good".to_string(),
+                    scan_interval_s: 60,
+                    ..catalog::Library::default()
+                },
+            ],
+        }),
+        starter.clone(),
+    );
+    timer.now = Arc::new(move || now);
+    timer.warn = Arc::new(move |message| {
+        if let Ok(mut warned) = warned_ref.lock() {
+            warned.push(message.to_string());
+        }
+    });
+
+    timer.scan_due(&CancellationToken::new()).await;
+
+    assert_eq!(starter.ids(), vec!["bad".to_string(), "good".to_string()]);
+    let warned = warned.lock().map(|w| w.clone()).unwrap_or_default();
+    assert!(
+        warned.iter().any(|message| message.contains("boom")),
+        "error not logged: {warned:?}"
+    );
+}
+
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timer_start_stops() {
+    let now = Timestamp(1_000_000_000_000);
+    let starter = Arc::new(FakeStarter::default());
+    let mut receiver = starter.on_start();
+    let mut timer = Timer::new(
+        Arc::new(FakeLister {
+            libs: vec![catalog::Library {
+                id: "lib".to_string(),
+                scan_interval_s: 60,
+                ..catalog::Library::default()
+            }],
+        }),
+        starter.clone(),
+    );
+    timer.now = Arc::new(move || now);
+    timer.tick = Duration(MILLISECOND.0);
+
+    let stop = Arc::new(timer).start(CancellationToken::new());
+    tokio::time::timeout(WAIT, receiver.recv())
+        .await
+        .expect("timer did not start a scan")
+        .expect("started id");
+    stop.stop().await;
+
+    let before = starter.ids().len();
+    tokio::time::sleep(StdDuration::from_millis(20)).await;
+    assert_eq!(starter.ids().len(), before, "timer kept running after stop");
+}
+
+/// A scan that fails never records `last_scan_at`, so the scheduler must
+/// remember its own attempts or it would retry a broken library on every tick.
+#[tokio::test]
+async fn timer_throttles_retries_of_unrecorded_scans() {
+    let now = Timestamp(1_000_000_000_000);
+    let starter = Arc::new(FakeStarter::default());
+    starter.fail_for("broken");
+    let current = Arc::new(Mutex::new(now));
+    let read = Arc::clone(&current);
+    let mut timer = Timer::new(
+        Arc::new(FakeLister {
+            libs: vec![catalog::Library {
+                id: "broken".to_string(),
+                scan_interval_s: 600,
+                ..catalog::Library::default()
+            }],
+        }),
+        starter.clone(),
+    );
+    timer.now = Arc::new(move || read.lock().map(|c| *c).unwrap_or_default());
+
+    for offset in [0, 30 * SECOND.0 / 1_000_000, 5 * MINUTE.0 / 1_000_000] {
+        if let Ok(mut current) = current.lock() {
+            *current = Timestamp(now.0 + offset);
+        }
+        timer.scan_due(&CancellationToken::new()).await;
+    }
+    assert_eq!(starter.ids().len(), 1, "started within one interval");
+
+    if let Ok(mut current) = current.lock() {
+        *current = Timestamp(now.0 + 11 * MINUTE.0 / 1_000_000);
+    }
+    timer.scan_due(&CancellationToken::new()).await;
+    assert_eq!(starter.ids().len(), 2, "started after the interval");
+}
+
+/// The timer starts a scan, at the normal level and made by the system, for a
+/// library that is due, and not again while that scan is active or the
+/// interval has not elapsed.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn timer_starts_normal_scans() {
+    let f = Fixture::movies().await;
+    f.write("Dune (2021).mkv", "aa");
+    let mut lib = f.lib.clone();
+    lib.scan_interval_s = 3600;
+    let current = Arc::new(Mutex::new(t0()));
+    let read = Arc::clone(&current);
+    let mut timer = Timer::new(
+        Arc::new(FakeLister {
+            libs: vec![lib.clone()],
+        }),
+        Arc::new(FixtureStarter(f.starter.clone())),
+    );
+    timer.now = Arc::new(move || read.lock().map(|c| *c).unwrap_or_default());
+    f.hold_walk_at("");
+
+    timer.scan_due(&CancellationToken::new()).await;
+    wait_async("the walk to start", || async { !f.visited().is_empty() }).await;
+    let jobs = f
+        .scheduler
+        .store()
+        .list_jobs(&[JobState::Queued, JobState::Running])
+        .await
+        .expect("jobs");
+    assert_eq!(jobs.len(), 1, "want one scan");
+    assert_eq!(jobs[0].kind, JOB_KIND);
+    assert_eq!(jobs[0].key, lib.id);
+    assert_eq!(jobs[0].priority, Priority::Normal);
+    assert_eq!(jobs[0].created_by, "");
+
+    // Still active: the next tick starts nothing and promotes nothing.
+    if let Ok(mut current) = current.lock() {
+        *current = Timestamp(current.0 + 2 * HOUR.0 / 1_000_000);
+    }
+    timer.scan_due(&CancellationToken::new()).await;
+    let active = f
+        .scheduler
+        .store()
+        .list_jobs(&[JobState::Queued, JobState::Running])
+        .await
+        .expect("jobs");
+    assert_eq!(active.len(), 1);
+    assert_eq!(active[0].priority, Priority::Normal);
+    f.scheduler.cancel_job(&jobs[0].id).await.expect("cancel");
+    f.finish(&jobs[0].id).await;
+    f.stop().await;
+}
+
+/// The free `due` function's rules, as the timer uses them.
+#[test]
+fn due_rules() {
+    let now = Timestamp(1_700_000_000_000);
+    assert!(!due(
+        &catalog::Library {
+            scan_interval_s: 0,
+            ..catalog::Library::default()
+        },
+        now
+    ));
+    assert!(due(
+        &catalog::Library {
+            scan_interval_s: 60,
+            ..catalog::Library::default()
+        },
+        now
+    ));
+    assert!(due(
+        &catalog::Library {
+            scan_interval_s: 60,
+            last_scan_at: Timestamp(now.0 - 120_000),
+            ..catalog::Library::default()
+        },
+        now
+    ));
+    assert!(!due(
+        &catalog::Library {
+            scan_interval_s: 60,
+            last_scan_at: Timestamp(now.0 - 1_000),
+            ..catalog::Library::default()
+        },
+        now
+    ));
+}
+
+/// Files are looked up and stamped in batches: a directory bigger than one
+/// batch is indexed whole, and every file ends up stamped by the one scan id.
+#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
+async fn walk_batches_large_directories() {
+    let f = Fixture::movies().await;
+    let old = super::walk::enqueue_batch_for_test();
+    super::walk::set_enqueue_batch(7);
+    let n = 7 * 2 + 3;
+    for i in 0..n {
+        f.write(&format!("Big/Film {i} (2000).mkv"), "x");
+    }
+    let (result, _) = f.scan().await;
+    expect(
+        "first",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: n as i64,
+            added: n as i64,
+            ..Result::default()
+        },
+    );
+    let (result, _) = f.scan().await;
+    expect(
+        "second",
+        &result,
+        Result {
+            outcome: OUTCOME_OK.to_string(),
+            found: n as i64,
+            unchanged: n as i64,
+            ..Result::default()
+        },
+    );
+    let left = f
+        .store
+        .unstamped_files(&f.lib.id, "no-such-scan")
+        .await
+        .expect("unstamped");
+    assert_eq!(left.len(), n, "all files are stamped");
+    super::walk::set_enqueue_batch(old);
+    f.stop().await;
+}

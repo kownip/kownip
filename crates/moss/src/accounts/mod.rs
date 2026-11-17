@@ -1,0 +1,7 @@
+//! Accounts: local users, their credentials, sign-in sessions, roles, grants and
+//! per-user preferences. Port of `internal/accounts`.
+
+pub mod access;
+pub mod auth;
+pub mod preferences;
+pub mod users;

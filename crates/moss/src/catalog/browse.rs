@@ -1,0 +1,2082 @@
+//! The read-only browse endpoints: title lists, rows, shortcuts, movie, series
+//! and episode detail, and movie artwork. Port of `internal/catalog/browse`.
+
+use std::path::{Component, Path, PathBuf};
+use std::sync::Arc;
+
+use axum::body::Body;
+use axum::extract::Request;
+use axum::response::Response;
+use http::{header, HeaderValue, Method, StatusCode};
+use serde::{Deserialize, Serialize};
+
+use super::*;
+
+type R<T> = std::result::Result<T, Failure>;
+use crate::gotime::Timestamp;
+use crate::platform::api::{self, Failure, Query};
+use crate::platform::db::DbRef;
+use crate::platform::identity;
+
+const DEFAULT_LIMIT: i64 = 50;
+const MAX_LIMIT: i64 = 200;
+const MAX_QUERY_LEN: usize = 200;
+const MAX_LIBRARY_FILTER: usize = 50;
+const MAX_SHORTCUTS: usize = 50;
+const MAX_SHORTCUT_NAME: usize = 100;
+const MAX_POSITION: i64 = 10_000;
+const TITLE_CACHE_CONTROL: &str = "private, max-age=60";
+
+/// Serves the browse endpoints over one store.
+pub struct Handler {
+    store: Arc<Store>,
+    data_dir: String,
+    access: Option<Arc<dyn identity::Access>>,
+}
+
+impl Handler {
+    /// A handler over `store`, reading artwork from `data_dir`.
+    pub fn new(store: Arc<Store>, data_dir: &str) -> Handler {
+        Handler {
+            store,
+            data_dir: data_dir.to_string(),
+            access: None,
+        }
+    }
+
+    /// Limits what the handler shows to the libraries `access` allows.
+    pub fn with_access(mut self, access: Option<Arc<dyn identity::Access>>) -> Handler {
+        self.access = access;
+        self
+    }
+
+    fn access(&self) -> Option<&dyn identity::Access> {
+        self.access.as_deref()
+    }
+
+    /// One connection for the whole request path (handoff O34). It is taken
+    /// from the store's pool, so a handler of this port always has one.
+    async fn acquire(&self) -> R<crate::platform::db::DbConn> {
+        self.store.db().acquire().await.map_err(Failure::internal)
+    }
+
+    async fn guard_library(
+        &self,
+        db: Option<&mut DbRef<'_>>,
+        user: Option<&identity::User>,
+        library_id: &str,
+        message: &str,
+    ) -> R<()> {
+        let ok = identity::can_see_on(db, user, self.access(), library_id)
+            .await
+            .map_err(Failure::Internal)?;
+        if !ok {
+            return Err(not_found(message));
+        }
+        Ok(())
+    }
+
+    async fn guard_owner(
+        &self,
+        mut db: Option<&mut DbRef<'_>>,
+        user: Option<&identity::User>,
+        owner_kind: &str,
+        owner_id: &str,
+        message: &str,
+    ) -> R<()> {
+        if self.access.is_none() {
+            return Ok(());
+        }
+        let library_id = match db.as_mut() {
+            Some(held) => {
+                self.store
+                    .owner_library_id_on(held, owner_kind, owner_id)
+                    .await
+            }
+            None => self.store.owner_library_id(owner_kind, owner_id).await,
+        };
+        let library_id = match library_id {
+            Ok(id) => id,
+            Err(Error::NotFound) => return Err(not_found(message)),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_library(db, user, &library_id, message).await
+    }
+
+    async fn title_scope(
+        &self,
+        db: Option<&mut DbRef<'_>>,
+        user: Option<&identity::User>,
+    ) -> R<TitleScope> {
+        let (all, libraries) = identity::visible_libraries_on(db, user, self.access())
+            .await
+            .map_err(Failure::Internal)?;
+        Ok(TitleScope { all, libraries })
+    }
+
+    /// Sets the caching headers of a title or row response and, when the client
+    /// already holds it, answers 304. The returned ETag is the one to send with
+    /// the body: the stamps are read once, not again for the 200 (profile P3).
+    async fn revalidate(
+        &self,
+        db: &mut DbRef<'_>,
+        path: &str,
+        query: &str,
+        headers: &http::HeaderMap,
+        scope: &TitleScope,
+    ) -> R<Revalidated> {
+        let stamps = self
+            .store
+            .library_stamps_on(db, scope.all, &scope.libraries)
+            .await
+            .map_err(Failure::internal)?;
+        let etag = title_etag(path, query, &stamps);
+        if if_none_match(headers, &etag) {
+            let mut response = Response::new(Body::empty());
+            *response.status_mut() = StatusCode::NOT_MODIFIED;
+            response.headers_mut().insert(
+                header::ETAG,
+                HeaderValue::from_str(&etag).unwrap_or(HeaderValue::from_static("\"\"")),
+            );
+            response.headers_mut().insert(
+                header::CACHE_CONTROL,
+                HeaderValue::from_static(TITLE_CACHE_CONTROL),
+            );
+            return Ok(Revalidated::NotModified(response));
+        }
+        Ok(Revalidated::Fresh(etag))
+    }
+
+    fn with_cache(mut response: Response, etag: &str) -> Response {
+        if let Ok(value) = HeaderValue::from_str(etag) {
+            response.headers_mut().insert(header::ETAG, value);
+        }
+        response.headers_mut().insert(
+            header::CACHE_CONTROL,
+            HeaderValue::from_static(TITLE_CACHE_CONTROL),
+        );
+        response
+    }
+
+    async fn title_page(
+        &self,
+        db: &mut DbRef<'_>,
+        q: TitleQuery,
+        limit: i64,
+    ) -> R<(Vec<TitleListing>, bool, Option<String>)> {
+        let mut q = q;
+        q.limit = limit + 1;
+        let rows = match self.store.list_titles_on(db, &q).await {
+            Ok(rows) => rows,
+            Err(Error::BadCursor) => return Err(invalid_cursor()),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        let has_more = rows.len() as i64 > limit;
+        let mut rows = rows;
+        if has_more {
+            rows.truncate(limit as usize);
+        }
+        let next = if has_more {
+            let last = rows.last().ok_or_else(|| internal("empty page"))?;
+            Some(encode_cursor(&q.sort, &last.key, last.id()))
+        } else {
+            None
+        };
+        Ok((rows, has_more, next))
+    }
+
+    // --- lists ---------------------------------------------------------
+
+    /// GET `/api/v1/libraries/{id}/titles`.
+    pub async fn list_titles(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let library_id = path_param(&request, "id");
+        let lq = parse_list_query(request.uri().query().unwrap_or(""), TitleSort::Title)?;
+        // The connection is taken before the first read, so the library, the
+        // access check, the stamps and the page share it (handoff O34).
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let library = match self.store.get_library_on(&mut db, &library_id).await {
+            Ok(library) => library,
+            Err(Error::NotFound) => return Err(not_found("library not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_library(
+            Some(&mut db),
+            user.as_ref(),
+            &library_id,
+            "library not found",
+        )
+        .await?;
+        let kind = match library.kind.as_str() {
+            KIND_MOVIES => TITLE_MOVIE,
+            KIND_SHOWS => TITLE_SERIES,
+            other => {
+                return Err(Failure::internal(super::Error::Message(format!(
+                    "library {:?} has unknown kind {other:?}",
+                    library.id
+                ))))
+            }
+        };
+        let scope = TitleScope {
+            all: false,
+            libraries: vec![library_id.clone()],
+        };
+        let etag = match self
+            .revalidate(
+                &mut db,
+                request.uri().path(),
+                request.uri().query().unwrap_or(""),
+                request.headers(),
+                &scope,
+            )
+            .await?
+        {
+            Revalidated::NotModified(response) => return Ok(response),
+            Revalidated::Fresh(etag) => etag,
+        };
+        let (rows, has_more, next) = self
+            .title_page(
+                &mut db,
+                TitleQuery {
+                    scope: scope.clone(),
+                    filter: TitleFilter {
+                        kind: kind.to_string(),
+                        library_ids: vec![library_id.clone()],
+                        ..TitleFilter::default()
+                    },
+                    sort: lq.sort.as_str().to_string(),
+                    search: lq.search.clone(),
+                    after: lq.after.clone(),
+                    limit: 0,
+                },
+                lq.limit,
+            )
+            .await?;
+        Ok(Self::with_cache(
+            api::write_json(
+                StatusCode::OK,
+                &TitleListResponse {
+                    items: title_items(&rows),
+                    has_more,
+                    next_cursor: next,
+                },
+            ),
+            &etag,
+        ))
+    }
+
+    /// GET `/api/v1/titles`.
+    pub async fn list_all_titles(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let query = request.uri().query().unwrap_or("").to_string();
+        let lq = parse_list_query(&query, TitleSort::AddedDesc)?;
+        let filter = parse_title_filter(&query)?;
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let scope = self.title_scope(Some(&mut db), user.as_ref()).await?;
+        let etag = match self
+            .revalidate(
+                &mut db,
+                request.uri().path(),
+                request.uri().query().unwrap_or(""),
+                request.headers(),
+                &scope,
+            )
+            .await?
+        {
+            Revalidated::NotModified(response) => return Ok(response),
+            Revalidated::Fresh(etag) => etag,
+        };
+        let (rows, has_more, next) = self
+            .title_page(
+                &mut db,
+                TitleQuery {
+                    scope: scope.clone(),
+                    filter,
+                    sort: lq.sort.as_str().to_string(),
+                    search: lq.search.clone(),
+                    after: lq.after.clone(),
+                    limit: 0,
+                },
+                lq.limit,
+            )
+            .await?;
+        Ok(Self::with_cache(
+            api::write_json(
+                StatusCode::OK,
+                &TitleListResponse {
+                    items: title_items(&rows),
+                    has_more,
+                    next_cursor: next,
+                },
+            ),
+            &etag,
+        ))
+    }
+
+    /// GET `/api/v1/rows`, as a request handler.
+    pub async fn list_rows_json(&self, _request: Request) -> R<Response> {
+        self.list_rows()
+    }
+
+    /// GET `/api/v1/rows`.
+    pub fn list_rows(&self) -> R<Response> {
+        let items: Vec<RowJson> = ROW_TEMPLATES
+            .iter()
+            .map(|t| RowJson {
+                id: t.id,
+                title: t.title,
+                sort: t.sort.as_str(),
+            })
+            .collect();
+        Ok(api::write_json(StatusCode::OK, &RowListResponse { items }))
+    }
+
+    /// GET `/api/v1/rows/{id}`.
+    pub async fn get_row(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        let Some(template) = ROW_TEMPLATES.iter().find(|t| t.id == id) else {
+            return Err(not_found("row not found"));
+        };
+        let query = request.uri().query().unwrap_or("").to_string();
+        let values = Query::parse(&query)?;
+        if let Some(sort) = values.get("sort") {
+            if sort != template.sort.as_str() {
+                return Err(api::bad_request(
+                    "invalid_sort",
+                    format!(
+                        "row {} is sorted by {}",
+                        template.id,
+                        template.sort.as_str()
+                    ),
+                )
+                .into());
+            }
+        }
+        let lq = parse_list_query(&query, template.sort)?;
+        let filter = parse_title_filter(&query)?;
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let scope = self.title_scope(Some(&mut db), user.as_ref()).await?;
+        let etag = match self
+            .revalidate(
+                &mut db,
+                request.uri().path(),
+                request.uri().query().unwrap_or(""),
+                request.headers(),
+                &scope,
+            )
+            .await?
+        {
+            Revalidated::NotModified(response) => return Ok(response),
+            Revalidated::Fresh(etag) => etag,
+        };
+        let (rows, has_more, next) = self
+            .title_page(
+                &mut db,
+                TitleQuery {
+                    scope: scope.clone(),
+                    filter,
+                    sort: template.sort.as_str().to_string(),
+                    search: String::new(),
+                    after: lq.after.clone(),
+                    limit: 0,
+                },
+                lq.limit,
+            )
+            .await?;
+        Ok(Self::with_cache(
+            api::write_json(
+                StatusCode::OK,
+                &TitleListResponse {
+                    items: title_items(&rows),
+                    has_more,
+                    next_cursor: next,
+                },
+            ),
+            &etag,
+        ))
+    }
+
+    // --- detail --------------------------------------------------------
+
+    /// GET `/api/v1/movies/{id}`.
+    pub async fn get_movie(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let movie = match self.store.get_movie_on(&mut db, &id).await {
+            Ok(movie) => movie,
+            Err(Error::NotFound) => return Err(not_found("movie not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_library(
+            Some(&mut db),
+            user.as_ref(),
+            &movie.library_id,
+            "movie not found",
+        )
+        .await?;
+        let ratings = decode_ratings(&movie.ratings)?;
+        let external_ids = self
+            .store
+            .external_ids_on(&mut db, OWNER_MOVIE, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let (poster, backdrop, logo) = self.movie_images(&mut db, &id).await?;
+        let movie_files = self
+            .store
+            .list_movie_files_on(&mut db, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let files = self.files_from(&mut db, &movie_files).await?;
+        let (cast, crew) = self.credits(&mut db, OWNER_MOVIE, &id).await?;
+        let body = MovieJson {
+            cast,
+            crew,
+            id: movie.id,
+            library_id: movie.library_id,
+            title: movie.title,
+            original_title: movie.original_title,
+            original_language: movie.original_language,
+            year: movie.year,
+            release_date: movie.release_date,
+            runtime_s: movie.runtime_s,
+            status: movie.status,
+            overview: movie.overview,
+            tagline: movie.tagline,
+            homepage: movie.homepage,
+            content_rating: movie.content_rating,
+            adult: movie.adult,
+            ratings,
+            genres: non_nil(movie.genres),
+            keywords: non_nil(movie.keywords),
+            production_companies: non_nil(movie.production_companies),
+            production_countries: non_nil(movie.production_countries),
+            spoken_languages: non_nil(movie.spoken_languages),
+            collection_name: movie.collection_name,
+            collection_id: optional(&movie.collection_id),
+            match_status: movie.match_status,
+            external_ids,
+            poster_url: poster,
+            backdrop_url: backdrop,
+            logo_url: logo,
+            added_at: movie.added_at,
+            metadata_updated_at: movie.metadata_updated_at,
+            files,
+        };
+        api::write_conditional_json(&request, &body)
+    }
+
+    /// GET `/api/v1/series/{id}`.
+    pub async fn get_series(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let series = match self.store.get_series_on(&mut db, &id).await {
+            Ok(series) => series,
+            Err(Error::NotFound) => return Err(not_found("series not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_library(
+            Some(&mut db),
+            user.as_ref(),
+            &series.library_id,
+            "series not found",
+        )
+        .await?;
+        let ratings = decode_ratings(&series.ratings)?;
+        let external_ids = self
+            .store
+            .external_ids_on(&mut db, OWNER_SERIES, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let poster = self
+            .image_url(
+                &mut db,
+                OWNER_SERIES,
+                &id,
+                IMAGE_POSTER,
+                &series_poster_url(&id),
+            )
+            .await?;
+        let backdrop = self
+            .image_url(
+                &mut db,
+                OWNER_SERIES,
+                &id,
+                IMAGE_BACKDROP,
+                &series_backdrop_url(&id),
+            )
+            .await?;
+        let logo = self
+            .image_url(
+                &mut db,
+                OWNER_SERIES,
+                &id,
+                IMAGE_LOGO,
+                &series_logo_url(&id),
+            )
+            .await?;
+        let seasons = self
+            .store
+            .list_seasons_on(&mut db, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let mut season_items = Vec::with_capacity(seasons.len());
+        for season in seasons {
+            let (cast, crew) = self.credits(&mut db, OWNER_SEASON, &season.id).await?;
+            let season_poster = self
+                .image_url(
+                    &mut db,
+                    OWNER_SEASON,
+                    &season.id,
+                    IMAGE_POSTER,
+                    &season_poster_url(&season.id),
+                )
+                .await?;
+            season_items.push(SeasonJson {
+                cast,
+                crew,
+                id: season.id,
+                series_id: season.series_id,
+                number: season.number,
+                title: season.title,
+                overview: season.overview,
+                air_date: season.air_date,
+                poster_url: season_poster,
+                added_at: season.added_at,
+                updated_at: season.updated_at,
+            });
+        }
+        let (cast, crew) = self.credits(&mut db, OWNER_SERIES, &id).await?;
+        let body = SeriesJson {
+            cast,
+            crew,
+            id: series.id,
+            library_id: series.library_id,
+            title: series.title,
+            original_title: series.original_title,
+            original_language: series.original_language,
+            year: series.year,
+            first_air_date: series.first_air_date,
+            status: series.status,
+            overview: series.overview,
+            tagline: series.tagline,
+            homepage: series.homepage,
+            content_rating: series.content_rating,
+            adult: series.adult,
+            ratings,
+            genres: non_nil(series.genres),
+            keywords: non_nil(series.keywords),
+            production_companies: non_nil(series.production_companies),
+            production_countries: non_nil(series.production_countries),
+            spoken_languages: non_nil(series.spoken_languages),
+            networks: non_nil(series.networks),
+            match_status: series.match_status,
+            external_ids,
+            poster_url: poster,
+            backdrop_url: backdrop,
+            logo_url: logo,
+            added_at: series.added_at,
+            metadata_updated_at: series.metadata_updated_at,
+            seasons: season_items,
+        };
+        api::write_conditional_json(&request, &body)
+    }
+
+    /// GET `/api/v1/seasons/{id}/episodes`.
+    pub async fn list_episodes(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let season_id = path_param(&request, "id");
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        if let Err(e) = self.store.get_season_on(&mut db, &season_id).await {
+            return match e {
+                Error::NotFound => Err(not_found("season not found")),
+                e => Err(Failure::internal(e)),
+            };
+        }
+        self.guard_owner(
+            Some(&mut db),
+            user.as_ref(),
+            OWNER_SEASON,
+            &season_id,
+            "season not found",
+        )
+        .await?;
+        let episodes = self
+            .store
+            .list_episodes_on(&mut db, &season_id)
+            .await
+            .map_err(Failure::internal)?;
+        let files = self
+            .store
+            .list_season_episode_files_on(&mut db, &season_id)
+            .await
+            .map_err(Failure::internal)?;
+        let tracks = self
+            .store
+            .list_season_tracks_on(&mut db, &season_id)
+            .await
+            .map_err(Failure::internal)?;
+        let mut tracks_by_file: std::collections::HashMap<String, Vec<Track>> =
+            std::collections::HashMap::new();
+        for track in tracks {
+            tracks_by_file
+                .entry(track.video_file_id.clone())
+                .or_default()
+                .push(track);
+        }
+        let mut files_by_episode: std::collections::HashMap<String, Vec<FileJson>> =
+            std::collections::HashMap::new();
+        for file in files {
+            let tracks = tracks_by_file.remove(&file.id).unwrap_or_default();
+            files_by_episode
+                .entry(file.owner_id.clone())
+                .or_default()
+                .push(file_from(&file, &tracks));
+        }
+        let mut items = Vec::with_capacity(episodes.len());
+        for episode in episodes {
+            let thumb = self
+                .image_url(
+                    &mut db,
+                    OWNER_EPISODE,
+                    &episode.id,
+                    IMAGE_THUMB,
+                    &episode_thumb_url(&episode.id),
+                )
+                .await?;
+            let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
+            let playable = file_items.iter().any(|f| f.playable);
+            items.push(EpisodeListItem {
+                id: episode.id,
+                season_id: episode.season_id,
+                series_id: episode.series_id,
+                number: episode.number,
+                absolute_number: episode.absolute_number,
+                title: episode.title,
+                overview: episode.overview,
+                air_date: episode.air_date,
+                runtime_s: episode.runtime_s,
+                match_status: episode.match_status,
+                thumb_url: thumb,
+                playable,
+                files: file_items,
+                added_at: episode.added_at,
+            });
+        }
+        api::write_conditional_json(&request, &EpisodeListResponse { items })
+    }
+
+    /// GET `/api/v1/episodes/{id}`.
+    pub async fn get_episode(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        let mut conn = self.acquire().await?;
+        let mut db = DbRef::Conn(&mut conn);
+        let episode = match self.store.get_episode_on(&mut db, &id).await {
+            Ok(episode) => episode,
+            Err(Error::NotFound) => return Err(not_found("episode not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_owner(
+            Some(&mut db),
+            user.as_ref(),
+            OWNER_EPISODE,
+            &id,
+            "episode not found",
+        )
+        .await?;
+        let series = self
+            .store
+            .get_series_on(&mut db, &episode.series_id)
+            .await
+            .map_err(Failure::internal)?;
+        let external_ids = self
+            .store
+            .external_ids_on(&mut db, OWNER_EPISODE, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let thumb = self
+            .image_url(
+                &mut db,
+                OWNER_EPISODE,
+                &id,
+                IMAGE_THUMB,
+                &episode_thumb_url(&id),
+            )
+            .await?;
+        let episode_files = self
+            .store
+            .list_episode_files_on(&mut db, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let files = self.files_from(&mut db, &episode_files).await?;
+        let (cast, crew) = self.credits(&mut db, OWNER_EPISODE, &id).await?;
+        let body = EpisodeJson {
+            cast,
+            crew,
+            id: episode.id,
+            library_id: series.library_id,
+            season_id: episode.season_id,
+            series_id: episode.series_id,
+            number: episode.number,
+            absolute_number: episode.absolute_number,
+            title: episode.title,
+            overview: episode.overview,
+            air_date: episode.air_date,
+            runtime_s: episode.runtime_s,
+            match_status: episode.match_status,
+            external_ids,
+            thumb_url: thumb,
+            added_at: episode.added_at,
+            metadata_updated_at: episode.metadata_updated_at,
+            files,
+        };
+        api::write_conditional_json(&request, &body)
+    }
+
+    /// GET `/api/v1/series/{id}/languages`.
+    pub async fn series_languages(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        let series = match self.store.get_series(&id).await {
+            Ok(series) => series,
+            Err(Error::NotFound) => return Err(not_found("series not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_library(None, user.as_ref(), &series.library_id, "series not found")
+            .await?;
+        let raw = self
+            .store
+            .list_series_track_languages(&id)
+            .await
+            .map_err(Failure::internal)?;
+        let mut out: std::collections::BTreeMap<String, Vec<String>> =
+            std::collections::BTreeMap::new();
+        for kind in ["audio", "subtitle"] {
+            let mut seen: Vec<String> = Vec::new();
+            let mut values: Vec<String> = Vec::new();
+            for value in raw.get(kind).map(|v| v.as_slice()).unwrap_or(&[]) {
+                let code = crate::platform::languagecode::normalize(value);
+                if !code.is_empty() && !seen.contains(&code) {
+                    seen.push(code.clone());
+                    values.push(code);
+                }
+            }
+            values.sort();
+            out.insert(kind.to_string(), values);
+        }
+        Ok(api::write_json(StatusCode::OK, &out))
+    }
+
+    // --- images --------------------------------------------------------
+
+    /// GET `/images/{kind}/{id}/{image}`.
+    pub async fn serve_image(
+        &self,
+        request: Request,
+        owner_kind: &'static str,
+        image_kind: &'static str,
+    ) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        self.guard_owner(None, user.as_ref(), owner_kind, &id, "image not found")
+            .await?;
+        let images = self
+            .store
+            .list_images(owner_kind, &id)
+            .await
+            .map_err(Failure::internal)?;
+        let Some(image) = images.iter().find(|i| i.kind == image_kind) else {
+            return Err(not_found("image not found"));
+        };
+        // Never follow a stored path out of the data directory.
+        let rel = slash_path(&image.file_path);
+        if !is_local(&rel) {
+            return Err(not_found("image not found"));
+        }
+        let Some(content_type) = image_content_type(&image.file_path) else {
+            return Err(not_found("image not found"));
+        };
+        let path = Path::new(&self.data_dir).join(&rel);
+        let bytes = match std::fs::read(&path) {
+            Ok(bytes) => bytes,
+            Err(_) => return Err(not_found("image not found")),
+        };
+        let metadata = match std::fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => metadata,
+            _ => return Err(not_found("image not found")),
+        };
+        let modified = metadata
+            .modified()
+            .ok()
+            .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
+            .map(|d| Timestamp(d.as_millis() as i64))
+            .unwrap_or_default();
+        Ok(serve_content(
+            &request,
+            bytes,
+            content_type,
+            &format!("\"{}\"", image.id),
+            modified,
+        ))
+    }
+
+    // --- helpers -------------------------------------------------------
+
+    async fn movie_images(&self, db: &mut DbRef<'_>, id: &str) -> R<(String, String, String)> {
+        let mut poster = String::new();
+        let mut backdrop = String::new();
+        let mut logo = String::new();
+        let images = self
+            .store
+            .list_images_on(db, OWNER_MOVIE, id)
+            .await
+            .map_err(Failure::internal)?;
+        for image in images {
+            match image.kind.as_str() {
+                IMAGE_POSTER if poster.is_empty() => poster = poster_url(id),
+                IMAGE_BACKDROP if backdrop.is_empty() => backdrop = backdrop_url(id),
+                IMAGE_LOGO if logo.is_empty() => logo = logo_url(id),
+                _ => {}
+            }
+        }
+        Ok((poster, backdrop, logo))
+    }
+
+    async fn image_url(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+        kind: &str,
+        url: &str,
+    ) -> R<String> {
+        let images = self
+            .store
+            .list_images_on(db, owner_kind, owner_id)
+            .await
+            .map_err(Failure::internal)?;
+        if images.iter().any(|i| i.kind == kind) {
+            return Ok(url.to_string());
+        }
+        Ok(String::new())
+    }
+
+    async fn files_from(&self, db: &mut DbRef<'_>, files: &[VideoFile]) -> R<Vec<FileJson>> {
+        let mut out = Vec::with_capacity(files.len());
+        for file in files {
+            let tracks = self
+                .store
+                .list_tracks_on(db, &file.id)
+                .await
+                .map_err(Failure::internal)?;
+            out.push(file_from(file, &tracks));
+        }
+        Ok(out)
+    }
+
+    async fn credits(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        id: &str,
+    ) -> R<(Vec<CreditJson>, Vec<CreditJson>)> {
+        let cast = self.credits_of(db, owner_kind, id, "cast").await?;
+        let crew = self.credits_of(db, owner_kind, id, "crew").await?;
+        Ok((cast, crew))
+    }
+
+    /// One kind of credit list for an owner.
+    async fn credits_of(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        id: &str,
+        kind: &str,
+    ) -> R<Vec<CreditJson>> {
+        let credits = self
+            .store
+            .list_credits_on(db, owner_kind, id, kind, 50)
+            .await
+            .map_err(Failure::internal)?;
+        Ok(credits.iter().map(credit_json).collect())
+    }
+
+    // --- shortcuts -----------------------------------------------------
+
+    /// GET `/api/v1/me/shortcuts`.
+    pub async fn list_shortcuts(&self, request: Request) -> R<Response> {
+        let user = signed_in(&request)?;
+        let rows = self
+            .store
+            .list_shortcuts(&user.id)
+            .await
+            .map_err(Failure::internal)?;
+        let mut items = Vec::with_capacity(rows.len());
+        for shortcut in rows {
+            items.push(shortcut_json(&shortcut)?);
+        }
+        Ok(api::write_json(
+            StatusCode::OK,
+            &ShortcutListResponse { items },
+        ))
+    }
+
+    /// POST `/api/v1/me/shortcuts`.
+    pub async fn create_shortcut(&self, request: Request) -> R<Response> {
+        let user = signed_in(&request)?;
+        let body: ShortcutCreate = api::decode_json(request).await?;
+        let filter = body.filter.unwrap_or_default();
+        let name = check_shortcut(Some(body.name), Some(&filter), Some(body.position))?;
+        let existing = self
+            .store
+            .list_shortcuts(&user.id)
+            .await
+            .map_err(Failure::internal)?;
+        if existing.len() >= MAX_SHORTCUTS {
+            return Err(api::bad_request(
+                "too_many_shortcuts",
+                format!("a user may keep at most {MAX_SHORTCUTS} shortcuts"),
+            )
+            .into());
+        }
+        let mut shortcut = Shortcut {
+            user_id: user.id,
+            name: name.unwrap_or_default(),
+            filter: stored_filter(&filter)?,
+            pinned: body.pinned,
+            position: body.position,
+            ..Shortcut::default()
+        };
+        self.store
+            .create_shortcut(&mut shortcut)
+            .await
+            .map_err(Failure::internal)?;
+        Ok(api::write_json(
+            StatusCode::CREATED,
+            &shortcut_json(&shortcut)?,
+        ))
+    }
+
+    /// PATCH `/api/v1/me/shortcuts/{id}`.
+    pub async fn patch_shortcut(&self, request: Request) -> R<Response> {
+        let user = signed_in(&request)?;
+        let id = path_param(&request, "id");
+        let body: ShortcutPatch = api::decode_json(request).await?;
+        if let Some(body_id) = &body.id {
+            if *body_id != id {
+                return Err(api::bad_request(
+                    "invalid_id",
+                    "the id in the body must match the path",
+                )
+                .into());
+            }
+        }
+        let name = check_shortcut(body.name, body.filter.as_ref(), body.position)?;
+        let mut shortcut = match self.store.get_shortcut(&user.id, &id).await {
+            Ok(shortcut) => shortcut,
+            Err(Error::NotFound) => return Err(not_found("shortcut not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        if let Some(name) = name {
+            shortcut.name = name;
+        }
+        if let Some(filter) = &body.filter {
+            shortcut.filter = stored_filter(filter)?;
+        }
+        if let Some(pinned) = body.pinned {
+            shortcut.pinned = pinned;
+        }
+        if let Some(position) = body.position {
+            shortcut.position = position;
+        }
+        match self.store.save_shortcut(&mut shortcut).await {
+            Ok(()) => {}
+            Err(Error::NotFound) => return Err(not_found("shortcut not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        }
+        Ok(api::write_json(StatusCode::OK, &shortcut_json(&shortcut)?))
+    }
+
+    /// DELETE `/api/v1/me/shortcuts/{id}`.
+    pub async fn delete_shortcut(&self, request: Request) -> R<Response> {
+        let user = signed_in(&request)?;
+        let id = path_param(&request, "id");
+        match self.store.delete_shortcut(&user.id, &id).await {
+            Ok(()) => {}
+            Err(Error::NotFound) => return Err(not_found("shortcut not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        }
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = StatusCode::NO_CONTENT;
+        Ok(response)
+    }
+}
+
+// --- wire shapes -------------------------------------------------------
+
+#[derive(Serialize)]
+struct TitleListResponse {
+    items: Vec<TitleItem>,
+    has_more: bool,
+    next_cursor: Option<String>,
+}
+
+/// One title in a list: Go's `[]titleJSON`, whose elements carry the movie or
+/// the series struct in declaration order. Never a `serde_json::Value`, which
+/// would sort the keys (O24).
+#[derive(Serialize)]
+#[serde(untagged)]
+enum TitleItem {
+    Movie(ListItem),
+    Series(SeriesListItem),
+}
+
+#[derive(Serialize)]
+struct ListItem {
+    kind: &'static str,
+    id: String,
+    metadata_id: Option<String>,
+    library_id: String,
+    title: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    year: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    runtime_s: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    content_rating: String,
+    genres: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    poster_url: String,
+    playable: bool,
+    added_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct SeriesListItem {
+    kind: &'static str,
+    id: String,
+    metadata_id: Option<String>,
+    library_id: String,
+    title: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    year: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    content_rating: String,
+    genres: Vec<String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    poster_url: String,
+    playable: bool,
+    added_at: Timestamp,
+}
+
+fn is_zero(value: &i64) -> bool {
+    *value == 0
+}
+
+#[derive(Serialize)]
+struct RowJson {
+    id: &'static str,
+    title: &'static str,
+    sort: &'static str,
+}
+
+#[derive(Serialize)]
+struct RowListResponse {
+    items: Vec<RowJson>,
+}
+
+struct RowTemplate {
+    id: &'static str,
+    title: &'static str,
+    sort: TitleSort,
+}
+
+const ROW_TEMPLATES: &[RowTemplate] = &[
+    RowTemplate {
+        id: "just_added",
+        title: "Just added",
+        sort: TitleSort::AddedDesc,
+    },
+    RowTemplate {
+        id: "top_rated",
+        title: "Top rated",
+        sort: TitleSort::RatingDesc,
+    },
+];
+
+#[derive(Serialize, Deserialize, Clone, Default)]
+struct ShortcutFilter {
+    #[serde(default)]
+    kind: String,
+    #[serde(default)]
+    library_id: Vec<String>,
+    #[serde(default)]
+    tag: String,
+    #[serde(default)]
+    genre: String,
+    #[serde(default)]
+    year: i64,
+    #[serde(default)]
+    collection_id: String,
+}
+
+#[derive(Deserialize)]
+struct ShortcutCreate {
+    name: String,
+    filter: Option<ShortcutFilter>,
+    #[serde(default)]
+    pinned: bool,
+    #[serde(default)]
+    position: i64,
+}
+
+#[derive(Deserialize)]
+struct ShortcutPatch {
+    id: Option<String>,
+    name: Option<String>,
+    filter: Option<ShortcutFilter>,
+    pinned: Option<bool>,
+    position: Option<i64>,
+}
+
+#[derive(Serialize, Deserialize)]
+struct ShortcutJson {
+    id: String,
+    name: String,
+    filter: ShortcutFilter,
+    pinned: bool,
+    position: i64,
+}
+
+#[derive(Serialize)]
+struct ShortcutListResponse {
+    items: Vec<ShortcutJson>,
+}
+
+#[derive(Serialize)]
+struct RatingJson {
+    source: String,
+    value: f64,
+    votes: i64,
+}
+
+#[derive(Serialize)]
+struct CreditJson {
+    provider: String,
+    provider_id: String,
+    credit_id: String,
+    name: String,
+    original_name: String,
+    gender: i64,
+    known_for_department: String,
+    popularity: f64,
+    profile_path: String,
+    character: String,
+    department: String,
+    job: String,
+    order: Option<i64>,
+    episode_count: i64,
+}
+
+fn credit_json(credit: &Credit) -> CreditJson {
+    CreditJson {
+        provider: credit.provider.clone(),
+        provider_id: credit.provider_id.clone(),
+        credit_id: credit.credit_id.clone(),
+        name: credit.name.clone(),
+        original_name: credit.original_name.clone(),
+        gender: credit.gender,
+        known_for_department: credit.known_for_department.clone(),
+        popularity: credit.popularity,
+        profile_path: credit.profile_path.clone(),
+        character: credit.character.clone(),
+        department: credit.department.clone(),
+        job: credit.job.clone(),
+        order: credit.order,
+        episode_count: credit.episode_count,
+    }
+}
+
+#[derive(Serialize)]
+struct TrackJson {
+    r#type: String,
+    number: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    codec: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    language: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    title: String,
+    default: bool,
+    forced: bool,
+    #[serde(skip_serializing_if = "is_zero")]
+    channels: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    width: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    height: i64,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    hdr_format: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    profile: String,
+}
+
+#[derive(Serialize)]
+struct FileJson {
+    id: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    edition: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    container: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    duration_ms: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    size: i64,
+    playable: bool,
+    tracks: Vec<TrackJson>,
+}
+
+fn file_from(file: &VideoFile, tracks: &[Track]) -> FileJson {
+    FileJson {
+        id: file.id.clone(),
+        edition: file.edition.clone(),
+        container: file.container.clone(),
+        duration_ms: file.duration_ms,
+        size: file.size,
+        playable: !file.probed_at.is_zero(),
+        tracks: tracks
+            .iter()
+            .map(|t| TrackJson {
+                r#type: t.r#type.clone(),
+                number: t.number,
+                codec: t.codec.clone(),
+                language: t.language.clone(),
+                title: t.title.clone(),
+                default: t.default,
+                forced: t.forced,
+                channels: t.channels,
+                width: t.width,
+                height: t.height,
+                hdr_format: t.hdr_format.clone(),
+                profile: t.profile.clone(),
+            })
+            .collect(),
+    }
+}
+
+#[derive(Serialize)]
+struct MovieJson {
+    cast: Vec<CreditJson>,
+    crew: Vec<CreditJson>,
+    id: String,
+    library_id: String,
+    title: String,
+    original_title: String,
+    original_language: String,
+    year: i64,
+    release_date: String,
+    runtime_s: i64,
+    status: String,
+    overview: String,
+    tagline: String,
+    homepage: String,
+    content_rating: String,
+    adult: bool,
+    ratings: Vec<RatingJson>,
+    genres: Vec<String>,
+    keywords: Vec<String>,
+    production_companies: Vec<String>,
+    production_countries: Vec<String>,
+    spoken_languages: Vec<String>,
+    collection_name: String,
+    collection_id: Option<String>,
+    match_status: String,
+    external_ids: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    poster_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    backdrop_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    logo_url: String,
+    added_at: Timestamp,
+    #[serde(skip_serializing_if = "is_zero_timestamp")]
+    metadata_updated_at: Timestamp,
+    files: Vec<FileJson>,
+}
+
+#[derive(Serialize)]
+struct SeasonJson {
+    cast: Vec<CreditJson>,
+    crew: Vec<CreditJson>,
+    id: String,
+    series_id: String,
+    number: i64,
+    title: String,
+    overview: String,
+    air_date: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    poster_url: String,
+    added_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct SeriesJson {
+    cast: Vec<CreditJson>,
+    crew: Vec<CreditJson>,
+    id: String,
+    library_id: String,
+    title: String,
+    original_title: String,
+    original_language: String,
+    year: i64,
+    first_air_date: String,
+    status: String,
+    overview: String,
+    tagline: String,
+    homepage: String,
+    content_rating: String,
+    adult: bool,
+    ratings: Vec<RatingJson>,
+    genres: Vec<String>,
+    keywords: Vec<String>,
+    production_companies: Vec<String>,
+    production_countries: Vec<String>,
+    spoken_languages: Vec<String>,
+    networks: Vec<String>,
+    match_status: String,
+    external_ids: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    poster_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    backdrop_url: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    logo_url: String,
+    added_at: Timestamp,
+    #[serde(skip_serializing_if = "is_zero_timestamp")]
+    metadata_updated_at: Timestamp,
+    seasons: Vec<SeasonJson>,
+}
+
+#[derive(Serialize)]
+struct EpisodeListItem {
+    id: String,
+    season_id: String,
+    series_id: String,
+    number: i64,
+    #[serde(skip_serializing_if = "is_zero")]
+    absolute_number: i64,
+    title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    overview: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    air_date: String,
+    #[serde(skip_serializing_if = "is_zero")]
+    runtime_s: i64,
+    match_status: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    thumb_url: String,
+    playable: bool,
+    files: Vec<FileJson>,
+    added_at: Timestamp,
+}
+
+#[derive(Serialize)]
+struct EpisodeListResponse {
+    items: Vec<EpisodeListItem>,
+}
+
+#[derive(Serialize)]
+struct EpisodeJson {
+    cast: Vec<CreditJson>,
+    crew: Vec<CreditJson>,
+    id: String,
+    library_id: String,
+    season_id: String,
+    series_id: String,
+    number: i64,
+    absolute_number: i64,
+    title: String,
+    overview: String,
+    air_date: String,
+    runtime_s: i64,
+    match_status: String,
+    external_ids: std::collections::BTreeMap<String, String>,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    thumb_url: String,
+    added_at: Timestamp,
+    #[serde(skip_serializing_if = "is_zero_timestamp")]
+    metadata_updated_at: Timestamp,
+    files: Vec<FileJson>,
+}
+
+fn title_items(rows: &[TitleListing]) -> Vec<TitleItem> {
+    rows.iter()
+        .map(|listing| {
+            if listing.kind == TITLE_SERIES {
+                TitleItem::Series(series_list_item(&listing.series))
+            } else {
+                TitleItem::Movie(list_item(&listing.movie))
+            }
+        })
+        .collect()
+}
+
+fn list_item(listing: &MovieListing) -> ListItem {
+    let movie = &listing.movie;
+    ListItem {
+        kind: TITLE_MOVIE,
+        id: movie.id.clone(),
+        metadata_id: optional(&movie.metadata_id),
+        library_id: movie.library_id.clone(),
+        title: movie.title.clone(),
+        year: movie.year,
+        runtime_s: movie.runtime_s,
+        content_rating: movie.content_rating.clone(),
+        genres: non_nil(movie.genres.clone()),
+        poster_url: if listing.has_poster {
+            poster_url(&movie.id)
+        } else {
+            String::new()
+        },
+        playable: listing.playable,
+        added_at: movie.added_at,
+    }
+}
+
+fn series_list_item(listing: &SeriesListing) -> SeriesListItem {
+    let series = &listing.series;
+    SeriesListItem {
+        kind: TITLE_SERIES,
+        id: series.id.clone(),
+        metadata_id: optional(&series.metadata_id),
+        library_id: series.library_id.clone(),
+        title: series.title.clone(),
+        year: series.year,
+        content_rating: series.content_rating.clone(),
+        genres: non_nil(series.genres.clone()),
+        poster_url: if listing.has_poster {
+            series_poster_url(&series.id)
+        } else {
+            String::new()
+        },
+        playable: listing.playable,
+        added_at: series.added_at,
+    }
+}
+
+fn decode_ratings(raw: &str) -> R<Vec<RatingJson>> {
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    let values: Vec<serde_json::Value> = serde_json::from_str(raw).map_err(|e| {
+        Failure::internal(crate::platform::api::Error::new(
+            StatusCode::INTERNAL_SERVER_ERROR,
+            "internal",
+            format!("browse: decode ratings: {e}"),
+        ))
+    })?;
+    Ok(values
+        .iter()
+        .map(|value| RatingJson {
+            source: value
+                .get("source")
+                .and_then(|v| v.as_str())
+                .unwrap_or("")
+                .to_string(),
+            value: value.get("value").and_then(|v| v.as_f64()).unwrap_or(0.0),
+            votes: value.get("votes").and_then(|v| v.as_i64()).unwrap_or(0),
+        })
+        .collect())
+}
+
+fn non_nil(list: Vec<String>) -> Vec<String> {
+    list
+}
+
+fn optional(value: &str) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value.to_string())
+    }
+}
+
+fn poster_url(id: &str) -> String {
+    format!("/images/movies/{id}/poster")
+}
+
+fn backdrop_url(id: &str) -> String {
+    format!("/images/movies/{id}/backdrop")
+}
+
+fn logo_url(id: &str) -> String {
+    format!("/images/movies/{id}/logo")
+}
+
+fn series_poster_url(id: &str) -> String {
+    format!("/images/series/{id}/poster")
+}
+
+fn series_backdrop_url(id: &str) -> String {
+    format!("/images/series/{id}/backdrop")
+}
+
+fn series_logo_url(id: &str) -> String {
+    format!("/images/series/{id}/logo")
+}
+
+fn season_poster_url(id: &str) -> String {
+    format!("/images/seasons/{id}/poster")
+}
+
+fn episode_thumb_url(id: &str) -> String {
+    format!("/images/episodes/{id}/thumb")
+}
+
+// --- request parsing ---------------------------------------------------
+
+fn path_param(request: &Request, name: &str) -> String {
+    crate::http::path_value(request.extensions(), name)
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn signed_in(request: &Request) -> R<identity::User> {
+    identity::user_from(request.extensions())
+        .cloned()
+        .ok_or_else(|| {
+            api::error(
+                StatusCode::UNAUTHORIZED,
+                "unauthenticated",
+                "sign in required",
+            )
+            .into()
+        })
+}
+
+fn not_found(message: &str) -> Failure {
+    api::not_found(message).into()
+}
+
+fn invalid_cursor() -> Failure {
+    api::bad_request("invalid_cursor", "cursor is malformed").into()
+}
+
+fn internal(message: &str) -> Failure {
+    Failure::internal(Error::Message(message.to_string()))
+}
+
+struct ListQuery {
+    limit: i64,
+    sort: TitleSort,
+    after: Option<TitleCursor>,
+    search: String,
+}
+
+fn parse_list_query(raw: &str, default_sort: TitleSort) -> R<ListQuery> {
+    let query = Query::parse(raw)?;
+    let limit = parse_limit(query.get("limit"))?;
+    let mut sort = default_sort;
+    if let Some(value) = query.get("sort") {
+        if !value.is_empty() {
+            sort = parse_title_sort(value).ok_or_else(|| {
+                api::bad_request(
+                    "invalid_sort",
+                    "sort must be added_desc, release_desc, rating_desc or title",
+                )
+            })?;
+        }
+    }
+    let mut after = None;
+    if let Some(raw_cursor) = query.get("cursor") {
+        if !raw_cursor.is_empty() {
+            let cursor = decode_cursor(raw_cursor)?;
+            if cursor.sort != sort_as_str(sort) || cursor.valid().is_err() {
+                return Err(invalid_cursor());
+            }
+            after = Some(cursor);
+        }
+    }
+    let search = query.get("q").unwrap_or("").to_string();
+    if search.chars().count() > MAX_QUERY_LEN {
+        return Err(api::bad_request(
+            "invalid_query",
+            format!("q must be at most {MAX_QUERY_LEN} characters"),
+        )
+        .into());
+    }
+    Ok(ListQuery {
+        limit,
+        sort,
+        after,
+        search,
+    })
+}
+
+fn parse_limit(raw: Option<&str>) -> R<i64> {
+    let Some(raw) = raw else {
+        return Ok(DEFAULT_LIMIT);
+    };
+    if raw.is_empty() {
+        return Ok(DEFAULT_LIMIT);
+    }
+    match raw.parse::<i64>() {
+        Ok(n) if (1..=MAX_LIMIT).contains(&n) => Ok(n),
+        _ => Err(api::bad_request(
+            "invalid_limit",
+            format!("limit must be between 1 and {MAX_LIMIT}"),
+        )
+        .into()),
+    }
+}
+
+fn parse_title_filter(raw: &str) -> R<TitleFilter> {
+    let query = Query::parse(raw)?;
+    let mut filter = TitleFilter::default();
+    if query.has("q") {
+        return Err(
+            api::bad_request("invalid_query", "q is only accepted on a library's titles").into(),
+        );
+    }
+    let kind = query.get("kind").unwrap_or("");
+    match kind {
+        "" | TITLE_MOVIE | TITLE_SERIES => filter.kind = kind.to_string(),
+        _ => {
+            return Err(api::bad_request("invalid_kind", "kind must be movie or series").into());
+        }
+    }
+    let libraries = query.all("library_id");
+    if libraries.len() > MAX_LIBRARY_FILTER {
+        return Err(api::bad_request(
+            "invalid_library_id",
+            format!("at most {MAX_LIBRARY_FILTER} library_id values"),
+        )
+        .into());
+    }
+    for id in &libraries {
+        if id.is_empty() {
+            return Err(
+                api::bad_request("invalid_library_id", "library_id must not be empty").into(),
+            );
+        }
+    }
+    filter.library_ids = libraries;
+    if let Some(raw_year) = query.get("year") {
+        if !raw_year.is_empty() {
+            match raw_year.parse::<i64>() {
+                Ok(year) if (1..=9999).contains(&year) => filter.year = year,
+                _ => {
+                    return Err(
+                        api::bad_request("invalid_year", "year must be a four-digit year").into(),
+                    )
+                }
+            }
+        }
+    }
+    for (name, value) in [
+        ("tag", query.get("tag")),
+        ("genre", query.get("genre")),
+        ("collection_id", query.get("collection_id")),
+    ] {
+        let value = value.unwrap_or("");
+        if value.chars().count() > MAX_QUERY_LEN {
+            return Err(api::bad_request(
+                &format!("invalid_{name}"),
+                format!("{name} must be at most {MAX_QUERY_LEN} characters"),
+            )
+            .into());
+        }
+        match name {
+            "tag" => filter.tag = value.to_string(),
+            "genre" => filter.genre = value.to_string(),
+            _ => filter.collection_id = value.to_string(),
+        }
+    }
+    Ok(filter)
+}
+
+#[derive(Serialize, Deserialize)]
+struct CursorPayload {
+    sort: String,
+    key: String,
+    id: String,
+}
+
+fn encode_cursor(sort: &str, key: &str, id: &str) -> String {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    let payload = CursorPayload {
+        sort: sort.to_string(),
+        key: key.to_string(),
+        id: id.to_string(),
+    };
+    let raw = serde_json::to_vec(&payload).unwrap_or_default();
+    URL_SAFE_NO_PAD.encode(raw)
+}
+
+fn decode_cursor(raw: &str) -> R<TitleCursor> {
+    use base64::engine::general_purpose::URL_SAFE_NO_PAD;
+    use base64::Engine as _;
+    let decoded = URL_SAFE_NO_PAD.decode(raw).map_err(|_| invalid_cursor())?;
+    let payload: CursorPayload = serde_json::from_slice(&decoded).map_err(|_| invalid_cursor())?;
+    Ok(TitleCursor {
+        sort: payload.sort,
+        key: payload.key,
+        id: payload.id,
+    })
+}
+
+// --- caching -----------------------------------------------------------
+
+/// What [`Handler::revalidate`] answered: a ready 304, or the ETag for the 200
+/// it lets the caller build.
+enum Revalidated {
+    /// The client already holds the response.
+    NotModified(Response),
+    /// The ETag to send with the body.
+    Fresh(String),
+}
+
+/// The ETag of a title or row response: the route, its query and the stamp of
+/// each library in scope. Any change to those changes the tag.
+fn title_etag(path: &str, raw_query: &str, stamps: &[LibraryStamp]) -> String {
+    use sha2::{Digest as _, Sha256};
+    let mut hasher = Sha256::new();
+    // Same bytes as Go's `fmt.Fprintf(h, "%s?%s\n", path, rawQuery)`, without
+    // building the strings (profile P3).
+    hasher.update(path.as_bytes());
+    hasher.update(b"?");
+    hasher.update(raw_query.as_bytes());
+    hasher.update(b"\n");
+    let mut decimal = itoa::Buffer::new();
+    for stamp in stamps {
+        hasher.update(stamp.id.as_bytes());
+        hasher.update(b" ");
+        hasher.update(decimal.format(stamp.updated_at).as_bytes());
+        hasher.update(b"\n");
+    }
+    format!("\"{}\"", &hex::encode(hasher.finalize())[..32])
+}
+
+fn if_none_match(headers: &http::HeaderMap, etag: &str) -> bool {
+    for header in headers.get_all(header::IF_NONE_MATCH) {
+        let Ok(text) = header.to_str() else {
+            continue;
+        };
+        for tag in text.split(',') {
+            let tag = tag.trim();
+            let tag = tag.strip_prefix("W/").unwrap_or(tag);
+            if tag == "*" || tag == etag {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+// --- shortcuts helpers -------------------------------------------------
+
+fn check_shortcut(
+    name: Option<String>,
+    filter: Option<&ShortcutFilter>,
+    position: Option<i64>,
+) -> R<Option<String>> {
+    let name = match name {
+        Some(name) => {
+            let trimmed = name.trim().to_string();
+            let count = trimmed.chars().count();
+            if count == 0 || count > MAX_SHORTCUT_NAME {
+                return Err(api::bad_request(
+                    "invalid_name",
+                    format!("name must be 1 to {MAX_SHORTCUT_NAME} characters"),
+                )
+                .into());
+            }
+            Some(trimmed)
+        }
+        None => None,
+    };
+    if let Some(filter) = filter {
+        // The filter's validation is the title filter's.
+        let mut query = String::new();
+        let mut push = |key: &str, value: &str| {
+            if !value.is_empty() {
+                if !query.is_empty() {
+                    query.push('&');
+                }
+                query.push_str(key);
+                query.push('=');
+                query.push_str(&encode_component(value));
+            }
+        };
+        push("kind", &filter.kind);
+        for id in &filter.library_id {
+            push("library_id", id);
+        }
+        push("tag", &filter.tag);
+        push("genre", &filter.genre);
+        if filter.year != 0 {
+            push("year", &filter.year.to_string());
+        }
+        push("collection_id", &filter.collection_id);
+        parse_title_filter(&query)?;
+    }
+    if let Some(position) = position {
+        if !(0..=MAX_POSITION).contains(&position) {
+            return Err(api::bad_request(
+                "invalid_position",
+                format!("position must be between 0 and {MAX_POSITION}"),
+            )
+            .into());
+        }
+    }
+    Ok(name)
+}
+
+fn encode_component(value: &str) -> String {
+    percent_encoding::utf8_percent_encode(value, percent_encoding::NON_ALPHANUMERIC).to_string()
+}
+
+fn stored_filter(filter: &ShortcutFilter) -> R<String> {
+    let mut filter = filter.clone();
+    if filter.library_id.is_empty() {
+        filter.library_id = Vec::new();
+    }
+    serde_json::to_string(&filter)
+        .map_err(|e| Failure::internal(Error::Message(format!("shortcut filter: {e}"))))
+}
+
+fn shortcut_json(shortcut: &Shortcut) -> R<ShortcutJson> {
+    let mut filter: ShortcutFilter = serde_json::from_str(&shortcut.filter)
+        .map_err(|e| Failure::internal(Error::Message(format!("shortcut filter: {e}"))))?;
+    if filter.library_id.is_empty() {
+        filter.library_id = Vec::new();
+    }
+    Ok(ShortcutJson {
+        id: shortcut.id.clone(),
+        name: shortcut.name.clone(),
+        filter,
+        pinned: shortcut.pinned,
+        position: shortcut.position,
+    })
+}
+
+// --- images ------------------------------------------------------------
+
+fn image_content_type(path: &str) -> Option<&'static str> {
+    let extension = Path::new(path)
+        .extension()
+        .and_then(|e| e.to_str())
+        .unwrap_or("")
+        .to_lowercase();
+    Some(match extension.as_str() {
+        "jpg" | "jpeg" => "image/jpeg",
+        "png" => "image/png",
+        "webp" => "image/webp",
+        _ => return None,
+    })
+}
+
+fn slash_path(path: &str) -> PathBuf {
+    PathBuf::from(path)
+}
+
+/// Go's `filepath.IsLocal`: relative, no `..`, not empty.
+fn is_local(path: &Path) -> bool {
+    if path.as_os_str().is_empty() || path.is_absolute() {
+        return false;
+    }
+    let mut components = path.components().peekable();
+    if components.peek().is_none() {
+        return false;
+    }
+    components.all(|component| matches!(component, Component::Normal(_) | Component::CurDir))
+}
+
+/// Serves bytes the way Go's `http.ServeContent` does for these images: a strong
+/// ETag, `Last-Modified`, single byte ranges, `If-None-Match` and `HEAD`.
+fn serve_content(
+    request: &Request,
+    bytes: Vec<u8>,
+    content_type: &'static str,
+    etag: &str,
+    modified: Timestamp,
+) -> Response {
+    let size = bytes.len();
+    let response = |status: StatusCode| {
+        let mut response = Response::new(Body::empty());
+        *response.status_mut() = status;
+        response
+    };
+    if !modified.is_zero() {
+        if let Some(since) = if_modified_since(request.headers()) {
+            if modified.0 / 1000 <= since {
+                let mut not_modified = response(StatusCode::NOT_MODIFIED);
+                set_headers(&mut not_modified, content_type, etag, modified);
+                return not_modified;
+            }
+        }
+    }
+    if if_none_match(request.headers(), etag) {
+        let mut not_modified = response(StatusCode::NOT_MODIFIED);
+        set_headers(&mut not_modified, content_type, etag, modified);
+        return not_modified;
+    }
+    let range = request
+        .headers()
+        .get(header::RANGE)
+        .and_then(|value| value.to_str().ok())
+        .and_then(|value| parse_range(value, size as u64));
+    let head = request.method() == Method::HEAD;
+    match range {
+        Some(Ok((start, end))) => {
+            let length = end - start + 1;
+            let mut response = Response::new(if head {
+                Body::empty()
+            } else {
+                Body::from(bytes[start as usize..=end as usize].to_vec())
+            });
+            *response.status_mut() = StatusCode::PARTIAL_CONTENT;
+            set_headers(&mut response, content_type, etag, modified);
+            response.headers_mut().insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes {start}-{end}/{size}"))
+                    .unwrap_or(HeaderValue::from_static("bytes */*")),
+            );
+            response.headers_mut().insert(
+                header::CONTENT_LENGTH,
+                HeaderValue::from_str(&length.to_string()).unwrap_or(HeaderValue::from_static("0")),
+            );
+            response
+        }
+        Some(Err(())) => {
+            let mut response = response(StatusCode::RANGE_NOT_SATISFIABLE);
+            response.headers_mut().insert(
+                header::CONTENT_RANGE,
+                HeaderValue::from_str(&format!("bytes */{size}"))
+                    .unwrap_or(HeaderValue::from_static("bytes */*")),
+            );
+            response
+        }
+        None => {
+            let mut response = Response::new(if head {
+                Body::empty()
+            } else {
+                Body::from(bytes)
+            });
+            set_headers(&mut response, content_type, etag, modified);
+            response.headers_mut().insert(
+                header::CONTENT_LENGTH,
+                HeaderValue::from_str(&size.to_string()).unwrap_or(HeaderValue::from_static("0")),
+            );
+            response
+                .headers_mut()
+                .insert(header::ACCEPT_RANGES, HeaderValue::from_static("bytes"));
+            response
+        }
+    }
+}
+
+fn set_headers(
+    response: &mut Response,
+    content_type: &'static str,
+    etag: &str,
+    modified: Timestamp,
+) {
+    response
+        .headers_mut()
+        .insert(header::CONTENT_TYPE, HeaderValue::from_static(content_type));
+    if let Ok(value) = HeaderValue::from_str(etag) {
+        response.headers_mut().insert(header::ETAG, value);
+    }
+    response.headers_mut().insert(
+        header::CACHE_CONTROL,
+        HeaderValue::from_static("private, no-cache"),
+    );
+    if !modified.is_zero() {
+        if let Ok(value) = HeaderValue::from_str(&crate::accounts::auth::http_time(modified)) {
+            response.headers_mut().insert(header::LAST_MODIFIED, value);
+        }
+    }
+}
+
+/// Parses `bytes=start-end`, `bytes=start-` and `bytes=-suffix`. `Err` is an
+/// unsatisfiable range.
+fn parse_range(value: &str, size: u64) -> Option<std::result::Result<(u64, u64), ()>> {
+    let spec = value.strip_prefix("bytes=")?;
+    if spec.contains(',') {
+        // Multiple ranges are not reproduced: answer the whole file.
+        return None;
+    }
+    let (start, end) = spec.split_once('-')?;
+    if start.is_empty() {
+        let suffix: u64 = end.parse().ok()?;
+        if suffix == 0 || size == 0 {
+            return Some(Err(()));
+        }
+        let start = size.saturating_sub(suffix);
+        return Some(Ok((start, size - 1)));
+    }
+    let start: u64 = start.parse().ok()?;
+    if start >= size {
+        return Some(Err(()));
+    }
+    if end.is_empty() {
+        return Some(Ok((start, size - 1)));
+    }
+    let end: u64 = end.parse().ok()?;
+    if end < start {
+        return Some(Err(()));
+    }
+    Some(Ok((start, end.min(size - 1))))
+}
+
+fn if_modified_since(headers: &http::HeaderMap) -> Option<i64> {
+    let value = headers.get(header::IF_MODIFIED_SINCE)?.to_str().ok()?;
+    parse_http_time(value)
+}
+
+/// Parses Go's `http.TimeFormat` into Unix seconds.
+fn parse_http_time(value: &str) -> Option<i64> {
+    const MONTHS: [&str; 12] = [
+        "Jan", "Feb", "Mar", "Apr", "May", "Jun", "Jul", "Aug", "Sep", "Oct", "Nov", "Dec",
+    ];
+    let parts: Vec<&str> = value.split_whitespace().collect();
+    if parts.len() < 5 {
+        return None;
+    }
+    let day: i64 = parts[1].parse().ok()?;
+    let month = MONTHS.iter().position(|m| *m == parts[2])? as i64 + 1;
+    let year: i64 = parts[3].parse().ok()?;
+    let time: Vec<&str> = parts[4].split(':').collect();
+    if time.len() != 3 {
+        return None;
+    }
+    let (hour, minute, second): (i64, i64, i64) = (
+        time[0].parse().ok()?,
+        time[1].parse().ok()?,
+        time[2].parse().ok()?,
+    );
+    let days = days_from_civil(year, month, day);
+    Some(days * 86_400 + hour * 3600 + minute * 60 + second)
+}
+
+fn days_from_civil(y: i64, m: i64, d: i64) -> i64 {
+    let y = if m <= 2 { y - 1 } else { y };
+    let era = if y >= 0 { y } else { y - 399 } / 400;
+    let yoe = y - era * 400;
+    let mp = if m > 2 { m - 3 } else { m + 9 };
+    let doy = (153 * mp + 2) / 5 + d - 1;
+    let doe = yoe * 365 + yoe / 4 - yoe / 100 + doy;
+    era * 146_097 + doe - 719_468
+}

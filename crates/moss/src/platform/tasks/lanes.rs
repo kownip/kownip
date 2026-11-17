@@ -1,0 +1,57 @@
+//! Lanes: what bounds how much runs at once. Port of
+//! `internal/platform/tasks/lanes.go`.
+
+/// Total running tasks; every task holds it.
+pub const LANE_WORKERS: &str = "workers";
+/// File I/O: walk and probe.
+pub const LANE_DISK: &str = "disk";
+/// CPU-heavy kinds.
+pub const LANE_CPU: &str = "cpu";
+/// Metadata tasks.
+pub const LANE_TMDB: &str = "tmdb";
+
+/// The configured lane sizes; 0 means auto.
+#[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
+pub struct LaneSizes {
+    /// Total running tasks.
+    pub workers: i64,
+    /// File I/O slots.
+    pub disk: i64,
+    /// CPU-heavy slots.
+    pub cpu: i64,
+    /// Metadata slots.
+    pub tmdb: i64,
+}
+
+impl LaneSizes {
+    /// Applies the defaults for `procs` (`runtime.GOMAXPROCS`): workers
+    /// `max(4, procs)`, disk 4, cpu `max(1, procs/2)`, tmdb 1. A lane absent
+    /// from the result (a kind's private lane) is unlimited.
+    pub fn resolve(&self, procs: i64) -> std::collections::BTreeMap<String, i64> {
+        let or = |v: i64, auto: i64| if v > 0 { v } else { auto };
+        let mut out = std::collections::BTreeMap::new();
+        out.insert(LANE_WORKERS.to_string(), or(self.workers, procs.max(4)));
+        out.insert(LANE_DISK.to_string(), or(self.disk, 4));
+        out.insert(LANE_CPU.to_string(), or(self.cpu, (procs / 2).max(1)));
+        out.insert(LANE_TMDB.to_string(), or(self.tmdb, 1));
+        out
+    }
+}
+
+/// Reports the capacity a lane has right now. `configured` is the lane's
+/// configured size. It is called with the scheduler's lock held, so it must be
+/// quick and must not call the scheduler.
+pub trait Governor: Send + Sync {
+    /// The slots `lane` may use now.
+    fn capacity(&self, lane: &str, configured: i64) -> i64;
+}
+
+/// The stub governor: it returns the configured size.
+#[derive(Debug, Default)]
+pub struct StaticGovernor;
+
+impl Governor for StaticGovernor {
+    fn capacity(&self, _lane: &str, configured: i64) -> i64 {
+        configured
+    }
+}

@@ -1,0 +1,299 @@
+//! The shared fixture for the progress handler tests: a real store over a test
+//! database, a fake catalog and an in-process router.
+
+use std::collections::BTreeMap;
+use std::sync::{Arc, Mutex};
+
+use async_trait::async_trait;
+use axum::body::Body;
+use axum::extract::Request;
+use axum::response::Response;
+use http::HeaderMap;
+use serde_json::Value;
+use tower::ServiceExt as _;
+
+use super::http::Handler;
+use super::items::{Items, Summary};
+use super::{Entry, Store, KIND_EPISODE, KIND_MOVIE};
+use crate::catalog;
+use crate::gotime::Timestamp;
+use crate::platform::api;
+use crate::platform::db::dbtest;
+use crate::platform::identity;
+use crate::playback::NextEpisode;
+
+/// The catalog answers the handler needs, hand-built so the tests need no
+/// database for their items.
+#[derive(Default)]
+pub(crate) struct FakeItems {
+    pub(crate) movies: Mutex<BTreeMap<String, Summary>>,
+    pub(crate) episodes: Mutex<BTreeMap<String, Summary>>,
+    /// item id -> file ids.
+    files: Mutex<BTreeMap<String, Vec<String>>>,
+    next: Mutex<BTreeMap<String, NextEpisode>>,
+    /// series id -> episode ids in watch order.
+    pub(crate) series: Mutex<BTreeMap<String, Vec<String>>>,
+}
+
+impl FakeItems {
+    pub(crate) fn fixture() -> FakeItems {
+        let items = FakeItems::default();
+        for (id, title, year) in [
+            ("m1", "First", 2001),
+            ("m2", "Second", 2002),
+            ("m3", "Third", 2003),
+        ] {
+            items.movies.lock().expect("movies").insert(
+                id.to_string(),
+                Summary {
+                    id: id.to_string(),
+                    title: title.to_string(),
+                    year,
+                    ..Summary::default()
+                },
+            );
+        }
+        for id in ["e1", "e2", "e3"] {
+            items.episodes.lock().expect("episodes").insert(
+                id.to_string(),
+                Summary {
+                    id: id.to_string(),
+                    series_id: "s1".to_string(),
+                    title: "The Show".to_string(),
+                    year: 2010,
+                },
+            );
+        }
+        items
+            .files
+            .lock()
+            .expect("files")
+            .insert("m1".to_string(), vec!["f1".to_string()]);
+        items
+            .files
+            .lock()
+            .expect("files")
+            .insert("e1".to_string(), vec!["ef1".to_string()]);
+        items.next.lock().expect("next").insert(
+            "e1".to_string(),
+            NextEpisode {
+                id: "e2".to_string(),
+                series_id: "s1".to_string(),
+                season_id: "se1".to_string(),
+                season_number: 1,
+                number: 2,
+                title: "Second".to_string(),
+            },
+        );
+        items
+    }
+
+    pub(crate) fn remove_movie(&self, id: &str) {
+        self.movies.lock().expect("movies").remove(id);
+    }
+
+    pub(crate) fn remove_episode(&self, id: &str) {
+        self.episodes.lock().expect("episodes").remove(id);
+    }
+
+    pub(crate) fn add_episode(&self, summary: Summary) {
+        let id = summary.id.clone();
+        self.episodes.lock().expect("episodes").insert(id, summary);
+    }
+
+    pub(crate) fn set_series(&self, id: &str, episodes: Vec<&str>) {
+        self.series.lock().expect("series").insert(
+            id.to_string(),
+            episodes.into_iter().map(str::to_string).collect(),
+        );
+    }
+}
+
+#[async_trait]
+impl Items for FakeItems {
+    async fn item_kind(&self, id: &str) -> catalog::Result<(String, bool)> {
+        if self.movies.lock().expect("movies").contains_key(id) {
+            return Ok((KIND_MOVIE.to_string(), true));
+        }
+        if self.episodes.lock().expect("episodes").contains_key(id) {
+            return Ok((KIND_EPISODE.to_string(), true));
+        }
+        Ok((String::new(), false))
+    }
+
+    async fn file_exists(
+        &self,
+        _kind: &str,
+        item_id: &str,
+        file_id: &str,
+    ) -> catalog::Result<bool> {
+        Ok(self
+            .files
+            .lock()
+            .expect("files")
+            .get(item_id)
+            .is_some_and(|files| files.iter().any(|id| id == file_id)))
+    }
+
+    async fn summary(&self, kind: &str, id: &str) -> catalog::Result<Summary> {
+        if kind == KIND_EPISODE {
+            return self
+                .episodes
+                .lock()
+                .expect("episodes")
+                .get(id)
+                .cloned()
+                .ok_or(catalog::Error::NotFound);
+        }
+        self.movies
+            .lock()
+            .expect("movies")
+            .get(id)
+            .cloned()
+            .ok_or(catalog::Error::NotFound)
+    }
+
+    async fn next_episode(&self, episode_id: &str) -> catalog::Result<Option<NextEpisode>> {
+        Ok(self.next.lock().expect("next").get(episode_id).cloned())
+    }
+
+    async fn series_episodes(&self, series_id: &str) -> catalog::Result<(Vec<String>, bool)> {
+        match self.series.lock().expect("series").get(series_id) {
+            Some(ids) => Ok((ids.clone(), true)),
+            None => Ok((Vec::new(), false)),
+        }
+    }
+}
+
+/// A store over a fresh database, the fake catalog and a router over the
+/// handler.
+pub(crate) struct Env {
+    pub(crate) store: Arc<Store>,
+    pub(crate) now: Arc<Mutex<Timestamp>>,
+    pub(crate) router: axum::routing::Router,
+    pub(crate) items: Arc<FakeItems>,
+    pub(crate) _db: dbtest::TestDb,
+}
+
+impl Env {
+    pub(crate) async fn new() -> Env {
+        let database = dbtest::open_test_db().await;
+        let now = Arc::new(Mutex::new(Timestamp(1000)));
+        let handle = Arc::clone(&now);
+        let store = Arc::new(Store::new(
+            (*database).clone(),
+            Some(Arc::new(move || *handle.lock().expect("clock"))),
+        ));
+        let items = Arc::new(FakeItems::fixture());
+        let handler = Arc::new(Handler::new(
+            Arc::clone(&store),
+            Arc::clone(&items) as Arc<dyn Items>,
+        ));
+        Env {
+            store,
+            now,
+            router: router_for(handler),
+            items,
+            _db: database,
+        }
+    }
+
+    pub(crate) fn advance(&self, millis: i64) {
+        let mut now = self.now.lock().expect("clock");
+        *now = Timestamp(now.0 + millis);
+    }
+
+    pub(crate) async fn upsert(&self, entry: Entry) {
+        self.store.upsert(entry).await.expect("upsert");
+        self.advance(1000);
+    }
+
+    /// Serves `method target` as the signed-in user "local", as the server's
+    /// auth middleware would.
+    pub(crate) async fn do_request(
+        &self,
+        method: &str,
+        target: &str,
+        body: &str,
+    ) -> (u16, Vec<u8>) {
+        request(&self.router, method, target, body, &HeaderMap::new()).await
+    }
+}
+
+/// Builds a router over `handler`.
+pub(crate) fn router_for(handler: Arc<Handler>) -> axum::routing::Router {
+    let mut mux = api::Mux::new();
+    handler.routes(&mut mux);
+    mux.router()
+}
+
+/// Serves one request as user `user` (empty means anonymous).
+pub(crate) async fn request(
+    router: &axum::routing::Router,
+    method: &str,
+    target: &str,
+    body: &str,
+    headers: &HeaderMap,
+) -> (u16, Vec<u8>) {
+    request_as(router, method, target, body, headers, "local").await
+}
+
+/// Serves one request as the given user.
+pub(crate) async fn request_as(
+    router: &axum::routing::Router,
+    method: &str,
+    target: &str,
+    body: &str,
+    headers: &HeaderMap,
+    user: &str,
+) -> (u16, Vec<u8>) {
+    let (status, _, body) = request_full(router, method, target, body, headers, user).await;
+    (status, body)
+}
+
+/// Serves one request and keeps the response headers.
+pub(crate) async fn request_full(
+    router: &axum::routing::Router,
+    method: &str,
+    target: &str,
+    body: &str,
+    headers: &HeaderMap,
+    user: &str,
+) -> (u16, HeaderMap, Vec<u8>) {
+    let mut request = Request::builder()
+        .method(method)
+        .uri(target)
+        .body(Body::from(body.to_string()))
+        .expect("request");
+    *request.headers_mut() = headers.clone();
+    if !user.is_empty() {
+        identity::with_user(
+            request.extensions_mut(),
+            identity::User {
+                id: user.to_string(),
+                ..identity::User::default()
+            },
+        );
+    }
+    let response: Response = router.clone().oneshot(request).await.expect("response");
+    let status = response.status().as_u16();
+    let response_headers = response.headers().clone();
+    let body = axum::body::to_bytes(response.into_body(), usize::MAX)
+        .await
+        .expect("body")
+        .to_vec();
+    (status, response_headers, body)
+}
+
+/// Decodes a JSON response.
+pub(crate) fn decode(raw: &[u8]) -> Value {
+    serde_json::from_slice(raw).unwrap_or_else(|e| panic!("decode {raw:?}: {e}"))
+}
+
+/// The `error.code` of a response.
+pub(crate) fn error_code(raw: &[u8]) -> String {
+    decode(raw)["error"]["code"]
+        .as_str()
+        .unwrap_or_default()
+        .to_string()
+}

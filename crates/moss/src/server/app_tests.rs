@@ -1,0 +1,1163 @@
+//! The Go tests of `internal/server` that run over a real [`crate::app::App`]
+//! and the full route table, as Go's `newEnv` built them.
+
+use std::sync::Arc;
+
+use axum::body::Body;
+use http::{header, HeaderMap, Method, Request, StatusCode};
+use http_body_util::BodyExt as _;
+use serde_json::{json, Value};
+use tower::ServiceExt as _;
+
+use crate::app::tests::{test_config, TestLog};
+use crate::app::Log as _;
+use crate::app::{App, Deps};
+use crate::platform::config;
+use crate::platform::secrets::Secret;
+use crate::server::{from_app as server_from_app, RequestLog};
+
+use super::SPEC_VERSION;
+
+/// A running app, its router and an admin token, as Go's `env` held them.
+pub(crate) struct Env {
+    pub app: Arc<App>,
+    router: axum::routing::Router,
+    /// The admin's bearer token.
+    pub token: String,
+    /// Counts the libraries this environment created.
+    libraries: std::sync::atomic::AtomicUsize,
+    pub logs: Arc<TestLog>,
+    pub(crate) _base: tempfile::TempDir,
+}
+
+/// Writes the request log into the app's captured log.
+struct TestRequestLog {
+    log: Arc<TestLog>,
+}
+
+impl RequestLog for TestRequestLog {
+    fn api_request(&self, method: &str, path: &str, status: u16, duration_ms: i64) {
+        self.log.info(
+            "api request",
+            &[
+                ("method", method.to_string()),
+                ("path", path.to_string()),
+                ("status", status.to_string()),
+                ("duration_ms", duration_ms.to_string()),
+            ],
+        );
+    }
+
+    fn internal_error(&self, _method: &str, _path: &str, cause: &str) {
+        self.log
+            .error("api: internal error", &[("error", cause.to_string())]);
+    }
+
+    fn handler_panic(&self, method: &str, path: &str, panic: &str) {
+        self.log.error(
+            "handler panic",
+            &[
+                ("method", method.to_string()),
+                ("path", path.to_string()),
+                ("panic", panic.to_string()),
+            ],
+        );
+    }
+}
+
+/// Builds an app over a fresh directory and signs in an administrator.
+pub(crate) async fn new_env() -> Env {
+    new_env_with(|_| {}).await
+}
+
+/// [`new_env`] with the configuration adjusted first.
+pub(crate) async fn new_env_with(mutate: impl FnOnce(&mut config::Config)) -> Env {
+    let base = tempfile::tempdir().expect("temp dir");
+    let data_dir = base.path().join("data");
+    let mut cfg = test_config(&data_dir);
+    cfg.db_dsn = data_dir.join("moss.db").to_string_lossy().into_owned();
+    cfg.setup_code = Secret::new("server-test-setup");
+    mutate(&mut cfg);
+    let logs = Arc::new(TestLog::default());
+    let app = App::new(
+        cfg,
+        Deps {
+            engine: Some(crate::app::tests::fake_engine()),
+            log: Some(Arc::clone(&logs) as Arc<dyn crate::app::Log>),
+            ..Deps::default()
+        },
+    )
+    .await
+    .unwrap_or_else(|e| panic!("app: {e}"));
+    let server = super::from_app(&app).await;
+    let router = server.into_router_with(Arc::new(TestRequestLog {
+        log: Arc::clone(&logs),
+    }));
+    let mut env = Env {
+        app,
+        router,
+        token: String::new(),
+        libraries: std::sync::atomic::AtomicUsize::new(0),
+        logs,
+        _base: base,
+    };
+    env.token = env.sign_in("admin", true).await;
+    env
+}
+
+/// Creates a user and returns a bearer token for it.
+pub(crate) async fn sign_in(env: &Env, username: &str, admin: bool) -> String {
+    let user = env
+        .app
+        .users
+        .create(username, "", "correct horse battery", admin)
+        .await
+        .expect("create user");
+    let session = env
+        .app
+        .users
+        .create_session(&user.id, crate::gotime::HOUR)
+        .await
+        .expect("session");
+    session.token
+}
+
+impl Env {
+    pub(crate) async fn sign_in(&mut self, username: &str, admin: bool) -> String {
+        sign_in(self, username, admin).await
+    }
+
+    pub(crate) async fn user_id(&self, username: &str) -> String {
+        self.app.users.by_username(username).await.expect("user").id
+    }
+
+    pub(crate) async fn allowed(&self, username: &str, library: &str) -> bool {
+        crate::accounts::access::Service::allowed(
+            &self.app.access,
+            &self.user_id(username).await,
+            library,
+        )
+        .await
+        .expect("allowed")
+    }
+
+    /// Sends a request as the admin.
+    pub(crate) async fn call(
+        &self,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (u16, Value, HeaderMap) {
+        self.call_with(Some(&self.token), method, path, body).await
+    }
+
+    /// Sends a request with the given bearer token; `None` sends none.
+    pub(crate) async fn call_with(
+        &self,
+        token: Option<&str>,
+        method: Method,
+        path: &str,
+        body: Option<Value>,
+    ) -> (u16, Value, HeaderMap) {
+        let has_body = body.is_some();
+        let payload = body.map(|value| value.to_string()).unwrap_or_default();
+        let mut builder = Request::builder().method(method).uri(path);
+        if has_body {
+            builder = builder.header(header::CONTENT_TYPE, "application/json");
+        }
+        if let Some(token) = token {
+            builder = builder.header(header::AUTHORIZATION, format!("Bearer {token}"));
+        }
+        let mut request = builder.body(Body::from(payload)).expect("request");
+        // The ported tests run in process; a real connection would carry this.
+        request
+            .extensions_mut()
+            .insert(axum::extract::connect_info::ConnectInfo(
+                "127.0.0.1:34567"
+                    .parse::<std::net::SocketAddr>()
+                    .expect("addr"),
+            ));
+        let response = self
+            .router
+            .clone()
+            .oneshot(request)
+            .await
+            .expect("response");
+        let status = response.status().as_u16();
+        let headers = response.headers().clone();
+        let raw = response
+            .into_body()
+            .collect()
+            .await
+            .expect("body")
+            .to_bytes();
+        let body = serde_json::from_slice(&raw).unwrap_or(Value::Null);
+        (status, body, headers)
+    }
+
+    /// Creates a library over a fresh directory with `files` in it.
+    pub(crate) async fn new_library(&self, files: &[&str]) -> (String, String) {
+        let index = self
+            .libraries
+            .fetch_add(1, std::sync::atomic::Ordering::SeqCst);
+        let path = self._base.path().join(format!("library-{index}"));
+        std::fs::create_dir_all(&path).expect("library root");
+        for file in files {
+            let file_path = path.join(file);
+            std::fs::create_dir_all(file_path.parent().expect("parent")).expect("mkdir");
+            std::fs::write(file_path, format!("video-{file}")).expect("write");
+        }
+        let (status, body, _) = self
+            .call(
+                Method::POST,
+                "/api/v1/libraries",
+                Some(json!({"name": "Films", "kind": "movies", "root_path": path})),
+            )
+            .await;
+        assert_eq!(status, 201, "create library: {body}");
+        (
+            str_at(&body, &["id"]).to_string(),
+            path.to_string_lossy().into_owned(),
+        )
+    }
+
+    /// A directory under the environment's temp tree, kept until the test
+    /// ends.
+    pub(crate) fn scratch_dir(&self, name: &str) -> std::path::PathBuf {
+        let path = self._base.path().join(name);
+        std::fs::create_dir_all(&path).expect("scratch dir");
+        path
+    }
+
+    pub(crate) async fn create_library(&self, name: &str, kind: &str) -> String {
+        let root = self.scratch_dir(&format!(
+            "library-{}",
+            self.libraries
+                .fetch_add(1, std::sync::atomic::Ordering::SeqCst)
+        ));
+        let mut library = crate::catalog::Library {
+            name: name.to_string(),
+            kind: kind.to_string(),
+            root_path: root.to_string_lossy().into_owned(),
+            ..crate::catalog::Library::default()
+        };
+        self.app
+            .store
+            .create_library(&mut library)
+            .await
+            .expect("create library");
+        library.id
+    }
+
+    pub(crate) async fn new_role(&self, name: &str) -> String {
+        let (status, body, _) = self
+            .call(
+                Method::POST,
+                "/api/v1/admin/roles",
+                Some(json!({ "name": name })),
+            )
+            .await;
+        assert_eq!(status, 201, "create role {name}: {body}");
+        str_at(&body, &["id"]).to_string()
+    }
+}
+
+/// `body["a"]["b"]` as a string.
+pub(crate) fn str_at<'a>(body: &'a Value, path: &[&str]) -> &'a str {
+    let mut current = body;
+    for part in path {
+        current = &current[*part];
+    }
+    current.as_str().unwrap_or_default()
+}
+
+/// `body["a"]["b"]` as a number.
+pub(crate) fn num_at(body: &Value, path: &[&str]) -> f64 {
+    let mut current = body;
+    for part in path {
+        current = &current[*part];
+    }
+    current.as_f64().unwrap_or(-1.0)
+}
+
+/// A string array field.
+pub(crate) fn strs(body: &Value, key: &str) -> Vec<String> {
+    body[key]
+        .as_array()
+        .map(|items| {
+            items
+                .iter()
+                .filter_map(|item| item.as_str().map(str::to_string))
+                .collect()
+        })
+        .unwrap_or_default()
+}
+
+fn error_code(body: &Value) -> &str {
+    str_at(body, &["error", "code"])
+}
+
+// --- server_test.go ----------------------------------------------------
+
+/// `TestRoutes`.
+#[tokio::test]
+async fn routes() {
+    let env = new_env().await;
+    let mut want: Vec<String> = [
+        "/api/",
+        "/video/",
+        "GET /healthz",
+        "GET /metrics",
+        "GET /api/v1/server",
+        "GET /openapi.json",
+        "GET /openapi.yaml",
+        "GET /api/v1/libraries",
+        "POST /api/v1/libraries",
+        "POST /api/v1/libraries/import",
+        "GET /api/v1/libraries/import/preview",
+        "GET /api/v1/libraries/{id}",
+        "GET /api/v1/titles",
+        "GET /api/v1/rows",
+        "GET /api/v1/rows/{id}",
+        "GET /api/v1/me/shortcuts",
+        "POST /api/v1/me/shortcuts",
+        "PATCH /api/v1/me/shortcuts/{id}",
+        "DELETE /api/v1/me/shortcuts/{id}",
+        "GET /api/v1/libraries/{id}/titles",
+        "GET /api/v1/libraries/{id}/collections",
+        "GET /api/v1/collections",
+        "GET /api/v1/collections/{id}",
+        "GET /api/v1/movies/{id}",
+        "GET /api/v1/series/{id}",
+        "GET /api/v1/series/{id}/languages",
+        "GET /api/v1/series/{id}/progress",
+        "GET /api/v1/seasons/{id}/episodes",
+        "GET /api/v1/episodes/{id}",
+        "GET /api/v1/search",
+        "GET /api/v1/search/online",
+        "GET /api/v1/metadata/{id}",
+        "GET /api/v1/admin/search",
+        "GET /api/v1/me/settings",
+        "POST /api/v1/items/{id}/playback",
+        "PUT /api/v1/items/{id}/progress",
+        "GET /api/v1/items/{id}/progress",
+        "DELETE /api/v1/items/{id}/progress",
+        "GET /api/v1/continue-watching",
+        "GET /api/v1/me/preferences/{key}",
+        "PUT /api/v1/me/preferences/{key}",
+        "DELETE /api/v1/me/preferences/{key}",
+        "POST /api/v1/auth/login",
+        "POST /api/v1/auth/logout",
+        "GET /api/v1/auth/me",
+        "GET /api/v1/auth/setup",
+        "POST /api/v1/auth/setup",
+        "POST /api/v1/auth/password",
+        "GET /api/v1/admin/users",
+        "POST /api/v1/admin/users",
+        "GET /api/v1/admin/roles",
+        "POST /api/v1/admin/roles",
+        "PATCH /api/v1/admin/roles/{id}",
+        "DELETE /api/v1/admin/roles/{id}",
+        "GET /api/v1/admin/users/{id}/roles",
+        "PUT /api/v1/admin/users/{id}/roles",
+        "GET /api/v1/admin/libraries/{id}/access",
+        "PUT /api/v1/admin/libraries/{id}/access",
+        "GET /api/v1/admin/users/{id}",
+        "PATCH /api/v1/admin/users/{id}",
+        "GET /api/v1/activity",
+        "GET /api/v1/admin/dashboard",
+        "GET /api/v1/admin/config",
+        "PATCH /api/v1/admin/config",
+        "GET /api/v1/admin/metrics",
+        "GET /api/v1/admin/streams",
+        "GET /api/v1/admin/fs",
+        "GET /api/v1/admin/transcode/hardware",
+        "DELETE /api/v1/libraries/{id}",
+        "PATCH /api/v1/libraries/{id}",
+        "GET /images/movies/{id}/poster",
+        "GET /images/movies/{id}/backdrop",
+        "GET /images/movies/{id}/logo",
+        "GET /images/series/{id}/poster",
+        "GET /images/series/{id}/backdrop",
+        "GET /images/series/{id}/logo",
+        "GET /images/seasons/{id}/poster",
+        "GET /images/episodes/{id}/thumb",
+        "GET /api/v1/jobs",
+        "GET /api/v1/jobs/{id}",
+        "GET /api/v1/jobs/{id}/logs",
+        "GET /api/v1/jobs/{id}/tasks",
+        "POST /api/v1/jobs/{id}/cancel",
+        "POST /api/v1/jobs/{id}/pause",
+        "POST /api/v1/jobs/{id}/resume",
+        "POST /api/v1/jobs/{id}/promote",
+        "GET /api/v1/tasks/{id}",
+        "POST /api/v1/tasks/{id}/retry",
+        "GET /api/v1/admin/queue",
+        "GET /api/v1/admin/queue/logs/stream",
+        "POST /api/v1/admin/search/reindex",
+        "POST /api/v1/libraries/{id}/scan",
+        "GET /api/v1/libraries/{id}/scan",
+        "POST /api/v1/libraries/{id}/metadata/refresh",
+        "GET /api/v1/libraries/{id}/metadata/refresh",
+        "POST /api/v1/metadata/{id}/refresh",
+        "GET /api/v1/libraries/{id}/files",
+    ]
+    .iter()
+    .map(|route| (*route).to_string())
+    .collect();
+    want.sort();
+    let got = server_from_app(&env.app).await.routes();
+    assert_eq!(
+        got,
+        want,
+        "route list changed.\n got:\n{}\nwant:\n{}",
+        got.join("\n  "),
+        want.join("\n  ")
+    );
+}
+
+/// `TestRoutesStayInsideReservedPrefixes`.
+#[tokio::test]
+async fn routes_stay_inside_reserved_prefixes() {
+    let env = new_env().await;
+    for route in server_from_app(&env.app).await.routes() {
+        let path = match route.split_once(' ') {
+            Some((_, path)) => path,
+            None => route.as_str(),
+        };
+        assert!(
+            path.starts_with("/api/")
+                || path.starts_with("/video/")
+                || path.starts_with("/images/")
+                || path == "/healthz"
+                || path == "/metrics"
+                || path == "/openapi.yaml"
+                || path == "/openapi.json",
+            "route {route:?} is outside the reserved prefixes"
+        );
+    }
+}
+
+/// `TestHealth`.
+#[tokio::test]
+async fn health() {
+    let env = new_env().await;
+    let (status, body, _) = env.call(Method::GET, "/healthz", None).await;
+    assert_eq!((status, str_at(&body, &["status"])), (200, "ok"));
+    env.app.db.close().await;
+    let (status, body, _) = env.call(Method::GET, "/healthz", None).await;
+    assert_eq!(status, 503);
+    assert_eq!(error_code(&body), "unhealthy");
+}
+
+/// `TestServerInfoNeedsNoSignIn`.
+#[tokio::test]
+async fn server_info_needs_no_sign_in() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(status, 200);
+    assert_eq!(str_at(&body, &["name"]), "");
+    assert!(!str_at(&body, &["version"]).is_empty());
+    assert_eq!(str_at(&body, &["spec_version"]), SPEC_VERSION);
+    assert_eq!(body.as_object().map(|o| o.len()), Some(3));
+}
+
+/// `TestServerInfoNameFollowsSetting`.
+#[tokio::test]
+async fn server_info_name_follows_setting() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"MOSS_SERVER_NAME": "Living room"})),
+        )
+        .await;
+    assert_eq!(status, 200, "PATCH config: {body}");
+    let (_, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(str_at(&body, &["name"]), "Living room");
+    let (_, body, _) = env.call(Method::GET, "/api/v1/admin/dashboard", None).await;
+    assert_eq!(str_at(&body, &["server", "name"]), "Living room");
+}
+
+/// `TestUnknownAPIPathsAreJSON`.
+#[tokio::test]
+async fn unknown_api_paths_are_json() {
+    let env = new_env().await;
+    for (method, path) in [
+        (Method::GET, "/api/v1/nope"),
+        (Method::GET, "/api/"),
+        (Method::DELETE, "/api/v1/libraries"),
+        (Method::GET, "/api/v2/libraries"),
+    ] {
+        let (status, body, headers) = env.call(method.clone(), path, None).await;
+        assert_eq!(status, 404, "{method} {path}: {body}");
+        assert_eq!(error_code(&body), "not_found", "{method} {path}");
+        assert_eq!(
+            headers
+                .get(header::CONTENT_TYPE)
+                .and_then(|v| v.to_str().ok()),
+            Some("application/json"),
+            "{method} {path}"
+        );
+    }
+}
+
+/// `TestInternalErrorsDoNotLeak`.
+#[tokio::test]
+async fn internal_errors_do_not_leak() {
+    let env = new_env().await;
+    env.app.db.close().await;
+    let (status, body, _) = env.call(Method::GET, "/api/v1/libraries", None).await;
+    assert_eq!(status, 500, "{body}");
+    assert_eq!(error_code(&body), "internal");
+    assert_eq!(str_at(&body, &["error", "message"]), "internal error");
+    let logs = env.logs.captured();
+    assert!(
+        logs.contains("database is closed") || logs.contains("closed"),
+        "the cause was not logged:\n{logs}"
+    );
+}
+
+/// `TestRecovererTurnsPanicsIntoJSON`.
+#[tokio::test]
+async fn recoverer_turns_panics_into_json() {
+    let logs = Arc::new(TestLog::default());
+    let router = axum::routing::Router::new()
+        .fallback(|| async {
+            panic!("boom");
+        })
+        .layer(axum::middleware::from_fn_with_state(
+            Arc::new(TestRequestLog {
+                log: Arc::clone(&logs),
+            }) as Arc<dyn RequestLog>,
+            super::recoverer,
+        ));
+    let request = Request::builder()
+        .uri("/api/v1/x")
+        .body(Body::empty())
+        .expect("request");
+    let response = router.oneshot(request).await.expect("response");
+    assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+    let body = response
+        .into_body()
+        .collect()
+        .await
+        .expect("body")
+        .to_bytes();
+    let text = String::from_utf8_lossy(&body);
+    assert!(text.contains("\"internal\""), "{text}");
+    assert!(!text.contains("boom"), "{text}");
+    assert!(
+        logs.captured().contains("boom"),
+        "the panic was not logged: {}",
+        logs.captured()
+    );
+}
+
+/// `TestAccessLogCoversAPIRequestsOnly`.
+#[tokio::test]
+async fn access_log_covers_api_requests_only() {
+    let env = new_env().await;
+    env.call(Method::GET, "/api/v1/libraries", None).await;
+    let logs = env.logs.captured();
+    assert!(
+        logs.contains("path=/api/v1/libraries") && logs.contains("status=200"),
+        "API request not logged:\n{logs}"
+    );
+    assert!(
+        !logs.contains("/video/"),
+        "a media request was logged:\n{logs}"
+    );
+}
+
+/// `TestConfigEndpoint`.
+#[tokio::test]
+async fn config_endpoint() {
+    let env = new_env().await;
+    let (status, body, _) = env.call(Method::GET, "/api/v1/admin/config", None).await;
+    assert_eq!(status, 200, "{body}");
+    let items = body["items"].as_array().expect("config items");
+    assert!(!items.is_empty());
+
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"MOSS_PLAYBACK_LINK_TTL": "1h"})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        env.app.playback_link_ttl(),
+        crate::gotime::HOUR,
+        "the playback ttl did not apply live"
+    );
+
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(json!({"MOSS_PLAYBACK_LINK_TTL": null})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(
+        env.app.playback_link_ttl(),
+        config::DEFAULT_PLAYBACK_LINK_TTL,
+        "the ttl after a reset"
+    );
+}
+
+/// `TestUserAdminIsAdminOnly`.
+#[tokio::test]
+async fn user_admin_is_admin_only() {
+    let mut env = new_env().await;
+    let plain = env.sign_in("plain", false).await;
+    let (status, body, _) = env
+        .call_with(Some(&plain), Method::GET, "/api/v1/admin/users", None)
+        .await;
+    assert_eq!(status, 403, "{body}");
+    assert_eq!(error_code(&body), "forbidden");
+    let (status, _, _) = env
+        .call_with(None, Method::GET, "/api/v1/admin/users", None)
+        .await;
+    assert_eq!(status, 401);
+}
+
+/// `TestAccessRoutesAreAdminOnly`.
+#[tokio::test]
+async fn access_routes_are_admin_only() {
+    let mut env = new_env().await;
+    let plain = env.sign_in("plain", false).await;
+    for (method, path) in [
+        (Method::GET, "/api/v1/admin/roles"),
+        (Method::POST, "/api/v1/admin/roles"),
+        (Method::GET, "/api/v1/admin/users/x/roles"),
+        (Method::GET, "/api/v1/admin/libraries/x/access"),
+    ] {
+        let (status, _, _) = env
+            .call_with(Some(&plain), method.clone(), path, Some(json!({})))
+            .await;
+        assert_eq!(status, 403, "{method} {path} as a non-admin");
+    }
+}
+
+/// `TestUserAdminEndpoints`.
+#[tokio::test]
+async fn user_admin_endpoints() {
+    let env = new_env().await;
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(json!({
+                "username": "bob", "display_name": "Bob",
+                "password": "correct horse battery",
+            })),
+        )
+        .await;
+    assert_eq!(status, 201, "{body}");
+    assert_eq!(str_at(&body, &["username"]), "bob");
+    assert!(
+        body.get("password").is_none() && !str_at(&body, &["id"]).contains('$'),
+        "response leaks credentials: {body}"
+    );
+    let id = str_at(&body, &["id"]).to_string();
+
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(json!({"username": "bob", "password": "correct horse battery"})),
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (409, "username_taken"));
+
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/admin/users",
+            Some(json!({"username": "Bad Name", "password": "correct horse battery"})),
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (400, "invalid_user"));
+    assert_eq!(str_at(&body, &["error", "details", "field"]), "username");
+
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/users/{id}"),
+            Some(json!({"display_name": "Robert", "is_admin": true})),
+        )
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(str_at(&body, &["display_name"]), "Robert");
+    assert_eq!(body["is_admin"], json!(true));
+
+    let (status, _, _) = env
+        .call(Method::GET, "/api/v1/admin/users/nope", None)
+        .await;
+    assert_eq!(status, 404);
+
+    // Pagination: admin, bob.
+    let (status, body, _) = env
+        .call(Method::GET, "/api/v1/admin/users?limit=1", None)
+        .await;
+    let items = body["items"].as_array().cloned().unwrap_or_default();
+    let cursor = str_at(&body, &["next_cursor"]).to_string();
+    assert_eq!((status, items.len()), (200, 1), "{body}");
+    assert!(!cursor.is_empty(), "{body}");
+
+    let (status, body, _) = env
+        .call(
+            Method::GET,
+            &format!("/api/v1/admin/users?limit=1&cursor={cursor}"),
+            None,
+        )
+        .await;
+    let items = body["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!((status, items.len()), (200, 1), "{body}");
+    assert_eq!(
+        items[0]["username"].as_str(),
+        Some("bob"),
+        "the second page: {body}"
+    );
+
+    let (status, _, _) = env
+        .call(Method::GET, "/api/v1/admin/users?cursor=!!", None)
+        .await;
+    assert_eq!(status, 400);
+}
+
+/// `TestLastAdminAndSessionRevocation`.
+#[tokio::test]
+async fn last_admin_and_session_revocation() {
+    let mut env = new_env().await;
+    let (_, list, _) = env.call(Method::GET, "/api/v1/admin/users", None).await;
+    let admin_id = str_at(&list["items"][0], &["id"]).to_string();
+
+    for patch in [json!({"is_admin": false}), json!({"disabled": true})] {
+        let (status, body, _) = env
+            .call(
+                Method::PATCH,
+                &format!("/api/v1/admin/users/{admin_id}"),
+                Some(patch.clone()),
+            )
+            .await;
+        assert_eq!(
+            (status, error_code(&body)),
+            (409, "last_admin"),
+            "patch {patch}: {body}"
+        );
+    }
+
+    let victim = env.sign_in("victim", false).await;
+    let (_, body, _) = env
+        .call(Method::GET, "/api/v1/admin/users?limit=200", None)
+        .await;
+    let victim_id = body["items"]
+        .as_array()
+        .and_then(|items| {
+            items
+                .iter()
+                .find(|item| item["username"] == json!("victim"))
+                .and_then(|item| item["id"].as_str().map(str::to_string))
+        })
+        .expect("victim in the list");
+    let (status, _, _) = env
+        .call_with(Some(&victim), Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(status, 200);
+    let (status, _, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/users/{victim_id}"),
+            Some(json!({"disabled": true})),
+        )
+        .await;
+    assert_eq!(status, 200);
+    let (status, _, _) = env
+        .call_with(Some(&victim), Method::GET, "/api/v1/auth/me", None)
+        .await;
+    assert_eq!(status, 401, "a disabled user is still signed in");
+}
+
+/// `TestRoleCRUD`.
+#[tokio::test]
+async fn role_crud() {
+    let env = new_env().await;
+    let id = env.new_role("family").await;
+
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/admin/roles",
+            Some(json!({"name": "family"})),
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (409, "role_name_taken"));
+    let (status, body, _) = env
+        .call(
+            Method::POST,
+            "/api/v1/admin/roles",
+            Some(json!({"name": "Not Valid"})),
+        )
+        .await;
+    assert_eq!((status, error_code(&body)), (400, "invalid_role"));
+    let other = env.new_role("guests").await;
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/roles/{other}"),
+            Some(json!({"name": "family"})),
+        )
+        .await;
+    assert_eq!(status, 409, "rename onto a taken name: {body}");
+    let (status, _, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/roles/{id}"),
+            Some(json!({"name": "family"})),
+        )
+        .await;
+    assert_eq!(status, 200, "rename to its own name");
+    let (status, body, _) = env
+        .call(
+            Method::PATCH,
+            &format!("/api/v1/admin/roles/{id}"),
+            Some(json!({"name": "kin"})),
+        )
+        .await;
+    assert_eq!((status, str_at(&body, &["name"])), (200, "kin"));
+    let (status, _, _) = env
+        .call(
+            Method::PATCH,
+            "/api/v1/admin/roles/nope",
+            Some(json!({"name": "x"})),
+        )
+        .await;
+    assert_eq!(status, 404);
+
+    let (_, list, _) = env.call(Method::GET, "/api/v1/admin/roles", None).await;
+    let items = list["items"].as_array().cloned().unwrap_or_default();
+    assert_eq!(items.len(), 2, "{list}");
+    assert_eq!(items[0]["name"].as_str(), Some("guests"));
+
+    let (status, _, _) = env
+        .call(Method::DELETE, &format!("/api/v1/admin/roles/{id}"), None)
+        .await;
+    assert_eq!(status, 204);
+    let (status, _, _) = env
+        .call(Method::DELETE, &format!("/api/v1/admin/roles/{id}"), None)
+        .await;
+    assert_eq!(status, 404);
+}
+
+/// `TestUserRolesReplaceSemantics`.
+#[tokio::test]
+async fn user_roles_replace_semantics() {
+    let mut env = new_env().await;
+    env.sign_in("carol", false).await;
+    let uid = env.user_id("carol").await;
+    let a = env.new_role("a").await;
+    let b = env.new_role("b").await;
+    let path = format!("/api/v1/admin/users/{uid}/roles");
+
+    let (status, body, _) = env
+        .call(Method::PUT, &path, Some(json!({"role_ids": [a, b, a]})))
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(strs(&body, "role_ids").len(), 2, "{body}");
+
+    let (_, body, _) = env
+        .call(Method::PUT, &path, Some(json!({"role_ids": [b]})))
+        .await;
+    assert_eq!(strs(&body, "role_ids"), vec![b.clone()]);
+
+    let (status, _, _) = env
+        .call(Method::PUT, &path, Some(json!({"role_ids": [a, "ghost"]})))
+        .await;
+    assert_eq!(status, 404);
+    let (_, body, _) = env.call(Method::GET, &path, None).await;
+    assert_eq!(strs(&body, "role_ids"), vec![b.clone()]);
+
+    let (status, _, _) = env
+        .call(
+            Method::PUT,
+            "/api/v1/admin/users/ghost/roles",
+            Some(json!({"role_ids": []})),
+        )
+        .await;
+    assert_eq!(status, 404);
+    let (status, body, _) = env.call(Method::PUT, &path, Some(json!({}))).await;
+    assert_eq!((status, error_code(&body)), (400, "invalid_access"));
+    let (_, body, _) = env
+        .call(Method::PUT, &path, Some(json!({"role_ids": []})))
+        .await;
+    assert!(strs(&body, "role_ids").is_empty());
+}
+
+// --- jobs and the dashboard -------------------------------------------
+
+impl Env {
+    /// Polls `path` until its `state` is `want`.
+    pub(crate) async fn wait_state(&self, path: &str, want: &str) -> Value {
+        let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+        loop {
+            let (status, job, _) = self.call(Method::GET, path, None).await;
+            if status == 200 && str_at(&job, &["state"]) == want {
+                return job;
+            }
+            assert!(
+                std::time::Instant::now() < deadline,
+                "GET {path}: state {:?} after 5s, want {want:?} (status {status})",
+                str_at(&job, &["state"])
+            );
+            tokio::time::sleep(std::time::Duration::from_millis(3)).await;
+        }
+    }
+}
+
+/// `TestJobRoutesNeedAnAdministrator`.
+#[tokio::test]
+async fn job_routes_need_an_administrator() {
+    let mut env = new_env().await;
+    let user = env.sign_in("viewer", false).await;
+    for (method, path) in [
+        (Method::GET, "/api/v1/jobs"),
+        (Method::GET, "/api/v1/jobs/x"),
+        (Method::GET, "/api/v1/jobs/x/logs"),
+        (Method::GET, "/api/v1/jobs/x/tasks"),
+        (Method::POST, "/api/v1/jobs/x/cancel"),
+        (Method::POST, "/api/v1/jobs/x/pause"),
+        (Method::POST, "/api/v1/jobs/x/resume"),
+        (Method::POST, "/api/v1/jobs/x/promote"),
+        (Method::GET, "/api/v1/tasks/x"),
+        (Method::POST, "/api/v1/tasks/x/retry"),
+        (Method::GET, "/api/v1/admin/queue"),
+        (Method::GET, "/api/v1/admin/queue/logs/stream"),
+        (Method::POST, "/api/v1/admin/search/reindex"),
+        (Method::POST, "/api/v1/libraries/x/scan"),
+        (Method::GET, "/api/v1/libraries/x/scan"),
+        (Method::POST, "/api/v1/libraries/x/metadata/refresh"),
+        (Method::GET, "/api/v1/libraries/x/metadata/refresh"),
+        (Method::POST, "/api/v1/metadata/x/refresh"),
+        (Method::GET, "/api/v1/libraries/x/files"),
+    ] {
+        let (status, body, _) = env.call_with(None, method.clone(), path, None).await;
+        assert_eq!(status, 401, "{method} {path} without a session");
+        assert_eq!(error_code(&body), "unauthenticated", "{method} {path}");
+        let (status, body, _) = env.call_with(Some(&user), method.clone(), path, None).await;
+        assert_eq!(status, 403, "{method} {path} as a user: {body}");
+        assert_eq!(error_code(&body), "forbidden", "{method} {path}");
+    }
+}
+
+/// `TestScanJobIsListedOnTheDashboard`.
+#[tokio::test]
+async fn scan_job_is_listed_on_the_dashboard() {
+    let env = new_env().await;
+    let (library, _) = env.new_library(&["Tiny Film (2020).mkv"]).await;
+    let (status, _, _) = env
+        .call(
+            Method::POST,
+            &format!("/api/v1/libraries/{library}/scan"),
+            None,
+        )
+        .await;
+    assert_eq!(status, 202);
+    env.wait_state(&format!("/api/v1/libraries/{library}/scan"), "completed")
+        .await;
+    let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
+    loop {
+        let (_, dash, _) = env
+            .call(Method::GET, "/api/v1/admin/dashboard?jobs=10", None)
+            .await;
+        let jobs = &dash["jobs"];
+        let recent = jobs["recent"].as_array().cloned().unwrap_or_default();
+        let found = recent.iter().any(|job| {
+            job["kind"] == json!("scan")
+                && job["state"] == json!("completed")
+                && num_at(jobs, &["running"]) == 0.0
+                && num_at(jobs, &["queued"]) == 0.0
+        });
+        if found {
+            return;
+        }
+        assert!(
+            std::time::Instant::now() < deadline,
+            "dashboard jobs = {jobs}, want the finished scan"
+        );
+        tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+    }
+}
+
+/// `TestWebAppLeavesTheAPIAlone`.
+#[tokio::test]
+async fn web_app_leaves_the_api_alone() {
+    let web = std::env::temp_dir().join(format!(
+        "moss-webapp-api-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .map(|d| d.subsec_nanos())
+            .unwrap_or(0)
+    ));
+    std::fs::create_dir_all(web.join("assets")).expect("web dir");
+    std::fs::write(web.join("index.html"), "<!doctype html>").expect("index");
+    let env = new_env_with(|cfg| {
+        cfg.web_dir = web.to_string_lossy().into_owned();
+    })
+    .await;
+    let (status, body, _) = env
+        .call_with(None, Method::GET, "/api/v1/server", None)
+        .await;
+    assert_eq!(status, 200, "{body}");
+    assert_eq!(str_at(&body, &["spec_version"]), SPEC_VERSION);
+    let (status, body, _) = env.call_with(None, Method::GET, "/api/v1/nope", None).await;
+    assert_eq!(status, 404, "unknown API path: {body}");
+    assert_eq!(error_code(&body), "not_found");
+}
+
+// --- the job route contract -------------------------------------------
+
+/// The documented responses of one operation, from `api/openapi.yaml`.
+fn documented_statuses(spec: &serde_yaml::Value, operation: &str) -> Vec<String> {
+    let (method, path) = operation.split_once(' ').expect("METHOD /path");
+    let method = method.to_lowercase();
+    let responses = spec["paths"][path][method.as_str()]["responses"]
+        .as_mapping()
+        .cloned()
+        .unwrap_or_default();
+    responses
+        .keys()
+        .filter_map(|key| key.as_str().map(str::to_string))
+        .collect()
+}
+
+impl Env {
+    /// One request that must answer a status the spec documents for its
+    /// operation, as Go's `contractCall` checked.
+    pub(crate) async fn contract_call(
+        &self,
+        spec: &serde_yaml::Value,
+        operation: &str,
+        path: &str,
+        body: Option<Value>,
+        want: u16,
+    ) -> Value {
+        // The operation's method comes from the spec key.
+        let (method, _) = operation.split_once(' ').expect("METHOD /path");
+        let method = match method {
+            "POST" => Method::POST,
+            "PATCH" => Method::PATCH,
+            _ => Method::GET,
+        };
+        let (status, response, _) = self.call(method, path, body).await;
+        let documented = documented_statuses(spec, operation);
+        assert!(
+            documented.iter().any(|code| code == &status.to_string()),
+            "{operation}: status {status} is not documented ({documented:?}): {response}"
+        );
+        assert_eq!(status, want, "{operation} {path}: {response}");
+        response
+    }
+}
+
+/// `TestContractJobRoutesMatchTheSpec`.
+#[tokio::test]
+async fn contract_job_routes_match_the_spec() {
+    let raw = std::fs::read_to_string(super::tests::SPEC_PATH).expect("read spec");
+    let spec: serde_yaml::Value = serde_yaml::from_str(&raw).expect("parse spec");
+    let env = new_env().await;
+    let (library, _) = env.new_library(&["Tiny Film (2020).mkv"]).await;
+
+    let scan = env
+        .contract_call(
+            &spec,
+            "POST /api/v1/libraries/{id}/scan",
+            &format!("/api/v1/libraries/{library}/scan"),
+            None,
+            202,
+        )
+        .await;
+    assert!(scan.get("promoted").is_some(), "scan job = {scan}");
+    assert_eq!(str_at(&scan, &["priority"]), "requested");
+    assert!(scan.get("tasks").is_some(), "scan job = {scan}");
+    let job_path = format!("/api/v1/jobs/{}", str_at(&scan, &["id"]));
+    let done = env
+        .wait_state(&format!("/api/v1/libraries/{library}/scan"), "completed")
+        .await;
+    assert_eq!(str_at(&done, &["id"]), str_at(&scan, &["id"]));
+    env.contract_call(
+        &spec,
+        "GET /api/v1/libraries/{id}/scan",
+        &format!("/api/v1/libraries/{library}/scan"),
+        None,
+        200,
+    )
+    .await;
+    env.contract_call(&spec, "GET /api/v1/jobs/{id}", &job_path, None, 200)
+        .await;
+    let list = env
+        .contract_call(
+            &spec,
+            "GET /api/v1/jobs",
+            "/api/v1/jobs?state=completed",
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        list["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "jobs = {list}"
+    );
+    let logs = env
+        .contract_call(
+            &spec,
+            "GET /api/v1/jobs/{id}/logs",
+            &format!("{job_path}/logs"),
+            None,
+            200,
+        )
+        .await;
+    assert!(
+        logs["items"]
+            .as_array()
+            .is_some_and(|items| !items.is_empty()),
+        "a finished scan has no stored log lines: {logs}"
+    );
+    env.contract_call(
+        &spec,
+        "GET /api/v1/jobs/{id}/tasks",
+        &format!("{job_path}/tasks"),
+        None,
+        200,
+    )
+    .await;
+    env.contract_call(
+        &spec,
+        "GET /api/v1/jobs/{id}/tasks",
+        "/api/v1/jobs/nope/tasks",
+        None,
+        404,
+    )
+    .await;
+    for action in ["promote", "cancel", "pause", "resume"] {
+        let operation = match action {
+            "promote" => "POST /api/v1/jobs/{id}/promote",
+            "cancel" => "POST /api/v1/jobs/{id}/cancel",
+            "pause" => "POST /api/v1/jobs/{id}/pause",
+            _ => "POST /api/v1/jobs/{id}/resume",
+        };
+        env.contract_call(&spec, operation, &format!("{job_path}/{action}"), None, 409)
+            .await;
+    }
+}

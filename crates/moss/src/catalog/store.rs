@@ -1,0 +1,2377 @@
+//! The catalog store: SQL for libraries, titles, files, tracks, images and
+//! counts. SQL strings are copied verbatim from the Go code, including the ones
+//! built at run time.
+
+use std::sync::Arc;
+
+use super::*;
+use crate::gotime::Timestamp;
+use crate::platform::db::{self, Db, DbRef, Tx};
+
+const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at, auto_metadata";
+
+const MOVIE_COLS: &str = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
+    original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, \
+    content_rating, adult, ratings, genres, keywords, production_companies, production_countries, \
+    spoken_languages, collection_name, locked_fields, metadata_updated_at";
+
+const MOVIE_SELECT_COLS: &str = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
+    original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, \
+    content_rating, adult, ratings, genres, keywords, production_companies, production_countries, \
+    spoken_languages, collection_name, locked_fields, metadata_updated_at, collection_id, metadata_id";
+
+const SERIES_COLS: &str =
+    "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
+    original_title, original_language, first_air_date, status, overview, tagline, homepage, \
+    content_rating, adult, ratings, genres, keywords, production_companies, production_countries, \
+    spoken_languages, networks, locked_fields, metadata_updated_at";
+
+const SERIES_SELECT_COLS: &str =
+    "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
+    original_title, original_language, first_air_date, status, overview, tagline, homepage, \
+    content_rating, adult, ratings, genres, keywords, production_companies, production_countries, \
+    spoken_languages, networks, locked_fields, metadata_updated_at, metadata_id";
+
+const SEASON_COLS: &str = "id, series_id, number, title, overview, air_date, added_at, updated_at";
+
+const EPISODE_COLS: &str = "id, season_id, series_id, number, absolute_number, title, overview, \
+    air_date, runtime_s, match_status, locked_fields, metadata_updated_at, added_at, updated_at";
+
+pub(crate) const FILE_COLS: &str =
+    "id, owner_kind, owner_id, library_id, rel_path, size, mtime_ms, version, \
+    edition, container, duration_ms, media_info, probed_at, added_at, removed_at";
+
+const COLLECTION_COLS: &str = "c.id, c.library_id, c.provider, c.provider_id, c.name, c.overview, c.poster_url, c.backdrop_url, \
+    (SELECT COUNT(*) FROM movies m WHERE m.collection_id = c.id)";
+
+const SHORTCUT_COLS: &str = "id, user_id, name, filter, pinned, position, created_at, updated_at";
+
+/// Reads and writes the catalog tables.
+#[derive(Clone)]
+pub struct Store {
+    pub(crate) db: Db,
+    pub(crate) index: Option<Arc<dyn Indexer>>,
+    clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>,
+}
+
+impl Store {
+    /// A store over `db`.
+    pub fn new(db: Db) -> Store {
+        Store {
+            db,
+            index: None,
+            clock: None,
+        }
+    }
+
+    /// Replaces the wall clock, as Go's unexported `Store.now` field let its
+    /// tests. `None` goes back to the system clock. Callers that need written
+    /// rows to order by `added_at` use a clock that moves on every call.
+    pub fn set_clock(&mut self, clock: Option<Arc<dyn Fn() -> i64 + Send + Sync>>) {
+        self.clock = clock;
+    }
+
+    /// The database, for callers that need a read this store does not offer.
+    pub fn db(&self) -> &Db {
+        &self.db
+    }
+
+    /// Makes the store keep `index` up to date on every catalog write. `None`
+    /// turns that off.
+    pub fn set_indexer(&mut self, index: Option<Arc<dyn Indexer>>) {
+        self.index = index;
+    }
+
+    pub(crate) fn q(&self, query: &str) -> String {
+        self.db.rebind(query)
+    }
+
+    /// `sort_title` as ORDER BY and cursor comparisons need it. Postgres sorts
+    /// text by the locale collation; `COLLATE "C"` gives byte order, as SQLite
+    /// has.
+    fn sort_col(&self) -> &'static str {
+        if self.db.is_postgres() {
+            r#"sort_title COLLATE "C""#
+        } else {
+            "sort_title"
+        }
+    }
+
+    pub(crate) async fn reindex(&self, tx: &mut Tx, refs: &[IndexRef]) -> Result<()> {
+        let Some(index) = &self.index else {
+            return Ok(());
+        };
+        if refs.is_empty() {
+            return Ok(());
+        }
+        index.reindex(tx, refs).await
+    }
+
+    fn index_refs(&self, refs: &[IndexRef]) -> Vec<IndexRef> {
+        refs.to_vec()
+    }
+
+    /// Runs `f` in a transaction and reindexes `refs` before committing. The
+    /// closure form Go used becomes explicit transaction code at each call
+    /// site; this helper is for the simple cases.
+    async fn commit_with(&self, mut tx: Tx, refs: &[IndexRef]) -> Result<()> {
+        self.reindex(&mut tx, refs).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    pub(crate) async fn touch_library(&self, tx: &mut Tx, library_id: &str) -> Result<()> {
+        const TOUCH: &str = "updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END";
+        let now = self.now();
+        tx.execute(
+            tx.query(&format!("UPDATE libraries SET {TOUCH} WHERE id = ?"))
+                .bind(now)
+                .bind(now)
+                .bind(library_id.to_string()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// Moves the stamp of the library that holds row `id` of `table`.
+    pub(crate) async fn touch_row_library(&self, tx: &mut Tx, table: &str, id: &str) -> Result<()> {
+        const TOUCH: &str = "updated_at = CASE WHEN updated_at >= ? THEN updated_at + 1 ELSE ? END";
+        let now = self.now();
+        tx.execute(
+            tx.query(&format!(
+                "UPDATE libraries SET {TOUCH} WHERE id = (SELECT library_id FROM {table} WHERE id = ?)"
+            ))
+            .bind(now)
+            .bind(now)
+            .bind(id.to_string()),
+        )
+        .await?;
+        Ok(())
+    }
+
+    /// The current time, in milliseconds.
+    pub(crate) fn now(&self) -> i64 {
+        match &self.clock {
+            Some(clock) => clock(),
+            None => Timestamp::now().0,
+        }
+    }
+
+    // --- libraries -----------------------------------------------------
+
+    /// Inserts `library`, filling id, storage type and creation time.
+    pub async fn create_library(&self, library: &mut Library) -> Result<()> {
+        if library.id.is_empty() {
+            library.id = new_id();
+        }
+        if library.storage_type.is_empty() {
+            library.storage_type = "local".to_string();
+        }
+        library.created_at = Timestamp(self.now());
+        library.auto_metadata = true;
+        let refs = self.index_refs(&[IndexRef {
+            kind: INDEX_LIBRARY.to_string(),
+            id: library.id.clone(),
+            tree: false,
+        }]);
+        let mut tx = self.db.begin().await?;
+        tx.execute(
+            tx.query(
+                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at, auto_metadata) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, 1)",
+            )
+            .bind(library.id.clone())
+            .bind(library.name.clone())
+            .bind(library.kind.clone())
+            .bind(library.storage_type.clone())
+            .bind(library.root_path.clone())
+            .bind(library.scan_interval_s)
+            .bind(ms_or_null(library.last_scan_at))
+            .bind(library.created_at.0),
+        )
+        .await?;
+        self.commit_with(tx, &refs).await
+    }
+
+    /// The library with `id`, or [`Error::NotFound`].
+    pub async fn get_library(&self, id: &str) -> Result<Library> {
+        let mut db = DbRef::Db(&self.db);
+        self.get_library_on(&mut db, id).await
+    }
+
+    /// As [`Self::get_library`], on one held connection.
+    pub(crate) async fn get_library_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Library> {
+        let query = format!("SELECT {LIBRARY_COLS} FROM libraries WHERE id = ?");
+        let row = db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => scan_library(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Every library ordered by name.
+    pub async fn list_libraries(&self) -> Result<Vec<Library>> {
+        let rows = self
+            .db
+            .query(&format!(
+                "SELECT {LIBRARY_COLS} FROM libraries ORDER BY name"
+            ))
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_library).collect()
+    }
+
+    /// Records a scan of `id` at `at`.
+    pub async fn touch_scan(&self, id: &str, at: Timestamp) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        tx.execute(
+            tx.query("UPDATE libraries SET last_scan_at = ? WHERE id = ?")
+                .bind(at.0)
+                .bind(id.to_string()),
+        )
+        .await?;
+        self.touch_library(&mut tx, id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Applies `patch` to library `id` and returns the updated row.
+    pub async fn update_library(&self, id: &str, patch: &LibraryPatch) -> Result<Library> {
+        let mut sets: Vec<&str> = Vec::new();
+        let mut args: Vec<db::Value> = Vec::new();
+        if let Some(name) = &patch.name {
+            sets.push("name = ?");
+            args.push(name.clone().into());
+        }
+        if let Some(interval) = patch.scan_interval_s {
+            sets.push("scan_interval_s = ?");
+            args.push(interval.into());
+        }
+        if let Some(auto) = patch.auto_metadata {
+            sets.push("auto_metadata = ?");
+            // The column is an INTEGER 0/1, as Go wrote it.
+            args.push(db::Value::I64(i64::from(auto)));
+        }
+        if !sets.is_empty() {
+            let query = format!("UPDATE libraries SET {} WHERE id = ?", sets.join(", "));
+            let refs = self.index_refs(&[IndexRef {
+                kind: INDEX_LIBRARY.to_string(),
+                id: id.to_string(),
+                tree: false,
+            }]);
+            let mut tx = self.db.begin().await?;
+            let mut q = tx.query(&query);
+            for arg in args {
+                q = q.bind(arg);
+            }
+            tx.execute(q.bind(id.to_string())).await?;
+            self.touch_library(&mut tx, id).await?;
+            self.commit_with(tx, &refs).await?;
+        }
+        self.get_library(id).await
+    }
+
+    /// Permanently deletes library `id` with everything it owns.
+    pub async fn delete_library(&self, id: &str) -> Result<DeletedLibrary> {
+        let mut tx = self.db.begin().await?;
+        let exists = tx
+            .fetch_optional(
+                tx.query("SELECT 1 FROM libraries WHERE id = ?")
+                    .bind(id.to_string()),
+            )
+            .await?;
+        if exists.is_none() {
+            return Err(Error::NotFound);
+        }
+        let mut out = DeletedLibrary::default();
+        let rows = tx
+            .fetch_all(
+                tx.query("SELECT id, rel_path FROM video_files WHERE library_id = ?")
+                    .bind(id.to_string()),
+            )
+            .await?;
+        for row in &rows {
+            out.file_ids.push(row.get("id")?);
+            out.file_paths.push(row.get("rel_path")?);
+        }
+
+        let mut image_paths = Vec::new();
+        let rows = tx
+            .fetch_all(
+                tx.query(
+                    "SELECT file_path FROM images WHERE owner_kind = ? \
+                     AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)",
+                )
+                .bind(OWNER_MOVIE)
+                .bind(id.to_string()),
+            )
+            .await?;
+        for row in &rows {
+            image_paths.push(row.get::<String>("file_path")?);
+        }
+        for statement in [
+            "DELETE FROM credits WHERE owner_kind = ? AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)",
+            "DELETE FROM external_ids WHERE owner_kind = ? AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)",
+            "DELETE FROM images WHERE owner_kind = ? AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)",
+            "DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id IN (SELECT id FROM movies WHERE library_id = ?)",
+        ] {
+            tx.execute(tx.query(statement).bind(OWNER_MOVIE).bind(id.to_string()))
+                .await?;
+        }
+        let levels: [(&str, &str, bool); 3] = [
+            (OWNER_SERIES, "SELECT id FROM series WHERE library_id = ?", false),
+            (
+                OWNER_SEASON,
+                "SELECT id FROM seasons WHERE series_id IN (SELECT id FROM series WHERE library_id = ?)",
+                false,
+            ),
+            (
+                OWNER_EPISODE,
+                "SELECT id FROM episodes WHERE series_id IN (SELECT id FROM series WHERE library_id = ?)",
+                true,
+            ),
+        ];
+        for (owner_kind, owners, watch) in levels {
+            let rows = tx
+                .fetch_all(
+                    tx.query(&format!(
+                        "SELECT file_path FROM images WHERE owner_kind = ? AND owner_id IN ({owners})"
+                    ))
+                    .bind(owner_kind)
+                    .bind(id.to_string()),
+                )
+                .await?;
+            for row in &rows {
+                image_paths.push(row.get::<String>("file_path")?);
+            }
+            let mut statements = [
+                format!("DELETE FROM credits WHERE owner_kind = ? AND owner_id IN ({owners})"),
+                format!("DELETE FROM external_ids WHERE owner_kind = ? AND owner_id IN ({owners})"),
+                format!("DELETE FROM images WHERE owner_kind = ? AND owner_id IN ({owners})"),
+            ]
+            .to_vec();
+            if watch {
+                statements.push(format!(
+                    "DELETE FROM watch_progress WHERE owner_kind = ? AND owner_id IN ({owners})"
+                ));
+            }
+            for statement in statements {
+                tx.execute(tx.query(&statement).bind(owner_kind).bind(id.to_string()))
+                    .await?;
+            }
+        }
+        tx.execute(
+            tx.query("DELETE FROM video_files WHERE library_id = ?")
+                .bind(id.to_string()),
+        )
+        .await?;
+        tx.execute(
+            tx.query("DELETE FROM movies WHERE library_id = ?")
+                .bind(id.to_string()),
+        )
+        .await?;
+        tx.execute(
+            tx.query("DELETE FROM access_grants WHERE scope_type = 'library' AND scope_id = ?")
+                .bind(id.to_string()),
+        )
+        .await?;
+        tx.execute(
+            tx.query("DELETE FROM libraries WHERE id = ?")
+                .bind(id.to_string()),
+        )
+        .await?;
+        if let Some(index) = &self.index {
+            index.drop_library(&mut tx, id).await?;
+        }
+        tx.commit().await?;
+        out.image_paths = image_paths;
+        Ok(out)
+    }
+
+    // --- movies --------------------------------------------------------
+
+    /// Inserts `movie`, filling id, match status and the timestamps.
+    pub async fn create_movie(&self, movie: &mut Movie) -> Result<()> {
+        if movie.id.is_empty() {
+            movie.id = new_id();
+        }
+        if movie.match_status.is_empty() {
+            movie.match_status = MATCH_UNMATCHED.to_string();
+        }
+        movie.added_at = Timestamp(self.now());
+        movie.updated_at = movie.added_at;
+        let refs = self.index_refs(&[IndexRef {
+            kind: OWNER_MOVIE.to_string(),
+            id: movie.id.clone(),
+            tree: false,
+        }]);
+        let mut tx = self.db.begin().await?;
+        let insert = format!(
+            "INSERT INTO movies ({MOVIE_COLS}, rating) VALUES ({})",
+            placeholders(28)
+        );
+        tx.execute(
+            tx.query(&insert)
+                .bind(movie.id.clone())
+                .bind(movie.library_id.clone())
+                .bind(movie.title.clone())
+                .bind(movie.sort_title.clone())
+                .bind(int_or_null(movie.year))
+                .bind(movie.match_status.clone())
+                .bind(movie.added_at.0)
+                .bind(movie.updated_at.0)
+                .bind(str_or_null(&movie.original_title))
+                .bind(str_or_null(&movie.original_language))
+                .bind(str_or_null(&movie.release_date))
+                .bind(int_or_null(movie.runtime_s))
+                .bind(str_or_null(&movie.status))
+                .bind(str_or_null(&movie.overview))
+                .bind(str_or_null(&movie.tagline))
+                .bind(str_or_null(&movie.homepage))
+                .bind(str_or_null(&movie.content_rating))
+                .bind(movie.adult)
+                .bind(str_or_null(&movie.ratings))
+                .bind(list_json(&movie.genres))
+                .bind(list_json(&movie.keywords))
+                .bind(list_json(&movie.production_companies))
+                .bind(list_json(&movie.production_countries))
+                .bind(list_json(&movie.spoken_languages))
+                .bind(str_or_null(&movie.collection_name))
+                .bind(list_json(&movie.locked_fields))
+                .bind(ms_or_null(movie.metadata_updated_at))
+                .bind(rating_score(&movie.ratings)),
+        )
+        .await?;
+        self.touch_library(&mut tx, &movie.library_id).await?;
+        self.commit_with(tx, &refs).await
+    }
+
+    /// The movie with `id`, or [`Error::NotFound`].
+    pub async fn get_movie(&self, id: &str) -> Result<Movie> {
+        let mut db = DbRef::Db(&self.db);
+        self.get_movie_on(&mut db, id).await
+    }
+
+    /// As [`Self::get_movie`], on one held connection.
+    pub(crate) async fn get_movie_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Movie> {
+        let query = format!("SELECT {MOVIE_SELECT_COLS} FROM movies WHERE id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => scan_movie(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The oldest movie in the library with the same title and year; year 0
+    /// matches movies without a year.
+    pub async fn find_movie(&self, library_id: &str, title: &str, year: i64) -> Result<Movie> {
+        let mut query = format!(
+            "SELECT {MOVIE_SELECT_COLS} FROM movies WHERE library_id = ? AND LOWER(title) = LOWER(?)"
+        );
+        if year == 0 {
+            query.push_str(" AND year IS NULL");
+        } else {
+            query.push_str(" AND year = ?");
+        }
+        query.push_str(" ORDER BY added_at, id LIMIT 1");
+        let mut q = self
+            .db
+            .query(&query)
+            .bind(library_id.to_string())
+            .bind(title.to_string());
+        if year != 0 {
+            q = q.bind(year);
+        }
+        let row = q.fetch_optional(&self.db).await?;
+        match row {
+            Some(row) => scan_movie(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The library that holds the movie, series, season or episode `owner_id`.
+    pub async fn owner_library_id(&self, owner_kind: &str, owner_id: &str) -> Result<String> {
+        let mut db = DbRef::Db(&self.db);
+        self.owner_library_id_on(&mut db, owner_kind, owner_id)
+            .await
+    }
+
+    /// As [`Self::owner_library_id`], on one held connection.
+    pub(crate) async fn owner_library_id_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<String> {
+        let query = match owner_kind {
+            OWNER_MOVIE => "SELECT library_id FROM movies WHERE id = ?",
+            OWNER_SERIES => "SELECT library_id FROM series WHERE id = ?",
+            OWNER_SEASON => {
+                "SELECT s.library_id FROM seasons n JOIN series s ON s.id = n.series_id WHERE n.id = ?"
+            }
+            OWNER_EPISODE => {
+                "SELECT s.library_id FROM episodes e JOIN series s ON s.id = e.series_id WHERE e.id = ?"
+            }
+            _ => return Err(Error::NotFound),
+        };
+        let row = db
+            .query(query)
+            .bind(owner_id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => Ok(row.get("library_id")?),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// One keyset page of movies that still have a live file.
+    pub async fn list_movies_page(&self, q: &MovieQuery) -> Result<Vec<MovieListing>> {
+        if q.limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut query = format!(
+            "SELECT {MOVIE_SELECT_COLS}, \
+             EXISTS (SELECT 1 FROM video_files f \
+                 WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL AND f.probed_at IS NOT NULL) AS playable, \
+             EXISTS (SELECT 1 FROM images i \
+                 WHERE i.owner_kind = ? AND i.owner_id = movies.id AND i.kind = ?) AS has_poster \
+             FROM movies \
+             WHERE library_id = ? \
+               AND EXISTS (SELECT 1 FROM video_files f \
+                 WHERE f.owner_kind = ? AND f.owner_id = movies.id AND f.removed_at IS NULL)"
+        );
+        let mut args: Vec<db::Value> = vec![
+            OWNER_MOVIE.into(),
+            OWNER_MOVIE.into(),
+            IMAGE_POSTER.into(),
+            q.library_id.clone().into(),
+            OWNER_MOVIE.into(),
+        ];
+        if !q.search.is_empty() {
+            let (clause, clause_args) = self.title_search(OWNER_MOVIE, &q.library_id, &q.search);
+            query.push_str(" AND ");
+            query.push_str(&clause);
+            args.extend(clause_args);
+        }
+        if let Some(after) = &q.after {
+            let col = self.sort_col();
+            query.push_str(&format!(" AND ({col} > ? OR ({col} = ? AND id > ?))"));
+            args.push(after.sort_title.clone().into());
+            args.push(after.sort_title.clone().into());
+            args.push(after.id.clone().into());
+        }
+        query.push_str(&format!(" ORDER BY {}, id LIMIT ?", self.sort_col()));
+        args.push(q.limit.into());
+        let mut query_builder = self.db.query(&query);
+        for arg in args {
+            query_builder = query_builder.bind(arg);
+        }
+        let rows = query_builder.fetch_all(&self.db).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(MovieListing {
+                movie: scan_movie(row)?,
+                playable: row.get("playable")?,
+                has_poster: row.get("has_poster")?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// The title filter of a page query, for the title-list module.
+    pub(crate) fn search_clause(
+        &self,
+        owner_kind: &str,
+        library_id: &str,
+        search: &str,
+    ) -> (String, Vec<db::Value>) {
+        self.title_search(owner_kind, library_id, search)
+    }
+
+    /// The title filter of a page query.
+    fn title_search(
+        &self,
+        owner_kind: &str,
+        library_id: &str,
+        search: &str,
+    ) -> (String, Vec<db::Value>) {
+        if let Some(index) = &self.index {
+            let (sub, args) = index.title_match(owner_kind, library_id, search);
+            return (
+                format!("id IN ({sub})"),
+                args.into_iter().map(db::Value::Text).collect(),
+            );
+        }
+        (
+            r"LOWER(title) LIKE ? ESCAPE '\'".to_string(),
+            vec![format!("%{}%", escape_like(search.to_lowercase().as_str())).into()],
+        )
+    }
+
+    /// Every movie of `library_id` in `(sort_title, id)` order, with no page or
+    /// live-file rule. Go's `ListMovies`.
+    pub async fn list_movies(&self, library_id: &str) -> Result<Vec<Movie>> {
+        let query = format!(
+            "SELECT {MOVIE_SELECT_COLS} FROM movies WHERE library_id = ? ORDER BY {}, id",
+            self.sort_col()
+        );
+        let rows = self
+            .db
+            .query(&query)
+            .bind(library_id.to_string())
+            .fetch_all(self.db())
+            .await?;
+        rows.iter().map(scan_movie).collect()
+    }
+
+    /// The movie's live files ordered by rel_path.
+    pub async fn list_movie_files(&self, movie_id: &str) -> Result<Vec<VideoFile>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_movie_files_on(&mut db, movie_id).await
+    }
+
+    /// As [`Self::list_movie_files`], on one held connection.
+    pub(crate) async fn list_movie_files_on(
+        &self,
+        db: &mut DbRef<'_>,
+        movie_id: &str,
+    ) -> Result<Vec<VideoFile>> {
+        let query = format!(
+            "SELECT {FILE_COLS} FROM video_files WHERE owner_kind = ? AND owner_id = ? \
+             AND removed_at IS NULL ORDER BY rel_path"
+        );
+        let rows = db
+            .query(&query)
+            .bind(OWNER_MOVIE)
+            .bind(movie_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter().map(scan_file).collect()
+    }
+
+    // --- series, seasons and episodes ----------------------------------
+
+    /// Inserts `series`, filling id, match status and the timestamps.
+    pub async fn create_series(&self, series: &mut Series) -> Result<()> {
+        if series.id.is_empty() {
+            series.id = new_id();
+        }
+        if series.match_status.is_empty() {
+            series.match_status = MATCH_UNMATCHED.to_string();
+        }
+        series.added_at = Timestamp(self.now());
+        series.updated_at = series.added_at;
+        let refs = self.index_refs(&[IndexRef {
+            kind: OWNER_SERIES.to_string(),
+            id: series.id.clone(),
+            tree: false,
+        }]);
+        let mut tx = self.db.begin().await?;
+        let insert = format!(
+            "INSERT INTO series ({SERIES_COLS}, rating) VALUES ({})",
+            placeholders(27)
+        );
+        tx.execute(
+            tx.query(&insert)
+                .bind(series.id.clone())
+                .bind(series.library_id.clone())
+                .bind(series.title.clone())
+                .bind(series.sort_title.clone())
+                .bind(int_or_null(series.year))
+                .bind(series.match_status.clone())
+                .bind(series.added_at.0)
+                .bind(series.updated_at.0)
+                .bind(str_or_null(&series.original_title))
+                .bind(str_or_null(&series.original_language))
+                .bind(str_or_null(&series.first_air_date))
+                .bind(str_or_null(&series.status))
+                .bind(str_or_null(&series.overview))
+                .bind(str_or_null(&series.tagline))
+                .bind(str_or_null(&series.homepage))
+                .bind(str_or_null(&series.content_rating))
+                .bind(series.adult)
+                .bind(str_or_null(&series.ratings))
+                .bind(list_json(&series.genres))
+                .bind(list_json(&series.keywords))
+                .bind(list_json(&series.production_companies))
+                .bind(list_json(&series.production_countries))
+                .bind(list_json(&series.spoken_languages))
+                .bind(list_json(&series.networks))
+                .bind(list_json(&series.locked_fields))
+                .bind(ms_or_null(series.metadata_updated_at))
+                .bind(rating_score(&series.ratings)),
+        )
+        .await?;
+        self.touch_library(&mut tx, &series.library_id).await?;
+        self.commit_with(tx, &refs).await
+    }
+
+    /// The series with `id`, or [`Error::NotFound`].
+    pub async fn get_series(&self, id: &str) -> Result<Series> {
+        let mut db = DbRef::Db(&self.db);
+        self.get_series_on(&mut db, id).await
+    }
+
+    /// As [`Self::get_series`], on one held connection.
+    pub(crate) async fn get_series_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Series> {
+        let query = format!("SELECT {SERIES_SELECT_COLS} FROM series WHERE id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => scan_series(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The oldest series in the library with the same title and year.
+    pub async fn find_series(&self, library_id: &str, title: &str, year: i64) -> Result<Series> {
+        let mut query = format!(
+            "SELECT {SERIES_SELECT_COLS} FROM series WHERE library_id = ? AND LOWER(title) = LOWER(?)"
+        );
+        if year == 0 {
+            query.push_str(" AND year IS NULL");
+        } else {
+            query.push_str(" AND year = ?");
+        }
+        query.push_str(" ORDER BY added_at, id LIMIT 1");
+        let mut q = self
+            .db
+            .query(&query)
+            .bind(library_id.to_string())
+            .bind(title.to_string());
+        if year != 0 {
+            q = q.bind(year);
+        }
+        let row = q.fetch_optional(&self.db).await?;
+        match row {
+            Some(row) => scan_series(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Every series of the library ordered by sort title, then id.
+    pub async fn list_series(&self, library_id: &str) -> Result<Vec<Series>> {
+        let query = format!(
+            "SELECT {SERIES_SELECT_COLS} FROM series WHERE library_id = ? ORDER BY {}, id",
+            self.sort_col()
+        );
+        let rows = self
+            .db
+            .query(&query)
+            .bind(library_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_series).collect()
+    }
+
+    /// One keyset page of series that still have a live episode file.
+    ///
+    /// The "has a file" tests are nested EXISTS (O30): the series' episodes
+    /// through `episodes_series (series_id, number)`, then each episode's files
+    /// with both `video_files_owner` columns bound. Go's join-shaped form bound
+    /// only `owner_kind` and scanned every episode file per series.
+    pub async fn list_series_page(&self, q: &SeriesQuery) -> Result<Vec<SeriesListing>> {
+        if q.limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut query = format!(
+            "SELECT {SERIES_SELECT_COLS}, \
+             EXISTS (SELECT 1 FROM episodes e \
+                 WHERE e.series_id = series.id \
+                   AND EXISTS (SELECT 1 FROM video_files f \
+                       WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                         AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)) AS playable, \
+             EXISTS (SELECT 1 FROM images i \
+                 WHERE i.owner_kind = ? AND i.owner_id = series.id AND i.kind = ?) AS has_poster \
+             FROM series \
+             WHERE library_id = ? \
+               AND EXISTS (SELECT 1 FROM episodes e \
+                 WHERE e.series_id = series.id \
+                   AND EXISTS (SELECT 1 FROM video_files f \
+                       WHERE f.owner_kind = ? AND f.owner_id = e.id \
+                         AND f.removed_at IS NULL))"
+        );
+        let mut args: Vec<db::Value> = vec![
+            OWNER_EPISODE.into(),
+            OWNER_SERIES.into(),
+            IMAGE_POSTER.into(),
+            q.library_id.clone().into(),
+            OWNER_EPISODE.into(),
+        ];
+        if !q.search.is_empty() {
+            let (clause, clause_args) = self.title_search(OWNER_SERIES, &q.library_id, &q.search);
+            query.push_str(" AND ");
+            query.push_str(&clause);
+            args.extend(clause_args);
+        }
+        if let Some(after) = &q.after {
+            let col = self.sort_col();
+            query.push_str(&format!(" AND ({col} > ? OR ({col} = ? AND id > ?))"));
+            args.push(after.sort_title.clone().into());
+            args.push(after.sort_title.clone().into());
+            args.push(after.id.clone().into());
+        }
+        query.push_str(&format!(" ORDER BY {}, id LIMIT ?", self.sort_col()));
+        args.push(q.limit.into());
+        let mut builder = self.db.query(&query);
+        for arg in args {
+            builder = builder.bind(arg);
+        }
+        let rows = builder.fetch_all(&self.db).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(SeriesListing {
+                series: scan_series(row)?,
+                playable: row.get("playable")?,
+                has_poster: row.get("has_poster")?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Inserts `season`, filling id and the timestamps.
+    pub async fn create_season(&self, season: &mut Season) -> Result<()> {
+        if season.id.is_empty() {
+            season.id = new_id();
+        }
+        season.added_at = Timestamp(self.now());
+        season.updated_at = season.added_at;
+        let insert = format!(
+            "INSERT INTO seasons ({SEASON_COLS}) VALUES ({})",
+            placeholders(8)
+        );
+        self.db
+            .query(&insert)
+            .bind(season.id.clone())
+            .bind(season.series_id.clone())
+            .bind(season.number)
+            .bind(str_or_null(&season.title))
+            .bind(str_or_null(&season.overview))
+            .bind(str_or_null(&season.air_date))
+            .bind(season.added_at.0)
+            .bind(season.updated_at.0)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// The season with `id`.
+    pub async fn get_season(&self, id: &str) -> Result<Season> {
+        let mut db = DbRef::Db(&self.db);
+        self.get_season_on(&mut db, id).await
+    }
+
+    /// As [`Self::get_season`], on one held connection.
+    pub(crate) async fn get_season_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Season> {
+        let query = format!("SELECT {SEASON_COLS} FROM seasons WHERE id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => scan_season(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The season with `number` in the series.
+    pub async fn find_season(&self, series_id: &str, number: i64) -> Result<Season> {
+        let query = format!("SELECT {SEASON_COLS} FROM seasons WHERE series_id = ? AND number = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(series_id.to_string())
+            .bind(number)
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_season(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The series' seasons ordered by number.
+    pub async fn list_seasons(&self, series_id: &str) -> Result<Vec<Season>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_seasons_on(&mut db, series_id).await
+    }
+
+    /// As [`Self::list_seasons`], on one held connection.
+    pub(crate) async fn list_seasons_on(
+        &self,
+        db: &mut DbRef<'_>,
+        series_id: &str,
+    ) -> Result<Vec<Season>> {
+        let query =
+            format!("SELECT {SEASON_COLS} FROM seasons WHERE series_id = ? ORDER BY number");
+        let rows = db
+            .query(&query)
+            .bind(series_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter().map(scan_season).collect()
+    }
+
+    /// Inserts `episode` when its id is empty and updates it otherwise.
+    pub async fn save_episode(&self, episode: &mut Episode) -> Result<()> {
+        let refs = self.index_refs(&[IndexRef {
+            kind: OWNER_EPISODE.to_string(),
+            id: episode.id.clone(),
+            tree: false,
+        }]);
+        let mut tx = self.db.begin().await?;
+        if episode.id.is_empty() {
+            episode.id = new_id();
+            if episode.match_status.is_empty() {
+                episode.match_status = MATCH_UNMATCHED.to_string();
+            }
+            episode.added_at = Timestamp(self.now());
+            episode.updated_at = episode.added_at;
+            let insert = format!(
+                "INSERT INTO episodes ({EPISODE_COLS}) VALUES ({})",
+                placeholders(14)
+            );
+            tx.execute(
+                tx.query(&insert)
+                    .bind(episode.id.clone())
+                    .bind(episode.season_id.clone())
+                    .bind(episode.series_id.clone())
+                    .bind(episode.number)
+                    .bind(int_or_null(episode.absolute_number))
+                    .bind(episode.title.clone())
+                    .bind(str_or_null(&episode.overview))
+                    .bind(str_or_null(&episode.air_date))
+                    .bind(int_or_null(episode.runtime_s))
+                    .bind(episode.match_status.clone())
+                    .bind(list_json(&episode.locked_fields))
+                    .bind(ms_or_null(episode.metadata_updated_at))
+                    .bind(episode.added_at.0)
+                    .bind(episode.updated_at.0),
+            )
+            .await?;
+        } else {
+            if episode.match_status.is_empty() {
+                episode.match_status = MATCH_UNMATCHED.to_string();
+            }
+            episode.updated_at = Timestamp(self.now());
+            let n = tx
+                .execute(
+                    tx.query(
+                        "UPDATE episodes SET season_id = ?, series_id = ?, number = ?, absolute_number = ?, \
+                         title = ?, overview = ?, air_date = ?, runtime_s = ?, match_status = ?, \
+                         locked_fields = ?, metadata_updated_at = ?, updated_at = ? WHERE id = ?",
+                    )
+                    .bind(episode.season_id.clone())
+                    .bind(episode.series_id.clone())
+                    .bind(episode.number)
+                    .bind(int_or_null(episode.absolute_number))
+                    .bind(episode.title.clone())
+                    .bind(str_or_null(&episode.overview))
+                    .bind(str_or_null(&episode.air_date))
+                    .bind(int_or_null(episode.runtime_s))
+                    .bind(episode.match_status.clone())
+                    .bind(list_json(&episode.locked_fields))
+                    .bind(ms_or_null(episode.metadata_updated_at))
+                    .bind(episode.updated_at.0)
+                    .bind(episode.id.clone()),
+                )
+                .await?;
+            if n == 0 {
+                return Err(Error::NotFound);
+            }
+        }
+        self.commit_with(tx, &refs).await
+    }
+
+    /// The episode with `id`.
+    pub async fn get_episode(&self, id: &str) -> Result<Episode> {
+        let mut db = DbRef::Db(&self.db);
+        self.get_episode_on(&mut db, id).await
+    }
+
+    /// As [`Self::get_episode`], on one held connection.
+    pub(crate) async fn get_episode_on(&self, db: &mut DbRef<'_>, id: &str) -> Result<Episode> {
+        let query = format!("SELECT {EPISODE_COLS} FROM episodes WHERE id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            Some(row) => scan_episode(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The episode with `number` in the season.
+    pub async fn find_episode(&self, season_id: &str, number: i64) -> Result<Episode> {
+        let query =
+            format!("SELECT {EPISODE_COLS} FROM episodes WHERE season_id = ? AND number = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(season_id.to_string())
+            .bind(number)
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_episode(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The season's episodes ordered by number.
+    pub async fn list_episodes(&self, season_id: &str) -> Result<Vec<Episode>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_episodes_on(&mut db, season_id).await
+    }
+
+    /// As [`Self::list_episodes`], on one held connection.
+    pub(crate) async fn list_episodes_on(
+        &self,
+        db: &mut DbRef<'_>,
+        season_id: &str,
+    ) -> Result<Vec<Episode>> {
+        let query =
+            format!("SELECT {EPISODE_COLS} FROM episodes WHERE season_id = ? ORDER BY number");
+        let rows = db
+            .query(&query)
+            .bind(season_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter().map(scan_episode).collect()
+    }
+
+    /// The episode's live files ordered by rel_path.
+    pub async fn list_episode_files(&self, episode_id: &str) -> Result<Vec<VideoFile>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_episode_files_on(&mut db, episode_id).await
+    }
+
+    /// As [`Self::list_episode_files`], on one held connection.
+    pub(crate) async fn list_episode_files_on(
+        &self,
+        db: &mut DbRef<'_>,
+        episode_id: &str,
+    ) -> Result<Vec<VideoFile>> {
+        let query = format!(
+            "SELECT {FILE_COLS} FROM video_files WHERE owner_kind = ? AND owner_id = ? \
+             AND removed_at IS NULL ORDER BY rel_path"
+        );
+        let rows = db
+            .query(&query)
+            .bind(OWNER_EPISODE)
+            .bind(episode_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter().map(scan_file).collect()
+    }
+
+    /// The live files of all episodes in a season.
+    pub async fn list_season_episode_files(&self, season_id: &str) -> Result<Vec<VideoFile>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_season_episode_files_on(&mut db, season_id).await
+    }
+
+    /// As [`Self::list_season_episode_files`], on one held connection.
+    pub(crate) async fn list_season_episode_files_on(
+        &self,
+        db: &mut DbRef<'_>,
+        season_id: &str,
+    ) -> Result<Vec<VideoFile>> {
+        let query = format!(
+            "SELECT {FILE_COLS} FROM video_files \
+             WHERE owner_kind = ? AND removed_at IS NULL AND owner_id IN \
+             (SELECT id FROM episodes WHERE season_id = ?) ORDER BY rel_path"
+        );
+        let rows = db
+            .query(&query)
+            .bind(OWNER_EPISODE)
+            .bind(season_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        rows.iter().map(scan_file).collect()
+    }
+
+    // --- files and tracks ----------------------------------------------
+
+    /// Inserts `file` when its id is empty and updates it otherwise, then
+    /// replaces the file's tracks.
+    pub async fn save_video_file(&self, file: &mut VideoFile, tracks: &mut [Track]) -> Result<()> {
+        let mut tx = self.db.begin().await?;
+        let mut refs: Vec<IndexRef> = Vec::new();
+        if file.id.is_empty() {
+            file.id = new_id();
+            file.added_at = Timestamp(self.now());
+            let insert = format!(
+                "INSERT INTO video_files ({FILE_COLS}) VALUES ({})",
+                placeholders(15)
+            );
+            tx.execute(
+                tx.query(&insert)
+                    .bind(file.id.clone())
+                    .bind(file.owner_kind.clone())
+                    .bind(file.owner_id.clone())
+                    .bind(file.library_id.clone())
+                    .bind(file.rel_path.clone())
+                    .bind(file.size)
+                    .bind(file.mtime.0)
+                    .bind(file.version.clone())
+                    .bind(str_or_null(&file.edition))
+                    .bind(str_or_null(&file.container))
+                    .bind(int_or_null(file.duration_ms))
+                    .bind(str_or_null(&file.media_info))
+                    .bind(ms_or_null(file.probed_at))
+                    .bind(file.added_at.0)
+                    .bind(ms_or_null(file.removed_at)),
+            )
+            .await?;
+        } else {
+            let previous = tx
+                .fetch_optional(
+                    tx.query("SELECT owner_kind, owner_id FROM video_files WHERE id = ?")
+                        .bind(file.id.clone()),
+                )
+                .await?;
+            let Some(previous) = previous else {
+                return Err(Error::NotFound);
+            };
+            let old_kind: String = previous.get("owner_kind")?;
+            let old_id: String = previous.get("owner_id")?;
+            if old_kind != file.owner_kind || old_id != file.owner_id {
+                refs.extend(file_owner_refs(&old_kind, &old_id));
+            }
+            let n = tx
+                .execute(
+                    tx.query(
+                        "UPDATE video_files SET owner_kind = ?, owner_id = ?, rel_path = ?, size = ?, \
+                         mtime_ms = ?, version = ?, edition = ?, container = ?, duration_ms = ?, \
+                         media_info = ?, probed_at = ?, removed_at = ? WHERE id = ?",
+                    )
+                    .bind(file.owner_kind.clone())
+                    .bind(file.owner_id.clone())
+                    .bind(file.rel_path.clone())
+                    .bind(file.size)
+                    .bind(file.mtime.0)
+                    .bind(file.version.clone())
+                    .bind(str_or_null(&file.edition))
+                    .bind(str_or_null(&file.container))
+                    .bind(int_or_null(file.duration_ms))
+                    .bind(str_or_null(&file.media_info))
+                    .bind(ms_or_null(file.probed_at))
+                    .bind(ms_or_null(file.removed_at))
+                    .bind(file.id.clone()),
+                )
+                .await?;
+            if n == 0 {
+                return Err(Error::NotFound);
+            }
+        }
+        tx.execute(
+            tx.query("DELETE FROM tracks WHERE video_file_id = ?")
+                .bind(file.id.clone()),
+        )
+        .await?;
+        for track in tracks.iter_mut() {
+            track.id = new_id();
+            track.video_file_id = file.id.clone();
+            tx.execute(
+                tx.query(
+                    "INSERT INTO tracks \
+                     (id, video_file_id, type, number, codec, language, title, is_default, is_forced, \
+                      channels, width, height, hdr_format, profile) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)",
+                )
+                .bind(track.id.clone())
+                .bind(track.video_file_id.clone())
+                .bind(track.r#type.clone())
+                .bind(track.number)
+                .bind(str_or_null(&track.codec))
+                .bind(str_or_null(&track.language))
+                .bind(str_or_null(&track.title))
+                .bind(track.default)
+                .bind(track.forced)
+                .bind(int_or_null(track.channels))
+                .bind(int_or_null(track.width))
+                .bind(int_or_null(track.height))
+                .bind(str_or_null(&track.hdr_format))
+                .bind(str_or_null(&track.profile)),
+            )
+            .await?;
+        }
+        refs.extend(file_owner_refs(&file.owner_kind, &file.owner_id));
+        self.reindex(&mut tx, &refs).await?;
+        self.touch_library(&mut tx, &file.library_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The file with `id`.
+    pub async fn get_video_file(&self, id: &str) -> Result<VideoFile> {
+        let query = format!("SELECT {FILE_COLS} FROM video_files WHERE id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_file(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Files whose path contains every whitespace-separated word of `query`,
+    /// by path, for the admin file browser's search. Port of `SearchFiles`.
+    pub async fn search_files(&self, query: &str, limit: i64) -> Result<Vec<FileMatch>> {
+        let terms: Vec<String> = query
+            .to_lowercase()
+            .split_whitespace()
+            .map(str::to_string)
+            .collect();
+        if terms.is_empty() || limit <= 0 {
+            return Ok(Vec::new());
+        }
+        let mut where_parts: Vec<String> = Vec::with_capacity(terms.len());
+        let mut args: Vec<db::Value> = Vec::with_capacity(terms.len() + 1);
+        for term in &terms {
+            where_parts.push(r"LOWER(f.rel_path) LIKE ? ESCAPE '\'".to_string());
+            args.push(format!("%{}%", escape_like(term)).into());
+        }
+        args.push(limit.into());
+        let query = format!(
+            "SELECT f.id, f.library_id, l.name, l.root_path, f.rel_path,
+		f.owner_kind, f.owner_id, f.removed_at IS NOT NULL
+		FROM video_files f JOIN libraries l ON l.id = f.library_id
+		WHERE {} ORDER BY f.rel_path, f.id LIMIT ?",
+            where_parts.join(" AND ")
+        );
+        let mut builder = self.db.query(&query);
+        for arg in args {
+            builder = builder.bind(arg);
+        }
+        let rows = builder
+            .fetch_all(&self.db)
+            .await
+            .map_err(|e| Error::Message(format!("catalog: search files: {e}")))?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            // The last column is an expression, so the row is read by position,
+            // as Go scanned it.
+            out.push(FileMatch {
+                id: row.get_index(0)?,
+                library_id: row.get_index(1)?,
+                library_name: row.get_index(2)?,
+                root_path: row.get_index(3)?,
+                rel_path: row.get_index(4)?,
+                owner_kind: row.get_index(5)?,
+                owner_id: row.get_index(6)?,
+                removed: row.get_index(7)?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Every file of the library, removed ones included.
+    pub async fn list_video_files(&self, library_id: &str) -> Result<Vec<VideoFile>> {
+        let query =
+            format!("SELECT {FILE_COLS} FROM video_files WHERE library_id = ? ORDER BY rel_path");
+        let rows = self
+            .db
+            .query(&query)
+            .bind(library_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_file).collect()
+    }
+
+    /// Tracks of one file, ordered by type then number.
+    pub async fn list_tracks(&self, video_file_id: &str) -> Result<Vec<Track>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_tracks_on(&mut db, video_file_id).await
+    }
+
+    /// As [`Self::list_tracks`], on one held connection.
+    pub(crate) async fn list_tracks_on(
+        &self,
+        db: &mut DbRef<'_>,
+        video_file_id: &str,
+    ) -> Result<Vec<Track>> {
+        let rows = db
+            .query(
+                "SELECT id, video_file_id, type, number, codec, language, title, is_default, is_forced, \
+                 channels, width, height, hdr_format, profile FROM tracks \
+                 WHERE video_file_id = ? ORDER BY type, number",
+            )
+            .bind(video_file_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        read_tracks(&rows)
+    }
+
+    /// Tracks for all live episode files in a season.
+    pub async fn list_season_tracks(&self, season_id: &str) -> Result<Vec<Track>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_season_tracks_on(&mut db, season_id).await
+    }
+
+    /// As [`Self::list_season_tracks`], on one held connection.
+    pub(crate) async fn list_season_tracks_on(
+        &self,
+        db: &mut DbRef<'_>,
+        season_id: &str,
+    ) -> Result<Vec<Track>> {
+        let rows = db
+            .query(
+                "SELECT id, video_file_id, type, number, codec, language, title, is_default, is_forced, \
+                 channels, width, height, hdr_format, profile FROM tracks \
+                 WHERE video_file_id IN (SELECT id FROM video_files WHERE owner_kind = ? AND removed_at IS NULL \
+                 AND owner_id IN (SELECT id FROM episodes WHERE season_id = ?)) ORDER BY type, number",
+            )
+            .bind(OWNER_EPISODE)
+            .bind(season_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        read_tracks(&rows)
+    }
+
+    /// Raw language tags on live, probed episode files, per track type.
+    pub async fn list_series_track_languages(
+        &self,
+        series_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, Vec<String>>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT DISTINCT t.type, t.language FROM tracks t \
+                 JOIN video_files f ON f.id = t.video_file_id \
+                 JOIN episodes e ON e.id = f.owner_id \
+                 WHERE f.owner_kind = ? AND e.series_id = ? AND f.removed_at IS NULL AND f.probed_at IS NOT NULL \
+                 AND t.type IN ('audio', 'subtitle') AND t.language IS NOT NULL AND t.language <> ''",
+            )
+            .bind(OWNER_EPISODE)
+            .bind(series_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = std::collections::BTreeMap::new();
+        out.insert("audio".to_string(), Vec::new());
+        out.insert("subtitle".to_string(), Vec::new());
+        for row in &rows {
+            let kind: String = row.get("type")?;
+            let language: String = row.get("language")?;
+            out.entry(kind).or_default().push(language);
+        }
+        Ok(out)
+    }
+
+    /// Marks file `id` removed at `at`.
+    pub async fn mark_file_removed(&self, id: &str, at: Timestamp) -> Result<()> {
+        self.update_file(id, "removed_at = ?", vec![at.0.into()])
+            .await
+    }
+
+    /// Marks file `id` present again.
+    pub async fn mark_file_restored(&self, id: &str) -> Result<()> {
+        self.update_file(id, "removed_at = NULL", Vec::new()).await
+    }
+
+    async fn update_file(&self, id: &str, set: &str, args: Vec<db::Value>) -> Result<()> {
+        let query = format!("UPDATE video_files SET {set} WHERE id = ?");
+        let mut tx = self.db.begin().await?;
+        let mut q = tx.query(&query);
+        for arg in args {
+            q = q.bind(arg);
+        }
+        let n = tx.execute(q.bind(id.to_string())).await?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        self.touch_row_library(&mut tx, "video_files", id).await?;
+        let owner = tx
+            .fetch_one(
+                tx.query("SELECT owner_kind, owner_id FROM video_files WHERE id = ?")
+                    .bind(id.to_string()),
+            )
+            .await?;
+        let refs = vec![IndexRef {
+            kind: owner.get::<String>("owner_kind")?,
+            id: owner.get::<String>("owner_id")?,
+            tree: false,
+        }];
+        self.reindex(&mut tx, &refs).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Records `scan_id` as the last scan that saw each of `ids`.
+    pub async fn stamp_files(&self, ids: &[String], scan_id: &str) -> Result<()> {
+        for batch in ids.chunks(FILE_BATCH) {
+            let marks = std::iter::repeat_n("?", batch.len())
+                .collect::<Vec<_>>()
+                .join(",");
+            let query = format!("UPDATE video_files SET scan_id = ? WHERE id IN ({marks})");
+            let mut builder = self.db.query(&query).bind(scan_id.to_string());
+            for id in batch {
+                builder = builder.bind(id.clone());
+            }
+            builder.execute(&self.db).await?;
+        }
+        Ok(())
+    }
+
+    /// The library's live files that `scan_id` did not stamp: the files a
+    /// finished walk did not see. Only id and rel_path are filled.
+    pub async fn unstamped_files(&self, library_id: &str, scan_id: &str) -> Result<Vec<VideoFile>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT id, rel_path FROM video_files WHERE library_id = ? AND removed_at IS NULL \
+                 AND (scan_id IS NULL OR scan_id <> ?) ORDER BY rel_path",
+            )
+            .bind(library_id.to_string())
+            .bind(scan_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(VideoFile {
+                id: row.get("id")?,
+                rel_path: row.get("rel_path")?,
+                ..VideoFile::default()
+            });
+        }
+        Ok(out)
+    }
+
+    // --- images, external ids and credits ------------------------------
+
+    /// Images of one owner ordered by kind, creation time, id.
+    pub async fn list_images(&self, owner_kind: &str, owner_id: &str) -> Result<Vec<Image>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_images_on(&mut db, owner_kind, owner_id).await
+    }
+
+    /// As [`Self::list_images`], on one held connection.
+    pub(crate) async fn list_images_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<Vec<Image>> {
+        let rows = db
+            .query(
+                "SELECT id, owner_kind, owner_id, kind, file_path, source_url, created_at \
+                 FROM images WHERE owner_kind = ? AND owner_id = ? ORDER BY kind, created_at, id",
+            )
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(Image {
+                id: row.get("id")?,
+                owner_kind: row.get("owner_kind")?,
+                owner_id: row.get("owner_id")?,
+                kind: row.get("kind")?,
+                file_path: row.get("file_path")?,
+                source_url: row.get::<Option<String>>("source_url")?.unwrap_or_default(),
+                created_at: Timestamp(row.get("created_at")?),
+            });
+        }
+        Ok(out)
+    }
+
+    /// The provider ids of one owner.
+    pub async fn external_ids(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let mut db = DbRef::Db(&self.db);
+        self.external_ids_on(&mut db, owner_kind, owner_id).await
+    }
+
+    /// As [`Self::external_ids`], on one held connection.
+    pub(crate) async fn external_ids_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> Result<std::collections::BTreeMap<String, String>> {
+        let rows = db
+            .query("SELECT provider, external_id FROM external_ids WHERE owner_kind = ? AND owner_id = ?")
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        let mut out = std::collections::BTreeMap::new();
+        for row in &rows {
+            out.insert(row.get("provider")?, row.get("external_id")?);
+        }
+        Ok(out)
+    }
+
+    /// A bounded, deterministic credit list for one owner and kind.
+    pub async fn list_credits(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        kind: &str,
+        limit: i64,
+    ) -> Result<Vec<Credit>> {
+        let mut db = DbRef::Db(&self.db);
+        self.list_credits_on(&mut db, owner_kind, owner_id, kind, limit)
+            .await
+    }
+
+    /// As [`Self::list_credits`], on one held connection.
+    pub(crate) async fn list_credits_on(
+        &self,
+        db: &mut DbRef<'_>,
+        owner_kind: &str,
+        owner_id: &str,
+        kind: &str,
+        limit: i64,
+    ) -> Result<Vec<Credit>> {
+        let rows = db
+            .query(
+                "SELECT p.provider, p.provider_id, c.provider_credit_id, p.name, p.original_name, p.gender, \
+                 p.known_for_department, p.popularity, p.profile_path, c.kind, c.character_name, \
+                 c.department, c.job, c.billing_order, c.episode_count \
+                 FROM credits c JOIN people p ON p.id = c.person_id \
+                 WHERE c.owner_kind = ? AND c.owner_id = ? AND c.kind = ? \
+                 ORDER BY CASE WHEN c.billing_order IS NULL THEN 1 ELSE 0 END, c.billing_order, p.name, \
+                 p.provider, p.provider_id, c.provider_credit_id, c.character_name, c.department, c.job \
+                 LIMIT ?",
+            )
+            .bind(owner_kind)
+            .bind(owner_id.to_string())
+            .bind(kind)
+            .bind(limit)
+            .fetch_all_on(db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(Credit {
+                provider: row.get("provider")?,
+                provider_id: row.get("provider_id")?,
+                credit_id: row.get("provider_credit_id")?,
+                name: row.get("name")?,
+                original_name: row.get("original_name")?,
+                gender: row.get("gender")?,
+                known_for_department: row.get("known_for_department")?,
+                popularity: row.get("popularity")?,
+                profile_path: row.get("profile_path")?,
+                kind: row.get("kind")?,
+                character: row.get("character_name")?,
+                department: row.get("department")?,
+                job: row.get("job")?,
+                order: row.get::<Option<i64>>("billing_order")?,
+                episode_count: row.get("episode_count")?,
+            });
+        }
+        Ok(out)
+    }
+
+    // --- stamps and counts ---------------------------------------------
+
+    /// The stamps of the libraries in `ids`, or of every library when `all` is
+    /// true, ordered by id.
+    pub async fn library_stamps(&self, all: bool, ids: &[String]) -> Result<Vec<LibraryStamp>> {
+        let mut db = DbRef::Db(&self.db);
+        self.library_stamps_on(&mut db, all, ids).await
+    }
+
+    /// As [`Self::library_stamps`], on one held connection.
+    pub(crate) async fn library_stamps_on(
+        &self,
+        db: &mut DbRef<'_>,
+        all: bool,
+        ids: &[String],
+    ) -> Result<Vec<LibraryStamp>> {
+        let mut query = "SELECT id, updated_at FROM libraries".to_string();
+        let mut args: Vec<db::Value> = Vec::new();
+        if !all {
+            if ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let marks = std::iter::repeat_n("?", ids.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            query.push_str(&format!(" WHERE id IN ({marks})"));
+            args.extend(ids.iter().cloned().map(db::Value::Text));
+        }
+        query.push_str(" ORDER BY id");
+        let mut builder = db.query(&query);
+        for arg in args {
+            builder = builder.bind(arg);
+        }
+        let rows = builder.fetch_all_on(db).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(LibraryStamp {
+                id: row.get("id")?,
+                updated_at: row.get("updated_at")?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// One counts row per library, in name order, including empty libraries.
+    pub async fn library_counts(&self) -> Result<Vec<LibraryCounts>> {
+        self.library_counts_where("", Vec::new()).await
+    }
+
+    /// The counts row for one library, or [`Error::NotFound`].
+    pub async fn library_counts_for(&self, id: &str) -> Result<LibraryCounts> {
+        let rows = self
+            .library_counts_where(" WHERE l.id = ?", vec![id.to_string().into()])
+            .await?;
+        rows.into_iter().next().ok_or(Error::NotFound)
+    }
+
+    async fn library_counts_where(
+        &self,
+        where_clause: &str,
+        args: Vec<db::Value>,
+    ) -> Result<Vec<LibraryCounts>> {
+        let mut query = format!("{LIBRARY_COUNTS_SQL}{where_clause} ORDER BY l.name");
+        query = self.q(&query);
+        let mut builder = self.db.query(&query);
+        for arg in args {
+            builder = builder.bind(arg);
+        }
+        let rows = builder.fetch_all(&self.db).await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(LibraryCounts {
+                library_id: row.get("id")?,
+                movies: row.get("movies")?,
+                series: row.get("series")?,
+                seasons: row.get("seasons")?,
+                episodes: row.get("episodes")?,
+                files: row.get("files")?,
+                unprobed: row.get("unprobed")?,
+                unmatched: row.get("unmatched")?,
+                size_bytes: row.get("size_bytes")?,
+            });
+        }
+        Ok(out)
+    }
+
+    // --- collections ---------------------------------------------------
+
+    /// The collection with `id`, or [`Error::NotFound`].
+    pub async fn collection_by_id(&self, id: &str) -> Result<Collection> {
+        let query = format!("SELECT {COLLECTION_COLS} FROM collections c WHERE c.id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_collection(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// The movies of collection `id` in release-date order, oldest first.
+    pub async fn collection_members(&self, id: &str) -> Result<Vec<CollectionMember>> {
+        let rows = self
+            .db
+            .query(
+                "SELECT m.id, m.title, m.year, m.release_date FROM movies m \
+                 WHERE m.collection_id = ? ORDER BY (m.release_date IS NULL), m.release_date, m.year, m.id",
+            )
+            .bind(id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(CollectionMember {
+                id: row.get("id")?,
+                title: row.get("title")?,
+                year: row.get::<Option<i64>>("year")?.unwrap_or(0),
+                release_date: row
+                    .get::<Option<String>>("release_date")?
+                    .unwrap_or_default(),
+            });
+        }
+        Ok(out)
+    }
+
+    /// Up to `limit` collections of `library_id` that hold at least `min_items`
+    /// movies, ordered by name then id.
+    pub async fn collections_page(
+        &self,
+        library_id: &str,
+        min_items: i64,
+        after_name: &str,
+        after_id: &str,
+        limit: i64,
+    ) -> Result<Vec<Collection>> {
+        let query = format!(
+            "SELECT {COLLECTION_COLS} FROM collections c \
+             WHERE c.library_id = ? AND (SELECT COUNT(*) FROM movies m WHERE m.collection_id = c.id) >= ? \
+             AND (c.name > ? OR (c.name = ? AND c.id > ?)) \
+             ORDER BY c.name, c.id LIMIT ?"
+        );
+        let rows = self
+            .db
+            .query(&query)
+            .bind(library_id.to_string())
+            .bind(min_items)
+            .bind(after_name.to_string())
+            .bind(after_name.to_string())
+            .bind(after_id.to_string())
+            .bind(limit)
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_collection).collect()
+    }
+
+    /// [`collections_page`](Self::collections_page) over several libraries.
+    pub async fn collections_across(
+        &self,
+        library_ids: &[String],
+        all: bool,
+        min_items: i64,
+        after_name: &str,
+        after_id: &str,
+        limit: i64,
+    ) -> Result<Vec<Collection>> {
+        let mut args: Vec<db::Value> = Vec::new();
+        let where_clause = if all {
+            "1 = 1".to_string()
+        } else {
+            if library_ids.is_empty() {
+                return Ok(Vec::new());
+            }
+            let marks = std::iter::repeat_n("?", library_ids.len())
+                .collect::<Vec<_>>()
+                .join(", ");
+            args.extend(library_ids.iter().cloned().map(db::Value::Text));
+            format!("c.library_id IN ({marks})")
+        };
+        args.push(min_items.into());
+        args.push(after_name.to_string().into());
+        args.push(after_name.to_string().into());
+        args.push(after_id.to_string().into());
+        args.push(limit.into());
+        let query = format!(
+            "SELECT {COLLECTION_COLS} FROM collections c \
+             WHERE {where_clause} AND (SELECT COUNT(*) FROM movies m WHERE m.collection_id = c.id) >= ? \
+             AND (c.name > ? OR (c.name = ? AND c.id > ?)) \
+             ORDER BY c.name, c.id LIMIT ?"
+        );
+        let mut builder = self.db.query(&query);
+        for arg in args {
+            builder = builder.bind(arg);
+        }
+        let rows = builder.fetch_all(&self.db).await?;
+        rows.iter().map(scan_collection).collect()
+    }
+
+    // --- shortcuts -----------------------------------------------------
+
+    /// The user's shortcuts in position order, then id.
+    pub async fn list_shortcuts(&self, user_id: &str) -> Result<Vec<Shortcut>> {
+        let query = format!(
+            "SELECT {SHORTCUT_COLS} FROM shortcuts WHERE user_id = ? ORDER BY position, id"
+        );
+        let rows = self
+            .db
+            .query(&query)
+            .bind(user_id.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        rows.iter().map(scan_shortcut).collect()
+    }
+
+    /// The user's shortcut `id`, or [`Error::NotFound`].
+    pub async fn get_shortcut(&self, user_id: &str, id: &str) -> Result<Shortcut> {
+        let query = format!("SELECT {SHORTCUT_COLS} FROM shortcuts WHERE id = ? AND user_id = ?");
+        let row = self
+            .db
+            .query(&query)
+            .bind(id.to_string())
+            .bind(user_id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => scan_shortcut(&row),
+            None => Err(Error::NotFound),
+        }
+    }
+
+    /// Inserts `shortcut` for its user, filling id and the timestamps.
+    pub async fn create_shortcut(&self, shortcut: &mut Shortcut) -> Result<()> {
+        shortcut.id = new_id();
+        shortcut.created_at = Timestamp(self.now());
+        shortcut.updated_at = shortcut.created_at;
+        let insert = format!(
+            "INSERT INTO shortcuts ({SHORTCUT_COLS}) VALUES ({})",
+            placeholders(8)
+        );
+        self.db
+            .query(&insert)
+            .bind(shortcut.id.clone())
+            .bind(shortcut.user_id.clone())
+            .bind(shortcut.name.clone())
+            .bind(shortcut.filter.clone())
+            .bind(shortcut.pinned)
+            .bind(shortcut.position)
+            .bind(shortcut.created_at.0)
+            .bind(shortcut.updated_at.0)
+            .execute(&self.db)
+            .await?;
+        Ok(())
+    }
+
+    /// Writes the name, filter, pin and position of `shortcut`.
+    pub async fn save_shortcut(&self, shortcut: &mut Shortcut) -> Result<()> {
+        shortcut.updated_at = Timestamp(self.now());
+        let n = self
+            .db
+            .query(
+                "UPDATE shortcuts SET name = ?, filter = ?, pinned = ?, position = ?, updated_at = ? \
+                 WHERE id = ? AND user_id = ?",
+            )
+            .bind(shortcut.name.clone())
+            .bind(shortcut.filter.clone())
+            .bind(shortcut.pinned)
+            .bind(shortcut.position)
+            .bind(shortcut.updated_at.0)
+            .bind(shortcut.id.clone())
+            .bind(shortcut.user_id.clone())
+            .execute(&self.db)
+            .await?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Removes the user's shortcut `id`, or [`Error::NotFound`].
+    pub async fn delete_shortcut(&self, user_id: &str, id: &str) -> Result<()> {
+        let n = self
+            .db
+            .query("DELETE FROM shortcuts WHERE id = ? AND user_id = ?")
+            .bind(id.to_string())
+            .bind(user_id.to_string())
+            .execute(&self.db)
+            .await?;
+        if n == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+}
+
+// --- row scans ---------------------------------------------------------
+
+fn scan_library(row: &db::Row) -> Result<Library> {
+    Ok(Library {
+        id: row.get("id")?,
+        name: row.get("name")?,
+        kind: row.get("kind")?,
+        storage_type: row.get("storage_type")?,
+        root_path: row.get("root_path")?,
+        scan_interval_s: row.get("scan_interval_s")?,
+        auto_metadata: row.get::<i64>("auto_metadata")? != 0,
+        last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
+        created_at: Timestamp(row.get("created_at")?),
+    })
+}
+
+pub(crate) fn scan_movie_row(row: &db::Row) -> Result<Movie> {
+    scan_movie(row)
+}
+
+pub(crate) fn scan_series_row(row: &db::Row) -> Result<Series> {
+    scan_series(row)
+}
+
+fn scan_movie(row: &db::Row) -> Result<Movie> {
+    Ok(Movie {
+        id: row.get("id")?,
+        library_id: row.get("library_id")?,
+        title: row.get("title")?,
+        sort_title: row.get("sort_title")?,
+        year: row.get::<Option<i64>>("year")?.unwrap_or(0),
+        match_status: row.get("match_status")?,
+        added_at: Timestamp(row.get("added_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+        original_title: nullable(row, "original_title")?,
+        original_language: nullable(row, "original_language")?,
+        release_date: nullable(row, "release_date")?,
+        runtime_s: row.get::<Option<i64>>("runtime_s")?.unwrap_or(0),
+        status: nullable(row, "status")?,
+        overview: nullable(row, "overview")?,
+        tagline: nullable(row, "tagline")?,
+        homepage: nullable(row, "homepage")?,
+        content_rating: nullable(row, "content_rating")?,
+        adult: row.get("adult")?,
+        ratings: nullable(row, "ratings")?,
+        genres: parse_list(row, "genres")?,
+        keywords: parse_list(row, "keywords")?,
+        production_companies: parse_list(row, "production_companies")?,
+        production_countries: parse_list(row, "production_countries")?,
+        spoken_languages: parse_list(row, "spoken_languages")?,
+        collection_name: nullable(row, "collection_name")?,
+        collection_id: nullable(row, "collection_id")?,
+        locked_fields: parse_list(row, "locked_fields")?,
+        metadata_updated_at: Timestamp(row.get::<Option<i64>>("metadata_updated_at")?.unwrap_or(0)),
+        metadata_id: nullable(row, "metadata_id")?,
+    })
+}
+
+fn scan_series(row: &db::Row) -> Result<Series> {
+    Ok(Series {
+        id: row.get("id")?,
+        library_id: row.get("library_id")?,
+        title: row.get("title")?,
+        sort_title: row.get("sort_title")?,
+        year: row.get::<Option<i64>>("year")?.unwrap_or(0),
+        match_status: row.get("match_status")?,
+        added_at: Timestamp(row.get("added_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+        original_title: nullable(row, "original_title")?,
+        original_language: nullable(row, "original_language")?,
+        first_air_date: nullable(row, "first_air_date")?,
+        status: nullable(row, "status")?,
+        overview: nullable(row, "overview")?,
+        tagline: nullable(row, "tagline")?,
+        homepage: nullable(row, "homepage")?,
+        content_rating: nullable(row, "content_rating")?,
+        adult: row.get("adult")?,
+        ratings: nullable(row, "ratings")?,
+        genres: parse_list(row, "genres")?,
+        keywords: parse_list(row, "keywords")?,
+        production_companies: parse_list(row, "production_companies")?,
+        production_countries: parse_list(row, "production_countries")?,
+        spoken_languages: parse_list(row, "spoken_languages")?,
+        networks: parse_list(row, "networks")?,
+        locked_fields: parse_list(row, "locked_fields")?,
+        metadata_updated_at: Timestamp(row.get::<Option<i64>>("metadata_updated_at")?.unwrap_or(0)),
+        metadata_id: nullable(row, "metadata_id")?,
+    })
+}
+
+fn scan_season(row: &db::Row) -> Result<Season> {
+    Ok(Season {
+        id: row.get("id")?,
+        series_id: row.get("series_id")?,
+        number: row.get("number")?,
+        title: nullable(row, "title")?,
+        overview: nullable(row, "overview")?,
+        air_date: nullable(row, "air_date")?,
+        added_at: Timestamp(row.get("added_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+fn scan_episode(row: &db::Row) -> Result<Episode> {
+    Ok(Episode {
+        id: row.get("id")?,
+        season_id: row.get("season_id")?,
+        series_id: row.get("series_id")?,
+        number: row.get("number")?,
+        absolute_number: row.get::<Option<i64>>("absolute_number")?.unwrap_or(0),
+        title: row.get("title")?,
+        overview: nullable(row, "overview")?,
+        air_date: nullable(row, "air_date")?,
+        runtime_s: row.get::<Option<i64>>("runtime_s")?.unwrap_or(0),
+        match_status: row.get("match_status")?,
+        locked_fields: parse_list(row, "locked_fields")?,
+        metadata_updated_at: Timestamp(row.get::<Option<i64>>("metadata_updated_at")?.unwrap_or(0)),
+        added_at: Timestamp(row.get("added_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+pub(crate) fn scan_file(row: &db::Row) -> Result<VideoFile> {
+    Ok(VideoFile {
+        id: row.get("id")?,
+        owner_kind: row.get("owner_kind")?,
+        owner_id: row.get("owner_id")?,
+        library_id: row.get("library_id")?,
+        rel_path: row.get("rel_path")?,
+        size: row.get("size")?,
+        mtime: Timestamp(row.get("mtime_ms")?),
+        version: row.get("version")?,
+        edition: nullable(row, "edition")?,
+        container: nullable(row, "container")?,
+        duration_ms: row.get::<Option<i64>>("duration_ms")?.unwrap_or(0),
+        media_info: nullable(row, "media_info")?,
+        probed_at: Timestamp(row.get::<Option<i64>>("probed_at")?.unwrap_or(0)),
+        added_at: Timestamp(row.get("added_at")?),
+        removed_at: Timestamp(row.get::<Option<i64>>("removed_at")?.unwrap_or(0)),
+    })
+}
+
+fn scan_collection(row: &db::Row) -> Result<Collection> {
+    Ok(Collection {
+        id: row.get("id")?,
+        library_id: row.get("library_id")?,
+        provider: row.get("provider")?,
+        provider_id: row.get("provider_id")?,
+        name: row.get("name")?,
+        overview: nullable(row, "overview")?,
+        poster_url: nullable(row, "poster_url")?,
+        backdrop_url: nullable(row, "backdrop_url")?,
+        item_count: row.get_index(8)?,
+    })
+}
+
+fn scan_shortcut(row: &db::Row) -> Result<Shortcut> {
+    Ok(Shortcut {
+        id: row.get("id")?,
+        user_id: row.get("user_id")?,
+        name: row.get("name")?,
+        filter: row.get("filter")?,
+        pinned: row.get("pinned")?,
+        position: row.get("position")?,
+        created_at: Timestamp(row.get("created_at")?),
+        updated_at: Timestamp(row.get("updated_at")?),
+    })
+}
+
+fn read_tracks(rows: &[db::Row]) -> Result<Vec<Track>> {
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(Track {
+            id: row.get("id")?,
+            video_file_id: row.get("video_file_id")?,
+            r#type: row.get("type")?,
+            number: row.get("number")?,
+            codec: nullable(row, "codec")?,
+            language: nullable(row, "language")?,
+            title: nullable(row, "title")?,
+            default: row.get("is_default")?,
+            forced: row.get("is_forced")?,
+            channels: row.get::<Option<i64>>("channels")?.unwrap_or(0),
+            width: row.get::<Option<i64>>("width")?.unwrap_or(0),
+            height: row.get::<Option<i64>>("height")?.unwrap_or(0),
+            hdr_format: nullable(row, "hdr_format")?,
+            profile: nullable(row, "profile")?,
+        });
+    }
+    Ok(out)
+}
+
+pub(crate) fn nullable(row: &db::Row, column: &str) -> Result<String> {
+    Ok(row.get::<Option<String>>(column)?.unwrap_or_default())
+}
+
+pub(crate) fn parse_list(row: &db::Row, column: &str) -> Result<Vec<String>> {
+    let raw = nullable(row, column)?;
+    if raw.is_empty() {
+        return Ok(Vec::new());
+    }
+    serde_json::from_str(&raw).map_err(|e| Error::Message(format!("decode list: {e}")))
+}
+
+// --- helpers -----------------------------------------------------------
+
+/// How many ids or paths one statement of the scan helpers writes.
+pub(crate) const FILE_BATCH: usize = 500;
+
+/// A random UUID version 4.
+pub(crate) fn new_id() -> String {
+    let mut bytes = [0u8; 16];
+    let _ = getrandom::getrandom(&mut bytes);
+    bytes[6] = (bytes[6] & 0x0f) | 0x40;
+    bytes[8] = (bytes[8] & 0x3f) | 0x80;
+    format!(
+        "{:02x}{:02x}{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}-{:02x}{:02x}{:02x}{:02x}{:02x}{:02x}",
+        bytes[0], bytes[1], bytes[2], bytes[3], bytes[4], bytes[5], bytes[6], bytes[7], bytes[8],
+        bytes[9], bytes[10], bytes[11], bytes[12], bytes[13], bytes[14], bytes[15]
+    )
+}
+
+pub(crate) fn ms_or_null(time: Timestamp) -> db::Value {
+    if time.is_zero() {
+        db::Value::NullI64
+    } else {
+        db::Value::I64(time.0)
+    }
+}
+
+pub(crate) fn str_or_null(value: &str) -> db::Value {
+    if value.is_empty() {
+        db::Value::NullText
+    } else {
+        db::Value::Text(value.to_string())
+    }
+}
+
+pub(crate) fn int_or_null(value: i64) -> db::Value {
+    if value == 0 {
+        db::Value::NullI64
+    } else {
+        db::Value::I64(value)
+    }
+}
+
+/// Encodes a list for a TEXT column; an empty list is NULL.
+pub(crate) fn list_json(list: &[String]) -> db::Value {
+    if list.is_empty() {
+        return db::Value::NullText;
+    }
+    match serde_json::to_string(list) {
+        Ok(text) => db::Value::Text(text),
+        Err(_) => db::Value::NullText,
+    }
+}
+
+impl Store {
+    /// Fills `rating` for rows written before the column existed (migration 0010
+    /// added it). Port of Go's `BackfillRatings`; a catalog migration helper with
+    /// no route. Returns how many rows were set.
+    pub async fn backfill_ratings(&self) -> Result<i64> {
+        let mut n = 0i64;
+        for table in ["movies", "series"] {
+            let rows = self
+                .db
+                .query(&format!(
+                    "SELECT id, ratings FROM {table} WHERE rating IS NULL AND ratings IS NOT NULL"
+                ))
+                .fetch_all(self.db())
+                .await
+                .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
+            let mut todo: Vec<(String, db::Value)> = Vec::new();
+            for row in rows {
+                let id: String = row
+                    .get("id")
+                    .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
+                let raw: String = row
+                    .get("ratings")
+                    .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
+                let score = rating_score(&raw);
+                if matches!(score, db::Value::NullF64) {
+                    continue;
+                }
+                todo.push((id, score));
+            }
+            for (id, score) in todo {
+                self.db()
+                    .query(&format!("UPDATE {table} SET rating = ? WHERE id = ?"))
+                    .bind(score)
+                    .bind(&id)
+                    .execute(self.db())
+                    .await
+                    .map_err(|e| Error::Message(format!("catalog: backfill ratings: {e}")))?;
+                n += 1;
+            }
+        }
+        Ok(n)
+    }
+}
+
+/// The number a title sorts by: the TMDB value when the list has one, else the
+/// first value.
+pub(crate) fn rating_score(raw: &str) -> db::Value {
+    #[derive(serde::Deserialize)]
+    struct Rating {
+        source: String,
+        value: f64,
+    }
+    let Ok(ratings) = serde_json::from_str::<Vec<Rating>>(raw) else {
+        return db::Value::NullF64;
+    };
+    if ratings.is_empty() {
+        return db::Value::NullF64;
+    }
+    let chosen = ratings
+        .iter()
+        .find(|r| r.source == "tmdb")
+        .unwrap_or(&ratings[0]);
+    db::Value::F64(chosen.value)
+}
+
+fn escape_like(value: &str) -> String {
+    let mut out = String::with_capacity(value.len() + 8);
+    for c in value.chars() {
+        if matches!(c, '\\' | '%' | '_') {
+            out.push('\\');
+        }
+        out.push(c);
+    }
+    out
+}
+
+pub(crate) fn placeholders(n: usize) -> String {
+    std::iter::repeat_n("?", n).collect::<Vec<_>>().join(", ")
+}
+
+fn file_owner_refs(owner_kind: &str, owner_id: &str) -> Vec<IndexRef> {
+    if owner_kind.is_empty() || owner_id.is_empty() {
+        return Vec::new();
+    }
+    vec![IndexRef {
+        kind: owner_kind.to_string(),
+        id: owner_id.to_string(),
+        tree: false,
+    }]
+}
+
+const LIBRARY_COUNTS_SQL: &str = "SELECT l.id, \
+    (SELECT COUNT(*) FROM movies m WHERE m.library_id = l.id) AS movies, \
+    (SELECT COUNT(*) FROM series sr WHERE sr.library_id = l.id) AS series, \
+    (SELECT COUNT(*) FROM seasons se JOIN series sr ON sr.id = se.series_id \
+        WHERE sr.library_id = l.id) AS seasons, \
+    (SELECT COUNT(*) FROM episodes e JOIN series sr ON sr.id = e.series_id \
+        WHERE sr.library_id = l.id) AS episodes, \
+    (SELECT COUNT(*) FROM video_files f \
+        WHERE f.library_id = l.id AND f.removed_at IS NULL) AS files, \
+    (SELECT COUNT(*) FROM video_files f \
+        WHERE f.library_id = l.id AND f.removed_at IS NULL AND f.probed_at IS NULL) AS unprobed, \
+    (SELECT COUNT(*) FROM movies m \
+        WHERE m.library_id = l.id AND m.match_status = 'unmatched') \
+    + (SELECT COUNT(*) FROM series sr \
+        WHERE sr.library_id = l.id AND sr.match_status = 'unmatched') AS unmatched, \
+    (SELECT COALESCE(SUM(f.size), 0) FROM video_files f \
+        WHERE f.library_id = l.id AND f.removed_at IS NULL) AS size_bytes \
+    FROM libraries l";
+
+/// A movie page query.
+#[derive(Debug, Clone, Default)]
+pub struct MovieQuery {
+    /// The library to read.
+    pub library_id: String,
+    /// A title search; empty means no filter.
+    pub search: String,
+    /// Where the page starts.
+    pub after: Option<MovieCursor>,
+    /// Rows returned at most.
+    pub limit: i64,
+}
+
+/// One file the admin search found by path.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct FileMatch {
+    /// The video-file id.
+    pub id: String,
+    /// The library it belongs to.
+    pub library_id: String,
+    /// The library's name.
+    pub library_name: String,
+    /// The library's root path.
+    pub root_path: String,
+    /// The path relative to the root.
+    pub rel_path: String,
+    /// The owner kind.
+    pub owner_kind: String,
+    /// The owner id.
+    pub owner_id: String,
+    /// Whether the file is gone from disk.
+    pub removed: bool,
+}
+
+/// A movie's position in the `(sort_title, id)` order.
+#[derive(Debug, Clone, Default)]
+pub struct MovieCursor {
+    /// The sort title of the last row.
+    pub sort_title: String,
+    /// Its id.
+    pub id: String,
+}
+
+/// A series page query.
+#[derive(Debug, Clone, Default)]
+pub struct SeriesQuery {
+    /// The library to read.
+    pub library_id: String,
+    /// A title search; empty means no filter.
+    pub search: String,
+    /// Where the page starts.
+    pub after: Option<SeriesCursor>,
+    /// Rows returned at most.
+    pub limit: i64,
+}
+
+/// A series' position in the `(sort_title, id)` order.
+#[derive(Debug, Clone, Default)]
+pub struct SeriesCursor {
+    /// The sort title of the last row.
+    pub sort_title: String,
+    /// Its id.
+    pub id: String,
+}
+
+/// The library fields to change; `None` leaves a field alone.
+#[derive(Debug, Clone, Default)]
+pub struct LibraryPatch {
+    /// A new name.
+    pub name: Option<String>,
+    /// A new scan interval.
+    pub scan_interval_s: Option<i64>,
+    /// A new automatic-lookup switch.
+    pub auto_metadata: Option<bool>,
+}
+
+/// What [`Store::delete_library`] removed.
+#[derive(Debug, Clone, Default)]
+pub struct DeletedLibrary {
+    /// The removed files' ids, to invalidate caches.
+    pub file_ids: Vec<String>,
+    /// The removed image paths, relative to the data directory.
+    pub image_paths: Vec<String>,
+    /// The removed video files, relative to the library root.
+    pub file_paths: Vec<String>,
+}
+
+/// One person's credit on a title.
+#[derive(Debug, Clone, Default, PartialEq)]
+pub struct Credit {
+    /// The provider.
+    pub provider: String,
+    /// The provider's person id.
+    pub provider_id: String,
+    /// The provider's credit id.
+    pub credit_id: String,
+    /// The person's name.
+    pub name: String,
+    /// The person's original name.
+    pub original_name: String,
+    /// The person's gender.
+    pub gender: i64,
+    /// The department the person is known for.
+    pub known_for_department: String,
+    /// The person's popularity.
+    pub popularity: f64,
+    /// The profile image path.
+    pub profile_path: String,
+    /// `cast` or `crew`.
+    pub kind: String,
+    /// The character played.
+    pub character: String,
+    /// The department credited.
+    pub department: String,
+    /// The job credited.
+    pub job: String,
+    /// The billing order, when the provider gives one.
+    pub order: Option<i64>,
+    /// Episodes the credit covers.
+    pub episode_count: i64,
+}

@@ -1,0 +1,561 @@
+//! The `internal/server/search_test.go` tests, ported: online search through
+//! the real server against the TMDB stand-in, admin search, and the user
+//! settings registry in the in-app search.
+
+use std::sync::Arc;
+
+use http::Method;
+use serde_json::Value;
+
+use crate::accounts::access;
+use crate::accounts::auth;
+use crate::accounts::preferences;
+use crate::accounts::users;
+use crate::admin::adminsearch;
+use crate::catalog::search::{self, Online, OnlineProvider, OnlineResult};
+use crate::catalog::Store;
+use crate::platform::config;
+use crate::platform::db::dbtest;
+use crate::platform::metrics::Registry;
+use crate::platform::registry;
+
+use super::tests::{from_deps, TestServer};
+use super::Deps;
+
+/// The user settings registry as search entries, as `internal/server`'s
+/// `userSettingEntries` built them.
+fn user_setting_entries() -> Vec<registry::Entry> {
+    preferences::REGISTRY
+        .iter()
+        .map(|s| registry::Entry {
+            kind: "setting".to_string(),
+            name: s.name.to_string(),
+            label: s.label.to_string(),
+            description: s.description.to_string(),
+            page: s.page.to_string(),
+        })
+        .collect()
+}
+
+/// The admin settings registry as search entries.
+fn admin_setting_entries() -> Vec<registry::Entry> {
+    config::settings::settings()
+        .into_iter()
+        .map(|s| registry::Entry {
+            kind: "setting".to_string(),
+            name: s.name,
+            label: s.label,
+            description: s.description,
+            page: s.page,
+        })
+        .collect()
+}
+
+/// A server with a search index, the admin search box, and an online search
+/// over `providers` when they are given (an empty list serves the route with no
+/// provider configured), as the app composition mounts them.
+async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestServer {
+    let db = dbtest::open_test_db().await;
+    let users = Arc::new(users::Service::new(users::Store::new(db.db().clone())));
+    let access_service = Arc::new(access::Service::new(
+        access::Store::new(db.db().clone()),
+        Arc::clone(&users),
+    ));
+    let auth_service = Arc::new(auth::Service::new(
+        Arc::clone(&users),
+        auth::Config::new(
+            config::DEFAULT_AUTH_SESSION_TTL,
+            config::DEFAULT_AUTH_SESSION_MAX_AGE,
+            false,
+            "preset-setup-code",
+        ),
+    ));
+    let prefs = Arc::new(preferences::Handler::new(preferences::Store::new(
+        db.db().clone(),
+        None,
+    )));
+    let mut catalog = Store::new(db.db().clone());
+    let index = Arc::new(search::Index::new(db.db().clone()));
+    index.ensure_schema().await.expect("search schema");
+    catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn crate::catalog::Indexer>));
+    let store = Arc::new(catalog);
+    let scheduler = Arc::new(crate::platform::tasks::Scheduler::new(
+        Arc::new(crate::platform::tasks::Store::new(db.db().clone())),
+        crate::platform::tasks::Options::default(),
+    ));
+    search::tasks::register(&scheduler, &index).expect("register reindex");
+    let access_trait = Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>;
+    let mut handler = search::Handler::new(Arc::clone(&index))
+        .with_access(Some(Arc::clone(&access_trait)))
+        .with_titles(Arc::clone(&store) as Arc<dyn search::Titles>)
+        .with_settings(user_setting_entries());
+    if let Some(providers) = providers {
+        let online = Arc::new(Online::new(
+            Arc::clone(&index),
+            Arc::clone(&store) as Arc<dyn search::OnlineStore>,
+            providers,
+            None,
+        ));
+        handler = handler.with_online(online);
+    }
+    let admin = adminsearch::Handler::new(crate::admin::adminsearch::Sources {
+        settings: admin_setting_entries(),
+        pages: adminsearch::pages(),
+        files: Some(Arc::new({
+            let store = Arc::clone(&store);
+            move |query: &str, limit: i64| {
+                let store = Arc::clone(&store);
+                let query = query.to_string();
+                Box::pin(async move {
+                    let matches = store
+                        .search_files(&query, limit)
+                        .await
+                        .map_err(|e| e.to_string())?;
+                    Ok(matches
+                        .into_iter()
+                        .map(|m| adminsearch::File {
+                            id: m.id,
+                            library_id: m.library_id,
+                            library_name: m.library_name,
+                            path: m.rel_path,
+                            owner_kind: m.owner_kind,
+                            owner_id: m.owner_id,
+                            removed: m.removed,
+                        })
+                        .collect())
+                })
+                    as adminsearch::BoxFuture<'_, Result<Vec<adminsearch::File>, String>>
+            }
+        })),
+        users: Some(Arc::new({
+            let users = Arc::clone(&users);
+            move || {
+                let users = Arc::clone(&users);
+                Box::pin(async move {
+                    let list = users.list().await.map_err(|e| e.to_string())?;
+                    Ok(list
+                        .into_iter()
+                        .map(|u| adminsearch::User {
+                            id: u.id,
+                            username: u.username,
+                            display_name: u.display_name,
+                            is_admin: u.is_admin,
+                            disabled: u.disabled,
+                        })
+                        .collect())
+                })
+                    as adminsearch::BoxFuture<'static, Result<Vec<adminsearch::User>, String>>
+            }
+        })),
+        roles: Some(Arc::new({
+            let access = Arc::clone(&access_service);
+            move || {
+                let access = Arc::clone(&access);
+                Box::pin(async move {
+                    let list = access.list_roles().await.map_err(|e| e.to_string())?;
+                    Ok(list
+                        .into_iter()
+                        .map(|r| adminsearch::Role {
+                            id: r.id,
+                            name: r.name,
+                        })
+                        .collect())
+                })
+                    as adminsearch::BoxFuture<'static, Result<Vec<adminsearch::Role>, String>>
+            }
+        })),
+        jobs: None,
+        library_name: Some(Arc::new({
+            let store = Arc::clone(&store);
+            move |id: &str| {
+                let store = Arc::clone(&store);
+                let id = id.to_string();
+                Box::pin(async move {
+                    match store.get_library(&id).await {
+                        Ok(library) => library.name,
+                        Err(_) => String::new(),
+                    }
+                }) as adminsearch::BoxFuture<'_, String>
+            }
+        })),
+    });
+    let deps = Deps {
+        db: db.db().clone(),
+        users: Arc::clone(&users),
+        auth: auth_service,
+        preferences: prefs,
+        catalog: Some(Arc::clone(&store)),
+        scheduler: Some(Arc::clone(&scheduler)),
+        metadata: None,
+        search: Some(Arc::new(handler)),
+        admin_search: Some(Arc::new(admin)),
+        reindex: Some(Arc::new(search::Starter::new(scheduler))),
+        playback: None,
+        progress: None,
+        activity: None,
+        video: None,
+        access: Some(access_service),
+        data_dir: String::new(),
+        web_dir: String::new(),
+        server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
+        started_at: crate::gotime::Timestamp::now(),
+        metadata_providers: Vec::new(),
+        memory: None,
+        settings: None,
+        metrics_history: None,
+        fs: false,
+        hardware_source: None,
+        streams_source: None,
+        streams_positions: None,
+        useradmin: false,
+        accessadmin: false,
+        libraries_busy: None,
+        libraries_invalidator: None,
+        library_scan_interval: None,
+        request_log: None,
+        version: "test".to_string(),
+        metrics: Arc::new(Registry::new()),
+    };
+    from_deps(deps, users, db)
+}
+
+/// A provider that answers online searches from the TMDB stand-in catalogue:
+/// the same three Dune films Go's test expects, most popular first.
+struct StubProvider {
+    stub: Arc<crate::catalog::metadata::tmdb::tmdbstub::Server>,
+}
+
+#[async_trait::async_trait]
+impl OnlineProvider for StubProvider {
+    fn name(&self) -> &str {
+        "tmdb"
+    }
+
+    async fn search(
+        &self,
+        kind: &str,
+        query: &str,
+        _year: i64,
+    ) -> Result<Vec<OnlineResult>, search::ProviderError> {
+        let client =
+            crate::catalog::metadata::tmdb::new_client("stub", self.stub.url()).expect("client");
+        let q = crate::catalog::metadata::Query {
+            title: query.to_string(),
+            ..crate::catalog::metadata::Query::default()
+        };
+        let candidates = match kind {
+            search::KIND_MOVIE => client.search_movie(&q).await,
+            _ => client.search_series(&q).await,
+        }
+        .map_err(|e| search::ProviderError::Failed(e.to_string()))?;
+        // Go's adapter turns each poster path into an absolute URL through the
+        // provider's resolver; a missing poster costs the result nothing.
+        use crate::catalog::metadata::Provider as _;
+        let resolver = client.as_poster_resolver();
+        let mut out = Vec::with_capacity(candidates.len());
+        for c in candidates {
+            let mut poster_url = String::new();
+            if let Some(resolver) = &resolver {
+                if !c.poster_path.is_empty() {
+                    poster_url = resolver
+                        .poster_url(&c.poster_path)
+                        .await
+                        .unwrap_or_default();
+                }
+            }
+            out.push(OnlineResult {
+                provider_id: c.external_id,
+                title: c.title,
+                original_title: c.original_title,
+                original_language: c.original_language,
+                year: c.year,
+                date: c.date,
+                overview: c.overview,
+                poster_url,
+                popularity: c.popularity,
+            });
+        }
+        Ok(out)
+    }
+}
+
+fn items(body: &Value) -> Vec<Value> {
+    body["items"].as_array().cloned().unwrap_or_default()
+}
+
+#[tokio::test]
+async fn online_search() {
+    let stub = Arc::new(crate::catalog::metadata::tmdb::tmdbstub::Server::start(Vec::new()).await);
+    let server = search_server(Some(vec![Arc::new(StubProvider {
+        stub: Arc::clone(&stub),
+    }) as Arc<dyn OnlineProvider>]))
+    .await;
+    let user = server.create_user("bob", false).await;
+    let user_token = server.token("bob").await;
+    let admin = server.create_user("root", true).await;
+    let admin_token = server.token("root").await;
+    let _ = (user, admin);
+
+    let reply = server
+        .get("/api/v1/search/online?q=dune&kind=movie", Some(&user_token))
+        .await;
+    let body = reply.json();
+    assert_eq!(reply.status, 200, "online = {body}");
+    let hits = items(&body);
+    assert_eq!(hits.len(), 3, "online dune = {hits:?}");
+    for hit in &hits {
+        assert_eq!(hit["discovery"], true, "online hit = {hit}");
+        assert_eq!(hit["provider"], "tmdb", "online hit = {hit}");
+        assert!(hit.get("library_id").is_none(), "online hit = {hit}");
+        assert!(hit.get("poster_url").is_some(), "online hit = {hit}");
+    }
+    assert_eq!(hits[0]["title"], "Dune: Part Two", "most popular first");
+    let providers = body["providers"].as_array().cloned().unwrap_or_default();
+    assert_eq!(providers.len(), 1, "providers = {providers:?}");
+    assert_eq!(providers[0]["ok"], true);
+    assert_eq!(providers[0]["cached"], false);
+
+    // The same query is answered from memory.
+    let calls = stub.calls("/search/movie");
+    let reply = server
+        .get("/api/v1/search/online?q=Dune&kind=movie", Some(&user_token))
+        .await;
+    let body = reply.json();
+    assert_eq!(reply.status, 200, "repeat online = {body}");
+    assert_eq!(
+        stub.calls("/search/movie"),
+        calls,
+        "repeat asked the provider"
+    );
+    assert_eq!(body["providers"][0]["cached"], true, "providers = {body}");
+
+    // Type-ahead now finds the stored rows, without asking the provider.
+    let reply = server.get("/api/v1/search?q=dune", Some(&user_token)).await;
+    let body = reply.json();
+    assert_eq!(reply.status, 200, "type-ahead after online = {body}");
+    assert_eq!(items(&body).len(), 3, "type-ahead after online = {body}");
+    assert_eq!(
+        stub.calls("/search/movie"),
+        calls,
+        "type-ahead asked the provider"
+    );
+    let first = &items(&body)[0];
+    assert_eq!(
+        first["discovery"], true,
+        "type-ahead discovery hit = {first}"
+    );
+    assert!(!first["subtitle"].as_str().unwrap_or_default().is_empty());
+
+    // A discovery hit opens as stored metadata, claiming no library.
+    let id = first["id"].as_str().expect("id");
+    let reply = server
+        .get(&format!("/api/v1/metadata/{id}"), Some(&user_token))
+        .await;
+    let title = reply.json();
+    assert_eq!(reply.status, 200, "metadata = {title}");
+    assert_eq!(title["provider"], "tmdb");
+    assert_eq!(title["library_items"].as_array().map(|a| a.len()), Some(0));
+    assert_eq!(
+        server
+            .get("/api/v1/metadata/missing", Some(&user_token))
+            .await
+            .status,
+        404,
+        "missing metadata"
+    );
+
+    // Errors.
+    for (target, want) in [
+        ("/api/v1/search/online", 400),
+        ("/api/v1/search/online?q=%20", 400),
+        ("/api/v1/search/online?q=a&kind=person", 400),
+        ("/api/v1/search/online?q=a&year=99", 400),
+    ] {
+        assert_eq!(
+            server.get(target, Some(&user_token)).await.status,
+            want,
+            "GET {target}"
+        );
+    }
+    assert_eq!(
+        server
+            .get("/api/v1/search/online?q=dune", None)
+            .await
+            .status,
+        401,
+        "anonymous online"
+    );
+    let _ = admin_token;
+}
+
+#[tokio::test]
+async fn online_search_without_providers() {
+    let server = search_server(Some(Vec::new())).await;
+    let token = server
+        .token(&server.create_user("root", true).await.username)
+        .await;
+    let reply = server
+        .get("/api/v1/search/online?q=dune", Some(&token))
+        .await;
+    assert_eq!(reply.status, 503, "without providers = {}", reply.json());
+    assert_eq!(reply.error_code(), "no_providers");
+}
+
+#[tokio::test]
+async fn admin_search() {
+    let server = search_server(None).await;
+    server.create_user("bob", false).await;
+    server.create_user("carol", false).await;
+    let root = server.create_user("root", true).await;
+    let admin = server.token(&root.username).await;
+    let bob = server.token("bob").await;
+
+    let reply = server
+        .get("/api/v1/admin/search?q=usres", Some(&admin))
+        .await;
+    assert_eq!(reply.status, 200, "admin search = {}", reply.json());
+    let hits = items(&reply.json());
+    assert!(
+        !hits.is_empty() && hits[0]["kind"] == "page" && hits[0]["id"] == "admin.pages.users",
+        "usres = {hits:?}"
+    );
+    let body = server
+        .get(
+            "/api/v1/admin/search?q=concurrency&kind=setting",
+            Some(&admin),
+        )
+        .await
+        .json();
+    let hits = items(&body);
+    assert!(
+        !hits.is_empty() && hits[0]["id"] == "admin.settings.transcode.max_concurrent",
+        "concurrency = {hits:?}"
+    );
+    let body = server
+        .get("/api/v1/admin/search?q=car&kind=user", Some(&admin))
+        .await
+        .json();
+    let hits = items(&body);
+    assert!(
+        hits.len() == 1 && hits[0]["title"] == "carol",
+        "car = {hits:?}"
+    );
+    // Setting values are not searched: the default log level "info" finds
+    // nothing.
+    let body = server
+        .get("/api/v1/admin/search?q=info&kind=setting", Some(&admin))
+        .await
+        .json();
+    assert!(items(&body).is_empty(), "value search = {body}");
+    assert_eq!(
+        server
+            .get("/api/v1/admin/search?q=users", Some(&bob))
+            .await
+            .status,
+        403,
+        "non-admin admin search"
+    );
+    assert_eq!(
+        server
+            .get("/api/v1/admin/search", Some(&admin))
+            .await
+            .status,
+        400,
+        "empty admin search"
+    );
+    // The in-app search never returns admin kinds.
+    let body = server
+        .get("/api/v1/search?q=users", Some(&bob))
+        .await
+        .json();
+    for hit in items(&body) {
+        assert!(
+            hit["kind"] != "page" && hit["kind"] != "user",
+            "in-app search returned an admin hit: {hit}"
+        );
+    }
+}
+
+#[tokio::test]
+async fn user_settings_registry() {
+    let server = search_server(None).await;
+    let bob = server.create_user("bob", false).await;
+    let token = server.token(&bob.username).await;
+
+    let reply = server
+        .call(
+            Method::PUT,
+            "/api/v1/me/preferences/user.settings.playback.audio_language",
+            Some(r#"{"value":{"version":1,"language":"fr"}}"#),
+            Some(&token),
+            None,
+        )
+        .await;
+    let body = reply.json();
+    assert_eq!(reply.status, 200, "put by name = {body}");
+    assert_eq!(body["key"], "audio-language");
+    let reply = server
+        .get("/api/v1/me/preferences/audio-language", Some(&token))
+        .await;
+    assert_eq!(reply.status, 200, "get by key = {}", reply.json());
+    assert_eq!(reply.json()["value"]["language"], "fr");
+    let body = server.get("/api/v1/me/settings", Some(&token)).await.json();
+    let mut set: std::collections::HashMap<String, bool> = std::collections::HashMap::new();
+    for item in items(&body) {
+        set.insert(
+            item["name"].as_str().unwrap_or_default().to_string(),
+            item["set"].as_bool().unwrap_or(false),
+        );
+    }
+    assert_eq!(
+        set.get("user.settings.playback.audio_language"),
+        Some(&true),
+        "settings = {body}"
+    );
+    assert_eq!(
+        set.get("user.settings.subtitles.style"),
+        Some(&false),
+        "settings = {body}"
+    );
+
+    // The in-app search finds user settings, typos tolerated, after the titles.
+    let reply = server
+        .get("/api/v1/search?q=audo%20language", Some(&token))
+        .await;
+    assert_eq!(reply.status, 200, "search = {}", reply.json());
+    let hits = items(&reply.json());
+    assert!(
+        hits.len() == 1
+            && hits[0]["kind"] == "setting"
+            && hits[0]["id"] == "user.settings.playback.audio_language",
+        "setting hits = {hits:?}"
+    );
+    let body = server
+        .get("/api/v1/search?q=language&kind=movie", Some(&token))
+        .await
+        .json();
+    assert!(
+        items(&body).is_empty(),
+        "kind=movie returned settings: {body}"
+    );
+    // Paging continues from titles into settings.
+    let body = server
+        .get("/api/v1/search?q=language&limit=1", Some(&token))
+        .await
+        .json();
+    let next = body["next_cursor"].as_str().unwrap_or_default().to_string();
+    assert_eq!(items(&body).len(), 1, "first settings page = {body}");
+    assert!(!next.is_empty(), "first settings page = {body}");
+    let reply = server
+        .get(
+            &format!("/api/v1/search?q=language&limit=1&cursor={next}"),
+            Some(&token),
+        )
+        .await;
+    let hits = items(&reply.json());
+    assert!(
+        hits.len() == 1 && hits[0]["kind"] == "setting",
+        "second settings page = {}",
+        reply.json()
+    );
+}

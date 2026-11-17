@@ -1,0 +1,905 @@
+//! Ranking, paging and the search query itself. Port of
+//! `internal/catalog/search/query.go`.
+
+use serde::{Deserialize, Serialize};
+
+use super::normalize::{
+    compact, escape_like, fold, is_apostrophe, is_digit, is_letter, is_mn, parse_query, title_text,
+    words,
+};
+use super::{Field, Index, Result, FIELD_SERIES, FIELD_TITLE};
+use crate::catalog;
+use crate::platform::db::Value;
+
+/// A movie.
+pub const KIND_MOVIE: &str = catalog::OWNER_MOVIE;
+/// A series.
+pub const KIND_SERIES: &str = catalog::OWNER_SERIES;
+/// An episode.
+pub const KIND_EPISODE: &str = catalog::OWNER_EPISODE;
+/// A library.
+pub const KIND_LIBRARY: &str = catalog::INDEX_LIBRARY;
+
+/// The kinds [`Search`] returns when the caller names none.
+pub const ALL_KINDS: [&str; 4] = [KIND_MOVIE, KIND_SERIES, KIND_EPISODE, KIND_LIBRARY];
+
+/// The whole title equals the query.
+pub const TIER_EXACT: i64 = 0;
+/// The title starts with the query.
+pub const TIER_TITLE_PREFIX: i64 = 1;
+/// Every query word starts a word of the title.
+pub const TIER_WORD_PREFIX: i64 = 2;
+/// Matched in another Field.
+pub const TIER_OTHER: i64 = 3;
+
+/// The part of the catalog the caller may see. It is the one access predicate
+/// of a search, applied in SQL before LIMIT so pages and cursors never count
+/// hidden rows.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Scope {
+    /// Every library.
+    pub all: bool,
+    /// The visible libraries when `all` is false.
+    pub libraries: Vec<String>,
+}
+
+/// One page request.
+#[derive(Debug, Clone, Default)]
+pub struct Query {
+    /// What the user typed.
+    pub text: String,
+    /// `None` means [`ALL_KINDS`]; unknown kinds match nothing.
+    pub kinds: Option<Vec<String>>,
+    /// `""` means every library in [`Query::scope`].
+    pub library_id: String,
+    /// What the caller may see.
+    pub scope: Scope,
+    /// Where the page starts.
+    pub after: Option<Cursor>,
+    /// Hits returned at most.
+    pub limit: i64,
+}
+
+/// A position in the ranked order. Every Field is part of the order, the last
+/// two make it total.
+#[derive(Debug, Clone, Default, PartialEq, Serialize, Deserialize)]
+pub struct Cursor {
+    /// Titles (0) before libraries (1).
+    #[serde(rename = "g")]
+    pub group: i64,
+    /// The match tier.
+    #[serde(rename = "t")]
+    pub tier: i64,
+    /// 1 for a discovery row.
+    #[serde(rename = "d")]
+    pub discovery: i64,
+    /// Movies and series (0) before episodes (1).
+    #[serde(rename = "w")]
+    pub kind_rank: i64,
+    /// 1 when the title's year is not the query's year.
+    #[serde(rename = "y")]
+    pub year_miss: i64,
+    /// The score.
+    #[serde(rename = "r")]
+    pub rank: f64,
+    /// The folded sort title.
+    #[serde(rename = "s")]
+    pub sort_title: String,
+    /// The hit's kind.
+    #[serde(rename = "k")]
+    pub kind: String,
+    /// The hit's id.
+    #[serde(rename = "i")]
+    pub ref_id: String,
+}
+
+/// A piece of a snippet; [`Segment::r#match`] marks the words that matched.
+#[derive(Debug, Clone, Default, PartialEq, Eq, Serialize, Deserialize)]
+pub struct Segment {
+    /// The text of the piece.
+    pub text: String,
+    /// Whether the words in it matched.
+    #[serde(rename = "match")]
+    pub r#match: bool,
+}
+
+/// One search result.
+#[derive(Debug, Clone, Default)]
+pub struct Hit {
+    /// The hit's kind.
+    pub kind: String,
+    /// The row id.
+    pub id: String,
+    /// The title.
+    pub title: String,
+    /// The library the hit belongs to; empty for a discovery hit.
+    pub library_id: String,
+    /// The library's name; empty for a discovery hit.
+    pub library_name: String,
+    /// The series of an episode.
+    pub parent_id: String,
+    /// The series' title.
+    pub parent_title: String,
+    /// The year; 0 unknown.
+    pub year: i64,
+    /// The season number of an episode.
+    pub season: i64,
+    /// The episode number of an episode.
+    pub episode: i64,
+    /// The match tier.
+    pub tier: i64,
+    /// The Field the query matched, see the `FIELD_*` constants.
+    pub matched: String,
+    /// For matches outside the title; `None` otherwise.
+    pub snippet: Option<Vec<Segment>>,
+    /// A poster (or an episode thumb) exists.
+    pub poster: bool,
+    /// An episode without a thumb whose series has a poster.
+    pub parent_art: bool,
+
+    /// Discovery hits are `titles_metadata` rows no visible library holds: the
+    /// id is the metadata row's, the library is empty and the poster is the
+    /// provider's.
+    pub discovery: bool,
+    /// The provider of a discovery hit.
+    pub provider: String,
+    /// The provider's id of a discovery hit.
+    pub provider_id: String,
+    /// The provider's image URL of a discovery hit.
+    pub poster_url: String,
+
+    pub(crate) cursor: Cursor,
+}
+
+/// One page of hits; `next` is `None` on the last page.
+#[derive(Debug, Clone, Default)]
+pub struct Page {
+    /// The hits, in ranked order.
+    pub hits: Vec<Hit>,
+    /// Where the next page starts.
+    pub next: Option<Cursor>,
+}
+
+fn known_kind(kind: &str) -> bool {
+    ALL_KINDS.contains(&kind)
+}
+
+/// The FTS5 `MATCH` expression for the tokens: each one a quoted prefix term,
+/// all required, limited to the given columns.
+pub(crate) fn fts_match(tokens: &[String], columns: &str) -> String {
+    let terms: Vec<String> = tokens
+        .iter()
+        .map(|t| format!("\"{}\"*", t.replace('"', "\"\"")))
+        .collect();
+    format!("{{{columns}}} : ({})", terms.join(" AND "))
+}
+
+/// The Postgres `to_tsquery` text for the tokens: each one a prefix term
+/// limited to the given weights. Tokens hold only letters and digits, so they
+/// cannot carry tsquery operators.
+pub(crate) fn ts_query(tokens: &[String], weights: &str) -> String {
+    let terms: Vec<String> = tokens
+        .iter()
+        .map(|t| format!("'{}':*{weights}", t.replace('\'', "''")))
+        .collect();
+    terms.join(" & ")
+}
+
+// --- phases ------------------------------------------------------------------
+
+/// Phase sources.
+const SOURCE_PREFIX: i32 = 0;
+const SOURCE_WORDS: i32 = 1;
+const SOURCE_OTHER: i32 = 2;
+const SOURCE_SXE: i32 = 3;
+
+/// One slice of the ranked order: a group, a source (which fixes the tiers) and
+/// a kind rank.
+#[derive(Debug, Clone)]
+struct Phase {
+    group: i64,
+    kind_rank: i64,
+    discovery: i64,
+    source: i32,
+    kinds: Vec<String>,
+}
+
+impl Phase {
+    /// Whether `c` lies inside the phase.
+    fn holds(&self, c: &Cursor) -> bool {
+        if c.group != self.group || c.kind_rank != self.kind_rank || c.discovery != self.discovery {
+            return false;
+        }
+        match self.source {
+            SOURCE_PREFIX => c.tier <= TIER_TITLE_PREFIX,
+            SOURCE_WORDS => c.tier == TIER_WORD_PREFIX,
+            _ => c.tier == TIER_OTHER,
+        }
+    }
+}
+
+fn intersect(a: &[&str], b: &[String]) -> Vec<String> {
+    a.iter()
+        .filter(|k| b.iter().any(|x| x == *k))
+        .map(|k| (*k).to_string())
+        .collect()
+}
+
+/// Lists the phases of a query in ranked order.
+fn phases(p: &super::normalize::ParsedQuery, kinds: &[String], discovery: bool) -> Vec<Phase> {
+    struct Group {
+        group: i64,
+        kind_rank: i64,
+        discovery: i64,
+        kinds: Vec<String>,
+    }
+    let mut all = vec![
+        Group {
+            group: 0,
+            kind_rank: 0,
+            discovery: 0,
+            kinds: intersect(&[KIND_MOVIE, KIND_SERIES], kinds),
+        },
+        Group {
+            group: 0,
+            kind_rank: 1,
+            discovery: 0,
+            kinds: intersect(&[KIND_EPISODE], kinds),
+        },
+        Group {
+            group: 0,
+            kind_rank: 0,
+            discovery: 1,
+            kinds: intersect(&[KIND_MOVIE, KIND_SERIES], kinds),
+        },
+        Group {
+            group: 1,
+            kind_rank: 0,
+            discovery: 0,
+            kinds: intersect(&[KIND_LIBRARY], kinds),
+        },
+    ];
+    if !discovery || p.has_sxe {
+        // Go's `append(all[:2], all[3])`: the discovery group is dropped and
+        // the library group keeps its place.
+        all = vec![all.remove(0), all.remove(0), all.remove(1)];
+    }
+    let groups: Vec<Group> = all.into_iter().filter(|g| !g.kinds.is_empty()).collect();
+    let sources: Vec<i32> = if p.tokens.is_empty() {
+        vec![SOURCE_SXE]
+    } else {
+        vec![SOURCE_PREFIX, SOURCE_WORDS, SOURCE_OTHER]
+    };
+    let mut out = Vec::new();
+    for grp in [0, 1] {
+        for src in &sources {
+            for g in &groups {
+                if g.group == grp {
+                    out.push(Phase {
+                        group: g.group,
+                        kind_rank: g.kind_rank,
+                        discovery: g.discovery,
+                        source: *src,
+                        kinds: g.kinds.clone(),
+                    });
+                }
+            }
+        }
+    }
+    out
+}
+
+/// The smallest string greater than every string that starts with `s`, in byte
+/// (and so code point) order: `s` with its last rune incremented. `None` when
+/// there is none.
+fn prefix_end(s: &str) -> Option<String> {
+    let mut chars: Vec<char> = s.chars().collect();
+    let last = *chars.last()?;
+    if last as u32 >= char::MAX as u32 {
+        return None;
+    }
+    let mut value = last as u32 + 1;
+    if (0xD800..=0xDFFF).contains(&value) {
+        value = 0xE000;
+    }
+    let incremented = char::from_u32(value)?;
+    *chars.last_mut()? = incremented;
+    Some(chars.into_iter().collect())
+}
+
+impl Index {
+    /// Returns one page of hits for `q`. The order is: titles before
+    /// libraries; then the match tier; then movies and series before episodes;
+    /// then titles whose year is a 4-digit year in the query; then a score;
+    /// then sort title, kind and id.
+    ///
+    /// The query runs as phases that follow that order, each a slice of it with
+    /// its own cheap source, and stops once the page is full.
+    pub async fn search(&self, q: &Query) -> Result<Page> {
+        let p = parse_query(&q.text);
+        if p.empty() || q.limit <= 0 {
+            return Ok(Page::default());
+        }
+        // A caller who can see no library still sees discovery hits, which
+        // claim nothing about the server (decision Q1a).
+        let no_libraries = !q.scope.all && q.scope.libraries.is_empty();
+        let mut kinds: Vec<String> = ALL_KINDS.iter().map(|k| (*k).to_string()).collect();
+        if let Some(named) = &q.kinds {
+            kinds = named
+                .iter()
+                .filter(|k| known_kind(k))
+                .cloned()
+                .collect::<Vec<String>>();
+        }
+        if p.has_sxe {
+            // A season and episode number can only name an episode.
+            kinds = intersect(&[KIND_EPISODE], &kinds);
+        }
+        if kinds.is_empty() {
+            return Ok(Page::default());
+        }
+
+        let mut hits: Vec<Hit> = Vec::new();
+        let mut started = q.after.is_none();
+        // A library filter names owned titles only.
+        for ph in phases(&p, &kinds, q.library_id.is_empty()) {
+            if no_libraries && ph.discovery == 0 {
+                continue;
+            }
+            let mut after: Option<Cursor> = None;
+            if !started {
+                let Some(cursor) = &q.after else { continue };
+                if !ph.holds(cursor) {
+                    continue;
+                }
+                started = true;
+                after = Some(cursor.clone());
+            }
+            let limit = q.limit + 1 - hits.len() as i64;
+            let got = self.run_phase(q, &p, &ph, after.as_ref(), limit).await?;
+            hits.extend(got);
+            if hits.len() as i64 > q.limit {
+                break;
+            }
+        }
+
+        let mut page = Page::default();
+        if hits.len() as i64 > q.limit {
+            hits.truncate(q.limit as usize);
+            let next = hits[hits.len() - 1].cursor.clone();
+            page.next = Some(next);
+        }
+        self.mark_art(&mut hits).await?;
+        page.hits = hits;
+        Ok(page)
+    }
+
+    /// Runs one phase, finishing with its hits.
+    async fn run_phase(
+        &self,
+        q: &Query,
+        p: &super::normalize::ParsedQuery,
+        ph: &Phase,
+        after: Option<&Cursor>,
+        limit: i64,
+    ) -> Result<Vec<Hit>> {
+        let mut args: Vec<Value> = Vec::new();
+        let mut sel = String::new();
+        let collate = if self.is_postgres() {
+            " COLLATE \"C\""
+        } else {
+            ""
+        };
+
+        // Tier.
+        if p.tokens.is_empty() {
+            sel.push_str(&format!("{TIER_OTHER} AS tier"));
+        } else {
+            sel.push_str(
+                "CASE
+			WHEN d.norm_title = ? OR d.compact_title = ? THEN 0
+			WHEN d.norm_title LIKE ? ESCAPE '\\' OR d.compact_title LIKE ? ESCAPE '\\' THEN 1
+			WHEN ",
+            );
+            args.push(Value::from(p.folded.clone()));
+            args.push(Value::from(p.compact.clone()));
+            args.push(Value::from(format!("{}%", escape_like(&p.folded))));
+            args.push(Value::from(format!("{}%", escape_like(&p.compact))));
+            for (i, t) in p.tokens.iter().enumerate() {
+                if i > 0 {
+                    sel.push_str(" AND ");
+                }
+                sel.push_str("d.title_words LIKE ? ESCAPE '\\'");
+                args.push(Value::from(format!("% {}%", escape_like(t))));
+            }
+            sel.push_str(" THEN 2 ELSE 3 END AS tier");
+        }
+        sel.push_str(&format!(
+            ", {} AS grp, {} AS disc, {} AS kind_rank",
+            ph.group, ph.discovery, ph.kind_rank
+        ));
+        if p.year > 0 {
+            sel.push_str(", CASE WHEN d.year = ? THEN 0 ELSE 1 END AS year_miss");
+            args.push(Value::from(p.year));
+        } else {
+            sel.push_str(", 0 AS year_miss");
+        }
+
+        // Source and score.
+        let mut from = "search_docs d".to_string();
+        let mut where_clauses: Vec<String> = Vec::new();
+        let tiers: &str = match ph.source {
+            SOURCE_PREFIX => {
+                sel.push_str(", CAST(LENGTH(d.norm_title) AS DOUBLE PRECISION) AS rank");
+                let mut ranges: Vec<String> = Vec::new();
+                for (column, value) in [
+                    ("d.norm_title", p.folded.clone()),
+                    ("d.compact_title", p.compact.clone()),
+                ] {
+                    match prefix_end(&value) {
+                        Some(end) => {
+                            ranges.push(format!(
+                                "({column}{collate} >= ? AND {column}{collate} < ?)"
+                            ));
+                            args.push(Value::from(value));
+                            args.push(Value::from(end));
+                        }
+                        None => {
+                            ranges.push(format!("{column} LIKE ? ESCAPE '\\'"));
+                            args.push(Value::from(format!("{}%", escape_like(&value))));
+                        }
+                    }
+                }
+                where_clauses.push(format!("({})", ranges.join(" OR ")));
+                "h.tier <= 1"
+            }
+            SOURCE_WORDS => {
+                if self.is_postgres() {
+                    let tsq = ts_query(&p.tokens, "");
+                    sel.push_str(
+                        ", (-ts_rank(d.tsv_title, to_tsquery('simple', ?)))::float8 AS rank",
+                    );
+                    where_clauses.push("d.tsv_title @@ to_tsquery('simple', ?)".to_string());
+                    args.push(Value::from(tsq.clone()));
+                    args.push(Value::from(tsq));
+                } else {
+                    sel.push_str(", bm25(search_title_fts) AS rank");
+                    from =
+                        "search_title_fts JOIN search_docs d ON d.doc_id = search_title_fts.rowid"
+                            .to_string();
+                    where_clauses.push("search_title_fts MATCH ?".to_string());
+                    args.push(Value::from(fts_match(&p.tokens, "title")));
+                }
+                "h.tier = 2"
+            }
+            SOURCE_OTHER => {
+                let mut columns = "title alt_titles body extra".to_string();
+                let mut weights = "ABC".to_string();
+                if p.has_sxe {
+                    columns.push_str(" parent");
+                    weights = String::new();
+                }
+                if self.is_postgres() {
+                    let tsq = ts_query(&p.tokens, &weights);
+                    sel.push_str(
+                        ", (-ts_rank('{0.1, 0.2, 0.4, 1.0}', d.tsv, to_tsquery('simple', ?)))::float8 AS rank",
+                    );
+                    where_clauses.push("d.tsv @@ to_tsquery('simple', ?)".to_string());
+                    args.push(Value::from(tsq.clone()));
+                    args.push(Value::from(tsq));
+                } else {
+                    sel.push_str(", bm25(search_fts, 10.0, 4.0, 1.0, 2.0, 1.0) AS rank");
+                    from =
+                        "search_fts JOIN search_docs d ON d.doc_id = search_fts.rowid".to_string();
+                    where_clauses.push("search_fts MATCH ?".to_string());
+                    args.push(Value::from(fts_match(&p.tokens, &columns)));
+                }
+                "h.tier = 3"
+            }
+            _ => {
+                sel.push_str(", CAST(0 AS DOUBLE PRECISION) AS rank");
+                "h.tier = 3"
+            }
+        };
+
+        // Filters.
+        where_clauses.push("d.searchable = 1".to_string());
+        where_clauses.push(format!("d.kind IN ({})", placeholders(ph.kinds.len())));
+        for kind in &ph.kinds {
+            args.push(Value::from(kind.clone()));
+        }
+        where_clauses.push(format!("d.discovery = {}", ph.discovery));
+        if ph.discovery == 1 {
+            // A row a visible library holds is shown once, as that library's
+            // hit; a row held only by hidden libraries stays a plain discovery
+            // hit.
+            let mut linked =
+                "l.metadata_id = d.ref_id AND l.kind = d.kind AND l.discovery = 0 AND l.searchable = 1"
+                    .to_string();
+            if q.scope.all {
+                where_clauses.push(format!(
+                    "NOT EXISTS (SELECT 1 FROM search_docs l WHERE {linked})"
+                ));
+            } else if !q.scope.libraries.is_empty() {
+                linked.push_str(&format!(
+                    " AND l.library_id IN ({})",
+                    placeholders(q.scope.libraries.len())
+                ));
+                for library in &q.scope.libraries {
+                    args.push(Value::from(library.clone()));
+                }
+                where_clauses.push(format!(
+                    "NOT EXISTS (SELECT 1 FROM search_docs l WHERE {linked})"
+                ));
+            }
+        } else if !q.scope.all {
+            where_clauses.push(format!(
+                "d.library_id IN ({})",
+                placeholders(q.scope.libraries.len())
+            ));
+            for library in &q.scope.libraries {
+                args.push(Value::from(library.clone()));
+            }
+        }
+        if !q.library_id.is_empty() {
+            where_clauses.push("d.library_id = ?".to_string());
+            args.push(Value::from(q.library_id.clone()));
+        }
+        if p.has_sxe {
+            where_clauses.push("d.season_number = ? AND d.episode_number = ?".to_string());
+            args.push(Value::from(p.season));
+            args.push(Value::from(p.episode));
+        }
+
+        let inner = format!(
+            "SELECT d.kind, d.ref_id, d.library_id, d.parent_id, d.parent_title, d.title, d.sort_title,
+		d.year, d.season_number, d.episode_number, d.fields, d.provider, d.provider_id, d.poster_url, {}
+		FROM {from} WHERE {}",
+            sel,
+            where_clauses.join(" AND ")
+        );
+
+        let order = format!(
+            "h.grp, h.tier, h.disc, h.kind_rank, h.year_miss, h.rank, h.sort_title{collate}, h.kind{collate}, h.ref_id{collate}"
+        );
+        let mut query = format!(
+            "SELECT h.kind, h.ref_id, h.library_id, l.name, h.parent_id, h.parent_title, h.title,
+		h.sort_title, h.year, h.season_number, h.episode_number, h.fields, h.provider, h.provider_id, h.poster_url,
+		h.grp, h.tier, h.disc, h.kind_rank, h.year_miss, h.rank
+		FROM ({inner}) h LEFT JOIN libraries l ON l.id = h.library_id
+		WHERE {tiers}"
+        );
+        if let Some(c) = after {
+            query.push_str(&format!(" AND ({order}) > (?, ?, ?, ?, ?, ?, ?, ?, ?)"));
+            args.push(Value::from(c.group));
+            args.push(Value::from(c.tier));
+            args.push(Value::from(c.discovery));
+            args.push(Value::from(c.kind_rank));
+            args.push(Value::from(c.year_miss));
+            args.push(Value::from(c.rank));
+            args.push(Value::from(c.sort_title.clone()));
+            args.push(Value::from(c.kind.clone()));
+            args.push(Value::from(c.ref_id.clone()));
+        }
+        query.push_str(&format!(" ORDER BY {order} LIMIT ?"));
+        args.push(Value::from(limit));
+
+        let mut builder = self.db().query(&query);
+        for value in &args {
+            builder = builder.bind(value.clone());
+        }
+        let rows = builder
+            .fetch_all(self.db())
+            .await
+            .map_err(|e| super::context("query", e))?;
+        let mut hits = Vec::with_capacity(rows.len());
+        for row in &rows {
+            let mut h = Hit {
+                kind: row.get_index(0)?,
+                id: row.get_index(1)?,
+                library_id: row.get_index(2)?,
+                title: row.get_index(6)?,
+                ..Hit::default()
+            };
+            let library_name: Option<String> = row.get_index(3)?;
+            let parent: Option<String> = row.get_index(4)?;
+            let parent_title: Option<String> = row.get_index(5)?;
+            h.cursor.sort_title = row.get_index(7)?;
+            let year: Option<i64> = row.get_index(8)?;
+            let season: Option<i64> = row.get_index(9)?;
+            let episode: Option<i64> = row.get_index(10)?;
+            let fields: String = row.get_index(11)?;
+            let provider: Option<String> = row.get_index(12)?;
+            let provider_id: Option<String> = row.get_index(13)?;
+            let poster_url: Option<String> = row.get_index(14)?;
+            h.cursor.group = row.get_index(15)?;
+            h.cursor.tier = row.get_index(16)?;
+            h.cursor.discovery = row.get_index(17)?;
+            h.cursor.kind_rank = row.get_index(18)?;
+            h.cursor.year_miss = row.get_index(19)?;
+            h.cursor.rank = row.get_index(20)?;
+            h.cursor.kind = h.kind.clone();
+            h.cursor.ref_id = h.id.clone();
+            h.library_name = library_name.unwrap_or_default();
+            h.parent_id = parent.unwrap_or_default();
+            h.parent_title = parent_title.unwrap_or_default();
+            h.year = year.unwrap_or(0);
+            h.season = season.unwrap_or(0);
+            h.episode = episode.unwrap_or(0);
+            h.tier = h.cursor.tier;
+            h.discovery = h.cursor.discovery == 1;
+            h.provider = provider.unwrap_or_default();
+            h.provider_id = provider_id.unwrap_or_default();
+            h.poster_url = poster_url.unwrap_or_default();
+            let fs: Vec<Field> = serde_json::from_str(&fields).unwrap_or_default();
+            let (matched, snippet) = explain(h.tier, &fs, p);
+            h.matched = matched;
+            h.snippet = snippet;
+            hits.push(h);
+        }
+        Ok(hits)
+    }
+
+    /// Sets [`Hit::poster`] and [`Hit::parent_art`] from the images table, for
+    /// one page.
+    pub(crate) async fn mark_art(&self, hits: &mut [Hit]) -> Result<()> {
+        let mut owners: Vec<String> = Vec::new();
+        for h in hits.iter() {
+            owners.push(h.id.clone());
+            if !h.parent_id.is_empty() {
+                owners.push(h.parent_id.clone());
+            }
+        }
+        if owners.is_empty() {
+            return Ok(());
+        }
+        let mut args: Vec<Value> = owners.iter().map(Value::from).collect();
+        args.push(Value::from(catalog::IMAGE_POSTER));
+        args.push(Value::from(catalog::IMAGE_THUMB));
+        let query = format!(
+            "SELECT owner_kind, owner_id, kind FROM images
+		WHERE owner_id IN ({}) AND kind IN (?, ?)",
+            placeholders(owners.len())
+        );
+        let mut builder = self.db().query(&query);
+        for value in &args {
+            builder = builder.bind(value.clone());
+        }
+        let rows = builder
+            .fetch_all(self.db())
+            .await
+            .map_err(|e| super::context("images", e))?;
+        let mut have: std::collections::HashSet<(String, String, String)> =
+            std::collections::HashSet::new();
+        for row in &rows {
+            let owner_kind: String = row.get_index(0)?;
+            let owner_id: String = row.get_index(1)?;
+            let kind: String = row.get_index(2)?;
+            have.insert((owner_kind, owner_id, kind));
+        }
+        for h in hits.iter_mut() {
+            let kind = h.kind.as_str();
+            if kind == KIND_MOVIE || kind == KIND_SERIES {
+                h.poster = have.contains(&(
+                    h.kind.clone(),
+                    h.id.clone(),
+                    catalog::IMAGE_POSTER.to_string(),
+                ));
+            } else if kind == KIND_EPISODE {
+                h.poster = have.contains(&(
+                    h.kind.clone(),
+                    h.id.clone(),
+                    catalog::IMAGE_THUMB.to_string(),
+                ));
+                h.parent_art = !h.poster
+                    && have.contains(&(
+                        KIND_SERIES.to_string(),
+                        h.parent_id.clone(),
+                        catalog::IMAGE_POSTER.to_string(),
+                    ));
+            }
+        }
+        Ok(())
+    }
+}
+
+/// `?, ?, ...` for `n` values, for the query builder in this module.
+fn placeholders(n: usize) -> String {
+    super::placeholders(n)
+}
+
+// --- why it matched ----------------------------------------------------------
+
+/// Names the Field a hit matched in and, outside the title, a snippet of it
+/// with the matching words marked.
+fn explain(
+    tier: i64,
+    fs: &[Field],
+    p: &super::normalize::ParsedQuery,
+) -> (String, Option<Vec<Segment>>) {
+    if tier < TIER_OTHER {
+        return (FIELD_TITLE.to_string(), None);
+    }
+    if p.tokens.is_empty() {
+        // An SxxEyy-only query matched on numbers, not text.
+        return (FIELD_TITLE.to_string(), None);
+    }
+    for f in fs {
+        if f.name == FIELD_SERIES && !p.has_sxe {
+            continue;
+        }
+        if !field_matches(f, &p.tokens) {
+            continue;
+        }
+        if f.name == FIELD_TITLE {
+            return (FIELD_TITLE.to_string(), None);
+        }
+        return (f.name.clone(), Some(snippet(&f.text, &p.tokens)));
+    }
+    (FIELD_TITLE.to_string(), None)
+}
+
+fn field_matches(f: &Field, tokens: &[String]) -> bool {
+    let ws = words(&title_text(&f.text));
+    for t in tokens {
+        for w in &ws {
+            if w.starts_with(t.as_str()) {
+                return true;
+            }
+        }
+    }
+    false
+}
+
+/// How many words of context a snippet keeps around its first matching word:
+/// before, and in total.
+const SNIPPET_BEFORE: usize = 6;
+/// See [`SNIPPET_BEFORE`].
+const SNIPPET_WORDS: usize = 24;
+
+/// Cuts a window of text around the first matching word and marks every word
+/// that starts with a token.
+pub fn snippet(text: &str, tokens: &[String]) -> Vec<Segment> {
+    struct Piece {
+        text: String,
+        word: bool,
+        r#match: bool,
+    }
+    // Split into alternating words and separators, keeping the original text.
+    let mut pieces: Vec<Piece> = Vec::new();
+    let mut cur = String::new();
+    let mut in_word = false;
+    for r in text.chars() {
+        let w = is_letter(r) || is_digit(r) || is_apostrophe(r) || is_mn(r);
+        if w != in_word {
+            if !cur.is_empty() {
+                pieces.push(Piece {
+                    text: std::mem::take(&mut cur),
+                    word: in_word,
+                    r#match: false,
+                });
+            }
+            in_word = w;
+        }
+        cur.push(r);
+    }
+    if !cur.is_empty() {
+        pieces.push(Piece {
+            text: cur,
+            word: in_word,
+            r#match: false,
+        });
+    }
+    for pc in &mut pieces {
+        if !pc.word {
+            continue;
+        }
+        let folded = compact(&fold(&pc.text));
+        if tokens.iter().any(|t| folded.starts_with(t.as_str())) {
+            pc.r#match = true;
+        }
+    }
+
+    // Window, counted in words.
+    let mut word_idx: Vec<usize> = Vec::new();
+    let mut first: Option<usize> = None;
+    for (i, pc) in pieces.iter().enumerate() {
+        if pc.word {
+            if pc.r#match && first.is_none() {
+                first = Some(word_idx.len());
+            }
+            word_idx.push(i);
+        }
+    }
+    if word_idx.is_empty() {
+        return vec![Segment {
+            text: text.to_string(),
+            r#match: false,
+        }];
+    }
+    let first = first.unwrap_or(0);
+    let start_word = first.saturating_sub(SNIPPET_BEFORE);
+    let end_word = (start_word + SNIPPET_WORDS).min(word_idx.len());
+    let mut from = word_idx[start_word];
+    let mut to = word_idx[end_word - 1] + 1;
+    if start_word == 0 {
+        from = 0;
+    }
+    if end_word == word_idx.len() {
+        to = pieces.len();
+    }
+
+    let mut out: Vec<Segment> = Vec::new();
+    let mut push = |s: &str, matched: bool| {
+        if s.is_empty() {
+            return;
+        }
+        if let Some(last) = out.last_mut() {
+            if last.r#match == matched {
+                last.text.push_str(s);
+                return;
+            }
+        }
+        out.push(Segment {
+            text: s.to_string(),
+            r#match: matched,
+        });
+    };
+    if from > 0 {
+        push("…", false);
+    }
+    for pc in &pieces[from..to] {
+        push(&pc.text, pc.r#match);
+    }
+    if to < pieces.len() {
+        push("…", false);
+    }
+    out
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn snippet() {
+        let got = super::snippet(
+            "A caped crusader fights crime in Gotham City.",
+            &["goth".into()],
+        );
+        let want = vec![
+            Segment {
+                text: "A caped crusader fights crime in ".into(),
+                r#match: false,
+            },
+            Segment {
+                text: "Gotham".into(),
+                r#match: true,
+            },
+            Segment {
+                text: " City.".into(),
+                r#match: false,
+            },
+        ];
+        assert_eq!(got, want);
+
+        let long = "one two three four five six seven eight nine ten eleven twelve thirteen fourteen fifteen \
+            sixteen seventeen eighteen nineteen twenty twentyone twentytwo twentythree twentyfour \
+            twentyfive twentysix target twentyseven twentyeight twentynine thirty thirtyone thirtytwo \
+            thirtythree thirtyfour thirtyfive thirtysix thirtyseven thirtyeight thirtynine forty fortyone \
+            fortytwo fortythree fortyfour fortyfive fortysix fortyseven fortyeight fortynine fifty end";
+        let segs = super::snippet(long, &["target".into()]);
+        assert!(
+            segs[0].text.starts_with('…'),
+            "long snippet is not cut at the start: {segs:?}"
+        );
+        assert!(
+            segs[segs.len() - 1].text.ends_with('…'),
+            "long snippet is not cut at the end: {segs:?}"
+        );
+        assert!(
+            segs.iter().any(|s| s.r#match && s.text == "target"),
+            "long snippet lost the match: {segs:?}"
+        );
+    }
+}

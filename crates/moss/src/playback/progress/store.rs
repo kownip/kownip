@@ -1,0 +1,251 @@
+//! Reads and writes the `watch_progress` table. Port of
+//! `internal/playback/progress/store.go`.
+
+use std::sync::Arc;
+
+use super::{Entry, Error, Result};
+use crate::gotime::Timestamp;
+use crate::platform::db::{Db, DbRef, Row};
+
+/// One stored progress row's columns, in the order every query selects them.
+const COLUMNS: &str =
+    "user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at";
+
+/// Bounds the ids sent in one IN list.
+const OWNER_BATCH: usize = 500;
+
+/// Reads and writes the `watch_progress` table.
+pub struct Store {
+    conn: Db,
+    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+}
+
+impl Store {
+    /// Builds a store. `now` may be `None`, which uses the wall clock.
+    pub fn new(database: Db, now: Option<Arc<dyn Fn() -> Timestamp + Send + Sync>>) -> Store {
+        Store {
+            conn: database,
+            now: now.unwrap_or_else(|| Arc::new(Timestamp::now)),
+        }
+    }
+
+    /// Overrides the clock, so a test can make `updated_at` deterministic.
+    pub fn set_clock(&mut self, now: Option<Arc<dyn Fn() -> Timestamp + Send + Sync>>) {
+        if let Some(now) = now {
+            self.now = now;
+        }
+    }
+
+    /// The database the store reads and writes.
+    pub fn db(&self) -> &Db {
+        &self.conn
+    }
+
+    /// Stores `entry`, replacing any progress already saved for the same user,
+    /// kind and item. `updated_at` is stamped from the store clock.
+    pub async fn upsert(&self, entry: Entry) -> Result<()> {
+        let updated_at = (self.now)();
+        let mut tx = self.conn.begin().await?;
+        tx.execute(
+            tx.query(
+                "INSERT INTO watch_progress
+		(user_id, owner_kind, owner_id, video_file_id, position_ms, duration_ms, watched, updated_at)
+		VALUES (?, ?, ?, ?, ?, ?, ?, ?)
+		ON CONFLICT (user_id, owner_kind, owner_id) DO UPDATE SET
+			video_file_id = excluded.video_file_id,
+			position_ms = excluded.position_ms,
+			duration_ms = excluded.duration_ms,
+			watched = excluded.watched,
+			updated_at = excluded.updated_at",
+            )
+            .bind(entry.user_id.clone())
+            .bind(entry.owner_kind)
+            .bind(entry.owner_id)
+            .bind(null_string(entry.video_file_id))
+            .bind(entry.position_ms)
+            .bind(entry.duration_ms)
+            .bind(entry.watched)
+            .bind(updated_at.0),
+        )
+        .await?;
+        bump_revision(&mut tx, &entry.user_id).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Returns the stored revision of `user`'s progress, 0 when there is none.
+    pub async fn revision(&self, user: &str) -> Result<i64> {
+        self.revision_on(&mut DbRef::Db(&self.conn), user).await
+    }
+
+    /// As [`Store::revision`], on one held connection.
+    pub(crate) async fn revision_on(&self, db: &mut DbRef<'_>, user: &str) -> Result<i64> {
+        let row = db
+            .query("SELECT revision FROM progress_revisions WHERE user_id = ?")
+            .bind(user.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            None => Ok(0),
+            Some(row) => Ok(row.get("revision")?),
+        }
+    }
+
+    /// Returns the stored progress for one item, or [`Error::NotFound`].
+    pub async fn get(&self, user: &str, kind: &str, id: &str) -> Result<Entry> {
+        self.get_on(&mut DbRef::Db(&self.conn), user, kind, id)
+            .await
+    }
+
+    /// As [`Store::get`], on one held connection.
+    pub(crate) async fn get_on(
+        &self,
+        db: &mut DbRef<'_>,
+        user: &str,
+        kind: &str,
+        id: &str,
+    ) -> Result<Entry> {
+        let row = db
+            .query(&format!(
+                "SELECT {COLUMNS}
+		FROM watch_progress WHERE user_id = ? AND owner_kind = ? AND owner_id = ?"
+            ))
+            .bind(user.to_string())
+            .bind(kind.to_string())
+            .bind(id.to_string())
+            .fetch_optional_on(db)
+            .await?;
+        match row {
+            None => Err(Error::NotFound),
+            Some(row) => scan_entry(&row),
+        }
+    }
+
+    /// Forgets the progress for one item. It is idempotent.
+    pub async fn delete(&self, user: &str, kind: &str, id: &str) -> Result<()> {
+        let mut tx = self.conn.begin().await?;
+        let n = tx
+            .execute(
+                tx.query(
+                    "DELETE FROM watch_progress
+		WHERE user_id = ? AND owner_kind = ? AND owner_id = ?",
+                )
+                .bind(user.to_string())
+                .bind(kind.to_string())
+                .bind(id.to_string()),
+            )
+            .await?;
+        if n > 0 {
+            bump_revision(&mut tx, user).await?;
+        }
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Returns the stored progress of the given items of one kind, in no
+    /// particular order. Items without progress are left out.
+    pub async fn list_for_owners(
+        &self,
+        user: &str,
+        kind: &str,
+        ids: &[String],
+    ) -> Result<Vec<Entry>> {
+        self.list_for_owners_on(&mut DbRef::Db(&self.conn), user, kind, ids)
+            .await
+    }
+
+    /// As [`Store::list_for_owners`], on one held connection.
+    pub(crate) async fn list_for_owners_on(
+        &self,
+        db: &mut DbRef<'_>,
+        user: &str,
+        kind: &str,
+        ids: &[String],
+    ) -> Result<Vec<Entry>> {
+        let mut out = Vec::new();
+        let mut start = 0;
+        while start < ids.len() {
+            let end = (start + OWNER_BATCH).min(ids.len());
+            let batch = &ids[start..end];
+            let marks: Vec<&str> = batch.iter().map(|_| "?").collect();
+            let mut query = db
+                .query(&format!(
+                    "SELECT {COLUMNS}
+			FROM watch_progress
+			WHERE user_id = ? AND owner_kind = ? AND owner_id IN ({})",
+                    marks.join(", ")
+                ))
+                .bind(user.to_string())
+                .bind(kind.to_string());
+            for id in batch {
+                query = query.bind(id.clone());
+            }
+            for row in query.fetch_all_on(db).await? {
+                out.push(scan_entry(&row)?);
+            }
+            start = end;
+        }
+        Ok(out)
+    }
+
+    /// Returns unwatched entries with a non-zero position, newest first.
+    pub async fn list_continue(&self, user: &str, limit: i64) -> Result<Vec<Entry>> {
+        let rows = self
+            .conn
+            .query(&format!(
+                "SELECT {COLUMNS}
+		FROM watch_progress
+		WHERE user_id = ? AND watched = FALSE AND position_ms > 0
+		ORDER BY updated_at DESC, owner_id
+		LIMIT ?"
+            ))
+            .bind(user.to_string())
+            .bind(limit)
+            .fetch_all(&self.conn)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in rows {
+            out.push(scan_entry(&row)?);
+        }
+        Ok(out)
+    }
+}
+
+async fn bump_revision(tx: &mut crate::platform::db::Tx, user: &str) -> Result<()> {
+    tx.execute(
+        tx.query(
+            "INSERT INTO progress_revisions (user_id, revision) VALUES (?, 1)
+		ON CONFLICT (user_id) DO UPDATE SET revision = progress_revisions.revision + 1",
+        )
+        .bind(user.to_string()),
+    )
+    .await?;
+    Ok(())
+}
+
+fn scan_entry(row: &Row) -> Result<Entry> {
+    let video_file: Option<String> = row.get("video_file_id")?;
+    let updated_at: i64 = row.get("updated_at")?;
+    Ok(Entry {
+        user_id: row.get("user_id")?,
+        owner_kind: row.get("owner_kind")?,
+        owner_id: row.get("owner_id")?,
+        video_file_id: video_file.unwrap_or_default(),
+        position_ms: row.get("position_ms")?,
+        duration_ms: row.get("duration_ms")?,
+        watched: row.get("watched")?,
+        updated_at: Timestamp(updated_at),
+    })
+}
+
+fn null_string(value: String) -> Option<String> {
+    if value.is_empty() {
+        None
+    } else {
+        Some(value)
+    }
+}
+
+#[cfg(test)]
+#[path = "store_tests.rs"]
+mod store_tests;

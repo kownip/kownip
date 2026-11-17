@@ -1,0 +1,326 @@
+//! The administrator's user endpoints: list, create, read and update accounts.
+//! Port of `internal/admin/useradmin`.
+
+use std::sync::Arc;
+
+use axum::extract::Request;
+use axum::response::Response;
+use base64::Engine as _;
+use http::StatusCode;
+use serde::{Deserialize, Serialize};
+
+use crate::accounts::access;
+use crate::accounts::users::{self, User};
+use crate::gotime::Timestamp;
+use crate::platform::api::{self, Failure, Query};
+use crate::server::{add, Level};
+
+/// The page size a request gets when it names none.
+pub const DEFAULT_LIMIT: i64 = 50;
+/// The largest page a request may ask for.
+pub const MAX_LIMIT: i64 = 200;
+
+/// Serves `/api/v1/admin/users`.
+pub struct Handler {
+    users: Arc<users::Service>,
+    access: Arc<access::Service>,
+}
+
+impl Handler {
+    /// Builds the handler over `users` and `grants`.
+    pub fn new(users: Arc<users::Service>, grants: Arc<access::Service>) -> Handler {
+        Handler {
+            users,
+            access: grants,
+        }
+    }
+
+    /// Registers the user admin endpoints on `mux`.
+    pub fn routes(self, mux: &mut api::Mux) {
+        let handler = Arc::new(self);
+        let h = Arc::clone(&handler);
+        add(
+            mux,
+            "GET /api/v1/admin/users",
+            Level::Admin,
+            move |request| {
+                let h = Arc::clone(&h);
+                async move { h.list(request).await }
+            },
+        );
+        let h = Arc::clone(&handler);
+        add(
+            mux,
+            "POST /api/v1/admin/users",
+            Level::Admin,
+            move |request| {
+                let h = Arc::clone(&h);
+                async move { h.create(request).await }
+            },
+        );
+        let h = Arc::clone(&handler);
+        add(
+            mux,
+            "GET /api/v1/admin/users/{id}",
+            Level::Admin,
+            move |request| {
+                let h = Arc::clone(&h);
+                async move { h.get(request).await }
+            },
+        );
+        let h = Arc::clone(&handler);
+        add(
+            mux,
+            "PATCH /api/v1/admin/users/{id}",
+            Level::Admin,
+            move |request| {
+                let h = Arc::clone(&h);
+                async move { h.patch(request).await }
+            },
+        );
+    }
+
+    /// The wire shape of `us`, with their sign-in and grant summaries read in
+    /// one pass over the sessions and grants tables.
+    async fn bodies(&self, us: &[User]) -> Result<Vec<UserBody>, Failure> {
+        let grants = self.access.all_grants().await.map_err(Failure::internal)?;
+        let seen = self.users.last_seen().await.map_err(Failure::internal)?;
+        let mut out = Vec::with_capacity(us.len());
+        for user in us {
+            out.push(user_body(user, &grants, &seen));
+        }
+        Ok(out)
+    }
+
+    async fn body(&self, user: &User) -> Result<UserBody, Failure> {
+        let mut bodies = self.bodies(std::slice::from_ref(user)).await?;
+        Ok(bodies.remove(0))
+    }
+
+    pub(crate) async fn list(&self, request: Request) -> Response {
+        match self.list_result(request).await {
+            Ok(response) => response,
+            Err(failure) => api::write_error(failure),
+        }
+    }
+
+    async fn list_result(&self, request: Request) -> Result<Response, Failure> {
+        let query = Query::parse(request.uri().query().unwrap_or_default())?;
+        let mut limit = DEFAULT_LIMIT;
+        if let Some(raw) = query.get("limit") {
+            if !raw.is_empty() {
+                let n: i64 = raw.parse().map_err(|_| {
+                    api::bad_request(
+                        "invalid_limit",
+                        format!("limit must be between 1 and {MAX_LIMIT}"),
+                    )
+                })?;
+                if !(1..=MAX_LIMIT).contains(&n) {
+                    return Err(api::bad_request(
+                        "invalid_limit",
+                        format!("limit must be between 1 and {MAX_LIMIT}"),
+                    )
+                    .into());
+                }
+                limit = n;
+            }
+        }
+        let mut after = String::new();
+        if let Some(raw) = query.get("cursor") {
+            if !raw.is_empty() {
+                let decoded = base64::engine::general_purpose::URL_SAFE_NO_PAD
+                    .decode(raw)
+                    .map_err(|_| api::bad_request("invalid_cursor", "cursor is malformed"))?;
+                after = String::from_utf8(decoded)
+                    .map_err(|_| api::bad_request("invalid_cursor", "cursor is malformed"))?;
+            }
+        }
+        let mut page = self
+            .users
+            .list_page(&after, limit + 1)
+            .await
+            .map_err(Failure::internal)?;
+        let mut response = ListResponse {
+            items: Vec::new(),
+            next_cursor: None,
+        };
+        if page.len() as i64 > limit {
+            page.truncate(limit as usize);
+            let last = &page[limit as usize - 1];
+            response.next_cursor = Some(
+                base64::engine::general_purpose::URL_SAFE_NO_PAD.encode(last.username.as_bytes()),
+            );
+        }
+        response.items = self.bodies(&page).await?;
+        Ok(api::write_json(StatusCode::OK, &response))
+    }
+
+    pub(crate) async fn create(&self, request: Request) -> Response {
+        let body: CreateRequest = match api::decode_json(request).await {
+            Ok(body) => body,
+            Err(failure) => return api::write_error(failure),
+        };
+        let user = match self
+            .users
+            .create(
+                &body.username,
+                &body.display_name,
+                &body.password,
+                body.is_admin,
+            )
+            .await
+        {
+            Ok(user) => user,
+            Err(e) => return api::write_error(map_error(e)),
+        };
+        match self.body(&user).await {
+            Ok(out) => api::write_json(StatusCode::CREATED, &out),
+            Err(failure) => api::write_error(failure),
+        }
+    }
+
+    pub(crate) async fn get(&self, request: Request) -> Response {
+        let id = crate::http::path_value(request.extensions(), "id")
+            .unwrap_or_default()
+            .to_string();
+        let user = match self.users.by_id(&id).await {
+            Ok(user) => user,
+            Err(e) => return api::write_error(map_error(e)),
+        };
+        match self.body(&user).await {
+            Ok(out) => api::write_json(StatusCode::OK, &out),
+            Err(failure) => api::write_error(failure),
+        }
+    }
+
+    pub(crate) async fn patch(&self, request: Request) -> Response {
+        let id = crate::http::path_value(request.extensions(), "id")
+            .unwrap_or_default()
+            .to_string();
+        let body: PatchRequest = match api::decode_json(request).await {
+            Ok(body) => body,
+            Err(failure) => return api::write_error(failure),
+        };
+        let user = match self
+            .users
+            .update(
+                &id,
+                users::Update {
+                    display_name: body.display_name,
+                    is_admin: body.is_admin,
+                    disabled: body.disabled,
+                    password: body.password,
+                },
+            )
+            .await
+        {
+            Ok(user) => user,
+            Err(e) => return api::write_error(map_error(e)),
+        };
+        match self.body(&user).await {
+            Ok(out) => api::write_json(StatusCode::OK, &out),
+            Err(failure) => api::write_error(failure),
+        }
+    }
+}
+
+/// The wire shape of a user. It carries no credential data. `last_seen_at` is
+/// null until the user signs in; `role_ids` and `library_ids` are the direct
+/// grants, so a user with neither sees nothing.
+#[derive(Debug, Clone, Default, Serialize)]
+pub struct UserBody {
+    /// The user id.
+    pub id: String,
+    /// The sign-in name.
+    pub username: String,
+    /// The shown name.
+    pub display_name: String,
+    /// Whether the user is an administrator.
+    pub is_admin: bool,
+    /// Whether the account is disabled.
+    pub disabled: bool,
+    /// When the account was created.
+    pub created_at: Timestamp,
+    /// When the account last changed.
+    pub updated_at: Timestamp,
+    /// When the user last signed in, or null.
+    pub last_seen_at: Option<Timestamp>,
+    /// The roles the user holds.
+    pub role_ids: Vec<String>,
+    /// The libraries granted to the user directly.
+    pub library_ids: Vec<String>,
+}
+
+fn user_body(
+    user: &User,
+    grants: &access::Grants,
+    seen: &std::collections::HashMap<String, Timestamp>,
+) -> UserBody {
+    UserBody {
+        id: user.id.clone(),
+        username: user.username.clone(),
+        display_name: user.display_name.clone(),
+        is_admin: user.is_admin,
+        disabled: user.disabled,
+        created_at: user.created_at,
+        updated_at: user.updated_at,
+        last_seen_at: seen.get(&user.id).copied(),
+        role_ids: or_empty(grants.user_roles.get(&user.id)),
+        library_ids: or_empty(grants.user_libraries.get(&user.id)),
+    }
+}
+
+/// Turns a missing list into an empty one, so the JSON is `[]` not `null`.
+pub(crate) fn or_empty(ids: Option<&Vec<String>>) -> Vec<String> {
+    ids.cloned().unwrap_or_default()
+}
+
+#[derive(Serialize)]
+struct ListResponse {
+    items: Vec<UserBody>,
+    next_cursor: Option<String>,
+}
+
+#[derive(Deserialize)]
+struct CreateRequest {
+    #[serde(default)]
+    username: String,
+    #[serde(default)]
+    display_name: String,
+    #[serde(default)]
+    password: String,
+    #[serde(default)]
+    is_admin: bool,
+}
+
+#[derive(Deserialize)]
+struct PatchRequest {
+    display_name: Option<String>,
+    is_admin: Option<bool>,
+    disabled: Option<bool>,
+    password: Option<String>,
+}
+
+/// Turns a users error into its API error; anything else is internal.
+fn map_error(error: users::Error) -> Failure {
+    let invalid = |field: &str, message: String| {
+        api::bad_request("invalid_user", message)
+            .with_details(serde_json::json!({ "field": field }))
+            .into()
+    };
+    match &error {
+        users::Error::NotFound => api::not_found("no such user").into(),
+        users::Error::UsernameTaken => {
+            api::conflict("username_taken", "that username is already in use").into()
+        }
+        users::Error::LastAdmin => {
+            api::conflict("last_admin", "this would leave no enabled administrator").into()
+        }
+        // Go passes `err.Error()`: the whole "users: invalid password: ..."
+        // text, not just the reason (parity #221).
+        users::Error::InvalidUsername(_) => invalid("username", error.to_string()),
+        users::Error::InvalidPassword(_) => invalid("password", error.to_string()),
+        users::Error::InvalidDisplayName(_) => invalid("display_name", error.to_string()),
+        _ => Failure::internal(error),
+    }
+}

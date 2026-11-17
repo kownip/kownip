@@ -1,0 +1,1225 @@
+//! The composition root: it builds the services from a [`Config`] and hands
+//! them to whatever serves them. Nothing else constructs another package's
+//! dependencies. Port of `internal/app`.
+
+pub mod metrics;
+pub mod tasksettings;
+
+#[cfg(test)]
+mod contract_tests;
+#[cfg(test)]
+pub(crate) mod tests;
+
+use std::collections::HashMap;
+use std::sync::atomic::{AtomicI64, Ordering};
+use std::sync::{Arc, Mutex, RwLock};
+
+use tokio_util::sync::CancellationToken;
+
+use crate::accounts::{access, preferences, users};
+use crate::admin::metricshistory::{self, Ring, Sampler};
+use crate::admin::settings::{
+    self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
+};
+use crate::catalog::metadata;
+use crate::catalog::metadata::tmdb;
+use crate::catalog::search::{self, online::OnlinePolicy};
+use crate::catalog::{scan, Store};
+use crate::gotime::{Duration, Timestamp};
+use crate::platform::config::{self, Config, SettingValue};
+use crate::platform::db::{self, Db};
+use crate::platform::logging::{self, Level};
+use crate::platform::metrics::Registry;
+use crate::platform::tasks::{self, Scheduler};
+use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
+use crate::storage::local;
+use crate::vodengine;
+
+/// Why [`App::new`] failed. The messages carry Go's wrapping texts
+/// (`app: data dir: ...`).
+pub type Error = Box<dyn std::error::Error + Send + Sync>;
+/// The composition's result.
+pub type Result<T> = std::result::Result<T, Error>;
+
+/// A process log line. The app logs through this so a test can read what it
+/// wrote without a global subscriber; production writes through `tracing`.
+pub trait Log: Send + Sync {
+    /// An informational line.
+    fn info(&self, message: &str, fields: &[(&str, String)]);
+    /// A warning.
+    fn warn(&self, message: &str, fields: &[(&str, String)]);
+    /// An error.
+    fn error(&self, message: &str, fields: &[(&str, String)]);
+    /// Whether a line at `level` would be recorded. Callers that build a
+    /// message or its fields skip that work when it would not (profile P6).
+    fn enabled(&self, level: tracing::Level) -> bool {
+        let _ = level;
+        true
+    }
+}
+
+/// Writes through `tracing`, which is where moss's process log goes.
+pub struct TracingLog;
+
+fn line(message: &str, fields: &[(&str, String)]) -> String {
+    let mut out = String::from(message);
+    for (key, value) in fields {
+        out.push(' ');
+        out.push_str(key);
+        out.push('=');
+        out.push_str(value);
+    }
+    out
+}
+
+impl Log for TracingLog {
+    fn info(&self, message: &str, fields: &[(&str, String)]) {
+        tracing::info!("{}", line(message, fields));
+    }
+    fn warn(&self, message: &str, fields: &[(&str, String)]) {
+        tracing::warn!("{}", line(message, fields));
+    }
+    fn error(&self, message: &str, fields: &[(&str, String)]) {
+        tracing::error!("{}", line(message, fields));
+    }
+    fn enabled(&self, level: tracing::Level) -> bool {
+        // `enabled!` needs a literal level, so the match names each one.
+        match level {
+            tracing::Level::ERROR => tracing::enabled!(target: "moss::app", tracing::Level::ERROR),
+            tracing::Level::WARN => tracing::enabled!(target: "moss::app", tracing::Level::WARN),
+            tracing::Level::INFO => tracing::enabled!(target: "moss::app", tracing::Level::INFO),
+            tracing::Level::DEBUG => tracing::enabled!(target: "moss::app", tracing::Level::DEBUG),
+            tracing::Level::TRACE => tracing::enabled!(target: "moss::app", tracing::Level::TRACE),
+        }
+    }
+}
+
+/// A value read on every use and replaced without tearing. The app's live
+/// settings use it so a PATCH applies without a restart (handoff O22; a small
+/// stand-in for `arc_swap`).
+pub struct Live<T> {
+    value: RwLock<Arc<T>>,
+}
+
+impl<T> Live<T> {
+    /// A live value with `value` as its content.
+    pub fn new(value: T) -> Live<T> {
+        Live {
+            value: RwLock::new(Arc::new(value)),
+        }
+    }
+
+    /// The value now.
+    pub fn load(&self) -> Arc<T> {
+        Arc::clone(&self.value.read().expect("app: live lock"))
+    }
+
+    /// Replaces the value.
+    pub fn store(&self, value: T) {
+        *self.value.write().expect("app: live lock") = Arc::new(value);
+    }
+}
+
+/// The things [`App::new`] cannot build from configuration alone.
+#[derive(Clone, Default)]
+pub struct Deps {
+    /// The vod engine. `None` means the real one, built over the catalog; an
+    /// injected engine belongs to the caller, which closes it.
+    pub engine: Option<Arc<dyn vodengine::Engine>>,
+    /// Where the app's log lines go; `None` means `tracing`.
+    pub log: Option<Arc<dyn Log>>,
+    /// The process log level handle; `None` keeps an in-memory one, so a
+    /// settings change has no effect outside the binary.
+    pub log_handle: Option<Arc<dyn logging::Handle>>,
+    /// The TMDB address; empty means the real service. Tests only.
+    pub tmdb_base_url: String,
+    /// The dashboard's process memory figures; `None` reports none.
+    pub memory: Option<Arc<dyn crate::admin::dashboard::MemoryStats>>,
+}
+
+/// One metadata source, for the dashboard.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct MetadataProviderInfo {
+    /// The provider's name.
+    pub name: String,
+    /// Whether it has the credentials it needs.
+    pub configured: bool,
+}
+
+/// The running services. [`close`](App::close) releases them.
+pub struct App {
+    /// The configuration in effect (stored values applied).
+    pub config: Config,
+    /// Where the app logs.
+    pub log: Arc<dyn Log>,
+    /// The database.
+    pub db: Db,
+    /// The catalog.
+    pub store: Arc<Store>,
+    /// Accounts.
+    pub users: Arc<users::Service>,
+    /// Roles and library grants.
+    pub access: Arc<access::Service>,
+    /// Probes and packages media.
+    pub engine: Arc<dyn vodengine::Engine>,
+    /// The search index over the catalog.
+    pub search: Arc<search::Index>,
+    /// Online search through the metadata providers.
+    pub online: Arc<search::online::Online>,
+    /// The task scheduler.
+    pub tasks: Arc<Scheduler>,
+    /// Starts scan jobs.
+    pub scans: Arc<scan::Starter>,
+    /// Probes one file on demand.
+    pub scanner: Arc<scan::Scanner>,
+    /// Starts metadata work.
+    pub metadata: Arc<metadata::Tasks>,
+    /// Rebuilds the search index as a job.
+    pub reindex: Arc<search::tasks::Starter>,
+    /// Issues and checks the `/video/` links.
+    pub signer: Arc<signedlink::Signer>,
+    /// The watch-progress store.
+    pub progress: Arc<progress::Store>,
+    /// The resume thresholds, changed live.
+    pub thresholds: Arc<progress::Thresholds>,
+    /// The playback track defaults, changed live.
+    pub playback_defaults: Arc<selection::DefaultsHolder>,
+    /// Per-user preferences.
+    pub preferences: Arc<preferences::Store>,
+    /// What the engine served and loaded.
+    pub activity: Arc<activity::Recorder>,
+    /// The `/metrics` counters.
+    pub metrics: Arc<Registry>,
+    /// The media bytes `/video/` wrote.
+    pub media_bytes: Arc<mediabytes::Counter>,
+    /// The metrics history samples.
+    pub history: Arc<Ring>,
+    /// The open playback sessions.
+    pub sessions: Arc<sessions::Registry>,
+    /// The transcode admission limiter.
+    pub transcode_limit: Arc<admission::Limiter>,
+    /// The live settings.
+    pub settings: Arc<Settings>,
+    /// The metadata sources this build knows.
+    pub metadata_providers: Vec<MetadataProviderInfo>,
+    /// When this app was built.
+    pub started_at: Timestamp,
+    /// The scheduler settings changed live.
+    pub task_live: Arc<tasksettings::TaskSettings>,
+    /// The log level the settings service changes.
+    pub log_handle: Arc<dyn logging::Handle>,
+    /// Whether this app built the engine, and so closes it.
+    pub owns_engine: bool,
+    /// The live server name (`MOSS_SERVER_NAME`).
+    server_name: Arc<Live<String>>,
+    /// The live new-library scan interval, in seconds.
+    library_scan_interval: Arc<AtomicI64>,
+    /// How long a link issued now stays valid, in nanoseconds.
+    playback_ttl: Arc<AtomicI64>,
+    /// The live online search policy; shared with the settings applier.
+    search_policy: Arc<Live<OnlinePolicy>>,
+    /// The live provider-data max age, in nanoseconds; shared with the
+    /// settings applier and the title sweep.
+    metadata_max_age: Arc<AtomicI64>,
+    /// The dashboard's process memory figures.
+    pub memory: Arc<dyn crate::admin::dashboard::MemoryStats>,
+    /// The stop handles. They are taken once, so `close` is safe twice.
+    sampler: Mutex<Option<metricshistory::sampler::Stop>>,
+    sweep: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    timers: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    prune: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    credits: Mutex<Option<tokio::task::JoinHandle<()>>>,
+    scan_timer: Mutex<Option<scan::TimerHandle>>,
+    scheduler_run: Mutex<Option<(CancellationToken, tokio::task::JoinHandle<()>)>>,
+    closed: Mutex<bool>,
+}
+
+/// The version clients show. Release builds set `MOSS_BUILD_VERSION`; without
+/// it the answer is `dev`, as Go's `debug.ReadBuildInfo` returned for a plain
+/// `go build` binary.
+pub fn build_version() -> String {
+    match option_env!("MOSS_BUILD_VERSION") {
+        Some(version) if !version.is_empty() => version.to_string(),
+        _ => "dev".to_string(),
+    }
+}
+
+impl App {
+    /// Creates the data directory, opens the database, applies migrations and
+    /// wires every service. It validates `cfg`, so callers need not.
+    pub async fn new(cfg: Config, deps: Deps) -> Result<Arc<App>> {
+        // 1. validate the configuration.
+        cfg.validate()?;
+        // 2. the data directory.
+        std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("app: data dir: {e}"))?;
+
+        // 3. the database and its migrations.
+        let database = db::open(&cfg).await?;
+        if let Err(e) = db::migrate(&database).await {
+            database.close().await;
+            return Err(e.into());
+        }
+        // 4. accounts, access and the catalog.
+        let user_service = Arc::new(users::Service::new(users::Store::new(database.clone())));
+        let access_service = Arc::new(access::Service::new(
+            access::Store::new(database.clone()),
+            Arc::clone(&user_service),
+        ));
+        let mut catalog = Store::new(database.clone());
+
+        // 5. stored settings beat the environment; keep the environment layer
+        // for the settings service to report and fall back to.
+        let settings_store = settings::store::Store::new(database.clone());
+        let stored_rows = match settings_store.all().await {
+            Ok(stored) => stored,
+            Err(e) => {
+                database.close().await;
+                return Err(e.message().to_string().into());
+            }
+        };
+        let mut stored: HashMap<String, String> = stored_rows.into_iter().collect();
+        let env_cfg = cfg.clone();
+        let log = deps
+            .log
+            .clone()
+            .unwrap_or_else(|| Arc::new(TracingLog) as Arc<dyn Log>);
+        let ignored_work_dir = match ignore_unusable_work_dir(&log, &catalog, &mut stored).await {
+            Ok(ignored) => ignored,
+            Err(e) => {
+                database.close().await;
+                return Err(e);
+            }
+        };
+        let cfg = match config::apply_stored(&cfg, &stored) {
+            Ok(cfg) => cfg,
+            Err(e) => {
+                database.close().await;
+                return Err(e.to_string().into());
+            }
+        };
+        if let Err(e) = cfg.validate() {
+            database.close().await;
+            return Err(e.into());
+        }
+
+        // 6. the log level, live.
+        let log_handle = deps
+            .log_handle
+            .clone()
+            .unwrap_or_else(|| Arc::new(logging::Memory::new()) as Arc<dyn logging::Handle>);
+        log_handle.set_level(Level::parse(&cfg.log_level));
+
+        // 7. the search index, derived from the catalog.
+        let search_index = Arc::new(search::Index::new(database.clone()));
+        let rebuilt = match search_index.ensure_schema().await {
+            Ok(rebuilt) => rebuilt,
+            Err(e) => {
+                database.close().await;
+                return Err(e.into());
+            }
+        };
+        if rebuilt {
+            log.info("search: index built from the catalog", &[]);
+        }
+        search_index.set_alias_filter(
+            &split_list(&cfg.search_alias_languages),
+            &split_list(&cfg.search_alias_countries),
+        );
+        catalog.set_indexer(Some(
+            Arc::clone(&search_index) as Arc<dyn crate::catalog::Indexer>
+        ));
+        match catalog.backfill_title_metadata("tmdb").await {
+            Ok(n) if n > 0 => log.info(
+                "search: linked titles to title metadata",
+                &[("items", n.to_string())],
+            ),
+            Ok(_) => {}
+            Err(e) => {
+                database.close().await;
+                return Err(e.into());
+            }
+        }
+        match catalog.backfill_ratings().await {
+            Ok(n) if n > 0 => log.info("titles: filled ratings", &[("items", n.to_string())]),
+            Ok(_) => {}
+            Err(e) => {
+                database.close().await;
+                return Err(e.into());
+            }
+        }
+        let store = Arc::new(catalog);
+
+        // 8. the transcode settings every playback answer is decided by.
+        log.info(
+            "transcode settings",
+            &[
+                ("enabled", (!cfg.ffmpeg_path.is_empty()).to_string()),
+                ("ffmpeg_path", cfg.ffmpeg_path.clone()),
+                ("work_dir", cfg.transcode_work_dir.clone()),
+                ("cache_bytes", cfg.transcode_cache_bytes.to_string()),
+                ("max_concurrent", cfg.transcode_max_concurrent.to_string()),
+                ("max_streams", cfg.transcode_max_streams.to_string()),
+            ],
+        );
+
+        // 9. the link lifetime.
+        let ttl = if cfg.playback_link_ttl.nanos() == 0 {
+            config::DEFAULT_PLAYBACK_LINK_TTL
+        } else {
+            cfg.playback_link_ttl
+        };
+
+        // 10. the metrics, the transcode hook and the byte counter.
+        let registry = Arc::new(Registry::new());
+        let transcode = metrics::record_transcodes(&registry);
+        let media_bytes = metrics::record_media_bytes(&registry);
+
+        // 11. the session registry.
+        let session_idle = if cfg.session_idle.nanos() == 0 {
+            config::DEFAULT_SESSION_IDLE
+        } else {
+            cfg.session_idle
+        };
+        let session_drop = if cfg.session_drop.nanos() == 0 {
+            config::DEFAULT_SESSION_DROP
+        } else {
+            cfg.session_drop
+        };
+        let session_reg = Arc::new(sessions::Registry::new(session_idle, session_drop));
+
+        // 12. the metrics history and its sampler.
+        let history = Arc::new(Ring::new());
+        let mut sampler = Sampler::new(
+            Arc::clone(&history),
+            Arc::new(metricshistory::new_cpu()),
+            Arc::clone(&media_bytes) as Arc<dyn metricshistory::sampler::ByteCounter>,
+        );
+        let cpu_setter = metrics::record_process_cpu(&registry);
+        sampler.on_sample = Some(Box::new(move |total: Duration| cpu_setter(total)));
+        let sampled_sessions = Arc::clone(&session_reg);
+        sampler.streams = Some(Box::new(move || {
+            let (active, transcodes) = sampled_sessions.counts(Timestamp::now());
+            (active as i64, transcodes as i64)
+        }));
+        let sampler = Arc::new(sampler);
+
+        // 13. the admission limiter.
+        let limit = Arc::new(
+            admission::Limiter::new(cfg.transcode_max_streams, cfg.transcode_max_concurrent, ttl)
+                .with_on_reject(Arc::clone(&transcode.rejected)),
+        );
+
+        // 14. the activity recorder, with the transcode chain: activity, then
+        // the limiter, then the metric.
+        let recorder = activity::new(None, activity::Options::default());
+        let activity_hooks = recorder.hooks();
+        let activity_transcode = activity_hooks.on_transcode.clone();
+        let mut hooks = activity_hooks;
+        {
+            let metric = Arc::clone(&transcode.on_transcode);
+            let limit = Arc::clone(&limit);
+            hooks.on_transcode = Some(Arc::new(move |event: &vodengine::TranscodeEvent| {
+                if let Some(activity) = &activity_transcode {
+                    activity(event);
+                }
+                limit.observe(event);
+                metric(event);
+            }));
+        }
+
+        // 15. the vod engine, unless the caller injected one.
+        //
+        // Building it is blocking work: it opens the index connection and runs
+        // vod's own setup queries, and the postgres client's methods drive a
+        // runtime of its own, which panics on a thread that is inside tokio. It
+        // therefore runs where every other vod call runs, on a blocking thread.
+        let (engine, owns_engine): (Arc<dyn vodengine::Engine>, bool) = match deps.engine.clone() {
+            Some(engine) => (engine, false),
+            None => {
+                let engine_cfg = cfg.clone();
+                let built =
+                    tokio::task::spawn_blocking(move || new_vod_engine(&engine_cfg, hooks)).await;
+                match built {
+                    Ok(Ok(engine)) => (engine, true),
+                    Ok(Err(e)) => {
+                        let _ = recorder.close().await;
+                        database.close().await;
+                        return Err(e);
+                    }
+                    Err(e) => {
+                        let _ = recorder.close().await;
+                        database.close().await;
+                        return Err(format!("app: vod engine: {e}").into());
+                    }
+                }
+            }
+        };
+
+        // 16. the scanner.
+        let scanner = Arc::new(scan::Scanner::new(Arc::clone(&store), Arc::clone(&engine)));
+
+        // 17. the scheduler settings.
+        let task_live = tasksettings::TaskSettings::new(&cfg);
+
+        // 18. the TMDB provider.
+        let tmdb_base = if deps.tmdb_base_url.is_empty() {
+            cfg.tmdb_base_url.clone()
+        } else {
+            deps.tmdb_base_url.clone()
+        };
+        let provider = match tmdb::Client::new(tmdb::Config {
+            api_key: cfg.tmdb_api_key.clone(),
+            base_url: tmdb_base,
+            language: cfg.metadata_language.clone(),
+            region: cfg.metadata_country.clone(),
+            limiter: Some(Arc::clone(&task_live.limiter)),
+            ..tmdb::Config::default()
+        }) {
+            Ok(provider) => Arc::new(provider),
+            Err(e) => {
+                return Err(
+                    fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+                )
+            }
+        };
+        let providers: Vec<Arc<dyn metadata::Provider>> =
+            vec![Arc::clone(&provider) as Arc<dyn metadata::Provider>];
+        let provider_infos = vec![MetadataProviderInfo {
+            name: provider.name().to_string(),
+            configured: cfg.tmdb_api_key.is_set(),
+        }];
+
+        // 19. the metadata service.
+        let service = match metadata::Service::new(
+            Arc::clone(&store) as Arc<dyn metadata::Store>,
+            providers,
+            metadata::ServiceConfig {
+                data_dir: cfg.data_dir.clone(),
+                ..metadata::ServiceConfig::default()
+            },
+        ) {
+            Ok(service) => Arc::new(service),
+            Err(e) => {
+                return Err(
+                    fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+                )
+            }
+        };
+
+        // 20. the scheduler with its metrics and lanes.
+        let task_hooks = metrics::record_tasks(&registry);
+        let sizes = {
+            let live = Arc::clone(&task_live);
+            Arc::new(move || live.sizes()) as Arc<dyn Fn() -> tasks::LaneSizes + Send + Sync>
+        };
+        let age_after = {
+            let live = Arc::clone(&task_live);
+            Arc::new(move || live.age_after()) as Arc<dyn Fn() -> Duration + Send + Sync>
+        };
+        let scheduler = Arc::new(Scheduler::new(
+            Arc::new(tasks::Store::new(database.clone())),
+            tasks::Options {
+                sizes: Some(sizes),
+                age_after: Some(age_after),
+                on_start: Some(task_hooks.on_start),
+                on_finish: Some(task_hooks.on_finish),
+                ..tasks::Options::default()
+            },
+        ));
+        task_live.set_scheduler(Arc::clone(&scheduler));
+        metrics::register_lane_gauges(&registry, Arc::clone(&scheduler));
+        if let Err(e) = scan::register(&scheduler, &scanner) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+        let metadata_tasks = metadata::register(
+            &scheduler,
+            Arc::clone(&service),
+            metadata::Deps {
+                feeds: vec![Arc::clone(&provider) as Arc<dyn metadata::ChangesProvider>],
+                clock: None,
+            },
+        );
+        if let Err(e) = search::tasks::register(&scheduler, &search_index) {
+            return Err(
+                fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+            );
+        }
+
+        // 21. start the scheduler.
+        let scheduler_token = CancellationToken::new();
+        let run_token = scheduler_token.clone();
+        let run_scheduler = Arc::clone(&scheduler);
+        let scheduler_run = tokio::spawn(async move {
+            if let Err(e) = run_scheduler.run(run_token).await {
+                tracing::error!(error = %e, "tasks: scheduler stopped");
+            }
+        });
+
+        // 22. the timers: the timed metadata refresh, the credits backfill
+        // and the prune.
+        //
+        // The refresh's first pass runs here, not in the spawned loop: Go's
+        // goroutine runs it while `app.New` is still constructing the server,
+        // so the job exists before the first request (the parity recording's
+        // metrics scrape already holds its metrics).
+        let timed = Arc::clone(&metadata_tasks);
+        timed.start_changes_now().await;
+        let timers_token = CancellationToken::new();
+        let timed_token = timers_token.clone();
+        let timed_handle = tokio::spawn(async move {
+            timed.run_timed(timed_token, Duration(0)).await;
+        });
+        let credits = if cfg.tmdb_api_key.is_set() {
+            let tasks = Arc::clone(&metadata_tasks);
+            Some(tokio::spawn(async move {
+                if let Err(e) = tasks.enqueue_credits_backfill().await {
+                    tracing::error!(error = %e, "credits backfill enqueue failed");
+                }
+            }))
+        } else {
+            None
+        };
+        let prune_token = CancellationToken::new();
+        let prune_scheduler = Arc::clone(&scheduler);
+        let prune_live = Arc::clone(&task_live);
+        let prune_run_token = prune_token.clone();
+        let prune = tokio::spawn(async move {
+            prune_scheduler
+                .run_prune(prune_run_token, move || prune_live.prune_policy())
+                .await;
+        });
+
+        // 23. the scan starter and timer.
+        let scans = Arc::new(scan::Starter::new(
+            Arc::clone(&scheduler),
+            Arc::clone(&store),
+        ));
+        let scan_timer = Arc::new(scan::Timer::new(
+            Arc::clone(&store) as Arc<dyn scan::LibraryLister>,
+            Arc::clone(&scans) as Arc<dyn scan::TimedStarter>,
+        ))
+        .start(CancellationToken::new());
+
+        // 24. the signer.
+        let signer = match signedlink::Signer::new(&cfg.signing_key) {
+            Ok(signer) => Arc::new(signer),
+            Err(e) => {
+                return Err(fail_engine(
+                    format!("app: {e}"),
+                    &engine,
+                    owns_engine,
+                    &recorder,
+                    &database,
+                )
+                .await)
+            }
+        };
+
+        // 25. search policy and online search.
+        let search_policy = Arc::new(Live::new(OnlinePolicy {
+            users_allowed: !cfg.search_online_users_denied,
+            per_minute: cfg.search_online_per_minute,
+        }));
+        let online = {
+            let policy = Arc::clone(&search_policy);
+            let adapter: Arc<dyn search::online::OnlineProvider> = Arc::new(
+                OnlineProviderAdapter::new(Arc::clone(&provider) as Arc<dyn metadata::Provider>),
+            );
+            Arc::new(search::online::Online::new(
+                Arc::clone(&search_index),
+                Arc::clone(&store) as Arc<dyn search::online::OnlineStore>,
+                vec![adapter],
+                Some(Box::new(move || policy.load().as_ref().clone())),
+            ))
+        };
+
+        // 26. start the sampler.
+        let sampler_stop = sampler.start();
+
+        // 27. the metadata max age and the title sweep.
+        let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
+        let sweep_token = CancellationToken::new();
+        let sweep = start_title_sweep(
+            Arc::clone(&service),
+            Arc::clone(&metadata_max_age),
+            sweep_token.clone(),
+        );
+
+        // 28. the resume thresholds, the selection defaults, the server name
+        // and the scan interval.
+        let resume_max = if cfg.resume_max_percent == 0 {
+            progress::DEFAULT_RESUME_MAX_PERCENT
+        } else {
+            cfg.resume_max_percent
+        };
+        let thresholds = progress::Thresholds::new(cfg.resume_min_percent, resume_max);
+        let playback_defaults = Arc::new(selection::DefaultsHolder::new(selection_defaults(&cfg)));
+        let server_name = Arc::new(Live::new(cfg.server_name.clone()));
+        let library_scan_interval = Arc::new(AtomicI64::new(config::scan_interval_seconds(
+            &cfg.library_scan_interval,
+        )));
+        let playback_ttl = Arc::new(AtomicI64::new(ttl.nanos()));
+        let progress_store_db = database.clone();
+        let preferences_db = database.clone();
+
+        // 29. the settings service with the applier: every setter from
+        // `app.go` and `tasksettings.go`.
+        let applier: Arc<dyn Applier> = Arc::new(SettingsApplier {
+            limit: Arc::clone(&limit),
+            level: Arc::clone(&log_handle),
+            ttl: Arc::clone(&playback_ttl),
+            search: Arc::clone(&search_index),
+            policy: Arc::clone(&search_policy),
+            max_age: Arc::clone(&metadata_max_age),
+            tasks: Arc::clone(&task_live),
+            thresholds: Arc::clone(&thresholds),
+            defaults: Arc::clone(&playback_defaults),
+            server_name: Arc::clone(&server_name),
+            library_scan_interval: Arc::clone(&library_scan_interval),
+            engine: Arc::clone(&engine),
+        });
+        let settings_service = Arc::new(Settings::new(
+            env_cfg,
+            Arc::new(settings::store::Store::new(database.clone())),
+            Some(applier),
+            settings::service::Options {
+                running_work_dir: cfg.transcode_work_dir.clone(),
+                ignored_work_dir: ignored_work_dir.unwrap_or_default(),
+                libraries: Some(Arc::new(LibraryRootsSource {
+                    store: Arc::clone(&store),
+                })),
+            },
+        ));
+
+        let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
+        let app = Arc::new(App {
+            config: cfg,
+            log,
+            db: database,
+            store,
+            users: user_service,
+            access: access_service,
+            engine,
+            search: search_index,
+            online,
+            scans,
+            scanner,
+            metadata: metadata_tasks,
+            reindex,
+            tasks: scheduler,
+            signer,
+            progress: Arc::new(progress::Store::new(progress_store_db, None)),
+            thresholds,
+            playback_defaults,
+            preferences: Arc::new(preferences::Store::new(preferences_db, None)),
+            activity: recorder,
+            metrics: registry,
+            media_bytes,
+            history,
+            sessions: session_reg,
+            transcode_limit: limit,
+            settings: settings_service,
+            metadata_providers: provider_infos,
+            started_at: Timestamp::now(),
+            task_live,
+            log_handle,
+            owns_engine,
+            server_name,
+            library_scan_interval,
+            playback_ttl,
+            search_policy,
+            metadata_max_age,
+            memory: deps
+                .memory
+                .clone()
+                .unwrap_or_else(|| Arc::new(crate::admin::dashboard::NoMemory)),
+            sampler: Mutex::new(Some(sampler_stop)),
+            sweep: Mutex::new(Some((sweep_token, sweep))),
+            timers: Mutex::new(Some((timers_token, timed_handle))),
+            prune: Mutex::new(Some((prune_token, prune))),
+            credits: Mutex::new(credits),
+            scan_timer: Mutex::new(Some(scan_timer)),
+            scheduler_run: Mutex::new(Some((scheduler_token, scheduler_run))),
+            closed: Mutex::new(false),
+        });
+        Ok(app)
+    }
+
+    /// The name the admin dashboard shows; empty for none.
+    pub fn server_name(&self) -> String {
+        self.server_name.load().as_ref().clone()
+    }
+
+    /// The scan interval, in seconds, a new library gets when its create
+    /// request names none.
+    pub fn library_scan_interval_default(&self) -> i64 {
+        self.library_scan_interval.load(Ordering::Relaxed)
+    }
+
+    /// The online search policy in effect.
+    pub fn online_policy(&self) -> OnlinePolicy {
+        self.search_policy.load().as_ref().clone()
+    }
+
+    /// The provider-data max age in effect, applied at the next sweep.
+    pub fn title_metadata_max_age(&self) -> Duration {
+        Duration(self.metadata_max_age.load(Ordering::Relaxed))
+    }
+
+    /// How long a link issued now stays valid. Read for every new link.
+    pub fn playback_link_ttl(&self) -> Duration {
+        Duration(self.playback_ttl.load(Ordering::Relaxed))
+    }
+
+    /// Whether a scan or metadata job is queued, running or paused for the
+    /// library. A store failure counts as busy.
+    pub async fn busy(&self, library_id: &str) -> bool {
+        for kind in [scan::JOB_KIND, metadata::JOB_KIND] {
+            match self.tasks.store().active_job(kind, library_id).await {
+                Ok(job) => {
+                    if job.is_some() {
+                        return true;
+                    }
+                }
+                Err(_) => return true,
+            }
+        }
+        false
+    }
+
+    /// Stops the background work and releases the database, in Go's order:
+    /// the sampler, the sweep, the scan timer and the tasks; then the engine
+    /// if this app built it, the activity recorder and the database.
+    pub async fn close(&self) -> std::result::Result<(), String> {
+        {
+            let mut closed = self.closed.lock().expect("app: closed lock");
+            if *closed {
+                return Ok(());
+            }
+            *closed = true;
+        }
+        let mut errors: Vec<String> = Vec::new();
+
+        // Take every handle before awaiting, so no lock guard is held across a
+        // suspension point.
+        let sampler = self.sampler.lock().expect("app: sampler").take();
+        let sweep = self.sweep.lock().expect("app: sweep").take();
+        let scan_timer = self.scan_timer.lock().expect("app: scan timer").take();
+        let timers = self.timers.lock().expect("app: timers").take();
+        let prune = self.prune.lock().expect("app: prune").take();
+        let credits = self.credits.lock().expect("app: credits").take();
+        let scheduler_run = self.scheduler_run.lock().expect("app: scheduler").take();
+
+        if let Some(stop) = sampler {
+            stop.stop().await;
+        }
+        if let Some((token, handle)) = sweep {
+            token.cancel();
+            let _ = handle.await;
+        }
+        if let Some(handle) = scan_timer {
+            handle.stop().await;
+        }
+        if let Some((token, handle)) = timers {
+            token.cancel();
+            let _ = handle.await;
+        }
+        if let Some((token, handle)) = prune {
+            token.cancel();
+            let _ = handle.await;
+        }
+        if let Some(handle) = credits {
+            let _ = handle.await;
+        }
+        // The scheduler stops before the engine, so no worker is mid-probe.
+        if let Some((token, handle)) = scheduler_run {
+            token.cancel();
+            self.tasks.close().await;
+            let _ = handle.await;
+        }
+        if self.owns_engine {
+            if let Err(e) = self.engine.close().await {
+                errors.push(e.to_string());
+            }
+        }
+        self.activity.close().await;
+        self.db.close().await;
+        if errors.is_empty() {
+            Ok(())
+        } else {
+            Err(errors.join("\n"))
+        }
+    }
+}
+
+impl crate::catalog::libraries::Busy for App {
+    fn busy<'a>(
+        &'a self,
+        library_id: &'a str,
+    ) -> std::pin::Pin<Box<dyn std::future::Future<Output = bool> + Send + 'a>> {
+        Box::pin(App::busy(self, library_id))
+    }
+}
+
+/// The library roots the work dir must stay out of, read from the catalog on
+/// every check (handoff O23).
+struct LibraryRootsSource {
+    store: Arc<Store>,
+}
+
+impl LibraryRoots for LibraryRootsSource {
+    fn root_paths(
+        &self,
+    ) -> settings::workdir::BoxFuture<'_, std::result::Result<Vec<String>, String>> {
+        let store = Arc::clone(&self.store);
+        Box::pin(async move {
+            let libraries = store.list_libraries().await.map_err(|e| e.to_string())?;
+            Ok(libraries
+                .into_iter()
+                .map(|library| library.root_path)
+                .collect())
+        })
+    }
+}
+
+/// Adapts a metadata provider to online search, as Go's `onlineProvider` did.
+struct OnlineProviderAdapter {
+    provider: Arc<dyn metadata::Provider>,
+}
+
+impl OnlineProviderAdapter {
+    fn new(provider: Arc<dyn metadata::Provider>) -> OnlineProviderAdapter {
+        OnlineProviderAdapter { provider }
+    }
+}
+
+#[async_trait::async_trait]
+impl search::online::OnlineProvider for OnlineProviderAdapter {
+    fn name(&self) -> &str {
+        self.provider.name()
+    }
+
+    async fn search(
+        &self,
+        kind: &str,
+        query: &str,
+        year: i64,
+    ) -> std::result::Result<Vec<search::online::OnlineResult>, search::online::ProviderError> {
+        let q = metadata::Query {
+            title: query.to_string(),
+            year,
+        };
+        let candidates = match kind {
+            crate::catalog::search::KIND_MOVIE => self.provider.search_movie(&q).await,
+            crate::catalog::search::KIND_SERIES => match self.provider.as_series() {
+                Some(series) => series.search_series(&q).await,
+                None => return Ok(Vec::new()),
+            },
+            _ => Ok(Vec::new()),
+        };
+        let candidates = match candidates {
+            Ok(candidates) => candidates,
+            Err(metadata::Error::NotConfigured) => {
+                return Err(search::online::ProviderError::NotConfigured)
+            }
+            Err(e) => return Err(search::online::ProviderError::Failed(e.to_string())),
+        };
+        let resolver = self.provider.as_poster_resolver();
+        let mut out = Vec::with_capacity(candidates.len());
+        for candidate in candidates {
+            let mut result = search::online::OnlineResult {
+                provider_id: candidate.external_id,
+                title: candidate.title,
+                original_title: candidate.original_title,
+                original_language: candidate.original_language,
+                year: candidate.year,
+                date: candidate.date,
+                overview: candidate.overview,
+                poster_url: String::new(),
+                popularity: candidate.popularity,
+            };
+            if let Some(resolver) = resolver {
+                if !candidate.poster_path.is_empty() {
+                    // A missing poster costs the result nothing.
+                    result.poster_url = resolver
+                        .poster_url(&candidate.poster_path)
+                        .await
+                        .unwrap_or_default();
+                }
+            }
+            out.push(result);
+        }
+        Ok(out)
+    }
+}
+
+/// The app's implementation of the settings applier: every live component.
+struct SettingsApplier {
+    limit: Arc<admission::Limiter>,
+    level: Arc<dyn logging::Handle>,
+    ttl: Arc<AtomicI64>,
+    search: Arc<search::Index>,
+    policy: Arc<Live<OnlinePolicy>>,
+    max_age: Arc<AtomicI64>,
+    tasks: Arc<tasksettings::TaskSettings>,
+    thresholds: Arc<progress::Thresholds>,
+    defaults: Arc<selection::DefaultsHolder>,
+    server_name: Arc<Live<String>>,
+    library_scan_interval: Arc<AtomicI64>,
+    engine: Arc<dyn vodengine::Engine>,
+}
+
+impl Applier for SettingsApplier {
+    fn set_log_level(&self, level: Level) {
+        self.level.set_level(level);
+    }
+
+    fn set_transcode_max_streams(&self, n: i64) {
+        self.limit.set_max_streams(n);
+    }
+
+    fn set_transcode_max_concurrent(&self, n: i64) {
+        self.limit.set_max_concurrent(n);
+    }
+
+    fn set_playback_link_ttl(&self, ttl: Duration) {
+        let ttl = if ttl.nanos() == 0 {
+            config::DEFAULT_PLAYBACK_LINK_TTL
+        } else {
+            ttl
+        };
+        self.ttl.store(ttl.nanos(), Ordering::Relaxed);
+        self.limit.set_ttl(ttl);
+    }
+
+    fn set_playback_setting(&self, key: &str, value: &SettingValue) {
+        match key {
+            "MOSS_RESUME_MIN_PERCENT" => self.thresholds.set_min(value.integer()),
+            "MOSS_RESUME_MAX_PERCENT" => self.thresholds.set_max(value.integer()),
+            _ => {
+                let mut defaults = self.defaults.get();
+                match key {
+                    "MOSS_SUBTITLE_DEFAULT_LANGUAGE" => {
+                        defaults.subtitle_language = value.text().to_string()
+                    }
+                    "MOSS_SUBTITLE_DEFAULT_MODE" => {
+                        defaults.subtitle_mode = value.text().to_string()
+                    }
+                    "MOSS_AUDIO_DEFAULT_LANGUAGE" => {
+                        defaults.audio_language = value.text().to_string()
+                    }
+                    "MOSS_AUDIO_USE_DEFAULT_TRACK" => {
+                        defaults.audio_no_default_track = value.text() != "true"
+                    }
+                    _ => return,
+                }
+                self.defaults.set(defaults);
+            }
+        }
+    }
+
+    fn set_server_setting(&self, key: &str, value: &SettingValue) {
+        match key {
+            "MOSS_SERVER_NAME" => self.server_name.store(value.text().to_string()),
+            "MOSS_LIBRARY_SCAN_INTERVAL" => self.library_scan_interval.store(
+                config::scan_interval_seconds(value.text()),
+                Ordering::Relaxed,
+            ),
+            _ => {}
+        }
+    }
+
+    fn set_task_setting(&self, key: &str, value: &SettingValue) {
+        self.tasks.set(key, value);
+    }
+
+    fn set_search_setting(&self, key: &str, value: &SettingValue) {
+        match key {
+            "MOSS_SEARCH_ONLINE_FOR_USERS" | "MOSS_SEARCH_ONLINE_PER_MINUTE" => {
+                let mut policy = self.policy.load().as_ref().clone();
+                if key == "MOSS_SEARCH_ONLINE_FOR_USERS" {
+                    policy.users_allowed = value.text() == "true";
+                } else {
+                    policy.per_minute = value.integer();
+                }
+                self.policy.store(policy);
+            }
+            "MOSS_SEARCH_METADATA_MAX_AGE" => {
+                if let Ok(d) = Duration::parse(value.text()) {
+                    self.max_age.store(d.nanos(), Ordering::Relaxed);
+                }
+            }
+            "MOSS_SEARCH_ALIAS_LANGUAGES" | "MOSS_SEARCH_ALIAS_COUNTRIES" => {
+                let (mut languages, mut countries) = self.search.alias_filter();
+                if key == "MOSS_SEARCH_ALIAS_LANGUAGES" {
+                    languages = split_list(value.text());
+                } else {
+                    countries = split_list(value.text());
+                }
+                self.search.set_alias_filter(&languages, &countries);
+            }
+            _ => {}
+        }
+    }
+
+    fn set_hardware(&self, settings: settings::service::HardwareSettings) {
+        let engine = Arc::clone(&self.engine);
+        let hardware = vodengine::HWSettings {
+            accel: settings.mode,
+            device: settings.device,
+            decode: settings.decode,
+            max_sessions: settings.max_sessions,
+            prefer: settings.prefer,
+        };
+        // It applies to streams that start afterwards; a stub engine has
+        // nothing to change but accepts the call.
+        tokio::spawn(async move {
+            if let Err(e) = engine.set_hardware(&hardware).await {
+                tracing::warn!(error = %e, "hardware settings not applied");
+            }
+        });
+    }
+}
+
+/// Maps the playback settings in `cfg` to the track defaults.
+fn selection_defaults(cfg: &Config) -> selection::Defaults {
+    selection::Defaults {
+        audio_language: cfg.audio_default_language.clone(),
+        audio_no_default_track: !cfg.audio_use_default_track,
+        subtitle_language: cfg.subtitle_default_language.clone(),
+        subtitle_mode: cfg.subtitle_default_mode.clone(),
+    }
+}
+
+/// Splits a comma-separated setting into its trimmed parts.
+fn split_list(s: &str) -> Vec<String> {
+    s.split(',')
+        .map(str::trim)
+        .filter(|part| !part.is_empty())
+        .map(str::to_string)
+        .collect()
+}
+
+/// Checks the stored transcode work dir against the libraries and the disk. An
+/// unusable one is removed from `stored`, so the environment or default
+/// applies for this run, and returned so the settings report it.
+async fn ignore_unusable_work_dir(
+    log: &Arc<dyn Log>,
+    store: &Store,
+    stored: &mut HashMap<String, String>,
+) -> Result<Option<String>> {
+    const KEY: &str = "MOSS_TRANSCODE_WORK_DIR";
+    let Some(raw) = stored.get(KEY).cloned() else {
+        return Ok(None);
+    };
+    let roots = store
+        .list_libraries()
+        .await
+        .map_err(|e| format!("app: library roots: {e}"))?
+        .into_iter()
+        .map(|library| library.root_path)
+        .collect::<Vec<_>>();
+    if let Err(reason) = settings::workdir::check_stored_work_dir(&raw, &roots) {
+        log.warn(
+            "stored setting ignored; using the environment or default for this run",
+            &[
+                ("key", KEY.to_string()),
+                ("stored", raw.clone()),
+                ("reason", reason),
+            ],
+        );
+        stored.remove(KEY);
+        return Ok(Some(raw));
+    }
+    Ok(None)
+}
+
+/// Builds the real vod engine over the catalog, as Go's `newVodEngine` did.
+fn new_vod_engine(cfg: &Config, hooks: vodengine::Hooks) -> Result<Arc<dyn vodengine::Engine>> {
+    let index = vodengine::indexdb::open(&cfg.db_driver, &cfg.db_dsn)
+        .map_err(|e| format!("app: vod engine: {e}"))?;
+    let dialect = if cfg.db_driver == "postgres" {
+        vodengine::IndexDialect::Postgres
+    } else {
+        vodengine::IndexDialect::Sqlite
+    };
+    let locator = local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
+        .map_err(|e| format!("app: vod engine: {e}"))?;
+    let source = Arc::new(local::new(Arc::new(locator))) as Arc<dyn vodengine::Source>;
+    let engine = vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
+        source,
+        segment_duration_ms: cfg.segment_duration_ms,
+        index_db: index,
+        index_dialect: dialect,
+        hooks,
+        transcode: vodengine::TranscodeOptions {
+            ffmpeg_path: cfg.ffmpeg_path.clone(),
+            work_dir: cfg.transcode_work_dir.clone(),
+            cache_bytes: cfg.transcode_cache_bytes,
+            max_concurrent: cfg.transcode_max_concurrent,
+            hw_accel: cfg.hw_accel.clone(),
+            hw_device: cfg.hw_accel_device.clone(),
+            hw_decode: cfg.hw_accel_decode.clone(),
+            hw_max_sessions: cfg.hw_accel_max_sessions,
+            hw_prefer: cfg.hw_accel_prefer.clone(),
+            ..vodengine::TranscodeOptions::default()
+        },
+        authorizer: None,
+    })
+    .map_err(|e| format!("app: vod engine: {}", e.message()))?;
+    Ok(Arc::new(engine))
+}
+
+/// The one cleanup path for a failure after the engine exists.
+async fn fail_engine(
+    message: String,
+    engine: &Arc<dyn vodengine::Engine>,
+    owns_engine: bool,
+    recorder: &Arc<activity::Recorder>,
+    database: &Db,
+) -> Error {
+    if owns_engine {
+        let _ = engine.close().await;
+    }
+    let _ = recorder.close().await;
+    database.close().await;
+    message.into()
+}
+
+/// The title sweep: once a minute, then daily, until cancelled.
+fn start_title_sweep(
+    service: Arc<metadata::Service>,
+    max_age: Arc<AtomicI64>,
+    token: CancellationToken,
+) -> tokio::task::JoinHandle<()> {
+    tokio::spawn(async move {
+        let mut wait = Duration(crate::gotime::MINUTE.0);
+        loop {
+            tokio::select! {
+                _ = token.cancelled() => return,
+                _ = tokio::time::sleep(wait.std()) => {}
+            }
+            wait = Duration(crate::gotime::DAY.0);
+            let age = Duration(max_age.load(Ordering::Relaxed));
+            match service.sweep_titles(age, &token).await {
+                Ok(result) => {
+                    if result.refreshed + result.deleted + result.failed > 0 {
+                        tracing::info!(
+                            refreshed = result.refreshed,
+                            deleted = result.deleted,
+                            failed = result.failed,
+                            "metadata: swept stored provider data"
+                        );
+                    }
+                }
+                Err(e) => {
+                    if !token.is_cancelled() {
+                        tracing::warn!(error = %e, "metadata: sweep of stored provider data failed");
+                    }
+                }
+            }
+        }
+    })
+}

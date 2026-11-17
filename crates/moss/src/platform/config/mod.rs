@@ -1,0 +1,1010 @@
+//! Loads moss settings from MOSS_* environment variables. Port of
+//! `internal/platform/config`.
+//!
+//! The loader reads through the [`Env`] trait rather than `std::env` directly,
+//! so tests can present an exact environment without mutating the process's;
+//! [`load`] is the real entry point.
+
+pub mod settings;
+
+use std::fmt;
+use std::io;
+use std::path::{Path, PathBuf};
+
+use thiserror::Error;
+
+use crate::gotime::{Duration, HOUR, MINUTE, SECOND};
+use crate::platform::secrets::Secret;
+
+pub use settings::{
+    apply_stored, lookup_setting, resolve, settings, Resolved, Setting, SettingType, SettingValue,
+    Source,
+};
+
+/// A friendlier alias for the resolved settings list.
+pub type ResolvedSetting = Resolved;
+
+/// 150 days: provider data is fetched again well inside TMDB's 6-month cache
+/// limit even with a day between sweeps.
+pub const DEFAULT_TITLE_METADATA_MAX_AGE: Duration = Duration(3600 * HOUR.nanos());
+
+/// How long a background task waits before it counts as normal.
+pub const DEFAULT_TASK_AGE_AFTER: Duration = Duration(6 * HOUR.nanos());
+
+/// Finished jobs kept (MOSS_JOB_KEEP).
+pub const DEFAULT_JOB_KEEP: i64 = 200;
+/// Age after which a finished job is pruned (MOSS_JOB_MAX_AGE).
+pub const DEFAULT_JOB_MAX_AGE: Duration = Duration(30 * 24 * HOUR.nanos());
+/// Age after which a job log line is pruned (MOSS_JOB_LOG_MAX_AGE).
+pub const DEFAULT_JOB_LOG_MAX_AGE: Duration = Duration(7 * 24 * HOUR.nanos());
+/// TMDB requests per second, every caller (MOSS_TMDB_RATE).
+pub const DEFAULT_TMDB_RATE: i64 = 40;
+/// Request bucket size (MOSS_TMDB_BURST).
+pub const DEFAULT_TMDB_BURST: i64 = 40;
+/// Percent of the rate background tasks may use (MOSS_TMDB_TASK_SHARE).
+pub const DEFAULT_TMDB_TASK_SHARE: i64 = 80;
+
+/// Covers a long film plus pauses.
+pub const DEFAULT_PLAYBACK_LINK_TTL: Duration = Duration(6 * HOUR.nanos());
+/// The gap after which a playback session is idle.
+pub const DEFAULT_SESSION_IDLE: Duration = Duration(30 * SECOND.nanos());
+/// The gap after which a playback session is no longer listed.
+pub const DEFAULT_SESSION_DROP: Duration = Duration(5 * MINUTE.nanos());
+/// The sign-in session lifetime, renewed by activity.
+pub const DEFAULT_AUTH_SESSION_TTL: Duration = Duration(720 * HOUR.nanos());
+/// The hard cap on a sign-in session, counted from sign-in.
+pub const DEFAULT_AUTH_SESSION_MAX_AGE: Duration = Duration(2160 * HOUR.nanos());
+
+/// A configuration problem. Several validation problems are joined with a
+/// newline, as Go's `errors.Join` renders them.
+#[derive(Debug, Clone, PartialEq, Eq, Error)]
+#[error("{0}")]
+pub struct Error(String);
+
+impl Error {
+    pub(crate) fn msg(message: impl Into<String>) -> Self {
+        Error(message.into())
+    }
+
+    /// The message, for callers that need to match on it.
+    pub fn message(&self) -> &str {
+        &self.0
+    }
+
+    fn join(errors: Vec<Error>) -> Option<Error> {
+        if errors.is_empty() {
+            return None;
+        }
+        Some(Error(
+            errors
+                .into_iter()
+                .map(|e| e.0)
+                .collect::<Vec<_>>()
+                .join("\n"),
+        ))
+    }
+}
+
+/// The process environment, as the loader sees it.
+pub trait Env {
+    /// The variable's value, `None` when it is unset (`Some("")` when set but
+    /// empty).
+    fn var(&self, key: &str) -> Option<String>;
+    /// The user's home directory, as `os.UserHomeDir`.
+    fn home_dir(&self) -> Option<PathBuf>;
+    /// Looks a binary up on PATH, as `exec.LookPath`.
+    fn lookup_path(&self, name: &str) -> Option<PathBuf>;
+}
+
+/// The real process environment.
+#[derive(Debug, Clone, Copy, Default)]
+pub struct SystemEnv;
+
+impl Env for SystemEnv {
+    fn var(&self, key: &str) -> Option<String> {
+        std::env::var_os(key).map(|value| value.to_string_lossy().into_owned())
+    }
+
+    fn home_dir(&self) -> Option<PathBuf> {
+        match self.var("HOME") {
+            Some(home) if !home.is_empty() => Some(PathBuf::from(home)),
+            _ => None,
+        }
+    }
+
+    fn lookup_path(&self, name: &str) -> Option<PathBuf> {
+        if name.contains('/') {
+            return executable(Path::new(name)).then(|| PathBuf::from(name));
+        }
+        let path = self.var("PATH")?;
+        for dir in path.split(':') {
+            if dir.is_empty() {
+                continue;
+            }
+            let candidate = Path::new(dir).join(name);
+            if executable(&candidate) {
+                return Some(candidate);
+            }
+        }
+        None
+    }
+}
+
+fn executable(path: &Path) -> bool {
+    use std::os::unix::fs::PermissionsExt;
+    match std::fs::metadata(path) {
+        Ok(meta) => meta.is_file() && meta.permissions().mode() & 0o111 != 0,
+        Err(_) => false,
+    }
+}
+
+/// The process configuration.
+#[derive(Debug, Clone, PartialEq)]
+pub struct Config {
+    /// MOSS_HTTP_ADDR, "127.0.0.1:8080": loopback only until accounts exist.
+    pub http_addr: String,
+    /// MOSS_DATA_DIR, "data".
+    pub data_dir: String,
+    /// MOSS_WEB_DIR, empty for none. When set, moss serves it at /app/.
+    pub web_dir: String,
+    /// MOSS_DB_DRIVER, "sqlite" | "postgres".
+    pub db_driver: String,
+    /// MOSS_DB_DSN; defaults to <data dir>/moss.db for sqlite.
+    pub db_dsn: String,
+    /// MOSS_LOG_LEVEL, "debug" | "info" | "warn" | "error".
+    pub log_level: String,
+    /// MOSS_SEGMENT_DURATION_MS, 0 means vod's default (4000).
+    pub segment_duration_ms: u64,
+    /// MOSS_FFMPEG_PATH. Unset, it is the ffmpeg on PATH. Empty means
+    /// transcoding is disabled and every playback answer stays a remux.
+    pub ffmpeg_path: String,
+    /// MOSS_TRANSCODE_WORK_DIR; defaults to <data dir>/transcode.
+    pub transcode_work_dir: String,
+    /// MOSS_TRANSCODE_CACHE_BYTES. Zero means vod's default.
+    pub transcode_cache_bytes: i64,
+    /// MOSS_TRANSCODE_MAX_CONCURRENT. Zero means unlimited.
+    pub transcode_max_concurrent: i64,
+    /// MOSS_HWACCEL: "none" (default), "smart" or one backend name.
+    pub hw_accel: String,
+    /// MOSS_HWACCEL_DEVICE.
+    pub hw_accel_device: String,
+    /// MOSS_HWACCEL_DECODE.
+    pub hw_accel_decode: String,
+    /// MOSS_HWACCEL_MAX_SESSIONS.
+    pub hw_accel_max_sessions: i64,
+    /// MOSS_HWACCEL_PREFER.
+    pub hw_accel_prefer: String,
+    /// MOSS_TRANSCODE_MAX_STREAMS. Zero means unlimited.
+    pub transcode_max_streams: i64,
+    /// MOSS_TASK_WORKERS: the task scheduler's total lane size. Zero means auto.
+    pub task_workers: i64,
+    /// MOSS_TASK_DISK_SLOTS. Zero means auto.
+    pub task_disk_slots: i64,
+    /// MOSS_TASK_CPU_SLOTS. Zero means auto.
+    pub task_cpu_slots: i64,
+    /// MOSS_TASK_TMDB_SLOTS. Zero means auto.
+    pub task_tmdb_slots: i64,
+    /// MOSS_JOB_KEEP. Zero means the default.
+    pub job_keep: i64,
+    /// MOSS_JOB_MAX_AGE. Zero means the default.
+    pub job_max_age: Duration,
+    /// MOSS_JOB_LOG_MAX_AGE. Zero means the default.
+    pub job_log_max_age: Duration,
+    /// MOSS_TMDB_RATE. Zero means the default.
+    pub tmdb_rate: i64,
+    /// MOSS_TMDB_BURST. Zero means the default.
+    pub tmdb_burst: i64,
+    /// MOSS_TMDB_TASK_SHARE. Zero means the default.
+    pub tmdb_task_share: i64,
+    /// MOSS_TASK_AGE_AFTER.
+    pub task_age_after: Duration,
+    /// MOSS_SIGNING_KEY or MOSS_SIGNING_KEY_FILE (HMAC key for signed links).
+    pub signing_key: Secret,
+    /// MOSS_SETUP_CODE or MOSS_SETUP_CODE_FILE.
+    pub setup_code: Secret,
+    /// MOSS_TMDB_API_KEY or MOSS_TMDB_API_KEY_FILE; optional.
+    pub tmdb_api_key: Secret,
+    /// MOSS_TMDB_BASE_URL, empty means the real API.
+    pub tmdb_base_url: String,
+    /// Search is denied to non-admins when set.
+    pub search_online_users_denied: bool,
+    /// MOSS_SEARCH_ONLINE_PER_MINUTE.
+    pub search_online_per_minute: i64,
+    /// MOSS_SEARCH_ALIAS_LANGUAGES.
+    pub search_alias_languages: String,
+    /// MOSS_SEARCH_ALIAS_COUNTRIES.
+    pub search_alias_countries: String,
+    /// MOSS_SEARCH_METADATA_MAX_AGE.
+    pub title_metadata_max_age: Duration,
+    /// MOSS_PLAYBACK_LINK_TTL ("6h").
+    pub playback_link_ttl: Duration,
+    /// MOSS_SESSION_IDLE ("30s").
+    pub session_idle: Duration,
+    /// MOSS_SESSION_DROP ("5m").
+    pub session_drop: Duration,
+    /// MOSS_SESSION_TTL ("720h").
+    pub auth_session_ttl: Duration,
+    /// MOSS_SESSION_MAX_AGE ("2160h").
+    pub auth_session_max_age: Duration,
+    /// MOSS_COOKIE_SECURE.
+    pub cookie_secure: bool,
+    /// MOSS_SUBTITLE_DEFAULT_LANGUAGE.
+    pub subtitle_default_language: String,
+    /// MOSS_SUBTITLE_DEFAULT_MODE.
+    pub subtitle_default_mode: String,
+    /// MOSS_AUDIO_DEFAULT_LANGUAGE.
+    pub audio_default_language: String,
+    /// MOSS_AUDIO_USE_DEFAULT_TRACK (default true).
+    pub audio_use_default_track: bool,
+    /// MOSS_RESUME_MIN_PERCENT (default 0).
+    pub resume_min_percent: i64,
+    /// MOSS_RESUME_MAX_PERCENT (default 90).
+    pub resume_max_percent: i64,
+    /// MOSS_SERVER_NAME, writable; empty for none.
+    pub server_name: String,
+    /// MOSS_LIBRARY_SCAN_INTERVAL, writable, default manual.
+    pub library_scan_interval: String,
+    /// MOSS_METADATA_LANGUAGE (BCP 47), default en-US.
+    pub metadata_language: String,
+    /// MOSS_METADATA_COUNTRY, default US.
+    pub metadata_country: String,
+}
+
+impl Default for Config {
+    fn default() -> Self {
+        Config {
+            http_addr: String::new(),
+            data_dir: String::new(),
+            web_dir: String::new(),
+            db_driver: String::new(),
+            db_dsn: String::new(),
+            log_level: String::new(),
+            segment_duration_ms: 0,
+            ffmpeg_path: String::new(),
+            transcode_work_dir: String::new(),
+            transcode_cache_bytes: 0,
+            transcode_max_concurrent: 0,
+            hw_accel: String::new(),
+            hw_accel_device: String::new(),
+            hw_accel_decode: String::new(),
+            hw_accel_max_sessions: 0,
+            hw_accel_prefer: String::new(),
+            transcode_max_streams: 0,
+            task_workers: 0,
+            task_disk_slots: 0,
+            task_cpu_slots: 0,
+            task_tmdb_slots: 0,
+            job_keep: 0,
+            job_max_age: Duration::ZERO,
+            job_log_max_age: Duration::ZERO,
+            tmdb_rate: 0,
+            tmdb_burst: 0,
+            tmdb_task_share: 0,
+            task_age_after: Duration::ZERO,
+            signing_key: Secret::default(),
+            setup_code: Secret::default(),
+            tmdb_api_key: Secret::default(),
+            tmdb_base_url: String::new(),
+            search_online_users_denied: false,
+            search_online_per_minute: 0,
+            search_alias_languages: String::new(),
+            search_alias_countries: String::new(),
+            title_metadata_max_age: Duration::ZERO,
+            playback_link_ttl: Duration::ZERO,
+            session_idle: Duration::ZERO,
+            session_drop: Duration::ZERO,
+            auth_session_ttl: Duration::ZERO,
+            auth_session_max_age: Duration::ZERO,
+            cookie_secure: false,
+            subtitle_default_language: String::new(),
+            subtitle_default_mode: String::new(),
+            audio_default_language: String::new(),
+            audio_use_default_track: false,
+            resume_min_percent: 0,
+            resume_max_percent: 0,
+            server_name: String::new(),
+            library_scan_interval: String::new(),
+            metadata_language: String::new(),
+            metadata_country: String::new(),
+        }
+    }
+}
+
+/// The seconds a `MOSS_LIBRARY_SCAN_INTERVAL` option stands for. `manual`, and
+/// any value that is not a duration, is 0 (manual scans).
+pub fn scan_interval_seconds(option: &str) -> i64 {
+    match Duration::parse(option) {
+        Ok(d) => d.seconds(),
+        Err(_) => 0,
+    }
+}
+
+/// Reads the process environment and applies defaults. Call [`Config::validate`]
+/// on the result.
+pub fn load() -> Result<Config, Error> {
+    load_with(&SystemEnv)
+}
+
+/// Reads the environment through `env` and applies defaults.
+pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
+    let mut cfg = Config {
+        http_addr: env_str(env, "MOSS_HTTP_ADDR", "127.0.0.1:8080"),
+        data_dir: env_str(env, "MOSS_DATA_DIR", "data"),
+        web_dir: env_str(env, "MOSS_WEB_DIR", ""),
+        db_driver: env_str(env, "MOSS_DB_DRIVER", "sqlite"),
+        db_dsn: env_str(env, "MOSS_DB_DSN", ""),
+        log_level: env_str(env, "MOSS_LOG_LEVEL", "info").to_lowercase(),
+        ffmpeg_path: default_ffmpeg(env),
+        tmdb_base_url: env_str(env, "MOSS_TMDB_BASE_URL", ""),
+        search_alias_languages: env_str(env, "MOSS_SEARCH_ALIAS_LANGUAGES", "en"),
+        search_alias_countries: env_str(env, "MOSS_SEARCH_ALIAS_COUNTRIES", "US"),
+        subtitle_default_language: env_str(env, "MOSS_SUBTITLE_DEFAULT_LANGUAGE", "none"),
+        subtitle_default_mode: env_str(env, "MOSS_SUBTITLE_DEFAULT_MODE", "off"),
+        audio_default_language: env_str(env, "MOSS_AUDIO_DEFAULT_LANGUAGE", "none"),
+        audio_use_default_track: true,
+        resume_max_percent: 90,
+        server_name: env_str(env, "MOSS_SERVER_NAME", ""),
+        library_scan_interval: env_str(env, "MOSS_LIBRARY_SCAN_INTERVAL", "manual"),
+        metadata_language: env_str(env, "MOSS_METADATA_LANGUAGE", "en-US"),
+        metadata_country: env_str(env, "MOSS_METADATA_COUNTRY", "US"),
+        ..Config::default()
+    };
+
+    cfg.signing_key = secret_env(env, "MOSS_SIGNING_KEY")?;
+    cfg.tmdb_api_key = tmdb_secret(env)?;
+    cfg.setup_code = secret_env(env, "MOSS_SETUP_CODE")?;
+
+    if cfg.db_dsn.is_empty() && cfg.db_driver == "sqlite" {
+        cfg.db_dsn = Path::new(&cfg.data_dir)
+            .join("moss.db")
+            .to_string_lossy()
+            .into_owned();
+    }
+
+    cfg.playback_link_ttl = DEFAULT_PLAYBACK_LINK_TTL;
+    if let Some(raw) = non_empty(env, "MOSS_PLAYBACK_LINK_TTL") {
+        cfg.playback_link_ttl = parse_duration_env(&raw, "MOSS_PLAYBACK_LINK_TTL")?;
+    }
+    cfg.session_idle = DEFAULT_SESSION_IDLE;
+    if let Some(raw) = non_empty(env, "MOSS_SESSION_IDLE") {
+        cfg.session_idle = parse_duration_env(&raw, "MOSS_SESSION_IDLE")?;
+    }
+    cfg.session_drop = DEFAULT_SESSION_DROP;
+    if let Some(raw) = non_empty(env, "MOSS_SESSION_DROP") {
+        cfg.session_drop = parse_duration_env(&raw, "MOSS_SESSION_DROP")?;
+    }
+    cfg.auth_session_ttl = DEFAULT_AUTH_SESSION_TTL;
+    if let Some(raw) = non_empty(env, "MOSS_SESSION_TTL") {
+        cfg.auth_session_ttl = parse_duration_env(&raw, "MOSS_SESSION_TTL")?;
+    }
+    cfg.auth_session_max_age = DEFAULT_AUTH_SESSION_MAX_AGE;
+    if let Some(raw) = non_empty(env, "MOSS_SESSION_MAX_AGE") {
+        cfg.auth_session_max_age = parse_duration_env(&raw, "MOSS_SESSION_MAX_AGE")?;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_COOKIE_SECURE") {
+        cfg.cookie_secure = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_COOKIE_SECURE {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_SEGMENT_DURATION_MS") {
+        cfg.segment_duration_ms = parse_u64_digits(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_SEGMENT_DURATION_MS {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    cfg.transcode_work_dir = Path::new(&cfg.data_dir)
+        .join("transcode")
+        .to_string_lossy()
+        .into_owned();
+    if let Some(raw) = non_empty(env, "MOSS_TRANSCODE_WORK_DIR") {
+        cfg.transcode_work_dir = raw;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_TRANSCODE_CACHE_BYTES") {
+        cfg.transcode_cache_bytes = parse_i64(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_TRANSCODE_CACHE_BYTES {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_TRANSCODE_MAX_CONCURRENT") {
+        cfg.transcode_max_concurrent = parse_i64(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_TRANSCODE_MAX_CONCURRENT {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    cfg.hw_accel = env_str(env, "MOSS_HWACCEL", "");
+    cfg.hw_accel_device = env_str(env, "MOSS_HWACCEL_DEVICE", "");
+    cfg.hw_accel_decode = env_str(env, "MOSS_HWACCEL_DECODE", "off");
+    cfg.hw_accel_prefer = env_str(env, "MOSS_HWACCEL_PREFER", "efficiency");
+    if let Some(raw) = non_empty(env, "MOSS_HWACCEL_MAX_SESSIONS") {
+        cfg.hw_accel_max_sessions = parse_i64(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_HWACCEL_MAX_SESSIONS {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_TRANSCODE_MAX_STREAMS") {
+        cfg.transcode_max_streams = parse_i64(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_TRANSCODE_MAX_STREAMS {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    cfg.task_age_after = DEFAULT_TASK_AGE_AFTER;
+    if let Some(raw) = non_empty(env, "MOSS_TASK_AGE_AFTER") {
+        let d = Duration::parse(&raw).unwrap_or_default();
+        if d.nanos() <= 0 {
+            return Err(Error::msg(format!(
+                "config: MOSS_TASK_AGE_AFTER {raw:?}: must be a positive duration such as 6h"
+            )));
+        }
+        cfg.task_age_after = d;
+    }
+    for (key, dst) in [
+        ("MOSS_JOB_MAX_AGE", &mut cfg.job_max_age),
+        ("MOSS_JOB_LOG_MAX_AGE", &mut cfg.job_log_max_age),
+    ] {
+        if let Some(raw) = non_empty(env, key) {
+            let d = Duration::parse(&raw).unwrap_or_default();
+            if d.nanos() <= 0 {
+                return Err(Error::msg(format!(
+                    "config: {key} {raw:?}: must be a positive duration such as 720h"
+                )));
+            }
+            *dst = d;
+        }
+    }
+    cfg.search_online_per_minute = 10;
+    cfg.title_metadata_max_age = DEFAULT_TITLE_METADATA_MAX_AGE;
+    if let Some(raw) = non_empty(env, "MOSS_SEARCH_METADATA_MAX_AGE") {
+        let d = Duration::parse(&raw).unwrap_or_default();
+        if d.nanos() <= 0 {
+            return Err(Error::msg(format!(
+                "config: MOSS_SEARCH_METADATA_MAX_AGE {raw:?}: must be a positive duration such as 3600h"
+            )));
+        }
+        cfg.title_metadata_max_age = d;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_SEARCH_ONLINE_FOR_USERS") {
+        let b = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_SEARCH_ONLINE_FOR_USERS {raw:?}: invalid syntax"
+            ))
+        })?;
+        cfg.search_online_users_denied = !b;
+    }
+    if let Some(raw) = non_empty(env, "MOSS_SEARCH_ONLINE_PER_MINUTE") {
+        match parse_i64(&raw) {
+            Some(n) if n >= 0 => cfg.search_online_per_minute = n,
+            _ => {
+                return Err(Error::msg(format!(
+                "config: MOSS_SEARCH_ONLINE_PER_MINUTE {raw:?}: must be a whole number, 0 or more"
+            )))
+            }
+        }
+    }
+    for (key, dst) in [
+        ("MOSS_TASK_WORKERS", &mut cfg.task_workers),
+        ("MOSS_TASK_DISK_SLOTS", &mut cfg.task_disk_slots),
+        ("MOSS_TASK_CPU_SLOTS", &mut cfg.task_cpu_slots),
+        ("MOSS_TASK_TMDB_SLOTS", &mut cfg.task_tmdb_slots),
+        ("MOSS_JOB_KEEP", &mut cfg.job_keep),
+        ("MOSS_TMDB_RATE", &mut cfg.tmdb_rate),
+        ("MOSS_TMDB_BURST", &mut cfg.tmdb_burst),
+        ("MOSS_TMDB_TASK_SHARE", &mut cfg.tmdb_task_share),
+    ] {
+        if let Some(raw) = non_empty(env, key) {
+            *dst = parse_i64(&raw)
+                .ok_or_else(|| Error::msg(format!("config: {key} {raw:?}: invalid syntax")))?;
+        }
+    }
+    if let Some(raw) = non_empty(env, "MOSS_AUDIO_USE_DEFAULT_TRACK") {
+        cfg.audio_use_default_track = parse_bool(&raw).ok_or_else(|| {
+            Error::msg(format!(
+                "config: MOSS_AUDIO_USE_DEFAULT_TRACK {raw:?}: invalid syntax"
+            ))
+        })?;
+    }
+    load_checked_settings(env, &mut cfg)?;
+    Ok(cfg)
+}
+
+/// Reads the playback percentages and the enum settings from the environment,
+/// rejecting values the settings registry would refuse.
+fn load_checked_settings(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
+    for key in ["MOSS_SUBTITLE_DEFAULT_MODE", "MOSS_LIBRARY_SCAN_INTERVAL"] {
+        let Some(raw) = non_empty(env, key) else {
+            continue;
+        };
+        // Cannot fail: the key is one of the two literals in the loop above,
+        // and the registry's tests pin every registered key.
+        let s = lookup_setting(key).expect("setting is registered");
+        s.parse(&raw)
+            .map_err(|e| Error::msg(format!("config: {e}")))?;
+    }
+    for key in ["MOSS_RESUME_MIN_PERCENT", "MOSS_RESUME_MAX_PERCENT"] {
+        let Some(raw) = non_empty(env, key) else {
+            continue;
+        };
+        // Cannot fail: the key is one of the two literals in the loop above.
+        let s = lookup_setting(key).expect("setting is registered");
+        let v = s
+            .parse(&raw)
+            .map_err(|e| Error::msg(format!("config: {e}")))?;
+        if key == "MOSS_RESUME_MIN_PERCENT" {
+            cfg.resume_min_percent = v.integer();
+        } else {
+            cfg.resume_max_percent = v.integer();
+        }
+    }
+    Ok(())
+}
+
+impl Config {
+    /// Reports every invalid setting in one error.
+    pub fn validate(&self) -> Result<(), Error> {
+        let mut errs: Vec<Error> = Vec::new();
+
+        if self.playback_link_ttl.nanos() < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_PLAYBACK_LINK_TTL must not be negative",
+            ));
+        }
+        if self.session_idle.nanos() < 0 {
+            errs.push(Error::msg("config: MOSS_SESSION_IDLE must not be negative"));
+        }
+        if self.session_drop.nanos() < 0 {
+            errs.push(Error::msg("config: MOSS_SESSION_DROP must not be negative"));
+        }
+        if self.session_idle.nanos() > 0
+            && self.session_drop.nanos() > 0
+            && self.session_drop < self.session_idle
+        {
+            errs.push(Error::msg(
+                "config: MOSS_SESSION_DROP must not be shorter than MOSS_SESSION_IDLE",
+            ));
+        }
+        if self.auth_session_ttl.nanos() < 0 {
+            errs.push(Error::msg("config: MOSS_SESSION_TTL must not be negative"));
+        }
+        if self.auth_session_max_age.nanos() < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_SESSION_MAX_AGE must not be negative",
+            ));
+        }
+        if self.auth_session_ttl.nanos() > 0
+            && self.auth_session_max_age.nanos() > 0
+            && self.auth_session_max_age < self.auth_session_ttl
+        {
+            errs.push(Error::msg(
+                "config: MOSS_SESSION_MAX_AGE must not be shorter than MOSS_SESSION_TTL",
+            ));
+        }
+        if self.transcode_cache_bytes < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_TRANSCODE_CACHE_BYTES must not be negative",
+            ));
+        }
+        if self.hw_accel_max_sessions < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_HWACCEL_MAX_SESSIONS must not be negative",
+            ));
+        }
+        if self.transcode_max_concurrent < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_TRANSCODE_MAX_CONCURRENT must not be negative",
+            ));
+        }
+        if self.transcode_max_streams < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_TRANSCODE_MAX_STREAMS must not be negative",
+            ));
+        }
+
+        for (key, value) in [
+            ("MOSS_TASK_WORKERS", self.task_workers),
+            ("MOSS_TASK_DISK_SLOTS", self.task_disk_slots),
+            ("MOSS_TASK_CPU_SLOTS", self.task_cpu_slots),
+            ("MOSS_TASK_TMDB_SLOTS", self.task_tmdb_slots),
+            ("MOSS_JOB_KEEP", self.job_keep),
+            ("MOSS_TMDB_RATE", self.tmdb_rate),
+            ("MOSS_TMDB_BURST", self.tmdb_burst),
+            ("MOSS_TMDB_TASK_SHARE", self.tmdb_task_share),
+        ] {
+            if value < 0 {
+                errs.push(Error::msg(format!("config: {key} must not be negative")));
+            }
+        }
+
+        if self.tmdb_task_share > 100 {
+            errs.push(Error::msg(
+                "config: MOSS_TMDB_TASK_SHARE must be at most 100",
+            ));
+        }
+        if self.job_max_age.nanos() < 0 || self.job_log_max_age.nanos() < 0 {
+            errs.push(Error::msg(
+                "config: MOSS_JOB_MAX_AGE and MOSS_JOB_LOG_MAX_AGE must not be negative",
+            ));
+        }
+
+        if self.http_addr.is_empty() {
+            errs.push(Error::msg("config: MOSS_HTTP_ADDR is required"));
+        } else if let Err(e) = split_host_port(&self.http_addr) {
+            errs.push(Error::msg(format!(
+                "config: MOSS_HTTP_ADDR {:?} must be host:port: {e}",
+                self.http_addr
+            )));
+        }
+
+        if self.data_dir.is_empty() {
+            errs.push(Error::msg("config: MOSS_DATA_DIR is required"));
+        }
+        if !self.web_dir.is_empty() {
+            if let Err(e) = check_web_dir(&self.web_dir) {
+                errs.push(e);
+            }
+        }
+
+        match self.db_driver.as_str() {
+            "sqlite" | "postgres" => {}
+            other => errs.push(Error::msg(format!(
+                "config: MOSS_DB_DRIVER {other:?} must be sqlite or postgres"
+            ))),
+        }
+        if self.db_dsn.is_empty() {
+            errs.push(Error::msg(format!(
+                "config: MOSS_DB_DSN is required for {}",
+                self.db_driver
+            )));
+        }
+
+        match self.log_level.as_str() {
+            "debug" | "info" | "warn" | "error" => {}
+            other => errs.push(Error::msg(format!(
+                "config: MOSS_LOG_LEVEL {other:?} must be debug, info, warn or error"
+            ))),
+        }
+
+        if !self.signing_key.is_set() {
+            errs.push(Error::msg(
+                "config: MOSS_SIGNING_KEY (or MOSS_SIGNING_KEY_FILE) is required",
+            ));
+        }
+
+        Error::join(errs).map_or(Ok(()), Err)
+    }
+
+    /// The job history rules with the defaults applied. The log age never
+    /// exceeds the job age: a log outlives its job only until the job is
+    /// pruned, and the shorter bound wins.
+    pub fn job_retention(&self) -> (i64, Duration, Duration) {
+        let mut keep = self.job_keep;
+        let mut max_age = self.job_max_age;
+        let mut log_max_age = self.job_log_max_age;
+        if keep <= 0 {
+            keep = DEFAULT_JOB_KEEP;
+        }
+        if max_age.nanos() <= 0 {
+            max_age = DEFAULT_JOB_MAX_AGE;
+        }
+        if log_max_age.nanos() <= 0 {
+            log_max_age = DEFAULT_JOB_LOG_MAX_AGE;
+        }
+        (keep, max_age, log_max_age.min(max_age))
+    }
+
+    /// The TMDB limiter settings with the defaults applied; the share is a
+    /// fraction between 0 and 1.
+    pub fn tmdb_limits(&self) -> (f64, i64, f64) {
+        let mut rate = self.tmdb_rate;
+        let mut burst = self.tmdb_burst;
+        let mut share = self.tmdb_task_share;
+        if rate <= 0 {
+            rate = DEFAULT_TMDB_RATE;
+        }
+        if burst <= 0 {
+            burst = DEFAULT_TMDB_BURST;
+        }
+        if share <= 0 {
+            share = DEFAULT_TMDB_TASK_SHARE;
+        }
+        (rate as f64, burst, share as f64 / 100.0)
+    }
+}
+
+impl fmt::Display for Config {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        // Printing a Config must never print a secret; Secret's Display
+        // handles that. `Debug` (derived) is the idiomatic equivalent of Go's
+        // %+v.
+        write!(f, "{self:?}")
+    }
+}
+
+/// Uses the local key file only when neither environment option is set.
+fn tmdb_secret(env: &dyn Env) -> Result<Secret, Error> {
+    if non_empty(env, "MOSS_TMDB_API_KEY").is_some()
+        || non_empty(env, "MOSS_TMDB_API_KEY_FILE").is_some()
+    {
+        return secret_env(env, "MOSS_TMDB_API_KEY");
+    }
+    let Some(home) = env.home_dir() else {
+        return Ok(Secret::default());
+    };
+    if home.as_os_str().is_empty() {
+        return Ok(Secret::default());
+    }
+    let path = home.join(".config").join("moss-tmdb-key");
+    let data = match std::fs::read_to_string(&path) {
+        Ok(data) => data,
+        Err(e) if e.kind() == io::ErrorKind::NotFound => return Ok(Secret::default()),
+        Err(e) => return Err(Error::msg(format!("config: TMDB key file: {e}"))),
+    };
+    let content = data.trim();
+    if content.is_empty() {
+        return Err(Error::msg(format!(
+            "config: TMDB key file {:?} is empty",
+            path.display().to_string()
+        )));
+    }
+    Ok(Secret::new(content))
+}
+
+/// Reads a secret from the variable `key`, or from the file named by
+/// `key+"_FILE"`. Setting both is an error. Errors name the variable or path,
+/// never the value.
+fn secret_env(env: &dyn Env, key: &str) -> Result<Secret, Error> {
+    let value = env.var(key).unwrap_or_default();
+    let file_key = format!("{key}_FILE");
+    let path = env.var(&file_key).unwrap_or_default();
+    if !value.is_empty() && !path.is_empty() {
+        return Err(Error::msg(format!(
+            "config: set {key} or {file_key}, not both"
+        )));
+    }
+    if !path.is_empty() {
+        let data = std::fs::read_to_string(&path)
+            .map_err(|e| Error::msg(format!("config: {file_key}: {e}")))?;
+        let content = data.trim();
+        if content.is_empty() {
+            return Err(Error::msg(format!("config: {file_key} {path:?} is empty")));
+        }
+        return Ok(Secret::new(content));
+    }
+    Ok(Secret::new(value))
+}
+
+/// The value of `key`, or `fallback` when it is unset or empty.
+fn env_str(env: &dyn Env, key: &str, fallback: &str) -> String {
+    match env.var(key) {
+        Some(value) if !value.is_empty() => value,
+        _ => fallback.to_string(),
+    }
+}
+
+/// The value of `key` when it is set and not empty.
+fn non_empty(env: &dyn Env, key: &str) -> Option<String> {
+    match env.var(key) {
+        Some(value) if !value.is_empty() => Some(value),
+        _ => None,
+    }
+}
+
+fn parse_duration_env(raw: &str, key: &str) -> Result<Duration, Error> {
+    Duration::parse(raw).map_err(|e| Error::msg(format!("config: {key} {raw:?}: {e}")))
+}
+
+/// `strconv.ParseBool`: the accepted spellings of true and false.
+fn parse_bool(raw: &str) -> Option<bool> {
+    match raw {
+        "1" | "t" | "T" | "TRUE" | "true" | "True" => Some(true),
+        "0" | "f" | "F" | "FALSE" | "false" | "False" => Some(false),
+        _ => None,
+    }
+}
+
+/// `strconv.ParseInt(raw, 10, 64)`.
+fn parse_i64(raw: &str) -> Option<i64> {
+    raw.parse::<i64>().ok()
+}
+
+/// `strconv.ParseUint(raw, 10, 64)`: digits only, no sign.
+fn parse_u64_digits(raw: &str) -> Option<u64> {
+    if raw.is_empty() || !raw.bytes().all(|b| b.is_ascii_digit()) {
+        return None;
+    }
+    raw.parse::<u64>().ok()
+}
+
+/// Reports why `dir` cannot be the web app: it must be a directory holding the
+/// app's index.html.
+fn check_web_dir(dir: &str) -> Result<(), Error> {
+    let meta = std::fs::metadata(dir)
+        .map_err(|e| Error::msg(format!("config: MOSS_WEB_DIR {dir:?}: {e}")))?;
+    if !meta.is_dir() {
+        return Err(Error::msg(format!(
+            "config: MOSS_WEB_DIR {dir:?} is not a directory"
+        )));
+    }
+    let index = Path::new(dir).join("index.html");
+    if let Err(e) = std::fs::metadata(&index) {
+        return Err(Error::msg(format!(
+            "config: MOSS_WEB_DIR {dir:?} has no index.html: {e}"
+        )));
+    }
+    Ok(())
+}
+
+/// The ffmpeg path: `MOSS_FFMPEG_PATH` when it is set (an empty value turns
+/// transcoding off on purpose), else the ffmpeg on PATH, else empty.
+fn default_ffmpeg(env: &dyn Env) -> String {
+    if let Some(value) = env.var("MOSS_FFMPEG_PATH") {
+        return value;
+    }
+    match env.lookup_path("ffmpeg") {
+        Some(path) => path.to_string_lossy().into_owned(),
+        None => String::new(),
+    }
+}
+
+/// `net.SplitHostPort`, enough to validate a listen address.
+fn split_host_port(addr: &str) -> Result<(String, String), &'static str> {
+    if let Some(rest) = addr.strip_prefix('[') {
+        let Some(end) = rest.find(']') else {
+            return Err("missing ']' in address");
+        };
+        let host = &rest[..end];
+        let after = &rest[end + 1..];
+        let Some(port) = after.strip_prefix(':') else {
+            return Err("missing port in address");
+        };
+        if port.is_empty() {
+            return Err("missing port in address");
+        }
+        return Ok((host.to_string(), port.to_string()));
+    }
+    match addr.rfind(':') {
+        Some(i) => {
+            let host = &addr[..i];
+            let port = &addr[i + 1..];
+            if host.contains(':') {
+                return Err("too many colons in address");
+            }
+            if port.is_empty() {
+                return Err("missing port in address");
+            }
+            Ok((host.to_string(), port.to_string()))
+        }
+        None => Err("missing port in address"),
+    }
+}
+
+pub(crate) fn secret_configured(cfg: &Config, key: &str) -> bool {
+    match key {
+        "MOSS_SIGNING_KEY" => cfg.signing_key.is_set(),
+        "MOSS_TMDB_API_KEY" => cfg.tmdb_api_key.is_set(),
+        "MOSS_SETUP_CODE" => cfg.setup_code.is_set(),
+        _ => false,
+    }
+}
+
+/// The effective text value for a non-secret key.
+pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
+    match key {
+        "MOSS_HTTP_ADDR" => SettingValue::Text(cfg.http_addr.clone()),
+        "MOSS_SEARCH_ONLINE_FOR_USERS" => {
+            SettingValue::Text((!cfg.search_online_users_denied).to_string())
+        }
+        "MOSS_SEARCH_ONLINE_PER_MINUTE" => SettingValue::Integer(cfg.search_online_per_minute),
+        "MOSS_SEARCH_ALIAS_LANGUAGES" => SettingValue::Text(cfg.search_alias_languages.clone()),
+        "MOSS_SEARCH_METADATA_MAX_AGE" => {
+            SettingValue::Text(cfg.title_metadata_max_age.to_string())
+        }
+        "MOSS_SEARCH_ALIAS_COUNTRIES" => SettingValue::Text(cfg.search_alias_countries.clone()),
+        "MOSS_DATA_DIR" => SettingValue::Text(cfg.data_dir.clone()),
+        "MOSS_WEB_DIR" => SettingValue::Text(cfg.web_dir.clone()),
+        "MOSS_DB_DRIVER" => SettingValue::Text(cfg.db_driver.clone()),
+        "MOSS_DB_DSN" => SettingValue::Text(cfg.db_dsn.clone()),
+        "MOSS_LOG_LEVEL" => SettingValue::Text(cfg.log_level.clone()),
+        "MOSS_SEGMENT_DURATION_MS" => SettingValue::Integer(cfg.segment_duration_ms as i64),
+        "MOSS_PLAYBACK_LINK_TTL" => {
+            if cfg.playback_link_ttl.nanos() == 0 {
+                SettingValue::Text(DEFAULT_PLAYBACK_LINK_TTL.to_string())
+            } else {
+                SettingValue::Text(cfg.playback_link_ttl.to_string())
+            }
+        }
+        "MOSS_FFMPEG_PATH" => SettingValue::Text(cfg.ffmpeg_path.clone()),
+        "MOSS_TRANSCODE_WORK_DIR" => SettingValue::Text(cfg.transcode_work_dir.clone()),
+        "MOSS_HWACCEL" => {
+            if cfg.hw_accel.is_empty() {
+                SettingValue::Text("none".to_string())
+            } else {
+                SettingValue::Text(cfg.hw_accel.clone())
+            }
+        }
+        "MOSS_HWACCEL_DEVICE" => SettingValue::Text(cfg.hw_accel_device.clone()),
+        "MOSS_HWACCEL_DECODE" => SettingValue::Text(cfg.hw_accel_decode.clone()),
+        "MOSS_HWACCEL_MAX_SESSIONS" => SettingValue::Integer(cfg.hw_accel_max_sessions),
+        "MOSS_HWACCEL_PREFER" => SettingValue::Text(cfg.hw_accel_prefer.clone()),
+        "MOSS_TRANSCODE_CACHE_BYTES" => SettingValue::Integer(cfg.transcode_cache_bytes),
+        "MOSS_TRANSCODE_MAX_CONCURRENT" => SettingValue::Integer(cfg.transcode_max_concurrent),
+        "MOSS_TRANSCODE_MAX_STREAMS" => SettingValue::Integer(cfg.transcode_max_streams),
+        "MOSS_JOB_KEEP" => {
+            let (keep, _, _) = cfg.job_retention();
+            SettingValue::Integer(keep)
+        }
+        "MOSS_JOB_MAX_AGE" => {
+            let (_, max_age, _) = cfg.job_retention();
+            SettingValue::Text(max_age.to_string())
+        }
+        "MOSS_JOB_LOG_MAX_AGE" => {
+            let (_, _, mut log_age) = cfg.job_retention();
+            if cfg.job_log_max_age.nanos() > 0 {
+                // show what was set; job_retention applies the cap
+                log_age = cfg.job_log_max_age;
+            }
+            SettingValue::Text(log_age.to_string())
+        }
+        "MOSS_TMDB_RATE" => {
+            let (rate, _, _) = cfg.tmdb_limits();
+            SettingValue::Integer(rate as i64)
+        }
+        "MOSS_TMDB_BURST" => {
+            let (_, burst, _) = cfg.tmdb_limits();
+            SettingValue::Integer(burst)
+        }
+        "MOSS_TMDB_TASK_SHARE" => {
+            let (_, _, share) = cfg.tmdb_limits();
+            SettingValue::Integer((share * 100.0 + 0.5) as i64)
+        }
+        "MOSS_TASK_WORKERS" => SettingValue::Integer(cfg.task_workers),
+        "MOSS_TASK_DISK_SLOTS" => SettingValue::Integer(cfg.task_disk_slots),
+        "MOSS_TASK_CPU_SLOTS" => SettingValue::Integer(cfg.task_cpu_slots),
+        "MOSS_TASK_TMDB_SLOTS" => SettingValue::Integer(cfg.task_tmdb_slots),
+        "MOSS_TASK_AGE_AFTER" => {
+            let mut d = cfg.task_age_after;
+            if d.nanos() == 0 {
+                d = DEFAULT_TASK_AGE_AFTER;
+            }
+            SettingValue::Text(d.to_string())
+        }
+        "MOSS_SESSION_TTL" => {
+            let mut ttl = cfg.auth_session_ttl;
+            if ttl.nanos() == 0 {
+                ttl = DEFAULT_AUTH_SESSION_TTL;
+            }
+            SettingValue::Text(ttl.to_string())
+        }
+        "MOSS_SESSION_MAX_AGE" => {
+            let mut max_age = cfg.auth_session_max_age;
+            if max_age.nanos() == 0 {
+                max_age = DEFAULT_AUTH_SESSION_MAX_AGE;
+            }
+            SettingValue::Text(max_age.to_string())
+        }
+        "MOSS_COOKIE_SECURE" => SettingValue::Text(cfg.cookie_secure.to_string()),
+        "MOSS_SUBTITLE_DEFAULT_LANGUAGE" => {
+            SettingValue::Text(cfg.subtitle_default_language.clone())
+        }
+        "MOSS_SUBTITLE_DEFAULT_MODE" => SettingValue::Text(cfg.subtitle_default_mode.clone()),
+        "MOSS_AUDIO_DEFAULT_LANGUAGE" => SettingValue::Text(cfg.audio_default_language.clone()),
+        "MOSS_AUDIO_USE_DEFAULT_TRACK" => {
+            SettingValue::Text(cfg.audio_use_default_track.to_string())
+        }
+        "MOSS_RESUME_MIN_PERCENT" => SettingValue::Integer(cfg.resume_min_percent),
+        "MOSS_RESUME_MAX_PERCENT" => SettingValue::Integer(cfg.resume_max_percent),
+        "MOSS_SERVER_NAME" => SettingValue::Text(cfg.server_name.clone()),
+        "MOSS_LIBRARY_SCAN_INTERVAL" => SettingValue::Text(cfg.library_scan_interval.clone()),
+        "MOSS_METADATA_LANGUAGE" => SettingValue::Text(cfg.metadata_language.clone()),
+        "MOSS_METADATA_COUNTRY" => SettingValue::Text(cfg.metadata_country.clone()),
+        _ => SettingValue::Text(String::new()),
+    }
+}
+
+#[cfg(test)]
+mod tests;

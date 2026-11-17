@@ -1,0 +1,546 @@
+//! The `titles_metadata` half of the catalog: provider-described titles held by
+//! no library, the aliases that come with them, and the library items that link
+//! to them. Port of `internal/catalog/titles.go`.
+
+use super::store::{int_or_null, new_id, nullable, parse_list, str_or_null};
+use super::*;
+use crate::gotime::Timestamp;
+use crate::platform::db;
+
+const TITLE_COLS: &str = "id, kind, provider, provider_id, parent_id, title, original_title, original_language, \
+    year, date, runtime_s, status, overview, tagline, homepage, content_rating, adult, genres, keywords, \
+    production_companies, production_countries, spoken_languages, networks, collection_name, \
+    season_number, episode_number, poster_url, popularity, detailed, fetched_at";
+
+fn valid_title_kind(kind: &str) -> bool {
+    kind == TITLE_MOVIE || kind == TITLE_SERIES || kind == TITLE_SEASON || kind == TITLE_EPISODE
+}
+
+fn scan_title(row: &db::Row) -> Result<TitleMetadata> {
+    let title = TitleMetadata {
+        id: row.get("id")?,
+        kind: row.get("kind")?,
+        provider: row.get("provider")?,
+        provider_id: row.get("provider_id")?,
+        parent_id: nullable(row, "parent_id")?,
+        title: row.get("title")?,
+        original_title: nullable(row, "original_title")?,
+        original_language: nullable(row, "original_language")?,
+        year: row.get::<Option<i64>>("year")?.unwrap_or(0),
+        date: nullable(row, "date")?,
+        runtime_s: row.get::<Option<i64>>("runtime_s")?.unwrap_or(0),
+        status: nullable(row, "status")?,
+        overview: nullable(row, "overview")?,
+        tagline: nullable(row, "tagline")?,
+        homepage: nullable(row, "homepage")?,
+        content_rating: nullable(row, "content_rating")?,
+        adult: row.get("adult")?,
+        genres: parse_list(row, "genres")?,
+        keywords: parse_list(row, "keywords")?,
+        production_companies: parse_list(row, "production_companies")?,
+        production_countries: parse_list(row, "production_countries")?,
+        spoken_languages: parse_list(row, "spoken_languages")?,
+        networks: parse_list(row, "networks")?,
+        collection_name: nullable(row, "collection_name")?,
+        season_number: row.get::<Option<i64>>("season_number")?.unwrap_or(0),
+        episode_number: row.get::<Option<i64>>("episode_number")?.unwrap_or(0),
+        poster_url: nullable(row, "poster_url")?,
+        popularity: row.get::<Option<f64>>("popularity")?.unwrap_or(0.0),
+        detailed: row.get("detailed")?,
+        fetched_at: Timestamp(row.get("fetched_at")?),
+        aliases: Vec::new(),
+    };
+    Ok(title)
+}
+
+impl Store {
+    /// Inserts `t`, or updates the row with the same provider and provider id,
+    /// and fills `t.id`. A row from a search result does not overwrite a
+    /// detailed row.
+    pub async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> Result<()> {
+        if !valid_title_kind(&t.kind)
+            || t.provider.is_empty()
+            || t.provider_id.is_empty()
+            || t.title.is_empty()
+        {
+            return Err(Error::Message(
+                "catalog: upsert title metadata: kind, provider, provider id and title are required"
+                    .to_string(),
+            ));
+        }
+        if t.fetched_at.is_zero() {
+            t.fetched_at = Timestamp(self.now());
+        }
+        let mut tx = self.db.begin().await?;
+        let existing = tx
+            .query(&self.q(
+                "SELECT id, detailed FROM titles_metadata WHERE provider = ? AND provider_id = ?",
+            ))
+            .bind(t.provider.clone())
+            .bind(t.provider_id.clone())
+            .fetch_optional_tx(&mut tx)
+            .await?;
+        match existing {
+            None => {
+                if t.id.is_empty() {
+                    t.id = new_id();
+                }
+                tx.query(&self.q(&format!(
+                    "INSERT INTO titles_metadata ({TITLE_COLS}) VALUES ({})",
+                    super::store::placeholders(30)
+                )))
+                .bind(t.id.clone())
+                .bind(t.kind.clone())
+                .bind(t.provider.clone())
+                .bind(t.provider_id.clone())
+                .bind(str_or_null(&t.parent_id))
+                .bind(t.title.clone())
+                .bind(str_or_null(&t.original_title))
+                .bind(str_or_null(&t.original_language))
+                .bind(int_or_null(t.year))
+                .bind(str_or_null(&t.date))
+                .bind(int_or_null(t.runtime_s))
+                .bind(str_or_null(&t.status))
+                .bind(str_or_null(&t.overview))
+                .bind(str_or_null(&t.tagline))
+                .bind(str_or_null(&t.homepage))
+                .bind(str_or_null(&t.content_rating))
+                .bind(t.adult)
+                .bind(super::store::list_json(&t.genres))
+                .bind(super::store::list_json(&t.keywords))
+                .bind(super::store::list_json(&t.production_companies))
+                .bind(super::store::list_json(&t.production_countries))
+                .bind(super::store::list_json(&t.spoken_languages))
+                .bind(super::store::list_json(&t.networks))
+                .bind(str_or_null(&t.collection_name))
+                .bind(int_or_null(t.season_number))
+                .bind(int_or_null(t.episode_number))
+                .bind(str_or_null(&t.poster_url))
+                .bind(t.popularity)
+                .bind(t.detailed)
+                .bind(t.fetched_at.0)
+                .execute_tx(&mut tx)
+                .await?;
+            }
+            Some(row) => {
+                let existing_id: String = row.get("id")?;
+                let detailed: bool = row.get("detailed")?;
+                t.id = existing_id;
+                if detailed && !t.detailed {
+                    tx.query(&self.q("UPDATE titles_metadata SET popularity = ?, \
+                         poster_url = COALESCE(poster_url, ?) WHERE id = ?"))
+                        .bind(t.popularity)
+                        .bind(str_or_null(&t.poster_url))
+                        .bind(t.id.clone())
+                        .execute_tx(&mut tx)
+                        .await?;
+                } else {
+                    tx.query(&self.q(
+                        "UPDATE titles_metadata SET kind = ?, parent_id = ?, title = ?, \
+                         original_title = ?, original_language = ?, year = ?, date = ?, runtime_s = ?, \
+                         status = ?, overview = ?, tagline = ?, homepage = ?, content_rating = ?, adult = ?, \
+                         genres = ?, keywords = ?, production_companies = ?, production_countries = ?, \
+                         spoken_languages = ?, networks = ?, collection_name = ?, season_number = ?, \
+                         episode_number = ?, poster_url = ?, popularity = ?, detailed = ?, fetched_at = ? \
+                         WHERE id = ?",
+                    ))
+                    .bind(t.kind.clone())
+                    .bind(str_or_null(&t.parent_id))
+                    .bind(t.title.clone())
+                    .bind(str_or_null(&t.original_title))
+                    .bind(str_or_null(&t.original_language))
+                    .bind(int_or_null(t.year))
+                    .bind(str_or_null(&t.date))
+                    .bind(int_or_null(t.runtime_s))
+                    .bind(str_or_null(&t.status))
+                    .bind(str_or_null(&t.overview))
+                    .bind(str_or_null(&t.tagline))
+                    .bind(str_or_null(&t.homepage))
+                    .bind(str_or_null(&t.content_rating))
+                    .bind(t.adult)
+                    .bind(super::store::list_json(&t.genres))
+                    .bind(super::store::list_json(&t.keywords))
+                    .bind(super::store::list_json(&t.production_companies))
+                    .bind(super::store::list_json(&t.production_countries))
+                    .bind(super::store::list_json(&t.spoken_languages))
+                    .bind(super::store::list_json(&t.networks))
+                    .bind(str_or_null(&t.collection_name))
+                    .bind(int_or_null(t.season_number))
+                    .bind(int_or_null(t.episode_number))
+                    .bind(str_or_null(&t.poster_url))
+                    .bind(t.popularity)
+                    .bind(t.detailed)
+                    .bind(t.fetched_at.0)
+                    .bind(t.id.clone())
+                    .execute_tx(&mut tx)
+                    .await?;
+                }
+            }
+        }
+        if !t.detailed {
+            let refs = self.title_refs(&mut tx, &t.id).await?;
+            self.reindex(&mut tx, &refs).await?;
+            tx.commit().await?;
+            return Ok(());
+        }
+        tx.query(&self.q("DELETE FROM title_aliases WHERE title_id = ?"))
+            .bind(t.id.clone())
+            .execute_tx(&mut tx)
+            .await?;
+        for alias in &t.aliases {
+            if alias.text.trim().is_empty() {
+                continue;
+            }
+            tx.query(&self.q(
+                "INSERT INTO title_aliases (title_id, language, country, type, text) VALUES (?, ?, ?, ?, ?)",
+            ))
+            .bind(t.id.clone())
+            .bind(alias.language.clone())
+            .bind(alias.country.clone())
+            .bind(alias.r#type.clone())
+            .bind(alias.text.clone())
+            .execute_tx(&mut tx)
+            .await?;
+        }
+        let refs = self.title_refs(&mut tx, &t.id).await?;
+        self.reindex(&mut tx, &refs).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// The reindex set after a titles_metadata row changes: the row itself and
+    /// every library item linked to it.
+    async fn title_refs(&self, tx: &mut db::Tx, id: &str) -> Result<Vec<IndexRef>> {
+        let mut refs = vec![IndexRef {
+            kind: INDEX_TITLE.to_string(),
+            id: id.to_string(),
+            tree: false,
+        }];
+        if self.index.is_none() {
+            return Ok(refs);
+        }
+        for (kind, table) in [
+            (OWNER_MOVIE, "movies"),
+            (OWNER_SERIES, "series"),
+            (OWNER_EPISODE, "episodes"),
+        ] {
+            let rows = tx
+                .query(&self.q(&format!("SELECT id FROM {table} WHERE metadata_id = ?")))
+                .bind(id.to_string())
+                .fetch_all_tx(tx)
+                .await;
+            let Ok(rows) = rows else { continue };
+            for row in &rows {
+                if let Ok(item) = row.get::<String>("id") {
+                    refs.push(IndexRef {
+                        kind: kind.to_string(),
+                        id: item,
+                        tree: false,
+                    });
+                }
+            }
+        }
+        Ok(refs)
+    }
+
+    /// One titles_metadata row with its aliases.
+    pub async fn get_title_metadata(&self, id: &str) -> Result<TitleMetadata> {
+        let row = self
+            .db
+            .query(&self.q(&format!(
+                "SELECT {TITLE_COLS} FROM titles_metadata WHERE id = ?"
+            )))
+            .bind(id)
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        let mut title = scan_title(&row)?;
+        let rows = self
+            .db
+            .query(
+                &self.q("SELECT language, country, type, text FROM title_aliases \
+                 WHERE title_id = ? ORDER BY language, country, text"),
+            )
+            .bind(id)
+            .fetch_all(&self.db)
+            .await?;
+        for row in &rows {
+            title.aliases.push(TitleAlias {
+                language: nullable(row, "language")?,
+                country: nullable(row, "country")?,
+                r#type: nullable(row, "type")?,
+                text: row.get("text")?,
+            });
+        }
+        Ok(title)
+    }
+
+    /// The row of `(provider, providerId)`.
+    pub async fn title_metadata_by_provider(
+        &self,
+        provider: &str,
+        provider_id: &str,
+    ) -> Result<TitleMetadata> {
+        let row = self
+            .db
+            .query(&self.q("SELECT id FROM titles_metadata WHERE provider = ? AND provider_id = ?"))
+            .bind(provider)
+            .bind(provider_id)
+            .fetch_optional(&self.db)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        let id: String = row.get("id")?;
+        self.get_title_metadata(&id).await
+    }
+
+    /// The library items linked to the metadata row `id`.
+    pub async fn title_links(&self, id: &str) -> Result<Vec<TitleLink>> {
+        let rows = self
+            .db
+            .query(&self.q(
+                "SELECT 'movie' AS kind, id, library_id FROM movies WHERE metadata_id = ? \
+                 UNION ALL SELECT 'series', id, library_id FROM series WHERE metadata_id = ? \
+                 UNION ALL SELECT 'episode', e.id, s.library_id FROM episodes e \
+                 JOIN series s ON s.id = e.series_id WHERE e.metadata_id = ?",
+            ))
+            .bind(id)
+            .bind(id)
+            .bind(id)
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = Vec::with_capacity(rows.len());
+        for row in &rows {
+            out.push(TitleLink {
+                owner_kind: row.get("kind")?,
+                owner_id: row.get("id")?,
+                library_id: row.get("library_id")?,
+            });
+        }
+        Ok(out)
+    }
+
+    /// Points a movie, series, season or episode at a titles_metadata row
+    /// (empty unlinks it).
+    pub async fn link_metadata(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        metadata_id: &str,
+    ) -> Result<()> {
+        let table = match owner_kind {
+            OWNER_MOVIE => "movies",
+            OWNER_SERIES => "series",
+            OWNER_SEASON => "seasons",
+            OWNER_EPISODE => "episodes",
+            _ => {
+                return Err(Error::Message(format!(
+                    "catalog: link metadata: unknown owner kind {owner_kind:?}"
+                )))
+            }
+        };
+        let mut refs = if owner_kind == OWNER_SEASON {
+            Vec::new()
+        } else {
+            vec![IndexRef {
+                kind: owner_kind.to_string(),
+                id: owner_id.to_string(),
+                tree: false,
+            }]
+        };
+        let mut tx = self.db.begin().await?;
+        let row = tx
+            .query(&self.q(&format!("SELECT metadata_id FROM {table} WHERE id = ?")))
+            .bind(owner_id.to_string())
+            .fetch_optional_tx(&mut tx)
+            .await?;
+        let Some(row) = row else {
+            return Err(Error::NotFound);
+        };
+        let previous: String = row
+            .get::<Option<String>>("metadata_id")?
+            .unwrap_or_default();
+        tx.query(&self.q(&format!("UPDATE {table} SET metadata_id = ? WHERE id = ?")))
+            .bind(str_or_null(metadata_id))
+            .bind(owner_id.to_string())
+            .execute_tx(&mut tx)
+            .await?;
+        for id in [previous.as_str(), metadata_id] {
+            if !id.is_empty() {
+                refs.push(IndexRef {
+                    kind: INDEX_TITLE.to_string(),
+                    id: id.to_string(),
+                    tree: false,
+                });
+            }
+        }
+        self.reindex(&mut tx, &refs).await?;
+        tx.commit().await?;
+        Ok(())
+    }
+
+    /// Creates titles_metadata rows for matched movies and series that have a
+    /// provider id but no link yet, and links them. Returns how many it linked.
+    pub async fn backfill_title_metadata(&self, provider: &str) -> Result<i64> {
+        let mut linked = 0;
+        for kind in [OWNER_MOVIE, OWNER_SERIES] {
+            let table = if kind == OWNER_MOVIE {
+                "movies"
+            } else {
+                "series"
+            };
+            let rows = self
+                .db
+                .query(&self.q(&format!(
+                    "SELECT i.id, x.external_id FROM {table} i \
+                     JOIN external_ids x ON x.owner_kind = ? AND x.owner_id = i.id AND x.provider = ? \
+                     WHERE i.metadata_id IS NULL AND i.match_status <> ?"
+                )))
+                .bind(kind)
+                .bind(provider)
+                .bind(MATCH_UNMATCHED)
+                .fetch_all(&self.db)
+                .await?;
+            let mut todo = Vec::with_capacity(rows.len());
+            for row in &rows {
+                todo.push((row.get::<String>("id")?, row.get::<String>("external_id")?));
+            }
+            for (id, external) in todo {
+                let mut t = TitleMetadata {
+                    kind: kind.to_string(),
+                    provider: provider.to_string(),
+                    provider_id: external.clone(),
+                    detailed: true,
+                    ..TitleMetadata::default()
+                };
+                if kind == OWNER_MOVIE {
+                    let m = self.get_movie(&id).await?;
+                    t.title = m.title;
+                    t.original_title = m.original_title;
+                    t.original_language = m.original_language;
+                    t.year = m.year;
+                    t.date = m.release_date;
+                    t.runtime_s = m.runtime_s;
+                    t.status = m.status;
+                    t.overview = m.overview;
+                    t.tagline = m.tagline;
+                    t.homepage = m.homepage;
+                    t.content_rating = m.content_rating;
+                    t.adult = m.adult;
+                    t.genres = m.genres;
+                    t.keywords = m.keywords;
+                    t.production_companies = m.production_companies;
+                    t.production_countries = m.production_countries;
+                    t.spoken_languages = m.spoken_languages;
+                    t.collection_name = m.collection_name;
+                } else {
+                    let series = self.get_series(&id).await?;
+                    t.title = series.title;
+                    t.original_title = series.original_title;
+                    t.original_language = series.original_language;
+                    t.year = series.year;
+                    t.date = series.first_air_date;
+                    t.status = series.status;
+                    t.overview = series.overview;
+                    t.tagline = series.tagline;
+                    t.homepage = series.homepage;
+                    t.content_rating = series.content_rating;
+                    t.adult = series.adult;
+                    t.genres = series.genres;
+                    t.keywords = series.keywords;
+                    t.production_companies = series.production_companies;
+                    t.production_countries = series.production_countries;
+                    t.spoken_languages = series.spoken_languages;
+                    t.networks = series.networks;
+                }
+                // An existing row (the same title in another library) is kept
+                // as it is; only a missing one is created from this item.
+                match self.title_metadata_by_provider(provider, &external).await {
+                    Ok(existing) => t.id = existing.id,
+                    Err(Error::NotFound) => self.upsert_title_metadata(&mut t).await?,
+                    Err(e) => return Err(e),
+                }
+                self.link_metadata(kind, &id, &t.id).await?;
+                linked += 1;
+            }
+        }
+        Ok(linked)
+    }
+
+    /// Splits the movie and series titles_metadata rows fetched before the
+    /// cutoff into the library items to refresh (linked rows) and the ids of
+    /// unlinked rows.
+    pub async fn stale_titles(&self, before: Timestamp) -> Result<(Vec<TitleLink>, Vec<String>)> {
+        let rows = self
+            .db
+            .query(&self.q(
+                "SELECT t.id, \
+                 (SELECT m.id FROM movies m WHERE m.metadata_id = t.id ORDER BY m.id LIMIT 1) AS movie_id, \
+                 (SELECT r.id FROM series r WHERE r.metadata_id = t.id ORDER BY r.id LIMIT 1) AS series_id \
+                 FROM titles_metadata t WHERE t.kind IN (?, ?) AND t.fetched_at < ? ORDER BY t.id",
+            ))
+            .bind(TITLE_MOVIE)
+            .bind(TITLE_SERIES)
+            .bind(before.0)
+            .fetch_all(&self.db)
+            .await?;
+        let mut linked = Vec::new();
+        let mut unlinked = Vec::new();
+        for row in &rows {
+            let movie: Option<String> = row.get("movie_id")?;
+            let series: Option<String> = row.get("series_id")?;
+            if let Some(id) = movie {
+                linked.push(TitleLink {
+                    owner_kind: OWNER_MOVIE.to_string(),
+                    owner_id: id,
+                    library_id: String::new(),
+                });
+            } else if let Some(id) = series {
+                linked.push(TitleLink {
+                    owner_kind: OWNER_SERIES.to_string(),
+                    owner_id: id,
+                    library_id: String::new(),
+                });
+            } else {
+                unlinked.push(row.get("id")?);
+            }
+        }
+        Ok((linked, unlinked))
+    }
+
+    /// Deletes titles_metadata rows that no library item links to, with their
+    /// index entries. Returns how many it deleted.
+    pub async fn delete_title_metadata(&self, ids: &[String]) -> Result<i64> {
+        let mut deleted = 0;
+        for id in ids {
+            let mut tx = self.db.begin().await?;
+            let affected = tx
+                .query(&self.q("DELETE FROM titles_metadata WHERE id = ? \
+                     AND NOT EXISTS (SELECT 1 FROM movies WHERE metadata_id = ?) \
+                     AND NOT EXISTS (SELECT 1 FROM series WHERE metadata_id = ?)"))
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(id.clone())
+                .execute_tx(&mut tx)
+                .await
+                .map_err(|e| Error::Message(format!("catalog: delete title metadata: {e}")))?;
+            if affected > 0 {
+                deleted += 1;
+            }
+            self.reindex(
+                &mut tx,
+                &[IndexRef {
+                    kind: INDEX_TITLE.to_string(),
+                    id: id.clone(),
+                    tree: false,
+                }],
+            )
+            .await?;
+            tx.commit().await?;
+        }
+        Ok(deleted)
+    }
+}
