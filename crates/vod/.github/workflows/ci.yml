@@ -1,11 +1,11 @@
-name: CI
+name: Go compatibility and reference CI
 
 on:
   push:
   pull_request:
 
-# `make -C tests ci` runs the reference-oracle checks and stays local-only: the
-# Docker oracle does not exist here. The fixture corpus is generated from ffmpeg
+# `make -C tests ci` runs the reference-oracle checks and stays local-only: the Docker
+# oracle does not exist here. The fixture corpus is generated from ffmpeg
 # lavfi sources, so the test job builds it first.
 
 jobs:
