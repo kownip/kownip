@@ -172,10 +172,11 @@ TEXT.
 - `proc` uses `Command::process_group(0)` and `rustix` group signals. On Linux,
   the safe `process_guard` target dependency sets `Pdeathsig` to `SIGKILL`; a
   dedicated supervisor thread owns both spawn and wait, so the caller thread
-  can exit while the child runs. The Linux proc suite, including the
-  parent-death regression, passed all 11 tests on 2026-11-17. Group kill,
-  SIGTERM/SIGKILL grace, SIGSTOP/SIGCONT pause and the 8 KiB stderr tail are
-  also covered.
+  can exit while the child runs. Both synchronous and Tokio cancellation
+  watchers release their thread/task when the child exits. The Linux proc
+  suite, including the parent-death regression, passed all 13 tests on
+  2026-11-17. Group kill, SIGTERM/SIGKILL grace, SIGSTOP/SIGCONT pause and the
+  8 KiB stderr tail are also covered.
 - `loopback` runs on a private current-thread Tokio runtime with hyper. The Go
   `ConnContext` per-connection tracking is replaced by a connection-id table of
   abort handles; unregister aborts the run's connections after its in-flight

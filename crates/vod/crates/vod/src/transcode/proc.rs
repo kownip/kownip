@@ -133,42 +133,46 @@ fn status_error(status: ExitStatus) -> Option<Error> {
 
 impl Starter for ExecStarter {
     fn start(&self, ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<dyn Process>> {
-        if argv.is_empty() {
-            return Err(Error::new("proc: empty argv"));
-        }
-        let mut cmd = Command::new(&argv[0]);
-        cmd.args(&argv[1..]);
-        if !dir.is_empty() {
-            cmd.current_dir(dir);
-        }
-        // A nil stdin is /dev/null and a nil stdout is discarded. ffmpeg also
-        // gets -nostdin, so it never waits on a read that cannot be answered.
-        cmd.stdin(Stdio::null());
-        cmd.stdout(Stdio::null());
-        cmd.stderr(Stdio::piped());
-        // configure(cmd): every signal goes to the process group.
-        cmd.process_group(0);
-        #[cfg(target_os = "linux")]
-        process_guard::CommandExt::parent_death_signal(&mut cmd, process_guard::Signal::SIGKILL);
-
-        let (started_tx, started_rx) = mpsc::sync_channel(1);
-        let program = argv[0].clone();
-        std::thread::Builder::new()
-            .name("vod-transcode-supervisor".into())
-            .spawn(move || supervise_child(cmd, program, started_tx))
-            .map_err(|e| Error::new(format!("proc: start {} supervisor: {}", argv[0], e)))?;
-        // PDEATHSIG is tied to this supervisor thread on Linux, so it must
-        // remain alive until the child has been waited on.
-        let inner = started_rx
-            .recv()
-            .map_err(|_| Error::new("proc: supervisor exited before child startup"))??;
-
-        // exec.CommandContext's watcher: cancellation kills the group at once;
-        // there is no grace on this path.
-        spawn_cancel_watcher(ctx.clone(), inner.clone());
-
-        Ok(Arc::new(RealProcess { inner }))
+        start_inner(ctx, argv, dir).map(|inner| Arc::new(RealProcess { inner }) as Arc<dyn Process>)
     }
+}
+
+fn start_inner(ctx: &Context, argv: &[String], dir: &str) -> Result<Arc<Inner>> {
+    if argv.is_empty() {
+        return Err(Error::new("proc: empty argv"));
+    }
+    let mut cmd = Command::new(&argv[0]);
+    cmd.args(&argv[1..]);
+    if !dir.is_empty() {
+        cmd.current_dir(dir);
+    }
+    // A nil stdin is /dev/null and a nil stdout is discarded. ffmpeg also
+    // gets -nostdin, so it never waits on a read that cannot be answered.
+    cmd.stdin(Stdio::null());
+    cmd.stdout(Stdio::null());
+    cmd.stderr(Stdio::piped());
+    // configure(cmd): every signal goes to the process group.
+    cmd.process_group(0);
+    #[cfg(target_os = "linux")]
+    process_guard::CommandExt::parent_death_signal(&mut cmd, process_guard::Signal::SIGKILL);
+
+    let (started_tx, started_rx) = mpsc::sync_channel(1);
+    let program = argv[0].clone();
+    std::thread::Builder::new()
+        .name("vod-transcode-supervisor".into())
+        .spawn(move || supervise_child(cmd, program, started_tx))
+        .map_err(|e| Error::new(format!("proc: start {} supervisor: {}", argv[0], e)))?;
+    // PDEATHSIG is tied to this supervisor thread on Linux, so it must
+    // remain alive until the child has been waited on.
+    let inner = started_rx
+        .recv()
+        .map_err(|_| Error::new("proc: supervisor exited before child startup"))??;
+
+    // exec.CommandContext's watcher: cancellation kills the group at once;
+    // there is no grace on this path.
+    spawn_cancel_watcher(ctx.clone(), inner.clone());
+
+    Ok(inner)
 }
 
 fn supervise_child(
@@ -196,6 +200,7 @@ fn supervise_child(
         cv: Condvar::new(),
         paused: Mutex::new(false),
         exited: AtomicBool::new(false),
+        finished: tokio_util::sync::CancellationToken::new(),
     });
 
     let reader_done = Arc::new(AtomicBool::new(false));
@@ -221,6 +226,7 @@ fn supervise_child(
     };
     *inner.err.lock().unwrap() = err;
     inner.exited.store(true, Ordering::SeqCst);
+    inner.finished.cancel();
     // cmd.WaitDelay: keep copying stderr for at most waitDelay after
     // the leader exits.
     let deadline = Instant::now() + WAIT_DELAY;
@@ -237,15 +243,19 @@ fn spawn_cancel_watcher(ctx: Context, inner: Arc<Inner>) {
     // plain #[test] (like Go's goroutine test) can use the starter too.
     if tokio::runtime::Handle::try_current().is_ok() {
         tokio::spawn(async move {
-            ctx.done().await;
-            cancel_kill(&inner);
+            tokio::select! {
+                _ = ctx.done() => cancel_kill(&inner),
+                _ = inner.finished.cancelled() => {}
+            }
         });
     } else {
         std::thread::spawn(move || {
-            while ctx.err().is_none() {
+            while ctx.err().is_none() && !inner.exited.load(Ordering::SeqCst) {
                 std::thread::sleep(Duration::from_millis(20));
             }
-            cancel_kill(&inner);
+            if ctx.err().is_some() {
+                cancel_kill(&inner);
+            }
         });
     }
 }
@@ -265,6 +275,7 @@ struct Inner {
     cv: Condvar,
     paused: Mutex<bool>,
     exited: AtomicBool,
+    finished: tokio_util::sync::CancellationToken,
 }
 
 struct RealProcess {
@@ -526,6 +537,14 @@ mod tests {
         p
     }
 
+    fn start_inner_argv(argv: &[String]) -> Arc<Inner> {
+        let tmp = tempfile::tempdir().unwrap();
+        let inner =
+            start_inner(&Context::background(), argv, tmp.path().to_str().unwrap()).unwrap();
+        drop(tmp);
+        inner
+    }
+
     fn wait_within(p: &Arc<dyn Process>, d: Duration) -> Option<Error> {
         let (tx, rx) = std::sync::mpsc::channel();
         let p2 = p.clone();
@@ -548,13 +567,11 @@ mod tests {
         }
     }
 
-    /// alive reports whether pid still exists. A zombie counts as alive, so the
-    /// caller must allow for reaping.
+    /// alive reports whether this individual pid still exists. A zombie counts
+    /// as alive, so the caller must allow for reaping.
     fn alive(pid: i32) -> bool {
-        // The grandchild is a group member, so a group probe answers the same
-        // question as Go's per-process signal 0.
         Pid::from_raw(pid)
-            .map(|p| rustix::process::test_kill_process_group(p).is_ok())
+            .map(|p| rustix::process::test_kill_process(p).is_ok())
             .unwrap_or(false)
     }
 
@@ -759,6 +776,47 @@ mod tests {
         process.stop(Duration::from_secs(1)).unwrap();
         assert!(wait_within(&process, Duration::from_secs(10)).is_some());
         cleanup.0 = None;
+    }
+
+    #[test]
+    fn test_sync_cancel_watcher_releases_inner_after_exit() {
+        let _slot = vod_test_support::child_slot();
+        let inner = start_inner_argv(&helper_argv("exit", &["0"]));
+        let weak = Arc::downgrade(&inner);
+        let process = RealProcess {
+            inner: inner.clone(),
+        };
+        drop(inner);
+        assert!(process.wait().is_none());
+        drop(process);
+        wait_for(
+            Duration::from_secs(10),
+            "sync watcher to release inner",
+            || weak.upgrade().is_none(),
+        );
+    }
+
+    #[tokio::test]
+    async fn test_async_cancel_watcher_releases_inner_after_exit() {
+        let _slot = vod_test_support::child_slot();
+        let inner = start_inner_argv(&helper_argv("exit", &["0"]));
+        let weak = Arc::downgrade(&inner);
+        let process = RealProcess {
+            inner: inner.clone(),
+        };
+        drop(inner);
+        assert!(process.wait().is_none());
+        drop(process);
+        tokio::time::timeout(Duration::from_secs(10), async {
+            loop {
+                if weak.upgrade().is_none() {
+                    break;
+                }
+                tokio::time::sleep(Duration::from_millis(10)).await;
+            }
+        })
+        .await
+        .expect("async watcher to release inner");
     }
 
     struct ProcessCleanup(Option<Arc<dyn Process>>);
