@@ -131,6 +131,12 @@ mod ffmpeg_test {
     // TestDTSMKVFromFFmpeg. Missing ffmpeg/corpus skips; an encoding error fails.
     #[test]
     fn dts_mkv_from_ffmpeg() {
+        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+        // the shared child pool for the test's whole body.
+        let _slot = vod_test_support::child_slot();
+        // A real encoder: one at a time across the whole suite, so the machine is
+        // never running several ffmpeg encodes beside everything else.
+        let _encoder = vod_test_support::serial_slot("real-encoder");
         if Command::new("ffmpeg").arg("-version").output().is_err() {
             return;
         }

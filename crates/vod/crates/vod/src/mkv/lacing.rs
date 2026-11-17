@@ -23,7 +23,7 @@ pub(super) fn parse_laces(payload: &[u8], flags: u8) -> Result<(Vec<u32>, usize)
         }
         let count = payload[0] as usize + 1;
         let rest = payload.len() - 1;
-        if rest % count != 0 {
+        if !rest.is_multiple_of(count) {
             return Err(bad("invalid fixed size lace"));
         }
         return Ok((vec![(rest / count) as u32; count], 1));

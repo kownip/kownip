@@ -5,7 +5,6 @@
 //! `err.is(&ERR_UNSUPPORTED_CODEC)` over an error produced deep inside
 //! `httpx` without either side importing the other.
 
-
 sentinel!(
     /// Reports a container the demuxers cannot identify.
     pub ERR_UNSUPPORTED_FORMAT, "vod: unsupported container format"

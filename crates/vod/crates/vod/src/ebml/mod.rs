@@ -77,32 +77,54 @@ pub struct Spec<'s, 'b> {
 
 impl<'s, 'b> Spec<'s, 'b> {
     fn base(id: u32, typ: Type) -> Spec<'s, 'b> {
-        Spec { id, typ, set: None, children: Vec::new(), custom: None, truncate: false }
+        Spec {
+            id,
+            typ,
+            set: None,
+            children: Vec::new(),
+            custom: None,
+            truncate: false,
+        }
     }
     pub fn uint(id: u32, f: impl FnMut(Value<'b>) + 's) -> Self {
-        Spec { set: Some(Box::new(f)), ..Self::base(id, Type::Uint) }
+        Spec {
+            set: Some(Box::new(f)),
+            ..Self::base(id, Type::Uint)
+        }
     }
     pub fn float(id: u32, f: impl FnMut(Value<'b>) + 's) -> Self {
-        Spec { set: Some(Box::new(f)), ..Self::base(id, Type::Float) }
+        Spec {
+            set: Some(Box::new(f)),
+            ..Self::base(id, Type::Float)
+        }
     }
     pub fn string(id: u32, f: impl FnMut(Value<'b>) + 's) -> Self {
-        Spec { set: Some(Box::new(f)), ..Self::base(id, Type::String) }
+        Spec {
+            set: Some(Box::new(f)),
+            ..Self::base(id, Type::String)
+        }
     }
     pub fn binary(id: u32, f: impl FnMut(Value<'b>) + 's) -> Self {
-        Spec { set: Some(Box::new(f)), ..Self::base(id, Type::Binary) }
+        Spec {
+            set: Some(Box::new(f)),
+            ..Self::base(id, Type::Binary)
+        }
     }
     /// A row with a type but no destination (value is parsed and dropped).
     pub fn typed(id: u32, typ: Type) -> Self {
         Self::base(id, typ)
     }
     pub fn master(id: u32, children: Vec<Spec<'s, 'b>>) -> Self {
-        Spec { children, ..Self::base(id, Type::Master) }
+        Spec {
+            children,
+            ..Self::base(id, Type::Master)
+        }
     }
-    pub fn custom(
-        id: u32,
-        f: impl FnMut(&mut Cursor<'b>, usize) -> Result<()> + 's,
-    ) -> Self {
-        Spec { custom: Some(Box::new(f)), ..Self::base(id, Type::Custom) }
+    pub fn custom(id: u32, f: impl FnMut(&mut Cursor<'b>, usize) -> Result<()> + 's) -> Self {
+        Spec {
+            custom: Some(Box::new(f)),
+            ..Self::base(id, Type::Custom)
+        }
     }
     pub fn truncated(mut self) -> Self {
         self.truncate = true;
@@ -123,12 +145,20 @@ pub struct Cursor<'b> {
 impl<'b> Cursor<'b> {
     /// Scopes a cursor to buf[off:off+length].
     pub fn new(buf: &'b [u8], off: usize, length: usize) -> Cursor<'b> {
-        Cursor { buf, pos: off, end: off + length }
+        Cursor {
+            buf,
+            pos: off,
+            end: off + length,
+        }
     }
 
     /// `&Cursor{Buf: buf, Pos: 0, End: len(buf)}`.
     pub fn over(buf: &'b [u8]) -> Cursor<'b> {
-        Cursor { buf, pos: 0, end: buf.len() }
+        Cursor {
+            buf,
+            pos: 0,
+            end: buf.len(),
+        }
     }
 
     /// The bytes left in the scope.
@@ -148,7 +178,10 @@ impl<'b> Cursor<'b> {
         self.pos += 1;
         let num_size = 8 - floor_log2_first(first);
         if num_size > max_size {
-            return Err(wrap_err(0, "ebml_read_num: number size greater than the limit"));
+            return Err(wrap_err(
+                0,
+                "ebml_read_num: number size greater than the limit",
+            ));
         }
         if num_size - 1 > self.end - self.pos {
             return Err(wrap_err(0, "ebml_read_num: stream overflow (2)"));
@@ -187,7 +220,10 @@ impl<'b> Cursor<'b> {
         if truncate {
             return Ok(left);
         }
-        Err(wrap_err(0, "ebml_read_size: size greater than the remaining stream bytes"))
+        Err(wrap_err(
+            0,
+            "ebml_read_size: size greater than the remaining stream bytes",
+        ))
     }
 
     /// Ports ebml_read_uint (vod/mkv/ebml.c:138-151): big-endian accumulation
@@ -259,21 +295,36 @@ impl<'b> Cursor<'b> {
             Type::Uint => {
                 let v = self.read_uint(size)?;
                 if let Some(set) = spec.set.as_mut() {
-                    set(Value { uint: v, float: 0.0, str: &[] });
+                    set(Value {
+                        uint: v,
+                        float: 0.0,
+                        str: &[],
+                    });
                 }
             }
             Type::Float => {
                 let v = self.read_float(size)?;
                 if let Some(set) = spec.set.as_mut() {
-                    set(Value { uint: 0, float: v, str: &[] });
+                    set(Value {
+                        uint: 0,
+                        float: v,
+                        str: &[],
+                    });
                 }
             }
             Type::String | Type::Binary => {
                 if ((self.end as i64 - self.pos as i64) as u64) < size {
-                    return Err(wrap_err(id, "ebml_parse_element: string/binary overflows scope"));
+                    return Err(wrap_err(
+                        id,
+                        "ebml_parse_element: string/binary overflows scope",
+                    ));
                 }
                 if let Some(set) = spec.set.as_mut() {
-                    set(Value { uint: 0, float: 0.0, str: &self.buf[self.pos..self.pos + size as usize] });
+                    set(Value {
+                        uint: 0,
+                        float: 0.0,
+                        str: &self.buf[self.pos..self.pos + size as usize],
+                    });
                 }
             }
             Type::Master => {
@@ -351,7 +402,10 @@ impl<'b> Cursor<'b> {
         }
         // port of the ebml_parse_header bounds check (ebml.c:371-380)
         if h.version > 1 || h.max_size > 8 || h.id_length > 4 || h.doc_type_version > 3 {
-            return Err(wrap_err(0x1A45DFA3, "ebml_parse_header: unsupported header"));
+            return Err(wrap_err(
+                0x1A45DFA3,
+                "ebml_parse_header: unsupported header",
+            ));
         }
         Ok(h)
     }
@@ -408,7 +462,12 @@ pub fn read_element_header(buf: &[u8]) -> Result<ElementHeader> {
     let mut c = Cursor::over(buf);
     let (id, _) = c.read_id()?;
     let (size, n) = c.read_num(8, true)?;
-    Ok(ElementHeader { id, size, unknown: is_unknown_size(size, n), len: c.pos })
+    Ok(ElementHeader {
+        id,
+        size,
+        unknown: is_unknown_size(size, n),
+        len: c.pos,
+    })
 }
 
 fn wrap_err(_id: u32, msg: &str) -> Error {

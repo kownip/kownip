@@ -986,7 +986,7 @@ fn elst_fail_closed() {
         .find(|a| a.is(b"elst"))
         .unwrap();
     for (entries, valid) in [
-        (vec![(100, -1), (100, 0), (100, 0)], false),
+        (vec![(100i32, -1i32), (100, 0), (100, 0)], false),
         (vec![(100, 0), (100, 5)], false),
         (vec![(100, -5)], false),
         (vec![(100, -1), (100, 0)], true),
@@ -994,8 +994,8 @@ fn elst_fail_closed() {
         let mut payload = vec![0u8; 4];
         payload.extend_from_slice(&(entries.len() as u32).to_be_bytes());
         for (d, t) in entries {
-            payload.extend_from_slice(&(d as i32).to_be_bytes());
-            payload.extend_from_slice(&(t as i32).to_be_bytes());
+            payload.extend_from_slice(&d.to_be_bytes());
+            payload.extend_from_slice(&t.to_be_bytes());
             payload.extend_from_slice(&0x00010000u32.to_be_bytes());
         }
         let mut b = ((payload.len() + 8) as u32).to_be_bytes().to_vec();
@@ -1287,9 +1287,7 @@ fn corpus_audio_init_sample_entries_iso() {
             checked += 1;
         }
     }
-    if checked == 0 {
-        return;
-    }
+    assert!(checked > 0, "no mp4a description was checked");
 }
 // TestBunnyQuickTimeAudioSynthesised from internal/mp4/qt_stsd_test.go.
 #[test]
@@ -1327,6 +1325,12 @@ fn bunny_quicktime_audio_synthesised() {
 // TestMovTextTitleFromUDTA from internal/mp4/subtitle_test.go.
 #[test]
 fn mov_text_title_from_udta() {
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = vod_test_support::child_slot();
+    // A real encoder: one at a time across the whole suite, so the machine is
+    // never running several ffmpeg encodes beside everything else.
+    let _encoder = vod_test_support::serial_slot("real-encoder");
     use std::process::Command;
     if Command::new("ffmpeg").arg("-version").output().is_err() {
         return;
@@ -1568,7 +1572,7 @@ fn multi_track_pre_roll() {
     }
     assert_eq!(pre.len(), 1);
     let pre = pre.remove(0);
-    p.tracks[0].frames.insert(0, pre.clone());
+    p.tracks[0].frames.insert(0, pre);
     let mut streamed = Vec::new();
     {
         let mut w = crate::media::SegmentWriter::with_tail(|b| {

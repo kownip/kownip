@@ -54,6 +54,10 @@ fn channel_layout_name_table() {
         ("one bit", CH_FRONT_LEFT, ""),
     ];
     for (name, layout, want) in cases {
-        assert_eq!(channel_layout_name(layout), want, "ChannelLayoutName({name})");
+        assert_eq!(
+            channel_layout_name(layout),
+            want,
+            "ChannelLayoutName({name})"
+        );
     }
 }

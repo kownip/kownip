@@ -20,6 +20,12 @@ const VTT:&str="WEBVTT\n\n00:00:00.600 --> 00:00:02.100\nWebVTT cue one\n\n00:00
 // TestSubtitleTracksFromFFmpeg. As in Go, skip when ffmpeg cannot generate the fixture.
 #[test]
 fn subtitles_from_ffmpeg() {
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = vod_test_support::child_slot();
+    // A real encoder: one at a time across the whole suite, so the machine is
+    // never running several ffmpeg encodes beside everything else.
+    let _encoder = vod_test_support::serial_slot("real-encoder");
     let dir = tempfile::tempdir().unwrap();
     for (name, text) in [
         ("en.srt", SRT),

@@ -275,7 +275,7 @@ mod tests {
             md.read_offset = req.offset;
             let want = req.size.min(data.len() as u64 - req.offset);
             let mut r = SliceReader {
-                data: data,
+                data,
                 start: req.offset,
                 end: req.offset + want,
                 calls: 0,
@@ -296,6 +296,12 @@ mod tests {
 
     #[test]
     fn window_stream_generated_equivalence() {
+        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+        // the shared child pool for the test's whole body.
+        let _slot = vod_test_support::child_slot();
+        // A real encoder: one at a time across the whole suite, so the machine is
+        // never running several ffmpeg encodes beside everything else.
+        let _encoder = vod_test_support::serial_slot("real-encoder");
         use std::process::Command;
         let dir = tempfile::tempdir().unwrap();
         let generated = dir.path().join("generated.mkv");

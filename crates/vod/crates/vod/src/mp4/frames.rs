@@ -879,7 +879,6 @@ fn parse_stts(moov: &[u8], a: &AtomInfo, c: &mut FramesCtx) -> Result<(), Error>
                 n = n.min(div_ceil(clip_to.wrapping_sub(accum), dur as u64) as u32);
             }
             push(&mut frames, n, dur)?;
-            count = count.saturating_sub(n);
             frame_index = frame_index.wrapping_add(n);
             accum = accum.wrapping_add(n as u64 * dur as u64);
             if frame_index >= key || accum >= clip_to {

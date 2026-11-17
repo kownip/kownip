@@ -165,8 +165,7 @@ pub fn estimate_segment_durations(p: EstimateParams<'_>) -> Result<SegmentDurati
             ctx.add(conf.segment_duration as u32, n);
         }
         ctx.add(ctx.clip_end_time.wrapping_sub(ctx.cur_time) as u32, 1);
-        if ctx.result.items.last().is_some_and(|it| it.duration == 0) {
-            let item = ctx.result.items.pop().unwrap();
+        if let Some(item) = ctx.result.items.pop_if(|it| it.duration == 0) {
             ctx.result.segment_count = ctx.result.segment_count.wrapping_sub(item.repeat_count);
         }
         if i + 1 < count {
@@ -426,8 +425,7 @@ pub fn accurate_segment_durations(
         index += 1;
         start = acc;
     }
-    if result.items.last().is_some_and(|it| it.duration == 0) {
-        let it = result.items.pop().unwrap();
+    if let Some(it) = result.items.pop_if(|it| it.duration == 0) {
         result.segment_count = result.segment_count.wrapping_sub(it.repeat_count);
     }
     result.start_time = 0;

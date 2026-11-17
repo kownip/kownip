@@ -20,7 +20,13 @@ use std::sync::Arc;
 pub struct Error(Arc<Inner>);
 
 struct Inner {
+    /// The text as Rust can render it (`Display`, [`Error::message`]).
     msg: String,
+    /// The exact message bytes when they are not valid UTF-8. Go strings and
+    /// `*os.PathError` carry raw path bytes, and `http.Error` writes them into
+    /// the response body unchanged; a Rust `String` cannot hold them, so they
+    /// are kept here for [`Error::message_bytes`].
+    raw: Option<Box<[u8]>>,
     wrapped: Vec<Error>,
     value: Option<Box<dyn Any + Send + Sync>>,
 }
@@ -30,40 +36,83 @@ pub type Result<T> = std::result::Result<T, Error>;
 impl Error {
     /// `errors.New(msg)`.
     pub fn new(msg: impl Into<String>) -> Error {
-        Error(Arc::new(Inner { msg: msg.into(), wrapped: Vec::new(), value: None }))
+        Error(Arc::new(Inner {
+            msg: msg.into(),
+            raw: None,
+            wrapped: Vec::new(),
+            value: None,
+        }))
+    }
+
+    /// `errors.New` over raw bytes, for a diagnostic that quotes a path which
+    /// is not valid UTF-8. [`Error::message`] returns the lossy text; response
+    /// bodies are written from [`Error::message_bytes`], so they stay
+    /// byte-identical to Go's `err.Error()`.
+    pub fn new_bytes(msg: impl Into<Vec<u8>>) -> Error {
+        let raw = msg.into();
+        Error(Arc::new(Inner {
+            msg: crate::gofmt::lossy_utf8(&raw),
+            raw: Some(raw.into_boxed_slice()),
+            wrapped: Vec::new(),
+            value: None,
+        }))
     }
 
     /// `fmt.Errorf(msg)` with one `%w` operand: `msg` is the fully formatted text.
     pub fn wrap(msg: impl Into<String>, cause: &Error) -> Error {
-        Error(Arc::new(Inner { msg: msg.into(), wrapped: vec![cause.clone()], value: None }))
+        Error(Arc::new(Inner {
+            msg: msg.into(),
+            raw: None,
+            wrapped: vec![cause.clone()],
+            value: None,
+        }))
+    }
+
+    /// [`Error::wrap`] over raw message bytes (see [`Error::new_bytes`]).
+    pub fn wrap_bytes(msg: impl Into<Vec<u8>>, cause: &Error) -> Error {
+        let raw = msg.into();
+        Error(Arc::new(Inner {
+            msg: crate::gofmt::lossy_utf8(&raw),
+            raw: Some(raw.into_boxed_slice()),
+            wrapped: vec![cause.clone()],
+            value: None,
+        }))
     }
 
     /// `fmt.Errorf` with several `%w` operands, or `errors.Join` when given the
     /// joined text.
     pub fn wrap_all(msg: impl Into<String>, causes: &[Error]) -> Error {
-        Error(Arc::new(Inner { msg: msg.into(), wrapped: causes.to_vec(), value: None }))
+        Error(Arc::new(Inner {
+            msg: msg.into(),
+            raw: None,
+            wrapped: causes.to_vec(),
+            value: None,
+        }))
     }
 
     /// An error carrying a typed payload for `errors.As`.
     pub fn value<T: Any + Send + Sync>(msg: impl Into<String>, v: T) -> Error {
         Error(Arc::new(Inner {
             msg: msg.into(),
+            raw: None,
             wrapped: Vec::new(),
             value: Some(Box::new(v)),
         }))
     }
 
     /// Like [`Error::value`] but also wrapping a cause (`Unwrap` of a custom type).
-    pub fn value_wrap<T: Any + Send + Sync>(
-        msg: impl Into<String>,
-        v: T,
-        cause: &Error,
-    ) -> Error {
+    pub fn value_wrap<T: Any + Send + Sync>(msg: impl Into<String>, v: T, cause: &Error) -> Error {
         Error(Arc::new(Inner {
             msg: msg.into(),
+            raw: None,
             wrapped: vec![cause.clone()],
             value: Some(Box::new(v)),
         }))
+    }
+
+    /// Whether two errors are the same error value, without unwrapping.
+    pub fn same(&self, other: &Error) -> bool {
+        Arc::ptr_eq(&self.0, &other.0)
     }
 
     /// `errors.Is(self, target)`.
@@ -72,6 +121,11 @@ impl Error {
             return true;
         }
         self.0.wrapped.iter().any(|w| w.is(target))
+    }
+
+    /// The payload attached directly to this error, without inspecting causes.
+    pub fn direct_value<T: Any>(&self) -> Option<&T> {
+        self.0.value.as_ref()?.downcast_ref::<T>()
     }
 
     /// `errors.As` for a payload type.
@@ -89,9 +143,21 @@ impl Error {
         self.0.wrapped.first()
     }
 
-    /// The message (what `Error()` returns in Go).
+    /// The message (what `Error()` returns in Go), as text. When the message
+    /// carries non-UTF-8 bytes (a diagnostics path), invalid bytes are
+    /// replaced with U+FFFD here; use [`Error::message_bytes`] for the exact
+    /// bytes.
     pub fn message(&self) -> &str {
         &self.0.msg
+    }
+
+    /// The exact message bytes: Go's `err.Error()`, including the raw path
+    /// bytes of an `*os.PathError` on a name that is not valid UTF-8.
+    pub fn message_bytes(&self) -> &[u8] {
+        match &self.0.raw {
+            Some(raw) => raw,
+            None => self.0.msg.as_bytes(),
+        }
     }
 }
 
@@ -174,14 +240,17 @@ sentinel!(
 );
 
 impl Error {
-    /// Map a `std::io::Error` the way Go's `os` package reports it.
+    /// Map a `std::io::Error` the way Go's `os` package reports it. The
+    /// message is Go's errno text when the error carries one (see
+    /// [`crate::goos`]), so a diagnostic that quotes it reads like Go's.
     pub fn from_io(e: &std::io::Error) -> Error {
         use std::io::ErrorKind;
+        let text = crate::goos::io_error_text(e);
         match e.kind() {
-            ErrorKind::NotFound => Error::wrap(e.to_string(), &ERR_NOT_EXIST),
-            ErrorKind::PermissionDenied => Error::wrap(e.to_string(), &ERR_PERMISSION),
+            ErrorKind::NotFound => Error::wrap(text, &ERR_NOT_EXIST),
+            ErrorKind::PermissionDenied => Error::wrap(text, &ERR_PERMISSION),
             ErrorKind::UnexpectedEof => ERR_UNEXPECTED_EOF.clone(),
-            _ => Error::new(e.to_string()),
+            _ => Error::new(text),
         }
     }
 }

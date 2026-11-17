@@ -1,5 +1,4 @@
 use std::any::Any;
-use std::io::Read;
 
 use super::atoms::*;
 use crate::error::Error;
@@ -240,25 +239,13 @@ impl MetadataReader for Mp4MetadataReader {
     }
 }
 
-/// Go's zlib.NewReader header check (compress/zlib/reader.go): the two header
-/// bytes, then the optional preset dictionary id. Returns the Go error text.
+/// Go's zlib.NewReader header check (compress/zlib/reader.go), kept as a small
+/// helper over the Go-compatible decoder.
 fn zlib_header_check(data: &[u8]) -> Result<(), String> {
-    if data.len() < 2 {
-        return Err("unexpected EOF".to_string());
+    match crate::goflate::zlib_decompress_exact(data, 0) {
+        Ok(_) => Ok(()),
+        Err(e) => Err(e.message().to_string()),
     }
-    let h = ((data[0] as u32) << 8) | data[1] as u32;
-    if (data[0] & 0x0f) != 8 || data[0] >> 4 > 7 || h % 31 != 0 {
-        return Err("zlib: invalid header".to_string());
-    }
-    if data[1] & 0x20 != 0 {
-        if data.len() < 6 {
-            return Err("unexpected EOF".to_string());
-        }
-        if be32(&data[2..6]) != 1 {
-            return Err("zlib: invalid dictionary".to_string());
-        }
-    }
-    Ok(())
 }
 
 /// Ports mp4_parser_uncompress_moov (vod/mp4/mp4_parser.c:3444-3566): moov ->
@@ -324,34 +311,20 @@ pub fn uncompress_moov(
             max_moov_size
         ));
     }
-    if let Err(msg) = zlib_header_check(&cmvd[4..]) {
-        return Err(bad_data!("uncompress_moov: zlib open failed: {}", msg));
-    }
-    // Go accepts a preset dictionary whose checksum matches the empty
-    // dictionary. Decode the equivalent stream without FDICT; flate2's
-    // default backend otherwise rejects all preset dictionaries.
-    let compressed = &cmvd[4..];
-    let normalized;
-    let compressed = if compressed[1] & 0x20 != 0 {
-        let cmf = compressed[0];
-        let mut flags = compressed[1] & 0xc0;
-        let remainder = (((cmf as u16) << 8) | flags as u16) % 31;
-        flags |= ((31 - remainder) % 31) as u8;
-        normalized = [vec![cmf, flags], compressed[6..].to_vec()].concat();
-        normalized.as_slice()
-    } else {
-        compressed
+    // Go's zlib.NewReader + io.ReadFull, with Go's error strings: "zlib open
+    // failed" covers header/dictionary errors and "uncompress failed" covers
+    // inflate, truncation and checksum errors.
+    let plain = match crate::goflate::zlib_decompress_exact(&cmvd[4..], alloc_size as usize) {
+        Ok(plain) => plain,
+        Err(e) => {
+            use crate::goflate::ZlibError;
+            let stage = match e {
+                ZlibError::Open(_) => "zlib open failed",
+                ZlibError::Read(_) => "uncompress failed",
+            };
+            return Err(bad_data!("uncompress_moov: {}: {}", stage, e.message()));
+        }
     };
-    let mut zr = flate2::read::ZlibDecoder::new(compressed);
-    let mut plain = vec![0u8; alloc_size as usize];
-    if let Err(e) = zr.read_exact(&mut plain) {
-        let msg = if e.kind() == std::io::ErrorKind::UnexpectedEof {
-            "unexpected EOF".to_string()
-        } else {
-            "flate: corrupt input before offset 0".to_string()
-        };
-        return Err(bad_data!("uncompress_moov: uncompress failed: {}", msg));
-    }
     let (off, size, _) = find_atom(&plain, b"moov");
     if size == 0 {
         return Err(bad_data!("uncompress_moov: failed to find moov atom"));

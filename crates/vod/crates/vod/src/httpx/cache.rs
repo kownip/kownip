@@ -1,0 +1,490 @@
+//! Metadata cache, source-handle leases, and LRU eviction.
+use super::LoadedFile;
+use crate::{
+    context::CancelFunc,
+    gotime::Time,
+    media,
+    source::{File, Id},
+    subtitles,
+};
+use std::{
+    collections::{HashMap, VecDeque},
+    sync::{Arc, Condvar, Mutex},
+    time::{Duration, Instant},
+};
+
+/// Parsed metadata paired with the source identity it came from.
+pub struct Asset {
+    pub id: Id,
+    /// Go's `File.Version()` for the source this asset came from. It is part of
+    /// `StreamKey`, so the transcode stream hash and the init-cache key depend
+    /// on it (Go's `httpx.AssetVersion`). On unix it is
+    /// `size-mtime_nanos-inode`, so it must come from the File, not be rebuilt
+    /// from `file_size`/`mod_time` (that would drop the inode and part company
+    /// with Go).
+    pub version: String,
+    pub file_size: i64,
+    pub mod_time: Time,
+    pub data: Vec<u8>,
+    pub frame_window: Vec<u8>,
+    pub moov: Vec<u8>,
+    pub has_stss: bool,
+    pub format: media::FormatId,
+    pub doc_type: Vec<u8>,
+    pub tracks: Vec<media::Track>,
+    pub duration_millis: u64,
+    pub subtitle: Option<subtitles::Doc>,
+    pub subtitle_docs: HashMap<usize, subtitles::Doc>,
+    /// Wire-level nil-vs-empty bits for the index blob. Go's writer
+    /// distinguishes a nil slice from an empty one (`Frames != nil`,
+    /// `optBytes`, `SubtitleBlocks != nil`); Rust's `Vec` cannot. A cold parse
+    /// leaves the default, where presence follows emptiness (the Go readers
+    /// build those tables by append, so an unused table is nil). A decoded
+    /// blob records exactly what the wire said, so re-encoding it stays
+    /// byte-identical.
+    pub index_presence: IndexPresence,
+}
+
+/// See [`Asset::index_presence`]. `None` means "derive from emptiness".
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexPresence {
+    pub tracks: Option<bool>,
+    /// One entry per track, in track order.
+    pub tracks_detail: Vec<IndexTrackPresence>,
+}
+
+/// Per-track nil-vs-empty bits, in the order the Go writer emits them.
+#[derive(Clone, Debug, Default, PartialEq, Eq)]
+pub struct IndexTrackPresence {
+    pub extra_data: Option<bool>,
+    pub frames: Option<bool>,
+    pub raw_stsd: Option<bool>,
+    pub subtitle_blocks: Option<bool>,
+}
+impl Asset {
+    pub fn from_loaded(id: Id, file: &dyn File, loaded: LoadedFile) -> Self {
+        let (
+            data,
+            moov,
+            has_stss,
+            format,
+            doc_type,
+            tracks,
+            duration_millis,
+            subtitle,
+            subtitle_docs,
+        ) = match loaded {
+            LoadedFile::Container(c) => (
+                Vec::new(),
+                c.moov,
+                c.has_stss,
+                c.format,
+                c.doc_type,
+                c.tracks.tracks,
+                c.duration_millis,
+                None,
+                c.subtitle_docs,
+            ),
+            LoadedFile::WebVtt { data, doc, track } => {
+                let duration = track.media_info.duration_millis as u64;
+                (
+                    data,
+                    Vec::new(),
+                    false,
+                    media::FormatId::WebVTT,
+                    Vec::new(),
+                    vec![*track],
+                    duration,
+                    Some(doc),
+                    HashMap::new(),
+                )
+            }
+        };
+        Self {
+            id,
+            version: file.version(),
+            file_size: file.size(),
+            mod_time: file.mod_time(),
+            data,
+            frame_window: Vec::new(),
+            moov,
+            has_stss,
+            format,
+            doc_type,
+            tracks,
+            duration_millis,
+            subtitle,
+            subtitle_docs,
+            index_presence: IndexPresence::default(),
+        }
+    }
+    /// The Go cache's deliberately approximate byte accounting.
+    pub fn mem_bytes(&self) -> usize {
+        fn doc_bytes(doc: &subtitles::Doc) -> usize {
+            doc.header.len()
+                + doc.cues.len() * 64
+                + doc.cues.iter().map(|cue| cue.tail.len()).sum::<usize>()
+        }
+        self.data.len()
+            + self.frame_window.len()
+            + self.moov.len()
+            + self
+                .tracks
+                .iter()
+                .map(|t| t.frames.len() * 24 + t.media_info.extra_data.len())
+                .sum::<usize>()
+            + self.subtitle.as_ref().map_or(0, doc_bytes)
+            + self.subtitle_docs.values().map(doc_bytes).sum::<usize>()
+    }
+}
+
+pub fn file_key(host: &str, mapped_uri: &str) -> String {
+    format!(
+        "{:x}",
+        md5::compute([host.as_bytes(), mapped_uri.as_bytes()].concat())
+    )
+}
+
+/// An immutable parsed asset and the exact file handle it was parsed from.
+pub struct CacheEntry {
+    pub asset: Asset,
+    pub file: Arc<dyn File>,
+    pub version: String,
+    pub(crate) cancel: CancelFunc,
+}
+struct Row {
+    entry: Arc<CacheEntry>,
+    checked: Instant,
+    size: usize,
+    leases: usize,
+    retired: bool,
+    closed: bool,
+}
+struct State {
+    capacity: usize,
+    max_bytes: usize,
+    bytes: usize,
+    next_id: u64,
+    items: HashMap<Id, u64>,
+    rows: HashMap<u64, Row>,
+    order: VecDeque<u64>,
+    hits: u64,
+    misses: u64,
+    evictions: u64,
+    closed: bool,
+    leases: usize,
+}
+struct CacheInner {
+    state: Mutex<State>,
+    cond: Condvar,
+}
+#[derive(Clone)]
+pub struct MetadataCache {
+    inner: Arc<CacheInner>,
+}
+
+/// An active lease prevents eviction or invalidation from closing its file.
+pub struct AssetLease {
+    cache: Arc<CacheInner>,
+    id: u64,
+    entry: Arc<CacheEntry>,
+}
+impl AssetLease {
+    pub fn asset(&self) -> &Asset {
+        &self.entry.asset
+    }
+    pub fn file(&self) -> &dyn File {
+        self.entry.file.as_ref()
+    }
+    /// Clone the leased handle for a caller that must outlive this lease (a
+    /// transcode run keeps its own release closure holding the lease).
+    pub fn file_arc(&self) -> Arc<dyn File> {
+        self.entry.file.clone()
+    }
+    pub fn version(&self) -> &str {
+        &self.entry.version
+    }
+}
+impl Drop for AssetLease {
+    fn drop(&mut self) {
+        let mut state = self.cache.state.lock().unwrap();
+        let remove = if let Some(row) = state.rows.get_mut(&self.id) {
+            row.leases -= 1;
+            row.retired && row.leases == 0
+        } else {
+            false
+        };
+        state.leases -= 1;
+        if remove {
+            close_row(&mut state, self.id);
+        }
+        if state.leases == 0 {
+            self.cache.cond.notify_all();
+        }
+    }
+}
+fn close_entry(row: &mut Row) {
+    if !row.closed {
+        row.closed = true;
+        row.entry.cancel.cancel();
+        let _ = row.entry.file.close();
+    }
+}
+fn close_row(state: &mut State, id: u64) {
+    if let Some(mut row) = state.rows.remove(&id) {
+        close_entry(&mut row);
+    }
+}
+fn touch(state: &mut State, id: u64) {
+    if let Some(pos) = state.order.iter().position(|&v| v == id) {
+        state.order.remove(pos);
+    }
+    state.order.push_front(id);
+}
+fn retire(state: &mut State, id: u64) {
+    let Some(row) = state.rows.get_mut(&id) else {
+        return;
+    };
+    state.items.remove(&row.entry.asset.id);
+    state.bytes -= row.size;
+    row.retired = true;
+    let close = row.leases == 0;
+    if let Some(pos) = state.order.iter().position(|&v| v == id) {
+        state.order.remove(pos);
+    }
+    if close {
+        close_row(state, id);
+    }
+}
+impl Drop for CacheInner {
+    fn drop(&mut self) {
+        let state = self.state.get_mut().unwrap();
+        for row in state.rows.values_mut() {
+            close_entry(row);
+        }
+    }
+}
+impl MetadataCache {
+    pub fn new(capacity: usize) -> Self {
+        Self {
+            inner: Arc::new(CacheInner {
+                state: Mutex::new(State {
+                    capacity: if capacity == 0 { 64 } else { capacity },
+                    max_bytes: 0,
+                    bytes: 0,
+                    next_id: 0,
+                    items: HashMap::new(),
+                    rows: HashMap::new(),
+                    order: VecDeque::new(),
+                    hits: 0,
+                    misses: 0,
+                    evictions: 0,
+                    closed: false,
+                    leases: 0,
+                }),
+                cond: Condvar::new(),
+            }),
+        }
+    }
+    pub fn set_max_bytes(&self, size: usize) {
+        self.inner.state.lock().unwrap().max_bytes = size;
+    }
+    pub fn max_bytes(&self) -> usize {
+        self.inner.state.lock().unwrap().max_bytes
+    }
+    pub fn is_closed(&self) -> bool {
+        self.inner.state.lock().unwrap().closed
+    }
+    /// `None` is the Go negative interval: revalidate on every request.
+    pub fn acquire_fresh(
+        &self,
+        key: &Id,
+        interval: Option<Duration>,
+        now: Instant,
+    ) -> Option<AssetLease> {
+        let mut s = self.inner.state.lock().unwrap();
+        if s.closed {
+            return None;
+        }
+        let Some(id) = s.items.get(key).copied() else {
+            s.misses += 1;
+            return None;
+        };
+        touch(&mut s, id);
+        let row = s.rows.get_mut(&id).unwrap();
+        if interval.is_none_or(|d| now.saturating_duration_since(row.checked) >= d) {
+            s.misses += 1;
+            return None;
+        }
+        row.leases += 1;
+        let entry = row.entry.clone();
+        s.leases += 1;
+        s.hits += 1;
+        Some(AssetLease {
+            cache: self.inner.clone(),
+            id,
+            entry,
+        })
+    }
+    /// Look up a live entry for a single-flight leader, without taking a lease.
+    pub(crate) fn lookup(&self, key: &Id) -> Option<(u64, Arc<CacheEntry>, Instant)> {
+        let mut s = self.inner.state.lock().unwrap();
+        let id = *s.items.get(key)?;
+        touch(&mut s, id);
+        let row = &s.rows[&id];
+        Some((id, row.entry.clone(), row.checked))
+    }
+    pub(crate) fn acquire(&self, id: u64) -> Option<AssetLease> {
+        let mut s = self.inner.state.lock().unwrap();
+        if s.closed {
+            return None;
+        }
+        let row = s.rows.get_mut(&id)?;
+        if row.retired {
+            return None;
+        }
+        row.leases += 1;
+        let entry = row.entry.clone();
+        s.leases += 1;
+        Some(AssetLease {
+            cache: self.inner.clone(),
+            id,
+            entry,
+        })
+    }
+    pub(crate) fn mark_checked(&self, id: u64, now: Instant) {
+        let mut s = self.inner.state.lock().unwrap();
+        if !s.closed {
+            if let Some(row) = s.rows.get_mut(&id) {
+                if !row.retired {
+                    row.checked = now;
+                }
+            }
+        }
+    }
+    pub(crate) fn insert(&self, entry: CacheEntry, now: Instant) -> Option<u64> {
+        let size = entry.asset.mem_bytes();
+        let mut s = self.inner.state.lock().unwrap();
+        if s.closed {
+            entry.cancel.cancel();
+            let _ = entry.file.close();
+            return None;
+        }
+        if let Some(id) = s.items.get(&entry.asset.id).copied() {
+            retire(&mut s, id);
+        }
+        let id = s.next_id;
+        s.next_id = s.next_id.wrapping_add(1);
+        s.items.insert(entry.asset.id.clone(), id);
+        s.bytes += size;
+        s.rows.insert(
+            id,
+            Row {
+                entry: Arc::new(entry),
+                checked: now,
+                size,
+                leases: 0,
+                retired: false,
+                closed: false,
+            },
+        );
+        s.order.push_front(id);
+        while s.items.len() > s.capacity || (s.max_bytes > 0 && s.bytes > s.max_bytes) {
+            let Some(&oldest) = s.order.back() else { break };
+            if oldest == id {
+                break;
+            }
+            retire(&mut s, oldest);
+            s.evictions += 1;
+        }
+        Some(id)
+    }
+    pub fn invalidate(&self, key: &Id) {
+        let mut s = self.inner.state.lock().unwrap();
+        if let Some(id) = s.items.get(key).copied() {
+            retire(&mut s, id);
+        }
+    }
+    pub fn stats(&self) -> (u64, u64, u64) {
+        let s = self.inner.state.lock().unwrap();
+        (s.hits, s.misses, s.evictions)
+    }
+    pub fn current_bytes(&self) -> usize {
+        self.inner.state.lock().unwrap().bytes
+    }
+    /// Refuse new leases and wait for active ones; timeout force-closes their files.
+    pub fn close(&self, timeout: Option<Duration>) -> bool {
+        let mut s = self.inner.state.lock().unwrap();
+        s.closed = true;
+        while let Some(id) = s.order.back().copied() {
+            retire(&mut s, id);
+        }
+        let deadline = timeout
+            .filter(|d| !d.is_zero())
+            .and_then(|d| Instant::now().checked_add(d));
+        while s.leases > 0 {
+            if let Some(deadline) = deadline {
+                let remaining = deadline.saturating_duration_since(Instant::now());
+                if remaining.is_zero() {
+                    for row in s.rows.values_mut() {
+                        close_entry(row);
+                    }
+                    return true;
+                }
+                s = self.inner.cond.wait_timeout(s, remaining).unwrap().0;
+            } else {
+                s = self.inner.cond.wait(s).unwrap();
+            }
+        }
+        false
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    /// Go's `httpx.AssetVersion` is `asset.file.Version()`, and the transcode
+    /// stream hash and init-cache key are built from it. The asset must carry
+    /// that exact string: rebuilding it from `file_size`/`mod_time` drops the
+    /// unix inode and every transcode `StreamKey` stops matching Go's.
+    #[test]
+    fn asset_version_is_the_source_file_version() {
+        let dir = tempfile::tempdir().unwrap();
+        let path = dir.path().join("item.vtt");
+        std::fs::write(&path, b"WEBVTT\n\n00:00.000 --> 00:01.000\nhi\n").unwrap();
+        let source = crate::source::DirSource::new(dir.path().to_string_lossy().into_owned());
+        let id = Id::from("item.vtt");
+        let file =
+            crate::source::Source::open(&source, &crate::context::Context::background(), &id)
+                .unwrap();
+        let asset = Asset::from_loaded(
+            id.clone(),
+            &*file,
+            LoadedFile::WebVtt {
+                data: Vec::new(),
+                doc: crate::subtitles::Doc {
+                    header: Vec::new(),
+                    cues: Vec::new(),
+                    duration_ms: 0,
+                },
+                track: Box::new(media::Track::default()),
+            },
+        );
+        assert_eq!(asset.version, file.version());
+        // On unix Go's version is `size-mtime_nanos-inode`: three fields. The
+        // old, buggy form was `size-mtime_nanos` (two) and lost the inode.
+        #[cfg(unix)]
+        assert_eq!(
+            asset.version.split('-').count(),
+            3,
+            "version {:?} must carry the inode as Go's File.Version does",
+            asset.version
+        );
+        assert_eq!(
+            crate::httpx::transcode::asset_version(&asset),
+            file.version(),
+            "the transcode key must use the source's version"
+        );
+    }
+}

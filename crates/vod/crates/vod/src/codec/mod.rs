@@ -12,7 +12,7 @@
 use std::collections::BTreeMap;
 
 use crate::error::{Error, Result};
-use crate::media::{self, CodecId, MediaInfo, MediaType};
+use crate::media::{CodecId, MediaInfo, MediaType};
 
 mod adts;
 mod avc_hevc;
@@ -102,8 +102,9 @@ pub struct AudioSpecificConfig {
 /// The MPEG-4 Audio sampling-frequency table indexed by the 4-bit
 /// sample_rate_index. Index 15 means the rate follows explicitly in 24 bits; 13
 /// and 14 are reserved.
-const AAC_SAMPLE_RATES: [u32; 13] =
-    [96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350];
+const AAC_SAMPLE_RATES: [u32; 13] = [
+    96000, 88200, 64000, 48000, 44100, 32000, 24000, 22050, 16000, 12000, 11025, 8000, 7350,
+];
 
 /// Indexed by the 4-bit channel_configuration (codec_config.c:14-34).
 const AAC_CHANNEL_COUNTS: [u16; 8] = [0, 1, 2, 3, 4, 5, 6, 8];
@@ -181,7 +182,10 @@ pub fn channel_layout_name(layout: u64) -> &'static str {
 /// (codec_config.c:634).
 pub fn aac_channels(channel_config: u8) -> (u16, u64) {
     if channel_config < 8 {
-        (AAC_CHANNEL_COUNTS[channel_config as usize], AAC_CHANNEL_LAYOUTS[channel_config as usize])
+        (
+            AAC_CHANNEL_COUNTS[channel_config as usize],
+            AAC_CHANNEL_LAYOUTS[channel_config as usize],
+        )
     } else {
         (0, 0)
     }
@@ -277,7 +281,13 @@ pub(crate) struct BitReader<'a> {
 
 impl<'a> BitReader<'a> {
     pub(crate) fn new(data: &'a [u8]) -> BitReader<'a> {
-        BitReader { data, pos: 0, cur: 0, bits_left: 0, eof: false }
+        BitReader {
+            data,
+            pos: 0,
+            cur: 0,
+            bits_left: 0,
+            eof: false,
+        }
     }
 
     pub(crate) fn get_one(&mut self) -> u32 {
@@ -542,7 +552,10 @@ pub fn parse_hvcc(data: &[u8]) -> Result<HvcnDecoderConfig> {
             if cur.len() < size {
                 return Err(bad("hvcC unit overflows buffer"));
             }
-            cfg.arrays.entry(nal_type).or_default().push(cur[..size].to_vec());
+            cfg.arrays
+                .entry(nal_type)
+                .or_default()
+                .push(cur[..size].to_vec());
             cur = &cur[size..];
             count -= 1;
         }
@@ -599,8 +612,10 @@ pub(crate) fn hvcc_order(cfg: &HvcnDecoderConfig) -> Vec<u8> {
 /// configuration.
 pub fn parse_audio_specific_config(data: &[u8]) -> Result<AudioSpecificConfig> {
     let mut r = BitReader::new(data);
-    let mut cfg = AudioSpecificConfig::default();
-    cfg.object_type = r.get(5) as u8;
+    let mut cfg = AudioSpecificConfig {
+        object_type: r.get(5) as u8,
+        ..Default::default()
+    };
     if cfg.object_type == 31 {
         // AOT_ESCAPE, codec_config.c:12
         cfg.object_type = (32 + r.get(6)) as u8;
@@ -611,7 +626,9 @@ pub fn parse_audio_specific_config(data: &[u8]) -> Result<AudioSpecificConfig> {
     } else if (sample_rate_index as usize) < AAC_SAMPLE_RATES.len() {
         cfg.sample_rate = AAC_SAMPLE_RATES[sample_rate_index as usize];
     } else {
-        return Err(bad(format!("reserved sample rate index {sample_rate_index}")));
+        return Err(bad(format!(
+            "reserved sample rate index {sample_rate_index}"
+        )));
     }
     let channel_config = r.get(4) as u8;
     if r.eof {
@@ -735,7 +752,9 @@ pub fn parse_esds(data: &[u8]) -> Result<(u8, Option<Vec<u8>>, u32)> {
     let mut asc = None;
     if tag == DEC_SPECIFIC_DESCR_TAG {
         if specific_len > (s.data.len() - s.pos) as i64 {
-            return Err(bad(format!("esds DecSpecific length {specific_len} too big")));
+            return Err(bad(format!(
+                "esds DecSpecific length {specific_len} too big"
+            )));
         }
         asc = Some(s.data[s.pos..s.pos + specific_len as usize].to_vec());
     }
@@ -764,7 +783,12 @@ pub fn opus_head_from_dops(dops: &[u8]) -> Result<(Vec<u8>, u64)> {
     head.push(1); // version, hardcoded (mp4_parser.c:2193)
     head.push(channels);
     head.extend_from_slice(&[initial_padding[1], initial_padding[0]]); // write_swap16
-    head.extend_from_slice(&[sample_rate[3], sample_rate[2], sample_rate[1], sample_rate[0]]); // write_swap32
+    head.extend_from_slice(&[
+        sample_rate[3],
+        sample_rate[2],
+        sample_rate[1],
+        sample_rate[0],
+    ]); // write_swap32
     head.extend_from_slice(&[gain[1], gain[0]]); // write_swap16
     head.push(0);
     if head.len() != 19 {
@@ -781,7 +805,12 @@ pub fn opus_head_from_dops(dops: &[u8]) -> Result<(Vec<u8>, u64)> {
 /// order.
 fn format_4cc(format: u32) -> String {
     // Go's string([]byte{...}) keeps raw bytes; the names are ASCII in practice.
-    let b = [format as u8, (format >> 8) as u8, (format >> 16) as u8, (format >> 24) as u8];
+    let b = [
+        format as u8,
+        (format >> 8) as u8,
+        (format >> 16) as u8,
+        (format >> 24) as u8,
+    ];
     bytes_to_go_string(&b)
 }
 
@@ -848,7 +877,10 @@ fn hevc_codec_name(format: u32, cfg: &HvcnDecoderConfig) -> String {
         if cfg.constraint_indicator_flags & ((1u64 << (shift + 8)) - 1) == 0 {
             break;
         }
-        name.push_str(&format!(".{:02x}", (cfg.constraint_indicator_flags >> shift) as u8));
+        name.push_str(&format!(
+            ".{:02x}",
+            (cfg.constraint_indicator_flags >> shift) as u8
+        ));
         shift -= 8;
     }
     name
@@ -857,7 +889,13 @@ fn hevc_codec_name(format: u32, cfg: &HvcnDecoderConfig) -> String {
 /// Ports codec_config_get_avc_codec_name (codec_config.c:339): avc1.PPCCLL with
 /// profile, compatibility and level in lowercase hex.
 fn avc_codec_name(format: u32, profile: u8, compat: u8, level: u8) -> String {
-    format!("{}.{:02x}{:02x}{:02x}", format_4cc(format), profile, compat, level)
+    format!(
+        "{}.{:02x}{:02x}{:02x}",
+        format_4cc(format),
+        profile,
+        compat,
+        level
+    )
 }
 
 /// Ports codec_config_get_av1_codec_name (codec_config.c:431): av01.P.LL{T}.BB
@@ -885,7 +923,14 @@ fn av1_codec_name(format: u32, extra_data: &[u8]) -> Result<String> {
         bit_depth = 10;
     }
     let tier_char = if tier != 0 { 'H' } else { 'M' };
-    Ok(format!("{}.{}.{:02}{}.{:02}", format_4cc(format), profile, level, tier_char, bit_depth))
+    Ok(format!(
+        "{}.{}.{:02}{}.{:02}",
+        format_4cc(format),
+        profile,
+        level,
+        tier_char,
+        bit_depth
+    ))
 }
 
 /// Ports codec_config_get_dovi_codec_name (codec_config.c:492): e.g.
@@ -899,7 +944,12 @@ fn dovi_codec_name(format: u32, profile: u8, level: u8) -> String {
 /// the first ASC byte), else mp4a.40.
 fn mp4a_codec_name(format: u32, object_type_id: u8, extra_data: &[u8]) -> String {
     if !extra_data.is_empty() {
-        return format!("{}.{:02x}.{}", format_4cc(format), object_type_id, (extra_data[0] & 0xF8) >> 3);
+        return format!(
+            "{}.{:02x}.{}",
+            format_4cc(format),
+            object_type_id,
+            (extra_data[0] & 0xF8) >> 3
+        );
     }
     format!("{}.{:02x}", format_4cc(format), object_type_id)
 }
@@ -935,7 +985,12 @@ pub fn codec_name(info: &MediaInfo, cfg: Option<CodecCfg<'_>>) -> String {
                 if info.extra_data.len() < 5 {
                     return String::new();
                 }
-                return avc_codec_name(info.format, info.extra_data[1], info.extra_data[2], info.extra_data[3]);
+                return avc_codec_name(
+                    info.format,
+                    info.extra_data[1],
+                    info.extra_data[2],
+                    info.extra_data[3],
+                );
             }
             CodecId::HEVC => {
                 if info.format == FORMAT_DVH1 {
@@ -1031,6 +1086,3 @@ pub(crate) const FORMAT_AC3: u32 = 0x332d6361;
 pub(crate) const FORMAT_EAC3: u32 = 0x332d6365;
 pub(crate) const FORMAT_OPUS: u32 = 0x7375704f;
 pub(crate) const FORMAT_FLAC: u32 = 0x43614c66;
-
-#[allow(unused_imports)]
-use media as _media;

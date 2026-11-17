@@ -3,9 +3,21 @@ use std::collections::HashMap;
 
 #[test]
 fn check_table() {
-    struct Tc(&'static str, &'static str, &'static [&'static str], bool, bool);
+    struct Tc(
+        &'static str,
+        &'static str,
+        &'static [&'static str],
+        bool,
+        bool,
+    );
     let cases = [
-        Tc("hls", "fmp4", &["h264", "aac", "flac", "webvtt"], true, true),
+        Tc(
+            "hls",
+            "fmp4",
+            &["h264", "aac", "flac", "webvtt"],
+            true,
+            true,
+        ),
         Tc("hls", "fmp4", &["vp9"], true, false),
         Tc("hls", "mpegts", &["h264", "aac"], true, true),
         Tc("hls", "mpegts", &["hevc"], true, false),
@@ -27,7 +39,11 @@ fn check_table() {
         assert!(
             supported == tc.3 && served == tc.4,
             "Check({:?},{:?},{:?}) = ({supported},{served}), want ({},{})",
-            tc.0, tc.1, tc.2, tc.3, tc.4
+            tc.0,
+            tc.1,
+            tc.2,
+            tc.3,
+            tc.4
         );
     }
 }
@@ -35,7 +51,10 @@ fn check_table() {
 #[test]
 fn valid_pairs() {
     for target in targets() {
-        assert!(valid(target.protocol.0, target.packager.0), "Valid({target:?}) = false");
+        assert!(
+            valid(target.protocol.0, target.packager.0),
+            "Valid({target:?}) = false"
+        );
     }
     for (a, b) in [("hls", "webm"), ("dash", "mpegts"), ("auto", "fmp4")] {
         assert!(!valid(a, b), "Valid({a:?},{b:?}) = true, want false");
@@ -45,8 +64,14 @@ fn valid_pairs() {
 #[test]
 fn serves_table() {
     assert!(serves("hls", "fmp4", "h264"), "hls+fmp4 should serve h264");
-    assert!(!serves("hls", "mpegts", "hevc"), "hls+mpegts must not promise HEVC");
-    assert!(!serves("dash", "webm", "flac"), "dash+webm must not promise FLAC");
+    assert!(
+        !serves("hls", "mpegts", "hevc"),
+        "hls+mpegts must not promise HEVC"
+    );
+    assert!(
+        !serves("dash", "webm", "flac"),
+        "dash+webm must not promise FLAC"
+    );
 }
 
 #[test]
@@ -60,7 +85,8 @@ fn entries_sorted_and_complete() {
             let p = &entries[i - 1];
             assert!(
                 !(p.target.protocol > e.target.protocol
-                    || (p.target.protocol == e.target.protocol && p.target.packager > e.target.packager)
+                    || (p.target.protocol == e.target.protocol
+                        && p.target.packager > e.target.packager)
                     || (p.target == e.target && p.codec >= e.codec)),
                 "entries not sorted at {i}: {p:?} then {e:?}"
             );
@@ -80,10 +106,22 @@ fn entries_sorted_and_complete() {
 
 #[test]
 fn image_based_subtitle_names() {
-    for name in ["pgs", "hdmv_pgs_subtitle", "dvdsub", "vobsub", "dvb_subtitle"] {
-        assert!(image_based_subtitle(name), "ImageBasedSubtitle({name:?}) = false");
+    for name in [
+        "pgs",
+        "hdmv_pgs_subtitle",
+        "dvdsub",
+        "vobsub",
+        "dvb_subtitle",
+    ] {
+        assert!(
+            image_based_subtitle(name),
+            "ImageBasedSubtitle({name:?}) = false"
+        );
     }
     for name in ["webvtt", "srt", "subrip", "ass", "mov_text", ""] {
-        assert!(!image_based_subtitle(name), "ImageBasedSubtitle({name:?}) = true");
+        assert!(
+            !image_based_subtitle(name),
+            "ImageBasedSubtitle({name:?}) = true"
+        );
     }
 }

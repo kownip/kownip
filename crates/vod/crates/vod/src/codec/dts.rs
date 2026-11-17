@@ -42,8 +42,9 @@ pub struct DtsCoreHeader {
 
 /// Indexes the SFREQ field (ETSI TS 102 114 Table 5-4). 0 marks a reserved
 /// code.
-const DTS_SAMPLE_RATES: [u32; 16] =
-    [0, 8000, 16000, 32000, 0, 0, 11025, 22050, 44100, 0, 0, 88200, 176400, 48000, 96000, 192000];
+const DTS_SAMPLE_RATES: [u32; 16] = [
+    0, 8000, 16000, 32000, 0, 0, 11025, 22050, 44100, 0, 0, 88200, 176400, 48000, 96000, 192000,
+];
 
 /// Indexes the RATE field. The last three entries are open bit rate, VBR and
 /// lossless, which have no nominal number.
@@ -92,9 +93,16 @@ pub fn parse_dts_core_header(frame: &[u8]) -> Result<DtsCoreHeader> {
     // AMODE(6) + SFREQ(4) + RATE(5) = 75 bits.
     let head = &frame[start as usize..];
     if head.len() < 10 {
-        return Err(Error::new(format!("dts: core header truncated ({} bytes)", head.len())));
+        return Err(Error::new(format!(
+            "dts: core header truncated ({} bytes)",
+            head.len()
+        )));
     }
-    let mut bits = DtsBitReader { buf: head, pos: 32, err: false };
+    let mut bits = DtsBitReader {
+        buf: head,
+        pos: 32,
+        err: false,
+    };
     bits.skip(1 + 5 + 1); // frame type, samples deficit, CRC present
     let blocks = bits.get(7).wrapping_add(1);
     let frame_size = bits.get(14).wrapping_add(1);
@@ -105,11 +113,15 @@ pub fn parse_dts_core_header(frame: &[u8]) -> Result<DtsCoreHeader> {
         return Err(Error::new("dts: core header truncated"));
     }
     if frame_size < 96 {
-        return Err(Error::new(format!("dts: frame size {frame_size} is below the 96-byte minimum")));
+        return Err(Error::new(format!(
+            "dts: frame size {frame_size} is below the 96-byte minimum"
+        )));
     }
     let sample_rate = DTS_SAMPLE_RATES[sfreq as usize];
     if sample_rate == 0 {
-        return Err(Error::new(format!("dts: reserved sampling frequency code {sfreq}")));
+        return Err(Error::new(format!(
+            "dts: reserved sampling frequency code {sfreq}"
+        )));
     }
     let mut channels = DTS_AMODE_CHANNELS[(amode & 0xF) as usize];
     if amode & 0x10 != 0 {

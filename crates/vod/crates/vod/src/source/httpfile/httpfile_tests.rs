@@ -10,12 +10,19 @@ use crate::error::{CONTEXT_CANCELED, EOF, ERR_CLOSED, ERR_UNEXPECTED_EOF};
 use crate::source::sourcetest::CountingSource;
 use crate::source::Source;
 
+use super::raw::{Dialer, TestDialer};
+
 // ---- a small HTTP/1.1 server (Go's httptest.Server) ----
 
 struct Req {
     path: String,
     headers: Vec<(String, String)>,
     stream: TcpStream,
+    /// Whether the connection came from a socket of this test process, which is
+    /// this test's own client. The listener is a loopback port any local process
+    /// can reach (a tool probing newly opened ports sends `GET /`), so a request
+    /// from anywhere else is never counted as the client's.
+    own: bool,
 }
 
 impl Req {
@@ -55,7 +62,10 @@ struct Resp {
 
 impl Resp {
     fn status(code: u16) -> Resp {
-        Resp { status: code, ..Default::default() }
+        Resp {
+            status: code,
+            ..Default::default()
+        }
     }
 
     fn header(&mut self, k: &str, v: &str) {
@@ -88,7 +98,11 @@ impl TestServer {
                 std::thread::spawn(move || serve_conn(conn, h));
             }
         });
-        TestServer { url: format!("http://{addr}"), stop, addr }
+        TestServer {
+            url: format!("http://{addr}"),
+            stop,
+            addr,
+        }
     }
 }
 
@@ -117,6 +131,10 @@ fn status_text(code: u16) -> &'static str {
 
 fn serve_conn(conn: TcpStream, handler: Handler) {
     let _ = conn.set_nodelay(true);
+    let own = conn
+        .peer_addr()
+        .map(|peer| vod_test_support::peer_is_own(&peer))
+        .unwrap_or(false);
     let mut reader = BufReader::new(conn.try_clone().unwrap());
     let mut w = conn.try_clone().unwrap();
     loop {
@@ -139,7 +157,12 @@ fn serve_conn(conn: TcpStream, handler: Handler) {
                 headers.push((k.to_string(), v.trim().to_string()));
             }
         }
-        let req = Req { path, headers, stream: conn.try_clone().unwrap() };
+        let req = Req {
+            path,
+            headers,
+            stream: conn.try_clone().unwrap(),
+            own,
+        };
         let Some(resp) = handler(&req) else {
             return;
         };
@@ -163,7 +186,9 @@ fn serve_conn(conn: TcpStream, handler: Handler) {
             written += part.len();
         }
         if let Some(f) = &resp.written_to {
-            f.add_written(written as i64);
+            if own {
+                f.add_written(written as i64);
+            }
         }
         // A handler that writes less than it announced makes the server drop
         // the connection (Go does the same).
@@ -248,16 +273,39 @@ impl Fake {
     fn server(self: &Arc<Fake>) -> FakeServer {
         let me = self.clone();
         let srv = TestServer::start(Arc::new(move |r: &Req| me.serve(r)));
-        FakeServer { srv, fake: self.clone() }
+        FakeServer {
+            srv,
+            fake: self.clone(),
+        }
     }
 
     fn serve(self: &Arc<Fake>, r: &Req) -> Option<Resp> {
-        let (data, ignore_range, status, etag, last_modified, truncate, bad_start, short_range, shift_back, short_body, change_total, delay, block, started, done);
+        let (
+            data,
+            ignore_range,
+            status,
+            etag,
+            last_modified,
+            truncate,
+            bad_start,
+            short_range,
+            shift_back,
+            short_body,
+            change_total,
+            delay,
+            block,
+            started,
+            done,
+        );
         {
             let mut s = self.st.lock().unwrap();
-            s.requests += 1;
-            s.ranges.push(r.header("Range"));
-            s.if_matches.push(r.header("If-Match"));
+            // Only this test's client is counted; a foreign probe's `GET /`
+            // is not part of what the test asked for.
+            if r.own {
+                s.requests += 1;
+                s.ranges.push(r.header("Range"));
+                s.if_matches.push(r.header("If-Match"));
+            }
             data = s.data.clone();
             ignore_range = s.ignore_range;
             status = s.status;
@@ -346,7 +394,10 @@ impl Fake {
         if short_range && cr_end > cr_start {
             cr_end = cr_start;
         }
-        resp.header("Content-Range", &format!("bytes {cr_start}-{cr_end}/{total}"));
+        resp.header(
+            "Content-Range",
+            &format!("bytes {cr_start}-{cr_end}/{total}"),
+        );
         let mut body = data[start as usize..=end as usize].to_vec();
         if short_body > 0 && body.len() > short_body {
             body.truncate(body.len() - short_body);
@@ -478,18 +529,37 @@ fn open_first_request() {
     let _ = &f;
 
     assert_eq!(srv.count(), 1, "server requests");
-    assert_eq!(srv.ranges_seen(), vec!["bytes=0-63".to_string()], "range headers");
+    assert_eq!(
+        srv.ranges_seen(),
+        vec!["bytes=0-63".to_string()],
+        "range headers"
+    );
     assert_eq!(f.size(), data.len() as i64, "Size");
-    assert!(f.mod_time().equal(&want_time(lm)), "ModTime = {:?}", f.mod_time());
+    assert!(
+        f.mod_time().equal(&want_time(lm)),
+        "ModTime = {:?}",
+        f.mod_time()
+    );
     assert_eq!(f.version(), "etag:\"abc\"", "Version");
     let stats = stats_of(&*f).expect("StatsOf returned ok=false for a file from this package");
-    assert!(stats.requests == 1 && stats.bytes == 64, "Stats = {stats:?}, want Requests=1 Bytes=64");
+    assert!(
+        stats.requests == 1 && stats.bytes == 64,
+        "Stats = {stats:?}, want Requests=1 Bytes=64"
+    );
 
     let mut buf = vec![0u8; 64];
     let (n, err) = f.read_at(&mut buf, 0);
-    assert!(err.is_none() && n == 64, "ReadAt inside first window = {n}, {err:?}; want 64, nil");
+    assert!(
+        err.is_none() && n == 64,
+        "ReadAt inside first window = {n}, {err:?}; want 64, nil"
+    );
     assert_eq!(buf, data[..64], "ReadAt returned wrong bytes");
-    assert_eq!(srv.count(), 1, "read inside the first window made a request: {} total", srv.count());
+    assert_eq!(
+        srv.count(),
+        1,
+        "read inside the first window made a request: {} total",
+        srv.count()
+    );
 }
 
 #[test]
@@ -498,7 +568,11 @@ fn open_default_window() {
     let fk = Fake::new(|s| s.data = data.clone());
     let srv = fk.server();
     let f = must_open(&secret_url(srv.url()), None, &[]);
-    assert_eq!(srv.ranges_seen(), vec!["bytes=0-262143".to_string()], "range headers");
+    assert_eq!(
+        srv.ranges_seen(),
+        vec!["bytes=0-262143".to_string()],
+        "range headers"
+    );
     let stats = stats_of(&*f).expect("stats");
     assert_eq!(stats.bytes, 262144, "Stats = {stats:?}");
 }
@@ -521,9 +595,19 @@ fn open_status_mapping() {
         let Err(err) = r else {
             panic!("{name}: Open succeeded, want error with status {want_code}");
         };
-        assert!(err.to_string().contains(want_code), "{name}: error {err} does not contain status {want_code}");
-        assert_eq!(err.is(&ERR_NOT_FOUND), want_not_found, "{name}: errors.Is(err, ErrNotFound)");
-        assert!(!contains_secret(&err), "{name}: error leaks the token: {err}");
+        assert!(
+            err.to_string().contains(want_code),
+            "{name}: error {err} does not contain status {want_code}"
+        );
+        assert_eq!(
+            err.is(&ERR_NOT_FOUND),
+            want_not_found,
+            "{name}: errors.Is(err, ErrNotFound)"
+        );
+        assert!(
+            !contains_secret(&err),
+            "{name}: error leaks the token: {err}"
+        );
     }
 }
 
@@ -541,9 +625,15 @@ fn open_range_unsupported_does_not_drain() {
     let Err(err) = open(&bg(), &secret_url(srv.url()), None, &[with_window(1024)]) else {
         panic!("Open succeeded");
     };
-    assert!(err.is(&ERR_RANGE_UNSUPPORTED), "Open error = {err}, want ErrRangeUnsupported");
+    assert!(
+        err.is(&ERR_RANGE_UNSUPPORTED),
+        "Open error = {err}, want ErrRangeUnsupported"
+    );
     assert!(!contains_secret(&err), "error leaks the token: {err}");
-    assert!(recv(&done_rx, 10), "handler did not stop after the body was closed");
+    assert!(
+        recv(&done_rx, 10),
+        "handler did not stop after the body was closed"
+    );
     // The writer credits `written` after it stops; wait for it to settle.
     std::thread::sleep(Duration::from_millis(50));
     let written = srv.written_bytes();
@@ -553,7 +643,10 @@ fn open_range_unsupported_does_not_drain() {
         data.len()
     );
     let got = srv.ranges_seen();
-    assert!(!got.is_empty() && got[0] == "bytes=0-1023", "range headers = {got:?}, want the first one to be bytes=0-1023");
+    assert!(
+        !got.is_empty() && got[0] == "bytes=0-1023",
+        "range headers = {got:?}, want the first one to be bytes=0-1023"
+    );
 }
 
 #[test]
@@ -563,11 +656,21 @@ fn empty_object() {
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
     assert_eq!(f.size(), 0, "Size");
     assert_eq!(f.version(), "size:0", "Version");
-    assert!(f.mod_time().is_zero(), "ModTime = {:?}, want zero", f.mod_time());
+    assert!(
+        f.mod_time().is_zero(),
+        "ModTime = {:?}, want zero",
+        f.mod_time()
+    );
     let (n, err) = f.read_at(&mut [0u8; 1], 0);
-    assert!(n == 0 && is_eof(&err), "ReadAt(1, 0) = {n}, {err:?}; want 0, io.EOF");
+    assert!(
+        n == 0 && is_eof(&err),
+        "ReadAt(1, 0) = {n}, {err:?}; want 0, io.EOF"
+    );
     let (n, err) = f.read_at(&mut [], 0);
-    assert!(n == 0 && is_eof(&err), "ReadAt(0, 0) = {n}, {err:?}; want 0, io.EOF");
+    assert!(
+        n == 0 && is_eof(&err),
+        "ReadAt(0, 0) = {n}, {err:?}; want 0, io.EOF"
+    );
     assert_eq!(srv.count(), 1, "server requests");
 }
 
@@ -577,7 +680,12 @@ fn version_forms() {
     let cases = [
         ("etag", "\"v1\"", "", "etag:\"v1\""),
         ("weak etag", "W/\"weak\"", "", "etag:W/\"weak\""),
-        ("last modified", "", "Wed, 21 Oct 2015 07:28:00 GMT", "lm:1234-Wed, 21 Oct 2015 07:28:00 GMT"),
+        (
+            "last modified",
+            "",
+            "Wed, 21 Oct 2015 07:28:00 GMT",
+            "lm:1234-Wed, 21 Oct 2015 07:28:00 GMT",
+        ),
         ("size only", "", "", "size:1234"),
     ];
     for (name, etag, lm, want) in cases {
@@ -589,9 +697,16 @@ fn version_forms() {
         let srv = fk.server();
         let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
         assert_eq!(f.version(), want, "{name}: Version");
-        assert!(!f.version().contains("SECRET"), "{name}: Version leaks the token: {}", f.version());
+        assert!(
+            !f.version().contains("SECRET"),
+            "{name}: Version leaks the token: {}",
+            f.version()
+        );
         if lm.is_empty() && !f.mod_time().is_zero() {
-            panic!("{name}: ModTime = {:?}, want zero without Last-Modified", f.mod_time());
+            panic!(
+                "{name}: ModTime = {:?}, want zero without Last-Modified",
+                f.mod_time()
+            );
         }
     }
 }
@@ -627,8 +742,14 @@ fn read_at_property_loop() {
             let (n, err) = f.read_at(&mut p, off);
 
             if off < 0 {
-                assert!(err.is_some(), "window {window}: ReadAt(len={length}, off={off}) = {n}, nil; want an error");
-                assert_eq!(n, 0, "window {window}: ReadAt(len={length}, off={off}) = {n}; want 0");
+                assert!(
+                    err.is_some(),
+                    "window {window}: ReadAt(len={length}, off={off}) = {n}, nil; want an error"
+                );
+                assert_eq!(
+                    n, 0,
+                    "window {window}: ReadAt(len={length}, off={off}) = {n}; want 0"
+                );
                 continue;
             }
             if off >= data.len() as i64 {
@@ -641,14 +762,24 @@ fn read_at_property_loop() {
                 want_n = (data.len() as i64 - off) as usize;
             }
             let at_end = off + want_n as i64 == data.len() as i64;
-            assert_eq!(n, want_n, "window {window}: ReadAt(len={length}, off={off}) n");
+            assert_eq!(
+                n, want_n,
+                "window {window}: ReadAt(len={length}, off={off}) n"
+            );
             if at_end {
                 assert!(is_eof(&err), "window {window}: ReadAt(len={length}, off={off}) err = {err:?}, want io.EOF at end");
             } else {
-                assert!(err.is_none(), "window {window}: ReadAt(len={length}, off={off}) err = {err:?}, want nil");
+                assert!(
+                    err.is_none(),
+                    "window {window}: ReadAt(len={length}, off={off}) err = {err:?}, want nil"
+                );
             }
             if want_n > 0 {
-                assert_eq!(&p[..want_n], &data[off as usize..off as usize + want_n], "window {window}: ReadAt(len={length}, off={off}) returned wrong bytes");
+                assert_eq!(
+                    &p[..want_n],
+                    &data[off as usize..off as usize + want_n],
+                    "window {window}: ReadAt(len={length}, off={off}) returned wrong bytes"
+                );
             }
         }
     }
@@ -676,12 +807,20 @@ fn sequential_read_budget() {
         } else {
             assert!(err.is_none(), "read {i} at {off}: {err:?}");
         }
-        assert_eq!(buf, data[off as usize..off as usize + 100], "read {i} at {off}: wrong bytes");
+        assert_eq!(
+            buf,
+            data[off as usize..off as usize + 100],
+            "read {i} at {off}: wrong bytes"
+        );
     }
 
     let stats = stats_of(&*f).expect("StatsOf returned ok=false");
     let limit = (data.len() as i64 + WINDOW - 1) / WINDOW + 2;
-    assert!(stats.requests >= 2, "requests = {}, want more than the Open request", stats.requests);
+    assert!(
+        stats.requests >= 2,
+        "requests = {}, want more than the Open request",
+        stats.requests
+    );
     assert!(
         stats.requests <= limit,
         "requests = {}, want at most {limit} (ceil({}/{WINDOW})+2)",
@@ -704,11 +843,27 @@ fn large_read_bypasses_window() {
     let off = 5000i64;
     let mut buf = vec![0u8; 4096];
     let (n, err) = f.read_at(&mut buf, off);
-    assert!(err.is_none() && n == buf.len(), "ReadAt = {n}, {err:?}; want {}, nil", buf.len());
-    assert_eq!(buf, data[off as usize..off as usize + buf.len()], "large read returned wrong bytes");
-    assert_eq!(srv.count() - before, 1, "large read made wrong number of requests, want exactly 1");
+    assert!(
+        err.is_none() && n == buf.len(),
+        "ReadAt = {n}, {err:?}; want {}, nil",
+        buf.len()
+    );
+    assert_eq!(
+        buf,
+        data[off as usize..off as usize + buf.len()],
+        "large read returned wrong bytes"
+    );
+    assert_eq!(
+        srv.count() - before,
+        1,
+        "large read made wrong number of requests, want exactly 1"
+    );
     let ranges = srv.ranges_seen();
-    assert_eq!(ranges.last().unwrap(), "bytes=5000-9095", "large read range");
+    assert_eq!(
+        ranges.last().unwrap(),
+        "bytes=5000-9095",
+        "large read range"
+    );
 }
 
 #[test]
@@ -717,7 +872,9 @@ fn read_at_bad_content_range() {
     let cases: [(&str, Setup); 3] = [
         ("start mismatch", |f| f.set_bad_start(true)),
         ("end does not cover", |f| f.set_short_range(true)),
-        ("start shifted back, length consistent", |f| f.set_shift_back(true)),
+        ("start shifted back, length consistent", |f| {
+            f.set_shift_back(true)
+        }),
     ];
     for (name, setup) in cases {
         let fk = Fake::new(|s| {
@@ -727,9 +884,12 @@ fn read_at_bad_content_range() {
         let srv = fk.server();
         let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
         setup(&fk);
-        let (n, err) = f.read_at(&mut vec![0u8; 100], 5000);
+        let (n, err) = f.read_at(&mut [0u8; 100], 5000);
         let err = err.unwrap_or_else(|| panic!("{name}: ReadAt = {n}, nil; want an error"));
-        assert!(!contains_secret(&err), "{name}: error leaks the token: {err}");
+        assert!(
+            !contains_secret(&err),
+            "{name}: error leaks the token: {err}"
+        );
     }
 }
 
@@ -742,9 +902,12 @@ fn read_at_truncated_body() {
     let srv = fk.server();
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
     srv.set_truncate(10);
-    let (n, err) = f.read_at(&mut vec![0u8; 100], 5000);
+    let (n, err) = f.read_at(&mut [0u8; 100], 5000);
     let err = err.unwrap_or_else(|| panic!("ReadAt = {n}, nil; want io.ErrUnexpectedEOF"));
-    assert!(err.is(&ERR_UNEXPECTED_EOF), "ReadAt = {n}, {err}; want io.ErrUnexpectedEOF");
+    assert!(
+        err.is(&ERR_UNEXPECTED_EOF),
+        "ReadAt = {n}, {err}; want io.ErrUnexpectedEOF"
+    );
     assert!(!contains_secret(&err), "error leaks the token: {err}");
 }
 
@@ -760,8 +923,11 @@ fn read_at_short_body_consistent_length() {
     let srv = fk.server();
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
     srv.set_short_body(10);
-    let (n, err) = f.read_at(&mut vec![0u8; 100], 5000);
-    assert!(err.as_ref().is_some_and(|e| e.is(&ERR_UNEXPECTED_EOF)), "ReadAt = {n}, {err:?}; want io.ErrUnexpectedEOF");
+    let (n, err) = f.read_at(&mut [0u8; 100], 5000);
+    assert!(
+        err.as_ref().is_some_and(|e| e.is(&ERR_UNEXPECTED_EOF)),
+        "ReadAt = {n}, {err:?}; want io.ErrUnexpectedEOF"
+    );
 }
 
 #[test]
@@ -773,9 +939,12 @@ fn read_at_range_unsupported() {
     let srv = fk.server();
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
     srv.set_ignore_range(true);
-    let (_, err) = f.read_at(&mut vec![0u8; 100], 5000);
+    let (_, err) = f.read_at(&mut [0u8; 100], 5000);
     let err = err.expect("ReadAt error");
-    assert!(err.is(&ERR_RANGE_UNSUPPORTED), "ReadAt error = {err}, want ErrRangeUnsupported");
+    assert!(
+        err.is(&ERR_RANGE_UNSUPPORTED),
+        "ReadAt error = {err}, want ErrRangeUnsupported"
+    );
     assert!(!contains_secret(&err), "error leaks the token: {err}");
 }
 
@@ -789,7 +958,7 @@ fn if_match_and_changed() {
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
 
     // A fetch after Open must carry the ETag from the first response.
-    let (_, err) = f.read_at(&mut vec![0u8; 10], 5000);
+    let (_, err) = f.read_at(&mut [0u8; 10], 5000);
     assert!(err.is_none(), "first uncached read: {err:?}");
     let seen = srv.if_match_seen();
     assert!(
@@ -799,10 +968,133 @@ fn if_match_and_changed() {
 
     // Replace the object: the server answers 412 to If-Match.
     srv.set_etag("\"v2\"");
-    let (n, err) = f.read_at(&mut vec![0u8; 100], 8000);
+    let (n, err) = f.read_at(&mut [0u8; 100], 8000);
     let err = err.unwrap_or_else(|| panic!("ReadAt = {n}, nil; want ErrChanged"));
     assert!(err.is(&ERR_CHANGED), "ReadAt = {n}, {err}; want ErrChanged");
     assert!(!contains_secret(&err), "error leaks the token: {err}");
+}
+
+/// The raw HTTP/1.1 fallback keeps httpfile's range and validator semantics:
+/// the target is not representable by the URL crate (literal dot segments),
+/// yet the first request is the ranged GET and a later read carries the strong
+/// ETag from Open as If-Match.
+#[test]
+fn raw_path_reads_ranges_and_forwards_the_validator() {
+    let fk = Fake::new(|s| {
+        s.data = test_data(10000);
+        s.etag = "\"v1\"".into();
+    });
+    let srv = fk.server();
+    let url = format!("{}/a/../movie.mp4?token=SECRET", srv.url());
+    let f = must_open(&url, None, &[with_window(64)]);
+    assert_eq!(f.size(), 10000);
+    assert_eq!(srv.ranges_seen(), vec!["bytes=0-63"]);
+
+    let (n, err) = f.read_at(&mut [0u8; 10], 5000);
+    assert_eq!(n, 10);
+    assert!(err.is_none(), "raw-path read: {err:?}");
+    let ranges = srv.ranges_seen();
+    assert_eq!(ranges[1], "bytes=5000-5063", "ranges = {ranges:?}");
+    let validators = srv.if_match_seen();
+    assert_eq!(validators[0], "", "Open has no validator yet");
+    assert_eq!(validators[1], "\"v1\"", "validators = {validators:?}");
+}
+
+/// A hostile `Content-Range` whose range length is `math.MaxInt64` overflows
+/// `want + 1` in both implementations. Go's `io.LimitReader` receives the
+/// wrapped negative limit, reads nothing, so `readExact` sees a short body and
+/// returns `io.ErrUnexpectedEOF`; the connection is closed without draining the
+/// 16 MiB the server offers. Both transports share `readExact`, so both routes
+/// are pinned, and the server's write counter proves the stream was not read.
+#[test]
+fn hostile_content_range_is_bounded_on_both_routes() {
+    const BODY: usize = 16 << 20;
+    for (name, target) in [("reqwest", "/movie.mp4"), ("raw", "/a/../movie.mp4")] {
+        let written = Fake::new(|_| {});
+        let body = test_data(BODY);
+        let handler_body = body.clone();
+        let counter = written.clone();
+        let srv = TestServer::start(Arc::new(move |_: &Req| {
+            Some(Resp {
+                status: 206,
+                headers: vec![(
+                    "Content-Range".to_string(),
+                    "bytes 0-9223372036854775806/9223372036854775807".to_string(),
+                )],
+                body: handler_body.clone(),
+                declared_len: Some(handler_body.len()),
+                written_to: Some(counter.clone()),
+                ..Default::default()
+            })
+        }));
+        let url = format!("{}{}?token=SECRET", srv.url, target);
+        let err = match open(&bg(), &url, None, &[with_window(64)]) {
+            Ok(_) => panic!("{name}: hostile Content-Range opened successfully"),
+            Err(e) => e,
+        };
+        assert!(
+            err.is(&ERR_UNEXPECTED_EOF),
+            "{name}: Open error = {err}, want io.ErrUnexpectedEOF"
+        );
+        assert!(
+            !contains_secret(&err),
+            "{name}: error leaks the token: {err}"
+        );
+        // The client must not read the body: the server's write of 16 MiB onto
+        // a connection nobody drains cannot finish.
+        std::thread::sleep(Duration::from_millis(150));
+        let written = written.written_bytes() as usize;
+        assert!(
+            written < BODY / 2,
+            "{name}: read {written} of {BODY} body bytes before failing"
+        );
+    }
+}
+
+/// A cancelled Context releases a dial that is still resolving/connecting and
+/// reports the context error, not a transport or short-body one.
+#[test]
+fn raw_dial_releases_on_context_cancel() {
+    let (ctx, cancel) = Context::background().with_cancel();
+    std::thread::spawn(move || {
+        std::thread::sleep(Duration::from_millis(100));
+        cancel.cancel();
+    });
+    let dialer = Dialer::for_test(
+        |_, _| Ok(vec!["127.0.0.1:9".parse().expect("addr")]),
+        |_| {
+            Box::pin(async {
+                tokio::time::sleep(Duration::from_secs(5)).await;
+                Err(std::io::Error::new(
+                    std::io::ErrorKind::ConnectionRefused,
+                    "connect was not reached",
+                ))
+            })
+        },
+        Duration::from_secs(30),
+    );
+    let _guard = TestDialer::install("raw-dial-cancel.test", dialer);
+
+    let started = Instant::now();
+    let err = match open(
+        &ctx,
+        "http://raw-dial-cancel.test/a/../movie.mp4",
+        None,
+        &[with_window(64)],
+    ) {
+        Ok(_) => panic!("a cancelled open succeeded"),
+        Err(e) => e,
+    };
+    assert!(
+        err.is(&CONTEXT_CANCELED),
+        "Open error = {err}, want context.Canceled"
+    );
+    let bound = vod_test_support::prompt_bound(Duration::from_millis(100));
+    assert!(
+        started.elapsed() < bound,
+        "Open took {:?} after the cancel, past {bound:?}",
+        started.elapsed()
+    );
 }
 
 /// A weak ETag cannot be used with If-Match (strong comparison), so Open must not
@@ -815,7 +1107,7 @@ fn weak_etag_is_not_sent_as_if_match() {
     });
     let srv = fk.server();
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
-    let (_, err) = f.read_at(&mut vec![0u8; 10], 5000);
+    let (_, err) = f.read_at(&mut [0u8; 10], 5000);
     assert!(err.is_none(), "uncached read with a weak ETag: {err:?}");
     for v in srv.if_match_seen() {
         assert!(v.is_empty(), "If-Match {v:?} sent for a weak ETag");
@@ -829,7 +1121,7 @@ fn total_change_without_etag() {
     let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
     assert_eq!(f.version(), "size:10000", "Version");
     srv.set_change_total(20000);
-    let (n, err) = f.read_at(&mut vec![0u8; 100], 5000);
+    let (n, err) = f.read_at(&mut [0u8; 100], 5000);
     let err = err.unwrap_or_else(|| panic!("ReadAt = {n}, nil; want ErrChanged"));
     assert!(err.is(&ERR_CHANGED), "ReadAt = {n}, {err}; want ErrChanged");
     assert!(!contains_secret(&err), "error leaks the token: {err}");
@@ -843,7 +1135,11 @@ fn concurrent_read_at() {
         s.etag = "\"c\"".into();
     });
     let srv = fk.server();
-    let f: Arc<dyn File> = Arc::from(must_open(&secret_url(srv.url()), None, &[with_window(4096)]));
+    let f: Arc<dyn File> = Arc::from(must_open(
+        &secret_url(srv.url()),
+        None,
+        &[with_window(4096)],
+    ));
 
     const GOROUTINES: usize = 16;
     const READS_EACH: usize = 100;
@@ -879,9 +1175,13 @@ fn context_cancel_after_cancel() {
     let (ctx, cancel) = bg().with_cancel();
     let f = open(&ctx, &secret_url(srv.url()), None, &[with_window(64)]).expect("Open");
     cancel.cancel();
-    let (n, err) = f.read_at(&mut vec![0u8; 100], 5000);
-    let err = err.unwrap_or_else(|| panic!("ReadAt = {n}, nil; want an error wrapping context.Canceled"));
-    assert!(err.is(&CONTEXT_CANCELED), "ReadAt = {n}, {err}; want an error wrapping context.Canceled");
+    let (n, err) = f.read_at(&mut [0u8; 100], 5000);
+    let err =
+        err.unwrap_or_else(|| panic!("ReadAt = {n}, nil; want an error wrapping context.Canceled"));
+    assert!(
+        err.is(&CONTEXT_CANCELED),
+        "ReadAt = {n}, {err}; want an error wrapping context.Canceled"
+    );
     assert!(!contains_secret(&err), "error leaks the token: {err}");
     let _ = f.close();
 }
@@ -902,15 +1202,21 @@ fn context_cancel_in_flight() {
     let (errc_tx, errc_rx) = sync_channel(1);
     let f2 = f.clone();
     std::thread::spawn(move || {
-        let (_, err) = f2.read_at(&mut vec![0u8; 100], 5000);
+        let (_, err) = f2.read_at(&mut [0u8; 100], 5000);
         let _ = errc_tx.send(err);
     });
-    assert!(recv(&started_rx, 5), "read request never reached the server");
+    assert!(
+        recv(&started_rx, 5),
+        "read request never reached the server"
+    );
     cancel.cancel();
     match errc_rx.recv_timeout(Duration::from_secs(5)) {
         Ok(err) => {
             let err = err.expect("ReadAt error");
-            assert!(err.is(&CONTEXT_CANCELED), "ReadAt error = {err}, want context.Canceled");
+            assert!(
+                err.is(&CONTEXT_CANCELED),
+                "ReadAt error = {err}, want context.Canceled"
+            );
             assert!(!contains_secret(&err), "error leaks the token: {err}");
         }
         Err(_) => panic!("ReadAt did not return after context cancellation"),
@@ -930,7 +1236,10 @@ fn close_semantics() {
     f.close().expect("first Close");
     f.close().expect("second Close");
     let (n, err) = f.read_at(&mut [0u8; 1], 0);
-    assert!(n == 0 && err.as_ref().is_some_and(|e| e.is(&ERR_CLOSED)), "ReadAt after Close = {n}, {err:?}; want 0, os.ErrClosed");
+    assert!(
+        n == 0 && err.as_ref().is_some_and(|e| e.is(&ERR_CLOSED)),
+        "ReadAt after Close = {n}, {err:?}; want 0, os.ErrClosed"
+    );
     assert_eq!(f.size(), 1000, "Size after Close");
     assert!(!f.version().is_empty(), "Version after Close is empty");
 }
@@ -955,14 +1264,65 @@ fn redirect_followed() {
     let f = must_open(&secret_url(&srv.url), None, &[with_window(64)]);
     let mut buf = vec![0u8; 64];
     let (n, err) = f.read_at(&mut buf, 0);
-    assert!(err.is_none() && n == 64 && buf == data[..64], "ReadAt after redirect = {n}, {err:?}");
-    assert!(!f.version().contains("SECRET"), "Version leaks the token: {}", f.version());
+    assert!(
+        err.is_none() && n == 64 && buf == data[..64],
+        "ReadAt after redirect = {n}, {err:?}"
+    );
+    assert!(
+        !f.version().contains("SECRET"),
+        "Version leaks the token: {}",
+        f.version()
+    );
+}
+
+#[test]
+fn redirect_forwards_the_validator() {
+    let data = test_data(1000);
+    let fk = Fake::new(|s| {
+        s.data = data.clone();
+        s.etag = "\"v1\"".into();
+    });
+    let redirecting = Arc::new(AtomicBool::new(false));
+    let fk2 = fk.clone();
+    let flag = redirecting.clone();
+    let srv = TestServer::start(Arc::new(move |r: &Req| {
+        if flag.load(Ordering::SeqCst) && r.path.starts_with("/movie.mp4") {
+            let mut resp = Resp::status(302);
+            resp.header("Location", "/final?token=SECRET");
+            return Some(resp);
+        }
+        fk2.serve(r)
+    }));
+
+    // A window smaller than the read makes the second ReadAt issue a fresh
+    // ranged GET, after Open has cached the ETag.
+    let f = must_open(&secret_url(&srv.url), None, &[with_window(10)]);
+    redirecting.store(true, Ordering::SeqCst);
+    let mut buf = vec![0u8; 64];
+    let (n, err) = f.read_at(&mut buf, 500);
+    assert!(
+        err.is_none() && n == 64 && buf == data[500..564],
+        "ReadAt after redirect = {n}, {err:?}"
+    );
+    assert_eq!(
+        fk.if_match_seen(),
+        vec!["".to_string(), "\"v1\"".to_string()],
+        "the redirected GET must carry Open's strong ETag as If-Match"
+    );
+    assert_eq!(
+        fk.ranges_seen(),
+        vec!["bytes=0-9".to_string(), "bytes=500-563".to_string()],
+        "Range must be rebuilt for the redirected GET"
+    );
 }
 
 fn assert_error_redacted(r: Result<()>, server_url: &str) {
     let err = r.expect_err("operation succeeded, want an error");
     for secret in ["SECRET", "token=", server_url] {
-        assert!(!err.to_string().contains(secret), "error {err} leaks {secret:?}");
+        assert!(
+            !err.to_string().contains(secret),
+            "error {err} leaks {secret:?}"
+        );
     }
 }
 
@@ -1007,7 +1367,11 @@ fn redaction() {
         drop(ln);
         let client = HttpClient::with_timeout(Duration::from_secs(1));
         assert_error_redacted(
-            open_err(&format!("http://{addr}/movie.mp4?token=SECRET"), &bg(), Some(&client)),
+            open_err(
+                &format!("http://{addr}/movie.mp4?token=SECRET"),
+                &bg(),
+                Some(&client),
+            ),
             &addr,
         );
     }
@@ -1021,8 +1385,14 @@ fn redaction() {
         });
         let srv = fk.server();
         let client = HttpClient::with_timeout(Duration::from_millis(50));
-        assert_error_redacted(open_err(&secret_url(srv.url()), &bg(), Some(&client)), srv.url());
-        assert!(recv(&done_rx, 5), "handler did not stop after the client timed out");
+        assert_error_redacted(
+            open_err(&secret_url(srv.url()), &bg(), Some(&client)),
+            srv.url(),
+        );
+        assert!(
+            recv(&done_rx, 5),
+            "handler did not stop after the client timed out"
+        );
     }
     // cancel
     {
@@ -1041,7 +1411,7 @@ fn redaction() {
         let srv = fk.server();
         let f = must_open(&secret_url(srv.url()), None, &[with_window(64)]);
         srv.set_etag("\"r2\"");
-        let (_, err) = f.read_at(&mut vec![0u8; 100], 3000);
+        let (_, err) = f.read_at(&mut [0u8; 100], 3000);
         assert_error_redacted(err.map_or(Ok(()), Err), srv.url());
     }
     // redirect to 404
@@ -1065,10 +1435,14 @@ fn redaction() {
             s.status = 404;
         });
         let srv = fk.server();
-        let raw = srv.url().replacen("http://", "http://user-u7:pass-p9@", 1) + "/movie.mp4?token=SECRET";
+        let raw =
+            srv.url().replacen("http://", "http://user-u7:pass-p9@", 1) + "/movie.mp4?token=SECRET";
         let err = open_err(&raw, &bg(), None).expect_err("Open succeeded, want an error");
         for secret in ["SECRET", "token=", "user-u7", "pass-p9"] {
-            assert!(!err.to_string().contains(secret), "error {err} leaks {secret:?}");
+            assert!(
+                !err.to_string().contains(secret),
+                "error {err} leaks {secret:?}"
+            );
         }
     }
 }
@@ -1079,7 +1453,7 @@ struct UrlSource {
 }
 
 impl Source for UrlSource {
-    fn open(&self, ctx: &Context, _id: &str) -> Result<Box<dyn File>> {
+    fn open(&self, ctx: &Context, _id: &crate::source::Id) -> Result<Box<dyn File>> {
         open(ctx, &self.raw_url, None, &[])
     }
 }
@@ -1093,14 +1467,24 @@ fn works_with_source_and_counting_source() {
     });
     let srv = fk.server();
 
-    let cs = CountingSource::new(Arc::new(UrlSource { raw_url: secret_url(srv.url()) }));
-    let f = cs.open(&bg(), "any-id").expect("Open through CountingSource");
+    let cs = CountingSource::new(Arc::new(UrlSource {
+        raw_url: secret_url(srv.url()),
+    }));
+    let f = cs
+        .open(&bg(), &"any-id".into())
+        .expect("Open through CountingSource");
 
-    assert!(stats_of(&*f).is_none(), "StatsOf succeeded on a wrapped file, want ok=false");
+    assert!(
+        stats_of(&*f).is_none(),
+        "StatsOf succeeded on a wrapped file, want ok=false"
+    );
 
     let mut buf = vec![0u8; 100];
     let (n, err) = f.read_at(&mut buf, 700);
-    assert!(err.is_none() && n == 100 && buf == data[700..800], "ReadAt = {n}, {err:?}");
+    assert!(
+        err.is_none() && n == 100 && buf == data[700..800],
+        "ReadAt = {n}, {err:?}"
+    );
     assert_eq!(cs.open_calls(), 1, "OpenCalls");
     assert_eq!(cs.read_at_calls(), 1, "ReadAtCalls");
     assert_eq!(cs.bytes_read(), 100, "BytesRead");
@@ -1134,7 +1518,10 @@ fn stats_of_non_package_file() {
     let fk = Fake::new(|s| s.data = test_data(10));
     let srv = fk.server();
     let f = NotOurFile(must_open(&secret_url(srv.url()), None, &[]));
-    assert!(stats_of(&f).is_none(), "StatsOf(foreign file) ok = true, want false");
+    assert!(
+        stats_of(&f).is_none(),
+        "StatsOf(foreign file) ok = true, want false"
+    );
 }
 
 #[test]

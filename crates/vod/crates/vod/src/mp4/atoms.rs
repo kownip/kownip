@@ -106,7 +106,6 @@ macro_rules! bad_data {
         )
     };
 }
-pub(crate) use bad_data;
 
 /// bounds every frame-table allocation loop, mirroring
 /// media_parse_params_t.max_frame_count. The reference's own STTS test trips at

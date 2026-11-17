@@ -1,0 +1,287 @@
+//! Request-time track preparation.
+use crate::{error::Result, media};
+
+/// Rescale frame boundaries through a running DTS, matching the Go engine.
+pub fn rescale_track(track: &mut media::Track, new_timescale: u32, pts_delay: u32) -> Result<()> {
+    let cur = track.media_info.timescale;
+    let mut dts = track.first_frame_time_offset;
+    let mut scaled_dts = media::rescale_time(dts, cur, new_timescale);
+    let clip_start = scaled_dts;
+    track.first_frame_time_offset = scaled_dts;
+    track.total_frames_duration = 0;
+    for frame in &mut track.frames {
+        let pts = dts.wrapping_add(frame.pts_delay as u64);
+        let scaled_pts = media::rescale_time(pts, cur, new_timescale);
+        frame.pts_delay = scaled_pts
+            .wrapping_sub(scaled_dts)
+            .wrapping_add(pts_delay as u64) as u32;
+        dts = dts.wrapping_add(frame.duration as u64);
+        let next = media::rescale_time(dts, cur, new_timescale);
+        frame.duration = next.wrapping_sub(scaled_dts) as u32;
+        scaled_dts = next;
+    }
+    track.total_frames_duration = scaled_dts.wrapping_sub(clip_start);
+    let info = &mut track.media_info;
+    info.duration = media::rescale_time(info.duration, cur, new_timescale);
+    info.full_duration = media::rescale_time(info.full_duration, cur, new_timescale);
+    if info.full_duration == 0 {
+        return Err(super::not_found("full duration is zero following rescale"));
+    }
+    if info.media_type == media::MediaType::Video {
+        if info.min_frame_duration != 0 {
+            info.min_frame_duration =
+                (media::rescale_time(info.min_frame_duration as u64, cur, new_timescale) as u32)
+                    .max(1);
+        }
+        if let Some(video) = info.video.as_mut() {
+            video.initial_pts_delay =
+                media::rescale_time(video.initial_pts_delay as u64, cur, new_timescale) as u32;
+        }
+    }
+    info.timescale = new_timescale;
+    info.frames_timescale = new_timescale;
+    Ok(())
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    #[test]
+    fn rescaling_partitions_fractional_frame_durations() {
+        let mut track = media::Track::default();
+        track.media_info.timescale = 3;
+        track.media_info.full_duration = 3;
+        track.media_info.duration = 3;
+        track.media_info.min_frame_duration = 1;
+        track.frames = vec![
+            media::Frame {
+                duration: 1,
+                ..Default::default()
+            };
+            3
+        ];
+        rescale_track(&mut track, 1000, 0).unwrap();
+        assert_eq!(
+            track.frames.iter().map(|f| f.duration).collect::<Vec<_>>(),
+            [333, 334, 333]
+        );
+        assert_eq!(track.total_frames_duration, 1000);
+        assert_eq!(track.media_info.full_duration, 1000);
+        assert_eq!(track.media_info.min_frame_duration, 333);
+    }
+}
+
+/// Select tracks for a request before applying output timescale and codec names.
+pub fn request_tracks(
+    route: &super::Route,
+    format: media::FormatId,
+    tracks: &[media::Track],
+    subtitle_docs: &std::collections::HashMap<usize, crate::subtitles::Doc>,
+) -> Result<Vec<media::Track>> {
+    let Some(tokens) = route.tokens.as_ref() else {
+        return Err(super::bad_request("no matching streams were found"));
+    };
+    let mut out = Vec::new();
+    let mut codec_matched = false;
+    for (i, track) in tracks.iter().enumerate() {
+        let mt = track.media_info.media_type.0 as usize;
+        if mt >= media::MEDIA_TYPE_COUNT {
+            continue;
+        }
+        let embedded = (format == media::FormatId::MP4 || format == media::FormatId::MKV)
+            && track.media_info.media_type == media::MediaType::Subtitle;
+        if embedded {
+            if !embedded_subtitle_route_allows(route)
+                || !subtitle_docs.contains_key(&i)
+                || !media::codec_in_mask(media::CodecId::WebVTT, route.desc.codecs_mask)
+                || !media::track_mask_is_bit_set(&tokens.tracks.masks[mt], track.index)
+            {
+                continue;
+            }
+            codec_matched = true;
+            out.push(track.clone());
+            continue;
+        }
+        if !media::codec_in_mask(track.media_info.codec_id, route.desc.codecs_mask) {
+            continue;
+        }
+        codec_matched = true;
+        if track.media_info.media_type != media::MediaType::Subtitle
+            && !media::track_mask_is_bit_set(&tokens.tracks.masks[mt], track.index)
+        {
+            continue;
+        }
+        out.push(track.clone());
+    }
+    if out.is_empty() {
+        let (code, message) = if route.desc.class == super::RequestClass::Segment {
+            (
+                404,
+                "no matching streams were found, probably invalid segment index",
+            )
+        } else {
+            (400, "no matching streams were found")
+        };
+        return Err(if !codec_matched {
+            super::unsupported_codec_error(code, message)
+        } else if code == 404 {
+            super::not_found(message)
+        } else {
+            super::bad_request(message)
+        });
+    }
+    if route.desc.flags & super::REQ_FLAG_SINGLE_TRACK != 0 && out.len() != 1 {
+        return Err(super::bad_request(format!(
+            "got {} streams while only a single stream is supported",
+            out.len()
+        )));
+    }
+    if route.desc.flags & super::REQ_FLAG_SINGLE_TRACK_PER_MEDIA_TYPE != 0 {
+        let mut count = [0; media::MEDIA_TYPE_COUNT];
+        for track in &out {
+            count[track.media_info.media_type.0 as usize] += 1;
+        }
+        if count[0] > 1 || count[1] > 1 {
+            return Err(super::bad_request(format!(
+                "one stream at most per media type is allowed video={} audio={}",
+                count[0], count[1]
+            )));
+        }
+        if count[2] > 0 && out.len() != 1 {
+            return Err(super::bad_request(
+                "cannot mix a subtitle track with other track types",
+            ));
+        }
+    }
+    Ok(out)
+}
+
+fn embedded_subtitle_route_allows(route: &super::Route) -> bool {
+    match route.kind {
+        super::Kind::HlsMaster
+        | super::Kind::DashManifest
+        | super::Kind::HlsVtt
+        | super::Kind::DashVtt => true,
+        super::Kind::HlsIndex => route.tokens.as_ref().is_some_and(|t| {
+            t.tracks.masks[..2]
+                .iter()
+                .all(|mask| mask.iter().all(|&word| word == 0))
+        }),
+        _ => false,
+    }
+}
+
+/// Select and prepare tracks without changing the cached source tables.
+pub fn serve_tracks(
+    route: &super::Route,
+    format: media::FormatId,
+    tracks: &[media::Track],
+    subtitle_docs: &std::collections::HashMap<usize, crate::subtitles::Doc>,
+) -> Result<Vec<media::Track>> {
+    let mut out = request_tracks(route, format, tracks, subtitle_docs)?;
+    if let Some(tokens) = &route.tokens {
+        for (number, kind, name) in [
+            (
+                tokens.tracks.default_audio,
+                media::MediaType::Audio,
+                "audio",
+            ),
+            (
+                tokens.tracks.default_subtitle,
+                media::MediaType::Subtitle,
+                "subtitle",
+            ),
+        ] {
+            if number > 0
+                && !out.iter().any(|t| {
+                    t.media_info.media_type == kind && u64::from(t.index) + 1 == u64::from(number)
+                })
+            {
+                return Err(super::bad_request(format!(
+                    "default {name} track {number} does not exist"
+                )));
+            }
+        }
+    }
+    for track in &mut out {
+        track.media_info.codec_name = crate::codec::codec_name(&track.media_info, None);
+        if track.media_info.media_type != media::MediaType::Subtitle
+            && !track.media_info.tags.lang_str.0.is_empty()
+        {
+            let raw = String::from_utf8_lossy(&track.media_info.tags.lang_str.0);
+            let (language, default_label) = super::resolve_language(&raw, "");
+            track.media_info.tags.lang_str = language.into();
+            if track.media_info.tags.label.0.is_empty() {
+                track.media_info.tags.label = default_label.into();
+            }
+        }
+        rescale_track(track, route.desc.timescale, 0)?;
+    }
+    Ok(out)
+}
+
+#[cfg(test)]
+mod selection_tests {
+    use super::*;
+    #[test]
+    fn filters_tracks_and_distinguishes_missing_codec_from_missing_index() {
+        let route = super::super::parse_route("/hls/file/seg-1-v1.ts").unwrap();
+        let mut video = media::Track::default();
+        video.media_info.codec_id = media::CodecId::AVC;
+        video.media_info.timescale = 1000;
+        video.media_info.full_duration = 2000;
+        video.media_info.duration = 2000;
+        let docs = std::collections::HashMap::new();
+        assert_eq!(
+            request_tracks(&route, media::FormatId::MP4, &[video.clone()], &docs)
+                .unwrap()
+                .len(),
+            1
+        );
+        video.index = 1;
+        let error =
+            request_tracks(&route, media::FormatId::MP4, &[video.clone()], &docs).unwrap_err();
+        assert_eq!(super::super::status_code(&error), 404);
+        assert!(!error.is(&crate::verr::ERR_UNSUPPORTED_CODEC));
+        video.media_info.codec_id = media::CodecId::VP9;
+        let error = request_tracks(&route, media::FormatId::MP4, &[video], &docs).unwrap_err();
+        assert!(error.is(&crate::verr::ERR_UNSUPPORTED_CODEC));
+    }
+}
+
+/// Duration of the selected frame tables, used for their manifests and init segments.
+pub fn track_set_duration_millis(tracks: &[media::Track]) -> u64 {
+    tracks
+        .iter()
+        .map(|t| media::rescale_time(t.total_frames_duration, t.media_info.timescale, 1000))
+        .max()
+        .unwrap_or(0)
+}
+
+/// Synthesize the single-clip timeline used by local-file manifests.
+pub fn clip_timing(duration_millis: u64) -> media::ClipTiming {
+    let total = duration_millis as u32;
+    media::ClipTiming {
+        durations: vec![total],
+        times: vec![0],
+        original_times: vec![0],
+        segment_base_time: 0,
+        total_duration: total as u64,
+        first_time: 0,
+        ..Default::default()
+    }
+}
+
+pub fn manifest_durations(
+    conf: &crate::segment::Conf,
+    duration_millis: u64,
+) -> Result<crate::segment::SegmentDurations> {
+    crate::segment::estimate_for_set(
+        conf,
+        clip_timing(duration_millis),
+        false,
+        0,
+        crate::segment::SequenceInfo::default(),
+        0,
+    )
+}

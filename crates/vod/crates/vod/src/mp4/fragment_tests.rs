@@ -16,8 +16,8 @@ fn multi_track_skips_empty_traf() {
         ..Default::default()
     };
     for (vf, af, track, bytes) in [
-        (vec![], vec![audio.clone()], 2u32, 16u64),
-        (vec![video.clone()], vec![], 1, 32),
+        (vec![], vec![audio], 2u32, 16u64),
+        (vec![video], vec![], 1, 32),
     ] {
         let p = FragmentParams {
             segment_index: 4,

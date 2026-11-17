@@ -184,6 +184,9 @@ pub fn start_end_ranges_no_discontinuity(
     let mut ranges = Vec::new();
     let mut rel_start = start.wrapping_sub(clip_time);
     let mut rel_end = end.wrapping_sub(clip_time);
+    // The index walks the duration and original-time tables together, as Go's
+    // `for i := min; i <= max; i++` does.
+    #[allow(clippy::needless_range_loop)]
     for i in min..=max {
         let e = if i >= max {
             rel_end
@@ -279,11 +282,7 @@ fn finish_discontinuity_range(
 ) -> Result<ClipRangesResult, Error> {
     let count = p.timing.durations.len();
     let duration = p.timing.durations[i] as u64;
-    start = if start <= clip_offset {
-        0
-    } else {
-        start - clip_offset
-    };
+    start = start.saturating_sub(clip_offset);
     if p.segment_index.wrapping_add(1) >= limit {
         if end > clip_offset.wrapping_add(duration) && i + 1 >= count && !p.allow_last_segment {
             return Err(ERR_BAD_REQUEST.clone());

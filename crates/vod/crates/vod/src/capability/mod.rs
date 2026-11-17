@@ -38,24 +38,36 @@ pub const SUBTITLE_WEBVTT: &str = "webvtt";
 /// packager, each in the documented order). Entries additionally sorts by
 /// codec name, so the matrix is stable regardless of map iteration.
 const TARGETS: [Target; 4] = [
-    Target { protocol: PROTOCOL_HLS, packager: PACKAGER_FMP4 },
-    Target { protocol: PROTOCOL_HLS, packager: PACKAGER_MPEGTS },
-    Target { protocol: PROTOCOL_DASH, packager: PACKAGER_FMP4 },
-    Target { protocol: PROTOCOL_DASH, packager: PACKAGER_WEBM },
+    Target {
+        protocol: PROTOCOL_HLS,
+        packager: PACKAGER_FMP4,
+    },
+    Target {
+        protocol: PROTOCOL_HLS,
+        packager: PACKAGER_MPEGTS,
+    },
+    Target {
+        protocol: PROTOCOL_DASH,
+        packager: PACKAGER_FMP4,
+    },
+    Target {
+        protocol: PROTOCOL_DASH,
+        packager: PACKAGER_WEBM,
+    },
 ];
 
 /// table is the confirmed Packager mapping. Codec names are MediaInfo
 /// CodecName values (internal/codec.TrackName), lower case.
 ///
-///	hls+fmp4   every codec in the HLS MP4 mask
-///	hls+mpegts the TS mask minus HEVC: /hls/ is AUTO and silently emits fMP4
-///	           for an HEVC first track, so mpegts cannot promise HEVC; FLAC is
-///	           excluded for the same reason (task A1 made FLAC force fMP4;
-///	           MPEG-TS cannot carry it, backlog G1/G4)
-///	dash+fmp4  the DASH MP4 mask, aligned with the MPD writer's codecInfoFor
-///	           (task A1 closed backlog G2/G3: MP3, DTS and FLAC audio are
-///	           served as audio/mp4; FLAC uses the shared fLaC+dfLa entry)
-///	dash+webm  the DASH WebM mask
+///    hls+fmp4   every codec in the HLS MP4 mask
+///    hls+mpegts the TS mask minus HEVC: /hls/ is AUTO and silently emits fMP4
+///               for an HEVC first track, so mpegts cannot promise HEVC; FLAC is
+///               excluded for the same reason (task A1 made FLAC force fMP4;
+///               MPEG-TS cannot carry it, backlog G1/G4)
+///    dash+fmp4  the DASH MP4 mask, aligned with the MPD writer's codecInfoFor
+///               (task A1 closed backlog G2/G3: MP3, DTS and FLAC audio are
+///               served as audio/mp4; FLAC uses the shared fLaC+dfLa entry)
+///    dash+webm  the DASH WebM mask
 ///
 /// WebVTT and the embedded text subtitle formats are listed for every target:
 /// HLS serves subtitles as side-file renditions (WebVTT per segment) and DASH
@@ -67,18 +79,61 @@ const TARGETS: [Target; 4] = [
 /// are never in the table.
 fn table(t: Target) -> Option<&'static [&'static str]> {
     const HLS_FMP4: &[&str] = &[
-        "h264", "hevc", "av1", "aac", "ac3", "eac3", "mp3", "dts", "flac", SUBTITLE_WEBVTT, "srt",
-        "ass", "ssa", "mov_text",
+        "h264",
+        "hevc",
+        "av1",
+        "aac",
+        "ac3",
+        "eac3",
+        "mp3",
+        "dts",
+        "flac",
+        SUBTITLE_WEBVTT,
+        "srt",
+        "ass",
+        "ssa",
+        "mov_text",
     ];
     const HLS_MPEGTS: &[&str] = &[
-        "h264", "aac", "ac3", "eac3", "mp3", "dts", SUBTITLE_WEBVTT, "srt", "ass", "ssa", "mov_text",
+        "h264",
+        "aac",
+        "ac3",
+        "eac3",
+        "mp3",
+        "dts",
+        SUBTITLE_WEBVTT,
+        "srt",
+        "ass",
+        "ssa",
+        "mov_text",
     ];
     const DASH_FMP4: &[&str] = &[
-        "h264", "hevc", "aac", "ac3", "eac3", "mp3", "dts", "flac", SUBTITLE_WEBVTT, "srt", "ass",
-        "ssa", "mov_text",
+        "h264",
+        "hevc",
+        "aac",
+        "ac3",
+        "eac3",
+        "mp3",
+        "dts",
+        "flac",
+        SUBTITLE_WEBVTT,
+        "srt",
+        "ass",
+        "ssa",
+        "mov_text",
     ];
-    const DASH_WEBM: &[&str] =
-        &["vp8", "vp9", "av1", "vorbis", "opus", SUBTITLE_WEBVTT, "srt", "ass", "ssa", "mov_text"];
+    const DASH_WEBM: &[&str] = &[
+        "vp8",
+        "vp9",
+        "av1",
+        "vorbis",
+        "opus",
+        SUBTITLE_WEBVTT,
+        "srt",
+        "ass",
+        "ssa",
+        "mov_text",
+    ];
     match (t.protocol.0, t.packager.0) {
         ("hls", "fmp4") => Some(HLS_FMP4),
         ("hls", "mpegts") => Some(HLS_MPEGTS),
@@ -148,7 +203,10 @@ pub fn entries() -> Vec<Entry> {
         let mut codecs: Vec<&'static str> = table(t).unwrap().to_vec();
         codecs.sort();
         for c in codecs {
-            out.push(Entry { target: t, codec: c });
+            out.push(Entry {
+                target: t,
+                codec: c,
+            });
         }
     }
     // Stable sort (hazard H3): Go's sort.Slice is not stable, but the keys are
@@ -183,7 +241,7 @@ pub fn image_based_subtitle(name: &str) -> bool {
 }
 
 fn contains(list: &[&str], s: &str) -> bool {
-    list.iter().any(|v| *v == s)
+    list.contains(&s)
 }
 
 #[cfg(test)]

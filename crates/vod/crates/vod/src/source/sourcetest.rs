@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicI64, Ordering};
 use std::sync::Arc;
 use std::time::Duration;
 
-use super::{File, Source};
+use super::{File, Id, Source};
 use crate::context::Context;
 use crate::error::{Error, Result, ERR_UNEXPECTED_EOF};
 use crate::gotime::Time;
@@ -44,7 +44,10 @@ pub struct CountingSource {
 
 impl CountingSource {
     pub fn new(src: Arc<dyn Source>) -> CountingSource {
-        CountingSource { src, c: Arc::new(Counters::default()) }
+        CountingSource {
+            src,
+            c: Arc::new(Counters::default()),
+        }
     }
 
     pub fn open_calls(&self) -> i64 {
@@ -68,10 +71,13 @@ impl CountingSource {
 }
 
 impl Source for CountingSource {
-    fn open(&self, ctx: &Context, id: &str) -> Result<Box<dyn File>> {
+    fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
         self.c.opens.fetch_add(1, Ordering::SeqCst);
         let f = self.src.open(ctx, id)?;
-        Ok(Box::new(CountingFile { file: f, c: self.c.clone() }))
+        Ok(Box::new(CountingFile {
+            file: f,
+            c: self.c.clone(),
+        }))
     }
 }
 
@@ -101,7 +107,11 @@ pub struct CloseTracker {
 
 impl CloseTracker {
     pub fn new(src: Arc<dyn Source>) -> CloseTracker {
-        CloseTracker { src, opens: Arc::default(), closes: Arc::default() }
+        CloseTracker {
+            src,
+            opens: Arc::default(),
+            closes: Arc::default(),
+        }
     }
 
     pub fn opens(&self) -> i64 {
@@ -114,10 +124,13 @@ impl CloseTracker {
 }
 
 impl Source for CloseTracker {
-    fn open(&self, ctx: &Context, id: &str) -> Result<Box<dyn File>> {
+    fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
         let f = self.src.open(ctx, id)?;
         self.opens.fetch_add(1, Ordering::SeqCst);
-        Ok(Box::new(CloseTrackFile { file: f, closes: self.closes.clone() }))
+        Ok(Box::new(CloseTrackFile {
+            file: f,
+            closes: self.closes.clone(),
+        }))
     }
 }
 
@@ -193,9 +206,13 @@ pub struct ShortReadSource {
 }
 
 impl Source for ShortReadSource {
-    fn open(&self, ctx: &Context, id: &str) -> Result<Box<dyn File>> {
+    fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
         let f = self.source.open(ctx, id)?;
-        Ok(Box::new(ShortReadFile { file: f, limit: self.limit, err: self.err.clone() }))
+        Ok(Box::new(ShortReadFile {
+            file: f,
+            limit: self.limit,
+            err: self.err.clone(),
+        }))
     }
 }
 
@@ -224,9 +241,12 @@ pub struct SlowSource {
 }
 
 impl Source for SlowSource {
-    fn open(&self, ctx: &Context, id: &str) -> Result<Box<dyn File>> {
+    fn open(&self, ctx: &Context, id: &Id) -> Result<Box<dyn File>> {
         let f = self.source.open(ctx, id)?;
-        Ok(Box::new(SlowFile { file: f, delay: self.delay }))
+        Ok(Box::new(SlowFile {
+            file: f,
+            delay: self.delay,
+        }))
     }
 }
 

@@ -464,9 +464,11 @@ mod byte_string_tests {
         let mut payload = vec![0; 24];
         payload[8..12].copy_from_slice(b"subt");
         payload.extend_from_slice(&[b'A', 0xff, 0]);
-        let mut atom = AtomInfo::default();
-        atom.present = true;
-        atom.payload_len = payload.len();
+        let atom = AtomInfo {
+            present: true,
+            payload_len: payload.len(),
+            ..Default::default()
+        };
         let mut parse = MetaParse::default();
         parse_hdlr(&mut parse, &payload, &atom).unwrap();
         assert_eq!(parse.info.tags.title.as_bytes(), &[b'A', 0xff]);

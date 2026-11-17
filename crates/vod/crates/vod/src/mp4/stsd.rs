@@ -103,17 +103,15 @@ fn skip_stsd_video(mp: &mut MetaParse, entry: &[u8], mut pos: usize) -> Result<u
     let depth = bits & 0x1F;
     let grey = bits & 0x20;
     pos += 70;
-    if depth == 2 || depth == 4 || depth == 8 {
-        if grey == 0 && color_table == 0 {
-            if pos + 8 > entry.len() {
-                return Err(bad_data!("stsd failed to skip audio/video data"));
-            }
-            let start = be32(&entry[pos..pos + 4]);
-            let end = be16(&entry[pos + 6..pos + 8]);
-            pos += 8;
-            if start <= 255 && end <= 255 && end >= start as u16 {
-                pos += (end - start as u16 + 1) as usize * 8; // palette entries
-            }
+    if (depth == 2 || depth == 4 || depth == 8) && grey == 0 && color_table == 0 {
+        if pos + 8 > entry.len() {
+            return Err(bad_data!("stsd failed to skip audio/video data"));
+        }
+        let start = be32(&entry[pos..pos + 4]);
+        let end = be16(&entry[pos + 6..pos + 8]);
+        pos += 8;
+        if start <= 255 && end <= 255 && end >= start as u16 {
+            pos += (end - start as u16 + 1) as usize * 8; // palette entries
         }
     }
     Ok(pos)

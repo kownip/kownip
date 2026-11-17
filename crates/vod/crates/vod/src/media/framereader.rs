@@ -41,7 +41,10 @@ pub struct SegmentWriter<'a> {
 impl<'a> SegmentWriter<'a> {
     /// A writer whose tail appends to `f`.
     pub fn with_tail(f: impl FnMut(&[u8]) -> Result<(), Error> + 'a) -> SegmentWriter<'a> {
-        SegmentWriter { write_head: None, write_tail: Some(Box::new(f)) }
+        SegmentWriter {
+            write_head: None,
+            write_tail: Some(Box::new(f)),
+        }
     }
 
     /// Writes to the tail end, or the head if the tail is unset.

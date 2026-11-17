@@ -42,8 +42,10 @@ pub struct Mp4aConfig {
 /// configuration. Truncation is VOD_BAD_DATA, matching the eof_reached check.
 pub fn parse_mp4a_config(data: &[u8]) -> Result<Mp4aConfig> {
     let mut r = BitReader::new(data);
-    let mut cfg = Mp4aConfig::default();
-    cfg.object_type = r.get(5) as u8;
+    let mut cfg = Mp4aConfig {
+        object_type: r.get(5) as u8,
+        ..Default::default()
+    };
     if cfg.object_type == 31 {
         // AOT_ESCAPE, codec_config.c:12
         cfg.object_type = (32 + r.get(6)) as u8;

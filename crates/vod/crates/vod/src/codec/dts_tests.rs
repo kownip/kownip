@@ -13,9 +13,9 @@ fn dts_test_header(sfreq: u32, rate: u32, amode: u32, nblks: u32, frame_size: u3
     let mut out = vec![0u8; 10];
     out[..4].copy_from_slice(&0x7ffe8001u32.to_be_bytes());
     let bits: [(u32, i32); 8] = [
-        (0, 1),  // frame type: normal
-        (31, 5), // samples deficit
-        (0, 1),  // CRC present
+        (0, 1),                     // frame type: normal
+        (31, 5),                    // samples deficit
+        (0, 1),                     // CRC present
         (nblks.wrapping_sub(1), 7), // sample blocks - 1
         (frame_size.wrapping_sub(1), 14),
         (amode, 6),
@@ -73,7 +73,7 @@ fn parse_dts_core_header_table() {
     for tc in cases {
         let mut frame = dts_test_header(tc.sfreq, tc.rate, tc.amode, 16, 1024);
         let pad = 1024 - frame.len();
-        frame.extend(std::iter::repeat(0u8).take(pad));
+        frame.extend(std::iter::repeat_n(0u8, pad));
         let h = parse_dts_core_header(&frame)
             .unwrap_or_else(|e| panic!("{}: ParseDTSCoreHeader: {e}", tc.name));
         assert_eq!(h.sample_rate, tc.want_rate, "{}: sample rate", tc.name);
@@ -124,7 +124,10 @@ fn parse_dts_core_header_errors() {
         ("reserved sfreq 5", dts_test_header(5, 15, 2, 16, 1024)),
         ("reserved sfreq 9", dts_test_header(9, 15, 2, 16, 1024)),
         ("reserved sfreq 10", dts_test_header(10, 15, 2, 16, 1024)),
-        ("frame size below minimum", dts_test_header(13, 15, 2, 1, 95)),
+        (
+            "frame size below minimum",
+            dts_test_header(13, 15, 2, 1, 95),
+        ),
         ("no sync word", vec![0u8; 32]),
     ];
     for (name, frame) in cases {

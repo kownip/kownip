@@ -16,8 +16,11 @@ use crate::media::{AudioInfo, VideoInfo};
 
 fn must_decode_hex(s: &str) -> Vec<u8> {
     let s: String = s.split_whitespace().collect();
-    assert!(s.len() % 2 == 0, "bad hex literal");
-    (0..s.len()).step_by(2).map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("bad hex literal")).collect()
+    assert!(s.len().is_multiple_of(2), "bad hex literal");
+    (0..s.len())
+        .step_by(2)
+        .map(|i| u8::from_str_radix(&s[i..i + 2], 16).expect("bad hex literal"))
+        .collect()
 }
 
 fn hex_encode(b: &[u8]) -> String {
@@ -26,11 +29,13 @@ fn hex_encode(b: &[u8]) -> String {
 
 /// The avcC payload of tests/corpus/files/avc_aac.mp4 (identical bytes in
 /// avc_ac3.mp4). ffprobe: h264 640x360, Constrained Baseline, level 30.
-const REAL_AVCC: &str = "0142c01effe100196742c01eda0280bfe5c044000003000400000300f03c58ba8001000468ce0fc8";
+const REAL_AVCC: &str =
+    "0142c01effe100196742c01eda0280bfe5c044000003000400000300f03c58ba8001000468ce0fc8";
 
 /// The esds payload of tests/corpus/files/avc_aac.mp4 (identical in
 /// hevc_aac.mp4). ffprobe audio: aac LC, 48000 Hz, 2 channels.
-const REAL_ESDS: &str = "000000000380808025000200048080801740150000000001f4590001f4590580808005119056e500068080800102";
+const REAL_ESDS: &str =
+    "000000000380808025000200048080801740150000000001f4590001f4590580808005119056e500068080800102";
 
 /// The dac3 payload of tests/corpus/files/avc_ac3.mp4. ffprobe audio: ac3,
 /// 48000 Hz, 1 channel.
@@ -70,7 +75,10 @@ fn parse_avcc_errors() {
         ("short", &[0x01, 0x42, 0xc0, 0x1e]),
         ("nocount", &[0x01, 0x42, 0xc0, 0x1e, 0xff]),
         ("lencut", &[0x01, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0x00]),
-        ("unitcut", &[0x01, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0x00, 0x19, 0x67]),
+        (
+            "unitcut",
+            &[0x01, 0x42, 0xc0, 0x1e, 0xff, 0xe1, 0x00, 0x19, 0x67],
+        ),
     ];
     for (name, data) in cases {
         assert!(parse_avcc(data).is_err(), "{name}: expected error, got nil");
@@ -118,32 +126,57 @@ fn parse_audio_specific_config_escapes() {
     // Bits: 00010 1111 000000001010110001000100 0010, padded to 5 bytes.
     let raw = [0x17, 0x80, 0x56, 0x22, 0x10];
     let cfg = parse_audio_specific_config(&raw).expect("explicit rate");
-    assert!(cfg.object_type == 2 && cfg.sample_rate == 44100 && cfg.channels == 2, "got {cfg:?}");
+    assert!(
+        cfg.object_type == 2 && cfg.sample_rate == 44100 && cfg.channels == 2,
+        "got {cfg:?}"
+    );
 }
 
 #[test]
 fn parse_audio_specific_config_errors() {
-    assert!(parse_audio_specific_config(&[]).is_err(), "empty: expected error");
-    assert!(parse_audio_specific_config(&[0x11]).is_err(), "truncated: expected error");
+    assert!(
+        parse_audio_specific_config(&[]).is_err(),
+        "empty: expected error"
+    );
+    assert!(
+        parse_audio_specific_config(&[0x11]).is_err(),
+        "truncated: expected error"
+    );
     // reserved sample-rate index 13: no defined rate.
-    assert!(parse_audio_specific_config(&[0x16, 0xA0]).is_err(), "reserved srate idx: expected error");
+    assert!(
+        parse_audio_specific_config(&[0x16, 0xA0]).is_err(),
+        "reserved srate idx: expected error"
+    );
 }
 
 #[test]
 fn parse_esds_errors() {
-    assert!(parse_esds(&[0, 0, 0]).is_err(), "short header: expected error");
-    assert!(parse_esds(&[0, 0, 0, 0]).is_err(), "no descriptor: expected error");
+    assert!(
+        parse_esds(&[0, 0, 0]).is_err(),
+        "short header: expected error"
+    );
+    assert!(
+        parse_esds(&[0, 0, 0, 0]).is_err(),
+        "no descriptor: expected error"
+    );
     // First tag is not ES (0x04 DecConfig straight away): the C skips 2 ID
     // bytes and continues (mp4_parser.c:2295-2298). Ported literally.
-    let payload = must_decode_hex("0000000004808080174015000000000001f4590001f4590580808005119056e500");
+    let payload =
+        must_decode_hex("0000000004808080174015000000000001f4590001f4590580808005119056e500");
     let (ot, asc, _) = parse_esds(&payload).expect("non-ES first tag");
-    assert!(ot == 0 && asc.is_none(), "non-ES first tag: got ot={ot:#x} asc={asc:?}, want fail-open zeros");
+    assert!(
+        ot == 0 && asc.is_none(),
+        "non-ES first tag: got ot={ot:#x} asc={asc:?}, want fail-open zeros"
+    );
     // DecSpecific length overruns the buffer: inflate the length varint's
     // final byte (payload offset 34).
     let mut bad = must_decode_hex(REAL_ESDS);
     let n = bad.len();
     bad[n - 12] = 0x7f;
-    assert!(parse_esds(&bad).is_err(), "oversize DecSpecific: expected error");
+    assert!(
+        parse_esds(&bad).is_err(),
+        "oversize DecSpecific: expected error"
+    );
 }
 
 #[test]
@@ -151,13 +184,19 @@ fn parse_hvcc_real_bytes() {
     let payload = must_decode_hex(REAL_HVCC);
     assert_eq!(payload.len(), 2439);
     let cfg = parse_hvcc(&payload).expect("ParseHVCC");
-    assert!(cfg.general_profile_space == 0 && cfg.general_profile_idc == 1, "want 0/1 (Main)");
+    assert!(
+        cfg.general_profile_space == 0 && cfg.general_profile_idc == 1,
+        "want 0/1 (Main)"
+    );
     assert!(!cfg.general_tier_flag, "tier flag set, want L");
     assert_eq!(cfg.level_idc, 63);
     assert_eq!(cfg.nal_packet_size_length, 4);
     // VPS (32) + SPS (33) + PPS (34) + prefix SEI (39) arrays.
     for typ in [32u8, 33, 34, 39] {
-        assert!(cfg.arrays.get(&typ).map_or(false, |a| !a.is_empty()), "no NAL units for type {typ}");
+        assert!(
+            cfg.arrays.get(&typ).is_some_and(|a| !a.is_empty()),
+            "no NAL units for type {typ}"
+        );
     }
     let mut total = 0;
     for arr in cfg.arrays.values() {
@@ -165,7 +204,11 @@ fn parse_hvcc_real_bytes() {
             total += 4 + u.len();
         }
     }
-    assert_eq!(total, hvcc_nal_units(&cfg).len(), "HVCCNALUnits length mismatch");
+    assert_eq!(
+        total,
+        hvcc_nal_units(&cfg).len(),
+        "HVCCNALUnits length mismatch"
+    );
     let flat = hvcc_nal_units(&cfg);
     assert!(flat[0] == 0 && flat[3] == 1);
 }
@@ -173,9 +216,15 @@ fn parse_hvcc_real_bytes() {
 #[test]
 fn parse_hvcc_errors() {
     assert!(parse_hvcc(&[]).is_err(), "empty: expected error");
-    assert!(parse_hvcc(&[0u8; 21]).is_err(), "short header: expected error");
+    assert!(
+        parse_hvcc(&[0u8; 21]).is_err(),
+        "short header: expected error"
+    );
     // 22-byte header with no array count byte.
-    assert!(parse_hvcc(&[0u8; 22]).is_err(), "no type count: expected error");
+    assert!(
+        parse_hvcc(&[0u8; 22]).is_err(),
+        "no type count: expected error"
+    );
 }
 
 #[test]
@@ -188,9 +237,12 @@ fn opus_head_from_dops_real_bytes() {
     let want = "4f70757348656164".to_string() + "01" + "01" + "3801" + "80bb0000" + "0000" + "00";
     assert_eq!(hex_encode(&head), want);
     assert_eq!(head.len(), 19); // sizeof(opus_extra_data_t), asserted in C too
-    // codecDelay = 312 * 1e9 / 48000 (mp4_parser.c:2210).
+                                // codecDelay = 312 * 1e9 / 48000 (mp4_parser.c:2210).
     assert_eq!(delay, 6500000);
-    assert!(opus_head_from_dops(&dops[..10]).is_err(), "short dOps: expected error");
+    assert!(
+        opus_head_from_dops(&dops[..10]).is_err(),
+        "short dOps: expected error"
+    );
 }
 
 #[test]
@@ -203,7 +255,11 @@ fn channels_from_dac3_real_bytes() {
     // acmod 2 (stereo), lfeon 1 => stereo + LFE = 3 channels.
     let (channels, _) = channels_from_dac3(&[0x00, 0x14]);
     assert_eq!(channels, 3, "stereo+lfe channels");
-    assert_eq!(channels_from_dac3(&[0x00]).0, 0, "short dac3 channels, want 0 (C leaves unset)");
+    assert_eq!(
+        channels_from_dac3(&[0x00]).0,
+        0,
+        "short dac3 channels, want 0 (C leaves unset)"
+    );
 }
 
 #[test]
@@ -213,7 +269,11 @@ fn channels_from_dec3_cases() {
     let (channels, layout) = channels_from_dec3(&[0x00, 0x00, 0x00, 0x0f, 0x00]);
     assert_eq!(channels, 6);
     assert_eq!(layout, CH_LAYOUT_5POINT0 | CH_LOW_FREQUENCY);
-    assert_eq!(channels_from_dec3(&[0x00, 0x00, 0x00]).0, 0, "short dec3 channels");
+    assert_eq!(
+        channels_from_dec3(&[0x00, 0x00, 0x00]).0,
+        0,
+        "short dec3 channels"
+    );
 }
 
 fn video_info(codec: CodecId, format: u32, extra: &[u8]) -> MediaInfo {
@@ -233,7 +293,10 @@ fn audio_info(codec: CodecId, format: u32, object_type_id: u8, extra: &[u8]) -> 
         format,
         codec_id: codec,
         extra_data: extra.to_vec(),
-        audio: Some(Box::new(AudioInfo { object_type_id, ..Default::default() })),
+        audio: Some(Box::new(AudioInfo {
+            object_type_id,
+            ..Default::default()
+        })),
         ..Default::default()
     }
 }
@@ -255,14 +318,54 @@ fn codec_name_real_files() {
     let avc_cfg = parse_avcc(&avcc).expect("ParseAVCC");
     let hvc_cfg = parse_hvcc(&hvcc).expect("ParseHVCC");
     let cases: Vec<(&str, MediaInfo, Option<CodecCfg<'_>>, &str)> = vec![
-        ("avc_aac video", video_info(CodecId::AVC, 0x31637661, &avcc), Some(CodecCfg::Avc(&avc_cfg)), "avc1.42c01e"),
-        ("avc_aac video/nocfg", video_info(CodecId::AVC, 0x31637661, &avcc), None, "avc1.42c01e"),
-        ("avc_aac audio", audio_info(CodecId::AAC, 0x6134706d, 0x40, &asc), None, "mp4a.40.2"),
-        ("hevc_aac video", video_info(CodecId::HEVC, 0x31637668, &hvcc), Some(CodecCfg::Hvc(&hvc_cfg)), "hvc1.1.6.L63.90"),
-        ("hevc_aac video/nocfg", video_info(CodecId::HEVC, 0x31637668, &hvcc), None, "hvc1.1.6.L63.90"),
-        ("hevc_aac audio", audio_info(CodecId::AAC, 0x6134706d, 0x40, &asc), None, "mp4a.40.2"),
-        ("avc_ac3 video", video_info(CodecId::AVC, 0x31637661, &avcc), Some(CodecCfg::Avc(&avc_cfg)), "avc1.42c01e"),
-        ("avc_ac3 audio", audio_info(CodecId::AC3, 0x332d6361, 0, &[]), None, "ac-3"),
+        (
+            "avc_aac video",
+            video_info(CodecId::AVC, 0x31637661, &avcc),
+            Some(CodecCfg::Avc(&avc_cfg)),
+            "avc1.42c01e",
+        ),
+        (
+            "avc_aac video/nocfg",
+            video_info(CodecId::AVC, 0x31637661, &avcc),
+            None,
+            "avc1.42c01e",
+        ),
+        (
+            "avc_aac audio",
+            audio_info(CodecId::AAC, 0x6134706d, 0x40, &asc),
+            None,
+            "mp4a.40.2",
+        ),
+        (
+            "hevc_aac video",
+            video_info(CodecId::HEVC, 0x31637668, &hvcc),
+            Some(CodecCfg::Hvc(&hvc_cfg)),
+            "hvc1.1.6.L63.90",
+        ),
+        (
+            "hevc_aac video/nocfg",
+            video_info(CodecId::HEVC, 0x31637668, &hvcc),
+            None,
+            "hvc1.1.6.L63.90",
+        ),
+        (
+            "hevc_aac audio",
+            audio_info(CodecId::AAC, 0x6134706d, 0x40, &asc),
+            None,
+            "mp4a.40.2",
+        ),
+        (
+            "avc_ac3 video",
+            video_info(CodecId::AVC, 0x31637661, &avcc),
+            Some(CodecCfg::Avc(&avc_cfg)),
+            "avc1.42c01e",
+        ),
+        (
+            "avc_ac3 audio",
+            audio_info(CodecId::AC3, 0x332d6361, 0, &[]),
+            None,
+            "ac-3",
+        ),
     ];
     for (file, info, cfg, want) in cases {
         assert_eq!(codec_name(&info, cfg), want, "{file}");
@@ -275,23 +378,43 @@ fn codec_name_catalog() {
         media_type: MediaType::Video,
         format: 0x31687664,
         codec_id: CodecId::HEVC,
-        video: Some(Box::new(VideoInfo { dovi_profile: 5, dovi_level: 9, ..Default::default() })),
+        video: Some(Box::new(VideoInfo {
+            dovi_profile: 5,
+            dovi_level: 9,
+            ..Default::default()
+        })),
         ..Default::default()
     };
     let cases: Vec<(&str, MediaInfo, &str)> = vec![
         ("vp8", video_info(CodecId::VP8, 0, &[]), "vp8"),
         ("vp9", video_info(CodecId::VP9, 0x39307076, &[]), "vp9"),
-        ("opus", audio_info(CodecId::Opus, 0x7375704f, 0, &[]), "opus"),
+        (
+            "opus",
+            audio_info(CodecId::Opus, 0x7375704f, 0, &[]),
+            "opus",
+        ),
         ("ec3", audio_info(CodecId::EAC3, 0x332d6365, 0, &[]), "ec-3"),
-        ("flac", audio_info(CodecId::FLAC, 0x43614c66, 0, &[]), "fLaC"),
+        (
+            "flac",
+            audio_info(CodecId::FLAC, 0x43614c66, 0, &[]),
+            "fLaC",
+        ),
         ("vorbis", audio_info(CodecId::Vorbis, 0, 0, &[]), "vorbis"),
         // mp4a without ASC bytes: bare object type id.
-        ("mp3nodesc", audio_info(CodecId::MP3, 0x6134706d, 0x69, &[]), "mp4a.69"),
+        (
+            "mp3nodesc",
+            audio_info(CodecId::MP3, 0x6134706d, 0x69, &[]),
+            "mp4a.69",
+        ),
         // Dolby Vision: decimal profile.level.
         ("dvh1", dvh1, "dvh1.05.09"),
         // AV1: av1C marker(1)=1 version(7)=1 profile(3)=0 level(5)=8
         // tier(1)=0 high(1)=1 twelve(1)=0 => av01.0.08M.10.
-        ("av1", video_info(CodecId::AV1, 0x31307661, &[0x81, 0x08, 0x48]), "av01.0.08M.10"),
+        (
+            "av1",
+            video_info(CodecId::AV1, 0x31307661, &[0x81, 0x08, 0x48]),
+            "av01.0.08M.10",
+        ),
     ];
     for (name, info, want) in cases {
         assert_eq!(codec_name(&info, None), want, "{name}");
@@ -403,7 +526,7 @@ fn craft_hevc_sps(transfer: u8, colour_present: bool) -> Vec<u8> {
     w.bits(0, 4); // sps_video_parameter_set_id
     w.bits(0, 3); // sps_max_sub_layers_minus1
     w.bit(1); // sps_temporal_id_nesting_flag
-    // profile_tier_level(profilePresent, maxSubLayers 0)
+              // profile_tier_level(profilePresent, maxSubLayers 0)
     w.bits(0, 2);
     w.bit(0);
     w.bits(1, 5); // profile_idc
@@ -517,14 +640,16 @@ fn transfer_characteristics_synthetic() {
     let tc = transfer_characteristics(CodecId::AVC, &avcc).expect("avc");
     assert_eq!(tc, 16, "avc transfer");
     // AVC without VUI colour description => 0.
-    let tc = transfer_characteristics(CodecId::AVC, &wrap_avcc(&[craft_avc_sps(0, false)])).expect("avc novui");
+    let tc = transfer_characteristics(CodecId::AVC, &wrap_avcc(&[craft_avc_sps(0, false)]))
+        .expect("avc novui");
     assert_eq!(tc, 0, "avc novui transfer");
     // HEVC with VUI transfer_characteristics = 1 (BT.709).
     let hvcc = wrap_hvcc(&[craft_hevc_sps(1, true)]);
     let tc = transfer_characteristics(CodecId::HEVC, &hvcc).expect("hevc");
     assert_eq!(tc, 1, "hevc transfer");
     // HEVC without VUI => 0.
-    let tc = transfer_characteristics(CodecId::HEVC, &wrap_hvcc(&[craft_hevc_sps(0, false)])).expect("hevc novui");
+    let tc = transfer_characteristics(CodecId::HEVC, &wrap_hvcc(&[craft_hevc_sps(0, false)]))
+        .expect("hevc novui");
     assert_eq!(tc, 0, "hevc novui transfer");
     // Non-AVC/HEVC codecs never parse.
     assert_eq!(transfer_characteristics(CodecId::VP9, &[]).expect("vp9"), 0);
@@ -549,7 +674,10 @@ fn flip_bits_and_hevc_space_letter() {
     payload.push(0x00);
     let cfg = parse_hvcc(&payload).expect("ParseHVCC");
     let info = video_info(CodecId::HEVC, 0x31637668, &payload);
-    assert_eq!(codec_name(&info, Some(CodecCfg::Hvc(&cfg))), "hvc1.A1.6.L63.90");
+    assert_eq!(
+        codec_name(&info, Some(CodecCfg::Hvc(&cfg))),
+        "hvc1.A1.6.L63.90"
+    );
 }
 
 /// Regression test for a real hazard: the parsed NAL arrays used to live only
@@ -562,18 +690,31 @@ fn flip_bits_and_hevc_space_letter() {
 #[test]
 fn hvcc_nal_units_is_deterministic() {
     let cfg = parse_hvcc(&must_decode_hex(REAL_HVCC)).expect("ParseHVCC");
-    assert!(!cfg.order.is_empty(), "ParseHVCC did not record the box order of the NAL arrays");
+    assert!(
+        !cfg.order.is_empty(),
+        "ParseHVCC did not record the box order of the NAL arrays"
+    );
     // Box order for this file is VPS(32), SPS(33), PPS(34) - ascending, as the
     // reference writes it.
     for i in 1..cfg.order.len() {
-        assert!(cfg.order[i] > cfg.order[i - 1], "array order not preserved: {:?}", cfg.order);
+        assert!(
+            cfg.order[i] > cfg.order[i - 1],
+            "array order not preserved: {:?}",
+            cfg.order
+        );
     }
 
     let first = hvcc_nal_units(&cfg);
     for i in 0..64 {
-        assert!(hvcc_nal_units(&cfg) == first, "HVCCNALUnits is not deterministic on call {i}");
+        assert!(
+            hvcc_nal_units(&cfg) == first,
+            "HVCCNALUnits is not deterministic on call {i}"
+        );
     }
     assert!(!first.is_empty(), "empty NAL unit stream");
     // Every unit must be start-code prefixed.
-    assert!(first.starts_with(&[0x00, 0x00, 0x00, 0x01]), "missing Annex-B start code");
+    assert!(
+        first.starts_with(&[0x00, 0x00, 0x00, 0x01]),
+        "missing Annex-B start code"
+    );
 }

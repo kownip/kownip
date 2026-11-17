@@ -1,0 +1,894 @@
+//! The public embedding API (Go's package `vod`, docs/api.md).
+//!
+//! `Engine::new` builds the whole stack: the source, the metadata cache, the
+//! HTTP front end and, when configured, transcoding with its segment cache,
+//! loopback listener and hardware probe. `Engine::handle_request` serves the
+//! same URL grammar and the same bytes as the vod binary.
+use super::capability::{
+    can_serve_with, capability_matrix, check_transcode_target, missing_transcode_decoders,
+    sort_capability_entries, transcode_capabilities_for, transcode_entries, CAPABILITIES_VERSION,
+};
+use super::hwaccel::{new_hw_state, validate_hw_settings, HWState};
+use super::location::location;
+use super::probe::media_info_from_asset_extra;
+use super::types::*;
+use crate::error::{Error, Result};
+use crate::httpx;
+use crate::source::Source;
+use crate::transcode::{ffargs, initcache, initcache_sql, loopback, policy, session, spec, store};
+use std::panic::{catch_unwind, AssertUnwindSafe};
+use std::sync::Arc;
+use std::time::Duration;
+
+sentinel!(
+    /// ErrTranscodeOff is returned by SetHardware when the engine was built
+    /// without ffmpeg.
+    pub ERR_TRANSCODE_OFF, "vod: transcoding is off"
+);
+
+sentinel!(
+    /// ErrCloseTimeout reports that Close gave up waiting for in-flight leases
+    /// and background index writes (Go's `vod.ErrCloseTimeout`).
+    pub ERR_CLOSE_TIMEOUT, "vod: close timeout"
+);
+
+/// closeTimeoutError is Go's `fmt.Errorf("%w: %v", ErrCloseTimeout,
+/// httpx.ErrCloseTimeout)`: the same text, and ErrCloseTimeout is reachable
+/// through `Error::is`.
+pub(crate) fn close_timeout_error() -> Error {
+    Error::wrap(
+        format!("{}: httpx: close timed out", ERR_CLOSE_TIMEOUT.message()),
+        &ERR_CLOSE_TIMEOUT,
+    )
+}
+
+/// closeError is Go's `vod.Engine.Close` result: the cache/index timeout wins
+/// when both fail, and a manager error is only reported when the cache close
+/// succeeded — `vod: close transcode: <err>`, wrapping the manager's error so
+/// `Error::is` still finds it.
+pub(crate) fn close_error(report: Option<httpx::CloseError>) -> Option<Error> {
+    match report? {
+        httpx::CloseError::TimedOut => Some(close_timeout_error()),
+        httpx::CloseError::Transcode(err) => Some(Error::wrap(
+            format!("vod: close transcode: {}", err.message()),
+            &err,
+        )),
+    }
+}
+
+/// defaultCloseTimeout is Options.close_timeout's zero value.
+pub const DEFAULT_CLOSE_TIMEOUT: Duration = Duration::from_secs(30);
+
+/// defaultTranscodeDir is the WorkDir below the temp dir when neither
+/// TranscodeOptions.work_dir nor an explicit directory is given (§7.4b).
+pub const DEFAULT_TRANSCODE_DIR: &str = "vod-transcode";
+
+/// Revalidate describes the staleness window of the metadata cache.
+#[derive(Clone, Copy, Debug, Default, PartialEq, Eq)]
+pub enum Revalidate {
+    /// Go's zero value: the default 2 s.
+    #[default]
+    Default,
+    /// Re-check on every request (Go's negative duration).
+    Every,
+    /// Re-check once the cached entry is older than this.
+    After(Duration),
+}
+
+/// Options configures the Engine returned by `Engine::new`.
+#[derive(Clone, Default)]
+pub struct Options {
+    /// The directory holding the source files. Exactly one of root and source
+    /// must be set.
+    pub root: String,
+    /// Opens media items by ID. Exactly one of root and source must be set.
+    pub source: Option<Arc<dyn Source>>,
+    /// Target segment length in milliseconds; zero means 4000.
+    pub segment_duration_ms: u64,
+    /// Metadata cache capacity in parsed-asset entries. Zero means 64.
+    pub cache_size: i64,
+    /// Caps the metadata cache by estimated parsed-asset bytes.
+    pub cache_bytes: i64,
+    /// Staleness window of the metadata cache.
+    pub revalidate_after: Revalidate,
+    /// Optional SQL handle for the persistent caches.
+    pub index_db: Option<Arc<crate::database::Database>>,
+    /// SQL flavour of index_db; required when index_db is set.
+    pub index_dialect: IndexDialect,
+    /// Runs on every request the handler serves.
+    pub authorizer: Option<Authorizer>,
+    /// Hooks report what the handler did.
+    pub hooks: Hooks,
+    /// Receives vod's own diagnostics. None is Go's `slog.Default()`: lines
+    /// at Info and above go to stderr, Debug is filtered out. Use
+    /// `Logger::discard()` to silence the library explicitly.
+    pub logger: Option<session::Logger>,
+    /// Bounds how long close waits for in-flight leases and index writes.
+    pub close_timeout: Duration,
+    /// Configures on-demand transcoding. The zero value disables it.
+    pub transcode: TranscodeOptions,
+}
+
+/// TranscodeOptions configures on-demand transcoding. Every zero value is the
+/// documented default; a negative duration or count is an error in `new`
+/// (a negative Rust `Duration` cannot be expressed, so that class of error is
+/// a type-level impossibility here).
+#[derive(Clone, Debug, Default)]
+pub struct TranscodeOptions {
+    /// "" disables transcoding; checked by new.
+    pub ffmpeg_path: String,
+    /// Where finished segments live; "" = disk (D14).
+    pub storage: String,
+    /// StorageDisk only: "" = temp/vod-transcode; vod owns it (§7.4b).
+    pub work_dir: String,
+    /// Running ffmpeg processes; 0 = unlimited.
+    pub max_concurrent: i64,
+    /// A run no request has used for this long is stopped; 0 = 60 s.
+    pub idle_timeout: Duration,
+    /// Longest a request waits for its segment; 0 = 30 s.
+    pub segment_timeout: Duration,
+    /// Cap for finished segments.
+    pub cache_bytes: i64,
+    /// Segments a run may get ahead before it pauses; 0 = 15.
+    pub max_ahead: i64,
+    /// ffmpeg -threads; 0 = ffmpeg's default.
+    pub threads: i64,
+    /// x264 preset; "" = "veryfast".
+    pub preset: String,
+    /// Hardware encoding selection: ""/"none"/"smart"/a backend name.
+    pub hw_accel: String,
+    /// The device the backend uses.
+    pub hw_device: String,
+    /// ""/"on"/"off".
+    pub hw_decode: String,
+    /// Caps the hardware streams alive at once; 0 = unlimited.
+    pub hw_max_sessions: i64,
+    /// ""/"efficiency"/"speed".
+    pub hw_prefer: String,
+}
+
+/// x264Presets are the names x264 accepts for --preset.
+fn x264_presets() -> [&'static str; 10] {
+    [
+        "ultrafast",
+        "superfast",
+        "veryfast",
+        "faster",
+        "fast",
+        "medium",
+        "slow",
+        "slower",
+        "veryslow",
+        "placebo",
+    ]
+}
+
+/// validateTranscode rejects options that could never mean anything.
+pub fn validate_transcode(o: &TranscodeOptions) -> Result<()> {
+    match o.storage.as_str() {
+        "" | STORAGE_DISK | STORAGE_MEMORY => {}
+        other => {
+            return Err(Error::new(format!(
+                "vod: Options.Transcode.Storage {}: want {} or {}",
+                crate::gofmt::quote(other),
+                crate::gofmt::quote(STORAGE_DISK),
+                crate::gofmt::quote(STORAGE_MEMORY)
+            )))
+        }
+    }
+    if o.max_concurrent < 0 {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.MaxConcurrent {} is negative",
+            o.max_concurrent
+        )));
+    }
+    if o.cache_bytes < 0 {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.CacheBytes {} is negative",
+            o.cache_bytes
+        )));
+    }
+    if o.max_ahead < 0 {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.MaxAhead {} is negative",
+            o.max_ahead
+        )));
+    }
+    if o.threads < 0 {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.Threads {} is negative",
+            o.threads
+        )));
+    }
+    validate_hw_settings(&HWSettings {
+        accel: o.hw_accel.clone(),
+        device: o.hw_device.clone(),
+        decode: o.hw_decode.clone(),
+        max_sessions: o.hw_max_sessions,
+        prefer: o.hw_prefer.clone(),
+    })?;
+    if !o.preset.is_empty() && !x264_presets().contains(&o.preset.as_str()) {
+        return Err(Error::new(format!(
+            "vod: Options.Transcode.Preset {} is not an x264 preset",
+            crate::gofmt::quote(&o.preset)
+        )));
+    }
+    Ok(())
+}
+
+fn index_store_dialect(d: &IndexDialect) -> Result<crate::database::Dialect> {
+    match d {
+        IndexDialect::Sqlite => Ok(crate::database::Dialect::SQLite),
+        IndexDialect::Postgres => Ok(crate::database::Dialect::Postgres),
+        IndexDialect::Other(value) => Err(Error::new(format!(
+            "vod: Options.IndexDialect is required when IndexDB is set (got {})",
+            crate::gofmt::quote(value)
+        ))),
+    }
+}
+
+fn panic_message(payload: Box<dyn std::any::Any + Send>) -> String {
+    if let Some(text) = payload.downcast_ref::<&str>() {
+        return (*text).to_string();
+    }
+    if let Some(text) = payload.downcast_ref::<String>() {
+        return text.clone();
+    }
+    "panic".into()
+}
+
+/// A cloneable HTTP handler over one Engine.
+#[derive(Clone)]
+pub struct Handler {
+    engine: Arc<httpx::Engine>,
+}
+impl Handler {
+    /// Serve one request. HEAD, Range and conditional requests are handled by
+    /// the engine, so this is the body-writing step of a server.
+    pub fn handle(&self, request: &httpx::Request) -> httpx::Response {
+        self.engine.handle_request(request)
+    }
+
+    /// Serve one request, returning the response and the completion step that
+    /// fires [`Hooks::on_request`] and writes the request line.
+    ///
+    /// Nothing is reported until the completion reports what the transport
+    /// did, because Go's hook runs after the response is written: a server that
+    /// writes the body itself calls [`httpx::RequestCompletion::complete`] when
+    /// the whole body is out, or [`complete_with`] with a partial/failed write
+    /// or a cancelled request. A caller that just wants the bytes uses
+    /// [`Handler::handle`], which completes as a whole write.
+    ///
+    /// A route the parser rejects has no item to observe: its completion
+    /// writes the request line and fires no hook event (Go's `logRequest` on
+    /// the `ParseRoute` error path), and it reports **0** bytes even though
+    /// net/http still writes the error page. The page's wire length is
+    /// [`httpx::RequestCompletion::intended_bytes`], for framing; do not put it
+    /// in the event.
+    ///
+    /// # The request context (what an embedding server has to wire)
+    ///
+    /// Go's `ServeHTTP` receives a request whose `Context()` is cancelled when
+    /// the client goes away: net/http starts a background read on the
+    /// connection while the handler runs and cancels the request context when
+    /// that read hits EOF or an error, then cancels it again when the handler
+    /// returns. This API cannot see the socket, so the transport owns that
+    /// wiring and the engine owns the behaviour:
+    ///
+    /// ```
+    /// use vod::api::{Context, Handler, Request};
+    /// # fn serve(handler: &Handler) {
+    /// let (ctx, cancel) = Context::background().with_cancel();
+    /// let request = Request {
+    ///     method: "GET".into(),
+    ///     path: "/hls/a.mp4/seg-1-v1-a1.ts".into(),
+    ///     ..Default::default()
+    /// }
+    /// .with_context(ctx);
+    /// // The transport's own disconnect watcher (a half-close, a reset or a
+    /// // read error) cancels the request; a second clone can serve another
+    /// // watcher or a timeout.
+    /// let watcher_cancel = cancel.clone();
+    /// // ... spawn the watcher ...
+    /// let (response, completion) = handler.serve(&request);
+    /// if response.cancelled {
+    ///     // The client's own context ended the request before a response was
+    ///     // chosen. Go's net/http writes 200 with an empty body here (what
+    ///     // `response` already says); the event carries status 0, no bytes
+    ///     // and the context error, and no request line is written.
+    /// }
+    /// # let _ = (watcher_cancel, completion);
+    /// # }
+    /// ```
+    ///
+    /// The engine behaves like Go in both places Go looks at the context: a
+    /// transcode wait resolves with the context's error at once (the run keeps
+    /// going for the reaper), and a dispatch error that *is* the context's
+    /// error is not answered with an HTTP status. A cold metadata parse is not
+    /// interrupted, exactly as Go detaches its source open and parse
+    /// (`context.WithoutCancel`), so a cancelled request still finishes work it
+    /// had already started and the lease is released when it returns.
+    ///
+    /// # Blocking: never call this on an async worker
+    ///
+    /// `serve` (like [`Handler::handle`]) is a **blocking** call. It reads from
+    /// the source filesystem or network, probes metadata on first open, and a
+    /// transcoded segment waits for the encoder on a condition variable — up to
+    /// the 30 s segment timeout when the run makes no progress. Only the
+    /// response *write* is deferred to the completion; the handler work happens
+    /// inside this call.
+    ///
+    /// A Tokio adapter (moss) must therefore run it on the blocking pool:
+    ///
+    /// ```ignore
+    /// let request = request.with_context(ctx);
+    /// let served = tokio::task::spawn_blocking(move || handler.serve(&request)).await;
+    /// ```
+    ///
+    /// Calling `serve` directly from an async task stalls that worker thread
+    /// (and every task it was driving) for the whole parse or transcode wait —
+    /// the failure mode the binary's `spawn_blocking` avoids. It is safe to
+    /// call from an ordinary thread, and `Handler::handle` (the
+    /// "give me the bytes" form) has the same rule.
+    ///
+    /// [`complete_with`]: httpx::RequestCompletion::complete_with
+    pub fn serve(
+        &self,
+        request: &httpx::Request,
+    ) -> (httpx::Response, Option<httpx::RequestCompletion>) {
+        self.engine.serve(request)
+    }
+}
+
+/// Engine is a running vod instance. It owns the parsed-metadata cache, the
+/// source Files it holds, and the HTTP handler.
+pub struct Engine {
+    engine: Arc<httpx::Engine>,
+    logger: Option<session::Logger>,
+    close_timeout: Duration,
+    transcode_on: bool,
+    ffmpeg: Option<ffargs::Info>,
+    transcode_caps: Option<TranscodeCapabilities>,
+    hw: Option<Arc<HWState>>,
+}
+
+impl Engine {
+    /// Handler returns the HTTP handler serving the library URL grammar.
+    pub fn handler(&self) -> Handler {
+        Handler {
+            engine: self.engine.clone(),
+        }
+    }
+
+    /// The underlying engine's request entry point (same as Handler::handle).
+    pub fn handle_request(self: &Arc<Self>, request: &httpx::Request) -> httpx::Response {
+        self.engine.handle_request(request)
+    }
+
+    /// Probe reads id and returns its track list and, for Matroska and WebM,
+    /// its Extra, without going through the serving cache: it neither
+    /// populates nor evicts a cached asset, and it fires no Hooks event.
+    pub fn probe(&self, ctx: &crate::context::Context, id: impl AsRef<[u8]>) -> Result<MediaInfo> {
+        let (asset, version, extra) = self.engine.probe_asset_extra(ctx, id, true)?;
+        Ok(media_info_from_asset_extra(
+            &asset,
+            &version,
+            extra.as_ref(),
+        ))
+    }
+
+    /// ReadAttachment returns the payload of attachment `index`, the position
+    /// in `MediaInfo.extra.attachments` that Probe reported for id.
+    pub fn read_attachment(
+        &self,
+        ctx: &crate::context::Context,
+        id: impl AsRef<[u8]>,
+        index: i64,
+    ) -> Result<httpx::AttachmentReader> {
+        self.engine.read_attachment(ctx, id, index)
+    }
+
+    /// Capabilities returns the capability matrix this build advertises: the
+    /// package-level matrix plus, on an engine with transcoding enabled, the
+    /// transcode rows and the Transcode section.
+    pub fn capabilities(&self) -> Capabilities {
+        let mut caps = capability_matrix();
+        let Some(transcode_caps) = &self.transcode_caps else {
+            return caps;
+        };
+        let extra = self.hw.as_ref().map_or_else(Vec::new, |hw| hw.codecs());
+        caps.entries.extend(transcode_entries(&extra));
+        sort_capability_entries(&mut caps.entries);
+        let mut section = transcode_caps.clone();
+        section.video_codecs.extend(extra);
+        section.hdr = self.hw.as_ref().is_some_and(|hw| hw.tone_map_any());
+        section.hwaccel = self.hw.as_ref().map_or_else(String::new, |hw| hw.active());
+        section.hw_backends = self.hw.as_ref().map_or_else(Vec::new, |hw| hw.report());
+        caps.transcode = Some(section);
+        caps
+    }
+
+    /// CanServe reports whether t can serve info, the same answer as the
+    /// package-level `can_serve`.
+    pub fn can_serve(&self, info: &MediaInfo, target: &Target) -> Result<Verdict> {
+        self.check_codec(target)?;
+        can_serve_with(
+            info,
+            target,
+            self.transcode_on,
+            self.hw.as_ref().is_some_and(|hw| hw.tone_map_any()),
+            self.ffmpeg.as_ref(),
+        )
+    }
+
+    /// Location returns the relative path of the manifest for id and t, the
+    /// same answer as the package-level `location`.
+    pub fn location(&self, id: impl AsRef<[u8]>, target: &Target) -> Result<String> {
+        self.check_codec(target)?;
+        location(id.as_ref(), target)
+    }
+
+    /// Invalidate drops the cached metadata and held File for id.
+    pub fn invalidate(&self, id: impl AsRef<[u8]>) {
+        self.engine.invalidate(id.as_ref());
+    }
+
+    /// SetHardware changes the hardware settings of a running engine.
+    pub fn set_hardware(&self, settings: &HWSettings) -> Result<()> {
+        let Some(hw) = &self.hw else {
+            return Err(ERR_TRANSCODE_OFF.clone());
+        };
+        validate_hw_settings(settings)?;
+        hw.configure(settings);
+        Ok(())
+    }
+
+    /// Close stops serving: it refuses new loads, waits for in-flight leases
+    /// and background index writes, and closes their Files.
+    ///
+    /// The error matches Go's `vod.Engine.Close`: a cache/index timeout first
+    /// (wrapping `ErrCloseTimeout`), then the transcode manager's own error,
+    /// which Go reports as `vod: close transcode: <err>`.
+    pub fn close(&self) -> Result<()> {
+        if let Some(hw) = &self.hw {
+            hw.close();
+        }
+        match close_error(self.engine.close_report(Some(self.close_timeout))) {
+            Some(err) => Err(err),
+            None => Ok(()),
+        }
+    }
+
+    /// The running segment cache, for the Close-order test (Go reads
+    /// `e.segments.Bytes()`); no public caller needs it.
+    #[cfg(test)]
+    pub(crate) fn transcode_segments(&self) -> Option<Arc<store::Cache>> {
+        self.engine.transcode.as_ref().map(|t| t.cache.clone())
+    }
+
+    /// The session manager's running count, for the Close-order test (Go's
+    /// `e.transcode.Running()`).
+    #[cfg(test)]
+    pub(crate) fn transcode_running(&self) -> i64 {
+        self.engine
+            .transcode
+            .as_ref()
+            .map_or(0, |t| t.manager.running())
+    }
+
+    /// checkCodec refuses a HEVC or AV1 transcode the hardware cannot encode:
+    /// these codecs have no software encoder (backlog B8 P7).
+    fn check_codec(&self, target: &Target) -> Result<()> {
+        let Some(transcode) = &target.transcode else {
+            return Ok(());
+        };
+        if !spec::fmp4_only(&transcode.video_codec) {
+            return Ok(());
+        }
+        let codecs = self.hw.as_ref().map_or_else(Vec::new, |hw| hw.codecs());
+        if codecs.contains(&transcode.video_codec) {
+            return Ok(());
+        }
+        Err(Error::wrap(
+            format!(
+                "{}: no hardware encoder for {}",
+                crate::verr::ERR_UNSUPPORTED_FORMAT.message(),
+                transcode.video_codec
+            ),
+            &crate::verr::ERR_UNSUPPORTED_FORMAT,
+        ))
+    }
+}
+
+/// New builds an Engine over the configured Source (or a DirSource over the
+/// content root).
+pub fn new(opts: Options) -> Result<Engine> {
+    if !opts.root.is_empty() && opts.source.is_some() {
+        return Err(Error::new(
+            "vod: exactly one of Options.Root or Options.Source must be set",
+        ));
+    }
+    if opts.root.is_empty() && opts.source.is_none() {
+        return Err(Error::new(
+            "vod: exactly one of Options.Root or Options.Source must be set",
+        ));
+    }
+    validate_transcode(&opts.transcode)?;
+    let source: Arc<dyn Source> = if !opts.root.is_empty() {
+        let absolute = std::path::absolute(&opts.root).map_err(|error| {
+            Error::new(format!(
+                "vod: resolve content root {}: {error}",
+                crate::gofmt::quote(&opts.root)
+            ))
+        })?;
+        let metadata = std::fs::metadata(&absolute).map_err(|error| {
+            // Go's `fmt.Errorf("vod: content root: %w", err)` over the
+            // `*os.PathError` from os.Stat.
+            Error::new(format!(
+                "vod: content root: stat {}: {}",
+                absolute.display(),
+                crate::goos::io_error_text(&error)
+            ))
+        })?;
+        if !metadata.is_dir() {
+            return Err(Error::new(format!(
+                "vod: content root {} is not a directory",
+                crate::gofmt::quote(&absolute.to_string_lossy())
+            )));
+        }
+        Arc::new(crate::source::DirSource::new(
+            absolute.to_string_lossy().into_owned(),
+        ))
+    } else {
+        opts.source.clone().unwrap()
+    };
+
+    let mut engine = httpx::Engine::new(source, opts.segment_duration_ms).map_err(|error| {
+        Error::wrap(
+            format!("vod: invalid segment configuration: {error}"),
+            &error,
+        )
+    })?;
+    match opts.revalidate_after {
+        Revalidate::Default => engine.set_revalidate_after(Some(Duration::ZERO)),
+        Revalidate::Every => engine.set_revalidate_after(None),
+        Revalidate::After(d) => engine.set_revalidate_after(Some(d)),
+    }
+    let cache_size = if opts.cache_size <= 0 {
+        64
+    } else {
+        opts.cache_size as usize
+    };
+    engine.set_cache_size(cache_size);
+    if opts.cache_bytes > 0 {
+        engine.set_cache_bytes(opts.cache_bytes as usize);
+    }
+
+    // The dialect is resolved once and shared: the MKV index and the transcode
+    // init cache both write into Options.index_db, and both must refuse a
+    // missing or unknown dialect rather than guess.
+    let mut dialect = None;
+    if let Some(db) = &opts.index_db {
+        let resolved = index_store_dialect(&opts.index_dialect)?;
+        let store = crate::indexstore::Store::new(db.clone())
+            .map_err(|error| Error::wrap(format!("vod: open index store: {error}"), &error))?;
+        engine.set_index_store(Arc::new(store));
+        dialect = Some(resolved);
+    }
+
+    let logger = Some(opts.logger.clone().unwrap_or_default());
+    // Go's `engine.SetLogger(logger)` covers the engine's own problem lines
+    // and the HTTP front end's request line. The handler and the engine share
+    // one logger, so a request is logged once.
+    if let Some(logger) = &logger {
+        engine.set_logger(logger.clone());
+    }
+    let hook_logger = logger.clone();
+    let hooks = opts.hooks.clone();
+    if let Some(on_request) = hooks.on_request {
+        let logger = hook_logger.clone();
+        engine.set_on_request(Arc::new(move |event| {
+            let event = RequestEvent::from_httpx(event);
+            let result = catch_unwind(AssertUnwindSafe(|| on_request(&event)));
+            if let Err(payload) = result {
+                log_hook_panic(logger.as_ref(), "OnRequest", payload);
+            }
+        }));
+    }
+    if let Some(on_load) = hooks.on_load {
+        let logger = hook_logger.clone();
+        engine.set_load_hook(Arc::new(move |event| {
+            let event = LoadEvent::from_httpx(event);
+            let result = catch_unwind(AssertUnwindSafe(|| on_load(&event)));
+            if let Err(payload) = result {
+                log_hook_panic(logger.as_ref(), "OnLoad", payload);
+            }
+        }));
+    }
+    if let Some(authorizer) = opts.authorizer.clone() {
+        engine.set_authorizer(authorizer);
+    }
+
+    let mut transcode_caps = None;
+    let mut hw = None;
+    let mut ffmpeg_info = None;
+    if !opts.transcode.ffmpeg_path.is_empty() {
+        let runtime = new_transcode(
+            &opts.transcode,
+            opts.index_db.as_ref(),
+            dialect,
+            logger.clone(),
+            hooks.on_transcode.clone(),
+            &mut ffmpeg_info,
+        )?;
+        transcode_caps = ffmpeg_info.as_ref().map(transcode_capabilities_for);
+        hw = runtime.hw;
+        engine.set_transcode(runtime.runtime);
+    }
+
+    let close_timeout = if opts.close_timeout.is_zero() {
+        DEFAULT_CLOSE_TIMEOUT
+    } else {
+        opts.close_timeout
+    };
+    Ok(Engine {
+        engine: Arc::new(engine),
+        logger,
+        close_timeout,
+        transcode_on: transcode_caps.is_some(),
+        ffmpeg: ffmpeg_info,
+        transcode_caps,
+        hw,
+    })
+}
+
+fn log_hook_panic(
+    logger: Option<&session::Logger>,
+    name: &str,
+    payload: Box<dyn std::any::Any + Send>,
+) {
+    if let Some(logger) = logger {
+        logger.warn(
+            &format!("vod: {name} hook panic: {}", panic_message(payload)),
+            "",
+        );
+    }
+}
+
+struct NewTranscode {
+    runtime: httpx::TranscodeRuntime,
+    hw: Option<Arc<HWState>>,
+}
+
+/// newTranscode builds the transcode stack an engine owns: the detected ffmpeg,
+/// the init cache, the loopback listener ffmpeg reads and uploads through, the
+/// segment cache, the hardware probe and the session Manager. It fails rather
+/// than start half a stack.
+fn new_transcode(
+    options: &TranscodeOptions,
+    index_db: Option<&Arc<crate::database::Database>>,
+    dialect: Option<crate::database::Dialect>,
+    logger: Option<session::Logger>,
+    on_event: Option<Arc<dyn Fn(&TranscodeEvent) + Send + Sync>>,
+    ffmpeg_out: &mut Option<ffargs::Info>,
+) -> Result<NewTranscode> {
+    let path = look_path(&options.ffmpeg_path).ok_or_else(|| {
+        Error::new(format!(
+            "vod: transcode: ffmpeg {}: exec: {}: executable file not found in $PATH",
+            crate::gofmt::quote(&options.ffmpeg_path),
+            crate::gofmt::quote(&options.ffmpeg_path)
+        ))
+    })?;
+    let info = ffargs::detect(&crate::context::Context::background(), &path)
+        .map_err(|error| Error::wrap(format!("vod: transcode: {error}"), &error))?;
+    info.require()
+        .map_err(|error| Error::wrap(format!("vod: transcode: {error}"), &error))?;
+    *ffmpeg_out = Some(info.clone());
+    // The static decodable set is what CanServe advertises; a binary without
+    // one of those decoders must not silently take transcode Targets it cannot
+    // run.
+    let missing = missing_transcode_decoders(&info);
+    if !missing.is_empty() {
+        return Err(Error::new(format!(
+            "vod: transcode: ffmpeg cannot decode {}, which the capability matrix advertises",
+            missing.join(", ")
+        )));
+    }
+
+    let loop_server = Arc::new(loopback::Server::new_with_logger(
+        logger.clone().unwrap_or_default(),
+    )?);
+    let inits = new_init_cache(index_db, dialect, logger.as_ref()).inspect_err(|_| {
+        let _ = loop_server.close();
+    })?;
+    let storage = if options.storage.is_empty() {
+        STORAGE_DISK.to_string()
+    } else {
+        options.storage.clone()
+    };
+    let work_dir = if storage == STORAGE_DISK && options.work_dir.is_empty() {
+        std::env::temp_dir()
+            .join(DEFAULT_TRANSCODE_DIR)
+            .to_string_lossy()
+            .into_owned()
+    } else {
+        options.work_dir.clone()
+    };
+    let cache = store::Cache::new(store::Config {
+        storage: storage.clone(),
+        work_dir: std::path::PathBuf::from(&work_dir),
+        cache_bytes: options.cache_bytes,
+        logger: logger.clone(),
+        ..Default::default()
+    })
+    .map_err(|error| {
+        let _ = loop_server.close();
+        Error::wrap(format!("vod: transcode: {error}"), &error)
+    })?;
+    let cache = Arc::new(cache);
+    let hw = new_hw_state(
+        &options.hw_accel,
+        &options.hw_prefer,
+        &options.hw_device,
+        options.hw_max_sessions,
+        &path,
+        info.clone(),
+        logger.clone(),
+    );
+    hw.set_decode(options.hw_decode == "on");
+
+    let on_event = on_event.map(|hook| {
+        Arc::new(move |event: &session::Event| {
+            let public = transcode_event_from_session(event);
+            let _ = catch_unwind(AssertUnwindSafe(|| hook(&public)));
+        }) as Arc<dyn Fn(&session::Event) + Send + Sync>
+    });
+    let hw_for_policy = hw.clone();
+    let manager = session::Manager::new(session::Config {
+        ffmpeg: path,
+        cache: Some(cache.clone()),
+        inits: Some(inits),
+        ffmpeg_version: info.version.clone(),
+        max_concurrent: options.max_concurrent,
+        idle_timeout: options.idle_timeout,
+        segment_timeout: options.segment_timeout,
+        max_ahead: options.max_ahead,
+        threads: options.threads,
+        preset: options.preset.clone(),
+        policy: Some(Arc::new(policy::choose)),
+        policy_base: Some(Arc::new(move || hw_for_policy.policy_base())),
+        starter: Some(crate::transcode::proc::exec_starter()),
+        loopback: Some(loop_server.clone() as Arc<dyn session::Registrar>),
+        logger: logger.clone(),
+        on_event,
+        ..Default::default()
+    });
+    let manager = match manager {
+        Ok(manager) => manager,
+        Err(error) => {
+            hw.close();
+            let _ = cache.close();
+            let _ = loop_server.close();
+            return Err(Error::wrap(format!("vod: transcode: {error}"), &error));
+        }
+    };
+    if let Some(logger) = &logger {
+        use crate::transcode::log::{attr, attr_int};
+        logger.info(
+            "transcode enabled",
+            &format!(
+                "{} {} {} {}",
+                attr("ffmpeg", &info.version),
+                attr("storage", &storage),
+                attr("dir", &work_dir),
+                attr_int("max_concurrent", options.max_concurrent)
+            ),
+        );
+    }
+    Ok(NewTranscode {
+        runtime: httpx::TranscodeRuntime {
+            manager,
+            loopback: loop_server,
+            cache,
+        },
+        hw: Some(hw),
+    })
+}
+
+/// newInitCache builds the transcode init cache: the memory tier always, the
+/// database tier only when Options.index_db is set.
+pub(crate) fn new_init_cache(
+    db: Option<&Arc<crate::database::Database>>,
+    dialect: Option<crate::database::Dialect>,
+    logger: Option<&session::Logger>,
+) -> Result<Arc<dyn initcache::Store>> {
+    let memory: Arc<dyn initcache::Store> = Arc::new(initcache::Memory::new(0));
+    let Some(db) = db else {
+        if let Some(logger) = logger {
+            logger.info(
+                "transcode init cache",
+                &crate::transcode::log::attr("tier", "memory"),
+            );
+        }
+        return Ok(memory);
+    };
+    let sql = initcache_sql::Sql::new(
+        db.clone(),
+        initcache_sql::Config {
+            logger: logger.cloned(),
+            ..Default::default()
+        },
+    )
+    .map_err(|error| Error::wrap(format!("vod: transcode: open init cache: {error}"), &error))?;
+    let dialect = dialect.unwrap_or(crate::database::Dialect::SQLite);
+    if let Some(logger) = logger {
+        let name = match dialect {
+            crate::database::Dialect::SQLite => "sqlite",
+            crate::database::Dialect::Postgres => "postgres",
+        };
+        logger.info(
+            "transcode init cache",
+            &crate::transcode::log::attr("tier", &format!("memory+{name}")),
+        );
+    }
+    Ok(Arc::new(initcache::Tiered::with_logger(
+        Some(memory),
+        Some(Arc::new(sql)),
+        logger.cloned(),
+    )))
+}
+
+/// transcodeEventFromSession converts the session event to the public DTO.
+pub(crate) fn transcode_event_from_session(event: &session::Event) -> TranscodeEvent {
+    TranscodeEvent {
+        kind: event.kind.clone(),
+        id: event.id.clone(),
+        stream: event.stream.clone(),
+        encoder: event.encoder.clone(),
+        run_id: event.run_id,
+        spec: TranscodeSpec {
+            video_codec: event.spec.video_codec.clone(),
+            max_height: event.spec.max_height,
+            max_bitrate_bps: event.spec.max_bitrate_bps,
+            burn_subtitle: event.spec.burn_subtitle,
+        },
+        start_segment: event.start_segment,
+        segments: event.segments,
+        reason: event.reason.clone(),
+        duration: event.duration,
+        err: event.err.clone(),
+        running: event.running,
+    }
+}
+
+/// look_path is Go's `exec.LookPath`.
+pub(crate) fn look_path(name: &str) -> Option<String> {
+    if name.contains('/') {
+        return std::path::Path::new(name)
+            .is_file()
+            .then(|| name.to_string());
+    }
+    let path = std::env::var_os("PATH")?;
+    std::env::split_paths(&path)
+        .map(|dir| dir.join(name))
+        .find(|candidate| candidate.is_file())
+        .map(|candidate| candidate.to_string_lossy().into_owned())
+}
+
+/// open_url returns a File for a remote URL; the URL is a bearer credential,
+/// never part of an error, a log line or a cache key.
+pub fn open_url(ctx: &crate::context::Context, url: &str) -> Result<Box<dyn crate::source::File>> {
+    crate::source::httpfile::open(ctx, url, None, &[])
+}
+
+/// The capability matrix of this build without an engine.
+pub fn capability_matrix_public() -> Capabilities {
+    let _ = CAPABILITIES_VERSION;
+    capability_matrix()
+}
+
+/// Checks a transcode Target's input rules without a MediaInfo (Location and
+/// CanServe share them).
+pub fn validate_target(target: &Target) -> Result<()> {
+    check_transcode_target(target)
+}

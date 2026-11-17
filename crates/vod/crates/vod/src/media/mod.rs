@@ -38,6 +38,7 @@ pub use rescale::*;
 #[derive(Clone, Copy, PartialEq, Eq, PartialOrd, Ord, Hash, Debug, Default)]
 pub struct CodecId(pub u32);
 
+// The VOD_CODEC_ID_* names keep Go's spelling.
 #[allow(non_upper_case_globals)]
 impl CodecId {
     pub const Invalid: CodecId = CodecId(0);

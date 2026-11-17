@@ -16,6 +16,31 @@ mod reader;
 pub use reader::{get_file_layout, get_file_layout_size, FileLayout, SectionPos};
 mod frames;
 pub use frames::parse_all;
+/// Go's `ParseAll` returns the metadata alongside the tracks; its MKV
+/// caller uses `read_offset` and the retained frame window to check that
+/// every frame index stays inside the bytes that were actually read.
+/// `parse_all` keeps the public shape the engine uses; this wrapper exposes
+/// the two window fields without leaking the rest of `BaseMetadata`.
+#[derive(Debug)]
+pub struct ParsedAll {
+    pub tracks: Vec<crate::media::Track>,
+    /// Absolute file offset of the first byte of `frame_window`.
+    pub read_offset: u64,
+    /// The bytes the Cues-selected cluster walk retained.
+    pub frame_window: Vec<u8>,
+}
+/// Parse a whole Matroska file and return the frame window as well.
+pub fn parse_all_with_metadata(
+    data: &[u8],
+    params: &crate::media::ParseParams,
+) -> Result<ParsedAll, crate::error::Error> {
+    let md = frames::parse_all_impl(data, params, &reader::SourceTags::default())?;
+    Ok(ParsedAll {
+        tracks: md.tracks,
+        read_offset: md.read_offset,
+        frame_window: md.frame_window,
+    })
+}
 
 mod window_stream;
 pub use window_stream::WindowReader;

@@ -1,0 +1,171 @@
+//! Ports the remaining transcode_wiring_test.go cases that use only the public
+//! engine surface: the transcoded subtitle timestamp map and a real end-to-end
+//! stream. The Close-order test needs the manager and segment-cache internals
+//! and stays listed in docs/rust-port-notes.md.
+use super::*;
+use crate::api::engine::Engine;
+use std::process::Command;
+use std::sync::Arc;
+
+fn ffmpeg() -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join("ffmpeg");
+        if p.is_file() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn ffprobe() -> Option<String> {
+    let path = std::env::var_os("PATH")?;
+    for dir in std::env::split_paths(&path) {
+        let p = dir.join("ffprobe");
+        if p.is_file() {
+            return Some(p.to_string_lossy().into_owned());
+        }
+    }
+    None
+}
+
+fn corpus() -> Option<String> {
+    Some(
+        std::env::var_os("VOD_TEST_CORPUS")?
+            .to_string_lossy()
+            .into_owned(),
+    )
+}
+
+fn transcode_engine(ffmpeg: &str, timeout: std::time::Duration) -> Engine {
+    new(Options {
+        root: corpus().unwrap(),
+        transcode: TranscodeOptions {
+            ffmpeg_path: ffmpeg.into(),
+            storage: STORAGE_MEMORY.into(),
+            segment_timeout: timeout,
+            cache_bytes: 256 << 20,
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap()
+}
+
+fn get(engine: &Engine, path: &str) -> (u16, Vec<u8>) {
+    let req = crate::httpx::Request {
+        method: "GET".into(),
+        path: path.into(),
+        ..Default::default()
+    };
+    let response = engine.handler().handle(&req);
+    (response.status, response.body)
+}
+
+fn get_ok(engine: &Engine, path: &str) -> Vec<u8> {
+    let (status, body) = get(engine, path);
+    assert_eq!(
+        status,
+        200,
+        "GET {path} = {status}: {}",
+        String::from_utf8_lossy(&body)
+    );
+    body
+}
+
+fn first_uri(playlist: &[u8]) -> String {
+    for line in String::from_utf8_lossy(playlist).lines() {
+        let line = line.trim();
+        if line.is_empty() || line.starts_with('#') {
+            continue;
+        }
+        return line.into();
+    }
+    panic!("playlist has no URI");
+}
+
+#[test]
+fn transcode_subtitle_rendition_map() {
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = vod_test_support::child_slot();
+    // A real encoder: one at a time across the whole suite, so the machine is
+    // never running several ffmpeg encodes beside everything else.
+    let _encoder = vod_test_support::serial_slot("real-encoder");
+    let Some(ffmpeg) = ffmpeg() else {
+        return;
+    };
+    let Some(_) = corpus() else {
+        return;
+    };
+    let engine = transcode_engine(&ffmpeg, std::time::Duration::from_secs(30));
+    const MAP: &str = "X-TIMESTAMP-MAP=MPEGTS:900000,LOCAL:00:00:00.000";
+    let body = get_ok(
+        &engine,
+        "/hls/avc_aac_subs.mkv/seg-1-v1-a1-t1-qh480r1000.vtt",
+    );
+    assert!(
+        body.starts_with(format!("WEBVTT\n{MAP}\n\n").as_bytes()),
+        "transcoded .vtt header: {:?}",
+        String::from_utf8_lossy(&body)
+    );
+    let remux = get_ok(&engine, "/hls/avc_aac_subs.mkv/seg-1-t1.vtt");
+    assert!(
+        !String::from_utf8_lossy(&remux).contains("MPEGTS:900000"),
+        "remux .vtt carries the transcode map"
+    );
+}
+
+#[test]
+fn transcode_end_to_end() {
+    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
+    // the shared child pool for the test's whole body.
+    let _slot = vod_test_support::child_slot();
+    // A real encoder: one at a time across the whole suite, so the machine is
+    // never running several ffmpeg encodes beside everything else.
+    let _encoder = vod_test_support::serial_slot("real-encoder");
+    let Some(ffmpeg) = ffmpeg() else {
+        return;
+    };
+    let Some(ffprobe) = ffprobe() else {
+        return;
+    };
+    let Some(_) = corpus() else {
+        return;
+    };
+    let engine = transcode_engine(&ffmpeg, std::time::Duration::from_secs(60));
+    let master = get_ok(&engine, "/hls/avc_aac.mp4/master-v1-a1-qh480r1000.m3u8");
+    let index_uri = first_uri(&master);
+    let index = get_ok(&engine, &format!("/hls/avc_aac.mp4/{index_uri}"));
+    let segment_uri = first_uri(&index);
+    assert!(
+        segment_uri.ends_with(".ts"),
+        "first media playlist URI {segment_uri:?} is not an MPEG-TS segment"
+    );
+    let segment = get_ok(&engine, &format!("/hls/avc_aac.mp4/{segment_uri}"));
+    assert!(!segment.is_empty(), "segment 1 is empty");
+    assert_eq!(segment[0], 0x47, "segment 1 has no MPEG-TS sync byte");
+
+    let dir = tempfile::tempdir().unwrap();
+    let path = dir.path().join("seg-1.ts");
+    std::fs::write(&path, &segment).unwrap();
+    let out = Command::new(ffprobe)
+        .args([
+            "-v",
+            "error",
+            "-show_entries",
+            "stream=codec_type,codec_name",
+            "-of",
+            "csv=p=0",
+        ])
+        .arg(&path)
+        .output()
+        .unwrap();
+    assert!(out.status.success(), "ffprobe failed");
+    let probed = String::from_utf8_lossy(&out.stdout);
+    assert!(
+        probed.contains("h264") && probed.contains("aac"),
+        "ffprobe on segment 1 = {probed:?}"
+    );
+    let _ = Arc::new(engine);
+}

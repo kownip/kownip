@@ -2,6 +2,7 @@
 name = "vod-cli"
 version.workspace = true
 edition.workspace = true
+license.workspace = true
 
 [[bin]]
 name = "vod"
@@ -9,3 +10,18 @@ path = "src/main.rs"
 
 [dependencies]
 vod = { path = "../vod" }
+tokio = { version = "1.54.1", features = ["rt-multi-thread", "macros", "net", "signal", "sync", "time"] }
+hyper = { version = "1", features = ["server", "http1"] }
+hyper-util = { version = "0.1", features = ["tokio"] }
+http-body-util = "0.1"
+bytes = "1"
+
+[target.'cfg(unix)'.dependencies]
+# `watch_clone` duplicates the connection's descriptor so the disconnect
+# watcher can peek it without touching hyper's reads; rustix keeps that out of
+# `unsafe`.
+rustix = "1"
+
+[dev-dependencies]
+tempfile = "3"
+vod-test-support = { path = "../vod-test-support" }

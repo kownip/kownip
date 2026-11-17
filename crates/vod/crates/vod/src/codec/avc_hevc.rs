@@ -330,7 +330,7 @@ fn hevc_skip_st_rps(
         let rf = &sps.st_rps[idx.wrapping_sub(delta_idx) as usize];
         let delta_sign = r.get_one();
         let abs_delta = r.get_ue().wrapping_add(1);
-        if abs_delta < 1 || abs_delta > 32768 {
+        if !(1..=32768).contains(&abs_delta) {
             return Err(bad(format!("invalid HEVC abs_delta_rps {abs_delta}")));
         }
         let mut delta_rps = abs_delta as i32;
@@ -727,7 +727,9 @@ pub(crate) fn hevc_parse_sps(data: &[u8]) -> Result<HevcSps> {
         let num_ltrps = r.get_ue();
         if num_ltrps > 32 {
             // HEVC_MAX_LONG_TERM_RPS_COUNT
-            return Err(bad(format!("invalid num_long_term_ref_pics_sps {num_ltrps}")));
+            return Err(bad(format!(
+                "invalid num_long_term_ref_pics_sps {num_ltrps}"
+            )));
         }
         let mut i: u32 = 0;
         while i < num_ltrps && !r.eof {

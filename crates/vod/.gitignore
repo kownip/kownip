@@ -65,3 +65,8 @@ docs/plans/
 
 # --- rust -----------------------------------------------------------------
 /target/
+
+# cargo-fuzz builds in its own workspace; these are generated.
+/crates/vod/fuzz/target/
+/crates/vod/fuzz/artifacts/
+/crates/vod/fuzz/corpus/
