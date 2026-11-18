@@ -201,12 +201,14 @@ pub fn read_container_metadata(
     let mut buf = head.to_vec();
     let mut previous_offset = 0;
     let mut previous_size: u64 = 0;
+    let mut last_parts: Vec<Vec<u8>> = Vec::new();
     for i in 0..8 {
         let (parts, request, status) = reader.read_metadata(offset, &buf);
         let error = match status {
             Ok(()) => return Ok(parts),
             Err(error) => error,
         };
+        last_parts = parts;
         if !error.same(&crate::media::ERR_AGAIN) {
             return Err(map_demuxer_error(error));
         }
@@ -231,7 +233,13 @@ pub fn read_container_metadata(
         previous_size = size;
         buf = counters.read_at(file, offset, size, false, request.flags)?;
     }
-    Err(map_demuxer_error(crate::media::ERR_AGAIN.clone()))
+    // Go's ReadAt loaders (parseMP4Asset, parseMKVAsset in internal/httpx/
+    // engine.go, loops at ~743 and ~852) reassign err from readAt, so a loop
+    // that is still asking for more after round 8 leaves err nil and falls
+    // through to ParseMetadata with the last (empty) parts. Mirror that; the
+    // parse step then reports the Go error text. Only the whole-file loader
+    // (parseAsset) ends in ErrAgain, and this port has no such caller.
+    Ok(last_parts)
 }
 
 #[cfg(test)]
@@ -320,6 +328,30 @@ mod tests {
         }
         fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
             self
+        }
+    }
+    #[test]
+    fn exhausted_metadata_rounds_fall_through_with_empty_parts() {
+        // Go's ReadAt loaders (internal/httpx/engine.go parseMP4Asset ~743,
+        // parseMKVAsset ~852) reassign err from readAt, so after 8 rounds
+        // that still ask for more they continue into ParseMetadata with zero
+        // parts instead of returning ErrAgain.
+        let file = MemoryFile(vec![7; 200_000]);
+        let counters = ReadCounters::default();
+        let request = crate::media::ReadRequest {
+            offset: 100,
+            size: 10,
+            flags: 0,
+        };
+        for is_mkv in [false, true] {
+            let mut reader = ScriptedReader {
+                requests: vec![request; 12],
+                calls: vec![],
+            };
+            let parts =
+                read_container_metadata(&counters, &file, &mut reader, &[], is_mkv).unwrap();
+            assert!(parts.is_empty());
+            assert_eq!(reader.calls.len(), 8);
         }
     }
     #[test]
