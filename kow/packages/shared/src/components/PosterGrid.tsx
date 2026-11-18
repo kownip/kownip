@@ -1,5 +1,7 @@
 import { useState, type ReactNode } from 'react'
+import { Link } from 'react-router'
 import { getConfig } from '../config'
+import { PosterArt } from './PosterArt'
 import './PosterGrid.css'
 
 export interface PosterItem {
@@ -11,6 +13,8 @@ export interface PosterItem {
   posterUrl?: string
   /** A short marker on the poster, e.g. when the item cannot play yet. */
   flag?: string
+  /** An in-app path the card opens. Strips only; the grid's cards are not links yet. */
+  href?: string
 }
 
 /** A poster, or the title's first letter when there is none or it fails to load: moss serves art only after a
@@ -19,14 +23,14 @@ function Poster({ item }: { item: PosterItem }) {
   const [failed, setFailed] = useState(false)
   const src = item.posterUrl && !failed ? `${getConfig().apiBase}${item.posterUrl}` : undefined
   return (
-    <span className="poster">
+    <PosterArt className="poster">
       {src ? (
         <img src={src} alt="" loading="lazy" decoding="async" onError={() => setFailed(true)} />
       ) : (
         <span className="poster-blank" aria-hidden="true">{item.title.trim().charAt(0).toUpperCase()}</span>
       )}
       {item.flag && <span className="poster-flag">{item.flag}</span>}
-    </span>
+    </PosterArt>
   )
 }
 
@@ -48,17 +52,24 @@ export function PosterGrid({ items, label, action }: { items: PosterItem[]; labe
 }
 
 /** One row of posters that scrolls sideways, for a preview of what a library holds: the same cell as the grid,
-    at a fixed width. `end` is a last cell after the posters (a link to the rest). */
-export function PosterStrip({ items, label, end }: { items: PosterItem[]; label: string; end?: ReactNode }) {
+    at a fixed width. `end` is a last cell after the posters (a link to the rest). The browser's own scrolling and
+    overscroll do the work; the CSS keeps a swipe against an end from turning into back or forward. */
+export function PosterStrip({ items, label, end, focusable = false }: { items: PosterItem[]; label: string; end?: ReactNode; focusable?: boolean }) {
   return (
     <ul className="poster-strip" aria-label={label}>
-      {items.map((item) => (
-        <li key={item.id} className="poster-card">
-          <Poster item={item} />
-          <span className="poster-title" title={item.title}>{item.title}</span>
-          {item.detail && <span className="poster-detail" title={item.detail}>{item.detail}</span>}
-        </li>
-      ))}
+      {items.map((item) => {
+        const body = (
+          <>
+            <Poster item={item} />
+            <span className="poster-title" title={item.title}>{item.title}</span>
+            {item.detail && <span className="poster-detail" title={item.detail}>{item.detail}</span>}
+          </>
+        )
+        return item.href
+          ? <li key={item.id} className="poster-card"><Link to={item.href} className="poster-link">{body}</Link></li>
+          // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a card without a page is still reachable by keyboard
+          : <li key={item.id} className="poster-card" tabIndex={focusable ? 0 : undefined} aria-label={focusable ? item.title : undefined}>{body}</li>
+      })}
       {end && <li className="poster-card poster-end">{end}</li>}
     </ul>
   )

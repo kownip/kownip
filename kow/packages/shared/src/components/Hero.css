@@ -5,9 +5,9 @@
 .hero-fill[data-slid] { animation: none; }
 .hero .hero-sliding { animation: hero-slide var(--dur-slow) var(--ease-out); }
 .hero .hero-fill.hero-sliding { animation-name: hero-slide-art; }
-@keyframes hero-slide { from { transform: translateX(var(--hero-slide-from)); } }
+@keyframes hero-slide { from { transform: translateX(var(--hero-slide-from)); filter: blur(8px); } to { transform: translateX(0); filter: blur(0); } }
 @keyframes hero-slide-art {
-  from { transform: translateX(var(--hero-art-slide-from)) scale(1.2); filter: blur(1px); }
+  from { transform: translateX(var(--hero-art-slide-from)) scale(1.2); filter: blur(8px); }
   to { transform: translateX(0) scale(1); filter: blur(0); }
 }
 .hero-fill.is-still { animation: none; }
@@ -17,8 +17,8 @@
 .hero-blur { filter: blur(36px); }
 .hero-edge-frame { position: absolute; right: 0; height: 100%; aspect-ratio: 16 / 9; }
 .hero-edge { position: absolute; left: 0; width: 1px; height: 100%; transform: scaleX(8000); transform-origin: center; }
-.hero-picture { inset: 0 0 0 auto; height: 100%; aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(90deg, transparent, #000 8%); mask-image: linear-gradient(90deg, transparent, #000 8%); }
-.hero-scrim { background: linear-gradient(90deg, hsl(var(--hh) 40% 7% / 0.72), transparent 65%), linear-gradient(180deg, transparent calc(100% - var(--foot)), hsl(var(--hh) 45% 6% / 0.8)); }
+.hero-picture { inset: 0 0 0 auto; height: 100%; aspect-ratio: 16 / 9; -webkit-mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.02) 3%, rgb(0 0 0 / 0.08) 7%, rgb(0 0 0 / 0.2) 11%, rgb(0 0 0 / 0.38) 16%, rgb(0 0 0 / 0.6) 22%, rgb(0 0 0 / 0.8) 29%, rgb(0 0 0 / 0.93) 36%, #000 44%); mask-image: linear-gradient(90deg, transparent, rgb(0 0 0 / 0.02) 3%, rgb(0 0 0 / 0.08) 7%, rgb(0 0 0 / 0.2) 11%, rgb(0 0 0 / 0.38) 16%, rgb(0 0 0 / 0.6) 22%, rgb(0 0 0 / 0.8) 29%, rgb(0 0 0 / 0.93) 36%, #000 44%); }
+.hero-scrim { background: linear-gradient(90deg, hsl(var(--hh) 40% 7% / 0.72), hsl(var(--hh) 40% 7% / 0.64) 10%, hsl(var(--hh) 40% 7% / 0.5) 22%, hsl(var(--hh) 40% 7% / 0.34) 35%, hsl(var(--hh) 40% 7% / 0.19) 48%, hsl(var(--hh) 40% 7% / 0.08) 58%, hsl(var(--hh) 40% 7% / 0.02) 68%, transparent 78%), linear-gradient(180deg, transparent calc(100% - var(--foot)), hsl(var(--hh) 45% 6% / 0.8)); }
 /* Phone-only blurred copies of the art, faded in from the top of the text block (see TitleDetail.css). */
 .hero-deep { display: none; position: absolute; inset: -60px; pointer-events: none; }
 .hero-deep > .hero-art { inset: 60px; }
