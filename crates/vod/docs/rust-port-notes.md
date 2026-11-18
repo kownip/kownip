@@ -6247,3 +6247,18 @@ warnings (`cargo metadata --offline --no-deps` silent); full workspace suite
 (`VOD_TEST_CORPUS=$PWD/tests/corpus/files VOD_REQUIRE_GO_ORACLE=1`) 916 passed,
 0 failed, 1 ignored; `make -C tests ci` exit 0 ("all reference-facing gates
 passed").
+
+## Memory investigation closed: jemalloc in the CLI (2026-11-17)
+
+- The standalone vod CLI with the system allocator on macOS retained 860-940
+  MiB for one client on frieren-sized files (segments about 19 MB), against
+  about 190 MiB for Go. With jemalloc it is 86-94 MiB.
+- Through moss (which already uses jemalloc) Rust peaks at 815-841 MiB with 20
+  clients on the frieren files, against 2850-3043 MiB for Go moss, with
+  identical bytes. The product is unaffected. The earlier "5-10x worse than Go"
+  and "grows exponentially with file size" claims were not reproduced.
+- `crates/vod-cli` now sets jemalloc as its global allocator (not the library).
+- Known optimisations, not done: reserve exact body capacity and drop the
+  per-frame `to_vec` in `fragment_body` (httpx/bodies.rs); avoid cloning the
+  whole Track including its frame table per request (httpx/tracks.rs); chunked
+  reads instead of one contiguous span (httpx/engine.rs `sample_buffer`).
