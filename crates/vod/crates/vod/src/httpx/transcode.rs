@@ -145,7 +145,11 @@ impl Engine {
             ));
         }
         let hdr = transcode_hdr(asset, &video);
-        if hdr {
+        let hdr_ok = self
+            .transcode
+            .as_ref()
+            .is_some_and(|runtime| runtime.manager.hdr_ok());
+        if hdr_refused(hdr, hdr_ok) {
             return Err(super::not_found(
                 "the video stream is HDR and no tone-mapping chain passed the probe",
             ));
@@ -763,6 +767,14 @@ fn transcode_burn_track(asset: &super::Asset, number: i64) -> Result<Option<medi
     )))
 }
 
+/// hdrRefused is the serving-path HDR rule: an HDR source is refused only when
+/// no tone-mapping chain passed the probe (`hdr_ok` false), as Go's
+/// `hdr && !HDROK()`. An HDR source with a passing chain goes on to the session,
+/// which picks the chain per stream.
+fn hdr_refused(hdr: bool, hdr_ok: bool) -> bool {
+    hdr && !hdr_ok
+}
+
 fn transcode_hdr(asset: &super::Asset, t: &media::Track) -> bool {
     let Some(v) = &t.media_info.video else {
         return false;
@@ -860,4 +872,26 @@ fn transcode_http_error(err: &Error) -> Error {
         return super::unavailable("transcode: manager is closed");
     }
     err.clone()
+}
+
+#[cfg(test)]
+mod hdr_rule_tests {
+    use super::hdr_refused;
+
+    /// An HDR source is refused only without a passing tone-map chain; an SDR
+    /// source is never refused here. This is the rule the port had dropped,
+    /// which refused every HDR source whatever the probe found.
+    #[test]
+    fn hdr_is_refused_only_without_a_passing_chain() {
+        assert!(
+            hdr_refused(true, false),
+            "HDR with no chain must be refused"
+        );
+        assert!(
+            !hdr_refused(true, true),
+            "HDR with a passing chain must go on to the session"
+        );
+        assert!(!hdr_refused(false, false), "SDR is never refused here");
+        assert!(!hdr_refused(false, true), "SDR is never refused here");
+    }
 }
