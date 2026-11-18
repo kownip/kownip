@@ -847,6 +847,8 @@ mod smoke_tests {
             let order: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
             let got_sink = got.clone();
             let order_sink = order.clone();
+            let arrived = Arc::new(std::sync::Condvar::new());
+            let arrived_sink = arrived.clone();
             let upload: UploadFunc = Arc::new(move |name, body| {
                 let mut data = Vec::new();
                 if body.read_to_end(&mut data).is_err() {
@@ -854,6 +856,7 @@ mod smoke_tests {
                 }
                 order_sink.lock().unwrap().push(name.to_string());
                 got_sink.lock().unwrap().insert(name.to_string(), data);
+                arrived_sink.notify_all();
                 201
             });
             let (run, unregister) = input.register(
@@ -876,10 +879,28 @@ mod smoke_tests {
                 ..Default::default()
             });
             let out = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+            // ffmpeg exits without waiting for the response to its final PUT,
+            // so that request can still be in flight when the process ends.
+            // Wait for the last expected upload before unregistering, as
+            // `await_final_upload` does in production.
+            let last = *want_segs.last().unwrap();
+            let (guard, timeout) = arrived
+                .wait_timeout_while(
+                    got.lock().unwrap(),
+                    std::time::Duration::from_secs(10),
+                    |m| !m.contains_key(last),
+                )
+                .unwrap();
+            drop(guard);
             unregister();
             assert!(
                 out.status.success(),
                 "ffmpeg start {start}: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                !timeout.timed_out(),
+                "start {start}: {last} was not uploaded within 10 s of ffmpeg exiting; ffmpeg stderr:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             );
 
@@ -985,12 +1006,15 @@ mod smoke_tests {
         for (name, start, want) in cases {
             let got: Arc<std::sync::Mutex<BTreeMap<String, Vec<u8>>>> = Arc::default();
             let got_sink = got.clone();
+            let arrived = Arc::new(std::sync::Condvar::new());
+            let arrived_sink = arrived.clone();
             let upload: UploadFunc = Arc::new(move |name, body| {
                 let mut data = Vec::new();
                 if body.read_to_end(&mut data).is_err() {
                     return 400;
                 }
                 got_sink.lock().unwrap().insert(name.to_string(), data);
+                arrived_sink.notify_all();
                 201
             });
             let (run, unregister) = input.register(
@@ -1017,10 +1041,27 @@ mod smoke_tests {
                 ..Default::default()
             });
             let out = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+            // ffmpeg exits without waiting for the response to its final PUT;
+            // wait for the last expected upload before unregistering (see
+            // smoke_audio_rendition).
+            let last = want.last().unwrap().0;
+            let (guard, timeout) = arrived
+                .wait_timeout_while(
+                    got.lock().unwrap(),
+                    std::time::Duration::from_secs(10),
+                    |m| !m.contains_key(last),
+                )
+                .unwrap();
+            drop(guard);
             unregister();
             assert!(
                 out.status.success(),
                 "{name}: ffmpeg: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                !timeout.timed_out(),
+                "{name}: {last} was not uploaded within 10 s of ffmpeg exiting; ffmpeg stderr:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             );
 
@@ -1144,6 +1185,8 @@ mod smoke_tests {
             let got: Arc<std::sync::Mutex<BTreeMap<String, Vec<u8>>>> = Arc::default();
             let order: Arc<std::sync::Mutex<Vec<String>>> = Arc::default();
             let got_sink = got.clone();
+            let arrived = Arc::new(std::sync::Condvar::new());
+            let arrived_sink = arrived.clone();
             let order_sink = order.clone();
             let upload: UploadFunc = Arc::new(move |name, body| {
                 let mut data = Vec::new();
@@ -1152,6 +1195,7 @@ mod smoke_tests {
                 }
                 order_sink.lock().unwrap().push(name.to_string());
                 got_sink.lock().unwrap().insert(name.to_string(), data);
+                arrived_sink.notify_all();
                 201
             });
             let (run, unregister) = input.register(
@@ -1179,10 +1223,27 @@ mod smoke_tests {
                 ..Default::default()
             });
             let out = Command::new(&argv[0]).args(&argv[1..]).output().unwrap();
+            // ffmpeg exits without waiting for the response to its final PUT;
+            // wait for the last expected upload before unregistering (see
+            // smoke_audio_rendition).
+            let last = *want_segs.last().unwrap();
+            let (guard, timeout) = arrived
+                .wait_timeout_while(
+                    got.lock().unwrap(),
+                    std::time::Duration::from_secs(10),
+                    |m| !m.contains_key(last),
+                )
+                .unwrap();
+            drop(guard);
             unregister();
             assert!(
                 out.status.success(),
                 "{name}: ffmpeg: {}",
+                String::from_utf8_lossy(&out.stderr)
+            );
+            assert!(
+                !timeout.timed_out(),
+                "{name}: {last} was not uploaded within 10 s of ffmpeg exiting; ffmpeg stderr:\n{}",
                 String::from_utf8_lossy(&out.stderr)
             );
             let got = got.lock().unwrap().clone();
