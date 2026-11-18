@@ -1,10 +1,17 @@
 .rt { position: relative; }
-.rt-pill { position: absolute; top: 0; left: 0; width: var(--rt-w, 0); height: var(--rt-h, 0); border: 1px solid var(--mat-side-rail-line); border-radius: var(--radius-item); background: var(--mat-chrome-live, rgba(255, 255, 255, 0.14)) var(--mat-chrome-solid, var(--mat-side-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-side-rail-edge); translate: var(--rt-x, 0) var(--rt-y, 0); opacity: var(--rt-on, 0); pointer-events: none; }
+.rt-pill { position: absolute; top: 0; left: 0; width: var(--rt-w, 0); height: var(--rt-h, 0); border: 1px solid var(--mat-side-rail-line); border-radius: var(--radius-item); background: var(--mat-chrome-live, rgba(255, 255, 255, 0.14)) var(--mat-chrome-solid, var(--mat-side-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-side-rail-edge); translate: var(--rt-x, 0) var(--rt-y, 0); opacity: var(--rt-on, 0); clip-path: inset(var(--rt-cut-t, 0px) 0 var(--rt-cut-b, 0px) 0); pointer-events: none; }
+.rt[data-scrolling] .rt-pill { transition: none !important; }
 .rt[data-ready] .rt-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), height var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
 @media (prefers-reduced-motion: reduce) { .rt-pill { transition: none !important; } }
 .rt > ul { position: relative; } /* above the capsule */
 .rt ul { list-style: none; margin: 0; padding: 3px; display: grid; gap: 1px; }
 .rt ul ul { margin-left: 14px; }
+/* A server's libraries: eight and a half rows (36px and a 1px gap each, 3px of padding above), then they scroll. */
+.rt ul.rt-scroll { --ft: 0px; --fb: 0px; box-sizing: border-box; max-height: calc(3px + 8.5 * 37px); overflow-y: auto; overscroll-behavior: contain; scrollbar-width: none; -webkit-mask-image: linear-gradient(180deg, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); mask-image: linear-gradient(180deg, transparent 0, #000 var(--ft), #000 calc(100% - var(--fb)), transparent 100%); }
+.rt ul.rt-scroll::-webkit-scrollbar { display: none; }
+.rt ul.rt-scroll[data-top] { --ft: 28px; }
+.rt ul.rt-scroll[data-end] { --fb: 28px; }
+.rt ul.rt-scroll:focus-within { -webkit-mask-image: none; mask-image: none; }
 .app .side-rail-list .side-rail-sub a.rt-row { display: flex; align-items: center; gap: 8px; width: 100%; height: 36px; margin: 0; padding: 0 8px; border: 0; border-radius: var(--radius-item); background: none; box-shadow: none; font-size: var(--fs-sm); color: var(--muted); min-width: 0; }
 .app .side-rail-list .side-rail-sub a.rt-row:hover { background: var(--glass-row-hover); color: var(--text); }
 .app .side-rail-list .side-rail-sub a.rt-row[aria-current="page"] { color: var(--text); }
