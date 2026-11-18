@@ -1,6 +1,6 @@
 import { useState, type ReactNode } from 'react'
 import { Navigate, useNavigate, useSearchParams } from 'react-router'
-import { Select, SkeletonBar, Surface, ViewShelvesIcon, ViewSplitIcon, ViewTableIcon, useStored, type MenuEntry } from '@kow/shared'
+import { DotsIcon, Menu, Select, SkeletonBar, Surface, ViewShelvesIcon, ViewSplitIcon, ViewTableIcon, request, useAuth, useStored, useToast, type MenuEntry } from '@kow/shared'
 import { AppShell } from '../AppShell'
 import { ShelvesView, SplitView, TableView, type ViewProps } from './LibraryViews'
 import { LibraryInfo } from './LibraryInfo'
@@ -16,6 +16,9 @@ export function LibrariesPage() {
   const scope = useSearchParams()[0].get('scope') ?? 'all'
   const navigate = useNavigate()
   const list = useLibraryList()
+  const { state } = useAuth()
+  const toast = useToast()
+  const [working, setWorking] = useState(false)
   const servers = useServers()
   const { pins, isPinned, toggle } = usePins()
   const [view, setView] = useStored<ViewId>('kow.libraries.view', 'split')
@@ -40,6 +43,14 @@ export function LibrariesPage() {
     { label: 'All libraries', checked: scope === 'all', onSelect: () => navigate(scopePath('all')) },
     ...servers.map((s) => ({ label: s.name, checked: scope === s.id, onSelect: () => navigate(scopePath(s.id)) })),
   ]
+  const runAll = async (action: 'scan' | 'metadata/refresh') => {
+    setWorking(true)
+    const results = await Promise.allSettled(libs.map((lib) => request(`/api/v1/libraries/${encodeURIComponent(lib.id)}/${action}`, { method: 'POST' })))
+    const failed = results.filter((result) => result.status === 'rejected').length
+    toast(failed ? `Couldn't start ${action === 'scan' ? 'scans' : 'metadata refresh'} for ${failed} of ${libs.length} libraries.` : action === 'scan' ? 'Scanning all libraries.' : 'Refreshing metadata for all libraries.')
+    setWorking(false)
+    void list.refetch()
+  }
   const body = list.isError ? <p className="lb-note" role="alert">Couldn't load the libraries. Check that the server is reachable and try again.</p>
     : list.isPending ? <Surface className="lb-skeleton" aria-hidden="true">{[70, 55, 62, 48].map((w) => <SkeletonBar key={w} width={`${w}%`} />)}</Surface>
     : all.length === 0 ? <p className="lb-note">{scope === 'pinned' ? 'Nothing is pinned. Pin a library to keep it in this list.' : 'No libraries yet.'}</p>
@@ -55,6 +66,12 @@ export function LibrariesPage() {
           <div className="lb-tools">
             <span className="lb-scope"><Select name="Show" value={title} items={scopes} navigateOnArrows /></span>
             <Select name="View" value={VIEW_NAMES[current]} items={views} navigateOnArrows />
+            {scope === 'all' && state.status === 'signedIn' && state.user.is_admin && (
+              <Menu label="Library actions" triggerLabel="Library actions" triggerClassName="icon-btn" alignStart={false} navigateOnArrows disabled={working || libs.length === 0} items={[
+                { label: 'Refresh all libraries', onSelect: () => void runAll('metadata/refresh') },
+                { label: 'Scan all libraries', onSelect: () => void runAll('scan') },
+              ]}><DotsIcon /></Menu>
+            )}
           </div>
         </header>
         <p className="lb-lead">Libraries on {servers.length === 1 ? servers[0]!.name : `${servers.length} servers`}.</p>
