@@ -104,8 +104,8 @@ content (tables, panels, rows) stays off it. Both are defined in
 `packages/shared/src/tokens/kow.css` and shared components under `packages/shared/src/components/`.
 
 **Chrome: `Glass`** (`Glass.tsx`), kept for the navigation layer only: the
-header, rail, menus, drawers, toasts, tooltips and the small lit controls inside
-them. It takes a `role` prop — `bar`, `rail`, `menu`, `sheet`, `toast`, `tip` or
+header, side rail, menus, drawers, toasts, tooltips and the small lit controls inside
+them. It takes a `role` prop — `bar`, `side rail`, `menu`, `sheet`, `toast`, `tip` or
 `control` — and renders `data-material="<role>"`; the look comes from that role's
 recipe in `packages/shared/src/materials/materials.css`, and the values from the theme. Never
 put one glass element on another.
@@ -145,7 +145,7 @@ that base; it does not add a base token. The AA floor pairs this base with
 
 - `Surface` panel/tile: fill + base, no blur.
 - `Glass` chrome roles: their own fill, base and blur from the theme; the
-  header, menus, drawers and toasts stay darker than the rail for legibility.
+  header, menus, drawers and toasts stay darker than the side rail for legibility.
   Drawers and dialogs (`sheet`) use the heavy glass: `--glass-heavy` (18,18,18 at 80%) over
   `--glass-heavy-base` (black 72%) with `--glass-heavy-blur`. Menus use the lighter
   `--glass-menu` with `--glass-blur` and no dim layer (see MATERIALS.md). `Preview`, `ConfirmDialog` and `Drawer` are the exception: at 80% of the window the heavy fill reads as a hole, so it lightens the sheet to `--glass-stage` over `--glass-stage-base` (36% grey 58 / 6% black) with the same blur, and dims the page with `--scrim-stage` (black 40%).
@@ -192,7 +192,7 @@ Components on top:
   page toolbar: a lead (count, note) at the left and icon-only tools at the right.
   Every icon button is one `--control-height` square; groups are 8px apart and a
   1px `--glass-line` divider, 17px tall, separates two groups that both have
-  content. Tooltips are the rail's label, below the icon. On a phone the dividers,
+  content. Tooltips are the side rail's label, below the icon. On a phone the dividers,
   tips and the selection count go, and with `page-head` on the page root the tools
   share the title's row.
 - **`Rows`** (`Rows.tsx`) — a hairline-separated list of `<li>` inside a panel.
@@ -375,7 +375,8 @@ whether the accent stays `#5e6ad2`.
 ## Added with the Browse page
 
 `Pill` (`neutral|positive|negative|warning|running`, a word with a shape), `FoldToggle` (chevron that
-rotates on `--dur-fast`/`--ease-soft`), `PosterStrip` (one scrolling row of poster cells),
+rotates on `--dur-fast`/`--ease-soft`), `PosterArt` (shared material-tile frame for poster images),
+`PosterStrip` (one scrolling row of poster cells),
 `Spotlight` (a vignette, a ring and a glass `sheet` card with an arrow pointing at one element, for a one-time tip; the
 caller owns whether it shows), `useStored`
 (JSON in `localStorage`), `ShellItem.sub`, and

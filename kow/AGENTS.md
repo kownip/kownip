@@ -58,6 +58,7 @@ every workspace that has the script; `-w @kow/admin` (or `@kow/app`, `@kow/share
 - Lint: `npm run lint`
 - Typecheck: `npm run typecheck`
 - Dev server: `npm run dev` (the app on port 5174; the portal is at `/#/admin`)
+- Local development sign-in: username `admin`, password `password12341234`.
 - Regenerate API types from the pinned spec: `npm run gen:api` (writes `packages/shared/src/api/schema.d.ts`)
 
 TypeScript is held at 6.0.x and eslint at 9.x because typescript-eslint and

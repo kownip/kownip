@@ -37,7 +37,7 @@ lensing and a crisp specular highlight that follows the geometry, not soft
 interior shading. Tint is for primary actions only. Reduced Transparency makes
 the material frostier and Increase Contrast adds a border.
 
-KOW splits the materials by layer. The header, rail, menus, drawers and toasts
+KOW splits the materials by layer. The header, side rail, menus, drawers and toasts
 keep the glass recipe: that is the navigation layer. Content is not glass:
 dashboard panels and stat tiles, the Libraries tables and their rows use a quiet
 `Surface` — a low white fill over a dark base, a hairline border, and a crisp
@@ -182,7 +182,7 @@ new patterns after a partial rewrite.
 
 - Glass, decided, and then narrowed: the Apple-style glass from
   `design/preview/index.html` is kept for the navigation layer only (header,
-  rail, menus, drawers, toasts). Content moved off it after the shared recipe
+  side rail, menus, drawers, toasts). Content moved off it after the shared recipe
   read as "too round": the radial vignette, dim layer, uniform blur and inset
   highlight made panels feel pillowy, and the guidance says content should stay
   out of the material. Panels, tiles and table rows are now quiet `Surface`s

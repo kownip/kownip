@@ -62,7 +62,7 @@ rail (horizontal scroller), detail hero, episode row, resume bar.
 
 ## Decisions (user, 2026-10-30)
 
-- **Navigation: a floating rail on the left of the page**, not a full-height sidebar.
+- **Navigation: a floating side rail on the left of the page**, not a full-height sidebar.
   Same idea as the Settings tabs in admin, turned vertical: a glass capsule that holds
   Home, one entry per library, Search and Account, and sits inside the page margin, so
   artwork can run under and past it. Below 768px it becomes the bottom tab bar.

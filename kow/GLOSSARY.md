@@ -18,8 +18,13 @@ that meaning), **open** (needs a decision). Decisions below were made in the Hom
 
 ## Navigation and browsing
 
+In keyboard shortcut descriptions, **modifier** means Option (⌥) on Mac and Alt on Windows and other platforms.
+This refers to the Alt/Option key, not Command or Control.
+
 | Term | Meaning | Status |
 |---|---|---|
+| **Setting preview (`SettingPreview`)** | The eye button beside a setting that demonstrates its effect. | decided |
+| **Keyboard tip / keypress tip** | Contextual shortcut guidance that appears beside the question-mark button at the bottom right. Each tip is remembered in the browser; the General preference controls keyboard tips across the user’s devices. Clicking a tip opens that preference. | decided |
 | **Home** | The landing page after sign-in: continue watching, new, shelves. | decided |
 | **Browse** | The nav menu that lists the user's **pinned libraries**, with "Show all" at the bottom for the rest. Replaces the old "Libraries" label. | decided |
 | **Pinned library** | A library the user chose to show in the Browse menu. Per user, stored in moss. | decided |
@@ -34,7 +39,7 @@ that meaning), **open** (needs a decision). Decisions below were made in the Hom
 
 ## Shells (page frames)
 
-One shared layout, `Shell` (`packages/shared/src/shell/Shell.tsx`), draws the left rail and the content beside it. Each
+One shared layout, `Shell` (`packages/shared/src/shell/Shell.tsx`), draws the left side rail and the content beside it. Each
 area wraps it in its own shell that supplies the nav items. Use these names in code, docs and briefs.
 
 | Term | Meaning | Status |

@@ -13,12 +13,12 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 | Role | Layer | Used by |
 |---|---|---|
 | `bar` | glass | `Header` (`.topbar`, painted on its `::before`) |
-| `rail` | glass | `Sidebar` (`.rail`: the phone tab bar; the wide rail is boxless and resets it) |
+| `side rail` | glass | `Sidebar` (`.side-rail`: the phone tab bar; the wide side rail is boxless and resets it) |
 | `menu` | glass | `Menu`; the confirmation dialog (`ConfirmDialog`) |
 | `sheet` | glass | `Drawer` |
 | `toast` | glass | `Toast` |
 | `tip` | glass | Tooltips in `Toolbar`, `Menu` and `Sidebar` |
-| `control` | glass | `Tabs` (the capsule). Its lit states — the tab and rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
+| `control` | glass | `Tabs` (the capsule). Its lit states — the tab and side rail capsules, lit icon buttons, the header search field and avatar — keep their own state washes, see below |
 | `panel` | content | `Surface` panel, `Panel` |
 | `tile` | content | `Surface` tile, `Tile` |
 | `pending` | content | `Surface` pending, `PendingTile` |
@@ -28,7 +28,7 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 not a variation of `panel`.
 
 **States stay with the component.** MATERIALS.md's contract covers the resting look. A hover or a
-selection is stronger than the role: a lit icon button, the rail and tab capsules, the header search
+selection is stronger than the role: a lit icon button, the side rail and tab capsules, the header search
 field and avatar, and the list pages' empty state each keep their own fill and their own `:hover`
 rule. Those rules read the role's tokens (`--mat-control-fill`, `--mat-control-blur`) instead of
 copying a fill, and the `control` role's lit state is the one place a component still declares a
@@ -41,7 +41,7 @@ copying a fill, and the `control` role's lit state is the one place a component 
 58%) with `--glass-blur`, no dim underneath, `--radius-panel` and `--shadow-float`. Rows are 38px at
 `--fs-sm` in full ink, hover is a white 12% wash, icons stay muted.
 
-**Tips.** The rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill, and every tip now
+**Tips.** The side rail tooltip's opaque `17,17,17` at 94% is the canonical `tip` fill, and every tip now
 uses it: the toolbar tip and the menu triggers gave up their menu glass over a menu dim (and their
 blur) for it. Those two fills are opaque enough that the change is a tone, not a shape.
 
@@ -84,7 +84,7 @@ the recipe.
 ```tsx
 <Glass role="sheet">…</Glass>          // data-material="sheet", chrome only
 <Surface variant="panel">…</Surface>   // data-material="panel", content only
-<nav className="rail" data-material="rail">…</nav>
+<nav className="side-rail" data-material="side-rail">…</nav>
 ```
 
 `Glass` takes a `role` (`GLASS_ROLES`); `Surface` takes a `variant` (`CONTENT_ROLES`: `panel`,

@@ -204,7 +204,7 @@ people carry a warning "No access" pill (`.pill.warn`, in `ListPage.css`).
 
 ## Pre-app screens (Login, Setup, Admins only)
 
-Screens shown before there is a signed-in person are not pages in the recipe above: no header, rail, toolbar
+Screens shown before there is a signed-in person are not pages in the recipe above: no header, side rail, toolbar
 or title row. `AuthCard` (`components/AuthCard.tsx`) draws them: the `Backdrop`, the KOW mark and one
 `Surface` card (max 380px, centred, 16px side gutter). Fields are `AuthField` (a `TextInput` under a visible label, with an optional hint line); the one
 error is a single `role="alert"` line; the action is a full-width `.btn.primary`. The behaviour contract
@@ -243,9 +243,9 @@ shape is read from `useDashboard` (`GET /api/v1/admin/dashboard`) only; every fi
 - Page CSS: `Dashboard.css` (layout, status band, skeleton). The pills and the title row stay in
   `pages.css`, which other pages share.
 
-## Rail, tab bar and the magnifier
+## Side rail, tab bar and the magnifier
 
-Any bar of navigation items (the rail, the phone tab bar, a page's tabs) uses the magnifier, so it behaves the
+Any bar of navigation items (the side rail, the phone tab bar, a page's tabs) uses the magnifier, so it behaves the
 same everywhere. Do not write another one: call `hooks/useMagnifier.ts`.
 
 **The effect.** Press and drag across the bar (a phone also takes a press and hold) and the current-item
@@ -268,10 +268,10 @@ a plain click or tap is untouched. Do not navigate while scrubbing.
   `offsetLeft`/`offsetWidth`, never `getBoundingClientRect`, because a magnified item is scaled.
 - Examples: `Shell` in `packages/shared/src/shell/` (the frame the admin portal and user preferences share; vertical on a wide screen, horizontal on a phone) and `components/Tabs.tsx`.
 
-**The rail.** On a wide screen the current page is one capsule that slides down the rail and its width comes
-from layout (the rail minus its margins), so it follows the rail as it widens. The rail is wide by default and does not react to the pointer. The
+**The side rail.** On a wide screen the current page is one capsule that slides down the side rail and its width comes
+from layout (the side rail minus its margins), so it follows the side rail as it widens. The side rail is wide by default and does not react to the pointer. The
 icon-only double-chevron toggle at the bottom collapses it to icons and expands it again: the chevrons point
-left while it is wide and turn half a turn to point right when it is narrow, and hovering it names the action: "Collapse" fades in beside the icon while the rail is wide, an "Expand sidebar"
+left while it is wide and turn half a turn to point right when it is narrow, and hovering it names the action: "Collapse" fades in beside the icon while the side rail is wide, an "Expand sidebar"
 tooltip shows while it is narrow (persisted as `kow.rail`).
 
 ## Reuse, do not rebuild
@@ -300,8 +300,9 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   library on a phone: name, last scan, and the `⋯` menu. On a phone the `ToolGroup float` selection
   actions are a glass pill above the bottom nav, and the table settings button is hidden.
 - Browse (`apps/app/src/libraries/`): `AppShell` is the client frame (Back to app, Search, Browse with its
-  library tree in `ShellItem.sub`, wide rail only). A fold is `FoldToggle`, a state word is `Pill`, a row of
-  recent titles is `PosterStrip`, a per-browser setting (view, folds, pins) is `useStored`.
+  library tree in `ShellItem.sub`, wide side rail only). A fold is `FoldToggle`, a state word is `Pill`, a row of
+  recent titles is `PosterStrip` (use `focusable` for keyboard navigation), and `PosterArt` is the shared
+  tile frame also used by Home. A per-browser setting (view, folds, pins) is `useStored`.
 - A one-time tip on an element: `Spotlight` (`components/Spotlight.tsx`). It takes a stable `target` finder, a title and a
   body, and calls `onClose`; keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
 - Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`
