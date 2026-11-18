@@ -29,6 +29,11 @@ use vod::transcode::log::{Level, Logger};
 mod transport;
 use transport::Verdict;
 
+/// The global allocator: jemalloc, so freed segment buffers go back to the OS.
+#[cfg(not(target_env = "msvc"))]
+#[global_allocator]
+static ALLOC: tikv_jemallocator::Jemalloc = tikv_jemallocator::Jemalloc;
+
 /// Rewrites the pre-stage-2b URL grammar
 /// `/local/<proto>/content/<id>/<artifact>` to `/<proto>/<id>/<artifact>`.
 ///

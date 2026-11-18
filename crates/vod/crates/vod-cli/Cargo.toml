@@ -22,6 +22,12 @@ bytes = "1"
 # `unsafe`.
 rustix = "1"
 
+[target.'cfg(not(target_env = "msvc"))'.dependencies]
+# jemalloc returns freed pages to the OS and reuses mixed large buffers. With
+# the system allocator the standalone server retained ~10x the live memory when
+# serving large HLS segments; moss already uses jemalloc.
+tikv-jemallocator = "0.7"
+
 [dev-dependencies]
 tempfile = "3"
 vod-test-support = { path = "../vod-test-support" }
