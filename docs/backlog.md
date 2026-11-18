@@ -1,0 +1,191 @@
+# Backlog
+
+Not important yet. Work that needs doing now is in `../TODO.md`; an item moves there when it becomes next.
+
+Each item says why it is parked and the gate that would let us call it done. Where an item has no gate yet, write one
+before it moves to `TODO.md`. Code wins over this file: check a claim before acting on it (it was written partly in the
+Go era; names such as `SelectWithDefaults` now live in Rust).
+
+## API spec
+
+- **License.** `info.license` is a placeholder (`Unlicensed (placeholder)`)
+  because the license is undecided. Pick one, or decide the project is not
+  free, then replace the placeholder in `api/openapi.yaml`.
+- **Servers entry.** `servers` only lists `http://localhost:8080`. Add a real
+  base URL, or document why there is none.
+- **`/healthz` promise.** It is tagged `admin` and `ops` and needs no
+  credentials today, but the spec does not promise it stays unauthenticated.
+  Decide whether KOW and monitors may rely on that, and say so in the spec.
+- **Minimum poll interval.** KOW polls the dashboard every 5 seconds. Decide
+  the minimum interval moss expects and state it in the `getDashboard`
+  description.
+
+## Per-user preferences and subtitle styling
+
+Built 2026-11-03 (plan item 15.1, spec 0.26.0): `GET`/`PUT`/`DELETE /api/v1/me/preferences/{key}`, one JSON
+document per user and key, migration 0007. The only key is `subtitle-style`. moss checks the key, an 8 KiB limit
+and a whole-number `version` of at least 1, and does not read inside the document. Plan and rationale:
+`../../docs/subtitle-styling.md`; request text: `kow/MOSS-REQUESTS.md` section 19.
+
+Not built yet, parked here (the first two were deferred by the user on 2026-11-03):
+
+- **Override Embedded Styling (request 19, `override_embedded`).** Whether an ASS or SSA track is drawn in the
+  user's style or its own. Today moss already hands the client the original `.ass` (`subtitle.format: ass`), so
+  "the file's own look" works client-side with a libass renderer. To check: that a WebVTT rendition is still
+  offered when the `.ass` reference is, so "your style" has something to draw. The field lives inside the
+  `subtitle-style` document, so moss needs no change to store it.
+- **Burn-in with the user's style (request 19 items 3 and 5).** `subtitle_burn_in` (`never`, `when_needed`,
+  `always`) and burning a text track into the picture with libass, styled from the spec (ASS style fields; list
+  what libass cannot match). Burn-in covers only PGS and VobSub today (`burn_subtitle`, `burn_in` in the transcode
+  capabilities). Needs: vod to burn text tracks through libass with the curated fonts available to FFmpeg
+  (`fontsdir`); a startup check that FFmpeg has libass; the capability report below; and a decision on whether
+  burn-in counts toward `MOSS_TRANSCODE_MAX_STREAMS`.
+- **Capability report (request 19 item 4).** A way for a client to say which style fields it can draw, so moss
+  can decide when "when needed" burns in. Decide whether the per-request `burn_subtitle` stays as the override.
+- **Per-device override (request 19 item 2).** A style for one device on top of the account default. Needs a
+  stable `device_id`: how it is issued, and whether a user can list and delete their devices.
+- **Stored Choosing preferences.** Saved `subtitle_mode` and `subtitle_languages` per user, applied when a
+  playback request leaves them out, plus a "foreign audio" mode. Relates to the server defaults in request 12.
+- **One more decision.** Whether a user's value should beat the server default or the other way round.
+- **Several saved styles per user (decided 2026-11-03).** Kept inside the one `subtitle-style` document (a list of
+  styles plus the active id, within the 8 KiB limit), so moss needs no change. A real collection
+  (`/me/subtitle-styles/{id}`: its own table, list and per-style endpoints, cap, client-chosen ids) was costed as
+  about the size of the preferences store and parked. Revisit if two devices overwriting each other's saves becomes a
+  problem, or when styles need to be listed or edited on their own.
+- **Shared presets (idea, 2026-11-03).** A user publishes a style they made so other users on the server can
+  install it. This needs storage that is not per user (author, name, description, the style, published time), a
+  browse endpoint, publish and unpublish, and admin removal. A shared style should only name fonts from the
+  curated set and use plain values, so moss can validate more of it than it does for a private document.
+  Cheaper first step with no moss change: export a style as a text code and import one from a code.
+
+## Playback selection: client excludes a codec moss can remux
+
+Raised 2026-11-12 after vod B7's E-AC-3 follow-up (`vod/docs/backlog.md`). moss now converts excluded audio to AAC
+(`selection.tryAudioTranscode`) and returns `cannot_play` rather than remux audio the profile excluded. The same
+class of gap remains; each item needs a gate written first.
+
+Items 1 (excluded video refused), 2 (resolution triggers a transcode) and 4 (codec spelling) were done on 2026-11-12;
+see the tests in `src/playback/`. Open:
+
+3. **`subtitle_formats` is validated and never read.** Selection ignores it, so a client that excludes WebVTT or
+   cannot render the ASS/PGS document still gets it.
+4. **Codec spelling (done 2026-11-12).** `codecAllowed` now also matches a profile entry to the probe's codec by family
+   (`codecFamily`): `h265`/`hev1` for hevc, `avc`/`avc3` for h264, `vp09...` for vp9, `ec3`/`e-ac-3` for eac3,
+   `dtsc`/`dtse`/`dtsh`/`dtsl`/`dca` for dts, `mp4a.69` for mp3, `mp4a`/`mp4a.40` for aac. An entry with profile or
+   level detail (`hvc1.1.6.L93.B0`, `avc1.42e01e`) still has to match the probe's string, so a level 3.1 client is not
+   taken to play a level 5.1 stream; only a probe string with no detail (vp9, opus) is matched by family. The same
+   matching decides whether the audio-only AAC conversion is offered (`codecListAllows`). Tests:
+   `TestCodecAllowedSpellings`, `TestCodecAllowedKeepsProfileLimits`, `TestCodecListAllowsAACSpellings`. kow sends moss's
+   short names, so it was never affected. Not covered: `truehd` and `alac` probes (vod's `TrackName` reports no name for
+   them, so a profile naming them is matched only by exact string) and what an MKV `mp3` track's `Codec` looks like.
+5. **Inexpressible limits.** The profile has no HDR/Dolby Vision, channel-count or bitrate field, so an SDR-only or
+   stereo-only client cannot be told apart. Needs an API decision (spec change) before any code.
+6. **kow reads only the default audio track** (`kow/apps/app/src/title/specs.ts:39`) to predict a transcode, while moss
+   selects by language preference. Check whether the label can disagree with the stream; no playback feature work in
+   kow without asking.
+
+## Containerization: bundle ffmpeg and the libraries it needs
+
+Raised 2026-11-18. **Do this when the image is built; do not leave it to the host.** The image must ship its own
+pinned ffmpeg and set `MOSS_FFMPEG_PATH` to it, because what moss can transcode depends on that binary, and moss
+cannot add what the build lacks.
+
+Why this is a hard requirement and not a nice-to-have:
+
+- **HDR to SDR needs a tone-map filter chain.** vod's software chain is `zscale` + `tonemap`; the others are
+  `libplacebo` (needs a Vulkan GPU) and `tonemap_videotoolbox` (Apple only). `zscale` exists only when ffmpeg is built
+  with libzimg. At startup vod tests each chain, and with none passing `transcode.hdr` is false and an HDR source is
+  refused for transcode (`hdr_tonemap_unsupported`). moss then falls back to the original remux, so choosing 720p on an
+  HDR10 episode silently changes nothing. Seen 2026-11-18 on the dev machine: Homebrew ffmpeg 8.1 has `tonemap` but no
+  `zscale`, `libplacebo` or `tonemap_videotoolbox`, and the Hacks S05 files are HDR10 (the live `transcode.hdr` value
+  was not read; the filter list and vod's code are the evidence). See `docs/hdr-and-tone-mapping.md`.
+- **The software chain is the portable one.** It needs only libzimg, runs on the CPU on any OS and architecture and
+  needs no GPU or driver. Bundle that first. It is CPU-heavy at 4K; real-time speed on a small host was not measured.
+- **Hardware encoders need more than the binary.** The image can carry an ffmpeg built with NVENC, VAAPI, QSV and so
+  on, but the container also needs the device (`/dev/dri`, or the NVIDIA runtime with `--gpus`) and the host driver.
+  Document that as a deploy option. Without it, vod's probe finds no usable backend and streams go to software.
+
+What the build must include (check each against the chosen ffmpeg build, do not assume):
+
+1. libzimg (`zscale`), and the `tonemap` filter.
+2. What vod's `Info::require` demands: the `libx264` and `aac` encoders and the `scale`, `overlay` and `format`
+   filters, plus every decoder the capability matrix advertises. If one is missing vod refuses to build transcoding
+   (moss now starts with transcoding off instead of exiting; see `docs/hardware-settings.md`).
+3. The hardware encoders you intend to support, with their runtime libraries (libva, the NVENC headers' runtime, and
+   so on), for the image variants that offer them.
+4. `ffprobe` only if something in the image calls it; vod and moss do not need it to serve.
+
+Open decisions: which build to pin (a prebuilt static or `jellyfin-ffmpeg` is cheaper than compiling), and licensing.
+An ffmpeg with libzimg and libx264 is GPL, so redistributing it brings obligations (notices, a source offer). Check
+before the first image ships.
+
+Gate (write first; it must fail on an image without the libraries):
+
+- In the built image, `ffmpeg -hide_banner -filters` lists `zscale` and `tonemap`.
+- moss started in the image reports `transcode.hdr` true in `GET /api/v1/admin/transcode/hardware` and in the
+  capabilities, with no hardware configured.
+- A playback start of an HDR10 file at 720p returns a transcode, not the original remux.
+- The same image on a host with no GPU still transcodes (software), and `MOSS_HWACCEL=nvenc` on that host falls back to
+  software instead of failing (see `docs/hardware-settings.md`, "Decision: fall back, never fail to start").
+
+Related and not done: a refused quality change is reported to the client as a successful remux, so nothing says why.
+Surfacing the vod reason (`hdr_tonemap_unsupported`) in the playback response and on the admin hardware page would make a
+missing library obvious; it needs an API spec change, so it is a separate decision.
+
+## Gates for the open playback items
+
+- Item 3: a profile that excludes WebVTT gets no WebVTT rendition; gate is a selection test.
+- Item 5: spec decision first (new profile fields), then tests.
+- Item 6: a kow test or a manual check that the specs label matches the stream moss selects.
+
+## Phase 14 leftovers (cross-library titles, tags, hubs)
+
+Briefs written 2026-10-22; none is in the spec as of 0.35.0 (credits, 14.2, are built: `migrations/0018_credits.sql`,
+`cast`/`crew` on the title endpoints). Full original briefs: `../../.dev/archive/moss-PLAN.md`.
+
+- **14.1 Tags: implementation.** Research is done (`14-1-provider-research.md`): start with TMDB, keep provider-scoped
+  IDs, custom tags are shared and editable only by admins, keep the existing name filter and saved shortcuts, add a
+  separate ID filter for provider and custom tags. Not built: the tag storage, tag list and filter API. Gate: spec
+  change and tests on SQLite and Postgres.
+- **14.3 Pinned libraries.** Per-user (user, library) pin with `position` for the client Browse menu: list, pin, unpin,
+  reorder; a pin on an invisible library is 404 and is dropped on losing access; new users start with non-personal
+  libraries pinned up to a small cap; deleting a library deletes its pins; wants a `personal` library flag and a "new
+  since last visit" count. Not started (no table or route). Gate: spec bump plus store and HTTP tests.
+- **14.4 Admin-curated collections.** Named, ordered, hand-picked rows of titles with an audience, admin-only edits,
+  distinct from provider collections (`0009_collections.sql`) and shortcuts. Open: audience per user, per group or
+  both; N for the Home row, server or client. Viewer responses filter by access and omit empty collections; the admin
+  response lists missing items. Gate: decisions written, then spec and tests.
+- **14.5 TVDB provider (exploration).** moss only stores TVDB ids and never fetches from TVDB. Compare coverage,
+  licence, cost and language support against TMDB, and decide selection, matching, precedence and fallback. Gate: a
+  decision note.
+
+## Task scheduler follow-ups
+
+Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
+
+- **16.9 Measure, then timeouts and governor.** Run real libraries, record average and maximum duration per task kind,
+  propose timeouts and ask the user before changing (Q16); big scan with two streams on the same disk to choose the
+  first governor rule (Q29). Gate: the numbers recorded. Playback-aware tuning is tracked in kownip/moss#2.
+- **Per-disk I/O lanes:** kownip/moss#1.
+- **Settings export and import** (JSON in the admin portal; the database stays the store) and a first-run setup step
+  (a Gentle/Balanced/Fast preset, first library, TMDB key if required). `task-scheduler.md` Q14.
+- **Diagnostics download** in the admin portal: failed tasks, stored job log, queue snapshot, version, settings without
+  secrets. Q26.
+
+## Other deferred, decided not to build yet
+
+- **Accounts beyond Phase 12:** OIDC (`identities`), TV pairing code, deleting users (one transaction: user,
+  credentials, sessions, roles, grants, watch progress), dropping the loopback gates, separate profiles under one
+  account, cluster join and a first-run page that offers it.
+- **Tag-based permissions** (`scope_type='tag'`).
+- **Radarr-style configurable naming formats** (the parser stays behind its function seam).
+- **Web UI polish:** player preload on detail open gated on intent and `navigator.connection`; hover or viewport
+  prefetch; passive bandwidth inference from playback telemetry (persisted estimates, no active probes).
+- **Automatic transcode quality** (`quality: auto`) from measured bandwidth and display size.
+- **Hardware-accelerated transcode** exists as vod capability and settings (`docs/hardware-settings.md`); remaining work
+  is the container device and driver flags (see Containerization).
+- **Search:** people and credits (credits storage now exists), typo tolerance for media titles (`spellfix1` on SQLite,
+  `pg_trgm` on Postgres; check availability first), "search as user", requests and per-title grants, query operators,
+  per-user boosts, recent searches in the per-user settings store.
+- **vod-dependent:** thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1). Check `vod/docs/backlog.md`
+  before starting; transcode (B6) is built.
