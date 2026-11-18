@@ -3,7 +3,7 @@
 //! Rust port, must answer the same status, content type and body bytes.
 //!
 //! The Go answers live in `tests/fixtures/playback_go.json`, produced by
-//! `parity/gotools/playbackdump` from the Go server (see
+//! `go-final:parity/gotools/playbackdump` from the Go server (see
 //! `scripts/playback-parity.md`). Only statuses, content types and hashes are
 //! recorded: ids, tokens and timestamps never are.
 //!

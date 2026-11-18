@@ -1,3 +1,5 @@
+> **Historical.** Written while the Rust server was ported from Go. The Go code and the `parity/` harness are gone (git tag `go-final`); the crate layout and commands below predate the single-package layout. Read the code and `README.md` for the current state.
+
 # Step 11 plan: request-path efficiency (from the 2026-11-16 profile)
 
 Written by the lead. The source is the read-only profile in

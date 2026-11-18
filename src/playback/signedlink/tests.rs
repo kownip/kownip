@@ -1,5 +1,5 @@
 //! The signed-link tests, ported from `internal/playback/signedlink/signedlink_test.go`,
-//! plus the Go-issued vectors in `parity/fixtures/signed-links.json`.
+//! plus the Go-issued vectors in `tests/fixtures/signed-links.json`.
 
 use super::*;
 use crate::gotime::{HOUR, MINUTE, SECOND};

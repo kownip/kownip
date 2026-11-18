@@ -1,11 +1,11 @@
 //! Folding parity against Go, for every Unicode scalar value.
 //!
-//! `parity/fixtures/search-fold.txt` lists every scalar value whose Go `fold`
+//! `tests/fixtures/search-fold.txt` lists every scalar value whose Go `fold`
 //! differs from the input as `<code point hex> <folded utf-8 hex>`, one per
 //! line; `search-fold.txt.sha256` holds the SHA-256 of Go's *full* table, one
 //! `<cp hex>\t<folded utf-8 hex>` line per scalar including the unchanged ones,
 //! so a port proves it matches every code point instead of only the ones it
-//! noticed. The files were written by `parity/gotools/folddump`, which calls
+//! noticed. The files were written by `go-final:parity/gotools/folddump`, which calls
 //! Go's own unexported `fold` through `//go:linkname`; they are read-only.
 
 use std::collections::HashMap;

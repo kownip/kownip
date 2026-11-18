@@ -3,7 +3,7 @@
 //! rows.
 //!
 //! The Go dump lives in `tests/fixtures/scan_rows_go.json`, produced by
-//! `parity/dump_scan.py` from the Go server's `moss.db` after it scanned a
+//! `go-final:parity/dump_scan.py` from the Go server's `moss.db` after it scanned a
 //! library of four corpus files (an MP4, an MKV, an MKV with subtitles and an
 //! MP4 with two audio tracks). Random ids, timestamps and the file version
 //! (which mixes the copy's inode and mtime) are left out of both dumps.

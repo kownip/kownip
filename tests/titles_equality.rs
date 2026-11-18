@@ -1,11 +1,11 @@
 //! O30 on the seeded catalog (plan 10.1): the series branch's "has a playable
 //! episode file" EXISTS, Go's join-shaped text against the port's nested text,
-//! over the 110k-title catalog `parity/gotools/seedcatalog` writes.
+//! over the 110k-title catalog `go-final:parity/gotools/seedcatalog` writes.
 //!
 //! Two runs, each gated because the catalog is large:
 //!
 //! - SQLite: `MOSS_TEST_PERF_DB=<path>/moss.db`, the file
-//!   `parity/gotools/seedcatalog` wrote for the 9.5 performance check. It is
+//!   `go-final:parity/gotools/seedcatalog` wrote for the 9.5 performance check. It is
 //!   copied to a temporary directory first, so the original is never written.
 //! - Postgres: `MOSS_TEST_PERF_PG=1` together with `MOSS_TEST_POSTGRES_DSN`.
 //!   The catalog is generated in the run's own schema with `generate_series`

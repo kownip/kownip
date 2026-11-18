@@ -1,5 +1,5 @@
 //! The user and access admin routes, checked against Go's answers as the
-//! parity harness recorded them (`parity/recordings/sqlite/recording.json`):
+//! parity harness recorded them (`go-final:parity/recordings/sqlite/recording.json`):
 //! status, body shape and error codes. The Go packages had no unit tests of
 //! their own.
 

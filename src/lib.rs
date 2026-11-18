@@ -1,8 +1,15 @@
-//! moss, ported from Go.
+//! moss: the media server and API for libraries, metadata, accounts, playback
+//! and watch state.
 //!
-//! Modules mirror the Go package tree under `internal/`. Everything that every
-//! feature shares lives under [`platform`]; [`json`] replaces Go's
-//! `encoding/json` so that response bytes match the Go server's exactly.
+//! The server began as a port of a Go implementation. Comments that cite
+//! `internal/...`, `cmd/...` or `parity/...` paths point into that Go tree,
+//! which was removed and is kept at the git tag `go-final` (read it with
+//! `git show go-final:<path>`). Everything that every feature shares lives
+//! under [`platform`]; [`json`] replaces Go's `encoding/json` so that response
+//! bytes stay exactly what the Go server wrote.
+//!
+//! Test and offline-development stand-ins live in `mock` (compiled for tests or
+//! with the `mock` feature only); product code must not use them.
 #![forbid(unsafe_code)]
 
 pub mod gotime;

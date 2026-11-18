@@ -1,3 +1,5 @@
+> **Historical.** Written while the Rust server was ported from Go. The Go code and the `parity/` harness are gone (git tag `go-final`); the crate layout and commands below predate the single-package layout. Read the code and `README.md` for the current state.
+
 # moss Rust port notes
 
 Kept current by the implementation agents. One line per item.

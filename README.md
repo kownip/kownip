@@ -1,49 +1,65 @@
 # moss
 
 moss is the media server and API for libraries, metadata, accounts, playback,
-and watch state. This checkout contains the Rust server port alongside the Go
-implementation used as a compatibility oracle and for the existing stub
-development services. The normal development stack has not been switched to
-the Rust server.
+and watch state. It is a single Rust package: the library in `src/`, the server
+binary `moss` (`src/main.rs`), and the offline-development binary `tmdb-stub`
+(`src/bin/tmdb-stub.rs`). It began as a port of a Go server; that code is gone
+and is kept at the git tag `go-final`.
 
 ## Requirements and build
 
 Use the Rust toolchain pinned in `rust-toolchain.toml`, including rustfmt and
-clippy. The Rust workspace depends on the sibling `../vod` checkout at the
-matching `rust-port` commit; check out the corresponding Rust port in both
-repositories before building.
+clippy. The package depends on the sibling `../vod` checkout (`vod` crate, by
+path), so check out `vod` next to this repository before building.
 
 ```bash
-cargo build --locked --release -p moss-server
+cargo build --locked --release      # target/release/moss
+make check                          # fmt, clippy, tests, boundary checks
 ```
 
-The server executable is `target/release/moss`. Use `--help` to inspect its
-current command-line options. `make rust-build` is the reproducible release
-build gate; `make rust-check` runs formatting, clippy, workspace unit tests,
-Go-test accounting, and the vod import-boundary check.
+Run `target/release/moss --help` for the command-line options. Configuration
+is by `MOSS_*` environment variables.
 
-## Additional validation
+## Layout
 
-Corpus-backed tests are separate from `rust-check`. Run the scan and playback
-parity tests with `MOSS_TEST_CORPUS` pointing at the absolute
-`vod/tests/corpus/files` directory in the sibling vod checkout:
+```
+Cargo.toml, Cargo.lock, rust-toolchain.toml
+src/lib.rs          the library; one folder per feature
+src/main.rs         the `moss` server binary
+src/bin/            extra binaries (tmdb-stub)
+src/mock/           stand-ins for tests and offline development (feature `mock`)
+tests/              integration tests and their fixtures (tests/fixtures)
+migrations/         SQL migrations, embedded into the binary
+api/openapi.yaml    the HTTP API spec (kow pins a copy of it)
+testdata/           probe and TMDB JSON used by tests
+scripts/            boundary checks run by `make check`
+docs/               notes; the code is the source of truth
+```
+
+## Tests
+
+`cargo test` runs the unit and integration tests on SQLite. Corpus-backed tests
+need `MOSS_TEST_CORPUS` pointing at the absolute `vod/tests/corpus/files`
+directory of the sibling vod checkout:
 
 ```bash
-MOSS_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --locked -p moss --test scan_parity --test playback_parity
+MOSS_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --test scan_parity --test playback_parity
 ```
 
-Those tests compare Rust behavior with the Go implementation and require the
-pinned corpus.
+Postgres tests are separate: start a disposable Postgres database and set
+`MOSS_TEST_POSTGRES_DSN`, then run `cargo test platform::db::tests`.
 
-Postgres integration tests are also separate. Start a disposable Postgres
-database and set `MOSS_TEST_POSTGRES_DSN` to its connection string when running
-the database tests:
+## Offline development: the TMDB stub
+
+`src/mock/` holds the fake TMDB API and a canned vod engine. It is compiled
+only for tests or with `--features mock`, and product code must not use it
+(`scripts/check-mock-boundary.sh`).
 
 ```bash
-MOSS_TEST_POSTGRES_DSN='postgres://user:password@localhost/database' cargo test --locked -p moss platform::db::tests
+make tmdb-stub                                   # builds target/debug/tmdb-stub
+target/debug/tmdb-stub -addr 127.0.0.1:18090     # serves a small catalogue
+MOSS_TMDB_BASE_URL=http://127.0.0.1:18090/3 MOSS_TMDB_API_KEY=any target/release/moss
 ```
 
-The black-box Go parity replay lives under `parity/`; see
-[`parity/README.md`](parity/README.md) for its `uv` commands and database setup.
-It runs the Go oracle and Rust server against recorded scenarios. The Go
-tmdb-stub service remains part of the existing development stack.
+From the workspace root, `./dev offline` starts the stub, moss (on a throwaway
+copy of the data), and kow together.

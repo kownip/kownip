@@ -193,7 +193,7 @@ fn serve_file(request: &Request, path: &Path) -> Response {
 
 /// Go's `mime.TypeByExtension` for the extensions a Vite build emits, then
 /// Go's content sniffing. The values are this machine's Go answers (see
-/// `parity/gotools/mimetypes`).
+/// `go-final:parity/gotools/mimetypes`).
 fn content_type_for(path: &Path, bytes: &[u8]) -> String {
     let ext = path
         .extension()

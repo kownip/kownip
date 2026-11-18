@@ -1,3 +1,5 @@
+> **Historical.** Written while the Rust server was ported from Go. The Go code and the `parity/` harness are gone (git tag `go-final`); the crate layout and commands below predate the single-package layout. Read the code and `README.md` for the current state.
+
 # moss Rust port: handoff (living document)
 
 Owner: the moss orchestrator (T3 thread 5fc99b0e-00af-4801-804a-bf6b7ff01adc).

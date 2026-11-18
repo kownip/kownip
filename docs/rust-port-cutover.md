@@ -1,3 +1,5 @@
+> **Historical.** Written while the Rust server was ported from Go. The Go code and the `parity/` harness are gone (git tag `go-final`); the crate layout and commands below predate the single-package layout. Read the code and `README.md` for the current state.
+
 # Cutover: running the Rust moss in the kownip stack
 
 Written 2026-11-16 (step 9.7). **Nothing outside this worktree was changed.**

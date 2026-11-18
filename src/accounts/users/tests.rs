@@ -55,7 +55,7 @@ fn hashes_written_by_go_verify() {
     }
 }
 
-/// The port's own copy of Go's answers: `parity/fixtures/passwords.json` holds
+/// The port's own copy of Go's answers: `tests/fixtures/passwords.json` holds
 /// 29 (password, hash) candidates over 10 hashes Go wrote, and 8 damaged or
 /// foreign hashes, each with Go's `verifyPassword` answer.
 #[test]

@@ -295,7 +295,7 @@ fn percent_encode(path: &str) -> String {
 /// use (handoff O21: security code uses the audited crate, not a hand-rolled
 /// construction).
 ///
-/// The Go-issued links in `parity/fixtures/signed-links.json` and RFC 4231's
+/// The Go-issued links in `tests/fixtures/signed-links.json` and RFC 4231's
 /// vectors (both in this module's tests) pin it byte for byte.
 fn hmac_sha256(key: &[u8], message: &[u8]) -> [u8; SHA256_SIZE] {
     use hmac::{Hmac, Mac as _};
