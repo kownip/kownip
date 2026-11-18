@@ -113,7 +113,7 @@ fn golden_mpds_and_cross_check() {
     };
     conf.init_config().unwrap();
     for (file, prefix, input) in cases() {
-        let raw = std::fs::read_to_string(root.join("internal/dash/testdata").join(file)).unwrap();
+        let raw = std::fs::read_to_string(root.join("testdata/dash").join(file)).unwrap();
         let want = raw.replace(prefix, "{BASE}/");
         let got =
             String::from_utf8(build_mpd(&Config::default(), &conf, "{BASE}/", &input).unwrap())

@@ -95,7 +95,7 @@ fn reference_goldens() {
             presentation_end: true,
             ..Default::default()
         };
-        let golden = root.join("internal/hls/testdata/reference").join(loc);
+        let golden = root.join("testdata/hls-reference").join(loc);
         if index {
             let got = build_index_playlist(&IndexParams {
                 conf: &conf,

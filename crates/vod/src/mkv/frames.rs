@@ -1027,8 +1027,7 @@ mod golden_tests {
     // TestLastFrameDurationD1 and TestCuesLessAccepted from mkv_test.go.
     #[test]
     fn last_frame_duration_d1() {
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("internal/mkv/testdata/frames");
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/mkv-frames");
         for name in ["avc_aac.mkv", "vp9_opus.mkv", "avc_flac.mkv"] {
             let data = std::fs::read(corpus().join(name)).unwrap();
             let g: serde_json::Value =
@@ -1070,8 +1069,7 @@ mod golden_tests {
             .unwrap_or_else(|| {
                 std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files")
             });
-        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR"))
-            .join("internal/mkv/testdata/frames");
+        let root = std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/mkv-frames");
         for name in ["avc_aac.mkv", "vp9_opus.mkv", "avc_flac.mkv"] {
             let data = std::fs::read(corpus.join(name)).unwrap();
             let g: serde_json::Value =

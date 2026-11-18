@@ -13,9 +13,6 @@ jobs:
         with:
           toolchain: 1.100.0
           components: rustfmt, clippy
-      - uses: actions/setup-go@v5
-        with:
-          go-version-file: go.mod
       - name: Install ffmpeg
         run: sudo apt-get update && sudo apt-get install -y ffmpeg
       - name: Format
@@ -25,6 +22,31 @@ jobs:
       - name: Rust tests
         run: cargo test --locked
 
-# Corpus-dependent checks that use the pinned corpus and compare against the
-# Go/reference oracle remain local-only until that corpus is available in CI.
-# CI does not generate fresh fixture bytes or claim to run those full checks.
+  postgres:
+    runs-on: ubuntu-latest
+    services:
+      postgres:
+        image: postgres:16
+        env:
+          POSTGRES_PASSWORD: postgres
+          POSTGRES_DB: vod_test
+        ports:
+          - 5432:5432
+        options: >-
+          --health-cmd "pg_isready -U postgres -d vod_test"
+          --health-interval 5s
+          --health-timeout 5s
+          --health-retries 10
+    env:
+      VOD_TEST_POSTGRES_DSN: postgres://postgres:postgres@localhost:5432/vod_test?sslmode=disable
+    steps:
+      - uses: actions/checkout@v4
+      - uses: dtolnay/rust-toolchain@master
+        with:
+          toolchain: 1.100.0
+      - name: Index store contract against real Postgres
+        run: cargo test --locked indexstore
+
+# Corpus-dependent checks (pinned corpus, reference goldens) stay local-only
+# (`make -C tests ci`) until the corpus is available in CI. CI does not generate
+# fresh fixture bytes or claim to run those full checks.

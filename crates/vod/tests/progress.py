@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""tests/progress.py - one-command scoreboard for the nginx-vod-module Go port.
+"""tests/progress.py - one-command scoreboard for the nginx-vod-module Rust port.
 
 Measures the port against the PLAN.md section 1 verification ladder (L0-L5)
 by RUNNING the existing harness tools via subprocess and parsing their
@@ -12,7 +12,7 @@ Usage:
     python3 tests/progress.py --go-base http://127.0.0.1:8080 --update-baseline
 
 Bases (see PLAN.md section 13, R6):
-    --go-base      the Go server under test (no default: without it every
+    --go-base      the vod server under test (no default: without it every
                    Go check is UNMEASURED, never silently passed).
     --ref-base     faithful reference oracle (default http://127.0.0.1:8001).
                    Feeds the L3 byte-differential and the selftest REF_URL.
@@ -34,7 +34,7 @@ Ladder mapping (PLAN.md section 1, "L0-L5 verification ladder"):
         load, fuzz
     Harness health (not ladder rungs, same table): HTTP semantics
     (verify_http.py), fault-injection selftest (selftest/run.sh), freshness
-    (check_freshness.py), Go unit tests (go test ./...).
+    (check_freshness.py), cargo tests (cargo test).
 
 Exit codes (documented, see README):
     0  no regression vs baseline and every required rung (L0-L3) measured.
@@ -382,17 +382,19 @@ def check_freshness(args):
 
 
 def check_gotests(args):
-    rc, out = run(["go", "test", "./..."], timeout=args.timeout * 4)
+    """Cargo unit and integration tests (name kept for the scoreboard rows)."""
+    rc, out = run(["cargo", "test", "--locked"], timeout=args.timeout * 4)
     if rc is None:
-        return unmeasured("go test did not run: %s" % out)
-    ok = len(re.findall(r"^ok\s", out, re.M))
-    failed = len(re.findall(r"^FAIL\s", out, re.M))
-    bad = re.findall(r"^FAIL\s+(\S+)", out, re.M)
-    detail = "go test ./..."
+        return unmeasured("cargo test did not run: %s" % out)
+    ok = sum(int(n) for n in re.findall(r"(\d+) passed", out))
+    failed = sum(int(n) for n in re.findall(r"(\d+) failed", out))
+    skipped = sum(int(n) for n in re.findall(r"(\d+) ignored", out))
+    detail = "cargo test --locked"
+    bad = re.findall(r"^test (\S+) \.\.\. FAILED", out, re.M)
     if bad:
         detail += "; failed: " + "; ".join(bad[:8])
     return {"status": "measured", "passed": ok, "failed": failed,
-            "skipped": 0, "detail": detail}
+            "skipped": skipped, "detail": detail}
 
 
 def check_player(go_base, args):

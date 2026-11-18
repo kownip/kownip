@@ -4,10 +4,10 @@
 #
 # Validates the SAME avc_aac.mp4 manifests on all three servers with
 # validate_playback.py: the ffmpeg oracle (:18080), the faithful reference
-# (:8001) and the Go server (started here on :18091, stopped on exit).
+# (:8001) and the vod server (built and started here on :18091, stopped on exit).
 #
 #   bash tests/player/run.sh
-#   GO_PORT=18092 bash tests/player/run.sh
+#   VOD_PORT=18092 bash tests/player/run.sh
 #
 # Expects the oracle and reference containers to be already running.
 # Exit code 0 = every manifest PASSED; non-zero = at least one FAILED.
@@ -17,27 +17,27 @@ HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
 ORACLE="${ORACLE:-http://127.0.0.1:18080}"
 REF="${REF:-http://127.0.0.1:8001}"
-GO_PORT="${GO_PORT:-18091}"
-GO="${GO:-http://127.0.0.1:$GO_PORT}"
+VOD_PORT="${VOD_PORT:-18091}"
+GO="${GO:-http://127.0.0.1:$VOD_PORT}"
 PYTHON="${PYTHON:-python3}"
 
 FILE="avc_aac.mp4"
 
-echo "building the Go server..."
-GO_BIN="$(mktemp -d)/vod-go"
-if ! (cd "$ROOT" && go build -o "$GO_BIN" ./cmd/vod); then
-  echo "go build failed" >&2
+echo "building the vod server..."
+if ! (cd "$ROOT" && cargo build --release --locked); then
+  echo "cargo build failed" >&2
   exit 2
 fi
+GO_BIN="$ROOT/target/release/vod"
 
-echo "starting the Go server on $GO..."
-"$GO_BIN" -root "$ROOT/tests/corpus/files" -listen "127.0.0.1:$GO_PORT" \
+echo "starting the vod server on $GO..."
+"$GO_BIN" -root "$ROOT/tests/corpus/files" -listen "127.0.0.1:$VOD_PORT" \
   >/tmp/vod-player-run-go.log 2>&1 &
 GO_PID=$!
-trap 'kill $GO_PID 2>/dev/null; rm -f "$GO_BIN"' EXIT
+trap 'kill $GO_PID 2>/dev/null' EXIT
 sleep 2
 if ! curl -s -o /dev/null "$GO/local/hls/content/$FILE/index.m3u8"; then
-  echo "Go server did not come up (see /tmp/vod-player-run-go.log)" >&2
+  echo "vod server did not come up (see /tmp/vod-player-run-go.log)" >&2
   exit 2
 fi
 

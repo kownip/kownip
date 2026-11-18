@@ -1,4 +1,4 @@
-# Test harness for the Go VOD server.
+# Test harness for the vod server.
 #
 #   make corpus-verify check every pin in tests/corpus/files.sha256
 #   make corpus-restore copy the pinned files from the corpus cache, verified
@@ -20,15 +20,15 @@
 #   make selftest             prove the verifier detects injected faults
 #   make check-verifier       unit-test the verifier's init-segment gate
 #   make ci                   the whole reference-facing gate in one command
-#   make ci-go BASE=http://...  ... plus the Go-server sweep against a live port
-#   make go-test              build, vet and test the Go module
+#   make ci-server BASE=http://...  ... plus the vod-server sweep against a live port
+#   make rust-test            run the cargo tests with the pinned corpus
 #   make check-subtitles      assert the served WebVTT manifests and payloads (H2)
 #   make check-webm           verify WebM timing against the ffmpeg oracle (H1)
-#   make check-player         decode oracle/reference/Go streams with ffmpeg (H5)
+#   make check-player         decode oracle/reference/vod streams with ffmpeg (H5)
 #   make check-real           the real-world 1-min fixture (1080p, 2x FLAC, MKV)
 #   make scoreboard           how good is the port right now, on the L0-L5 ladder (H6)
-#   make check-transcode      B6 transcode gate: TG2-TG6 with a real ffmpeg (slow)
-#   make check-transcode-hw HW=<backend>   B8 gate HG3: the same gate with a hardware backend forced (fails if absent)
+#   make check-transcode      transcode tests (the real-ffmpeg TG gates are a TODO.md item)
+#   make check-transcode-hw HW=<backend>   B8 gate: the real-backend probe with a hardware backend forced (fails if absent)
 #   make record-parity / check-parity   every request shape vs the reference (128 probes)
 #   make clean
 
@@ -50,12 +50,12 @@ MEDIA := avc_aac avc_aac_faststart avc_aac_allkey avc_aac_negcts avc_aac_vfr \
 .PHONY: help corpus corpus-verify corpus-restore corpus-cache \
         oracle serve serve-if-needed stop-serve dump clean \
         check-oracle check-url check-grammar check-goldens check-webm \
-        check-subtitles check-subtitles-go check-player check-player-url check-real check-verifier \
+        check-subtitles check-subtitles-server check-player check-player-url check-real check-verifier \
         capture-goldens selftest \
         check-differential-a check-differential-ref-vs-ffmpeg \
         record-http check-http check-http-mkv \
         reference reference-mkv check-reference check-reference-mkv \
-        ci ci-guard ci-go go-test check-transcode check-transcode-hw \
+        ci ci-guard ci-server rust-test check-transcode check-transcode-hw \
         scoreboard scoreboard-json scoreboard-baseline
 
 help:
@@ -126,7 +126,7 @@ check-differential-a:
 
 # Reference vs the ffmpeg oracle: expected to REPORT differences (different
 # implementations). Run it to characterise how the two differ, and later against
-# the Go server with --a reference --b go.
+# the vod server with --a reference --b go.
 check-differential-ref-vs-ffmpeg:
 	@python3 $(HERE)/differential/compare_servers.py \
 		--a http://127.0.0.1:$(REF_PORT) --b http://127.0.0.1:$(PORT) \
@@ -135,7 +135,7 @@ check-differential-ref-vs-ffmpeg:
 		--fixtures 'avc_aac.mp4,hevc_aac.mp4' --protocols 'hls,hlsfmp4,dash' || true
 
 # H3: HTTP semantics. Goldens recorded from the reference; the same suite gates
-# any server via --base (the Go server once T8 lands). Includes Range-as-slice
+# any server via --base (the vod server once T8 lands). Includes Range-as-slice
 # checks, HEAD, conditional requests, 404/400/405/416 and traversal refusal.
 record-http:
 	@python3 $(HERE)/http_semantics/record.py --base http://127.0.0.1:$(REF_PORT)
@@ -197,18 +197,18 @@ check-reference-mkv:
 # CI
 #
 # `make ci` is the reference-facing gate: every check that can be run without
-# the Go server, in dependency order. It requires the two oracle containers
+# the vod server, in dependency order. It requires the two oracle containers
 # (they ARE the specification), and the guard below refuses to run - with an
 # actionable message - rather than reporting failures that only mean "no
 # container". Deliberately NOT part of ci: the golden comparison against the Go
 # server (it is expected to differ on the eight .ts cases until the MPEG-TS
 # muxer lands; it stays a visible, explained 19/9, never a green lie).
 #
-# `make ci-go BASE=http://127.0.0.1:<port>` adds the Go-server gates: the
+# `make ci-server BASE=http://127.0.0.1:<port>` adds the vod-server gates: the
 # fixture sweep with the known-reference-defect list enabled, plus two grammar
 # checks. That is the acceptance gate for the port itself.
 # ---------------------------------------------------------------------------
-ci: corpus-verify ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest check-verifier go-test
+ci: corpus-verify ci-guard check-oracle check-goldens check-grammar check-http     check-reference check-reference-mkv check-differential-a selftest check-verifier rust-test
 	@echo "ci: all reference-facing gates passed"
 
 ci-guard:
@@ -222,48 +222,43 @@ ci-guard:
 			exit 2; }; \
 	done
 
-ci-go: ci
-	@test -n "$(BASE)" || { echo "ci-go: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
+ci-server: ci
+	@test -n "$(BASE)" || { echo "ci-server: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
 	@# No KNOWN_REFERENCE_DEFECTS here: that flag buckets the REFERENCE's defects.
-	@# The Go server is expected to PASS them, so any failure must stay a failure.
+	@# vod is expected to PASS them, so any failure must stay a failure.
 	@REFERENCE_MKV=1 BASE=$(BASE) bash $(HERE)/run_reference.sh
 	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/hls/content/avc_aac.mp4/index.m3u8"
 	@python3 $(HERE)/verifier/verify_grammar.py "$(BASE)/local/dash/content/avc_aac.mp4/manifest.mpd"
-	@echo "ci-go: Go-server gates passed"
+	@echo "ci-server: vod-server gates passed"
 
-go-test:
-	@cd $(HERE)/.. && go build ./... && go vet ./... && go test -count=1 ./...
+rust-test:
+	@cd $(HERE)/.. && VOD_TEST_CORPUS=$(CORPUS) cargo test --locked
 
-# B6 end-to-end transcode gate (docs/plans/b6-transcoding.md §9, TG2-TG6). The
-# tests skip themselves when ffmpeg is missing; this target must FAIL instead,
-# so the gate cannot pass by skipping. VOD_TRANSCODE_LONG turns on TG6 (about
-# 2.5 minutes); without it `go test ./...` in `ci` skips only that test.
+# Transcode tests with a real ffmpeg on PATH. This target fails, and does not
+# skip, when ffmpeg is missing. The Go end-to-end gates TG2-TG11 were removed
+# with the Go code (git tag `go-final`); porting them is a TODO.md item.
 check-transcode:
 	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
 		echo "check-transcode: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
-	@cd $(HERE)/.. && VOD_TRANSCODE_LONG=1 go test -count=1 -v -run Transcode -timeout $(HWTIMEOUT) ./tests/api/...
+	@cd $(HERE)/.. && VOD_TEST_CORPUS=$(CORPUS) cargo test --locked transcode
 
-# B8 hardware gate (HG3): the transcode gate with HW=<backend> forced. The run
-# fails, and does not skip, when the backend is missing or fails its probe, and
-# the probe's own grid check runs first. HWDECODE=on runs it in full mode
-# (decode and scale on the device too).
+# B8 hardware gate: the real-backend probe with HW=<backend> forced. The run
+# fails, and does not skip, when the backend is missing or fails its probe.
 check-transcode-hw:
 	@test -n "$(HW)" || { echo "check-transcode-hw: set HW=<backend>, e.g. HW=videotoolbox"; exit 2; }
 	@command -v ffmpeg >/dev/null 2>&1 && command -v ffprobe >/dev/null 2>&1 || { \
 		echo "check-transcode-hw: ffmpeg and ffprobe must be on PATH; this gate does not skip"; exit 2; }
-	@cd $(HERE)/.. && VOD_HW=$(HW) go test -count=1 -v -run TestRealBackend ./internal/transcode/hw/
-	@cd $(HERE)/.. && VOD_HW=$(HW) VOD_HW_DECODE=$(HWDECODE) VOD_TRANSCODE_LONG=1 go test -count=1 -v -run Transcode -timeout $(HWTIMEOUT) ./tests/api/...
+	@cd $(HERE)/.. && VOD_HW=$(HW) cargo test --locked test_real_backend -- --nocapture
 
 # Subtitles (harness gap H2). The reference serves subtitles as SIDE-FILE assets:
 # a .vtt is segmentable like media (index.m3u8 with .vtt segments, and a DASH
 # Text adaptation set pointing at a whole-file sub-.vtt). The Go server returns
-# 404 for every subtitle request until T9 lands, so check-subtitles-go is
-# expected to FAIL today - that failure IS the T9 acceptance gate.
+# 404 for the TTML (smpte-tt) requests; see TODO.md.
 check-subtitles:
 	@python3 $(HERE)/verifier/verify_subtitles.py --base http://127.0.0.1:$(REF_PORT)
 
-check-subtitles-go:
-	@test -n "$(BASE)" || { echo "check-subtitles-go: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
+check-subtitles-server:
+	@test -n "$(BASE)" || { echo "check-subtitles-server: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
 	@python3 $(HERE)/verifier/verify_subtitles.py --base $(BASE)
 
 # The oracle's static file server is needed by check-webm and check-player (they
@@ -279,7 +274,7 @@ check-webm:
 	@python3 $(HERE)/verifier/verify_timing.py "http://127.0.0.1:$(PORT)/vp9_opus.mkv/dash/manifest.mpd" --max-segments 8
 
 # H5: decode every stream with ffmpeg (the player), frame-account against the
-# source, and check A/V sync. Builds and serves the Go server on its own port.
+# source, and check A/V sync. Builds and serves the vod server on its own port.
 check-player:
 	@bash $(HERE)/player/run.sh
 
@@ -292,8 +287,8 @@ check-player-url:
 	@test -n "$(URL)" || { echo "usage: make check-player-url URL=http://host/index.m3u8"; exit 2; }
 	@python3 $(HERE)/player/validate_playback.py "$(URL)"
 
-# H6: the scoreboard. GO_BASE must point at a running Go server; without one the
-# Go rows report UNMEASURED (never a silent pass).
+# H6: the scoreboard. GO_BASE must point at a running vod server; without one the
+# vod rows report UNMEASURED (never a silent pass).
 GO_BASE ?= http://127.0.0.1:8080
 scoreboard:
 	@python3 $(HERE)/progress.py --go-base $(GO_BASE)
@@ -310,7 +305,7 @@ record-parity:
 	@python3 $(HERE)/parity/probe_matrix.py record --base http://127.0.0.1:$(REF_PORT)
 
 check-parity:
-	@test -n "$(BASE)" || { echo "check-parity: pass BASE=http://127.0.0.1:<port> (a running Go server)"; exit 2; }
+	@test -n "$(BASE)" || { echo "check-parity: pass BASE=http://127.0.0.1:<port> (a running vod server)"; exit 2; }
 	@python3 $(HERE)/parity/probe_matrix.py compare --base $(BASE) \
 		--golden $(HERE)/parity/goldens/reference.json
 

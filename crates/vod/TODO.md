@@ -9,10 +9,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
 
-- [ ] **V3 Delete Go**: `cmd/`, `internal/`, root `*.go`, `go.mod`, `go.sum`,
-  `tests/api/*.go`, `tests/corpus/pgsgen` (keep the pinned corpus file),
-  `ci.yml` Go jobs. Rewrite `make ci`, `go-test`, `ci-go`, `check-transcode*`
-  to use cargo and the Rust binary. Gate: all green with `go` off `PATH`.
 - [ ] **V4 Rewire consumers**: `vod-test` (`--vod-bin`, spawn mode via cargo),
   `tests/player/run.sh`, `tests/real/run.sh`, `moss/src/app/mod.rs:240`
   comment, README, AGENTS.md, CONTEXT.md, docs.
@@ -26,9 +22,9 @@ Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
   test). Cause per the handoff: the suite lags the server (the B8 startup probe
   counts as a viewer run in the fake ffmpeg; `hlsfmp4` transcode master now
   serves 200). Gate: suite green.
-- [ ] **`make ci-go` is red** (`hls`/`hlsfmp4 hevc_aac.mp4`, 3000-tick PTS gap)
+- [ ] **`make ci-server` is red** (`hls`/`hlsfmp4 hevc_aac.mp4`, 3000-tick PTS gap)
   and stops before `verify_grammar.py`. Decide fix or registered allowance;
-  rename the target after V3.
+  the target is now `ci-server`.
 - [ ] **Parity matrix drift**: `make check-parity` reports 44 differences of 177
   (39 relative vs absolute manifest URIs, 1 `hevc_aac.mp4` fragment body, 5
   subtitle rows). Fix or register each; refresh the stale "128/128" claim in the
@@ -41,6 +37,12 @@ Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
   `make ci` from a fresh worktree.
 - [ ] **TS byte-equality policy** (D, open since M4): write the decision, add an
   allow-list entry if "sample".
+
+- [ ] **Port the transcode end-to-end gates to Rust**: the Go `tests/api`
+  gates TG2-TG11 and HG11 (real ffmpeg, `check-transcode`, `check-transcode-hw`)
+  were deleted with the Go code; they were the only real-ffmpeg end-to-end
+  transcode tests. Source at git tag `go-final`. Gate: Rust integration tests
+  with the same assertions, run by `make -C tests check-transcode`.
 
 ## 3. Known defects
 

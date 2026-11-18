@@ -22,7 +22,7 @@ set -uo pipefail
 
 HERE="$(cd "$(dirname "$0")" && pwd)"
 ROOT="$(cd "$HERE/../.." && pwd)"
-PORT="${GO_PORT:-18093}"
+PORT="${VOD_PORT:-18093}"
 BASE="${BASE:-http://127.0.0.1:$PORT}"
 STRICT="${STRICT:-0}"
 FIXTURE="real_world_1min.mkv"
@@ -66,11 +66,10 @@ fi
 # ---------------------------------------------------------------- server
 STARTED=0
 if ! curl -sf -o /dev/null --max-time 2 "$BASE/local/hls/content/$FIXTURE/master.m3u8"; then
-  echo "building the Go server..."
-  GOBIN_DIR="$(mktemp -d)"
-  GOBIN="$GOBIN_DIR/vod-go"
-  if ! (cd "$ROOT" && go build -o "$GOBIN" ./cmd/vod); then
-    echo "real: go build failed" >&2
+  echo "building the vod server..."
+  GOBIN="$ROOT/target/release/vod"
+  if ! (cd "$ROOT" && cargo build --release --locked); then
+    echo "real: cargo build failed" >&2
     exit 2
   fi
   "$GOBIN" -root "$ROOT/tests/corpus/real" -listen "127.0.0.1:$PORT" >/tmp/vod-real-run.log 2>&1 &

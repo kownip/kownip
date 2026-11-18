@@ -27,7 +27,7 @@ fn golden_fixtures() {
         };
         let golden: serde_json::Value = serde_json::from_slice(
             &std::fs::read(
-                root.join("internal/mp4/testdata/frames")
+                root.join("testdata/mp4-frames")
                     .join(format!("{name}.json")),
             )
             .unwrap(),
@@ -215,8 +215,7 @@ fn init_segment_reference_bytes() {
             duration_millis: duration,
         })
         .unwrap();
-        let expected =
-            std::fs::read(root.join("internal/mp4/testdata/ref").join(reference)).unwrap();
+        let expected = std::fs::read(root.join("testdata/mp4-ref").join(reference)).unwrap();
         assert_eq!(actual, expected, "{reference}");
     }
 }
@@ -356,8 +355,7 @@ fn single_track_fragment_headers_reference_bytes() {
             ..Default::default()
         };
         let (actual, mdat_size) = build_fragment_header(&p).unwrap();
-        let mut expected =
-            std::fs::read(root.join("internal/mp4/testdata/ref").join(refname)).unwrap();
+        let mut expected = std::fs::read(root.join("testdata/mp4-ref").join(refname)).unwrap();
         if patch {
             let i = expected.windows(4).position(|w| w == b"tfdt").unwrap();
             assert_eq!(&expected[i + 8..i + 12], &357000u32.to_be_bytes());
@@ -452,7 +450,7 @@ fn multi_track_seg0_byte_identical() {
     let (header, mdat) = build_fragment_header(&p).unwrap();
     assert_eq!(
         header,
-        std::fs::read(root.join("internal/mp4/testdata/ref/hdr-avc_aac-hls-s0.bin")).unwrap()
+        std::fs::read(root.join("testdata/mp4-ref/hdr-avc_aac-hls-s0.bin")).unwrap()
     );
     assert_eq!(mdat, 1066316);
 }
@@ -801,7 +799,7 @@ fn ranged_window_no_align() {
     let data = std::fs::read(test_corpus().join("hevc_aac.mp4")).unwrap();
     let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join(".");
     let golden: serde_json::Value = serde_json::from_slice(
-        &std::fs::read(root.join("internal/mp4/testdata/frames/hevc_aac.mp4.json")).unwrap(),
+        &std::fs::read(root.join("testdata/mp4-frames/hevc_aac.mp4.json")).unwrap(),
     )
     .unwrap();
     assert_eq!(golden["source"], "ffprobe");
@@ -888,10 +886,10 @@ fn mutations() {
     }
 }
 
-// FuzzMP4 seeds from internal/mp4/testdata/fuzz/FuzzMP4, run as plain tests.
+// FuzzMP4 seeds from testdata/fuzz/mp4, run as plain tests.
 #[test]
 fn fuzz_mp4_seeds() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("internal/mp4/testdata/fuzz/FuzzMP4");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/fuzz/mp4");
     for entry in std::fs::read_dir(root).unwrap() {
         let entry = entry.unwrap();
         let text = std::fs::read_to_string(entry.path()).unwrap();
@@ -1393,7 +1391,7 @@ fn mov_text_title_from_udta() {
 // TestGoldenFilesExist from internal/mp4/edge_test.go.
 #[test]
 fn golden_files_exist() {
-    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("internal/mp4/testdata/frames");
+    let root = PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("testdata/mp4-frames");
     for name in [
         "avc_aac.mp4",
         "avc_aac_2audio.mp4",

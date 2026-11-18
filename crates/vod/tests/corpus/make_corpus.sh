@@ -277,7 +277,7 @@ say subs_en.vtt "WebVTT side file (subtitle source)"
 PGS_TMP="$(mktemp -d)"
 trap 'rm -rf "$PGS_TMP"' EXIT
 ROOT="$(cd "$(dirname "$0")/../.." && pwd)"
-(cd "$ROOT" && go run ./tests/corpus/pgsgen "$PGS_TMP/subs.sup")
+(cd "$ROOT" && cargo run -q --example pgsgen -- "$PGS_TMP/subs.sup")
 ffmpeg -hide_banner -loglevel error -y \
   -f lavfi -i "testsrc2=size=1920x1080:rate=25:duration=16" \
   -f lavfi -i "sine=frequency=440:sample_rate=48000:duration=16" \
