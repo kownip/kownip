@@ -10,10 +10,11 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-function serve(online: () => Response) {
+function serve(online: () => Response, catalogItems: object[] = []) {
   vi.stubGlobal('fetch', vi.fn(async (input: RequestInfo | URL) => {
     const url = String(input)
     if (url.includes('/api/v1/search/online')) return online()
+    if (url.includes('/api/v1/search?')) return new Response(JSON.stringify({ items: catalogItems }), { status: 200, headers: { 'Content-Type': 'application/json' } })
     if (url.includes('/api/v1/auth/me')) {
       return new Response(JSON.stringify({ id: 'u', username: 'bob', display_name: '', is_admin: false }), { status: 200 })
     }
@@ -26,7 +27,7 @@ function page(q: string) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
-        <MemoryRouter initialEntries={[`/search?online=1&q=${q}`]}>
+        <MemoryRouter initialEntries={[`/search?q=${q}`]}>
           <ToastProvider>
             <Routes><Route path="search" element={<SearchPage />} /></Routes>
           </ToastProvider>
@@ -56,4 +57,13 @@ test('a rate limit is explained with its wait', async () => {
     { status: 429, headers: { 'Content-Type': 'application/json', 'Retry-After': '42' } }))
   page('dune')
   expect(await screen.findByText('Too many online searches. Try again in 42 seconds.')).toBeTruthy()
+})
+
+test('full search includes catalog and online results without duplicates', async () => {
+  const hit = { kind: 'movie', id: 'd1', title: 'Dune', subtitle: '2021', discovery: true }
+  serve(() => new Response(JSON.stringify({ items: [hit, { ...hit, id: 'd2', title: 'Dune: Part Two' }], providers: [] }),
+    { status: 200, headers: { 'Content-Type': 'application/json' } }), [hit])
+  page('dune')
+  expect(await screen.findByText('Dune: Part Two')).toBeTruthy()
+  expect(screen.getAllByText('Dune')).toHaveLength(1)
 })

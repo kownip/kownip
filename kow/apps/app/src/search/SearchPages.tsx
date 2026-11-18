@@ -58,10 +58,7 @@ const KINDS = [
 ] as const
 const ONLINE_KINDS = ['movie', 'series']
 
-/** `#/search?q=&kind=&library=&year=&online=1`: search the user's libraries, narrowed by kind and library, or, when
-    asked, the metadata providers (titles no library holds; `kind` there is movie or series, and `year` applies).
-    Only an explicit online search reaches the providers; what they return is stored, so type-ahead finds it
-    afterwards (moss decision Q1a). The filters live in the URL, so a search can be shared and goes back/forward. */
+/** The full search page searches the catalog and, when applicable, metadata providers. */
 export function SearchPage() {
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
@@ -70,9 +67,8 @@ export function SearchPage() {
   const kinds = (params.get('kind') ?? '').split(',').filter(Boolean)
   const libraryId = params.get('library') ?? ''
   const year = Number(params.get('year')) || undefined
-  const online = params.get('online') === '1'
   const [draft, setDraft] = useState(q)
-  const [advanced, setAdvanced] = useState(kinds.length > 0 || !!libraryId || !!year || online)
+  const [advanced, setAdvanced] = useState(kinds.length > 0 || !!libraryId || !!year)
   const patch = (changes: Record<string, string | undefined>) => {
     const next = new URLSearchParams(params)
     for (const [k, v] of Object.entries(changes)) { if (v) next.set(k, v); else next.delete(k) }
@@ -91,25 +87,28 @@ export function SearchPage() {
     queryFn: ({ pageParam }) => searchCatalog({ q, kinds: kinds as SearchKind[], libraryId: libraryId || undefined, limit: 20, cursor: pageParam }),
     initialPageParam: undefined as string | undefined,
     getNextPageParam: (last) => last.next_cursor ?? undefined,
-    enabled: q !== '' && !online,
+    enabled: q !== '',
     retry: false,
     staleTime: 30_000,
   })
   const onlineKinds = kinds.filter((k) => ONLINE_KINDS.includes(k)) as ('movie' | 'series')[]
+  const searchProviders = !libraryId && (kinds.length === 0 || onlineKinds.length > 0)
   const res = useQuery({
     queryKey: ['search-online', q, onlineKinds.join(','), year],
     queryFn: () => searchOnline({ q, kinds: onlineKinds, year }),
-    enabled: q !== '' && online,
+    enabled: q !== '' && searchProviders,
     retry: false,
     staleTime: 5 * 60_000,
   })
   // moss stored what the providers returned, so cached type-ahead answers are out of date.
   const client = useQueryClient()
   useEffect(() => {
-    if (res.data) void client.invalidateQueries({ queryKey: ['search'] })
+    if (res.data) void client.invalidateQueries({ queryKey: ['search'], refetchType: 'none' })
   }, [res.data, client])
   const failed = res.data?.providers.filter((p) => !p.ok) ?? []
-  const hits = online ? res.data?.items : owned.data?.pages.flatMap((p) => p.items)
+  const hits = owned.data?.pages.flatMap((p) => p.items)
+  const catalogIds = new Set(hits?.map((h) => `${h.kind}:${h.id}`))
+  const onlineHits = res.data?.items.filter((h) => !catalogIds.has(`${h.kind}:${h.id}`))
   const open = (h: SearchHit) => { const path = searchHitPath(h); if (path) navigate(path) }
   return (
     <Frame title="Search">
@@ -124,10 +123,9 @@ export function SearchPage() {
             <fieldset className="sr-group">
               <legend>Type</legend>
               {KINDS.map((k) => {
-                const off = online && !ONLINE_KINDS.includes(k.id)
                 return (
-                  <label key={k.id} className="sr-check" data-off={off || undefined}>
-                    <input type="checkbox" checked={kinds.includes(k.id)} disabled={off} onChange={() => toggleKind(k.id)} />{k.label}
+                  <label key={k.id} className="sr-check">
+                    <input type="checkbox" checked={kinds.includes(k.id)} onChange={() => toggleKind(k.id)} />{k.label}
                   </label>
                 )
               })}
@@ -135,30 +133,24 @@ export function SearchPage() {
             </fieldset>
             <label className="sr-group">
               <span className="sr-legend">Library</span>
-              <select value={libraryId} disabled={online} onChange={(e) => patch({ library: e.target.value || undefined })}>
+              <select value={libraryId} onChange={(e) => patch({ library: e.target.value || undefined })}>
                 <option value="">All libraries</option>
                 {libraries.map((l) => <option key={l.id} value={l.id}>{l.name}</option>)}
               </select>
             </label>
             <label className="sr-group">
               <span className="sr-legend">Year</span>
-              <input type="number" inputMode="numeric" min={1870} max={2100} placeholder="Any" disabled={!online} value={year ?? ''} onChange={(e) => patch({ year: e.target.value || undefined })} />
-              {!online && <span className="sr-hint">Online searches only.</span>}
-            </label>
-            <label className="sr-check sr-online">
-              <input type="checkbox" checked={online} onChange={(e) => patch({ online: e.target.checked ? '1' : undefined, library: undefined, year: e.target.checked ? params.get('year') ?? undefined : undefined })} />
-              Search online instead: look up titles that are not in your libraries
+              <input type="number" inputMode="numeric" min={1870} max={2100} placeholder="Any" value={year ?? ''} onChange={(e) => patch({ year: e.target.value || undefined })} />
+              <span className="sr-hint">Online results only.</span>
             </label>
           </div>
         </Panel>
       )}
-      {!q && <p className="sr-hint">Type a title, library or setting. Open Advanced to narrow by type or library, or to look titles up online.</p>}
-      {q && (online ? res.isFetching : owned.isFetching && !owned.isFetchingNextPage) && <p className="sr-hint" aria-live="polite">Searching{online ? ' online' : ''} for “{q}”…</p>}
-      {q && online && res.isError && <p className="sr-error" role="alert">{onlineProblem(res.error)}</p>}
-      {q && !online && owned.isError && <p className="sr-error" role="alert">Couldn't search. Check that the server is reachable and try again.</p>}
+      {!q && <p className="sr-hint">Type a title, library or setting. Open Advanced to narrow your search.</p>}
+      {q && owned.isFetching && !owned.isFetchingNextPage && <p className="sr-hint" aria-live="polite">Searching for “{q}”…</p>}
+      {q && owned.isError && <p className="sr-error" role="alert">Couldn't search. Check that the server is reachable and try again.</p>}
       {hits && (
-        <Panel title={`Results for “${q}”`}>
-          {failed.length > 0 && <p className="sr-hint">Not answered: {failed.map((p) => `${p.name} (${p.error ?? 'failed'})`).join(', ')}</p>}
+        <Panel title={`Catalog results for “${q}”`}>
           {hits.length === 0
             ? <p className="sr-hint">Nothing found.</p>
             : (
@@ -166,9 +158,15 @@ export function SearchPage() {
                 {hits.map((h) => <Result key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}
               </ul>
             )}
-          {!online && owned.hasNextPage && <button type="button" className="btn" disabled={owned.isFetchingNextPage} onClick={() => void owned.fetchNextPage()}>{owned.isFetchingNextPage ? 'Loading…' : 'Show more'}</button>}
+          {owned.hasNextPage && <button type="button" className="btn" disabled={owned.isFetchingNextPage} onClick={() => void owned.fetchNextPage()}>{owned.isFetchingNextPage ? 'Loading…' : 'Show more'}</button>}
         </Panel>
       )}
+      {q && searchProviders && <Panel title="Online results">
+        {res.isFetching && <p className="sr-hint" aria-live="polite">Searching online…</p>}
+        {res.isError && <p className="sr-error" role="alert">{onlineProblem(res.error)}</p>}
+        {failed.length > 0 && <p className="sr-hint">Not answered: {failed.map((p) => `${p.name} (${p.error ?? 'failed'})`).join(', ')}</p>}
+        {onlineHits && (onlineHits.length === 0 ? <p className="sr-hint">No additional online results.</p> : <ul className="sr-list">{onlineHits.map((h) => <Result key={`${h.kind}:${h.id}`} hit={h} onOpen={() => open(h)} />)}</ul>)}
+      </Panel>}
     </Frame>
   )
 }
