@@ -28,7 +28,7 @@ const NAV_ICONS = {
 
 export type NavIconName = keyof typeof NAV_ICONS
 
-/** A rail destination's icon, chosen by name from navItems.ts. */
+/** A side rail destination's icon, chosen by name from navItems.ts. */
 export function NavIcon({ name }: { name: NavIconName }) {
   const Glyph = NAV_ICONS[name]
   return <Glyph />

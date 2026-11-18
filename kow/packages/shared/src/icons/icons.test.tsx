@@ -112,7 +112,7 @@ describe('the glyphs', () => {
     }
   })
 
-  test('NavIcon draws every rail destination', () => {
+  test('NavIcon draws every side rail destination', () => {
     const names: NavIconName[] = [
       'dashboard',
       'libraries',

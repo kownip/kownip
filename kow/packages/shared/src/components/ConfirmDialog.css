@@ -4,7 +4,7 @@
    button. Its heavier glass, chrome radius and blur are the accepted change MATERIALS.md describes. */
 .confirm-layer { position: absolute; inset: 0; z-index: 2; display: grid; place-items: center; padding: 20px; }
 /* A page-level confirmation (a bulk remove with no drawer open) portals to the body and covers the
-   viewport, above the header and any rails. */
+   viewport, above the header and any side rails. */
 .confirm-layer.page { position: fixed; z-index: 60; }
 .confirm-backdrop { position: absolute; inset: 0; background: var(--scrim-stage); }
 .confirm { position: relative; width: min(440px, 100%); padding: 28px; }

@@ -5,12 +5,12 @@ import './Glass.css'
 export interface GlassProps extends Omit<HTMLAttributes<HTMLElement>, 'role'> {
   /** Element to render. Defaults to a div. */
   as?: ElementType
-  /** The chrome material role: `bar`, `rail`, `menu`, `sheet`, `toast`, `tip` or `control`. Defaults to `menu`. */
+  /** The chrome material role: `bar`, `side rail`, `menu`, `sheet`, `toast`, `tip` or `control`. Defaults to `menu`. */
   role?: GlassRole
   children?: ReactNode
 }
 
-/** Glass, reserved for the navigation layer: the header, rail, menus, drawers, toasts and the small
+/** Glass, reserved for the navigation layer: the header, side rail, menus, drawers, toasts and the small
     lit controls inside them float above the content, so they take one of the chrome roles. The
     recipe (fill, base, blur, line, edge, shadow, radius and the fallbacks) lives once in
     materials/materials.css; this component only names the role. Content uses Surface instead, and

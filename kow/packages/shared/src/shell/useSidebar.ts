@@ -10,7 +10,7 @@ function readSaved(): boolean {
   }
 }
 
-/** Sidebar state: `open` is the wide rail (persisted). `animate` turns on after first paint so the saved width does not animate in. */
+/** Sidebar state: `open` is the wide side rail (persisted). `animate` turns on after first paint so the saved width does not animate in. */
 export function useSidebar() {
   const [open, setOpen] = useState(readSaved)
   const [animate, setAnimate] = useState(false)

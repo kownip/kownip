@@ -17,7 +17,7 @@
 .kow-tabs[data-scrub] .kow-tab-pill { transition: none; transform: scale(var(--tab-sx, 1), var(--tab-sy, 1)); scale: 1.1 1.18; background: rgba(255, 255, 255, 0.1); border-color: rgba(255, 255, 255, 0.4); -webkit-backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); backdrop-filter: blur(1px) saturate(1.7) brightness(1.25); box-shadow: inset 0 0 0 1px rgba(255, 255, 255, 0.18), inset 0 2px 6px rgba(255, 255, 255, 0.35), inset 0 -2px 6px rgba(255, 255, 255, 0.16), 0 12px 26px -10px rgba(0, 0, 0, 0.65); } /* material-allow: the scrub lens, a lens over the bar, not a material role */
 .kow-tabs[data-scrub] [role='tab'] { color: color-mix(in srgb, var(--accent) calc(var(--mag, 0) * 100%), var(--muted)); scale: calc(1 + var(--mag, 0) * 0.16); transition: none; cursor: grabbing; }
 .kow-tabs [role='tab'] { transition: color var(--dur-base) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic); }
-/* Inside a rail the rail is the capsule. */
+/* Inside a tab strip the strip is the capsule. */
 .kow-tabs[data-bare] { margin: 0; }
 
 /* The lens rises past the bar, so a bar that fits does not clip it. */

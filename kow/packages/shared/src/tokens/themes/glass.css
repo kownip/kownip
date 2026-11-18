@@ -5,7 +5,7 @@
 
 :root[data-theme="glass"],
 :root:not([data-theme]) {
-  /* bar: the floating header. A darker glass than the rail, with a drop shadow. */
+  /* bar: the floating header. A darker glass than the side rail, with a drop shadow. */
   --mat-bar-fill: var(--glass-bar);
   --mat-bar-base: transparent;
   --mat-bar-blur: var(--glass-blur);
@@ -15,15 +15,15 @@
   --mat-bar-radius: var(--radius-chrome);
   --mat-bar-fallback: var(--glass-bar-fallback);
 
-  /* rail: the sidebar and the phone tab bar, including the lit item and its capsule. */
-  --mat-rail-fill: var(--glass);
-  --mat-rail-base: transparent;
-  --mat-rail-blur: var(--glass-blur);
-  --mat-rail-line: var(--glass-line);
-  --mat-rail-edge: var(--glass-edge);
-  --mat-rail-shadow: none;
-  --mat-rail-radius: var(--radius-chrome);
-  --mat-rail-fallback: var(--glass-fallback);
+  /* side rail: the sidebar and the phone tab bar, including the lit item and its capsule. */
+  --mat-side-rail-fill: var(--glass);
+  --mat-side-rail-base: transparent;
+  --mat-side-rail-blur: var(--glass-blur);
+  --mat-side-rail-line: var(--glass-line);
+  --mat-side-rail-edge: var(--glass-edge);
+  --mat-side-rail-shadow: none;
+  --mat-side-rail-radius: var(--radius-chrome);
+  --mat-side-rail-fallback: var(--glass-fallback);
 
   /* menu: dropdowns and the confirmation dialog. Heavy glass, so the backdrop only tints it. The
      dialog migrates from its lighter glass (no blur, card radius) to this recipe. */
@@ -56,7 +56,7 @@
   --mat-toast-radius: var(--radius-nested);
   --mat-toast-fallback: var(--glass-fallback);
 
-  /* tip: tooltips in the rail and the toolbar. The rail's opaque 17,17,17 is canonical; the toolbar
+  /* tip: tooltips in the side rail and the toolbar. The side rail's opaque 17,17,17 is canonical; the toolbar
      tip uses the menu fill instead and has no blur. */
   --mat-tip-fill: rgba(17, 17, 17, 0.94);
   --mat-tip-base: transparent;
@@ -67,7 +67,7 @@
   --mat-tip-radius: var(--radius-item);
   --mat-tip-fallback: var(--surface);
 
-  /* control: the lit small surfaces inside chrome: tab and rail capsules, icon buttons, the search
+  /* control: the lit small surfaces inside chrome: tab and side rail capsules, icon buttons, the search
      field, the avatar. The role is the base fill; hover and selection are stronger states. */
   --mat-control-fill: var(--glass);
   --mat-control-base: transparent;

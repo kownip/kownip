@@ -4,10 +4,10 @@
    See MATERIALS.md.
 
    The eight properties are colours and lengths, so the shape they paint is shared by layer:
-   - chrome (bar, rail, menu, sheet, toast, tip, control): a real 1px border and an inset top
+   - chrome (bar, side rail, menu, sheet, toast, tip, control): a real 1px border and an inset top
      hairline, over the role's drop shadow. The bar paints on ::before so the menus inside it blur
      the page behind the bar, not the bar's own glass. Hover and selected states (a lit icon button,
-     the rail and tab capsules) stay with their component, as MATERIALS.md says.
+     the side rail and tab capsules) stay with their component, as MATERIALS.md says.
    - content (panel, tile): the hairline is an inset ring instead of a border (a border would take
      2px of layout), and the lit top edge is the ::before hairline that fades toward the corners.
    - pending: dashed, no edge, no shadow. well: no line at all.
@@ -36,15 +36,15 @@
   box-shadow: inset 0 1px 0 var(--mat-bar-edge), var(--mat-bar-shadow);
 }
 
-/* rail: the phone tab bar and the wide rail's states. The wide rail itself is boxless; Sidebar.css
-   resets this role there, because the rail is a column on a wide screen and a floating bar on a phone. */
-[data-material="rail"] {
-  border-radius: var(--mat-rail-radius);
-  background: var(--mat-chrome-live, var(--mat-rail-fill)) var(--mat-chrome-solid, var(--mat-rail-fallback));
-  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-rail-blur)) var(--mat-chrome-solid, none);
-  backdrop-filter: var(--mat-chrome-live, var(--mat-rail-blur)) var(--mat-chrome-solid, none);
-  border: 1px solid var(--mat-rail-line);
-  box-shadow: inset 0 1px 0 var(--mat-rail-edge);
+/* side rail: the phone tab bar and the wide side rail's states. The wide side rail itself is boxless; Sidebar.css
+   resets this role there, because the side rail is a column on a wide screen and a floating bar on a phone. */
+[data-material="side-rail"] {
+  border-radius: var(--mat-side-rail-radius);
+  background: var(--mat-chrome-live, var(--mat-side-rail-fill)) var(--mat-chrome-solid, var(--mat-side-rail-fallback));
+  -webkit-backdrop-filter: var(--mat-chrome-live, var(--mat-side-rail-blur)) var(--mat-chrome-solid, none);
+  backdrop-filter: var(--mat-chrome-live, var(--mat-side-rail-blur)) var(--mat-chrome-solid, none);
+  border: 1px solid var(--mat-side-rail-line);
+  box-shadow: inset 0 1px 0 var(--mat-side-rail-edge);
 }
 
 /* menu: dropdowns and the confirmation dialog. */
@@ -77,7 +77,7 @@
   box-shadow: inset 0 1px 0 var(--mat-toast-edge), var(--mat-toast-shadow);
 }
 
-/* tip: the quiet label beside the rail and below a toolbar control. No blur, no edge, no shadow. */
+/* tip: the quiet label beside the side rail and below a toolbar control. No blur, no edge, no shadow. */
 [data-material="tip"] {
   border-radius: var(--mat-tip-radius);
   background: var(--mat-all-live, var(--mat-tip-fill)) var(--mat-all-solid, var(--mat-tip-fallback));
@@ -168,8 +168,8 @@
    reduced motion, and writes the pointer's place inside each lit element to --sheen-x/--sheen-y and
    a 0 or 1 to --sheen-o. The edge is the element's own 1px ring, masked out of a soft spot of light, so
    it brightens only where the pointer is near. Without the flag nothing here paints. */
-:where([data-material="bar"], [data-material="rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"]) { position: relative; }
-:root[data-sheen] :is([data-material="bar"], [data-material="rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"])::after {
+:where([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"]) { position: relative; }
+:root[data-sheen] :is([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"])::after {
   content: "";
   position: absolute;
   inset: 0;

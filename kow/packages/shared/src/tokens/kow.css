@@ -52,7 +52,7 @@
   --surface-faint: rgba(255, 255, 255, 0.06);  /* ghost gridlines; quieter than a border */
   --surface-edge: rgba(255, 255, 255, 0.26);   /* crisp 1px specular top edge */
 
-  /* glass: the navigation-layer material only (header, rail, menus, drawers, toasts):
+  /* glass: the navigation-layer material only (header, side rail, menus, drawers, toasts):
      translucent fill, bright top edge, soft outline, blur */
   --glass: rgba(255, 255, 255, 0.09);
   --glass-edge: rgba(255, 255, 255, 0.36);
@@ -134,8 +134,8 @@
   --stage-inset-y: 10vh;
   --drawer-inset: 10px;      /* the drawer floats this far from the window edge, like the header */
   --header-h: 68px;
-  --rail-w: 80px;            /* collapsed; 268px expanded */
-  --rail-w-open: 268px;
+  --side-rail-w: 80px;            /* collapsed; 268px expanded */
+  --side-rail-w-open: 268px;
   --icon: 20px;
   --gap: 14px;
   --pad: 24px;

@@ -3,7 +3,7 @@
     app could feed the same two variables from the gyroscope instead. See MATERIALS.md, "Sheen". */
 
 /** The roles that are lit. Tip, pending and well have no edge to light. */
-const LIT = ['bar', 'rail', 'menu', 'sheet', 'toast', 'control', 'panel', 'tile']
+const LIT = ['bar', 'side-rail', 'menu', 'sheet', 'toast', 'control', 'panel', 'tile']
 const SELECTOR = LIT.map((role) => `[data-material="${role}"]`).join(',')
 /** An element farther than this from the pointer (px) is switched off, so most edges cost nothing. */
 const REACH = 520

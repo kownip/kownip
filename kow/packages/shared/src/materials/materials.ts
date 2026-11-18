@@ -4,7 +4,7 @@
     MATERIALS.md. */
 
 /** The chrome roles: the floating layer that sits over the content. Glass selects one of these. */
-export const GLASS_ROLES = ['bar', 'rail', 'menu', 'sheet', 'toast', 'tip', 'control'] as const
+export const GLASS_ROLES = ['bar', 'side-rail', 'menu', 'sheet', 'toast', 'tip', 'control'] as const
 
 /** The content roles: the quiet surface on the page. Surface selects one of these. */
 export const CONTENT_ROLES = ['panel', 'tile', 'pending', 'well'] as const
