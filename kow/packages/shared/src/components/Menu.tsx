@@ -12,6 +12,7 @@ import {
   type RefObject,
 } from 'react'
 import type { GlassRole } from '../materials/materials'
+import { KeyboardShortcut } from './KeyboardShortcut'
 import './Menu.css'
 
 export type MenuEntry =
@@ -23,6 +24,8 @@ export type MenuEntry =
       onSelect: () => void
       /** A 20px icon drawn before the label. */
       icon?: ReactNode
+      /** Keyboard shortcut displayed at the end of the row. */
+      shortcut?: string
       /** State of a single-choice or multi-choice entry; see `selection` on the menu. */
       checked?: boolean
     }
@@ -78,12 +81,16 @@ interface MenuProps {
   container?: RefObject<HTMLElement | null>
   /** Open when the trigger receives keyboard focus. */
   openOnFocus?: boolean
+  /** Let a surrounding directional navigation system handle arrows on the closed trigger. */
+  navigateOnArrows?: boolean
   /** Up from the first entry returns to the trigger. */
   returnOnFirstUp?: boolean
   /** When opened by keyboard, focus the checked item (or the first item if none is checked). */
   focusSelectedOnKeyboardOpen?: boolean
   /** Told each time the panel opens or closes, for a host that must stay put while it is open. */
   onOpenChange?: (open: boolean) => void
+  /** Open or close in response to a global navigation hint. */
+  navigationHint?: boolean
 }
 
 type FocusTarget = 'first' | 'last' | 'selected' | null
@@ -115,10 +122,17 @@ export function Menu({
   container,
   onOpenChange,
   openOnFocus = false,
+  navigateOnArrows = false,
   returnOnFirstUp = false,
   focusSelectedOnKeyboardOpen = false,
+  navigationHint,
 }: MenuProps) {
   const [open, setOpen] = useState(false)
+  useEffect(() => {
+    // The global navigation sequence opens and dismisses this otherwise independent menu.
+    // eslint-disable-next-line react-hooks/set-state-in-effect
+    if (navigationHint !== undefined) setOpen(navigationHint)
+  }, [navigationHint])
   // Close an open menu when its host disables the trigger.
   // eslint-disable-next-line react-hooks/set-state-in-effect
   useEffect(() => { if (disabled) setOpen(false) }, [disabled])
@@ -215,7 +229,7 @@ export function Menu({
   }, [open, place])
 
   const onTriggerKeyDown = (event: KeyboardEvent<HTMLButtonElement>) => {
-    if (event.key === 'ArrowDown' || event.key === 'ArrowUp') {
+    if ((event.key === 'ArrowDown' || event.key === 'ArrowUp') && (open || !navigateOnArrows)) {
       event.preventDefault()
       const target = event.key === 'ArrowDown' ? 'first' : 'last'
       // An open trigger can still take the keys: move into the panel instead of doing nothing.
@@ -350,6 +364,7 @@ export function Menu({
               >
                 {entry.icon}
                 {entry.icon ? <span>{entry.label}</span> : entry.label}
+                {entry.shortcut && <span className="menu-shortcut" aria-hidden="true"><KeyboardShortcut keys={entry.shortcut} /></span>}
               </button>
             )
           })}

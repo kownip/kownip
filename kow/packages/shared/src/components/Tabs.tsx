@@ -17,8 +17,8 @@ export const tabPanelId = (id: string) => `tabpanel-${id}`
 
 /** `onPreview`: while the capsule is dragged across the bar (press and hold, then move), the id of the tab it is over, and
     `undefined` when the gesture ends, just before `onChange` for the tab it was released on.
-    `bare`: no capsule of its own (fill, border, margin), for a bar that sits inside a rail someone else draws. */
-export function Tabs({ label, tabs, value, onChange, onPreview, bare }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; onPreview?: (id: string | undefined) => void; bare?: boolean }) {
+    `bare`: no capsule of its own (fill, border, margin), for a bar that sits inside a tab strip someone else draws. */
+export function Tabs({ label, tabs, value, onChange, onPreview, bare, manual = false }: { label: string; tabs: TabItem[]; value: string; onChange: (id: string) => void; onPreview?: (id: string | undefined) => void; bare?: boolean; manual?: boolean }) {
   const place = useRef<() => void>(() => undefined)
   const tabEls = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('[role="tab"]'))
   const list = useRef<HTMLDivElement>(null)
@@ -123,13 +123,14 @@ export function Tabs({ label, tabs, value, onChange, onPreview, bare }: { label:
   }, [ids])
 
   const onKeyDown = (event: KeyboardEvent) => {
-    const at = tabs.findIndex((t) => t.id === value)
+    const at = tabs.findIndex((t) => t.id === (manual ? (event.currentTarget as HTMLElement).dataset.tab : value))
     const to = { ArrowRight: at + 1, ArrowLeft: at - 1, Home: 0, End: tabs.length - 1 }[event.key]
     if (to === undefined) return
+    if (manual && (to < 0 || to >= tabs.length)) return
     event.preventDefault()
     const next = tabs[(to + tabs.length) % tabs.length]
     if (!next) return
-    onChange(next.id)
+    if (!manual) onChange(next.id)
     list.current?.querySelector<HTMLElement>(`[data-tab="${next.id}"]`)?.focus()
   }
 

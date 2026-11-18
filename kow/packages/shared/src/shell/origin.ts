@@ -1,0 +1,54 @@
+import { useEffect } from 'react'
+import { useLocation, type NavigateFunction } from 'react-router'
+
+/** The last page seen outside Preferences and System, so their "Back to ..." link returns there (a library, a title,
+    Home) rather than always to Home. Kept in memory: a reload starts from Home again. */
+let origin = '/'
+/** The history position of that page (-1 when unknown, as after a reload), so leaving can step back instead of pushing. */
+let originIdx = -1
+/** What a page calls itself, where its path does not say (a title page is a Show or a Movie). */
+const named = new Map<string, string>()
+
+const inside = (pathname: string) => pathname.startsWith('/preferences') || pathname.startsWith('/admin') || pathname.startsWith('/login')
+
+/** What a path is called in "Back to ...". */
+function nameOf(path: string) {
+  const pathname = path.split('?')[0]!
+  if (pathname === '/') return 'Home'
+  if (pathname.startsWith('/search')) return 'Search'
+  if (pathname === '/library') return 'Browse'
+  if (pathname.startsWith('/library/')) return 'Library'
+  if (pathname.startsWith('/shortcuts')) return 'Shortcuts'
+  if (pathname.startsWith('/title/') || pathname.startsWith('/discover/')) return 'Title'
+  return 'app'
+}
+
+/** Call once under the router: remembers each page that is not Preferences, System or sign-in. */
+export function useTrackOrigin() {
+  const { pathname, search } = useLocation()
+  useEffect(() => {
+    if (!inside(pathname)) {
+      origin = pathname + search
+      originIdx = typeof history.state?.idx === 'number' ? history.state.idx : -1
+    }
+  }, [pathname, search])
+}
+
+/** A page names itself for "Back to ..." (the title page: Show or Movie). */
+export function useOriginName(name: string) {
+  const { pathname, search } = useLocation()
+  useEffect(() => { named.set(pathname + search, name) }, [pathname, search, name])
+}
+
+/** Where "Back to ..." goes: the page the person was on before Preferences or System. */
+export const originPath = () => origin
+/** The words after "Back to": the page's name, such as Home, Search, Show or Library. */
+export const originLabel = () => `Back to ${named.get(origin) ?? nameOf(origin)}`
+/** How to get there: a number of steps back in history when the page is still behind us (so the browser's forward
+    leads back into Preferences or System instead of the route growing), otherwise its path. */
+export function originTarget(): string | number {
+  const idx: unknown = history.state?.idx
+  return typeof idx === 'number' && originIdx >= 0 && idx > originIdx ? originIdx - idx : origin
+}
+/** Leaves to where `originTarget` points: a step count goes through history, a path is navigated to. */
+export const goToOrigin = (navigate: NavigateFunction, target: string | number) => (typeof target === 'number' ? navigate(target) : navigate(target))

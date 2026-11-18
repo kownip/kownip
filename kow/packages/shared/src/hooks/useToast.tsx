@@ -3,12 +3,12 @@ import { Toast } from '../components/Toast'
 
 const HIDE_AFTER_MS = 3800
 
-type ShowToast = (message: string) => void
+type ShowToast = (message: ReactNode) => void
 
 const ToastContext = createContext<ShowToast | null>(null)
 
 export function ToastProvider({ children }: { children: ReactNode }) {
-  const [message, setMessage] = useState<string | null>(null)
+  const [message, setMessage] = useState<ReactNode>(null)
   const timer = useRef<ReturnType<typeof setTimeout> | undefined>(undefined)
 
   const show = useCallback<ShowToast>((text) => {

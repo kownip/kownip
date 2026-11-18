@@ -24,11 +24,11 @@
 .spot-ring { position: fixed; margin: -5px; padding: 5px; box-sizing: content-box; border-radius: var(--radius-control); box-shadow: 0 0 0 1px var(--glass-line); pointer-events: none; animation: spot-fade var(--dur-slow) var(--ease-soft); }
 
 .spot-card { position: fixed; isolation: isolate; display: grid; gap: 8px; padding: 16px 18px 14px; font-size: var(--fs-sm); color: var(--text); animation: spot-rise var(--dur-base) var(--ease-out); }
+.spot-card[data-static] { animation: none; }
 .spot-card[data-side="above"] { --rise: 6px; }
 .spot-card[data-side="below"] { --rise: -6px; }
 .spot-card b { font-size: var(--fs-md); font-weight: 600; }
 .spot-card p { margin: 0; color: var(--muted); line-height: 1.5; }
-.spot-card kbd { display: inline-grid; place-items: center; min-width: 20px; height: 20px; padding: 0 6px; border: 1px solid var(--control); border-radius: 6px; color: var(--text); font: 500 var(--fs-xs)/1 var(--font); vertical-align: 1px; }
 .spot-card .btn { justify-self: end; margin-top: 4px; }
 
 /* The card is the `tip` material (the fill of the help icon's tooltip), drawn on its own layer behind the words so the

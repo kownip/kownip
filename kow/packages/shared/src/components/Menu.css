@@ -57,6 +57,7 @@
 
 .menu .has-icon { display: flex; align-items: center; gap: 12px; }
 .menu .has-icon svg { width: 18px; height: 18px; flex: none; color: var(--muted); }
+.menu .menu-shortcut { margin-left: auto; padding-left: 12px; color: var(--muted); font-size: var(--fs-xs); }
 .menu [role="menuitem"]:hover,
 .menu [role="menuitemradio"]:hover,
 .menu [role="menuitemcheckbox"]:hover {

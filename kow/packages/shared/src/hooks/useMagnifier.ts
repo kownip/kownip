@@ -50,6 +50,11 @@ function within(bar: HTMLElement, el: HTMLElement) {
     left += node.offsetLeft
     top += node.offsetTop
   }
+  // Offset parents can skip a static overflow container, even though its scroll changes the child's visible position.
+  for (let node = el.parentElement; node && node !== bar; node = node.parentElement) {
+    left -= node.scrollLeft
+    top -= node.scrollTop
+  }
   return { left, top }
 }
 

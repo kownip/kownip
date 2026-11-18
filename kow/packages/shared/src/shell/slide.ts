@@ -2,7 +2,7 @@ import { flushSync } from 'react-dom'
 import type { NavigateFunction } from 'react-router'
 
 /** A move within one area: the page fades out, then the router swaps it and the new page's own fade-in plays. No view
-    transition, so the rail (and its glide) is never frozen under a snapshot, and nothing is photographed. */
+    transition, so the side rail (and its glide) is never frozen under a snapshot, and nothing is photographed. */
 async function fadeOut() {
   const page = document.querySelector<HTMLElement>('.canvas > .page')
   if (!page || typeof page.animate !== 'function' || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) return
@@ -15,32 +15,26 @@ async function fadeOut() {
 }
 
 /** While a view transition runs the live page sits under its snapshots and cannot be hovered or clicked. Rather than make
-    people wait, end the transition (it jumps to its final state) as soon as the pointer travels a few pixels or anything is
-    pressed, so the page underneath is usable again at once. */
+    people wait, end the transition (it jumps to its final state) when an input is pressed, so the page underneath is usable at once. */
 function endOnInput(transition: ReturnType<Document['startViewTransition']>) {
-  let origin: { x: number; y: number } | undefined
   const stop = () => transition.skipTransition()
-  const move = (event: PointerEvent) => {
-    origin ??= { x: event.clientX, y: event.clientY }
-    if (Math.hypot(event.clientX - origin.x, event.clientY - origin.y) > 4) stop()
-  }
   const options = { capture: true, passive: true } as const
-  window.addEventListener('pointermove', move, options)
   for (const type of ['pointerdown', 'keydown', 'wheel'] as const) window.addEventListener(type, stop, options)
   void transition.finished.catch(() => undefined).finally(() => {
-    window.removeEventListener('pointermove', move, options)
     for (const type of ['pointerdown', 'keydown', 'wheel'] as const) window.removeEventListener(type, stop, options)
   })
 }
 
-/** Move between two pages that share the shell (header and rail) by swiping the rail: forward pushes it
-    left, back pushes it right, while the page fades out at the click and the new one fades in. The browser animates the
-    rail as a view transition, and `data-slide` on `<html>` picks the
+/** Move between two pages that share the shell (header and side rail) by swiping the side rail: forward pushes it
+    left, back pushes it right, while the page swipes in the same direction. The browser animates the
+    side rail as a view transition, and `data-slide` on `<html>` picks the
     direction for the CSS in `Shell.css`. The router commits synchronously (`useTransitions={false}`) so the new page
     is in the DOM for the browser's "after" snapshot. Without view transitions it just navigates. */
-export async function slideTo(navigate: NavigateFunction, to: string, direction: 'forward' | 'back' | 'fade' = 'forward', preload?: () => Promise<unknown>) {
+export async function slideTo(navigate: NavigateFunction, to: string | number, direction: 'forward' | 'back' | 'fade' = 'forward', preload?: () => Promise<unknown>) {
   // A lazy page must be loaded first, or the transition would capture its loading fallback.
   if (preload) await preload().catch(() => undefined)
+  // A number steps through history, which the browser applies later: fade, since there is nothing to photograph.
+  if (typeof to === 'number') { await fadeOut(); navigate(to); return }
   const go = () => flushSync(() => navigate(to))
   if (direction === 'fade') { await fadeOut(); go(); return }
   if (!('startViewTransition' in document) || window.matchMedia?.('(prefers-reduced-motion: reduce)').matches) { go(); return }
