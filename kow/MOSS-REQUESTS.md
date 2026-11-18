@@ -7,7 +7,7 @@ moss side of the removed items is recorded in `API.md`, "Requests to moss". The 
 request text; the summary table shows the current state.
 
 Each item says what is done and what is still open. KOW shows "Not available yet"
-placeholders for the open items it cannot fill (step 8 in `PLAN.md`).
+placeholders for the open items it cannot fill (the Libraries redesign step, now in git history).
 
 Rules for all of it: additive changes only, so the current KOW dashboard and
 Libraries page keep working. New fields are optional until moss can always fill
@@ -23,7 +23,7 @@ green, and tell KOW to refresh the pin.
 | 12 | Server-side defaults (subtitles, audio, resume, autoplay) | Built in moss 0.28.0 (pinned); user `playback` document overrides the defaults; autoplay is a client field | none (Settings → Playback) |
 | 14 | Metadata and library defaults, server name, hardware acceleration | Built in moss 0.28.0 (pinned) for server name, scan interval, metadata language and country; the rest open | none (Settings tabs) |
 | 18 | Collections | Built in moss 0.31.0 except collection artwork | none |
-| 19 | Per-user subtitle style, and server-side burn-in as a user choice | Style store done in moss 0.26.0 (`/api/v1/me/preferences/{key}`, key `subtitle-style`); override, burn-in, capability report and device override parked in moss `docs/BACKLOG.md` | none (Preferences → Playback → Subtitles) |
+| 19 | Per-user subtitle style, and server-side burn-in as a user choice | Style store done in moss 0.26.0 (`/api/v1/me/preferences/{key}`, key `subtitle-style`); override, burn-in, capability report and device override parked in moss `docs/backlog.md` | none (Preferences → Playback → Subtitles) |
 | 21 | Richer stream details (HDR, bit depth, audio profile) | Partly built (0.31.0): `hdr_format`, TrueHD `profile`; the rest needs a vod change | none |
 | 24 | Rows: cross-library titles, row templates, caching, shortcuts | Built in moss 0.30.0 (pinned); genre filter not indexed, tag table empty | none (Home keeps mock rows) |
 

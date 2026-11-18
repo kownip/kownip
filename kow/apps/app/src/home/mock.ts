@@ -1,5 +1,5 @@
 /** Placeholder data for the Home design. Titles, art and people are invented. Every field here that
-    moss does not provide today is marked `needs moss`; see GLOSSARY.md and moss docs/PLAN.md Phase 14. */
+    moss does not provide today is marked `needs moss`; see GLOSSARY.md and moss docs/backlog.md, Phase 14 leftovers. */
 
 export interface Library { id: string; name: string; pinned: boolean; personal?: boolean; cluster: string }
 export interface Title {

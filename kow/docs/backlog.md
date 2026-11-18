@@ -1,0 +1,83 @@
+# KOW backlog
+
+Not important yet. Work that needs doing now is in `../TODO.md`; an item moves there when it becomes next.
+
+Order is not priority. Claims are from docs written at different dates; the code wins, so check before acting.
+
+## Adding multiple themes
+
+Let KOW switch between looks, starting with the glass base and the flat-black
+theme, and possibly the original (data terminal) look. A theme would be a set of
+values behind `data-theme`, covering colour roles, surface treatment (blur, radius,
+edge, backdrop) and control shape. The glass theme could fall back to the flat
+surface when `backdrop-filter` or transparency is unavailable.
+
+Concepts, prototype folders, tokens and open questions: `design/THEMES.md`.
+
+Gate: a tokens document that holds values per theme (the stack decision F3 is made). Prototype folders: `design/THEMES.md`.
+
+## Backdrop colour per theme
+
+Let a theme choose the colour mixture of the glass backdrop, not only the moss
+green and teal of the current base. For example a blue and violet mixture, or a
+warm one. The three blurred fields in `design/library-glass/glass.css`
+(`.backdrop i`) would take their colours from theme tokens. Each mixture needs
+its own worst-case contrast check, since the text sits on the brightest field.
+
+Relates to "Adding multiple themes". Same blockers.
+
+## Playback (ask the user first: no playback features without asking)
+
+- **Playback defaults from the user's settings** (planned 2026-11-04; moss side done in 0.28.0, pinned). The
+  `playbackDoc.ts` helper and `SubtitleChoosing.tsx` exist; the rest was not found in code: Settings → Playback
+  controls for the five fields (`audio.language`, `audio.remember_volume`, `subtitles.mode`, `subtitles.language`,
+  `autoplay_next_episode`), title-page track preselect, poster Play with no `preferences` in the request, autoplay on
+  episode end, server name in the header. Decided: precedence is the request's `preferences`, then the user's
+  `playback` document, then the server default; `foreign_only` = show subtitles only when the chosen audio is not in
+  the subtitle language; autoplay is read by KOW, not moss. Gate: a user with `audio.language: ja` and
+  `subtitles.mode: foreign_only` gets English audio and no subtitles on an English film, and Japanese audio with English
+  subtitles on a Japanese film.
+- **Player controls glass look** (H5). Prototype in `../liquid-glass-player/`; chosen look recorded in the player glass
+  button spec. Open: shader cost versus a CSS `backdrop-filter` baseline (measured 2026-10-30 on an M1 Pro only, 75 fps;
+  about 770 texture reads per pixel and 1.5 GB/s of texture upload windowed, so nothing is known for phones or
+  integrated GPUs), button size on a phone, keyboard and focus styles, reduced-transparency fallback. Gate: measured on a
+  real low-end phone before adopting.
+- **Quality picker, audio and subtitle menus, shortcuts, fullscreen, PiP, autoplay** (DISCUSSION H5, after v1).
+- **Preferences storage** for `playback` moves from `localStorage` to moss's document once the helper lands.
+
+## Client
+
+- **Shortcut pages as mini home pages.** `HomeBody` (`embedded` and `hero` props) was extracted for it; nothing uses the
+  embedded mode. Design what a user can customise (rows, hero on or off, filters) before building.
+- **Continue watching per library or filter.** moss's `continue-watching` has only `limit`; ask for a `library_id`
+  (and filter) parameter before shortcut pages need it.
+- **Admin-curated collections as a Home row.** Needs moss 14.4 (`../moss/docs/backlog.md`); decide audience and library
+  model there first.
+- **Library page genre menu and Find box** only see the first 50 loaded titles; ask moss for a genre list and text
+  search if it matters.
+- **Cards are not links** (`PAGES.md`).
+
+## Admin
+
+- Libraries mobile card list has no sort control.
+- Settings: time format, table density, reset of table layouts (`PAGES.md`).
+- Users: Roles tab not built; Profile page and header account menu still mocked (`AUTH.md`).
+- Acquisition, Inspector, Policy are placeholders (`README.md`).
+- Whether the client applies saved preferences (`applyPrefs`) itself: admin does when it mounts; check
+  `apps/app/src/preferences/appearanceDoc.ts` before treating it as open.
+
+## Requests to moss still open (`MOSS-REQUESTS.md`)
+
+Per its status line: 6 (spec fixes: licence, servers entry, `/healthz` promise), 7 (library settings, a discussion), 12,
+14 (remote connections, watch folders, scan on startup, image pre-download, purge grace, log retention, backup schedule),
+18 (collection artwork, cross-library status), 19 (burn-in setting, capability report, per-device override), 21 (richer
+stream details: `bit_depth`, `dv_profile`, `atmos`, `hdr10plus`), 24 (genre not index-backed, tag table empty, no
+`shortcuts/{id}/rows`, Postgres and 1M timing untested), running-task worker detail (`worker`, `started_at`, `label`),
+and the dashboard poll-interval guidance (`API.md`). The status line says section 25 is done while its heading reads as an
+open ask: verify against the pin.
+
+## Design questions still open
+
+`DESIGN.md` 193-223: light mode, monospace, gradient button, indigo accent, tools to avoid; the `DESIGN.md` rename.
+`DISCUSSION.md` topics still `open` (A5, A7, B1-B3, B6, C2, C3, D1, D3, E2, E3, F1, F2, G1-G13 parked, H4, H5);
+several are stale against the code (stack decided, `web/` gone, viewing client built).

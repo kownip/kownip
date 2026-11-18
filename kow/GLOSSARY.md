@@ -83,5 +83,5 @@ Home, the title page and the search pages use none of these: they sit under the 
 
 ## Where these live in the API (moss)
 
-Per-user and stored in moss: pinned libraries, personal shortcuts and pinned shortcuts, "My list", watch progress. See `moss/docs/PLAN.md`
-Phase 14. Tags and the `personal` library flag are title and library data in moss.
+Per-user and stored in moss: pinned libraries, personal shortcuts and pinned shortcuts, "My list", watch progress. See `moss/docs/backlog.md`
+(Phase 14 leftovers). Tags and the `personal` library flag are title and library data in moss.

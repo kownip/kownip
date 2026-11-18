@@ -9,9 +9,15 @@ web app, served at `/app/`. The **client** screens are where people watch: brows
 player. The **admin portal** (`/app/#/admin/`) manages the server and its data (library, formats,
 metadata, users), in the style of sonarr, radarr and seerr, and is for the person running the
 server. The portal is its own package, loaded by the app as a lazy chunk. Both are thin clients of
-moss and share components, tokens and sign-in through `packages/shared`. Only the admin portal
-exists beyond a skeleton today; the client has sign-in and an empty Home. See README.md and
-PLAN.md (Phase 3 and Phase 4).
+moss and share components, tokens and sign-in through `packages/shared`. Both are built: the client has sign-in, Home, library and title pages, search,
+preferences and the player (hls.js, jassub); the admin portal has its pages. See README.md.
+
+## Work queue
+
+- `TODO.md` is the queue of work that needs doing, in order, each item with its gate. Delete an item when it is done,
+  verified, committed and merged.
+- `docs/backlog.md` holds known work that is not important yet; items move to `TODO.md` when they become next.
+- `docs/decisions.md` keeps the design decisions that outlive a task. There is no `PLAN.md`.
 
 ## Layout
 
