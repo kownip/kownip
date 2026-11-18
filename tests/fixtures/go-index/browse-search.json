@@ -1,0 +1,168 @@
+{
+ "note": "raw answers from Go moss on the moss.db beside this file",
+ "ids": {
+  "library_movies": "bca16254-ae9c-4a08-939a-714833cc6c85",
+  "library_shows": "c146d1b8-6c2a-4d04-bae7-72d8d276ce2f",
+  "series": "972ba042-1f83-442c-b448-7b2f9aa9cd51",
+  "season": "3d23aaf9-dd74-47ac-b5b1-cca19a75e4e9",
+  "episode": "4a33ac40-86af-48e9-a2a6-d00c6ce76d71"
+ },
+ "queries": [
+  {
+   "path": "/healthz",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"status\":\"ok\"}\n"
+  },
+  {
+   "path": "/api/v1/server",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"name\":\"\",\"version\":\"v0.0.0-20261118175830-71fd91be4e19\",\"spec_version\":\"0.35.0\"}\n"
+  },
+  {
+   "path": "/api/v1/libraries",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"name\":\"Movies\",\"kind\":\"movies\",\"storage_type\":\"local\",\"root_path\":\"/var/folders/h_/wnf0c_v95858jynzy10nkvkh0000gn/T/moss-parity/fixtures/lib/movies\",\"scan_interval_s\":0,\"last_scan_at\":\"2026-11-18T12:58:57.847-05:00\",\"created_at\":\"2026-11-18T12:58:57.834-05:00\",\"auto_metadata\":true,\"can_delete_files\":true,\"counts\":{\"movies\":7,\"files\":7,\"unprobed\":0,\"unmatched\":2},\"size_bytes\":16148409},{\"id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"name\":\"Shows\",\"kind\":\"shows\",\"storage_type\":\"local\",\"root_path\":\"/var/folders/h_/wnf0c_v95858jynzy10nkvkh0000gn/T/moss-parity/fixtures/lib/shows\",\"scan_interval_s\":0,\"last_scan_at\":\"2026-11-18T12:58:57.91-05:00\",\"created_at\":\"2026-11-18T12:58:57.836-05:00\",\"auto_metadata\":true,\"can_delete_files\":true,\"counts\":{\"series\":1,\"seasons\":1,\"episodes\":2,\"files\":2,\"unprobed\":0,\"unmatched\":0},\"size_bytes\":22253283}]}\n"
+  },
+  {
+   "path": "/api/v1/titles",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"series\",\"id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"metadata_id\":\"f93cc802-f7d0-4254-a4a7-12061bd82bc5\",\"library_id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"title\":\"Breaking Bad\",\"year\":2008,\"genres\":[\"Drama\",\"Crime\"],\"poster_url\":\"/images/series/972ba042-1f83-442c-b448-7b2f9aa9cd51/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.907-05:00\"},{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"metadata_id\":\"ecfa8caa-cf08-450b-92e6-e6f5c84db538\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Dune\",\"year\":2021,\"runtime_s\":7200,\"genres\":[\"Science Fiction\"],\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.845-05:00\"},{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"},{\"kind\":\"movie\",\"id\":\"408870f3-2262-41c8-8a64-1d9312199ad8\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Unknown Film\",\"year\":2020,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.842-05:00\"},{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"metadata_id\":\"bd80f594-87bb-4d0f-bc08-0a2423063b3d\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Ocean's Eleven\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Thriller\",\"Crime\"],\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.841-05:00\"},{\"kind\":\"movie\",\"id\":\"c4dc8a63-26db-4fcc-96d1-cc3c3e3bd77d\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Broken Film\",\"year\":2019,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.84-05:00\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"metadata_id\":\"1c25f57e-8cf0-4c56-8dee-39497da47f9b\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman Returns\",\"year\":1992,\"runtime_s\":7200,\"genres\":[\"Action\"],\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.839-05:00\"},{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"metadata_id\":\"0a4b7b4b-99f9-4d4b-a3d5-934f1e6cb943\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Amélie\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Comedy\",\"Romance\"],\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.838-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/titles?sort=title",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"metadata_id\":\"0a4b7b4b-99f9-4d4b-a3d5-934f1e6cb943\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Amélie\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Comedy\",\"Romance\"],\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.838-05:00\"},{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"metadata_id\":\"1c25f57e-8cf0-4c56-8dee-39497da47f9b\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman Returns\",\"year\":1992,\"runtime_s\":7200,\"genres\":[\"Action\"],\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.839-05:00\"},{\"kind\":\"series\",\"id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"metadata_id\":\"f93cc802-f7d0-4254-a4a7-12061bd82bc5\",\"library_id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"title\":\"Breaking Bad\",\"year\":2008,\"genres\":[\"Drama\",\"Crime\"],\"poster_url\":\"/images/series/972ba042-1f83-442c-b448-7b2f9aa9cd51/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.907-05:00\"},{\"kind\":\"movie\",\"id\":\"c4dc8a63-26db-4fcc-96d1-cc3c3e3bd77d\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Broken Film\",\"year\":2019,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.84-05:00\"},{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"metadata_id\":\"ecfa8caa-cf08-450b-92e6-e6f5c84db538\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Dune\",\"year\":2021,\"runtime_s\":7200,\"genres\":[\"Science Fiction\"],\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.845-05:00\"},{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"metadata_id\":\"bd80f594-87bb-4d0f-bc08-0a2423063b3d\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Ocean's Eleven\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Thriller\",\"Crime\"],\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.841-05:00\"},{\"kind\":\"movie\",\"id\":\"408870f3-2262-41c8-8a64-1d9312199ad8\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Unknown Film\",\"year\":2020,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.842-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/titles?kind=movie&year=1989",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/titles?genre=Action",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"metadata_id\":\"1c25f57e-8cf0-4c56-8dee-39497da47f9b\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman Returns\",\"year\":1992,\"runtime_s\":7200,\"genres\":[\"Action\"],\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.839-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/titles?cursor=broken",
+   "status": 400,
+   "content_type": "application/json",
+   "body": "{\"error\":{\"code\":\"invalid_cursor\",\"message\":\"cursor is malformed\"}}\n"
+  },
+  {
+   "path": "/api/v1/rows",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"id\":\"just_added\",\"title\":\"Just added\",\"sort\":\"added_desc\"},{\"id\":\"top_rated\",\"title\":\"Top rated\",\"sort\":\"rating_desc\"}]}\n"
+  },
+  {
+   "path": "/api/v1/rows/just_added",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"series\",\"id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"metadata_id\":\"f93cc802-f7d0-4254-a4a7-12061bd82bc5\",\"library_id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"title\":\"Breaking Bad\",\"year\":2008,\"genres\":[\"Drama\",\"Crime\"],\"poster_url\":\"/images/series/972ba042-1f83-442c-b448-7b2f9aa9cd51/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.907-05:00\"},{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"metadata_id\":\"ecfa8caa-cf08-450b-92e6-e6f5c84db538\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Dune\",\"year\":2021,\"runtime_s\":7200,\"genres\":[\"Science Fiction\"],\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.845-05:00\"},{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"},{\"kind\":\"movie\",\"id\":\"408870f3-2262-41c8-8a64-1d9312199ad8\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Unknown Film\",\"year\":2020,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.842-05:00\"},{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"metadata_id\":\"bd80f594-87bb-4d0f-bc08-0a2423063b3d\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Ocean's Eleven\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Thriller\",\"Crime\"],\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.841-05:00\"},{\"kind\":\"movie\",\"id\":\"c4dc8a63-26db-4fcc-96d1-cc3c3e3bd77d\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Broken Film\",\"year\":2019,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.84-05:00\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"metadata_id\":\"1c25f57e-8cf0-4c56-8dee-39497da47f9b\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman Returns\",\"year\":1992,\"runtime_s\":7200,\"genres\":[\"Action\"],\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.839-05:00\"},{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"metadata_id\":\"0a4b7b4b-99f9-4d4b-a3d5-934f1e6cb943\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Amélie\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Comedy\",\"Romance\"],\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.838-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/rows/top_rated",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"metadata_id\":\"ecfa8caa-cf08-450b-92e6-e6f5c84db538\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Dune\",\"year\":2021,\"runtime_s\":7200,\"genres\":[\"Science Fiction\"],\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.845-05:00\"},{\"kind\":\"series\",\"id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"metadata_id\":\"f93cc802-f7d0-4254-a4a7-12061bd82bc5\",\"library_id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"title\":\"Breaking Bad\",\"year\":2008,\"genres\":[\"Drama\",\"Crime\"],\"poster_url\":\"/images/series/972ba042-1f83-442c-b448-7b2f9aa9cd51/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.907-05:00\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"metadata_id\":\"1c25f57e-8cf0-4c56-8dee-39497da47f9b\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman Returns\",\"year\":1992,\"runtime_s\":7200,\"genres\":[\"Action\"],\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.839-05:00\"},{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"metadata_id\":\"bd80f594-87bb-4d0f-bc08-0a2423063b3d\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Ocean's Eleven\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Thriller\",\"Crime\"],\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.841-05:00\"},{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"},{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"metadata_id\":\"0a4b7b4b-99f9-4d4b-a3d5-934f1e6cb943\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Amélie\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Comedy\",\"Romance\"],\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.838-05:00\"},{\"kind\":\"movie\",\"id\":\"c4dc8a63-26db-4fcc-96d1-cc3c3e3bd77d\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Broken Film\",\"year\":2019,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.84-05:00\"},{\"kind\":\"movie\",\"id\":\"408870f3-2262-41c8-8a64-1d9312199ad8\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Unknown Film\",\"year\":2020,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.842-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/collections",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"id\":\"73a75cc3-5b5f-4e8b-9389-b63f6b37c28c\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"source\":\"provider\",\"name\":\"Batman Collection\",\"overview\":null,\"poster_url\":null,\"backdrop_url\":null,\"item_count\":2}],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=batman",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"title\":\"Batman\",\"subtitle\":\"1989 · Movies\",\"year\":1989,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"tier\":\"exact\",\"matched\":\"title\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"title\":\"Batman Returns\",\"subtitle\":\"1992 · Movies\",\"year\":1992,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"tier\":\"title_prefix\",\"matched\":\"title\"}],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=am%C3%A9lie",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"title\":\"Amélie\",\"subtitle\":\"2001 · Movies\",\"year\":2001,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"tier\":\"exact\",\"matched\":\"title\"}],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=amelie",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"title\":\"Amélie\",\"subtitle\":\"2001 · Movies\",\"year\":2001,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"tier\":\"exact\",\"matched\":\"title\"}],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=ocean%27s",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"title\":\"Ocean's Eleven\",\"subtitle\":\"2001 · Movies\",\"year\":2001,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"tier\":\"title_prefix\",\"matched\":\"title\"}],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=dune&limit=1",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"title\":\"Dune\",\"subtitle\":\"2021 · Movies\",\"year\":2021,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"library_name\":\"Movies\",\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"tier\":\"exact\",\"matched\":\"title\"}],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=zzz-no-such-title",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/search?q=%E6%9D%B1%E4%BA%AC",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/continue-watching",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[]}\n"
+  },
+  {
+   "path": "/api/v1/admin/search?q=batman",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"file\",\"id\":\"91011884-ddd4-4bcd-95a4-104e337c6e64\",\"title\":\"Batman (1989).mp4\",\"subtitle\":\"Movies · Batman (1989)\",\"matched\":\"path\"},{\"kind\":\"file\",\"id\":\"3c7338d2-aa92-47ef-b332-3eeacdadc1c6\",\"title\":\"Batman Returns (1992).mp4\",\"subtitle\":\"Movies · .\",\"matched\":\"path\"}]}\n"
+  },
+  {
+   "path": "/api/v1/libraries/bca16254-ae9c-4a08-939a-714833cc6c85/titles",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"kind\":\"movie\",\"id\":\"21d06a27-c7dc-4de1-bee9-c4352ef4376c\",\"metadata_id\":\"0a4b7b4b-99f9-4d4b-a3d5-934f1e6cb943\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Amélie\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Comedy\",\"Romance\"],\"poster_url\":\"/images/movies/21d06a27-c7dc-4de1-bee9-c4352ef4376c/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.838-05:00\"},{\"kind\":\"movie\",\"id\":\"360f1179-1e15-42b8-81b4-b92702fd3493\",\"metadata_id\":\"0009a856-ad2b-4ae1-9e6d-f5542d9e9bbe\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman\",\"year\":1989,\"runtime_s\":7200,\"genres\":[\"Fantasy\",\"Action\"],\"poster_url\":\"/images/movies/360f1179-1e15-42b8-81b4-b92702fd3493/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.844-05:00\"},{\"kind\":\"movie\",\"id\":\"57990635-3ab6-47ff-8e84-2f7df06ad20e\",\"metadata_id\":\"1c25f57e-8cf0-4c56-8dee-39497da47f9b\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Batman Returns\",\"year\":1992,\"runtime_s\":7200,\"genres\":[\"Action\"],\"poster_url\":\"/images/movies/57990635-3ab6-47ff-8e84-2f7df06ad20e/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.839-05:00\"},{\"kind\":\"movie\",\"id\":\"c4dc8a63-26db-4fcc-96d1-cc3c3e3bd77d\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Broken Film\",\"year\":2019,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.84-05:00\"},{\"kind\":\"movie\",\"id\":\"c8761f96-3f06-43f0-949a-1c77133122fe\",\"metadata_id\":\"ecfa8caa-cf08-450b-92e6-e6f5c84db538\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Dune\",\"year\":2021,\"runtime_s\":7200,\"genres\":[\"Science Fiction\"],\"poster_url\":\"/images/movies/c8761f96-3f06-43f0-949a-1c77133122fe/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.845-05:00\"},{\"kind\":\"movie\",\"id\":\"4f58e110-0c1f-496e-88b3-ed7c3113f850\",\"metadata_id\":\"bd80f594-87bb-4d0f-bc08-0a2423063b3d\",\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Ocean's Eleven\",\"year\":2001,\"runtime_s\":7200,\"genres\":[\"Thriller\",\"Crime\"],\"poster_url\":\"/images/movies/4f58e110-0c1f-496e-88b3-ed7c3113f850/poster\",\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.841-05:00\"},{\"kind\":\"movie\",\"id\":\"408870f3-2262-41c8-8a64-1d9312199ad8\",\"metadata_id\":null,\"library_id\":\"bca16254-ae9c-4a08-939a-714833cc6c85\",\"title\":\"Unknown Film\",\"year\":2020,\"genres\":[],\"playable\":true,\"added_at\":\"2026-11-18T12:58:57.842-05:00\"}],\"has_more\":false,\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/libraries/c146d1b8-6c2a-4d04-bae7-72d8d276ce2f/collections",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[],\"next_cursor\":null}\n"
+  },
+  {
+   "path": "/api/v1/series/972ba042-1f83-442c-b448-7b2f9aa9cd51",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"cast\":[],\"crew\":[],\"id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"library_id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"title\":\"Breaking Bad\",\"original_title\":\"\",\"original_language\":\"en\",\"year\":2008,\"first_air_date\":\"2008-01-20\",\"status\":\"Released\",\"overview\":\"A chemistry teacher turns to making methamphetamine.\",\"tagline\":\"\",\"homepage\":\"\",\"content_rating\":\"\",\"adult\":false,\"ratings\":[{\"source\":\"tmdb\",\"value\":7.5,\"votes\":100}],\"genres\":[\"Drama\",\"Crime\"],\"keywords\":[],\"production_companies\":[],\"production_countries\":[],\"spoken_languages\":[],\"networks\":[\"AMC\"],\"match_status\":\"matched\",\"external_ids\":{\"imdb\":\"tt0001396\",\"tmdb\":\"1396\"},\"poster_url\":\"/images/series/972ba042-1f83-442c-b448-7b2f9aa9cd51/poster\",\"backdrop_url\":\"/images/series/972ba042-1f83-442c-b448-7b2f9aa9cd51/backdrop\",\"added_at\":\"2026-11-18T12:58:57.907-05:00\",\"metadata_updated_at\":\"2026-11-18T12:58:57.911-05:00\",\"seasons\":[{\"cast\":[],\"crew\":[],\"id\":\"3d23aaf9-dd74-47ac-b5b1-cca19a75e4e9\",\"series_id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"number\":1,\"title\":\"\",\"overview\":\"\",\"air_date\":\"\",\"added_at\":\"2026-11-18T12:58:57.907-05:00\",\"updated_at\":\"2026-11-18T12:58:57.907-05:00\"}]}\n"
+  },
+  {
+   "path": "/api/v1/seasons/3d23aaf9-dd74-47ac-b5b1-cca19a75e4e9/episodes",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"items\":[{\"id\":\"4a33ac40-86af-48e9-a2a6-d00c6ce76d71\",\"season_id\":\"3d23aaf9-dd74-47ac-b5b1-cca19a75e4e9\",\"series_id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"number\":1,\"title\":\"Pilot\",\"overview\":\"Walter White learns he has cancer.\",\"air_date\":\"2008-01-20\",\"runtime_s\":2700,\"match_status\":\"matched\",\"thumb_url\":\"/images/episodes/4a33ac40-86af-48e9-a2a6-d00c6ce76d71/thumb\",\"playable\":true,\"files\":[{\"id\":\"4337ec37-88c3-4415-975a-d425fd255a49\",\"container\":\"matroska\",\"duration_ms\":12021,\"size\":3202021,\"playable\":true,\"tracks\":[{\"type\":\"audio\",\"number\":1,\"codec\":\"aac\",\"language\":\"und\",\"default\":false,\"forced\":false,\"channels\":2},{\"type\":\"video\",\"number\":1,\"codec\":\"h264\",\"language\":\"und\",\"default\":false,\"forced\":false,\"width\":640,\"height\":360}]}],\"added_at\":\"2026-11-18T12:58:57.908-05:00\"},{\"id\":\"6ca5e8cf-9025-4628-a1d1-4c618b4d0280\",\"season_id\":\"3d23aaf9-dd74-47ac-b5b1-cca19a75e4e9\",\"series_id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"number\":2,\"title\":\"Cat's in the Bag...\",\"overview\":\"Walt and Jesse clean up.\",\"air_date\":\"2008-01-27\",\"runtime_s\":2700,\"match_status\":\"matched\",\"thumb_url\":\"/images/episodes/6ca5e8cf-9025-4628-a1d1-4c618b4d0280/thumb\",\"playable\":true,\"files\":[{\"id\":\"b972fa16-bfe5-42ad-a991-051ce5657fc1\",\"container\":\"matroska\",\"duration_ms\":16000,\"size\":19051262,\"playable\":true,\"tracks\":[{\"type\":\"audio\",\"number\":1,\"codec\":\"aac\",\"language\":\"und\",\"default\":true,\"forced\":false,\"channels\":2},{\"type\":\"subtitle\",\"number\":1,\"codec\":\"hdmv_pgs_subtitle\",\"language\":\"und\",\"default\":false,\"forced\":false},{\"type\":\"video\",\"number\":1,\"codec\":\"h264\",\"language\":\"und\",\"default\":true,\"forced\":false,\"width\":1920,\"height\":1080}]}],\"added_at\":\"2026-11-18T12:58:57.909-05:00\"}]}\n"
+  },
+  {
+   "path": "/api/v1/episodes/4a33ac40-86af-48e9-a2a6-d00c6ce76d71",
+   "status": 200,
+   "content_type": "application/json",
+   "body": "{\"cast\":[],\"crew\":[],\"id\":\"4a33ac40-86af-48e9-a2a6-d00c6ce76d71\",\"library_id\":\"c146d1b8-6c2a-4d04-bae7-72d8d276ce2f\",\"season_id\":\"3d23aaf9-dd74-47ac-b5b1-cca19a75e4e9\",\"series_id\":\"972ba042-1f83-442c-b448-7b2f9aa9cd51\",\"number\":1,\"absolute_number\":0,\"title\":\"Pilot\",\"overview\":\"Walter White learns he has cancer.\",\"air_date\":\"2008-01-20\",\"runtime_s\":2700,\"match_status\":\"matched\",\"external_ids\":{},\"thumb_url\":\"/images/episodes/4a33ac40-86af-48e9-a2a6-d00c6ce76d71/thumb\",\"added_at\":\"2026-11-18T12:58:57.908-05:00\",\"metadata_updated_at\":\"2026-11-18T12:58:57.914-05:00\",\"files\":[{\"id\":\"4337ec37-88c3-4415-975a-d425fd255a49\",\"container\":\"matroska\",\"duration_ms\":12021,\"size\":3202021,\"playable\":true,\"tracks\":[{\"type\":\"audio\",\"number\":1,\"codec\":\"aac\",\"language\":\"und\",\"default\":false,\"forced\":false,\"channels\":2},{\"type\":\"video\",\"number\":1,\"codec\":\"h264\",\"language\":\"und\",\"default\":false,\"forced\":false,\"width\":640,\"height\":360}]}]}\n"
+  }
+ ]
+}

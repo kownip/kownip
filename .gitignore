@@ -8,3 +8,4 @@
 
 # internal docs stay local; never published to the remote
 *.md
+!tests/fixtures/go-index/moss.db

@@ -1,7 +1,7 @@
 //! Search against an index Go built.
 //!
-//! `parity/fixtures/sqlite/moss.db` was created by Go moss and
-//! `parity/fixtures/sqlite/browse-search.json` holds Go's own answers on it
+//! `tests/fixtures/go-index/moss.db` was created by Go moss and
+//! `tests/fixtures/go-index/browse-search.json` holds Go's own answers on it
 //! (recorded by the parity harness at step 0). This test copies the database
 //! (the fixture is read-only), opens it with the Rust code — which must accept
 //! the existing index without rebuilding it — and checks that every search
@@ -23,11 +23,11 @@ use crate::platform::db;
 
 const FIXTURE_DB: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/parity/fixtures/sqlite/moss.db"
+    "/tests/fixtures/go-index/moss.db"
 );
 const FIXTURE_ANSWERS: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/parity/fixtures/sqlite/browse-search.json"
+    "/tests/fixtures/go-index/browse-search.json"
 );
 
 /// One recorded answer: the path, the status and the body Go wrote.

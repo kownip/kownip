@@ -17,11 +17,11 @@ use super::normalize::fold;
 /// The fixtures, relative to the crate's own directory.
 const FOLD_TABLE: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/parity/fixtures/search-fold.txt"
+    "/tests/fixtures/search-fold.txt"
 );
 const FOLD_SHA256: &str = concat!(
     env!("CARGO_MANIFEST_DIR"),
-    "/parity/fixtures/search-fold.txt.sha256"
+    "/tests/fixtures/search-fold.txt.sha256"
 );
 
 fn hex(bytes: &[u8]) -> String {

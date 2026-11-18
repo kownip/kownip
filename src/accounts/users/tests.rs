@@ -61,7 +61,7 @@ fn hashes_written_by_go_verify() {
 #[test]
 fn go_password_fixtures_verify_or_are_refused() {
     let path =
-        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("parity/fixtures/passwords.json");
+        std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/fixtures/passwords.json");
     let text =
         std::fs::read_to_string(&path).unwrap_or_else(|e| panic!("read {}: {e}", path.display()));
     let doc: serde_json::Value = serde_json::from_str(&text).expect("fixture json");

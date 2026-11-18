@@ -342,7 +342,7 @@ fn hmac_sha256_matches_rfc_4231() {
 fn go_issued_links_verify_and_rust_issues_the_same_token() {
     let path = concat!(
         env!("CARGO_MANIFEST_DIR"),
-        "/parity/fixtures/signed-links.json"
+        "/tests/fixtures/signed-links.json"
     );
     let raw = std::fs::read(path).unwrap_or_else(|e| panic!("read {path}: {e}"));
     let fixture: serde_json::Value = serde_json::from_slice(&raw).expect("fixture json");
