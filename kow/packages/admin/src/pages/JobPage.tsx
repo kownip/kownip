@@ -71,6 +71,33 @@ function FailedTasks({ jobId, count, active }: { jobId: string; count: number; a
   )
 }
 
+/** Failed attempts that have been requeued and are waiting for their backoff to expire. */
+function RetryingTasks({ jobId, active }: { jobId: string; active: boolean }) {
+  const tasks = useJobTasks(jobId, active, 'pending')
+  if (tasks.isPending || tasks.isError) return null
+  const items = tasks.data.items.filter((task) => task.attempts > 0 && !!task.last_error)
+  if (items.length === 0) return null
+  return (
+    <PageSection title="Retrying tasks">
+      <ul className="failed-list task-list">
+        {items.map((task) => (
+          <li key={task.id}>
+            <span className="mono">{task.label ?? task.key}</span>
+            <span className="m">Last error: {task.last_error}</span>
+            <span className="task-meta">
+              {task.kind} · {task.attempts} of {task.max_attempts} attempts
+              {task.run_after && ` · next attempt ${when(task.run_after, new Date())}`}
+            </span>
+            <span className="task-actions">
+              <Link className="btn" to={`/tasks/${task.id}`} aria-label={`Details for ${task.label ?? task.key}`}>Details</Link>
+            </span>
+          </li>
+        ))}
+      </ul>
+    </PageSection>
+  )
+}
+
 /** The job's log: every entry with its level as a word, a capped scroll and a drop note. */
 function Log({ jobId, running }: { jobId: string; running: boolean }) {
   const logs = useJobLogs(jobId, running)
@@ -253,6 +280,8 @@ export function JobPage() {
               <FailedTasks jobId={job.id} count={job.tasks.failed} active={active} />
             </PageSection>
           )}
+
+          {active && <RetryingTasks jobId={job.id} active={active} />}
 
           {running && (
             <PageSection title="Progress">

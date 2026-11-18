@@ -1,7 +1,7 @@
 import { keepPreviousData, useMutation, useQueries, useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import { useState } from 'react'
 import { useToast, ApiError } from '@kow/shared'
-import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
+import { type Job, type Library, type LibraryFileState, type LibraryFiles, type JobStarted, type TaskState, type Title, type TitlesPage, cancelJob, getQueue, getTask, getTitleMetadata, listJobTasks, listLibraryFiles, promoteJob, refreshTitleMetadata, reindexSearch, retryTask, createLibrary, deleteLibrary, getJob, getJobLogs, getLatestScan, getSettings, getTranscodeHardware, importLibraries, listDirectories, listJobs, previewLibraryImport, listTitles, listLibraries, patchSettings, refreshLibraryMetadata, scanLibrary, updateLibrary } from './client'
 import { getDashboard } from './dashboard'
 import { useRefreshInterval } from '../prefs'
 
@@ -462,11 +462,11 @@ export function usePatchSettings() {
 }
 
 /** A job's failed tasks (the only ones moss keeps), refetched while the job is active. */
-export function useJobTasks(jobId: string | undefined, active: boolean) {
+export function useJobTasks(jobId: string | undefined, active: boolean, state: TaskState = 'failed') {
   const refresh = useRefreshInterval()
   return useQuery({
-    queryKey: ['job-tasks', jobId, 'failed'],
-    queryFn: () => listJobTasks(jobId ?? '', 'failed'),
+    queryKey: ['job-tasks', jobId, state],
+    queryFn: () => listJobTasks(jobId ?? '', state),
     enabled: jobId !== undefined,
     refetchInterval: active ? refresh : false,
   })

@@ -95,6 +95,25 @@ test('a running job shows its progress and its log', async () => {
   expect(within(log).getByText('probe started')).toBeInTheDocument()
 })
 
+test('an active job shows a failed attempt waiting for backoff separately from failed tasks', async () => {
+  const next = new Date(Date.now() + 5 * 60_000).toISOString()
+  const fetchMock = serve('j-run', runningJob, undefined, {
+    'GET /api/v1/jobs/j-run/tasks': () => json({ items: [{
+      id: 't-retrying', job_id: 'j-run', kind: 'probe', key: 'film-retrying', label: '/media/retrying.mkv',
+      state: 'pending', priority: 'normal', aged: false, attempts: 1, max_attempts: 3,
+      run_after: next, last_error: 'temporary disk error', created_at: ago(3),
+    }] }),
+  })
+  renderJob('/jobs/j-run')
+
+  const retrying = await screen.findByRole('region', { name: 'Retrying tasks' })
+  expect(within(retrying).getByText('/media/retrying.mkv')).toBeInTheDocument()
+  expect(within(retrying).getByText('Last error: temporary disk error')).toBeInTheDocument()
+  expect(within(retrying).getByText(/next attempt/)).toBeInTheDocument()
+  expect(screen.queryByRole('region', { name: 'Failed tasks' })).toBeNull()
+  await waitFor(() => expect(fetchMock.mock.calls.some(([url]) => String(url).includes('/tasks?state=pending&limit=100'))).toBe(true))
+})
+
 test('a running job lists only its own running tasks and points the live log at one', async () => {
   const queue = {
     lanes: [{ name: 'workers', used: 2, capacity: 4 }], pending: { idle: 0, background: 0, normal: 0, requested: 0 }, running: 2,
