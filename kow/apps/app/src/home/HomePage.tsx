@@ -10,12 +10,13 @@ import { ChromeProvider, useChrome, type Chrome } from './chrome'
 import { useHeroIntent } from './heroIntent'
 import { useCatalogSearch } from './useCatalogSearch'
 import { SlashTip } from './SlashTip'
-import { useCollectionRows, useContinueWatching, useHomeRows, useLibraries, useLibraryRows, usePinnedShortcuts, type HomeRow } from './useHomeRows'
+import { fetchDeferredRow, useContinueWatching, useDeferredRows, useHomeRows, useLibraries, usePinnedShortcuts, type DeferredRow, type HomeRow } from './useHomeRows'
+import { cacheRow, prioritizeRow, readCachedRow, scheduleRow } from './deferredRows'
 import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
 import { readSize, type CardSize } from '../cardSize'
-import { openTitle, rememberCardFocus, restoreCardFocus, type Origin } from '../title/transition'
+import { openTitle, pendingCardShelf, rememberCardFocus, restoreCardFocus, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
 import { useLoadingId, usePlay } from '../player/context'
 import { useHomeScopes } from './homeScopes'
@@ -83,7 +84,7 @@ function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title
         <PosterArt className="hm-art" style={style}>
           {poster && status !== 'error' && <>
             {!status && <span className="hm-image-loading sk" aria-hidden="true" />}
-            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" data-ready={status === 'loaded' || status === 'cached' || undefined}
+            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" loading={wide || heroCurrent ? 'eager' : 'lazy'} data-ready={status === 'loaded' || status === 'cached' || undefined}
               onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'cached' ? previous : { url: poster, status: 'loaded' })}
               onError={() => setImageState({ url: poster, status: 'error' })} />
           </>}
@@ -143,6 +144,73 @@ function LoadingCard({ wide = false }: { wide?: boolean }) {
   return <div className={`hm-card${wide ? ' hm-card--wide' : ''}`} aria-hidden="true">
     <PosterArt className="hm-art"><span className="hm-image-loading sk" /></PosterArt>
     <span className="hm-cap"><SkeletonBar width="75%" className="hm-sk-line" /><SkeletonBar width="45%" /></span>
+  </div>
+}
+
+function DeferredShelfContent({ row, storageKey, visibleRef }: { row: DeferredRow; storageKey: string; visibleRef: RefObject<boolean> }) {
+  const client = useQueryClient()
+  const rowKey = `${row.kind}:${row.id}`
+  const queueKey = `${storageKey}:${rowKey}`
+  const cached = readCachedRow(storageKey, rowKey)
+  const result = useQuery({
+    queryKey: ['home-deferred-row', storageKey, row.kind, row.id],
+    queryFn: () => scheduleRow(queueKey, visibleRef.current, async () => {
+      const items = await fetchDeferredRow(row, visibleRef.current ? 'high' : 'low')
+      cacheRow(storageKey, rowKey, items)
+      // Keep inactive rows bounded in memory; the first Home rows use separate pinned queries.
+      window.setTimeout(() => {
+        const inactive = client.getQueryCache().findAll({ queryKey: ['home-deferred-row'], type: 'inactive' })
+          .sort((a, b) => b.state.dataUpdatedAt - a.state.dataUpdatedAt)
+        for (const query of inactive.slice(24)) client.removeQueries({ queryKey: query.queryKey, exact: true })
+      }, 0)
+      return items
+    }),
+    initialData: cached?.items,
+    initialDataUpdatedAt: cached?.updated,
+    staleTime: 60_000,
+    gcTime: 5 * 60_000,
+    retry: 3,
+  })
+  return result.data ? result.data.length > 0 && <Shelf name={row.name} items={result.data} all={row.to} /> : result.isError
+    ? <section className="hm-shelf"><h2>{row.name}</h2><p>Couldn’t load this row. <button type="button" className="btn" onClick={() => void result.refetch()}>Retry</button></p></section>
+    : <section className="hm-shelf" aria-busy="true"><h2>{row.name}</h2><div className="hm-row hm-row--sk">{Array.from({ length: 8 }, (_, i) => <LoadingCard key={i} />)}</div></section>
+}
+
+/** The slot preserves a shelf's height while its cards are outside the scroll buffer. */
+function DeferredShelf({ row, storageKey }: { row: DeferredRow; storageKey: string }) {
+  const host = useRef<HTMLDivElement>(null)
+  const [near, setNear] = useState(() => typeof IntersectionObserver === 'undefined' || pendingCardShelf() === row.name)
+  const [visible, setVisible] = useState(false)
+  const [height, setHeight] = useState<number>()
+  const inBuffer = useRef(false)
+  const visibleRef = useRef(false)
+  const queueKey = `${storageKey}:${row.kind}:${row.id}`
+  useEffect(() => { prioritizeRow(queueKey, visible) }, [queueKey, visible])
+  useEffect(() => {
+    const el = host.current
+    if (!el || typeof IntersectionObserver === 'undefined') return
+    const root = el.closest<HTMLElement>('.canvas')
+    const buffer = new IntersectionObserver(([entry]) => {
+      if (!entry) return
+      inBuffer.current = entry.isIntersecting
+      setNear(entry.isIntersecting || el.contains(document.activeElement) || pendingCardShelf() === row.name)
+    }, { root, rootMargin: `${root?.clientHeight || window.innerHeight}px 0px` })
+    const viewport = new IntersectionObserver(([entry]) => { if (entry) { visibleRef.current = entry.isIntersecting; setVisible(entry.isIntersecting) } }, { root })
+    buffer.observe(el)
+    viewport.observe(el)
+    return () => { buffer.disconnect(); viewport.disconnect() }
+  }, [row.name])
+  useLayoutEffect(() => {
+    const el = host.current
+    if (!el || !near || typeof ResizeObserver === 'undefined') return
+    const observer = new ResizeObserver(() => setHeight(el.getBoundingClientRect().height))
+    observer.observe(el)
+    return () => observer.disconnect()
+  }, [near])
+  return <div ref={host} className="hm-deferred-shelf" data-row-key={`${row.kind}:${row.id}`} data-near={near || undefined} style={!near && height !== undefined ? { height } : undefined} onBlur={(event) => {
+    if (!inBuffer.current && !event.currentTarget.contains(event.relatedTarget)) setNear(false)
+  }}>
+    {near && <DeferredShelfContent row={row} storageKey={storageKey} visibleRef={visibleRef} />}
   </div>
 }
 
@@ -744,6 +812,8 @@ export interface HomeData {
   rowsReady: boolean
   collections?: HomeRow[]
   libraryRows?: HomeRow[]
+  deferredRows?: DeferredRow[]
+  rowStorageKey?: string
 }
 
 /** The page's `main`. Inside another page's `main` (the library page's) it is a plain div, since a page has one. */
@@ -785,7 +855,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
     return () => { pending.current++; document.removeEventListener('kow:input-mode', mode) }
   }, [])
   useHomeScopes(page, skipHeroKeyboard)
-  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [] } = data
+  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [], deferredRows = [], rowStorageKey = '' } = data
   const featured = !showHero ? undefined : hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery({
     queryKey: ['home-hero-ready', featured?.kind, featured?.id],
@@ -938,7 +1008,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   }, [stepHero, hasHero, readyHero])
   const shelves = (list: HomeRow[], heroSource = false) => list.map((row, index) => <Shelf key={row.id} name={row.name} items={row.items} all={row.to} heroTitle={heroSource && index === 0 ? featured : undefined} />)
   const loading = !resumeReady || !rowsReady
-  const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
+  const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0 && deferredRows.length === 0
   return (
     <ChromeProvider value={chrome}>
       <div ref={page} className={embedded ? 'hm hm--embedded' : 'hm'} data-size={size} data-skin={chrome.skin}>
@@ -951,6 +1021,7 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
+          {deferredRows.map((row) => <DeferredShelf key={`${row.kind}:${row.id}`} row={row} storageKey={rowStorageKey} />)}
           {empty && <p className="hm-lab">{emptyText}</p>}
         </Main>
       </div>
@@ -960,9 +1031,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
+  const { state } = useAuth()
+  const rowStorageKey = `kow.home.rows.v1:${getConfig().apiBase || location.origin}:${state.status === 'signedIn' ? state.user.id : ''}`
   const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
-  const { rows, ready: rowsReady } = useHomeRows()
-  const collections = useCollectionRows()
-  const libraryRows = useLibraryRows()
-  return <HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, collections, libraryRows }} />
+  const { rows, ready: rowsReady } = useHomeRows(rowStorageKey)
+  const deferredRows = useDeferredRows()
+  return <HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, deferredRows, rowStorageKey }} />
 }

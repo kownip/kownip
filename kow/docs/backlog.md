@@ -47,6 +47,8 @@ Relates to "Adding multiple themes". Same blockers.
 
 ## Client
 
+- **Home header overflows on narrow screens.** In Safari at 390px, header controls extend past the viewport.
+  Gate: verify the header fits and remains usable at that width.
 - **Shortcut pages as mini home pages.** `HomeBody` (`embedded` and `hero` props) was extracted for it; nothing uses the
   embedded mode. Design what a user can customise (rows, hero on or off, filters) before building.
 - **Continue watching per library or filter.** moss's `continue-watching` has only `limit`; ask for a `library_id`

@@ -11,6 +11,7 @@ beforeEach(() => localStorage.setItem('kow.tip.slash', '1')) // the first-search
 afterEach(() => {
   cleanup()
   vi.unstubAllGlobals()
+  for (const key of Object.keys(localStorage)) if (key.startsWith('kow.home.rows.v1:')) localStorage.removeItem(key)
 })
 
 function Where() {
@@ -108,6 +109,77 @@ test('a series poster has a play control even before its next episode is resolve
   await screen.findByRole('heading', { name: 'Just added' })
   expect(await shelf('Just added').findByRole('button', { name: 'Play A series with a poster', hidden: true })).toBeInTheDocument()
 })
+
+test('fetches a library shelf near the viewport, unloads it, and restores cached cards', async () => {
+  const observers: Array<{ callback: IntersectionObserverCallback; targets: Set<Element> }> = []
+  class Observer {
+    callback: IntersectionObserverCallback
+    targets = new Set<Element>()
+    constructor(callback: IntersectionObserverCallback) { this.callback = callback; observers.push(this) }
+    observe(target: Element) { this.targets.add(target) }
+    disconnect() { this.targets.clear() }
+    unobserve(target: Element) { this.targets.delete(target) }
+  }
+  vi.stubGlobal('IntersectionObserver', Observer)
+  await home()
+  const slot = await waitFor(() => {
+    const el = document.querySelector('[data-row-key="library:l1"]')
+    expect(el).toBeInTheDocument()
+    return el!
+  })
+  const calls = () => vi.mocked(fetch).mock.calls.filter(([url]) => String(url).includes('/api/v1/libraries/l1/titles'))
+  expect(calls()).toHaveLength(0)
+  const intersect = (isIntersecting: boolean) => act(() => {
+    for (const observer of observers) if (observer.targets.has(slot)) observer.callback([{ target: slot, isIntersecting } as IntersectionObserverEntry], observer as unknown as IntersectionObserver)
+  })
+  intersect(true)
+  await within(slot as HTMLElement).findByRole('button', { name: /^Ashfall Tapes/ })
+  expect(screen.getByRole('heading', { name: 'Films' })).toBeInTheDocument()
+  await waitFor(() => expect(calls()).toHaveLength(1))
+  intersect(false)
+  expect(screen.queryByRole('heading', { name: 'Films' })).not.toBeInTheDocument()
+  intersect(true)
+  expect(screen.getByRole('heading', { name: 'Films' })).toBeInTheDocument()
+  expect(calls()).toHaveLength(1)
+})
+
+test('a failed shelf stays usable and can be retried after its automatic attempts', async () => {
+  const observers: Array<{ callback: IntersectionObserverCallback; targets: Set<Element> }> = []
+  class Observer {
+    callback: IntersectionObserverCallback
+    targets = new Set<Element>()
+    constructor(callback: IntersectionObserverCallback) { this.callback = callback; observers.push(this) }
+    observe(target: Element) { this.targets.add(target) }
+    disconnect() { this.targets.clear() }
+    unobserve(target: Element) { this.targets.delete(target) }
+  }
+  vi.stubGlobal('IntersectionObserver', Observer)
+  await home()
+  const slot = await waitFor(() => {
+    const el = document.querySelector('[data-row-key="library:l1"]')
+    expect(el).toBeInTheDocument()
+    return el!
+  })
+  const original = vi.mocked(fetch).getMockImplementation()!
+  let fail = true
+  let attempts = 0
+  vi.mocked(fetch).mockImplementation((...args) => {
+    if (String(args[0]).includes('/api/v1/libraries/l1/titles')) {
+      attempts++
+      if (fail) return Promise.resolve(new Response('{}', { status: 503 }))
+    }
+    return original(...args)
+  })
+  act(() => {
+    for (const observer of observers) if (observer.targets.has(slot)) observer.callback([{ target: slot, isIntersecting: true } as IntersectionObserverEntry], observer as unknown as IntersectionObserver)
+  })
+  expect(slot.querySelector('[aria-busy="true"]')).toBeInTheDocument()
+  const retry = await within(slot as HTMLElement).findByRole('button', { name: 'Retry' }, { timeout: 10_000 })
+  expect(attempts).toBe(4)
+  fail = false
+  fireEvent.click(retry)
+  expect(await within(slot as HTMLElement).findByRole('button', { name: /^Ashfall Tapes/ })).toBeInTheDocument()
+}, 12_000)
 
 test('prioritizes Continue watching and hero requests over lower rows', async () => {
   await home()

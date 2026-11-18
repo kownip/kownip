@@ -12,6 +12,7 @@ let focusOrigin: Origin | null = null
 
 /** Remember the source card before navigation away from Home. */
 export function rememberCardFocus(origin: Origin) { focusOrigin = origin }
+export function pendingCardShelf() { return focusOrigin?.shelf }
 
 /** Consume the source card once Home has rendered it, including after browser Back. */
 export function restoreCardFocus(shelf: string, id: string) {

@@ -1,0 +1,60 @@
+import type { Title } from './mock'
+
+// Keep a small number of shelf requests in flight; visible work jumps ahead of queued prefetches.
+type Job = { key: string; priority: number; run: () => Promise<unknown>; resolve: (value: unknown) => void; reject: (error: unknown) => void }
+const queue: Job[] = []
+let running = 0
+const MAX_REQUESTS = 4
+
+function drain() {
+  while (running < MAX_REQUESTS && queue.length) {
+    queue.sort((a, b) => b.priority - a.priority)
+    const job = queue.shift()!
+    running++
+    void job.run().then(job.resolve, job.reject).finally(() => { running--; drain() })
+  }
+}
+
+export function scheduleRow<T>(key: string, visible: boolean, run: () => Promise<T>): Promise<T> {
+  return new Promise<T>((resolve, reject) => {
+    queue.push({ key, priority: visible ? 1 : 0, run, resolve: (value) => resolve(value as T), reject })
+    drain()
+  })
+}
+
+export function prioritizeRow(key: string, visible: boolean) {
+  for (const job of queue) if (job.key === key) job.priority = visible ? 1 : 0
+}
+
+type CachedRow = { updated: number; items: Title[] }
+type Store = Record<string, CachedRow>
+const MAX_ROWS = 24
+const MAX_BYTES = 256 * 1024
+const MAX_AGE = 24 * 60 * 60 * 1000
+
+function readStore(key: string): Store {
+  try {
+    const value: unknown = JSON.parse(localStorage.getItem(key) ?? '{}')
+    if (!value || typeof value !== 'object' || Array.isArray(value)) return {}
+    return Object.fromEntries(Object.entries(value).filter(([, entry]) =>
+      entry && typeof entry === 'object' && typeof entry.updated === 'number' && Date.now() - entry.updated < MAX_AGE && Array.isArray(entry.items))) as Store
+  } catch { return {} }
+}
+
+export function readCachedRow(storageKey: string, rowKey: string): CachedRow | undefined {
+  return readStore(storageKey)[rowKey]
+}
+
+export function cacheRow(storageKey: string, rowKey: string, items: Title[]) {
+  try {
+    const store = readStore(storageKey)
+    store[rowKey] = { updated: Date.now(), items }
+    const entries = Object.entries(store).sort((a, b) => Number(b[0].startsWith('fixed:')) - Number(a[0].startsWith('fixed:')) || b[1].updated - a[1].updated).slice(0, MAX_ROWS)
+    let encoded = JSON.stringify(Object.fromEntries(entries))
+    while (encoded.length * 2 > MAX_BYTES && entries.length > 1) {
+      entries.pop()
+      encoded = JSON.stringify(Object.fromEntries(entries))
+    }
+    if (encoded.length * 2 <= MAX_BYTES) localStorage.setItem(storageKey, encoded)
+  } catch { /* Storage is optional or may be full. */ }
+}

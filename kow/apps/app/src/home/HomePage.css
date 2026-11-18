@@ -201,6 +201,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 
 /* ---- rows and cards ---- */
 .hm-shelf { margin-bottom: 36px; }
+.hm-deferred-shelf { display: flow-root; }
+.hm-deferred-shelf:not([data-near]) { height: calc(252px * var(--cs) + 100px); }
 .hm-shelf h2 { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
 .hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168px * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 16px var(--pad) 16px; margin: -16px calc(-1 * var(--pad)) 0; scroll-padding: 0 var(--pad); scrollbar-width: none; }
 .hm-row::-webkit-scrollbar { display: none; }

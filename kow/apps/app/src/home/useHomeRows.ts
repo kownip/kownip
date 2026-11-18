@@ -1,6 +1,7 @@
 import { useQueries, useQuery } from '@tanstack/react-query'
 import { ApiError, getRow, listShortcuts, request, type components, type Shortcut, type TitleListItem, type TitlePage } from '@kow/shared'
 import type { Title } from './mock'
+import { cacheRow, readCachedRow } from './deferredRows'
 
 /** The moss rows Home shows, in order: the row id is the endpoint's, the name is what the shelf says. */
 export const HOME_ROWS = [
@@ -45,13 +46,19 @@ export interface HomeRow {
 }
 
 /** moss `GET /api/v1/rows/{id}`; a row that fails or is empty is left out, so Home never shows an empty shelf. */
-export function useHomeRows(): { rows: HomeRow[]; ready: boolean } {
-  const results = HOME_ROWS.map((row) =>
+export function useHomeRows(storageKey: string): { rows: HomeRow[]; ready: boolean } {
+  const results = HOME_ROWS.map((row) => {
+    const cached = readCachedRow(storageKey, `fixed:${row.id}`)
     // eslint-disable-next-line react-hooks/rules-of-hooks -- HOME_ROWS is a constant, so the hook count never changes
-    useQuery({ queryKey: ['row', row.id], queryFn: () => getRow(row.id, { limit: ROW_LIMIT }, 'low'), staleTime: 60_000 }),
-  )
+    return useQuery({ queryKey: ['row', row.id], queryFn: async () => {
+      const items = (await getRow(row.id, { limit: ROW_LIMIT }, 'low')).items.map(toCard)
+      cacheRow(storageKey, `fixed:${row.id}`, items.slice(0, 8))
+      return items
+    // The persisted first-page snapshot has fewer items than the full row; refresh it in the background.
+    }, initialData: cached?.items, initialDataUpdatedAt: 0, staleTime: 60_000 })
+  })
   const rows = HOME_ROWS.flatMap((row, i) => {
-    const items = results[i]?.data?.items.map(toCard) ?? []
+    const items = results[i]?.data ?? []
     return items.length ? [{ ...row, items }] : []
   })
   return { rows, ready: results.every((result) => !result.isPending) }
@@ -72,37 +79,27 @@ export function useLibraries(): Library[] {
   return res.data ?? []
 }
 
-/** A shelf per library, from `GET /api/v1/libraries/{id}/titles`; an empty library has no shelf. */
-export function useLibraryRows(): HomeRow[] {
+export interface DeferredRow { id: string; name: string; kind: 'library' | 'collection'; to?: string }
+
+/** Discover shelves without fetching each shelf's titles until it approaches the viewport. */
+export function useDeferredRows(): DeferredRow[] {
   const libraries = useLibraries()
-  const res = useQuery({
-    queryKey: ['library-rows', libraries.map((l) => l.id)],
-    enabled: libraries.length > 0,
+  const collections = useQuery({
+    queryKey: ['home-collections'],
     staleTime: 60_000,
-    queryFn: () => Promise.all(libraries.map((l) =>
-      request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(l.id)}/titles?limit=${ROW_LIMIT}`, { priority: 'low' }).then((page) => page.items, () => []))),
+    queryFn: () => request<{ items: components['schemas']['Collection'][] }>('/api/v1/collections?limit=6', { priority: 'low' }),
   })
-  return libraries.flatMap((l, i) => {
-    const items = res.data?.[i]?.map(toCard) ?? []
-    return items.length ? [{ id: l.id, name: l.name, items, to: `/library/${l.id}` }] : []
-  })
+  return [
+    ...(collections.data?.items ?? []).map((c): DeferredRow => ({ id: c.id, name: c.name, kind: 'collection' })),
+    ...libraries.map((l): DeferredRow => ({ id: l.id, name: l.name, kind: 'library', to: `/library/${l.id}` })),
+  ]
 }
 
-/** A shelf per collection, from `GET /api/v1/collections`, filled by the row endpoint narrowed to that collection
-    (the collection's own items carry no poster). A collection that fails or comes back empty is left out. */
-export function useCollectionRows(): HomeRow[] {
-  const res = useQuery({
-    queryKey: ['collection-rows'],
-    staleTime: 60_000,
-    queryFn: async () => {
-      const { items } = await request<{ items: components['schemas']['Collection'][] }>('/api/v1/collections?limit=6', { priority: 'low' })
-      return Promise.all(items.map(async (c) => {
-        const page = await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: c.id } }, 'low').catch(() => undefined)
-        return { id: c.id, name: c.name, items: (page?.items ?? []).map(toCard) }
-      }))
-    },
-  })
-  return (res.data ?? []).filter((c) => c.items.length > 0)
+export async function fetchDeferredRow(row: DeferredRow, priority: RequestPriority): Promise<Title[]> {
+  const page = row.kind === 'library'
+    ? await request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(row.id)}/titles?limit=${ROW_LIMIT}`, { priority })
+    : await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: row.id } }, priority)
+  return page.items.slice(0, 8).map(toCard)
 }
 
 /** One continue-watching entry as a Home card. moss's entry names a movie or an episode and nothing more, so the title
