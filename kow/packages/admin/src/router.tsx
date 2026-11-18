@@ -18,6 +18,10 @@ export const ADMIN_BASE = '/admin'
    and take it off the location on the way in, so a page does not know where it is mounted. A path for
    the rest of the app (the sign-in page) uses react-router's own Link, Navigate and useNavigate. */
 
+/** A library's page lives in the app (the viewing side), not in the portal: a plain react-router path. */
+export const libraryPath = (id: string) => `/library/${id}`
+export const AppLink = RouterLink
+
 /** '/jobs' as a path in the app: '/admin/jobs'. */
 export const adminPath = (to: string) => (to === '/' ? ADMIN_BASE : `${ADMIN_BASE}${to}`)
 

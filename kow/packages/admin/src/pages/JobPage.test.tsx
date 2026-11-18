@@ -80,7 +80,7 @@ test('shows the job details with the library link and job id', async () => {
   const details = screen.getByRole('region', { name: 'Details' })
   expect(within(details).getByText('Running')).toBeInTheDocument()
   expect(within(details).getByText('Scan')).toBeInTheDocument()
-  expect(within(details).getByRole('link', { name: 'Films' })).toHaveAttribute('href', '/admin/libraries/a')
+  expect(within(details).getByRole('link', { name: 'Films' })).toHaveAttribute('href', '/library/a')
   expect(within(details).getByText('/media/a')).toBeInTheDocument()
   expect(within(details).getByText('j-run')).toBeInTheDocument()
 })

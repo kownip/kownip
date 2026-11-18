@@ -1,5 +1,6 @@
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react'
-import { useNavigate } from '../router'
+import { useNavigate as useAppNavigate } from 'react-router'
+import { libraryPath } from '../router'
 import type { Library } from '../api/client'
 import {
   mutationMessage,
@@ -26,7 +27,6 @@ import {
   ErrorIcon,
   FilterIcon,
   GearIcon,
-  Keycap,
   RefreshIcon,
   ScanIcon,
   SelectAllIcon,
@@ -44,7 +44,6 @@ import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { CreateLibraryWizard } from './CreateLibraryWizard'
 import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
 import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
-import { ActivityPanel, JobsPanel } from './LibraryPanels'
 import {
   hms,
   lastFinishedScan,
@@ -55,8 +54,6 @@ import {
 } from './librariesModel'
 import './pages.css'
 import './Libraries.css'
-
-const SHORTCUTS = <>Press <Keycap>/</Keycap> to search. Press <Keycap>Escape</Keycap> to close a menu or leave the search field.</>
 
 /** Libraries on a page: a comfortable list to scan, with a pager when there are more. */
 const LIBRARY_PAGE_SIZES = [10, 25, 50, 100, 'all'] as const
@@ -95,7 +92,7 @@ export function Libraries() {
   const libsQ = useLibraries()
   const jobsQ = useJobs()
   const dashQ = useDashboard()
-  const navigate = useNavigate()
+  const openInApp = useAppNavigate()
   const libs = useMemo(() => libsQ.data?.items ?? [], [libsQ.data])
   const jobs = useMemo(() => jobsQ.data?.items ?? [], [jobsQ.data])
   const scansQ = useLatestScans(libs.map((l) => l.id))
@@ -122,7 +119,6 @@ export function Libraries() {
     },
   }))
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
-  const [picked, setPicked] = useState<string | undefined>()
   const [open, setOpen] = useState<{ id: string; mode: DrawerMode } | null>(null)
   const [adding, setAdding] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
@@ -152,7 +148,6 @@ export function Libraries() {
     filter === 'all' ||
     (filter === 'movies' || filter === 'shows' ? r.lib.kind === filter : r.kind === filter)
   const shown = searched.filter(matchesFilter)
-  const selected = shown.find((r) => r.lib.id === picked) ?? shown.find((r) => r.kind === 'failed') ?? shown[0]
   const openRow = open ? rows.find((r) => r.lib.id === open.id) : undefined
 
   // Selection is only ever a visible set. Search and filter prune it; sorting does not, because the
@@ -185,7 +180,6 @@ export function Libraries() {
         : `Select all ${librariesWord}`
 
   const selectRow = (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => {
-    setPicked(id)
     const from = modifiers.shift ? anchor.current : undefined
     const start = from === undefined ? -1 : order.current.indexOf(from)
     const end = order.current.indexOf(id)
@@ -359,7 +353,6 @@ export function Libraries() {
   const filterLabel = filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`
 
   const pick = (id: string, mode: DrawerMode) => {
-    setPicked(id)
     setOpen({ id, mode })
   }
 
@@ -408,7 +401,7 @@ export function Libraries() {
       page={page}
       onPageChange={setPage}
       onPagesChange={setPages}
-      onOpen={(id) => navigate(`/libraries/${id}`)}
+      onOpen={(id) => openInApp(libraryPath(id))}
       onInfo={(id) => pick(id, 'info')}
       onEdit={(id) => pick(id, 'edit')}
       onRemove={(id) => openRemove([id], 'one')}
@@ -424,7 +417,7 @@ export function Libraries() {
   return (
     <div className="list-page page-head">
       <div className="title-row">
-        <h1>Libraries</h1>
+        <h1>Library</h1>
       </div>
 
       {stale && (
@@ -566,8 +559,6 @@ export function Libraries() {
               { label: 'Scan all libraries', onSelect: () => scanAll.mutate(libs.map((l) => l.id)) },
               mock('Refresh metadata'),
               mock('Clear cache'),
-              'separator',
-              { label: 'Keyboard shortcuts', onSelect: () => toast(SHORTCUTS) },
             ]}
           >
             <DotsIcon />
@@ -599,27 +590,6 @@ export function Libraries() {
       ) : (
         table(shown)
       )}
-
-      <div className={`lower${loading || failed || rows.length === 0 ? ' ragged' : ''}`}>
-        <ActivityPanel
-          library={failed || rows.length === 0 ? undefined : selected?.lib}
-          jobs={jobsQ.data ? jobs : undefined}
-          scan={selected?.scan}
-          loading={loading}
-          jobsLoading={jobsQ.isPending}
-          jobsFailed={jobsQ.isError && !jobsQ.data}
-          now={now}
-        />
-        <JobsPanel
-          jobs={jobsQ.data ? jobs : undefined}
-          libs={libs}
-          loading={jobsQ.isPending}
-          failed={jobsQ.isError}
-          quiet={failed}
-          onRetry={retry}
-          now={now}
-        />
-      </div>
 
       {openRow && open?.mode === 'info' && (
         <LibraryInfoDrawer

@@ -1,4 +1,4 @@
-import { Route, Routes } from 'react-router'
+import { Navigate as AppNavigate, Route, Routes, useParams } from 'react-router'
 import { RequireAuth } from '@kow/shared'
 import { useAdminRoot } from './adminRoot'
 import { SystemShell } from './components/SystemShell'
@@ -8,19 +8,21 @@ import { JobPage } from './pages/JobPage'
 import { Queue } from './pages/Queue'
 import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
-import { LibraryItems } from './pages/LibraryItems'
 import { More } from './pages/More'
 import { Settings } from './pages/Settings'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Developer } from './pages/Developer'
 import { Placeholder } from './pages/Placeholder'
-import { Navigate } from './router'
+import { Navigate, libraryPath } from './router'
 
 const PLACEHOLDERS: [path: string, title: string][] = [
   ['acquisition', 'Acquisition'],
-  ['logs', 'Logs'],
 ]
+
+function ToLibrary() {
+  return <AppNavigate to={libraryPath(useParams().id ?? '')} replace />
+}
 
 /** The pages behind the shell, once the gate has let an admin in. */
 export function AdminPages() {
@@ -29,8 +31,10 @@ export function AdminPages() {
       <Route element={<SystemShell />}>
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
-        <Route path="libraries" element={<Libraries />} />
-        <Route path="libraries/:id" element={<LibraryItems />} />
+        <Route path="library" element={<Libraries />} />
+        <Route path="libraries" element={<Navigate to="/library" replace />} />
+        {/* A library's page is the app's; an old portal link goes there. */}
+        <Route path="libraries/:id" element={<ToLibrary />} />
         <Route path="jobs" element={<Jobs />} />
         <Route path="jobs/:id" element={<JobPage />} />
         <Route path="queue" element={<Queue />} />

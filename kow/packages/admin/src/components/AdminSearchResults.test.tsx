@@ -31,7 +31,7 @@ test('admin hits map to portal routes', () => {
   expect(adminHitPath({ ...base, kind: 'page', id: 'admin.pages.streams' })).toBe('/dashboard')
   expect(adminHitPath({ ...base, kind: 'setting', id: 'admin.settings.jobs.concurrency' })).toBe('/settings')
   expect(adminHitPath({ ...base, kind: 'job', id: 'j1' })).toBe('/jobs/j1')
-  expect(adminHitPath({ ...base, kind: 'file', id: 'f' })).toBe('/libraries')
+  expect(adminHitPath({ ...base, kind: 'file', id: 'f' })).toBe('/library')
 })
 
 test('results are grouped by kind and link into the portal', async () => {

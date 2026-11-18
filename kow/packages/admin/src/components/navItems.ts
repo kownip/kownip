@@ -11,7 +11,7 @@ export interface NavItem {
 export const NAV_GROUPS: NavItem[][] = [
   [
     { icon: 'dashboard', label: 'Dashboard', to: '/dashboard' },
-    { icon: 'libraries', label: 'Libraries', to: '/libraries' },
+    { icon: 'libraries', label: 'Library', to: '/library' },
     { icon: 'acquisition', label: 'Acquisition', to: '/acquisition' },
   ],
   [
@@ -20,14 +20,13 @@ export const NAV_GROUPS: NavItem[][] = [
   ],
   [
     { icon: 'jobs', label: 'Jobs', to: '/jobs' },
-    { icon: 'logs', label: 'Logs', to: '/logs' },
     { icon: 'apidocs', label: 'Developer', to: '/developer' },
   ],
 ]
 
 /** The four destinations in the phone tab bar by default; everything else is reached from the More
     screen. */
-export const DEFAULT_PRIMARY: string[] = ['/dashboard', '/libraries', '/jobs', '/acquisition']
+export const DEFAULT_PRIMARY: string[] = ['/dashboard', '/library', '/jobs', '/acquisition']
 
 export const MORE_PATH = '/more'
 

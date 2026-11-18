@@ -22,7 +22,7 @@ export function adminHitPath(hit: AdminSearchHit): string {
     case 'role':
       return '/users'
     case 'file':
-      return '/libraries'
+      return '/library'
     case 'job':
       return `/jobs/${hit.id}`
     default:

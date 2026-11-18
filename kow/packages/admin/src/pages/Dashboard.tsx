@@ -1,4 +1,5 @@
-import { Link } from '../router'
+import type { ReactNode } from 'react'
+import { AppLink, Link, libraryPath } from '../router'
 import { ApiError, Panel, SkeletonBar, Surface, Tile, useNow } from '@kow/shared'
 import { type ActivityEvent, type Dashboard as DashboardData, type Job, type Library, type LibraryCounts } from '../api/client'
 import { useDashboard } from '../api/hooks'
@@ -76,6 +77,12 @@ interface Attention {
   text: string
   /** Where the problem is fixed. Absent when KOW has no page for it yet. */
   to?: string
+  /** `to` is a page of the app rather than of the portal (a library's own page). */
+  app?: boolean
+}
+
+function ItemLink({ to, app, className, children }: { to: string; app?: boolean; className: string; children: ReactNode }) {
+  return app ? <AppLink className={className} to={to}>{children}</AppLink> : <Link className={className} to={to}>{children}</Link>
 }
 
 /** Everything that needs a person, from what moss reported. A section moss could not build is an
@@ -102,15 +109,15 @@ function attentionOf(data: DashboardData, libraries: Library[] | undefined): Att
   }
   for (const c of data.library_counts ?? []) {
     if (c.unprobed > 0) {
-      items.push({ key: `unprobed-${c.library_id}`, tone: 'warning', text: `${c.unprobed.toLocaleString()} not probed in ${name(c.library_id)}`, to: `/libraries/${c.library_id}` })
+      items.push({ key: `unprobed-${c.library_id}`, tone: 'warning', text: `${c.unprobed.toLocaleString()} not probed in ${name(c.library_id)}`, to: libraryPath(c.library_id), app: true })
     }
     if (c.unmatched > 0) {
-      items.push({ key: `unmatched-${c.library_id}`, tone: 'warning', text: `${c.unmatched.toLocaleString()} not matched in ${name(c.library_id)}`, to: `/libraries/${c.library_id}` })
+      items.push({ key: `unmatched-${c.library_id}`, tone: 'warning', text: `${c.unmatched.toLocaleString()} not matched in ${name(c.library_id)}`, to: libraryPath(c.library_id), app: true })
     }
   }
   for (const root of data.resources?.library_roots ?? []) {
     if (!root.readable) {
-      items.push({ key: `root-${root.library_id}`, tone: 'negative', text: `The root folder of ${name(root.library_id)} cannot be read`, to: `/libraries/${root.library_id}` })
+      items.push({ key: `root-${root.library_id}`, tone: 'negative', text: `The root folder of ${name(root.library_id)} cannot be read`, to: libraryPath(root.library_id), app: true })
     }
   }
   for (const p of data.metadata_providers ?? []) {
@@ -142,10 +149,10 @@ function AttentionPanel({ items }: { items: Attention[] }) {
           {items.map((a) => (
             <li key={a.key}>
               {a.to ? (
-                <Link className="dash-row-link" to={a.to}>
+                <ItemLink className="dash-row-link" to={a.to} app={a.app}>
                   <span className={`pill ${a.tone}`}>{a.tone === 'negative' ? 'Failed' : 'Check'}</span>
                   <span>{a.text}</span>
-                </Link>
+                </ItemLink>
               ) : (
                 <>
                   <span className={`pill ${a.tone}`}>{a.tone === 'negative' ? 'Failed' : 'Check'}</span>
@@ -203,9 +210,9 @@ function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[
           const c = counts?.find((x) => x.library_id === l.id)
           return (
             <li key={l.id}>
-              <Link className="dash-row-link" to={`/libraries/${l.id}`}>
+              <AppLink className="dash-row-link" to={libraryPath(l.id)}>
                 {l.name}
-              </Link>
+              </AppLink>
               <span className="dash-muted">{c ? countsLine(l.kind, c) : 'Counts unavailable'}</span>
               <span className="dash-muted">
                 Last scan <span className="nowrap">{when(l.last_scan_at)}</span>
@@ -219,7 +226,7 @@ function Libraries({ items, counts }: { items: Library[]; counts: LibraryCounts[
         })}
       </Rows>
       {items.length > LIBRARY_ROWS && (
-        <Link className="dash-more" to="/libraries">All {items.length.toLocaleString()} libraries</Link>
+        <Link className="dash-more" to="/library">All {items.length.toLocaleString()} libraries</Link>
       )}
       {!counts && <p role="alert" className="panel-error">Item counts could not be built.</p>}
     </>

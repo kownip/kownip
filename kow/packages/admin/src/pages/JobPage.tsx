@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react'
 import { useParams } from 'react-router'
-import { Link } from '../router'
+import { AppLink, Link, libraryPath } from '../router'
 import { ApiError, BackIcon, ErrorIcon, useNow } from '@kow/shared'
 import { isActiveState, useCancelJob, useJob, useJobLogs, useJobTasks, useLibraries, usePromoteJob, useQueue, useRetryTask } from '../api/hooks'
 import { PageSection } from '../components/PageSection'
@@ -215,7 +215,7 @@ export function JobPage() {
               <div><dt>Created</dt><dd>{when(job.created_at, now)}</dd></div>
               <div>
                 <dt>Library</dt>
-                <dd>{library ? <Link to={`/libraries/${library.id}`}>{library.name}</Link> : job.kind === 'reindex' ? 'All libraries' : 'Removed library'}</dd>
+                <dd>{library ? <AppLink to={libraryPath(library.id)}>{library.name}</AppLink> : job.kind === 'reindex' ? 'All libraries' : 'Removed library'}</dd>
               </div>
               {library && <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>}
               <div><dt>{job.started_at ? 'Started' : 'Queued'}</dt><dd>{when(jobStart(job), now)}</dd></div>

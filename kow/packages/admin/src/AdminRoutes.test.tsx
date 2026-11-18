@@ -5,7 +5,7 @@ import { MemoryRouter, Route, Routes } from 'react-router'
 import { AdminPages } from './AdminRoutes'
 import { adminPath } from './router'
 
-/** The pages as the app mounts them, at admin/*; `path` is the page's own path ('/libraries'). */
+/** The pages as the app mounts them, at admin/*; `path` is the page's own path ('/library'). */
 function renderAt(path: string) {
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   return render(
@@ -30,7 +30,7 @@ afterEach(() => {
 })
 
 test('the side rail starts expanded; the toggle collapses it, expands it again, and persists the choice', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   const app = document.querySelector('.app') as HTMLElement
   const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
   expect(app).toHaveAttribute('data-side-rail', 'open')
@@ -50,43 +50,42 @@ test('the side rail starts expanded; the toggle collapses it, expands it again, 
 
 test('sidebar starts collapsed when the saved choice is closed', () => {
   localStorage.setItem('kow.rail', 'closed')
-  renderAt('/libraries')
+  renderAt('/library')
   expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('hovering the side rail does not widen it', () => {
   localStorage.setItem('kow.rail', 'closed')
-  renderAt('/libraries')
+  renderAt('/library')
   const app = document.querySelector('.app') as HTMLElement
   fireEvent.pointerEnter(screen.getByRole('navigation', { name: 'Main' }), { pointerType: 'mouse' })
   expect(app).toHaveAttribute('data-side-rail', 'closed')
 })
 
 test('Actions menu: ArrowDown opens and focuses, arrows move, Escape returns focus', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   const trigger = screen.getByRole('button', { name: 'Actions' })
   trigger.focus()
   fireEvent.keyDown(trigger, { key: 'ArrowDown' })
-  const items = screen.getAllByRole('menuitem') as [HTMLElement, HTMLElement, HTMLElement, HTMLElement]
+  const items = screen.getAllByRole('menuitem') as [HTMLElement, HTMLElement, HTMLElement]
   expect(items.map((i) => i.textContent)).toEqual([
     'Scan all libraries',
     'Refresh metadata',
     'Clear cache',
-    'Keyboard shortcuts',
   ])
   expect(items[0]).toHaveFocus()
   fireEvent.keyDown(items[0], { key: 'ArrowDown' })
   expect(items[1]).toHaveFocus()
   fireEvent.keyDown(items[1], { key: 'End' })
-  expect(items[3]).toHaveFocus()
-  fireEvent.keyDown(items[3], { key: 'Escape' })
+  expect(items[2]).toHaveFocus()
+  fireEvent.keyDown(items[2], { key: 'Escape' })
   expect(screen.queryByRole('menu')).toBeNull()
   expect(trigger).toHaveFocus()
   expect(trigger).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('choosing a mock action closes the menu and shows a toast', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   fireEvent.click(screen.getByRole('button', { name: 'Actions' }))
   fireEvent.click(screen.getByRole('menuitem', { name: 'Clear cache' }))
   expect(screen.queryByRole('menu')).toBeNull()
@@ -96,7 +95,7 @@ test('choosing a mock action closes the menu and shows a toast', () => {
 })
 
 test('an outside click closes the account menu', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
   expect(screen.getByRole('menu', { name: 'Account' })).toBeInTheDocument()
   fireEvent.click(document.body)
@@ -104,7 +103,7 @@ test('an outside click closes the account menu', () => {
 })
 
 test('"/" focuses the search unless typing in a field; Escape blurs', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   const search = within(screen.getByRole('search')).getByRole('searchbox')
   act(() => {
     fireEvent.keyDown(document.body, { key: '/' })
@@ -119,7 +118,7 @@ test('redirects / to the dashboard and marks the current link', () => {
   expect(screen.getByRole('heading', { name: 'Dashboard', level: 1 })).toBeInTheDocument()
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'Dashboard' })).toHaveAttribute('aria-current', 'page')
-  expect(within(nav).getByRole('link', { name: 'Libraries' })).not.toHaveAttribute('aria-current')
+  expect(within(nav).getByRole('link', { name: 'Library' })).not.toHaveAttribute('aria-current')
 })
 
 test('the developer route renders its page, not a placeholder', () => {
@@ -131,7 +130,7 @@ test('the developer route renders its page, not a placeholder', () => {
 })
 
 test('the libraries route serves the live page by default', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   expect(screen.queryByText(/Counts, sizes, queued state and settings are mock data/)).toBeNull()
 })
 
@@ -139,7 +138,7 @@ test('the More screen lists every destination and More is current there', () => 
   renderAt('/more')
   expect(screen.getByRole('heading', { name: 'More' })).toBeInTheDocument()
   const all = within(screen.getByRole('navigation', { name: 'All pages' }))
-  for (const name of ['Dashboard', 'Libraries', 'Jobs', 'Acquisition', 'Users', 'Logs', 'Developer']) {
+  for (const name of ['Dashboard', 'Library', 'Jobs', 'Acquisition', 'Users', 'Developer']) {
     expect(all.getByRole('link', { name })).toBeInTheDocument()
   }
   const nav = screen.getByRole('navigation', { name: 'Main' })
@@ -156,7 +155,7 @@ test('a page reached through More keeps More current in the tab bar, a tab page 
 })
 
 test('the side rail starts with a way back to where you came from', () => {
-  renderAt('/libraries')
+  renderAt('/library')
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'Back to Home' })).toHaveAttribute('href', '#/')
 })

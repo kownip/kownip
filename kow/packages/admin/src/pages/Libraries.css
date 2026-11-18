@@ -41,7 +41,6 @@
 /* status: a neutral pill with a shape per state; colour only on the failing state */
 
 /* the lower row: Activity (7 of 12) and Jobs (5 of 12), on the page, both stretched to the taller one */
-.list-page .lower { display: grid; grid-template-columns: repeat(12, minmax(0, 1fr)); gap: var(--gap); margin-top: 20px; align-items: stretch; }
 /* The two bottom panels sit on the page, not in a card: a hairline and padding are the separation. */
 .list-page .panel { padding: 18px 0 0; border-top: 1px solid var(--rule); border-radius: 0; background: none; box-shadow: none; min-width: 0; color: #fff; }
 .list-page .lower.ragged { align-items: start; }
@@ -78,7 +77,6 @@
 
 /* tablet */
 @media (max-width: 1100px) {
-  .list-page .lower .panel.activity, .list-page .lower .panel.jobs { grid-column: 1 / -1; }
   .list-page col.c-every, .list-page col.c-rem, .list-page th.c-every, .list-page th.c-rem, .list-page td.every, .list-page td.rem { display: none; }
   .list-page col.c-name { width: 19%; } .list-page col.c-last { width: 14%; } .list-page col.c-add { width: 8%; } .list-page col.c-fail { width: 7%; }
   .list-page col.c-strip { width: 21%; } .list-page col.c-state { width: 14%; } .list-page col.c-act { width: 17%; }
@@ -103,7 +101,6 @@
   .list-page td.strip-c { grid-column: 1 / -1; grid-row: 3; }
   .list-page .meta2 { display: block; font-size: 15.5px; color: var(--muted); }
   .list-page .meta2 .mono { display: block; margin-top: 2px; color: var(--faint); overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
-  .list-page .lower { margin-top: 16px; }
   .list-page .panel { padding: 14px 0 0; border-radius: 0; }
   .list-page .panel.activity, .list-page .panel.jobs { grid-column: 1 / -1; }
 }
@@ -152,6 +149,5 @@
 
 /* Phone: a library's activity and jobs live in its drawer, so the page ends with the list. */
 @media (max-width: 860px) {
-  .list-page .lower { display: none; }
 }
 }
