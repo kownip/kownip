@@ -1126,9 +1126,8 @@ async fn scan_lifecycle() {
     f.stop().await;
 }
 
-/// A file whose probe fails for good is reported by its scan, is not asked
-/// again by later scans (the failed task blocks a new one), and is picked up
-/// by the automatic idle retry once the cause is fixed.
+/// A failed probe completes its scan immediately, remains scheduled for an
+/// idle retry, and does not make a later scan wait when that retry is running.
 #[tokio::test(flavor = "multi_thread", worker_threads = 2)]
 async fn scan_probe_failure_is_not_rescanned_but_idle_retried() {
     let f = Fixture::movies().await;
@@ -1136,7 +1135,7 @@ async fn scan_probe_failure_is_not_rescanned_but_idle_retried() {
     f.write("Fine (2001).mkv", "yy");
     f.engine.fail("Broken (2000).mkv");
 
-    let result = f.scan().await.0;
+    let (result, first_job) = f.scan().await;
     expect(
         "first",
         &result,
@@ -1151,6 +1150,22 @@ async fn scan_probe_failure_is_not_rescanned_but_idle_retried() {
     );
     assert_eq!(result.failed[0].rel_path, "Broken (2000).mkv");
     assert!(!result.failed[0].message.is_empty());
+    assert_eq!(result.outcome, OUTCOME_PARTIAL);
+    assert_eq!(first_job.state, JobState::Completed);
+    let failed_probe = f
+        .scheduler
+        .store()
+        .job_tasks(&first_job.id, TaskState::Failed, 10)
+        .await
+        .expect("failed probe task")
+        .into_iter()
+        .find(|task| task.kind == KIND_PROBE)
+        .expect("probe failed");
+    assert_eq!(failed_probe.attempts, 1, "probe gets one attempt per scan");
+    assert!(
+        !failed_probe.retry_at.is_zero(),
+        "probe keeps its idle retry scheduled"
+    );
     assert!(f.file("Broken (2000).mkv").await.probed_at.is_zero());
     assert!(!f.file("Fine (2001).mkv").await.probed_at.is_zero());
     let probes = f.engine.probes();
@@ -1171,9 +1186,18 @@ async fn scan_probe_failure_is_not_rescanned_but_idle_retried() {
     );
     assert_eq!(f.engine.probes(), probes);
 
-    // Fixed, and a day later the idle retry probes it without any scan.
+    // Fixed, and once the idle retry starts, a same-library scan completes
+    // without taking ownership of that delayed recovery task.
     f.engine.unfail("Broken (2000).mkv");
+    let gate = f.engine.gate_probes();
     f.advance(Duration(25 * HOUR.0));
+    wait_async("the idle retry to start", || async {
+        f.engine.probes() > probes
+    })
+    .await;
+    let (_, retry_scan) = f.scan().await;
+    assert_eq!(retry_scan.state, JobState::Completed);
+    gate.cancel();
     wait_async("the idle retry to probe the file", || async {
         !f.file("Broken (2000).mkv").await.probed_at.is_zero()
     })
@@ -1653,45 +1677,6 @@ async fn probe_unsupported_format_is_permanent() {
     assert_eq!(failed[0].attempts, 1, "permanent: no retry");
     assert!(!failed[0].retry_at.is_zero(), "an idle retry is due");
     assert_eq!(f.engine.probes(), 1);
-    f.stop().await;
-}
-
-/// An error that is not final (a panic, an I/O error) gets three attempts with
-/// the kind's backoff before the task fails.
-#[tokio::test(flavor = "multi_thread", worker_threads = 2)]
-async fn probe_retries_with_backoff() {
-    let f = Fixture::movies().await;
-    f.write("Evil (2000).mkv", "xx");
-    f.engine.panic_on("Evil (2000).mkv");
-
-    let (job, _) = f.starter.start(&f.lib.id, "").await.expect("start");
-    wait_async("the first attempt", || async { f.engine.probes() == 1 }).await;
-    wait_async("the backoff", || async { f.backing_off(&job.id).await }).await;
-    f.advance(Duration(59 * SECOND.0));
-    tokio::time::sleep(StdDuration::from_millis(20)).await;
-    assert_eq!(
-        f.engine.probes(),
-        1,
-        "retried before the one-minute backoff"
-    );
-    f.advance(Duration(2 * SECOND.0));
-    wait_async("the second attempt", || async { f.engine.probes() == 2 }).await;
-    wait_async("the second backoff", || async {
-        f.backing_off(&job.id).await
-    })
-    .await;
-    f.advance(Duration(9 * MINUTE.0));
-    tokio::time::sleep(StdDuration::from_millis(20)).await;
-    assert_eq!(
-        f.engine.probes(),
-        2,
-        "retried before the ten-minute backoff"
-    );
-    f.advance(Duration(2 * MINUTE.0));
-    let job = f.finish(&job.id).await;
-    assert_eq!(f.engine.probes(), 3);
-    assert_eq!(job.tasks_failed, 1);
-    assert_eq!(job.state, JobState::Completed);
     f.stop().await;
 }
 

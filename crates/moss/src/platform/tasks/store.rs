@@ -377,7 +377,7 @@ impl Store {
             }
             let existing = tx
                 .query(&format!(
-                    "SELECT id, job_id, priority, state FROM tasks WHERE kind = ? AND key = ? AND state IN {LIVE_TASK_SQL}"
+                    "SELECT id, job_id, priority, state, idle_retries FROM tasks WHERE kind = ? AND key = ? AND state IN {LIVE_TASK_SQL}"
                 ))
                 .bind(&nt.kind)
                 .bind(&nt.key)
@@ -397,7 +397,17 @@ impl Store {
                 let state: String = row
                     .get_index(3)
                     .map_err(|e| Error::Message(format!("tasks: find active task: {e}")))?;
+                let idle_retries: i64 = row
+                    .get_index(4)
+                    .map_err(|e| Error::Message(format!("tasks: find active task: {e}")))?;
                 let existing_job = existing_job.unwrap_or_default();
+                // A task already in its automatic idle-recovery chain stays
+                // with that chain. In particular, don't attach it to a fresh
+                // scan: that would make the new scan wait on the retry delay.
+                if nt.skip_if_failed && idle_retries > 0 {
+                    res.covered += 1;
+                    continue;
+                }
                 if state != TaskState::Pending.as_str()
                     || Priority::from_i64(existing_prio) >= prio
                     || (!job_id.is_empty() && existing_job == job_id)

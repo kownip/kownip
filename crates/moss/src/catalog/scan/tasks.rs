@@ -38,6 +38,7 @@ pub fn register(scheduler: &Arc<Scheduler>, scanner: &Arc<Scanner>) -> tasks::Re
     let probe_kind = Kind {
         lanes: vec![tasks::LANE_DISK.to_string()],
         skip_if_failed: true,
+        max_attempts: 1,
         timeout: super::PROBE_TIMEOUT,
         backoff: Some(Arc::new(tasks::steps(&[
             super::PROBE_BACKOFF_FIRST,
