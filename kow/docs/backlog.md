@@ -73,8 +73,7 @@ Per its status line: 6 (spec fixes: licence, servers entry, `/healthz` promise),
 18 (collection artwork, cross-library status), 19 (burn-in setting, capability report, per-device override), 21 (richer
 stream details: `bit_depth`, `dv_profile`, `atmos`, `hdr10plus`), 24 (genre not index-backed, tag table empty, no
 `shortcuts/{id}/rows`, Postgres and 1M timing untested), running-task worker detail (`worker`, `started_at`, `label`),
-and the dashboard poll-interval guidance (`API.md`). The status line says section 25 is done while its heading reads as an
-open ask: verify against the pin.
+and the dashboard poll-interval guidance (`API.md`).
 
 ## Design questions still open
 
