@@ -2,7 +2,7 @@
 //! plus the Go-issued vectors in `tests/fixtures/signed-links.json`.
 
 use super::*;
-use crate::gotime::{HOUR, MINUTE, SECOND};
+use crate::timestamp::{HOUR, MINUTE, SECOND};
 
 const TEST_KEY: &str = "test-signing-key-0123456789";
 

@@ -12,8 +12,8 @@ use subtle::ConstantTimeEq;
 use thiserror::Error;
 
 use crate::accounts::users;
-use crate::gotime::{Duration, Timestamp, MINUTE};
 use crate::platform::config;
+use crate::timestamp::{Duration, Timestamp, MINUTE};
 
 /// The session cookie the web client carries.
 pub const COOKIE_NAME: &str = "moss_session";

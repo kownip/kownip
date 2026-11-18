@@ -9,8 +9,8 @@ use serde_json::Value;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::api;
+use crate::timestamp::Timestamp;
 use crate::vodengine::{Error, Id, RequestEvent, TranscodeSpec};
 
 fn at(seconds: i64) -> Timestamp {

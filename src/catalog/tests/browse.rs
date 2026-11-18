@@ -8,8 +8,8 @@ use base64::Engine as _;
 use http::Method;
 
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::identity;
+use crate::timestamp::Timestamp;
 
 /// Lists the libraries each user may see, as Go's `fixedAccess`.
 #[derive(Clone, Default)]

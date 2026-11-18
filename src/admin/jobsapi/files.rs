@@ -10,7 +10,7 @@ use http::StatusCode;
 use serde::Serialize;
 
 use crate::catalog::{self, VideoFile};
-use crate::gotime::Timestamp;
+use crate::timestamp::Timestamp;
 
 fn is_zero(value: &Timestamp) -> bool {
     value.is_zero()

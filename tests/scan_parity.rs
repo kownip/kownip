@@ -16,10 +16,10 @@ use std::sync::Arc;
 
 use serde_json::{json, Map, Value};
 
-use moss::catalog::scan::{job_result, register, Scanner};
 use moss::catalog::Store;
 use moss::platform::db;
 use moss::platform::tasks::{self, Options, Scheduler};
+use moss::scan::{job_result, register, Scanner};
 use moss::storage::local;
 use moss::vodengine;
 
@@ -82,7 +82,7 @@ async fn scan_rows_match_go() {
         Options::default(),
     ));
     register(&scheduler, &scanner).expect("register");
-    let starter = moss::catalog::scan::Starter::new(Arc::clone(&scheduler), Arc::clone(&store));
+    let starter = moss::scan::Starter::new(Arc::clone(&scheduler), Arc::clone(&store));
     let cancel = tokio_util::sync::CancellationToken::new();
     {
         let scheduler = Arc::clone(&scheduler);

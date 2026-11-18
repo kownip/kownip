@@ -10,8 +10,8 @@
 
 use std::sync::{Arc, Mutex};
 
-use crate::gotime::Timestamp;
 use crate::platform::db::{Db, Query, Row, Tx, Value};
+use crate::timestamp::Timestamp;
 
 use super::{
     placeholders, Cancellation, EnqueueResult, Error, FailSpec, Job, JobData, JobState, NewJob,

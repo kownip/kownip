@@ -29,6 +29,8 @@ src/main.rs         the `moss` server binary
 src/bin/            extra binaries (tmdb-stub)
 src/mock/           stand-ins for tests and offline development (feature `mock`)
 tests/              integration tests and their fixtures (tests/fixtures)
+benches/            benchmarks (`cargo bench`)
+examples/           small runnable programs (`cargo run --example parse_name`)
 migrations/         SQL migrations, embedded into the binary
 api/openapi.yaml    the HTTP API spec (kow pins a copy of it)
 testdata/           probe and TMDB JSON used by tests

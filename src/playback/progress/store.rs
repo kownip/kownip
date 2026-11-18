@@ -4,8 +4,8 @@
 use std::sync::Arc;
 
 use super::{Entry, Error, Result};
-use crate::gotime::Timestamp;
 use crate::platform::db::{Db, DbRef, Row};
+use crate::timestamp::Timestamp;
 
 /// One stored progress row's columns, in the order every query selects them.
 const COLUMNS: &str =

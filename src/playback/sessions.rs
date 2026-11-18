@@ -11,7 +11,7 @@
 use std::collections::HashMap;
 use std::sync::Mutex;
 
-use crate::gotime::{Duration, Timestamp, MILLISECOND};
+use crate::timestamp::{Duration, Timestamp, MILLISECOND};
 
 /// How far back the delivered bitrate looks.
 const RATE_WINDOW_MS: i64 = 10_000;

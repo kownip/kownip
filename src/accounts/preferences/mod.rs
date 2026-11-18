@@ -8,10 +8,10 @@ use serde::{Deserialize, Serialize};
 use serde_json::value::RawValue;
 use thiserror::Error;
 
-use crate::gotime::Timestamp;
 use crate::platform::api;
 use crate::platform::db::{self, Db, DbRef};
 use crate::platform::identity;
+use crate::timestamp::Timestamp;
 
 /// The keys moss accepts.
 pub mod keys {

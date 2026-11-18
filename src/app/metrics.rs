@@ -4,10 +4,10 @@
 use std::collections::HashMap;
 use std::sync::Arc;
 
-use crate::gotime::Duration;
 use crate::platform::metrics::Registry;
 use crate::platform::tasks::Scheduler;
 use crate::playback::mediabytes;
+use crate::timestamp::Duration;
 use crate::vodengine::TranscodeEvent;
 
 /// Task duration and queue wait bounds in seconds. A walk of a big library

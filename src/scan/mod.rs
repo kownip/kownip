@@ -1,0 +1,270 @@
+//! Finding movie files in a library, probing them and recording the result in
+//! the catalog. Port of `internal/catalog/scan`.
+//!
+//! The scanner does its work as scheduler tasks: [`register`] adds the
+//! `scan.walk` and `probe` kinds, a walk checkpoints after each directory so a
+//! stopped scan resumes, and every file that needs one gets a probe task. The
+//! engine is the [`Engine`](crate::vodengine::Engine) trait, never vod
+//! directly (handoff O4).
+
+pub mod parse;
+mod probe;
+mod shows;
+mod tasks;
+mod timer;
+mod walk;
+
+#[cfg(test)]
+mod tests;
+
+use std::sync::Arc;
+
+use crate::catalog::Store;
+use crate::timestamp::{Duration, Timestamp};
+
+pub use parse::{
+    has_episode_marker, is_season_dir, is_video_file, parse_movie, parse_show, sort_title,
+    EpisodeRef, ParsedMovie, ParsedShow,
+};
+pub use probe::probe_now;
+pub use tasks::{
+    failed_probes, job_result, register, start_job, FailedProbe, Starter, JOB_KIND, KIND_PROBE,
+    KIND_WALK,
+};
+pub use timer::{Handle as TimerHandle, LibraryLister, TimedStarter, Timer, DEFAULT_TICK};
+
+/// How long a removed file is kept before the scan deletes its row.
+pub const DEFAULT_PURGE_GRACE: Duration = Duration(30 * 24 * crate::timestamp::HOUR.0);
+
+/// Caps `Result::failed` so one scan over a broken library cannot produce an
+/// unbounded response.
+pub const MAX_FAILED: usize = 100;
+
+/// A hook the walk runs after each directory's checkpoint is saved; a test
+/// holds a walk at a known place with it. Go's `afterDir` func field took the
+/// context, which its tests blocked on; the async method is the same seam.
+#[async_trait::async_trait]
+pub trait AfterDir: Send + Sync {
+    /// Called once per finished directory, with its slash path and the walk's
+    /// cancellation token (Go passed the context).
+    async fn after_dir(&self, rel: &str, cancel: &tokio_util::sync::CancellationToken);
+}
+
+/// Brings the catalog in line with the files of a movies or shows library.
+pub struct Scanner {
+    store: Arc<Store>,
+    engine: Arc<dyn crate::vodengine::Engine>,
+    /// How long removed files are kept; negative disables purging.
+    pub purge_grace: Duration,
+    now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
+    /// Runs after each directory's checkpoint is saved; a test hook that holds
+    /// a walk at a known place.
+    after_dir: Option<Arc<dyn AfterDir>>,
+}
+
+impl std::fmt::Debug for Scanner {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.debug_struct("scan::Scanner").finish_non_exhaustive()
+    }
+}
+
+impl Scanner {
+    /// A scanner over `store` and the probe engine.
+    pub fn new(store: Arc<Store>, engine: Arc<dyn crate::vodengine::Engine>) -> Scanner {
+        Scanner {
+            store,
+            engine,
+            purge_grace: DEFAULT_PURGE_GRACE,
+            now: Arc::new(Timestamp::now),
+            after_dir: None,
+        }
+    }
+
+    /// Replaces the clock, as Go's unexported `now` field let its tests.
+    pub fn set_clock(&mut self, clock: Option<Arc<dyn Fn() -> Timestamp + Send + Sync>>) {
+        self.now = clock.unwrap_or_else(|| Arc::new(Timestamp::now));
+    }
+
+    /// Replaces the after-directory hook.
+    pub fn set_after_dir(&mut self, hook: Option<Arc<dyn AfterDir>>) {
+        self.after_dir = hook;
+    }
+
+    /// The store underneath.
+    pub fn store(&self) -> &Arc<Store> {
+        &self.store
+    }
+
+    fn now(&self) -> Timestamp {
+        (self.now)()
+    }
+}
+
+/// What one scan counted.
+#[derive(Debug, Clone, Default, PartialEq, serde::Deserialize)]
+#[serde(default)]
+pub struct Result {
+    /// Video files seen on disk.
+    pub found: i64,
+    /// New files.
+    pub added: i64,
+    /// Changed files, plus files whose earlier probe failed.
+    pub updated: i64,
+    /// Files that needed nothing.
+    pub unchanged: i64,
+    /// Removed files that came back unchanged.
+    pub restored: i64,
+    /// Files that disappeared.
+    pub removed: i64,
+    /// Removed files deleted after the grace period.
+    pub purged: i64,
+    /// At most [`MAX_FAILED`] failures.
+    pub failed: Vec<FileError>,
+    /// Every failed file, including those beyond the cap.
+    pub failed_total: i64,
+    /// `ok`, `partial` or `all_failed`; empty on a result that never ran.
+    pub outcome: String,
+}
+
+impl serde::Serialize for Result {
+    fn serialize<S: serde::Serializer>(
+        &self,
+        serializer: S,
+    ) -> std::result::Result<S::Ok, S::Error> {
+        use serde::ser::SerializeStruct;
+        let mut out = serializer.serialize_struct("Result", 10)?;
+        out.serialize_field("found", &self.found)?;
+        out.serialize_field("added", &self.added)?;
+        out.serialize_field("updated", &self.updated)?;
+        out.serialize_field("unchanged", &self.unchanged)?;
+        out.serialize_field("restored", &self.restored)?;
+        out.serialize_field("removed", &self.removed)?;
+        out.serialize_field("purged", &self.purged)?;
+        // An empty failure list is written as [] rather than null, so clients
+        // can always iterate it.
+        out.serialize_field("failed", &self.failed)?;
+        out.serialize_field("failed_total", &self.failed_total)?;
+        if !self.outcome.is_empty() {
+            out.serialize_field("outcome", &self.outcome)?;
+        }
+        out.end()
+    }
+}
+
+/// Records failures, counting all of them in `failed_total` but keeping at most
+/// [`MAX_FAILED`] entries.
+pub(crate) fn add_failures(result: &mut Result, errs: Vec<FileError>) {
+    result.failed_total += errs.len() as i64;
+    let room = MAX_FAILED.saturating_sub(result.failed.len());
+    if room == 0 {
+        return;
+    }
+    result.failed.extend(errs.into_iter().take(room));
+}
+
+/// One file a walk or a probe could not handle.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+pub struct FileError {
+    /// The path relative to the library root.
+    #[serde(rename = "path")]
+    pub rel_path: String,
+    /// Why it failed.
+    pub message: String,
+}
+
+/// The job progress of a running walk.
+#[derive(Debug, Clone, Default, PartialEq, Eq, serde::Serialize, serde::Deserialize)]
+#[serde(default)]
+pub struct Progress {
+    /// `walking`, `cleaning` or `walked`.
+    pub phase: String,
+    /// Video files seen on disk so far.
+    pub found: i64,
+    /// The directory being walked, relative to the root.
+    pub dir: String,
+}
+
+/// How a scan ended.
+pub const OUTCOME_OK: &str = "ok";
+/// Some files failed and at least one succeeded.
+pub const OUTCOME_PARTIAL: &str = "partial";
+/// Every processed file failed, and at least one did.
+pub const OUTCOME_ALL_FAILED: &str = "all_failed";
+
+/// The outcome for `succeeded` files processed without error and `failed`
+/// files counted by `failed_total`.
+pub fn classify_outcome(succeeded: i64, failed: i64) -> &'static str {
+    if failed == 0 {
+        OUTCOME_OK
+    } else if succeeded > 0 {
+        OUTCOME_PARTIAL
+    } else {
+        OUTCOME_ALL_FAILED
+    }
+}
+
+/// The owner record a newly found file belongs to.
+#[derive(Debug, Clone, Default)]
+pub(crate) struct Owner {
+    pub kind: String,
+    pub id: String,
+    pub edition: String,
+}
+
+/// Names the audio profile the probe can see: only TrueHD's codec name is
+/// itself the profile today.
+pub(crate) fn audio_profile(track: &crate::vodengine::Track) -> String {
+    if track.track_type == crate::vodengine::TRACK_AUDIO && track.codec_name == "truehd" {
+        return "truehd".to_string();
+    }
+    String::new()
+}
+
+/// The queryable tracks of one probe result.
+pub(crate) fn tracks_from(info: &crate::vodengine::MediaInfo) -> Vec<crate::catalog::Track> {
+    let mut tracks = Vec::with_capacity(info.tracks.len());
+    for t in &info.tracks {
+        let mut track = crate::catalog::Track {
+            r#type: t.track_type.clone(),
+            number: t.number,
+            codec: t.codec_name.clone(),
+            language: t.language.clone(),
+            title: t.title.clone(),
+            default: t.default,
+            forced: t.forced,
+            profile: audio_profile(t),
+            ..crate::catalog::Track::default()
+        };
+        if let Some(video) = &t.video {
+            track.width = video.width;
+            track.height = video.height;
+            track.hdr_format = video.hdr.clone();
+        }
+        if let Some(audio) = &t.audio {
+            track.channels = audio.channels;
+        }
+        tracks.push(track);
+    }
+    tracks
+}
+
+pub(crate) fn under_any(rel: &str, prefixes: &[String]) -> bool {
+    prefixes
+        .iter()
+        .any(|p| rel == p || rel.starts_with(&format!("{p}/")))
+}
+
+/// The constant a scan job uses for its kind: the queue's minute-based steps.
+pub(crate) const WALK_NO_PROGRESS: Duration = Duration(30 * crate::timestamp::MINUTE.0);
+pub(crate) const PROBE_TIMEOUT: Duration = Duration(5 * crate::timestamp::MINUTE.0);
+pub(crate) const PROBE_BACKOFF_FIRST: Duration = crate::timestamp::MINUTE;
+pub(crate) const PROBE_BACKOFF_SECOND: Duration = Duration(10 * crate::timestamp::MINUTE.0);
+
+// The playback start probes a file the scan has not reached yet through the
+// same scanner, as Go's `start.WithProber(a.Scanner, ...)` did.
+#[async_trait::async_trait]
+impl crate::playback::start::Prober for Scanner {
+    async fn probe_now(&self, file_id: &str) -> crate::catalog::Result<crate::catalog::VideoFile> {
+        probe::probe_now(self, file_id).await
+    }
+}

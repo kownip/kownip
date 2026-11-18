@@ -13,10 +13,10 @@ use serde::{Deserialize, Serialize};
 use super::*;
 
 type R<T> = std::result::Result<T, Failure>;
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure, Query};
 use crate::platform::db::DbRef;
 use crate::platform::identity;
+use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 50;
 const MAX_LIMIT: i64 = 200;

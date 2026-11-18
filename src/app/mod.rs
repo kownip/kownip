@@ -21,18 +21,19 @@ use crate::admin::metricshistory::{self, Ring, Sampler};
 use crate::admin::settings::{
     self, service::Applier, service::Service as Settings, workdir::LibraryRoots,
 };
-use crate::catalog::metadata;
-use crate::catalog::metadata::tmdb;
-use crate::catalog::search::{self, online::OnlinePolicy};
-use crate::catalog::{scan, Store};
-use crate::gotime::{Duration, Timestamp};
+use crate::catalog::Store;
+use crate::metadata;
+use crate::metadata::tmdb;
 use crate::platform::config::{self, Config, SettingValue};
 use crate::platform::db::{self, Db};
 use crate::platform::logging::{self, Level};
 use crate::platform::metrics::Registry;
 use crate::platform::tasks::{self, Scheduler};
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
+use crate::scan;
+use crate::search::{self, online::OnlinePolicy};
 use crate::storage::local;
+use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine;
 
 /// Why [`App::new`] failed. The messages carry Go's wrapping texts
@@ -923,8 +924,8 @@ impl search::online::OnlineProvider for OnlineProviderAdapter {
             year,
         };
         let candidates = match kind {
-            crate::catalog::search::KIND_MOVIE => self.provider.search_movie(&q).await,
-            crate::catalog::search::KIND_SERIES => match self.provider.as_series() {
+            crate::search::KIND_MOVIE => self.provider.search_movie(&q).await,
+            crate::search::KIND_SERIES => match self.provider.as_series() {
                 Some(series) => series.search_series(&q).await,
                 None => return Ok(Vec::new()),
             },
@@ -1226,13 +1227,13 @@ fn start_title_sweep(
     token: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut wait = Duration(crate::gotime::MINUTE.0);
+        let mut wait = Duration(crate::timestamp::MINUTE.0);
         loop {
             tokio::select! {
                 _ = token.cancelled() => return,
                 _ = tokio::time::sleep(wait.std()) => {}
             }
-            wait = Duration(crate::gotime::DAY.0);
+            wait = Duration(crate::timestamp::DAY.0);
             let age = Duration(max_age.load(Ordering::Relaxed));
             match service.sweep_titles(age, &token).await {
                 Ok(result) => {

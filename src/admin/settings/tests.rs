@@ -17,12 +17,12 @@ use super::service::{Applier, BoxFuture, HardwareSettings, Options, Service, Sto
 use super::store::Store;
 use super::workdir::{LibraryRoots, WORK_DIR_KEY};
 use super::Error;
-use crate::gotime::{Duration, HOUR, MINUTE};
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{Config, Resolved, SettingValue, Source};
 use crate::platform::db::dbtest;
 use crate::platform::logging::Level;
 use crate::platform::secrets::Secret;
+use crate::timestamp::{Duration, HOUR, MINUTE};
 
 // --- fixtures ---------------------------------------------------------
 

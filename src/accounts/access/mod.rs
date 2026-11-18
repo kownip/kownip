@@ -9,9 +9,9 @@ use async_trait::async_trait;
 use thiserror::Error;
 
 use crate::accounts::users;
-use crate::gotime::Timestamp;
 use crate::platform::db::{self, Db};
 use crate::platform::identity;
+use crate::timestamp::Timestamp;
 
 /// A named group of users.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]

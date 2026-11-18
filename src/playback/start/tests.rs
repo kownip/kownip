@@ -15,11 +15,11 @@ use tower::ServiceExt as _;
 
 use super::*;
 use crate::catalog;
-use crate::gotime::Timestamp;
 use crate::platform::api;
 use crate::platform::identity;
 use crate::playback::selection::UnavailableTrack;
 use crate::playback::signedlink;
+use crate::timestamp::Timestamp;
 use crate::vodengine::{CapabilityEntry, Track, Verdict, VideoInfo};
 
 pub(crate) const TEST_TOKEN: &str = "SECRETTOKEN";

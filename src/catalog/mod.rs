@@ -6,10 +6,7 @@ pub mod browse;
 pub mod collections;
 pub mod folderimport;
 pub mod libraries;
-pub mod metadata;
 pub mod metadata_store;
-pub mod scan;
-pub mod search;
 pub mod titles_store;
 
 mod store;
@@ -20,8 +17,8 @@ mod titles;
 use async_trait::async_trait;
 use thiserror::Error;
 
-use crate::gotime::Timestamp;
 use crate::platform::db;
+use crate::timestamp::Timestamp;
 
 pub use store::*;
 

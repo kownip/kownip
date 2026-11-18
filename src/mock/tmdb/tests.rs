@@ -2,8 +2,8 @@
 
 use std::sync::Arc;
 
-use crate::catalog::metadata::tmdb::{Client, Config};
-use crate::catalog::metadata::{Provider, Query, SeriesProvider};
+use crate::metadata::tmdb::{Client, Config};
+use crate::metadata::{Provider, Query, SeriesProvider};
 use crate::platform::secrets::Secret;
 
 use super::Server;

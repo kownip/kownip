@@ -31,9 +31,9 @@ use http_body_util::BodyExt as _;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::api;
 use crate::platform::db::{self, dbtest};
+use crate::timestamp::Timestamp;
 
 // --- stores ------------------------------------------------------------
 

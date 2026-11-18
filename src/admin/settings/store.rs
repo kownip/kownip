@@ -3,8 +3,8 @@
 
 use std::collections::BTreeMap;
 
-use crate::gotime::Timestamp;
 use crate::platform::db::Db;
+use crate::timestamp::Timestamp;
 
 use super::Error;
 

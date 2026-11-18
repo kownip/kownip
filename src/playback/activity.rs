@@ -12,8 +12,8 @@ use std::sync::{Arc, Mutex};
 use serde::Serialize;
 use tokio::sync::{mpsc, oneshot};
 
-use crate::gotime::{Duration, Timestamp};
 use crate::platform::api;
+use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{Hooks, LoadEvent, RequestEvent, TranscodeEvent};
 
 /// Bounds the hook-to-consumer handoff. Events beyond it are dropped rather

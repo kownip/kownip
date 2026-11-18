@@ -84,3 +84,7 @@ debug = false
 # would panic where Go (and vod's own builds) wrap.
 [profile.dev.package.vod]
 overflow-checks = false
+
+[[bench]]
+name = "parse_and_fold"
+harness = false

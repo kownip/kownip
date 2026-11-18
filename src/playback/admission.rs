@@ -20,7 +20,7 @@
 use std::collections::HashMap;
 use std::sync::{Arc, Mutex};
 
-use crate::gotime::{Duration, Timestamp, MILLISECOND};
+use crate::timestamp::{Duration, Timestamp, MILLISECOND};
 use crate::vodengine::{TranscodeEvent, TranscodeSpec};
 
 /// The busy hint for a refused request. It matches vod's own `Retry-After` for

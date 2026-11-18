@@ -18,10 +18,10 @@ use tokio_util::sync::CancellationToken;
 
 use serde_json::json;
 
-use crate::gotime::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
 use crate::platform::db::{dbtest, Db};
 use crate::platform::tasks::clock::FakeClock;
 use crate::platform::tasks::*;
+use crate::timestamp::{Duration, Timestamp, HOUR, MILLISECOND, MINUTE, SECOND};
 
 /// How long a test waits for an event before failing.
 const WAIT: StdDuration = StdDuration::from_secs(5);

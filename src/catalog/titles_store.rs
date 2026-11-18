@@ -4,8 +4,8 @@
 
 use super::store::{int_or_null, new_id, nullable, parse_list, str_or_null};
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::db;
+use crate::timestamp::Timestamp;
 
 const TITLE_COLS: &str = "id, kind, provider, provider_id, parent_id, title, original_title, original_language, \
     year, date, runtime_s, status, overview, tagline, homepage, content_rating, adult, genres, keywords, \

@@ -12,18 +12,21 @@
 //! with the `mock` feature only); product code must not use them.
 #![forbid(unsafe_code)]
 
-pub mod gotime;
 pub mod http;
 pub mod json;
 #[cfg(any(test, feature = "mock"))]
 pub mod mock;
 pub mod platform;
 pub mod playback;
+pub mod timestamp;
 
 pub mod accounts;
 pub mod admin;
 pub mod app;
 pub mod catalog;
+pub mod metadata;
+pub mod scan;
+pub mod search;
 pub mod server;
 pub mod storage;
 pub mod vodengine;

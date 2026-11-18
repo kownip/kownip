@@ -11,8 +11,8 @@ use super::store::{
     FILE_COLS,
 };
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::db;
+use crate::timestamp::Timestamp;
 
 /// One provider-derived column written by [`Store::apply_movie_metadata`].
 type UpdateColumn<T> = (&'static str, fn(&T) -> db::Value);

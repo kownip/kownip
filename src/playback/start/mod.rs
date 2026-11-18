@@ -16,12 +16,12 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::catalog::{self, VideoFile};
-use crate::gotime::{Duration, Timestamp};
 use crate::platform::api::{self, Error, Failure};
 use crate::platform::db::{Db, DbConn, DbRef};
 use crate::platform::identity;
 use crate::playback::selection::{self, ClientProfile, DefaultsHolder, Preferences};
 use crate::playback::NextEpisode;
+use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{MediaInfo, Target, TranscodeSpec};
 
 pub use facts::{

@@ -8,14 +8,14 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::gotime::{Duration, Timestamp};
 use crate::platform::api::{self, Failure, Query};
 use crate::server::{add, Level};
+use crate::timestamp::{Duration, Timestamp};
 
 use super::{Ring, Sample, INTERVAL, RETENTION};
 
 /// The window a request gets when it names none.
-pub const DEFAULT_WINDOW: Duration = Duration(crate::gotime::HOUR.0);
+pub const DEFAULT_WINDOW: Duration = Duration(crate::timestamp::HOUR.0);
 /// The step a request gets when it names none.
 pub const DEFAULT_STEP: Duration = INTERVAL;
 
@@ -23,10 +23,10 @@ pub const DEFAULT_STEP: Duration = INTERVAL;
 /// so every bucket holds whole samples.
 fn steps() -> [Duration; 4] {
     [
-        Duration(10 * crate::gotime::SECOND.0),
-        Duration(30 * crate::gotime::SECOND.0),
-        Duration(crate::gotime::MINUTE.0),
-        Duration(5 * crate::gotime::MINUTE.0),
+        Duration(10 * crate::timestamp::SECOND.0),
+        Duration(30 * crate::timestamp::SECOND.0),
+        Duration(crate::timestamp::MINUTE.0),
+        Duration(5 * crate::timestamp::MINUTE.0),
     ]
 }
 

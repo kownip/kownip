@@ -13,9 +13,9 @@ use axum::response::Response;
 use http::StatusCode;
 use serde::Serialize;
 
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure, Query};
 use crate::platform::registry;
+use crate::timestamp::Timestamp;
 
 /// The page size a request without `limit` gets.
 pub const DEFAULT_LIMIT: i64 = 8;

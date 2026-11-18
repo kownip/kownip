@@ -11,8 +11,8 @@ use base64::Engine as _;
 use subtle::ConstantTimeEq;
 use thiserror::Error;
 
-use crate::gotime::Timestamp;
 use crate::platform::db::{self, Db};
+use crate::timestamp::Timestamp;
 
 // --- model -------------------------------------------------------------
 
@@ -943,7 +943,7 @@ impl Service {
     pub async fn create_session(
         &self,
         user_id: &str,
-        ttl: crate::gotime::Duration,
+        ttl: crate::timestamp::Duration,
     ) -> Result<NewSession> {
         let mut raw = [0u8; TOKEN_BYTES];
         getrandom::getrandom(&mut raw)

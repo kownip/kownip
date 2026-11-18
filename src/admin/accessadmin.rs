@@ -9,9 +9,9 @@ use http::StatusCode;
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::access;
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure};
 use crate::server::{add, Level};
+use crate::timestamp::Timestamp;
 
 use super::useradmin::or_empty;
 

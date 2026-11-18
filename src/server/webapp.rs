@@ -107,8 +107,8 @@ fn serve_file(request: &Request, path: &Path) -> Response {
         .and_then(|meta| meta.modified())
         .ok()
         .and_then(|time| time.duration_since(std::time::UNIX_EPOCH).ok())
-        .map(|d| crate::gotime::Timestamp(d.as_millis() as i64))
-        .unwrap_or(crate::gotime::Timestamp::ZERO);
+        .map(|d| crate::timestamp::Timestamp(d.as_millis() as i64))
+        .unwrap_or(crate::timestamp::Timestamp::ZERO);
     let size = bytes.len() as u64;
     let content_type = content_type_for(path, &bytes);
 

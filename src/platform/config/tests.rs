@@ -6,8 +6,8 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::*;
-use crate::gotime::{Duration, MINUTE, SECOND};
 use crate::platform::secrets::Secret;
+use crate::timestamp::{Duration, MINUTE, SECOND};
 
 const ALL_ENV: &[&str] = &[
     "MOSS_HTTP_ADDR",

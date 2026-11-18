@@ -5,8 +5,8 @@
 use std::sync::Arc;
 
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::db::{self, Db, DbRef, Tx};
+use crate::timestamp::Timestamp;
 
 const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, last_scan_at, created_at, auto_metadata";
 

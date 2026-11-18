@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use tokio_util::sync::CancellationToken;
 
-use crate::gotime::{Duration, Timestamp, HOUR};
+use crate::timestamp::{Duration, Timestamp, HOUR};
 
 use super::{
     Error, LaneSizes, Priority, Result, Scheduler, Task, DEFAULT_MAX_ATTEMPTS, LANE_CPU, LANE_DISK,

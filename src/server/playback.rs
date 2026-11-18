@@ -6,9 +6,9 @@ use std::sync::Arc;
 
 use async_trait::async_trait;
 
-use crate::gotime::Timestamp;
 use crate::playback::sessions::{self, Audio, Output, Registry, Video};
 use crate::playback::start;
+use crate::timestamp::Timestamp;
 
 /// Opens a playback session for each answer of the start endpoint.
 pub struct StartSessions {
@@ -310,7 +310,10 @@ mod streams_tests {
     /// The client name reaches the item, and a blank name leaves it out.
     #[tokio::test]
     async fn client_name_flows_to_the_stream_item() {
-        let registry = Arc::new(Registry::new(crate::gotime::MINUTE, crate::gotime::HOUR));
+        let registry = Arc::new(Registry::new(
+            crate::timestamp::MINUTE,
+            crate::timestamp::HOUR,
+        ));
         let now = Timestamp(100_000);
         let sources = StartSessions::new(Arc::clone(&registry));
         for name in ["Living room TV", ""] {

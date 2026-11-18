@@ -16,11 +16,11 @@ use super::http::Handler;
 use super::items::{Items, Summary};
 use super::{Entry, Store, KIND_EPISODE, KIND_MOVIE};
 use crate::catalog;
-use crate::gotime::Timestamp;
 use crate::platform::api;
 use crate::platform::db::dbtest;
 use crate::platform::identity;
 use crate::playback::NextEpisode;
+use crate::timestamp::Timestamp;
 
 /// The catalog answers the handler needs, hand-built so the tests need no
 /// database for their items.

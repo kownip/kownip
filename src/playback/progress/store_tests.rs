@@ -4,8 +4,8 @@
 use std::sync::{Arc, Mutex};
 
 use super::super::{Entry, Error, Store, KIND_EPISODE, KIND_MOVIE};
-use crate::gotime::Timestamp;
 use crate::platform::db::dbtest;
+use crate::timestamp::Timestamp;
 
 /// A store over a fresh database and a clock the test moves by hand.
 struct Fixture {

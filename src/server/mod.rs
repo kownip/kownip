@@ -21,11 +21,11 @@ use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{auth, preferences, users};
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure};
 use crate::platform::db::Db;
 use crate::platform::identity;
 use crate::platform::metrics::Registry;
+use crate::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
@@ -47,9 +47,9 @@ pub struct Deps {
     /// The task scheduler; when set, the job, task and queue routes are served.
     pub scheduler: Option<Arc<crate::platform::tasks::Scheduler>>,
     /// The metadata tasks; when set, the metadata refresh routes are served.
-    pub metadata: Option<Arc<crate::catalog::metadata::Tasks>>,
+    pub metadata: Option<Arc<crate::metadata::Tasks>>,
     /// The search handler; when set, the search routes are served.
-    pub search: Option<Arc<crate::catalog::search::Handler>>,
+    pub search: Option<Arc<crate::search::Handler>>,
     /// The admin search handler; when set, `GET /api/v1/admin/search` is served.
     pub admin_search: Option<Arc<crate::admin::adminsearch::Handler>>,
     /// The index rebuild starter; when set, the reindex route is served.
@@ -365,7 +365,7 @@ impl Server {
             let mut handler = crate::admin::jobsapi::Handler::new(scheduler.clone());
             if let Some(store) = deps.catalog.clone() {
                 handler = handler
-                    .with_scans(Arc::new(crate::catalog::scan::Starter::new(
+                    .with_scans(Arc::new(crate::scan::Starter::new(
                         scheduler.clone(),
                         store.clone(),
                     )))
@@ -597,9 +597,9 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         .collect();
 
     let search = Arc::new(
-        crate::catalog::search::Handler::new(Arc::clone(&app.search))
+        crate::search::Handler::new(Arc::clone(&app.search))
             .with_access(Some(Arc::clone(&access)))
-            .with_titles(Arc::clone(&app.store) as Arc<dyn crate::catalog::search::Titles>)
+            .with_titles(Arc::clone(&app.store) as Arc<dyn crate::search::Titles>)
             .with_online(Arc::clone(&app.online))
             .with_settings(user_settings),
     );
@@ -1287,7 +1287,7 @@ fn dashboard_sources(
     jobs: Option<&Arc<crate::admin::jobsapi::Handler>>,
 ) -> crate::admin::dashboard::Sources {
     use crate::admin::dashboard;
-    use crate::gotime::Timestamp;
+    use crate::timestamp::Timestamp;
 
     let ping_db = deps.db.clone();
     let ping = Arc::new(move || {

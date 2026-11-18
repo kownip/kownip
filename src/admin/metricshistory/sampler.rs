@@ -8,12 +8,12 @@ use std::time::Duration as StdDuration;
 use tokio_util::sync::CancellationToken;
 
 use super::{tick_of, CpuSource, Ring, Sample, INTERVAL};
-use crate::gotime::{Duration, Timestamp};
+use crate::timestamp::{Duration, Timestamp};
 
 /// The shortest gap a sample may follow. A reading closer than this to the
 /// last one would make the CPU percentage noise, so it is skipped and the next
 /// sample covers the longer gap.
-const MIN_ELAPSED: Duration = Duration(crate::gotime::SECOND.0);
+const MIN_ELAPSED: Duration = Duration(crate::timestamp::SECOND.0);
 
 /// Reports the media bytes moss has sent.
 pub trait ByteCounter: Send + Sync {

@@ -4,7 +4,7 @@
 
 use std::sync::Arc;
 
-use crate::gotime::{Duration, Timestamp, HOUR, MINUTE};
+use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE};
 
 /// Orders work. A job has one priority, set from what triggered it, and its
 /// tasks inherit it. Higher runs first.

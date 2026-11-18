@@ -5,8 +5,8 @@ use std::sync::{Arc, Mutex};
 
 use super::*;
 use crate::accounts::users;
-use crate::gotime::{HOUR, MINUTE, SECOND};
 use crate::platform::db::dbtest;
+use crate::timestamp::{HOUR, MINUTE, SECOND};
 
 const TEST_PASSWORD: &str = "correct horse battery";
 const TEST_SETUP_CODE: &str = "preset-setup-code";

@@ -11,10 +11,10 @@ use super::files::FailedProbe;
 use super::{
     JobFuture, JobResults, Libraries, MetadataStarter, Probes, ScanStarter, TitleLinkRef, Titles,
 };
-use crate::catalog::metadata::{self, Tasks};
-use crate::catalog::scan::{self, Starter};
 use crate::catalog::{self, Library, Store, VideoFile};
+use crate::metadata::{self, Tasks};
 use crate::platform::tasks::{self, Job, Priority, RawJson, TaskState};
+use crate::scan::{self, Starter};
 
 #[async_trait::async_trait]
 impl ScanStarter for Starter {

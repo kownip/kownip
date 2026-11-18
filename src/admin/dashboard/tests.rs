@@ -14,8 +14,8 @@ use super::resources::{
 };
 use crate::admin::jobsapi::{JobJson, TaskCounts};
 use crate::catalog::{Library, LibraryCounts};
-use crate::gotime::Timestamp;
 use crate::platform::tasks::to_raw;
+use crate::timestamp::Timestamp;
 
 /// A fake allocator: the values are the test's, not the process's.
 struct FakeMemory(Memory);

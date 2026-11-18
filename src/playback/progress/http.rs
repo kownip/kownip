@@ -12,11 +12,11 @@ use super::items::{Items, Summary};
 use super::thresholds::{self, Thresholds};
 use super::{Error, Store, KIND_EPISODE, KIND_MOVIE};
 use crate::catalog;
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure};
 use crate::platform::db;
 use crate::platform::identity;
 use crate::playback::NextEpisode;
+use crate::timestamp::Timestamp;
 
 const DEFAULT_LIMIT: i64 = 20;
 const MAX_LIMIT: i64 = 100;

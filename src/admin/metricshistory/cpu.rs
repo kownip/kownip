@@ -11,7 +11,7 @@ use std::time::Instant;
 
 use sysinfo::{Pid, ProcessesToUpdate, System};
 
-use crate::gotime::Duration;
+use crate::timestamp::Duration;
 
 /// Reports cumulative CPU time. The sampler differences successive readings,
 /// so every value must only grow, except for processes that exit.

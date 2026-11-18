@@ -12,12 +12,12 @@ use crate::accounts::auth;
 use crate::accounts::preferences;
 use crate::accounts::users;
 use crate::admin::adminsearch;
-use crate::catalog::search::{self, Online, OnlineProvider, OnlineResult};
 use crate::catalog::Store;
 use crate::platform::config;
 use crate::platform::db::dbtest;
 use crate::platform::metrics::Registry;
 use crate::platform::registry;
+use crate::search::{self, Online, OnlineProvider, OnlineResult};
 
 use super::tests::{from_deps, TestServer};
 use super::Deps;
@@ -198,7 +198,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         data_dir: String::new(),
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
-        started_at: crate::gotime::Timestamp::now(),
+        started_at: crate::timestamp::Timestamp::now(),
         metadata_providers: Vec::new(),
         memory: None,
         settings: None,
@@ -237,11 +237,10 @@ impl OnlineProvider for StubProvider {
         query: &str,
         _year: i64,
     ) -> Result<Vec<OnlineResult>, search::ProviderError> {
-        let client =
-            crate::catalog::metadata::tmdb::new_client("stub", self.stub.url()).expect("client");
-        let q = crate::catalog::metadata::Query {
+        let client = crate::metadata::tmdb::new_client("stub", self.stub.url()).expect("client");
+        let q = crate::metadata::Query {
             title: query.to_string(),
-            ..crate::catalog::metadata::Query::default()
+            ..crate::metadata::Query::default()
         };
         let candidates = match kind {
             search::KIND_MOVIE => client.search_movie(&q).await,
@@ -250,7 +249,7 @@ impl OnlineProvider for StubProvider {
         .map_err(|e| search::ProviderError::Failed(e.to_string()))?;
         // Go's adapter turns each poster path into an absolute URL through the
         // provider's resolver; a missing poster costs the result nothing.
-        use crate::catalog::metadata::Provider as _;
+        use crate::metadata::Provider as _;
         let resolver = client.as_poster_resolver();
         let mut out = Vec::with_capacity(candidates.len());
         for c in candidates {

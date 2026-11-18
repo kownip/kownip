@@ -7,9 +7,9 @@ use std::sync::{Arc, Mutex};
 
 use serde_json::json;
 
-use crate::gotime::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 use crate::platform::db::{dbtest, Db};
 use crate::platform::tasks::*;
+use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 /// Asserts that an operation failed with `kind`.
 macro_rules! assert_err {

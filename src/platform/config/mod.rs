@@ -13,8 +13,8 @@ use std::path::{Path, PathBuf};
 
 use thiserror::Error;
 
-use crate::gotime::{Duration, HOUR, MINUTE, SECOND};
 use crate::platform::secrets::Secret;
+use crate::timestamp::{Duration, HOUR, MINUTE, SECOND};
 
 pub use settings::{
     apply_stored, lookup_setting, resolve, settings, Resolved, Setting, SettingType, SettingValue,

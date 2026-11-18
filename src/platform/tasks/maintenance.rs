@@ -1,8 +1,8 @@
 //! History: recovery at startup, pruning, and the stored job log. Port of
 //! `internal/platform/tasks/maintenance.go`.
 
-use crate::gotime::{Duration, Timestamp};
 use crate::platform::db::Value;
+use crate::timestamp::{Duration, Timestamp};
 
 use super::{placeholders, Error, LogLine, Result, Store};
 

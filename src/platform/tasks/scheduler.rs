@@ -16,7 +16,7 @@ use std::time::Duration as StdDuration;
 use tokio::sync::Notify;
 use tokio_util::sync::CancellationToken;
 
-use crate::gotime::{Duration, Timestamp, HOUR, MINUTE, SECOND};
+use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 use super::clock::{Clock, RealClock, Stop};
 use super::index::Index;

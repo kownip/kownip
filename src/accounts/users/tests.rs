@@ -1,8 +1,8 @@
 //! The Go tests of `internal/accounts/users`, ported.
 
 use super::*;
-use crate::gotime::HOUR;
 use crate::platform::db::dbtest;
+use crate::timestamp::HOUR;
 
 const TEST_PASSWORD: &str = "correct horse battery";
 
@@ -708,7 +708,7 @@ async fn update_session() {
         .create_session(&user.id, HOUR)
         .await
         .expect("session");
-    let last_seen = issued.session.created_at.add(crate::gotime::MINUTE * 5);
+    let last_seen = issued.session.created_at.add(crate::timestamp::MINUTE * 5);
     let expires = issued.session.created_at.add(HOUR * 2);
     service
         .update_session(&issued.session.id, last_seen, expires)
@@ -727,8 +727,8 @@ async fn update_session() {
     service
         .update_session(
             &issued.session.id,
-            last_seen.add(crate::gotime::MINUTE),
-            expires.add(crate::gotime::MINUTE),
+            last_seen.add(crate::timestamp::MINUTE),
+            expires.add(crate::timestamp::MINUTE),
         )
         .await
         .expect("update of a revoked session");

@@ -15,7 +15,6 @@ use std::sync::Arc;
 
 use serde::{Deserialize, Serialize};
 
-use moss::catalog::scan::{job_result, register, Scanner};
 use moss::catalog::Store;
 use moss::platform::db;
 use moss::platform::tasks::{self, Options, Scheduler};
@@ -26,6 +25,7 @@ use moss::playback::selection::{Defaults, DefaultsHolder};
 use moss::playback::sessions::Registry;
 use moss::playback::signedlink;
 use moss::playback::start::{self, StoredPreferences};
+use moss::scan::{job_result, register, Scanner};
 use moss::server::playback::StartSessions;
 use moss::server::video::VideoMount;
 use moss::storage::local;
@@ -129,7 +129,7 @@ async fn playback_answers_match_go() {
         Options::default(),
     ));
     register(&scheduler, &scanner).expect("register");
-    let starter = moss::catalog::scan::Starter::new(Arc::clone(&scheduler), Arc::clone(&store));
+    let starter = moss::scan::Starter::new(Arc::clone(&scheduler), Arc::clone(&store));
     let cancel = tokio_util::sync::CancellationToken::new();
     {
         let scheduler = Arc::clone(&scheduler);

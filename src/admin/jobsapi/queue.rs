@@ -10,9 +10,9 @@ fn is_zero(value: &Timestamp) -> bool {
     value.is_zero()
 }
 
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure};
 use crate::platform::tasks::{self, Priority, TaskState};
+use crate::timestamp::Timestamp;
 
 use super::{internal, path_param, query_of, query_param, Handler};
 

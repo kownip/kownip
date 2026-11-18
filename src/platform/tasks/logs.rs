@@ -7,7 +7,7 @@ use std::sync::{Arc, Mutex};
 use serde_json::Value;
 use tokio::sync::mpsc;
 
-use crate::gotime::Timestamp;
+use crate::timestamp::Timestamp;
 
 /// How many lines the live stream remembers per running task.
 pub const RECENT_PER_TASK: usize = 100;

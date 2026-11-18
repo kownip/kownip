@@ -2,8 +2,8 @@
 //! handlers rely on.
 
 use super::*;
-use crate::gotime::Timestamp;
 use crate::platform::db::dbtest;
+use crate::timestamp::Timestamp;
 
 async fn setup() -> (Service, std::sync::Arc<users::Service>, dbtest::TestDb) {
     let db = dbtest::open_test_db().await;

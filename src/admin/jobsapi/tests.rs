@@ -9,13 +9,13 @@ use http_body_util::BodyExt as _;
 use serde_json::{json, Value};
 use tower::ServiceExt as _;
 
-use crate::gotime::Timestamp;
 use crate::platform::api;
 use crate::platform::db::dbtest;
 use crate::platform::tasks::{
     self, FailSpec, Job, JobData, LogFilter, LogLine, NewJob, NewTask, Options, Priority,
     Scheduler, Store,
 };
+use crate::timestamp::Timestamp;
 
 use super::*;
 
@@ -50,10 +50,10 @@ async fn env_with(reindex: bool) -> Env {
         std::time::Duration::from_millis(10),
     );
     if reindex {
-        let index = Arc::new(crate::catalog::search::Index::new(db.db().clone()));
+        let index = Arc::new(crate::search::Index::new(db.db().clone()));
         index.ensure_schema().await.expect("search schema");
-        crate::catalog::search::tasks::register(&scheduler, &index).expect("register");
-        handler = handler.with_reindex(Arc::new(crate::catalog::search::Starter::new(Arc::clone(
+        crate::search::tasks::register(&scheduler, &index).expect("register");
+        handler = handler.with_reindex(Arc::new(crate::search::Starter::new(Arc::clone(
             &scheduler,
         ))));
     }
@@ -167,9 +167,10 @@ async fn list_jobs_returns_stored_jobs_newest_first_and_filters_by_state() {
     // The port stamps milliseconds where Go kept nanoseconds, so two jobs
     // created back to back can tie and fall back to the random-id tiebreak.
     // Move the clock on so newest-first is decided by `created_at`.
-    let base = crate::gotime::Timestamp::now();
-    env.store
-        .set_clock(Arc::new(move || crate::gotime::Timestamp(base.0 + 1_000)));
+    let base = crate::timestamp::Timestamp::now();
+    env.store.set_clock(Arc::new(move || {
+        crate::timestamp::Timestamp(base.0 + 1_000)
+    }));
     let second = env.job("scan", "lib2", Priority::Normal, &[]).await;
 
     let reply = env.get("/api/v1/jobs").await;
@@ -1275,7 +1276,7 @@ impl ScanStarter for FakeScans {
 struct FakeMetadata {
     store: Arc<Store>,
     known: Vec<String>,
-    refreshed: Mutex<Vec<catalog::metadata::TitleRef>>,
+    refreshed: Mutex<Vec<crate::metadata::TitleRef>>,
 }
 
 impl MetadataStarter for FakeMetadata {
@@ -1330,7 +1331,7 @@ impl MetadataStarter for FakeMetadata {
     ) -> std::pin::Pin<Box<dyn std::future::Future<Output = catalog::Result<()>> + Send + 'a>> {
         Box::pin(async move {
             if let Ok(mut refreshed) = self.refreshed.lock() {
-                refreshed.push(catalog::metadata::TitleRef {
+                refreshed.push(crate::metadata::TitleRef {
                     kind: kind.to_string(),
                     id: id.to_string(),
                 });
@@ -1805,11 +1806,11 @@ async fn refresh_title_queues_one_task_per_linked_movie_and_series() {
     assert_eq!(
         refreshed,
         vec![
-            catalog::metadata::TitleRef {
+            crate::metadata::TitleRef {
                 kind: catalog::OWNER_MOVIE.to_string(),
                 id: "m1".to_string()
             },
-            catalog::metadata::TitleRef {
+            crate::metadata::TitleRef {
                 kind: catalog::OWNER_SERIES.to_string(),
                 id: "s1".to_string()
             },
@@ -1925,7 +1926,7 @@ async fn summary_counts_jobs_by_state_and_lists_the_newest() {
     e.store.cancel_job(&finished.id).await.expect("cancel");
 
     // A running job.
-    let mut base = crate::gotime::Timestamp::now();
+    let mut base = crate::timestamp::Timestamp::now();
     e.store.set_clock(Arc::new(move || base));
     let running = e
         .job("reindex", "s1", Priority::Normal, &[probe("r")])
@@ -1945,7 +1946,7 @@ async fn summary_counts_jobs_by_state_and_lists_the_newest() {
         .expect("claimed");
 
     // A paused job, created last so it is the newest.
-    base = crate::gotime::Timestamp(base.0 + 1_000);
+    base = crate::timestamp::Timestamp(base.0 + 1_000);
     e.store.set_clock(Arc::new(move || base));
     let paused = e
         .job("reindex", "s2", Priority::Normal, &[probe("p")])

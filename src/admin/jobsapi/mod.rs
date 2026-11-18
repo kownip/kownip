@@ -339,13 +339,13 @@ pub struct JobJson {
     #[serde(skip_serializing_if = "String::is_empty")]
     pub created_by: String,
     /// When it was created.
-    pub created_at: crate::gotime::Timestamp,
+    pub created_at: crate::timestamp::Timestamp,
     /// When its first task was claimed; omitted when unset.
     #[serde(skip_serializing_if = "is_zero_timestamp")]
-    pub started_at: crate::gotime::Timestamp,
+    pub started_at: crate::timestamp::Timestamp,
     /// When it finished; omitted while active.
     #[serde(skip_serializing_if = "is_zero_timestamp")]
-    pub finished_at: crate::gotime::Timestamp,
+    pub finished_at: crate::timestamp::Timestamp,
     /// Its counters.
     pub tasks: TaskCounts,
     /// Kind-specific progress.

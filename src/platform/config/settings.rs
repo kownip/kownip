@@ -4,7 +4,7 @@
 use std::collections::{BTreeMap, HashMap};
 use std::fmt;
 
-use crate::gotime::Duration;
+use crate::timestamp::Duration;
 
 use super::{config_value, secret_configured, Config, Error};
 
@@ -1016,7 +1016,7 @@ where
 #[cfg(test)]
 mod tests {
     use super::*;
-    use crate::gotime::{HOUR, MINUTE};
+    use crate::timestamp::{HOUR, MINUTE};
 
     #[test]
     fn registry_covers_config() {

@@ -566,14 +566,18 @@ fn transcode_runs_by_encoder() {
 fn record_tasks_counts_outcomes_duration_and_queue_wait() {
     let registry = Arc::new(Registry::new());
     let hooks = metrics::record_tasks(&registry);
-    (hooks.on_start)("probe", Duration(3 * crate::gotime::SECOND.0));
-    (hooks.on_finish)("probe", "succeeded", Duration(2 * crate::gotime::SECOND.0));
-    (hooks.on_finish)("probe", "succeeded", Duration(crate::gotime::SECOND.0));
-    (hooks.on_finish)("probe", "failed", Duration(crate::gotime::SECOND.0));
+    (hooks.on_start)("probe", Duration(3 * crate::timestamp::SECOND.0));
+    (hooks.on_finish)(
+        "probe",
+        "succeeded",
+        Duration(2 * crate::timestamp::SECOND.0),
+    );
+    (hooks.on_finish)("probe", "succeeded", Duration(crate::timestamp::SECOND.0));
+    (hooks.on_finish)("probe", "failed", Duration(crate::timestamp::SECOND.0));
     (hooks.on_finish)(
         "metadata.movie",
         "retried",
-        Duration(crate::gotime::SECOND.0),
+        Duration(crate::timestamp::SECOND.0),
     );
 
     let out = scrape(&registry);
@@ -627,7 +631,7 @@ async fn task_settings_apply_to_the_running_scheduler() {
             tmdb: 5
         }
     );
-    assert_eq!(live.age_after(), Duration(2 * crate::gotime::HOUR.0));
+    assert_eq!(live.age_after(), Duration(2 * crate::timestamp::HOUR.0));
 
     let deadline = std::time::Instant::now() + std::time::Duration::from_secs(5);
     while env.lane_capacity("workers") != 7
@@ -647,7 +651,7 @@ async fn task_settings_apply_to_the_running_scheduler() {
         .await;
     assert_eq!(
         live.age_after(),
-        Duration(6 * crate::gotime::HOUR.0),
+        Duration(6 * crate::timestamp::HOUR.0),
         "age after reset"
     );
     assert_eq!(live.sizes().workers, 0, "workers after reset");
@@ -662,8 +666,8 @@ async fn retention_settings_change_the_prune_policy() {
         live.prune_policy(),
         PrunePolicy {
             keep_jobs: 200,
-            max_age: Duration(720 * crate::gotime::HOUR.0),
-            log_max_age: Duration(168 * crate::gotime::HOUR.0),
+            max_age: Duration(720 * crate::timestamp::HOUR.0),
+            log_max_age: Duration(168 * crate::timestamp::HOUR.0),
         }
     );
     env.patch(json!({
@@ -676,8 +680,8 @@ async fn retention_settings_change_the_prune_policy() {
         (policy.keep_jobs, policy.max_age, policy.log_max_age),
         (
             3,
-            Duration(48 * crate::gotime::HOUR.0),
-            Duration(48 * crate::gotime::HOUR.0)
+            Duration(48 * crate::timestamp::HOUR.0),
+            Duration(48 * crate::timestamp::HOUR.0)
         ),
         "keep 3, max age 48h and the log age capped by it"
     );
@@ -685,7 +689,7 @@ async fn retention_settings_change_the_prune_policy() {
         .await;
     assert_eq!(
         live.prune_policy().log_max_age,
-        Duration(96 * crate::gotime::HOUR.0)
+        Duration(96 * crate::timestamp::HOUR.0)
     );
 }
 
@@ -713,8 +717,8 @@ async fn retention_setting_drives_prune_of_finished_jobs() {
     store
         .prune(PrunePolicy {
             keep_jobs: 0,
-            max_age: crate::gotime::Duration(1),
-            log_max_age: crate::gotime::Duration(0),
+            max_age: crate::timestamp::Duration(1),
+            log_max_age: crate::timestamp::Duration(0),
         })
         .await
         .expect("clear the history");
@@ -873,7 +877,10 @@ async fn a_patch_applies_to_each_applier_group() {
     app.settings.patch(patch).await.expect("patch");
 
     assert_eq!(handle.level(), Some(Level::Debug));
-    assert_eq!(app.playback_link_ttl(), Duration(2 * crate::gotime::HOUR.0));
+    assert_eq!(
+        app.playback_link_ttl(),
+        Duration(2 * crate::timestamp::HOUR.0)
+    );
     assert_eq!(app.server_name(), "After");
     assert_eq!(app.library_scan_interval_default(), 3600);
     assert_eq!(app.online_policy().per_minute, 3);

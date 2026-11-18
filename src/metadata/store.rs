@@ -1,0 +1,356 @@
+//! What the metadata service needs from the catalog. Port of the `Store`
+//! interface in `internal/catalog/metadata/store.go`.
+//!
+//! The optional capabilities Go reached with type assertions
+//! (`titleStore`, `staleStore`, the credits backfill) are trait methods that
+//! return the capability or `None`.
+
+use async_trait::async_trait;
+
+use crate::catalog::{
+    self, Credit, Episode, EpisodeUpdate, Image, Library, Movie, MovieUpdate, Season, Series,
+    SeriesUpdate, TitleLink, TitleMetadata,
+};
+use crate::timestamp::Timestamp;
+
+/// The catalog, as a metadata refresh sees it.
+#[async_trait]
+pub trait Store: Send + Sync {
+    /// The library, or `Err(NotFound)`.
+    async fn get_library(&self, id: &str) -> catalog::Result<Library>;
+    /// The owner id holding `external_id` at `provider`.
+    async fn find_by_external_id(
+        &self,
+        owner_kind: &str,
+        provider: &str,
+        external_id: &str,
+    ) -> catalog::Result<String>;
+    /// When a provider's changes feed was last read.
+    async fn provider_sync_at(
+        &self,
+        provider: &str,
+        scope: &str,
+    ) -> catalog::Result<Option<Timestamp>>;
+    /// Records when a provider's changes feed was read.
+    async fn set_provider_sync_at(
+        &self,
+        provider: &str,
+        scope: &str,
+        at: Timestamp,
+    ) -> catalog::Result<()>;
+    /// One movie.
+    async fn get_movie(&self, id: &str) -> catalog::Result<Movie>;
+    /// Every movie of the library, ordered by sort title.
+    async fn list_movies(&self, library_id: &str) -> catalog::Result<Vec<Movie>>;
+    /// Writes a movie's provider-derived columns.
+    async fn apply_movie_metadata(&self, movie_id: &str, u: &MovieUpdate) -> catalog::Result<()>;
+    /// Inserts or replaces the id for `(owner, provider)`.
+    async fn set_external_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        provider: &str,
+        external_id: &str,
+    ) -> catalog::Result<()>;
+    /// Provider to external id for the owner.
+    async fn external_ids(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> catalog::Result<std::collections::BTreeMap<String, String>>;
+    /// Inserts or replaces the raw payload for `(movie, provider)`.
+    async fn save_provider_data(
+        &self,
+        movie_id: &str,
+        provider: &str,
+        fetched_at: Timestamp,
+        payload: &[u8],
+    ) -> catalog::Result<()>;
+    /// Replaces all images of one kind for one owner.
+    async fn replace_images(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        image_kind: &str,
+        images: &[Image],
+    ) -> catalog::Result<()>;
+    /// The owner's images.
+    async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>>;
+    /// Replaces one provider's credits for one owner.
+    async fn replace_credits(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        provider: &str,
+        credits: &[Credit],
+    ) -> catalog::Result<()>;
+    /// One series.
+    async fn get_series(&self, id: &str) -> catalog::Result<Series>;
+    /// Every series of the library, ordered by sort title.
+    async fn list_series(&self, library_id: &str) -> catalog::Result<Vec<Series>>;
+    /// Writes a series' provider-derived columns.
+    async fn apply_series_metadata(&self, series_id: &str, u: &SeriesUpdate)
+        -> catalog::Result<()>;
+    /// Inserts or replaces the raw payload for `(series, provider)`.
+    async fn save_series_provider_data(
+        &self,
+        series_id: &str,
+        provider: &str,
+        fetched_at: Timestamp,
+        payload: &[u8],
+    ) -> catalog::Result<()>;
+    /// The series' seasons ordered by number.
+    async fn list_seasons(&self, series_id: &str) -> catalog::Result<Vec<Season>>;
+    /// The season's episodes ordered by number.
+    async fn list_episodes(&self, season_id: &str) -> catalog::Result<Vec<Episode>>;
+    /// Writes an episode's provider-derived columns.
+    async fn apply_episode_metadata(
+        &self,
+        episode_id: &str,
+        u: &EpisodeUpdate,
+    ) -> catalog::Result<()>;
+
+    /// The `titles_metadata` capability, when the store has one.
+    fn titles(&self) -> Option<&dyn TitleStore> {
+        None
+    }
+
+    /// The stale-title sweep capability.
+    fn stale(&self) -> Option<&dyn StaleStore> {
+        None
+    }
+
+    /// The credits backfill capability.
+    fn credits_backfill(&self) -> Option<&dyn CreditsBackfillStore> {
+        None
+    }
+}
+
+/// The `titles_metadata` part of the catalog (task 13.P1).
+#[async_trait]
+pub trait TitleStore: Send + Sync {
+    /// Inserts or updates a titles_metadata row and fills its id.
+    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()>;
+    /// Points a library item at a titles_metadata row.
+    async fn link_metadata(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        metadata_id: &str,
+    ) -> catalog::Result<()>;
+}
+
+/// The part of the catalog the cache sweep needs.
+#[async_trait]
+pub trait StaleStore: Send + Sync {
+    /// Rows fetched before `before`, split into the library items to refresh
+    /// and the unlinked discovery rows.
+    async fn stale_titles(
+        &self,
+        before: Timestamp,
+    ) -> catalog::Result<(Vec<TitleLink>, Vec<String>)>;
+    /// Deletes unlinked rows; returns how many went.
+    async fn delete_title_metadata(&self, ids: &[String]) -> catalog::Result<i64>;
+}
+
+/// The libraries that existed when credits storage was installed.
+#[async_trait]
+pub trait CreditsBackfillStore: Send + Sync {
+    /// The library ids still to enqueue.
+    async fn credits_backfill_libraries(&self) -> catalog::Result<Vec<String>>;
+    /// Records that a library's backfill was enqueued.
+    async fn complete_credits_backfill_enqueue(&self, id: &str) -> catalog::Result<()>;
+}
+
+#[async_trait]
+impl Store for catalog::Store {
+    async fn get_library(&self, id: &str) -> catalog::Result<Library> {
+        catalog::Store::get_library(self, id).await
+    }
+
+    async fn find_by_external_id(
+        &self,
+        owner_kind: &str,
+        provider: &str,
+        external_id: &str,
+    ) -> catalog::Result<String> {
+        catalog::Store::find_by_external_id(self, owner_kind, provider, external_id).await
+    }
+
+    async fn provider_sync_at(
+        &self,
+        provider: &str,
+        scope: &str,
+    ) -> catalog::Result<Option<Timestamp>> {
+        catalog::Store::provider_sync_at(self, provider, scope).await
+    }
+
+    async fn set_provider_sync_at(
+        &self,
+        provider: &str,
+        scope: &str,
+        at: Timestamp,
+    ) -> catalog::Result<()> {
+        catalog::Store::set_provider_sync_at(self, provider, scope, at).await
+    }
+
+    async fn get_movie(&self, id: &str) -> catalog::Result<Movie> {
+        catalog::Store::get_movie(self, id).await
+    }
+
+    async fn list_movies(&self, library_id: &str) -> catalog::Result<Vec<Movie>> {
+        catalog::Store::list_movies(self, library_id).await
+    }
+
+    async fn apply_movie_metadata(&self, movie_id: &str, u: &MovieUpdate) -> catalog::Result<()> {
+        catalog::Store::apply_movie_metadata(self, movie_id, u).await
+    }
+
+    async fn set_external_id(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        provider: &str,
+        external_id: &str,
+    ) -> catalog::Result<()> {
+        catalog::Store::set_external_id(self, owner_kind, owner_id, provider, external_id).await
+    }
+
+    async fn external_ids(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+    ) -> catalog::Result<std::collections::BTreeMap<String, String>> {
+        catalog::Store::external_ids(self, owner_kind, owner_id).await
+    }
+
+    async fn save_provider_data(
+        &self,
+        movie_id: &str,
+        provider: &str,
+        fetched_at: Timestamp,
+        payload: &[u8],
+    ) -> catalog::Result<()> {
+        catalog::Store::save_provider_data(self, movie_id, provider, fetched_at, payload).await
+    }
+
+    async fn replace_images(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        image_kind: &str,
+        images: &[Image],
+    ) -> catalog::Result<()> {
+        catalog::Store::replace_images(self, owner_kind, owner_id, image_kind, images).await
+    }
+
+    async fn list_images(&self, owner_kind: &str, owner_id: &str) -> catalog::Result<Vec<Image>> {
+        catalog::Store::list_images(self, owner_kind, owner_id).await
+    }
+
+    async fn replace_credits(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        provider: &str,
+        credits: &[Credit],
+    ) -> catalog::Result<()> {
+        catalog::Store::replace_credits(self, owner_kind, owner_id, provider, credits).await
+    }
+
+    async fn get_series(&self, id: &str) -> catalog::Result<Series> {
+        catalog::Store::get_series(self, id).await
+    }
+
+    async fn list_series(&self, library_id: &str) -> catalog::Result<Vec<Series>> {
+        catalog::Store::list_series(self, library_id).await
+    }
+
+    async fn apply_series_metadata(
+        &self,
+        series_id: &str,
+        u: &SeriesUpdate,
+    ) -> catalog::Result<()> {
+        catalog::Store::apply_series_metadata(self, series_id, u).await
+    }
+
+    async fn save_series_provider_data(
+        &self,
+        series_id: &str,
+        provider: &str,
+        fetched_at: Timestamp,
+        payload: &[u8],
+    ) -> catalog::Result<()> {
+        catalog::Store::save_series_provider_data(self, series_id, provider, fetched_at, payload)
+            .await
+    }
+
+    async fn list_seasons(&self, series_id: &str) -> catalog::Result<Vec<Season>> {
+        catalog::Store::list_seasons(self, series_id).await
+    }
+
+    async fn list_episodes(&self, season_id: &str) -> catalog::Result<Vec<Episode>> {
+        catalog::Store::list_episodes(self, season_id).await
+    }
+
+    async fn apply_episode_metadata(
+        &self,
+        episode_id: &str,
+        u: &EpisodeUpdate,
+    ) -> catalog::Result<()> {
+        catalog::Store::apply_episode_metadata(self, episode_id, u).await
+    }
+
+    fn titles(&self) -> Option<&dyn TitleStore> {
+        Some(self)
+    }
+
+    fn stale(&self) -> Option<&dyn StaleStore> {
+        Some(self)
+    }
+
+    fn credits_backfill(&self) -> Option<&dyn CreditsBackfillStore> {
+        Some(self)
+    }
+}
+
+#[async_trait]
+impl TitleStore for catalog::Store {
+    async fn upsert_title_metadata(&self, t: &mut TitleMetadata) -> catalog::Result<()> {
+        catalog::Store::upsert_title_metadata(self, t).await
+    }
+
+    async fn link_metadata(
+        &self,
+        owner_kind: &str,
+        owner_id: &str,
+        metadata_id: &str,
+    ) -> catalog::Result<()> {
+        catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id).await
+    }
+}
+
+#[async_trait]
+impl StaleStore for catalog::Store {
+    async fn stale_titles(
+        &self,
+        before: Timestamp,
+    ) -> catalog::Result<(Vec<TitleLink>, Vec<String>)> {
+        catalog::Store::stale_titles(self, before).await
+    }
+
+    async fn delete_title_metadata(&self, ids: &[String]) -> catalog::Result<i64> {
+        catalog::Store::delete_title_metadata(self, ids).await
+    }
+}
+
+#[async_trait]
+impl CreditsBackfillStore for catalog::Store {
+    async fn credits_backfill_libraries(&self) -> catalog::Result<Vec<String>> {
+        self.credits_backfill_libraries().await
+    }
+
+    async fn complete_credits_backfill_enqueue(&self, id: &str) -> catalog::Result<()> {
+        self.complete_credits_backfill_enqueue(id).await
+    }
+}

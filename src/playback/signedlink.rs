@@ -5,8 +5,8 @@
 
 use std::fmt;
 
-use crate::gotime::{Duration, Timestamp};
 use crate::platform::secrets::Secret;
+use crate::timestamp::{Duration, Timestamp};
 
 /// The token cannot be decoded or its payload does not parse.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]

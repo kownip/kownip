@@ -5,7 +5,7 @@
 use std::sync::Arc;
 
 use crate::catalog::*;
-use crate::gotime::Timestamp;
+use crate::timestamp::Timestamp;
 
 use super::{count, episode, library, movie, season, series, store};
 

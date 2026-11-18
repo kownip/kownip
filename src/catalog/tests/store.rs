@@ -1,7 +1,7 @@
 //! `internal/catalog`'s store tests, ported one for one.
 
 use super::*;
-use crate::gotime::Timestamp;
+use crate::timestamp::Timestamp;
 
 // --- helpers from the Go test files ------------------------------------
 

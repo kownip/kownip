@@ -14,7 +14,7 @@ use std::sync::Arc;
 
 use serde::Serialize;
 
-use crate::gotime::Timestamp;
+use crate::timestamp::Timestamp;
 
 pub use http::Handler;
 

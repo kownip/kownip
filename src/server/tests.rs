@@ -373,40 +373,36 @@ async fn test_deps() -> DepsFixture {
     // The app composition (step 8) hands the metadata tasks in; the server
     // mounts the metadata routes whenever they are set (handoff O16).
     let service = Arc::new(
-        crate::catalog::metadata::Service::new(
-            Arc::clone(&store) as Arc<dyn crate::catalog::metadata::Store>,
+        crate::metadata::Service::new(
+            Arc::clone(&store) as Arc<dyn crate::metadata::Store>,
             Vec::new(),
-            crate::catalog::metadata::ServiceConfig::default(),
+            crate::metadata::ServiceConfig::default(),
         )
         .expect("metadata service"),
     );
-    let metadata = crate::catalog::metadata::register(
-        &scheduler,
-        service,
-        crate::catalog::metadata::Deps::default(),
-    );
+    let metadata = crate::metadata::register(&scheduler, service, crate::metadata::Deps::default());
     // Step 6: the search routes, the admin search box and the reindex starter,
     // as the app composition (step 8) mounts them.
     let mut catalog = crate::catalog::Store::new(db.db().clone());
-    let index = Arc::new(crate::catalog::search::Index::new(db.db().clone()));
+    let index = Arc::new(crate::search::Index::new(db.db().clone()));
     index.ensure_schema().await.expect("search schema");
     catalog.set_indexer(Some(Arc::clone(&index) as Arc<dyn crate::catalog::Indexer>));
     let store = Arc::new(catalog);
     let store_for_fixture = Arc::clone(&store);
-    crate::catalog::search::tasks::register(&scheduler, &index).expect("register reindex");
+    crate::search::tasks::register(&scheduler, &index).expect("register reindex");
     let scheduler_holder = Arc::clone(&scheduler);
-    let online = Arc::new(crate::catalog::search::Online::new(
+    let online = Arc::new(crate::search::Online::new(
         Arc::clone(&index),
-        Arc::clone(&store) as Arc<dyn crate::catalog::search::OnlineStore>,
+        Arc::clone(&store) as Arc<dyn crate::search::OnlineStore>,
         Vec::new(),
         None,
     ));
     let search = Arc::new(
-        crate::catalog::search::Handler::new(Arc::clone(&index))
+        crate::search::Handler::new(Arc::clone(&index))
             .with_access(Some(
                 Arc::clone(&access_service) as Arc<dyn crate::platform::identity::Access>
             ))
-            .with_titles(Arc::clone(&store) as Arc<dyn crate::catalog::search::Titles>)
+            .with_titles(Arc::clone(&store) as Arc<dyn crate::search::Titles>)
             .with_online(online),
     );
     let admin_search = Arc::new(crate::admin::adminsearch::Handler::new(
@@ -505,7 +501,7 @@ async fn test_deps() -> DepsFixture {
         metadata: Some(metadata),
         search: Some(search),
         admin_search: Some(admin_search),
-        reindex: Some(Arc::new(crate::catalog::search::Starter::new(Arc::clone(
+        reindex: Some(Arc::new(crate::search::Starter::new(Arc::clone(
             &scheduler_holder,
         )))),
         access: Some(access_service),
@@ -1681,7 +1677,11 @@ async fn video_is_mounted_without_its_prefix() {
     let fixture = test_deps().await;
     let signer = Arc::clone(&fixture.signer);
     let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
-    let token = signer.issue("abc", crate::gotime::HOUR, crate::gotime::Timestamp::now());
+    let token = signer.issue(
+        "abc",
+        crate::timestamp::HOUR,
+        crate::timestamp::Timestamp::now(),
+    );
     let response = server
         .get(&format!("/video/{token}/hls/abc/master.m3u8"), None)
         .await;
@@ -1699,11 +1699,15 @@ async fn video_requires_a_signed_link() {
     let fixture = test_deps().await;
     let signer = Arc::clone(&fixture.signer);
     let server = from_deps(fixture.deps, Arc::clone(&fixture.users), fixture.db);
-    let valid = signer.issue("abc", crate::gotime::HOUR, crate::gotime::Timestamp::now());
+    let valid = signer.issue(
+        "abc",
+        crate::timestamp::HOUR,
+        crate::timestamp::Timestamp::now(),
+    );
     let expired = signer.issue(
         "abc",
-        crate::gotime::HOUR,
-        crate::gotime::Timestamp(crate::gotime::Timestamp::now().0 - 2 * 3_600_000),
+        crate::timestamp::HOUR,
+        crate::timestamp::Timestamp(crate::timestamp::Timestamp::now().0 - 2 * 3_600_000),
     );
     for (name, path, want) in [
         ("no token", "/video/".to_string(), 404),
@@ -1945,7 +1949,7 @@ async fn start_facts_reach_the_registry() {
 
     let fixture = test_deps().await;
     let registry = Arc::clone(&fixture.sessions);
-    let now = crate::gotime::Timestamp(100_000);
+    let now = crate::timestamp::Timestamp(100_000);
     let sessions = crate::server::playback::StartSessions::new(Arc::clone(&registry));
     sessions
         .open(
@@ -1954,7 +1958,7 @@ async fn start_facts_reach_the_registry() {
                 kind: "movie".to_string(),
                 item_id: "m1".to_string(),
                 mode: "transcode".to_string(),
-                expires_at: now.add(crate::gotime::HOUR),
+                expires_at: now.add(crate::timestamp::HOUR),
                 protocol: "dash".to_string(),
                 packager: "fmp4".to_string(),
                 duration_ms: 1000,
@@ -2003,7 +2007,7 @@ async fn client_name_flows_to_stream_item() {
 
     let fixture = test_deps().await;
     let registry = Arc::clone(&fixture.sessions);
-    let now = crate::gotime::Timestamp(100_000);
+    let now = crate::timestamp::Timestamp(100_000);
     let sessions = crate::server::playback::StartSessions::new(Arc::clone(&registry));
     for name in ["Living room TV", ""] {
         sessions
@@ -2013,7 +2017,7 @@ async fn client_name_flows_to_stream_item() {
                     kind: "movie".to_string(),
                     item_id: "m1".to_string(),
                     mode: "remux".to_string(),
-                    expires_at: now.add(crate::gotime::HOUR),
+                    expires_at: now.add(crate::timestamp::HOUR),
                     client_name: name.to_string(),
                     ..OpenedSession::default()
                 },

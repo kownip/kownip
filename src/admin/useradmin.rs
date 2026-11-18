@@ -11,9 +11,9 @@ use serde::{Deserialize, Serialize};
 
 use crate::accounts::access;
 use crate::accounts::users::{self, User};
-use crate::gotime::Timestamp;
 use crate::platform::api::{self, Failure, Query};
 use crate::server::{add, Level};
+use crate::timestamp::Timestamp;
 
 /// The page size a request gets when it names none.
 pub const DEFAULT_LIMIT: i64 = 50;

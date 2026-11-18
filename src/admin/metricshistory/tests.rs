@@ -11,8 +11,8 @@ use serde_json::Value;
 use super::http::{parse_query, Handler, StepQuery};
 use super::sampler::Sampler;
 use super::{tick_of, tick_time, CpuSource, Ring, Sample, CAPACITY, INTERVAL};
-use crate::gotime::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 use crate::platform::api::{Failure, Query};
+use crate::timestamp::{Duration, Timestamp, HOUR, MINUTE, SECOND};
 
 /// A sample time on the 10 s grid, `n` slots after the epoch's first hour.
 fn at(n: i64) -> Timestamp {

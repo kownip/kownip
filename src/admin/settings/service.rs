@@ -7,12 +7,12 @@ use std::pin::Pin;
 
 use serde_json::value::RawValue;
 
-use crate::gotime::Duration;
 use crate::platform::api::{self, Failure};
 use crate::platform::config::{
     self, resolve, Config, Resolved, Setting, SettingType, SettingValue, Source,
 };
 use crate::platform::logging::Level;
+use crate::timestamp::Duration;
 
 use super::workdir::{prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
 use super::Error;

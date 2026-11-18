@@ -116,7 +116,7 @@ pub(crate) async fn sign_in(env: &Env, username: &str, admin: bool) -> String {
     let session = env
         .app
         .users
-        .create_session(&user.id, crate::gotime::HOUR)
+        .create_session(&user.id, crate::timestamp::HOUR)
         .await
         .expect("session");
     session.token
@@ -594,7 +594,7 @@ async fn config_endpoint() {
     assert_eq!(status, 200, "{body}");
     assert_eq!(
         env.app.playback_link_ttl(),
-        crate::gotime::HOUR,
+        crate::timestamp::HOUR,
         "the playback ttl did not apply live"
     );
 

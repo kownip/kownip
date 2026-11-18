@@ -10,8 +10,8 @@ use http::HeaderMap;
 use tower::ServiceExt as _;
 
 use super::*;
-use crate::gotime::{Duration, Timestamp};
 use crate::platform::secrets::Secret;
+use crate::timestamp::{Duration, Timestamp};
 use crate::vodengine::{
     Error, MediaInfo, Result as VodResult, Target, Verdict, VodRequest, VodResponse,
 };

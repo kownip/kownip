@@ -12,7 +12,7 @@
 
 use std::sync::Arc;
 
-use crate::gotime::{Duration, Timestamp};
+use crate::timestamp::{Duration, Timestamp};
 
 use super::{PendingTask, Priority};
 

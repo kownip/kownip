@@ -9,8 +9,8 @@ pub mod series;
 pub mod store;
 pub mod thresholds;
 
-use crate::gotime::Timestamp;
 use crate::platform::db;
+use crate::timestamp::Timestamp;
 
 pub use resume::ResumeLookup;
 pub use store::Store;
