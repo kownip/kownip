@@ -2178,6 +2178,29 @@ async fn select_excluded_audio_never_falls_back_to_remux() {
     }
 }
 
+/// An HDR refusal names the video, not the audio codec the client also lacks.
+#[tokio::test]
+async fn select_hdr_refusal_message_names_the_video() {
+    let judge = vod_like(false, false);
+    let err = select(
+        &eac3_info(),
+        &audio_only_caps(),
+        &chromium_profile(),
+        Preferences::default(),
+        QUALITY_ORIGINAL,
+        0,
+        &judge,
+    )
+    .expect_err("cannot play");
+    let Error::CannotPlay(cannot) = err else {
+        panic!("err = {err:?}, want CannotPlay");
+    };
+    assert_eq!(
+        cannot.message,
+        "This file's video is HDR, and the server can't tone-map it to SDR for this client."
+    );
+}
+
 /// A client that lists E-AC-3 keeps the remux, and with the video excluded too
 /// the full transcode (which converts the audio) is still preferred.
 #[tokio::test]

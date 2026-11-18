@@ -639,7 +639,11 @@ pub fn select_with_defaults(
         cause: picker.last_err,
         message: String::new(),
     };
-    if excluded {
+    if hdr_refused(&cannot.reasons, video) {
+        // The engine refused the video itself, so naming the audio codec the
+        // client also lacks would point at the wrong problem.
+        cannot.message = HDR_REFUSED_MESSAGE.to_string();
+    } else if excluded {
         cannot.message = excluded_message(
             &info.tracks,
             video,
@@ -1307,6 +1311,20 @@ fn video_codec_fits(tracks: &[Track], video: i64, profile: &ClientProfile) -> bo
         }
     }
     true
+}
+
+/// The 422 message when the engine refused the selected HDR video because it
+/// has no working tone-map chain to convert it to SDR.
+const HDR_REFUSED_MESSAGE: &str =
+    "This file's video is HDR, and the server can't tone-map it to SDR for this client.";
+
+/// Whether the engine refused the selected video for want of a tone-map chain.
+fn hdr_refused(reasons: &[UnavailableTrack], video: i64) -> bool {
+    reasons.iter().any(|r| {
+        r.track_type == TRACK_VIDEO
+            && r.number == video
+            && r.reason == crate::vodengine::REASON_HDR_UNSUPPORTED
+    })
 }
 
 /// Says why a stream that the client cannot decode or show was refused rather

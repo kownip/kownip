@@ -2647,7 +2647,8 @@ async fn start_excluded_video_refused_is_cannot_play() {
     assert_eq!(env["error"]["code"], "cannot_play");
     assert_eq!(
         env["error"]["message"],
-        "This file's video hevc codec isn't supported by this client, and the server couldn't convert it."
+        // The fake engine refuses the video transcode as it does an HDR source.
+        "This file's video is HDR, and the server can't tone-map it to SDR for this client."
     );
 }
 
