@@ -440,7 +440,18 @@ impl App {
                 let built =
                     tokio::task::spawn_blocking(move || new_vod_engine(&engine_cfg, hooks)).await;
                 match built {
-                    Ok(Ok(engine)) => (engine, true),
+                    Ok(Ok((engine, transcode_off))) => {
+                        if let Some(reason) = transcode_off {
+                            log.warn(
+                                "transcoding disabled: the ffmpeg on PATH cannot run vod transcoding",
+                                &[
+                                    ("ffmpeg_path", cfg.ffmpeg_path.clone()),
+                                    ("reason", reason),
+                                ],
+                            );
+                        }
+                        (engine, true)
+                    }
                     Ok(Err(e)) => {
                         let _ = recorder.close().await;
                         database.close().await;
@@ -1137,7 +1148,17 @@ async fn ignore_unusable_work_dir(
 }
 
 /// Builds the real vod engine over the catalog, as Go's `newVodEngine` did.
-fn new_vod_engine(cfg: &Config, hooks: vodengine::Hooks) -> Result<Arc<dyn vodengine::Engine>> {
+///
+/// The second value is set when the engine came up with transcoding off
+/// because the ffmpeg moss found on PATH cannot run vod transcoding (a missing
+/// decoder, no libzimg, too old); it holds vod's reason. An ffmpeg the admin
+/// named with MOSS_FFMPEG_PATH is never second-guessed: if vod rejects it,
+/// that is the error. Hardware that is missing needs no such step, because
+/// vod's own probe and policy already send those streams to software.
+fn new_vod_engine(
+    cfg: &Config,
+    hooks: vodengine::Hooks,
+) -> Result<(Arc<dyn vodengine::Engine>, Option<String>)> {
     let index = vodengine::indexdb::open(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
     let dialect = if cfg.db_driver == "postgres" {
@@ -1148,28 +1169,38 @@ fn new_vod_engine(cfg: &Config, hooks: vodengine::Hooks) -> Result<Arc<dyn voden
     let locator = local::DbLocator::new(&cfg.db_driver, &cfg.db_dsn)
         .map_err(|e| format!("app: vod engine: {e}"))?;
     let source = Arc::new(local::new(Arc::new(locator))) as Arc<dyn vodengine::Source>;
-    let engine = vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
-        source,
-        segment_duration_ms: cfg.segment_duration_ms,
-        index_db: index,
-        index_dialect: dialect,
-        hooks,
-        transcode: vodengine::TranscodeOptions {
-            ffmpeg_path: cfg.ffmpeg_path.clone(),
-            work_dir: cfg.transcode_work_dir.clone(),
-            cache_bytes: cfg.transcode_cache_bytes,
-            max_concurrent: cfg.transcode_max_concurrent,
-            hw_accel: cfg.hw_accel.clone(),
-            hw_device: cfg.hw_accel_device.clone(),
-            hw_decode: cfg.hw_accel_decode.clone(),
-            hw_max_sessions: cfg.hw_accel_max_sessions,
-            hw_prefer: cfg.hw_accel_prefer.clone(),
-            ..vodengine::TranscodeOptions::default()
-        },
-        authorizer: None,
-    })
-    .map_err(|e| format!("app: vod engine: {}", e.message()))?;
-    Ok(Arc::new(engine))
+    let open = |ffmpeg_path: &str| {
+        vodengine::adapter::open_engine(vodengine::adapter::EngineOptions {
+            source: Arc::clone(&source),
+            segment_duration_ms: cfg.segment_duration_ms,
+            index_db: index.clone(),
+            index_dialect: dialect.clone(),
+            hooks: hooks.clone(),
+            transcode: vodengine::TranscodeOptions {
+                ffmpeg_path: ffmpeg_path.to_string(),
+                work_dir: cfg.transcode_work_dir.clone(),
+                cache_bytes: cfg.transcode_cache_bytes,
+                max_concurrent: cfg.transcode_max_concurrent,
+                hw_accel: cfg.hw_accel.clone(),
+                hw_device: cfg.hw_accel_device.clone(),
+                hw_decode: cfg.hw_accel_decode.clone(),
+                hw_max_sessions: cfg.hw_accel_max_sessions,
+                hw_prefer: cfg.hw_accel_prefer.clone(),
+                ..vodengine::TranscodeOptions::default()
+            },
+            authorizer: None,
+        })
+    };
+    match open(&cfg.ffmpeg_path) {
+        Ok(engine) => Ok((Arc::new(engine), None)),
+        Err(first) if !cfg.ffmpeg_path.is_empty() && !cfg.ffmpeg_explicit => {
+            // Retry with transcoding off. If that fails too the ffmpeg was not
+            // the problem, and the second error is the one worth reporting.
+            let engine = open("").map_err(|e| format!("app: vod engine: {}", e.message()))?;
+            Ok((Arc::new(engine), Some(first.message().to_string())))
+        }
+        Err(e) => Err(format!("app: vod engine: {}", e.message()).into()),
+    }
 }
 
 /// The one cleanup path for a failure after the engine exists.

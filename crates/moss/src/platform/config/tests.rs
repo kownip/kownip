@@ -192,6 +192,7 @@ fn load() {
                 session_idle: 45 * SECOND,
                 session_drop: 10 * MINUTE,
                 ffmpeg_path: "/usr/bin/ffmpeg".into(),
+                ffmpeg_explicit: true,
                 transcode_work_dir: "/var/cache/moss/transcode".into(),
                 transcode_cache_bytes: 4294967296,
                 transcode_max_concurrent: 2,

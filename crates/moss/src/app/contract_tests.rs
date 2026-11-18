@@ -359,13 +359,15 @@ async fn transcoding_off_by_default() {
     app.close().await.expect("close");
 }
 
-/// `TestNewFailsOnMissingFFmpeg`.
+/// `TestNewFailsOnMissingFFmpeg`: an ffmpeg the admin named with
+/// MOSS_FFMPEG_PATH must work, or moss refuses to start.
 #[tokio::test]
 async fn new_fails_on_missing_ffmpeg() {
     let dir = tempfile::tempdir().expect("temp dir");
     let data_dir = dir.path().join("data");
     let mut cfg = test_config(&data_dir);
     cfg.db_dsn = data_dir.join("moss.db").to_string_lossy().into_owned();
+    cfg.ffmpeg_explicit = true;
     cfg.ffmpeg_path = dir
         .path()
         .join("no-such-ffmpeg")
@@ -378,6 +380,96 @@ async fn new_fails_on_missing_ffmpeg() {
     assert!(
         error.to_string().to_lowercase().contains("ffmpeg"),
         "error = {error}, want it to name ffmpeg"
+    );
+}
+
+/// An ffmpeg moss found on its own that vod cannot use (here: missing) must
+/// not stop the server: it starts with transcoding off and serves remuxes.
+#[tokio::test]
+async fn new_falls_back_to_remux_when_discovered_ffmpeg_is_missing() {
+    let dir = tempfile::tempdir().expect("temp dir");
+    let data_dir = dir.path().join("data");
+    let mut cfg = test_config(&data_dir);
+    cfg.db_dsn = data_dir.join("moss.db").to_string_lossy().into_owned();
+    cfg.ffmpeg_explicit = false;
+    cfg.ffmpeg_path = dir
+        .path()
+        .join("no-such-ffmpeg")
+        .to_string_lossy()
+        .into_owned();
+    let app = App::new(cfg, Deps::default())
+        .await
+        .expect("a discovered ffmpeg vod cannot use stopped moss from starting");
+    assert!(
+        app.engine.capabilities().await.transcode.is_none(),
+        "transcoding stayed on with an unusable ffmpeg"
+    );
+    app.close().await.expect("close");
+}
+
+/// The same for an ffmpeg that exists but is not one vod can run (a stand-in
+/// for a build missing a decoder or a filter): moss starts, transcoding is
+/// off, and a remux is still playable.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_falls_back_to_remux_when_discovered_ffmpeg_is_unusable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = dir.path().join("ffmpeg");
+    std::fs::write(&fake, "#!/bin/sh\necho 'not a real ffmpeg' >&2\nexit 1\n").expect("write");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let data_dir = dir.path().join("data");
+    let mut cfg = test_config(&data_dir);
+    cfg.db_dsn = data_dir.join("moss.db").to_string_lossy().into_owned();
+    cfg.ffmpeg_explicit = false;
+    cfg.ffmpeg_path = fake.to_string_lossy().into_owned();
+    let app = App::new(cfg, Deps::default())
+        .await
+        .expect("a discovered ffmpeg vod cannot use stopped moss from starting");
+    assert!(
+        app.engine.capabilities().await.transcode.is_none(),
+        "transcoding stayed on with an unusable ffmpeg"
+    );
+
+    let remux = Target {
+        protocol: vodengine::PROTOCOL_HLS.to_string(),
+        packager: vodengine::PACKAGER_MPEGTS.to_string(),
+        ..Target::default()
+    };
+    let verdict = app
+        .engine
+        .can_serve(&probe_info("avc_aac.mp4"), &remux)
+        .await
+        .expect("can_serve");
+    assert!(
+        verdict.ok && verdict.mode == vodengine::MODE_REMUX,
+        "remux verdict {verdict:?}, want OK in remux mode"
+    );
+    app.close().await.expect("close");
+}
+
+/// The same unusable ffmpeg, named by the admin, still stops the start: only
+/// a guess moss made on its own is softened.
+#[cfg(unix)]
+#[tokio::test]
+async fn new_fails_when_named_ffmpeg_is_unusable() {
+    use std::os::unix::fs::PermissionsExt;
+
+    let dir = tempfile::tempdir().expect("temp dir");
+    let fake = dir.path().join("ffmpeg");
+    std::fs::write(&fake, "#!/bin/sh\nexit 1\n").expect("write");
+    std::fs::set_permissions(&fake, std::fs::Permissions::from_mode(0o755)).expect("chmod");
+
+    let data_dir = dir.path().join("data");
+    let mut cfg = test_config(&data_dir);
+    cfg.db_dsn = data_dir.join("moss.db").to_string_lossy().into_owned();
+    cfg.ffmpeg_explicit = true;
+    cfg.ffmpeg_path = fake.to_string_lossy().into_owned();
+    assert!(
+        App::new(cfg, Deps::default()).await.is_err(),
+        "New accepted an unusable ffmpeg the admin named"
     );
 }
 

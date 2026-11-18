@@ -158,6 +158,10 @@ pub struct Config {
     /// MOSS_FFMPEG_PATH. Unset, it is the ffmpeg on PATH. Empty means
     /// transcoding is disabled and every playback answer stays a remux.
     pub ffmpeg_path: String,
+    /// Whether MOSS_FFMPEG_PATH named a binary (set and not empty). An ffmpeg the admin named must work
+    /// or moss refuses to start; one moss found on PATH that vod cannot use
+    /// only turns transcoding off, so the server still serves remuxes.
+    pub ffmpeg_explicit: bool,
     /// MOSS_TRANSCODE_WORK_DIR; defaults to <data dir>/transcode.
     pub transcode_work_dir: String,
     /// MOSS_TRANSCODE_CACHE_BYTES. Zero means vod's default.
@@ -261,6 +265,7 @@ impl Default for Config {
             log_level: String::new(),
             segment_duration_ms: 0,
             ffmpeg_path: String::new(),
+            ffmpeg_explicit: false,
             transcode_work_dir: String::new(),
             transcode_cache_bytes: 0,
             transcode_max_concurrent: 0,
@@ -335,6 +340,7 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         db_dsn: env_str(env, "MOSS_DB_DSN", ""),
         log_level: env_str(env, "MOSS_LOG_LEVEL", "info").to_lowercase(),
         ffmpeg_path: default_ffmpeg(env),
+        ffmpeg_explicit: env.var("MOSS_FFMPEG_PATH").is_some_and(|v| !v.is_empty()),
         tmdb_base_url: env_str(env, "MOSS_TMDB_BASE_URL", ""),
         search_alias_languages: env_str(env, "MOSS_SEARCH_ALIAS_LANGUAGES", "en"),
         search_alias_countries: env_str(env, "MOSS_SEARCH_ALIAS_COUNTRIES", "US"),
