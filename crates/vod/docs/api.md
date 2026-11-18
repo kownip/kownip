@@ -1,3 +1,5 @@
+> **Historical.** Declarations here describe the removed Go package (git tag `go-final`). The Rust API is in `src/api`.
+
 # Public API — `github.com/kownip/vod`
 
 Status: **implemented (stage 8).** The declarations below match the compiled

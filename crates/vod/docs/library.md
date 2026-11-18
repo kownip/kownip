@@ -1,3 +1,5 @@
+> **Historical.** Written for the Go library, which was removed (git tag `go-final`). The concepts hold; the code samples are Go. The Rust API is in `src/api`.
+
 # Embedding vod in another Go program
 
 `github.com/kownip/vod` (package `vod`) is the supported library entry point.

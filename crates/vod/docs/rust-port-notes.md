@@ -1,3 +1,5 @@
+> **Historical.** Written while the Rust server was ported from Go. The Go code is gone (git tag `go-final`); crate layout and commands below predate the single-package layout. Read the code and `README.md` for the current state.
+
 # Rust port notes
 
 Written while porting; the parent decides on anything under "Decisions".

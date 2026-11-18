@@ -9,9 +9,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
 
-- [ ] **V4 Rewire consumers**: `vod-test` (`--vod-bin`, spawn mode via cargo),
-  `tests/player/run.sh`, `tests/real/run.sh`, `moss/src/app/mod.rs:240`
-  comment, README, AGENTS.md, CONTEXT.md, docs.
 - [ ] **V5 Tidy**: `benches/`, `examples/`, stale comments (`T9`, the `.ts`
   note in the Makefile).
 

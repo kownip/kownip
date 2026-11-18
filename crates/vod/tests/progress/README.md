@@ -22,7 +22,7 @@ python3 tests/progress.py --go-base http://127.0.0.1:8080 --update-baseline
 | `http` | meta | `verify_http.py --base <go> --json` (default reference flavour) | `--json` `passed`/`failed`/`skipped` |
 | `selftest` | meta | `bash tests/selftest/run.sh` (`REF_URL` pointed at `--ref-base`) | `selftest: passed P, failed F` |
 | `freshness` | meta | `check_freshness.py` | `OK - N file(s)` / `STALE: N file(s)` / `could not inspect` counts |
-| `gotests` | meta | `go test ./...` | `^ok` vs `^FAIL` package lines |
+| `gotests` | meta | `cargo test --locked` | `N passed` vs `N failed` lines |
 
 Fragility notes (stated, not hidden):
 

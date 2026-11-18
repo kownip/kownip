@@ -1,4 +1,4 @@
-# Test harness for the Go VOD server
+# Test harness for the vod server
 
 This directory is the quality gate for the port. It exists so that correctness
 is decided by evidence from the **reference implementation**, not by reading the
@@ -11,7 +11,7 @@ C source and hoping.
 | **Reference** | nginx + nginx-vod-module (the thing we are porting), built from `reference/nginx-vod-module` | `bash tests/run_reference.sh` | 28 pass / 0 fail / 4 documented skips |
 | **Reference + MKV** | The same, with Matroska input uncommented (`--build-arg ENABLE_MKV=1`) — the only oracle that reads `.mkv` | `REFERENCE_MKV=1 BASE=http://127.0.0.1:8002 bash tests/run_reference.sh` | 32 pass / 3 fail (all 3 are the MKV→fMP4 bug in finding 1b) |
 | **ffmpeg** | A second, independent implementation of the same job. Proves the *verifier* is correct before we point it at our own code, and gives a byte-level diff target later | `make -C tests check-oracle` | 33 pass / 0 fail |
-| **Self** (future) | The Go server, against the same corpus and the same checks | `bash tests/run_checks.sh http://localhost:8080` | not built yet |
+| **Self** (future) | The vod server, against the same corpus and the same checks | `bash tests/run_checks.sh http://localhost:8080` | not built yet |
 
 The reference container is deliberately *not* optional: tolerances tuned only
 against ffmpeg would encode ffmpeg's quirks as truth. Running both is what makes
@@ -211,12 +211,12 @@ other. They mattered more than the features that exposed them.
 2. **`rc=0` without a verdict was counted as a pass.** `verify_timing.py` exits 0
    both when it verified something and when it could extract no timing at all
    (WebM before H1, or a manifest whose segments 501). Both runners counted that
-   as green — measured on `dash vp9_opus.mp4`, where the Go server advertises WebM
+   as green — measured on `dash vp9_opus.mp4`, where vod advertises WebM
    it answers with 501. A case now passes only on an explicit `PASSED:` verdict;
    anything else is a visible skip carrying the tool's own reason, listed under
    "skipped (not passes)".
 3. **A skip cannot be exempted into a defect.** `KNOWN_REFERENCE_DEFECTS=1`
-   buckets the *reference's* defects. `ci-go` no longer sets it for the Go server:
+   buckets the *reference's* defects. `ci-server` does not set it for vod:
    our failures must stay failures.
 
 ## Findings from running against the reference
@@ -379,7 +379,7 @@ known, 0 failed**.
   `data_offset == moof_size + 8`) are implemented in the parsers but not yet
   wired into a `verify_structure.py` CLI.
 * **No differential byte-compare yet.** `stream_compare.py` equivalent
-  (`URL1` = reference, `URL2` = Go server) is the next tier; the plumbing
+  (`URL1` = reference, `URL2` = vod) is the next tier; the plumbing
   (same corpus, same config) is already in place.
 
 ## Harness addendum (verified 2026-10-16)
