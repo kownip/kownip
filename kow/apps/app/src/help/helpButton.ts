@@ -23,7 +23,19 @@ export function useHelpButton() {
     onError: (_err, _on, ctx) => { if (ctx?.before) client.setQueryData(KEY, ctx.before) },
     onSettled: () => client.invalidateQueries({ queryKey: KEY }),
   })
+  const saveTips = useMutation({
+    mutationFn: (shown: boolean) => saveAppearance({ keyboardTipsDisabled: !shown }),
+    onSuccess: (saved) => { client.setQueryData(KEY, saved) },
+    onSettled: () => client.invalidateQueries({ queryKey: KEY }),
+  })
   return {
+    tipsReady: doc.isSuccess,
+    tipsDisabled: doc.data?.keyboardTipsDisabled === true,
+    setTipsShown: saveTips.mutate,
+    savingTips: saveTips.isPending,
+    tipsFailed: saveTips.isError,
+    tipsLoadFailed: doc.isError,
+    retryTips: doc.refetch,
     ready: doc.isSuccess || doc.isError,
     shown: doc.data?.keyboardHelpButton !== false,
     failed: save.isError,

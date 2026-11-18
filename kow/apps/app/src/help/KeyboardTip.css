@@ -13,16 +13,18 @@
 .kb-keys > div { display: grid; grid-template-columns: 140px 1fr; align-items: center; gap: 12px; }
 .kb-keys dt { margin: 0; }
 .kb-keys dd { margin: 0; color: var(--muted); }
-.kb-keys kbd { display: inline-block; min-width: 24px; padding: 3px 8px; border: 1px solid var(--glass-edge); border-radius: 6px; font: 500 var(--fs-xs)/1 var(--font); color: var(--text); text-align: center; }
 
 /* The first poster's keyboard hint unfolds to the left of the help button and folds away again. */
-.kb-poster-hint { position: fixed; z-index: 39; right: calc(var(--pad) + 52px); bottom: var(--pad); height: 44px; display: flex; align-items: center; pointer-events: none; }
-.kb-poster-hint > span { display: block; padding: 10px 14px; border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-sm); white-space: nowrap; transform-origin: right center; animation: kb-poster-hint calc(var(--dur-loop) * 2.5) var(--ease-in-out) both; }
-.kb-poster-hint kbd { padding: 2px 6px; border: 1px solid var(--glass-line); border-radius: 6px; font: inherit; }
-.kb-poster-hint b { padding: 0 3px; color: var(--muted); font-weight: normal; }
+.kb-poster-hint { position: fixed; z-index: 39; right: calc(var(--pad) + 52px); bottom: var(--pad); display: flex; align-items: end; max-width: calc(100vw - 2 * var(--pad) - 52px); }
+.kb-poster-hint-content { display: block; padding: 10px 14px; border-radius: var(--radius-control); color: var(--text); font-size: var(--fs-sm); text-decoration: none; }
+a.kb-poster-hint-content:hover, a.kb-poster-hint-content:focus-visible { text-decoration: underline; }
+.kb-poster-hint-content b { padding: 0 3px; color: var(--muted); font-weight: normal; }
 .kb-poster-hint--standalone { right: var(--pad); gap: 8px; }
 .kb-poster-hint > i { display: grid; place-items: center; width: 44px; height: 44px; border-radius: 50%; color: var(--muted); }
 .kb-poster-hint > i svg { width: var(--icon); height: var(--icon); }
-@keyframes kb-poster-hint { 0%, 100% { opacity: 0; transform: scaleX(0); } 14%, 84% { opacity: 1; transform: scaleX(1); } }
 @media (max-width: 760px) { .kb-poster-hint { right: calc(var(--gap) + 52px); } .kb-poster-hint--standalone { right: var(--gap); } }
-@media (prefers-reduced-motion: reduce) { .kb-poster-hint > span { animation: none; } }
+
+/* A preview uses the live tip's position, above the Spotlight vignette. */
+.kb-preview-example { pointer-events: none; z-index: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft); }
+.kb-preview-example[data-visible="true"] { opacity: 1; }
+@media (prefers-reduced-motion: reduce) { .kb-preview-example { transition: none; } }

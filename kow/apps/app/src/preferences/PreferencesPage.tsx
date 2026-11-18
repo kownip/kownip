@@ -1,20 +1,22 @@
-import { useEffect, useState, type FormEvent, type ReactNode } from 'react'
-import { Navigate, useNavigate, useParams } from 'react-router'
+import { useState, type FormEvent, type ReactNode } from 'react'
+import { Navigate, useParams } from 'react-router'
 import {
-  AppearanceIcon, LibrariesIcon, LockIcon, Panel, PlayIcon, Switch, slideTo,
-  TextInput, changePassword, passwordProblem, passwordRefusal, useAuth, useToast, PASSWORD_HINT, type PasswordField,
+  AppearanceIcon, GearIcon, LibrariesIcon, LockIcon, Panel, PlayIcon, Switch,
+  TextInput, changePassword, passwordProblem, passwordRefusal, useToast, PASSWORD_HINT, type PasswordField,
   type PasswordRefusal,
 } from '@kow/shared'
 import { APPEARANCE, PLAYBACK } from './plan'
 import { PreferencesShell } from './PreferencesShell'
-import { SettingsTabs } from './SettingsTabs'
-import { loadAdmin } from '../adminChunk'
+import { SettingsSection, SettingsTabs } from './SettingsTabs'
+import { SettingPreview } from './SettingPreview'
+import { useHelpButton } from '../help/helpButton'
 import { MAX_PINNED_SHORTCUTS, shortcuts as mockShortcuts } from '../home/mock'
 import './Preferences.css'
 
 interface Section { key: string; label: string; short?: string; icon: ReactNode; wide?: boolean; body: () => ReactNode }
 
 const SECTIONS: Section[] = [
+  { key: 'general', label: 'General', icon: <GearIcon />, wide: true, body: () => <General /> },
   { key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, wide: true, body: () => <Appearance /> },
   { key: 'playback', label: 'Playback', icon: <PlayIcon />, wide: true, body: () => <Playback /> },
   { key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, body: () => <Shortcuts /> },
@@ -23,6 +25,28 @@ const SECTIONS: Section[] = [
 
 function Appearance() {
   return <SettingsTabs label="Appearance areas" tabs={APPEARANCE} />
+}
+
+function General() {
+  const help = useHelpButton()
+  return (
+    <SettingsSection standalone tab={{
+      id: 'keyboard-tips',
+      label: 'Keyboard tips',
+      about: 'Control the shortcut tips shown while you use the app.',
+      groups: [{ rows: [{
+        id: 'show-keyboard-tips',
+        name: 'Show keyboard tips',
+        desc: 'Show tips for keyboard shortcuts on all your devices.',
+        control: <div className="pf-tip-control">
+          <Switch label="Show keyboard tips" checked={!help.tipsDisabled} disabled={!help.tipsReady || help.savingTips} onChange={help.setTipsShown} />
+          <SettingPreview label="Preview keyboard tip" onClick={() => document.dispatchEvent(new Event('kow:preview-keyboard-tip'))} />
+          {help.tipsLoadFailed && <p className="pf-error" role="alert">Could not load this setting. <button type="button" onClick={() => void help.retryTips()}>Try again</button></p>}
+          {help.tipsFailed && <p className="pf-error" role="alert">Could not save that. Try again.</p>}
+        </div>,
+      }] }],
+    }} />
+  )
 }
 
 function Playback() {
@@ -92,29 +116,15 @@ function Security() {
   )
 }
 
-/** The signed-in person's own settings, in the same frame as the admin portal (header, rail, canvas) with only
+/** The signed-in person's own settings, in the same frame as the admin portal (header, side rail, canvas) with only
     their pages. Everything here is per user; what the server does is in the admin portal. */
 export function PreferencesPage() {
   const { section } = useParams()
-  const navigate = useNavigate()
-  const { state } = useAuth()
-  const isAdmin = state.status === 'signedIn' && state.user.is_admin
-  // Fetch the admin chunk while the page is idle, so the swipe into Administration never waits on the network.
-  useEffect(() => {
-    if (!isAdmin) return
-    const id = window.setTimeout(() => void loadAdmin().catch(() => undefined), 400)
-    return () => window.clearTimeout(id)
-  }, [isAdmin])
   const current = SECTIONS.find((s) => s.key === section)
-  if (!current) return <Navigate to={`/preferences/${SECTIONS[0]!.key}`} replace />
-  const admin = isAdmin
-  // Only an admin sees the way into the system configuration; it slides over, and the admin chunk is fetched first.
-  const openSystem = () => void slideTo(navigate, '/admin/dashboard', 'forward', loadAdmin)
+  if (!current) return <Navigate to="/preferences/appearance" replace />
   return (
     <PreferencesShell
       sections={SECTIONS.map((s) => ({ to: `/preferences/${s.key}`, label: s.label, short: s.short, icon: s.icon }))}
-      admin={admin}
-      openAdmin={openSystem}
     >
       <div className="pf-page" data-wide={current.wide || undefined}>
         <h1>{current.label}</h1>

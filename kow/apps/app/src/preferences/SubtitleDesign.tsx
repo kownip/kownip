@@ -155,7 +155,7 @@ export function PositionControl() {
     format={(v) => `${v}%`} onChange={(position) => setAccount({ position })} />
 }
 
-/** The editor's parts, picked from one sliding rail so only one group of fields shows at a time. */
+/** The editor's parts, picked from one sliding tab strip so only one group of fields shows at a time. */
 const PARTS = [
   { id: 'text', label: 'Text', controls: () => <><FontControl /><SizeControl /><ColorControl /><EdgeControl /></> },
   { id: 'edge', label: 'Edge', controls: () => <><EdgeSizeControl /><EdgeAngleControl /><EdgeColorControl /></> },

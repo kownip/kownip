@@ -1,23 +1,27 @@
 import type { ReactNode } from 'react'
 import { useNavigate } from 'react-router'
-import { AccountMenu, Backdrop, SettingsIcon, Shell, type ShellItem } from '@kow/shared'
+import { loadAdmin } from '../adminChunk'
+import { AccountMenu, Shell, originLabel, originPath, originTarget, goToOrigin, slideTo, useAuth, type ShellItem } from '@kow/shared'
 
-/** The preferences shell: Back to app, then Administration (an admin only, first so the way into the system
-    configuration is the most visible), then the preference sections. `openAdmin` slides over to the portal. */
-export function PreferencesShell({ sections, admin, openAdmin, children }: { sections: ShellItem[]; admin: boolean; openAdmin: () => void; children: ReactNode }) {
+/** The preferences shell: Back to app (the page you came from), then the preference sections. The way into the system pages is the account
+    menu's System item (an admin only). */
+export function PreferencesShell({ sections, children }: { sections: ShellItem[]; children: ReactNode }) {
   const navigate = useNavigate()
+  const { state } = useAuth()
+  const admin = state.status === 'signedIn' && state.user.is_admin
   return (
     <>
-      <Backdrop />
       <Shell
-        groups={[
-          ...(admin ? [[{ to: '/admin/dashboard', label: 'Administration', short: 'Admin', icon: <SettingsIcon />, onSelect: openAdmin }]] : []),
-          sections,
-        ]}
-        exit={{ href: '#/', label: 'Back to app' }}
+        groups={[sections]}
+        exit={{ href: `#${originPath()}`, label: originLabel(), onSelect: (source) => {
+          const target = originTarget()
+          if (source === 'keyboard') void goToOrigin(navigate, target)
+          else void slideTo(navigate, target, 'fade')
+        } }}
+        exitOnEscape
         brandHref="#/"
-        brandLabel="Back to app"
-        account={<AccountMenu onPreferences={() => navigate('/preferences')} onSettings={admin ? openAdmin : undefined} />}
+        brandLabel={originLabel()}
+        account={<AccountMenu navigate={(to) => void slideTo(navigate, to, 'fade')} onSettings={admin ? () => void slideTo(navigate, '/admin/dashboard', 'forward', loadAdmin) : undefined} />}
       >
         {children}
       </Shell>

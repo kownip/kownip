@@ -1,11 +1,18 @@
-import { Fragment } from 'react'
-import './KeyboardHelp.css'
+import { KeyboardShortcut } from '@kow/shared'
+import './KeyboardTip.css'
 
 /** Every keyboard shortcut of the client, as [keys, what it does]. */
 export const KEYS: [string, string][] = [
   ['?', 'Show all keyboard shortcuts'],
+  ['L', 'Open Library from a shell page'],
+  ['H', 'Go Home from a shell page'],
+  [',', 'Open preferences'],
+  ['G then H', 'Go home'],
+  ['G then L', 'Go to libraries'],
+  ['G then 1–9', 'Open a numbered side rail item'],
+  ['G then ,', 'Go to preferences'],
   ['/', 'Search (on Home and in the admin portal)'],
-  ['Esc', 'Close a menu, a search or this list'],
+  ['Esc', 'Close a menu, a search or this list; go back from the app shell, preferences or system'],
   ['← →', 'Move along the main navigation'],
   ['↑ ↓', 'Move through a menu'],
   ['Home End', 'Jump to the first or last menu item'],
@@ -25,7 +32,7 @@ export function KeyList({ keys = KEYS }: { keys?: [string, string][] }) {
   return (
     <dl className="kb-keys">
       {keys.map(([key, what]) => (
-        <div key={`${key}:${what}`}><dt>{key.split(' / ').map((part, index) => <Fragment key={part}>{index > 0 && ' / '}<kbd>{part}</kbd></Fragment>)}</dt><dd>{what}</dd></div>
+        <div key={`${key}:${what}`}><dt><KeyboardShortcut keys={key} /></dt><dd>{what}</dd></div>
       ))}
     </dl>
   )

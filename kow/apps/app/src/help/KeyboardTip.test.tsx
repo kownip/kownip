@@ -3,10 +3,11 @@ import { act, cleanup, fireEvent, render, screen, waitFor } from '@testing-libra
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { Link, MemoryRouter } from 'react-router'
 import { AuthProvider } from '@kow/shared'
-import { KeyboardHelp } from './KeyboardHelp'
+import { KeyboardTip } from './KeyboardTip'
 
 afterEach(() => {
   cleanup()
+  localStorage.clear()
   vi.unstubAllGlobals()
 })
 
@@ -14,7 +15,7 @@ const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200
 
 /** The help on a signed-in page, with the viewer's appearance document on a stand-in moss (`stored` is what it holds;
     null is nothing saved yet). The puts it receives are collected. */
-function help(stored: object | null, at = '/') {
+function help(stored: object | null, at = '/', isAdmin = false) {
   const puts: unknown[] = []
   let held = stored
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL, init?: RequestInit) => {
@@ -22,7 +23,7 @@ function help(stored: object | null, at = '/') {
       if (init?.method === 'PUT') { const body = JSON.parse(String(init.body)); puts.push(body); held = body.value; return json({}) }
       return held ? json({ key: 'appearance', value: held }) : new Response(JSON.stringify({ error: { code: 'no_preference', message: 'none' } }), { status: 404 })
     }
-    return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false })
+    return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: isAdmin })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
   render(
@@ -32,7 +33,7 @@ function help(stored: object | null, at = '/') {
           <input aria-label="elsewhere" />
           <Link to="/title/t1">Open title</Link>
           <Link to="/">Go home</Link>
-          <KeyboardHelp />
+          <KeyboardTip />
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
@@ -45,64 +46,47 @@ test('the round button opens the list of shortcuts', async () => {
   fireEvent.click(await screen.findByRole('button', { name: 'Keyboard shortcuts' }))
   const dialog = await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })
   expect(dialog).toHaveTextContent('Show all keyboard shortcuts')
+  expect(dialog).toHaveTextContent('Open preferences')
+  expect(dialog).not.toHaveTextContent('Open system')
 })
 
-test('the poster hint unfolds beside the help button and expires', async () => {
+test('the shortcut preview includes system for admins', async () => {
+  help(null, '/', true)
+  fireEvent.click(await screen.findByRole('button', { name: 'Keyboard shortcuts' }))
+  expect(await screen.findByRole('dialog', { name: 'Keyboard shortcuts' })).toHaveTextContent('Open system')
+})
+
+test('the tip links to General preferences and is shown once per browser', async () => {
   help(null)
   await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  vi.useFakeTimers()
-  try {
-    act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
-    expect(screen.getByRole('status')).toHaveTextContent('Space opens the title · Enter plays')
-    act(() => { vi.advanceTimersByTime(2000) })
-    act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
-    act(() => { vi.advanceTimersByTime(2000) })
-    expect(screen.getByRole('status')).toBeInTheDocument()
-    act(() => { vi.advanceTimersByTime(750) })
-    expect(screen.queryByRole('status')).toBeNull()
-  } finally { vi.useRealTimers() }
-})
-
-test('the episode hint uses the same expanding help and dismisses when leaving', async () => {
-  help(null, '/title/t1')
-  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'episode' })) })
-  expect(screen.getByRole('status')).toHaveTextContent('Enter plays')
-  expect(screen.getByRole('status')).toHaveTextContent('Space expands text')
   act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
   expect(screen.getByRole('status')).toHaveTextContent('Space opens the title · Enter plays')
-  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: false })) })
+  expect(screen.getByRole('link', { name: /Keyboard tip/ })).toHaveAttribute('href', '/preferences/general')
+  expect(localStorage.getItem('kow.keyboardTip.seen.u2.poster')).toBe('1')
+  cleanup()
+  help(null)
+  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
+  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
   expect(screen.queryByRole('status')).toBeNull()
 })
 
-test('leaving a hint cancels its timer before a new hint starts', async () => {
-  help(null)
+test('the account preference suppresses tips even in a new browser', async () => {
+  help({ version: 1, keyboardTipsDisabled: true })
   await screen.findByRole('button', { name: 'Keyboard shortcuts' })
-  vi.useFakeTimers()
-  try {
-    act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
-    act(() => { vi.advanceTimersByTime(1000) })
-    act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: false })) })
-    expect(screen.queryByRole('status')).toBeNull()
-    act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
-    act(() => { vi.advanceTimersByTime(1750) })
-    expect(screen.getByRole('status')).toBeInTheDocument()
-    act(() => { vi.advanceTimersByTime(1000) })
-    expect(screen.queryByRole('status')).toBeNull()
-  } finally { vi.useRealTimers() }
+  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'episode' })) })
+  expect(screen.queryByRole('status')).toBeNull()
 })
 
-test('changing pages dismisses the previous hint in both directions', async () => {
+test('another browser can show a tip that was not disabled', async () => {
+  help(null)
+  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
+  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
+  cleanup()
+  localStorage.clear()
   help(null)
   await screen.findByRole('button', { name: 'Keyboard shortcuts' })
   act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: true })) })
   expect(screen.getByRole('status')).toHaveTextContent('Space opens the title')
-  fireEvent.click(screen.getByRole('link', { name: 'Open title' }))
-  expect(screen.queryByRole('status')).toBeNull()
-  act(() => { document.dispatchEvent(new CustomEvent('kow:poster-hint', { detail: 'episode' })) })
-  expect(screen.getByRole('status')).toHaveTextContent('Enter plays')
-  fireEvent.click(screen.getByRole('link', { name: 'Go home' }))
-  expect(screen.queryByRole('status')).toBeNull()
 })
 
 test('the ? key opens it, and closes it again, but is only a character while typing', async () => {
@@ -145,4 +129,42 @@ test('it is left off the sign-in page, the admin portal and the player', async (
     expect(screen.queryByRole('dialog')).toBeNull()
     cleanup()
   }
+})
+
+
+test('the spotlight previews a tip even when the help button and tips are disabled', async () => {
+  help({ version: 1, keyboardHelpButton: false, keyboardTipsDisabled: true })
+  await waitFor(() => {
+    fireEvent.keyDown(document.body, { key: '?' })
+    expect(screen.getByRole('dialog', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
+  })
+  fireEvent.keyDown(document.body, { key: '?' })
+  await waitFor(() => expect(screen.queryByRole('dialog', { name: 'Keyboard shortcuts' })).toBeNull())
+  act(() => { document.dispatchEvent(new Event('kow:preview-keyboard-tip')) })
+  const spotlight = screen.getByRole('dialog', { name: 'Keyboard tip preview' })
+  expect(spotlight).toHaveTextContent('Space opens the title')
+  expect(spotlight.querySelector('.spot-ring')).toBeNull()
+  expect(spotlight.querySelector('.spot-card')).toHaveAttribute('data-static')
+  expect(spotlight.querySelector('.kb-poster-hint .kb-poster-hint-content')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'Keyboard shortcuts' })).toBeInTheDocument()
+  fireEvent.click(screen.getByRole('button', { name: 'Got it' }))
+  expect(screen.queryByRole('dialog', { name: 'Keyboard tip preview' })).toBeNull()
+  expect(screen.queryByRole('button', { name: 'Keyboard shortcuts' })).toBeNull()
+  expect(localStorage.getItem('kow.keyboardTip.seen.u2.poster')).toBeNull()
+})
+
+
+test('the example waits for the spotlight, then disappears after a short hold', async () => {
+  help(null)
+  await screen.findByRole('button', { name: 'Keyboard shortcuts' })
+  vi.useFakeTimers()
+  try {
+    act(() => { document.dispatchEvent(new Event('kow:preview-keyboard-tip')) })
+    const example = screen.getByRole('dialog', { name: 'Keyboard tip preview' }).querySelector('.kb-preview-example')!
+    expect(example).toHaveAttribute('data-visible', 'false')
+    act(() => { vi.advanceTimersByTime(380) })
+    expect(example).toHaveAttribute('data-visible', 'true')
+    act(() => { vi.advanceTimersByTime(2500) })
+    expect(example).toHaveAttribute('data-visible', 'false')
+  } finally { vi.useRealTimers() }
 })

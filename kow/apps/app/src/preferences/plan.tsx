@@ -19,7 +19,7 @@ export interface Group { title?: string; rows: Row[] }
 /** `lead` sits above the groups and stays in view; `Provider` wraps lead and groups so they can share state. */
 export interface Tab {
   id: string; label: string; about: string; groups: Group[]; lead?: ReactNode; Provider?: ComponentType<{ children: ReactNode }>
-  /** A tab with `sub` has no settings of its own: choosing it opens a second slider in the rail, one tab per sub. */
+  /** A tab with `sub` has no settings of its own: choosing it opens a second slider in the tab strip, one tab per sub. */
   sub?: Tab[]
 }
 
@@ -44,7 +44,7 @@ export const APPEARANCE: Tab[] = [
           {
             rows: [
               choice('density', 'Density', 'How tightly rows, menus and lists are spaced.', ['Compact', 'Comfortable', 'Spacious'], 'Comfortable'),
-              choice('sidebar', 'Sidebar', 'Whether the left rail stays open.', ['Expanded', 'Collapsed', 'Auto-hide']),
+              choice('sidebar', 'Sidebar', 'Whether the side rail stays open.', ['Expanded', 'Collapsed', 'Auto-hide']),
               choice('nav', 'Navigation position', 'Where the main navigation lives.', ['Side', 'Top']),
               choice('width', 'Content width', 'How wide pages are allowed to grow on large screens.', ['Narrow', 'Wide', 'Full'], 'Wide'),
               toggle('sticky', 'Sticky header', 'Keep the header in view while you scroll.', true),
@@ -166,7 +166,7 @@ export const APPEARANCE: Tab[] = [
   },
 ]
 
-/** The player's own settings. They are not appearance, so they get their own page in the left rail. */
+/** The player's own settings. They are not appearance, so they get their own page in the side rail. */
 export const PLAYBACK: Tab[] = [
   {
     id: 'video',

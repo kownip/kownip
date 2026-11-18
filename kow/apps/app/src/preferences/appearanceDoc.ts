@@ -6,6 +6,8 @@ export type AppearanceDoc = {
   version: number
   /** Whether the floating `?` button (keyboard shortcuts) is shown. Absent means shown. */
   keyboardHelpButton?: boolean
+  /** Disable contextual keyboard tips on all devices. Absent means enabled. */
+  keyboardTipsDisabled?: boolean
   [key: string]: unknown
 }
 

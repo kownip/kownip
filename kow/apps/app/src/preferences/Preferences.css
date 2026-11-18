@@ -73,8 +73,8 @@
 .pf-design-controls .kow-segmented { flex-wrap: wrap; max-width: 100%; }
 .pf-design-controls .kow-segmented span { white-space: nowrap; }
 
-/* The editor (the rail and the fields under Custom) sits inset from the Style dropdown, so it reads as nested under it.
-   The rail fills the editor's width, its parts sharing it equally. */
+/* The editor (the tab strip and the fields under Custom) sits inset from the Style dropdown, so it reads as nested under it.
+   The tab strip fills the editor's width, its parts sharing it equally. */
 .pf-editor { display: grid; gap: 22px; min-width: 0; padding-inline: 6px; }
 .pf-editor > .kow-segmented { display: flex; width: 100%; }
 .pf-editor > .kow-segmented label { flex: 1 1 0; }
@@ -87,23 +87,30 @@
 @container (min-width: 760px) { .pf-preview-panel .pf-design-body { grid-template-columns: minmax(0, 1fr) 360px; } }
 .pf-preview-panel .pf-design-stage { top: 0; }
 
-/* The rail: the main tabs, and after a divider a second slider for the open tab's sub tabs. It widens to make room
+/* The tab strip: the main tabs, and after a divider a second slider for the open tab's sub tabs. It widens to make room
    (the sub part grows from nothing) and is only clipped while it moves, so the scrub lens is not cut off at rest. */
-.pf-rail { display: flex; width: max-content; max-width: 100%; border-radius: 999px; }
-.pf-rail-sub { display: grid; grid-template-columns: 0fr; min-width: 0; overflow: hidden; transition: grid-template-columns var(--dur-slow) var(--ease-in-out); }
-.pf-rail[data-open] .pf-rail-sub { grid-template-columns: 1fr; }
-.pf-rail[data-settled] .pf-rail-sub { overflow: visible; }
-.pf-rail-sub-in { display: flex; align-items: center; min-width: 0; }
-.pf-rail-div { flex: none; align-self: stretch; width: 1px; margin: 12px 4px; background: var(--mat-control-edge); }
-.pf-rail .kow-tabs { min-width: 0; }
+.pf-tab-strip { display: flex; width: max-content; max-width: 100%; border-radius: 999px; }
+.pf-tab-strip-sub { display: grid; grid-template-columns: 0fr; min-width: 0; overflow: hidden; transition: grid-template-columns var(--dur-slow) var(--ease-in-out); }
+.pf-tab-strip[data-open] .pf-tab-strip-sub { grid-template-columns: 1fr; }
+.pf-tab-strip[data-settled] .pf-tab-strip-sub { overflow: visible; }
+.pf-tab-strip-sub-in { display: flex; align-items: center; min-width: 0; }
+.pf-tab-strip-div { flex: none; align-self: stretch; width: 1px; margin: 12px 4px; background: var(--mat-control-edge); }
+.pf-tab-strip .kow-tabs { min-width: 0; }
 @media (max-width: 860px) {
-  .pf-rail { width: 100%; }
-  .pf-rail-sub { flex: 1 1 0; }
-  .pf-rail > .kow-tabs { width: auto; flex: none; }
-  .pf-rail .pf-rail-sub .kow-tabs { width: auto; flex: 1 1 0; }
+  .pf-tab-strip { width: 100%; }
+  .pf-tab-strip-sub { flex: 1 1 0; }
+  .pf-tab-strip > .kow-tabs { width: auto; flex: none; }
+  .pf-tab-strip .pf-tab-strip-sub .kow-tabs { width: auto; flex: 1 1 0; }
 }
-@media (prefers-reduced-motion: reduce) { .pf-rail-sub { transition: none; overflow: visible; } }
+@media (prefers-reduced-motion: reduce) { .pf-tab-strip-sub { transition: none; overflow: visible; } }
 
 /* The body fades out and back in when the page changes (see SettingsTabs). Leaving is quicker and quieter than arriving. */
 .pf-fade { transition: opacity var(--dur-base) var(--ease-out), translate var(--dur-base) var(--ease-out); }
 .pf-fade[data-leaving] { opacity: 0; translate: 0 4px; transition-duration: var(--dur-fast); transition-timing-function: var(--ease-soft); }
+
+.pf-tip-control { display: flex; flex-wrap: wrap; align-items: center; gap: 12px; }
+.pf-tip-control .pf-error { flex-basis: 100%; }
+.pf-tip-preview { width: 36px; height: 36px; display: grid; place-items: center; transition: scale var(--dur-fast) var(--ease-out); }
+.pf-tip-preview:active { scale: .94; }
+@media (prefers-reduced-motion: reduce) { .pf-tip-preview { transition: none; } .pf-tip-preview:active { scale: 1; } }
+.pf-tip-preview svg { width: var(--icon); height: var(--icon); }
