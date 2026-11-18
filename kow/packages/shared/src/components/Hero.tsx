@@ -122,6 +122,14 @@ function useArtInk(art: string, copy: RefObject<HTMLElement | null>) {
     extension that gives the copy a quieter background. */
 export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, still, onNext, onPrevious, nextLabel, previousLabel, slide, carouselPrevious, carouselNext, stop, children }: HeroProps) {
   const copy = useRef<HTMLDivElement>(null)
+  const previousArt = useRef({ art, hue })
+  const [outgoingArt, setOutgoingArt] = useState<{ art: string; hue: number }>()
+  useLayoutEffect(() => {
+    if (previousArt.current.art !== art) {
+      setOutgoingArt(previousArt.current)
+      previousArt.current = { art, hue }
+    }
+  }, [art, hue])
   useArtInk(art, copy)
   const fill = useRef<HTMLDivElement>(null)
   useLayoutEffect(() => {
@@ -152,6 +160,7 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
   return (
     <section ref={sectionRef} className="hero" tabIndex={-1} data-material="tile" style={{ '--foot': `${foot}px`, viewTransitionName: transitionName } as CSSProperties} aria-label={label}>
       <div ref={fill} className={`hero-fill${still ? ' is-still' : ''}`} style={{ '--hh': hue } as CSSProperties}>
+        <div className="hero-art hero-wide-blur" style={{ background: art, backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} aria-hidden="true" />
         <div className="hero-art hero-blur"><div className="hero-edge-frame"><div className="hero-edge" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'left center', backgroundRepeat: 'no-repeat' }} /></div></div>
         <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
         <div className="hero-deep hero-deep-1" aria-hidden="true">
@@ -163,6 +172,11 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
           <div className="hero-art hero-picture" style={{ background: art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
         </div>
         <div className="hero-scrim" />
+        {outgoingArt && <div key={art} className="hero-outgoing" aria-hidden="true" style={{ '--hh': outgoingArt.hue } as CSSProperties}>
+          <div className="hero-art hero-wide-blur" style={{ background: outgoingArt.art, backgroundSize: '115% 100%', backgroundPosition: '35% center', backgroundRepeat: 'no-repeat' }} />
+          <div className="hero-art hero-picture" style={{ background: outgoingArt.art, backgroundSize: 'auto 100%', backgroundPosition: 'right center', backgroundRepeat: 'no-repeat' }} />
+          <div className="hero-scrim" />
+        </div>}
       </div>
       {top && <div className="hero-top">{top}</div>}
       {stop && <button type="button" className="hero-stop" aria-label={stop.label} aria-expanded={stop.expanded} onClick={stop.onToggle} />}
