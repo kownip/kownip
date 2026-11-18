@@ -1,7 +1,7 @@
 import { Route, Routes } from 'react-router'
 import { RequireAuth } from '@kow/shared'
 import { useAdminRoot } from './adminRoot'
-import { AdminShell } from './components/AdminShell'
+import { SystemShell } from './components/SystemShell'
 import { Dashboard } from './pages/Dashboard'
 import { Jobs } from './pages/Jobs'
 import { JobPage } from './pages/JobPage'
@@ -26,7 +26,7 @@ const PLACEHOLDERS: [path: string, title: string][] = [
 export function AdminPages() {
   return (
     <Routes>
-      <Route element={<AdminShell />}>
+      <Route element={<SystemShell />}>
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="libraries" element={<Libraries />} />

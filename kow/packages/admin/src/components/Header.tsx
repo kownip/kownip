@@ -1,5 +1,5 @@
 import { useEffect, useRef, useState, type ReactNode } from 'react'
-import { CloseIcon, SearchIcon } from '@kow/shared'
+import { CloseIcon, Keycap, SearchIcon } from '@kow/shared'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { AdminSearchResults } from './AdminSearchResults'
 import './Header.css'
@@ -66,10 +66,10 @@ export function useHeaderSearch(): { middle: ReactNode; actions: ReactNode; sear
                 if (!query) setSearching(false)
               }}
               onKeyDown={(e) => {
-                if (e.key === 'Escape') input.current?.blur()
+                if (e.key === 'Escape') { e.preventDefault(); input.current?.blur() }
               }}
             />
-            <kbd aria-hidden="true">/</kbd>
+            <Keycap aria-hidden="true">/</Keycap>
             <button
               type="button"
               className="hs-close"

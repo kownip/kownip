@@ -28,7 +28,7 @@ export function ToolDivider() {
   return <span className="tool-divider" aria-hidden="true" />
 }
 
-/** The rail's quiet tooltip, placed below the icon: visible on hover and keyboard focus only. */
+/** The side rail's quiet tooltip, placed below the icon: visible on hover and keyboard focus only. */
 export function Tip({ children, end = false }: { children: ReactNode; end?: boolean }) {
   return (
     <span className={`tip${end ? ' tip-end' : ''}`} aria-hidden="true" data-material="tip">

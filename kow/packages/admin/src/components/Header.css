@@ -7,7 +7,7 @@
 .hs-field input::placeholder { color: var(--muted); opacity: 1; }
 .hs-field input::-webkit-search-cancel-button { -webkit-appearance: none; display: none; }
 .hs-field input:focus-visible { border-color: var(--glass-edge); background: var(--mat-chrome-live, rgba(255, 255, 255, 0.14)) var(--mat-chrome-solid, var(--glass-fallback)); }
-.hs-field kbd { position: absolute; right: 12px; top: 11px; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--glass-edge); border-radius: 6px; font: 500 12px/1 var(--font); color: var(--muted); pointer-events: none; }
+.hs-field kbd { position: absolute; right: 12px; top: 50%; translate: 0 -50%; pointer-events: none; }
 .hs-field input:focus ~ kbd { display: none; }
 .hs-close { display: none; }
 .search-toggle { display: none; }

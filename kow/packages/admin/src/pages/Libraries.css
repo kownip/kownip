@@ -1,6 +1,6 @@
 :where(html[data-app="admin"]) {
 /* The libraries screen, ported from design/library-glass/glass.css and scoped under .list-page so it
-   cannot touch the dashboard. Shell pieces (header, rail, menus, toast) live in components/. */
+   cannot touch the dashboard. Shell pieces (header, side rail, menus, toast) live in components/. */
 .list-page .btn.text { border: 0; background: none; color: #fff; text-decoration: underline; text-underline-offset: 3px; padding: 0 4px; height: auto; }
 .list-page .btn.text:hover { background: none; }
 .list-page .panel h2 { margin: 0; }

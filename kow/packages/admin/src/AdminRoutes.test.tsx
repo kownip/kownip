@@ -29,23 +29,23 @@ afterEach(() => {
   vi.unstubAllGlobals()
 })
 
-test('the rail starts expanded; the toggle collapses it, expands it again, and persists the choice', () => {
+test('the side rail starts expanded; the toggle collapses it, expands it again, and persists the choice', () => {
   renderAt('/libraries')
   const app = document.querySelector('.app') as HTMLElement
   const toggle = screen.getByRole('button', { name: 'Collapse sidebar' })
-  expect(app).toHaveAttribute('data-rail', 'open')
+  expect(app).toHaveAttribute('data-side-rail', 'open')
   expect(toggle).toHaveAttribute('aria-expanded', 'true')
   expect(within(toggle).getByText('Collapse')).toHaveClass('hint')
   expect(toggle.querySelector('.tip')).toBeNull()
   expect(toggle.querySelector('.lbl')).toBeNull()
   fireEvent.click(toggle)
   expect(localStorage.getItem('kow.rail')).toBe('closed')
-  expect(app).toHaveAttribute('data-rail', 'closed')
+  expect(app).toHaveAttribute('data-side-rail', 'closed')
   expect(toggle).toHaveAttribute('aria-expanded', 'false')
   expect(within(toggle).getByText('Expand sidebar')).toHaveClass('tip')
   fireEvent.click(toggle)
   expect(localStorage.getItem('kow.rail')).toBe('open')
-  expect(app).toHaveAttribute('data-rail', 'open')
+  expect(app).toHaveAttribute('data-side-rail', 'open')
 })
 
 test('sidebar starts collapsed when the saved choice is closed', () => {
@@ -54,12 +54,12 @@ test('sidebar starts collapsed when the saved choice is closed', () => {
   expect(screen.getByRole('button', { name: 'Collapse sidebar' })).toHaveAttribute('aria-expanded', 'false')
 })
 
-test('hovering the rail does not widen it', () => {
+test('hovering the side rail does not widen it', () => {
   localStorage.setItem('kow.rail', 'closed')
   renderAt('/libraries')
   const app = document.querySelector('.app') as HTMLElement
   fireEvent.pointerEnter(screen.getByRole('navigation', { name: 'Main' }), { pointerType: 'mouse' })
-  expect(app).toHaveAttribute('data-rail', 'closed')
+  expect(app).toHaveAttribute('data-side-rail', 'closed')
 })
 
 test('Actions menu: ArrowDown opens and focuses, arrows move, Escape returns focus', () => {
@@ -155,8 +155,8 @@ test('a page reached through More keeps More current in the tab bar, a tab page 
   expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'More' })).not.toHaveAttribute('aria-current')
 })
 
-test('the rail starts with a way back to Preferences, not to the app', () => {
+test('the side rail starts with a way back to where you came from', () => {
   renderAt('/libraries')
   const nav = screen.getByRole('navigation', { name: 'Main' })
-  expect(within(nav).getByRole('link', { name: 'Back to Preferences' })).toHaveAttribute('href', '#/preferences')
+  expect(within(nav).getByRole('link', { name: 'Back to Home' })).toHaveAttribute('href', '#/')
 })

@@ -6,8 +6,8 @@ export interface NavItem {
   to: string
 }
 
-/** Every destination, in the groups the desktop rail separates with a divider. A new page is added
-    here once: it appears in the rail and on the phone's More screen without touching the tab bar. */
+/** Every destination, in the groups the desktop side rail separates with a divider. A new page is added
+    here once: it appears in the side rail and on the phone's More screen without touching the tab bar. */
 export const NAV_GROUPS: NavItem[][] = [
   [
     { icon: 'dashboard', label: 'Dashboard', to: '/dashboard' },

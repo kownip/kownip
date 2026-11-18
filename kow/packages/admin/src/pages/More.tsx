@@ -5,7 +5,7 @@ import { NAV_GROUPS } from '../components/navItems'
 import './More.css'
 import './pages.css'
 
-/** The phone's full destination list: every page, grouped as in the desktop rail, as plain full-width
+/** The phone's full destination list: every page, grouped as in the desktop side rail, as plain full-width
     rows with no panes. The tab bar only has room for the primary few, so this screen is what scales
     as pages are added. */
 export function More() {

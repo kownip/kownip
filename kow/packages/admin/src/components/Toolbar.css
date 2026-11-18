@@ -40,7 +40,7 @@
 .toolbar .icon-btn.on { color: #fff; }
 .toolbar .icon-btn.on::after { content: ""; position: absolute; top: 5px; right: 5px; width: 6px; height: 6px; border-radius: 50%; background: var(--accent); }
 
-/* Tooltips: the rail's quiet label, below the icon and centred. The tip is absolutely positioned and
+/* Tooltips: the side rail's quiet label, below the icon and centred. The tip is absolutely positioned and
    never part of the row, so hover and focus cannot move the controls. The right-most controls align
    their tip to the right edge, so a long label stays inside the viewport. */
 .toolbar .tip {
