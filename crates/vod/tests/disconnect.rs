@@ -64,22 +64,6 @@ fn corpus_dir() -> Option<PathBuf> {
         .find(|dir| dir.join("avc_aac.mp4").is_file())
 }
 
-fn module_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    (root.join("go.mod").is_file() && root.join("cmd/vod/main.go").is_file())
-        .then(|| root.to_path_buf())
-}
-
-fn go_toolchain() -> bool {
-    Command::new("go")
-        .arg("version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
-}
-
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -332,7 +316,6 @@ fn body_bytes(response: &[u8]) -> Vec<u8> {
 struct Outcome {
     half_head: String,
     half_body: Vec<u8>,
-    half_elapsed: Duration,
     alive: String,
     /// Only the rows for this test's own requests.
     lines: Vec<RequestRow>,
@@ -408,7 +391,6 @@ fn exercise(server: &Server) -> Outcome {
     Outcome {
         half_head: normalized_head(&response),
         half_body: body_bytes(&response),
-        half_elapsed,
         alive,
         lines: server.own_requests(),
         rows: server.requests().rows().to_vec(),
@@ -416,27 +398,9 @@ fn exercise(server: &Server) -> Outcome {
     }
 }
 
-fn build_go_oracle(root: &Path, dir: &Path) -> PathBuf {
-    let binary = dir.join("vod-go");
-    let output = Command::new("go")
-        .args(["build", "-o"])
-        .arg(&binary)
-        .arg("./cmd/vod")
-        .current_dir(root)
-        .output()
-        .expect("run go build");
-    assert!(
-        output.status.success(),
-        "go build ./cmd/vod failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    binary
-}
-
 #[test]
 fn a_disconnected_transcode_request_is_released_without_a_response() {
-    // Two server binaries (and, when the checkout can build it, the Go oracle):
-    // hold one of the shared child-process slots for the whole test.
+    // Holds one of the shared child-process slots for the whole test.
     let _slot = vod::test_support::child_slot();
     let Some(corpus) = corpus_dir() else {
         eprintln!("skipping: corpus not built");
@@ -470,40 +434,5 @@ fn a_disconnected_transcode_request_is_released_without_a_response() {
     assert_eq!(
         rust_outcome.starts, 1,
         "the run keeps going: a stopped run would restart ffmpeg"
-    );
-
-    // The Go oracle, when this checkout can build it.
-    let Some(root) = module_root() else {
-        eprintln!("Go sources are not here; the Go half of the comparison was skipped");
-        return;
-    };
-    if !go_toolchain() {
-        eprintln!("no Go toolchain; the Go half of the comparison was skipped");
-        return;
-    }
-    let go_binary = build_go_oracle(&root, work.path());
-    let go = Server::start(&go_binary, &corpus, &ffmpeg);
-    let go_outcome = exercise(&go);
-    assert_eq!(
-        go_outcome.lines.len(),
-        1,
-        "Go also writes no line for a cancelled request: {:?} (every row: {:?})",
-        go_outcome.lines,
-        go_outcome.rows
-    );
-    assert_eq!(
-        go_outcome.half_head, rust_outcome.half_head,
-        "the half-closed answer must match Go byte for byte (Date aside)"
-    );
-    assert_eq!(go_outcome.half_body, rust_outcome.half_body);
-    assert_eq!(go_outcome.alive, rust_outcome.alive);
-    assert_eq!(
-        go_outcome.starts, rust_outcome.starts,
-        "both keep the run the cancelled requests joined"
-    );
-    assert!(
-        go_outcome.half_elapsed < Duration::from_secs(15),
-        "Go released the wait by the context: {:?}",
-        go_outcome.half_elapsed
     );
 }

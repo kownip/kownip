@@ -62,22 +62,6 @@ fn corpus_dir() -> Option<PathBuf> {
         .find(|dir| dir.join("avc_aac.mp4").is_file())
 }
 
-fn module_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    (root.join("go.mod").is_file() && root.join("cmd/vod/main.go").is_file())
-        .then(|| root.to_path_buf())
-}
-
-fn go_toolchain() -> bool {
-    Command::new("go")
-        .arg("version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| status.success())
-        .unwrap_or(false)
-}
-
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -352,23 +336,6 @@ fn status_line(response: &[u8]) -> String {
         .to_string()
 }
 
-fn build_go_oracle(root: &Path, dir: &Path) -> PathBuf {
-    let binary = dir.join("vod-go");
-    let output = Command::new("go")
-        .args(["build", "-o"])
-        .arg(&binary)
-        .arg("./cmd/vod")
-        .current_dir(root)
-        .output()
-        .expect("run go build");
-    assert!(
-        output.status.success(),
-        "go build ./cmd/vod failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    binary
-}
-
 fn exit_code(status: ExitStatus) -> Option<i32> {
     status.code()
 }
@@ -404,25 +371,6 @@ fn idle_keepalive_closes_at_once_and_reaches_stopped() {
     // The idle socket sees the close.
     let mut sink = [0u8; 16];
     assert_eq!(idle.read(&mut sink).unwrap_or(0), 0);
-
-    let Some(root_dir) = module_root() else {
-        eprintln!("Go sources are not here; the Go half was skipped");
-        return;
-    };
-    if !go_toolchain() {
-        eprintln!("no Go toolchain; the Go half was skipped");
-        return;
-    }
-    let go_binary = build_go_oracle(&root_dir, work.path());
-    let go = Server::start(&go_binary, root, &["-close-timeout", "30s"]);
-    let _idle = go.keepalive("/hls/nope.mp4/master.m3u8");
-    let started = Instant::now();
-    go.terminate();
-    let (status, log) = go.wait();
-    let go_elapsed = started.elapsed();
-    assert_eq!(exit_code(status), Some(0), "{log}");
-    assert!(go_elapsed < Duration::from_secs(8), "{go_elapsed:?}");
-    assert!(log.contains("stopped"), "{log}");
 }
 
 #[test]
@@ -471,46 +419,6 @@ fn clean_in_flight_request_completes_then_stopped() {
         "the drain cut the request short: {elapsed:?} {log}"
     );
     assert!(log.contains("shutting down"), "{log}");
-    assert!(log.contains("stopped"), "{log}");
-    let Some(root_dir) = module_root() else {
-        eprintln!("Go sources are not here; the Go half was skipped");
-        return;
-    };
-    if !go_toolchain() {
-        eprintln!("no Go toolchain; the Go half was skipped");
-        return;
-    }
-    let go_binary = build_go_oracle(&root_dir, work.path());
-    let go = Server::start(
-        &go_binary,
-        &corpus,
-        &[
-            "-ffmpeg",
-            ffmpeg.to_str().unwrap(),
-            "-transcode-storage",
-            "memory",
-            "-close-timeout",
-            "50ms",
-            "-log-level",
-            "debug",
-        ],
-    );
-    let mut stream = go.connect();
-    write!(stream, "GET {SEGMENT} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
-    go.wait_log("transcode: ffmpeg started", Duration::from_secs(30));
-    let started = Instant::now();
-    go.terminate();
-    let response = read_to_end(&mut stream);
-    let (status, log) = go.wait();
-    let elapsed = started.elapsed();
-    assert_eq!(exit_code(status), Some(0), "{log}");
-    assert_eq!(
-        status_line(&response),
-        "HTTP/1.1 502 Bad Gateway",
-        "{:?}\n{log}",
-        String::from_utf8_lossy(&response)
-    );
-    assert!(elapsed < Duration::from_secs(30), "{elapsed:?} {log}");
     assert!(log.contains("stopped"), "{log}");
 }
 
@@ -562,42 +470,6 @@ fn drain_deadline_is_fatal_at_ten_seconds() {
         "the engine close must not run after a timed-out drain: {log}"
     );
     drop(stream);
-
-    let Some(root_dir) = module_root() else {
-        eprintln!("Go sources are not here; the Go half was skipped");
-        return;
-    };
-    if !go_toolchain() {
-        eprintln!("no Go toolchain; the Go half was skipped");
-        return;
-    }
-    let go_binary = build_go_oracle(&root_dir, work.path());
-    let go = Server::start(
-        &go_binary,
-        &corpus,
-        &[
-            "-ffmpeg",
-            ffmpeg.to_str().unwrap(),
-            "-transcode-storage",
-            "memory",
-            "-close-timeout",
-            "50ms",
-            "-log-level",
-            "debug",
-        ],
-    );
-    let mut stream = go.connect();
-    write!(stream, "GET {SEGMENT} HTTP/1.1\r\nHost: x\r\n\r\n").unwrap();
-    go.wait_log("transcode: ffmpeg started", Duration::from_secs(30));
-    let started = Instant::now();
-    go.terminate();
-    let (status, log) = go.wait();
-    let elapsed = started.elapsed();
-    assert_eq!(exit_code(status), Some(1), "{log}");
-    assert!(elapsed >= Duration::from_secs(9), "{elapsed:?}");
-    assert!(log.contains("shutdown: context deadline exceeded"), "{log}");
-    assert!(!log.contains("stopped"), "{log}");
-    drop(stream);
 }
 
 /// Go's `closeIdleConns` also covers a connection accepted but with no request
@@ -641,19 +513,5 @@ fn silent_connection_uses_gos_five_second_state_new_grace() {
             &["-close-timeout", "50ms"],
         ),
         "rust",
-    );
-
-    let Some(root_dir) = module_root() else {
-        eprintln!("Go sources are not here; the Go half was skipped");
-        return;
-    };
-    if !go_toolchain() {
-        eprintln!("no Go toolchain; the Go half was skipped");
-        return;
-    }
-    let go_binary = build_go_oracle(&root_dir, work.path());
-    check(
-        Server::start(&go_binary, root, &["-close-timeout", "50ms"]),
-        "go",
     );
 }

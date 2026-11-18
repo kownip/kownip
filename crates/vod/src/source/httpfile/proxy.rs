@@ -1265,7 +1265,3 @@ fn mask_bytes<const N: usize>(prefix: u8) -> [u8; N] {
     }
     mask
 }
-
-#[cfg(test)]
-#[path = "proxy_tests.rs"]
-mod proxy_tests;

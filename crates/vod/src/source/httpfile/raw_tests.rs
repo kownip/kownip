@@ -1,6 +1,7 @@
 //! Unit tests for the raw HTTP/1.1 writer and response framing.
 //!
-//! The byte-exact end-to-end cases live in `proxy_tests.rs`, where a real
+//! The byte-exact end-to-end cases lived in `proxy_tests.rs` (removed with the Go
+//! oracle; git tag `go-final`), where a real
 //! origin records the request line a Go child and this port put on the wire.
 //! These tests pin the pure pieces: the request head Go's `Request.write`
 //! produces and `transfer.go`'s framing decisions.

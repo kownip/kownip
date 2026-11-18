@@ -3,13 +3,11 @@ use crate::indexstore::IndexStore;
 use crate::source::Id;
 use std::{
     ffi::OsStr,
-    io::{Read, Write},
     path::{Path, PathBuf},
     sync::{
         atomic::{AtomicUsize, Ordering},
         Arc,
     },
-    time::{Duration, Instant},
 };
 
 /// The corpus files whose Go-written index blobs the parity tests compare.
@@ -464,11 +462,10 @@ fn nil_and_empty_index_fields_round_trip_byte_identically() {
     );
 }
 
-/// Full-blob byte parity: the field stream is the same one Rust encodes, Go's
-/// own level-6 zlib compresses it, and the Rust blob must equal the header plus
-/// those exact bytes.
+/// A decoded blob re-encodes byte-identically (the zlib bytes are pinned in
+/// `goflate::known_answer_tests`).
 #[test]
-fn index_blobs_match_go_zlib_bytes_and_reencode_identically() {
+fn index_blobs_reencode_identically() {
     let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
         return;
     };
@@ -487,30 +484,12 @@ fn index_blobs_match_go_zlib_bytes_and_reencode_identically() {
             .unwrap();
         let asset = lease.asset();
         let blob = encode_index(asset).unwrap();
-        let payload = encode_index_payload(asset).unwrap();
         assert_eq!(decode_index(&blob).unwrap().id, name);
         assert_eq!(
             encode_index(&decode_index(&blob).unwrap()).unwrap(),
             blob,
             "{name}: decoded blob must re-encode byte-identically"
         );
-
-        let Some(results) =
-            crate::goflate::go_zlib_roundtrip(&[(payload.clone(), blob[20..].to_vec())])
-        else {
-            eprintln!("skipping Go zlib comparison: go toolchain not found");
-            return;
-        };
-        assert_eq!(results[0].1, 0, "{name}: Go could not read the Rust stream");
-        let go = &results[0].0;
-        let mut expected = Vec::new();
-        expected.extend_from_slice(b"VODIDX\r\n");
-        expected.extend_from_slice(&crate::httpx::indexblob::INDEX_FORMAT_VERSION.to_le_bytes());
-        expected.extend_from_slice(&crate::httpx::indexblob::INDEX_PARSER_VERSION.to_le_bytes());
-        expected.extend_from_slice(&(go.len() as u32).to_le_bytes());
-        expected.extend_from_slice(&crc32fast::hash(go).to_le_bytes());
-        expected.extend_from_slice(go);
-        assert_eq!(blob, expected, "{name}: blob bytes differ from Go zlib");
     }
 }
 
@@ -607,189 +586,6 @@ fn stored_go_index_blobs_are_byte_identical_when_supplied() {
         std::fs::read(&path).unwrap(),
         original,
         "the supplied Go oracle database changed on disk"
-    );
-}
-
-/// The module root holding the Go sources, when this checkout has them.
-fn go_module_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    (root.join("go.mod").is_file() && root.join("cmd/vod/main.go").is_file())
-        .then(|| root.to_path_buf())
-}
-
-fn go_toolchain_available() -> bool {
-    std::process::Command::new("go")
-        .arg("version")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::null())
-        .status()
-        .map(|s| s.success())
-        .unwrap_or(false)
-}
-
-fn build_go_oracle(root: &Path, binary: &Path) {
-    let output = std::process::Command::new("go")
-        .args(["build", "-o"])
-        .arg(binary)
-        .arg("./cmd/vod")
-        .current_dir(root)
-        .output()
-        .expect("run go build");
-    assert!(
-        output.status.success(),
-        "go build ./cmd/vod failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-}
-
-fn http_get_status_line(port: u16, path: &str) -> String {
-    let mut stream = std::net::TcpStream::connect(("127.0.0.1", port))
-        .unwrap_or_else(|e| panic!("connect to the Go oracle for {path}: {e}"));
-    stream
-        .set_read_timeout(Some(Duration::from_secs(10)))
-        .unwrap();
-    write!(
-        stream,
-        "GET {path} HTTP/1.1\r\nHost: 127.0.0.1\r\nConnection: close\r\n\r\n"
-    )
-    .unwrap();
-    let mut response = Vec::new();
-    let _ = stream.read_to_end(&mut response);
-    assert!(!response.is_empty(), "{path}: empty HTTP response");
-    let end = response
-        .windows(2)
-        .position(|w| w == b"\r\n")
-        .unwrap_or(response.len());
-    String::from_utf8_lossy(&response[..end]).into_owned()
-}
-
-fn oracle_row_count(path: &Path) -> i64 {
-    rusqlite::Connection::open_with_flags(path, rusqlite::OpenFlags::SQLITE_OPEN_READ_ONLY)
-        .ok()
-        .and_then(|conn| {
-            conn.query_row("select count(*) from vod_index", [], |row| row.get(0))
-                .ok()
-        })
-        .unwrap_or(0)
-}
-
-fn free_loopback_port() -> u16 {
-    std::net::TcpListener::bind(("127.0.0.1", 0))
-        .unwrap()
-        .local_addr()
-        .unwrap()
-        .port()
-}
-
-/// Serve one corpus file with the Go binary and return its HTTP status line.
-/// One file per process keeps the asynchronous index write uncontended: a
-/// clean SIGTERM runs `Engine.Close`, which waits for the queued write, and
-/// the next run appends its row to the same database. Reading the database
-/// while a writer is alive would race both the commit and SQLite's locks (the
-/// Go store has no busy timeout), so nothing reads it until every process has
-/// exited.
-fn go_oracle_request(binary: &Path, corpus: &OsStr, db: &Path, name: &str) -> String {
-    let port = free_loopback_port();
-    let mut child = std::process::Command::new(binary)
-        .arg("-root")
-        .arg(corpus)
-        .arg("-listen")
-        .arg(format!("127.0.0.1:{port}"))
-        .arg("-index-db")
-        .arg(db)
-        .arg("-log-level")
-        .arg("error")
-        .stdout(std::process::Stdio::null())
-        .stderr(std::process::Stdio::piped())
-        .spawn()
-        .expect("spawn the Go oracle server");
-    let deadline = Instant::now() + Duration::from_secs(30);
-    while std::net::TcpStream::connect(("127.0.0.1", port)).is_err() {
-        if let Some(status) = child.try_wait().unwrap() {
-            let mut stderr = String::new();
-            let _ = child.stderr.take().unwrap().read_to_string(&mut stderr);
-            panic!("Go oracle server exited before listening: {status}\n{stderr}");
-        }
-        assert!(
-            Instant::now() < deadline,
-            "Go oracle server did not listen on port {port}"
-        );
-        std::thread::sleep(Duration::from_millis(10));
-    }
-    let status = http_get_status_line(port, &format!("/hls/{name}/index.m3u8"));
-    #[cfg(unix)]
-    rustix::process::kill_process(
-        rustix::process::Pid::from_raw(child.id() as i32).unwrap(),
-        rustix::process::Signal::TERM,
-    )
-    .expect("SIGTERM the Go oracle");
-    #[cfg(not(unix))]
-    child.kill().unwrap();
-    let exit = loop {
-        if let Some(status) = child.try_wait().unwrap() {
-            break status;
-        }
-        if Instant::now() >= deadline {
-            child.kill().unwrap();
-            child.wait().unwrap();
-            panic!("Go oracle server did not shut down after {name}");
-        }
-        std::thread::sleep(Duration::from_millis(10));
-    };
-    let mut stderr = String::new();
-    if let Some(mut pipe) = child.stderr.take() {
-        let _ = pipe.read_to_string(&mut stderr);
-    }
-    assert!(
-        exit.success(),
-        "Go oracle server exited with {exit} after {name}; stderr: {stderr}"
-    );
-    status
-}
-
-/// The same byte parity as the supplied-oracle test, but the oracle is built
-/// on the spot from this checkout's Go sources: build `cmd/vod`, then load
-/// every corpus MKV through it with `-index-db` (one process per file, each
-/// shut down cleanly so its queued index write lands), and compare the five
-/// rows. Skips only when the corpus or a Go toolchain is absent, so the
-/// strongest evidence no longer depends on a hand-made `VOD_TEST_GO_INDEX_DB`.
-#[test]
-fn go_written_index_matches_rust_without_supplied_db() {
-    // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-    // the shared child pool for the test's whole body.
-    let _slot = crate::test_support::child_slot();
-    let Some(corpus) = std::env::var_os("VOD_TEST_CORPUS") else {
-        return;
-    };
-    let Some(root) = go_module_root() else {
-        return;
-    };
-    if !go_toolchain_available() {
-        eprintln!("skipping automatic Go index oracle: go toolchain not found");
-        return;
-    }
-    let dir = tempfile::tempdir().unwrap();
-    let binary = dir.path().join("vod-go-oracle");
-    build_go_oracle(&root, &binary);
-    let db = dir.path().join("index.db");
-    let mut responses = Vec::new();
-    for name in ORACLE_CORPUS_NAMES {
-        let status = go_oracle_request(&binary, &corpus, &db, name);
-        responses.push(format!("{name}: {status}"));
-    }
-    let rows = oracle_row_count(&db);
-    assert_eq!(
-        rows,
-        ORACLE_CORPUS_NAMES.len() as i64,
-        "Go oracle wrote {rows} of {} index rows; responses: {responses:?}",
-        ORACLE_CORPUS_NAMES.len()
-    );
-    let compared = compare_go_written_rows(&db, &corpus);
-    assert_eq!(
-        compared,
-        ORACLE_CORPUS_NAMES.len(),
-        "the automatic Go oracle compared {compared} of {} corpus MKVs",
-        ORACLE_CORPUS_NAMES.len()
     );
 }
 

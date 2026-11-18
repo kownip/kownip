@@ -554,7 +554,7 @@ mod tests {
     }
 
     /// One default-handler line for a fully populated request record, with the
-    /// time and zone the Go program below pins.
+    /// time and zone the recorded Go line pins.
     fn go_comparison_line() -> String {
         let attrs = format!(
             "{} {} {} {} {} {} {} {} {}",
@@ -579,67 +579,11 @@ mod tests {
 
     /// The port's line is byte-identical to Go's `slog.TextHandler` for the
     /// same record: same local offset, same millisecond truncation, same
-    /// quoting, same attribute order. Skips when no Go toolchain is installed.
+    /// quoting, same attribute order. The expected text was recorded from Go
+    /// (git tag `go-final`).
     #[test]
     fn text_line_matches_go_slog() {
-        // Spawns a child process (Go oracle, helper or ffmpeg): one slot from
-        // the shared child pool for the test's whole body.
-        let _slot = crate::test_support::child_slot();
-        let Ok(version) = std::process::Command::new("go").arg("version").output() else {
-            return;
-        };
-        if !version.status.success() {
-            return;
-        }
-        let dir = std::env::temp_dir().join(format!("vod-slog-{}", std::process::id()));
-        std::fs::create_dir_all(&dir).unwrap();
-        let program = r#"package main
-
-import (
-	"context"
-	"log/slog"
-	"os"
-	"time"
-)
-
-func main() {
-	h := slog.NewTextHandler(os.Stdout, &slog.HandlerOptions{Level: slog.LevelDebug})
-	r := slog.NewRecord(
-		time.Date(2023, 11, 15, 0, 13, 20, 123456789, time.FixedZone("", 2*60*60)),
-		slog.LevelInfo,
-		"vod: request",
-		0,
-	)
-	r.AddAttrs(
-		slog.String("method", "GET"),
-		slog.String("id", "a.mp4"),
-		slog.String("kind", "segment"),
-		slog.Int("status", 206),
-		slog.Int64("bytes", 1234),
-		slog.Duration("duration", 1500*time.Microsecond),
-		slog.Int("segment", 1),
-		slog.Bool("range", true),
-		slog.String("err", "write tcp: broken pipe"),
-	)
-	if err := h.Handle(context.Background(), r); err != nil {
-		panic(err)
-	}
-}
-"#;
-        let path = dir.join("main.go");
-        std::fs::write(&path, program).unwrap();
-        let output = std::process::Command::new("go")
-            .arg("run")
-            .arg(&path)
-            .output()
-            .unwrap();
-        let _ = std::fs::remove_dir_all(&dir);
-        assert!(
-            output.status.success(),
-            "go run: {}",
-            String::from_utf8_lossy(&output.stderr)
-        );
-        let want = String::from_utf8(output.stdout).unwrap();
-        assert_eq!(go_comparison_line(), want.trim_end_matches('\n'));
+        let want = "time=2023-11-15T00:13:20.123+02:00 level=INFO msg=\"vod: request\" method=GET id=a.mp4 kind=segment status=206 bytes=1234 duration=1.5ms segment=1 range=true err=\"write tcp: broken pipe\"";
+        assert_eq!(go_comparison_line(), want);
     }
 }

@@ -6,11 +6,10 @@ RUST_TEST_CORPUS := $(HERE)/tests/corpus/files
 rust-build:
 	cargo build --locked --release
 
-# Keep the pinned corpus and Go oracle explicit prerequisites of this local
-# parity-oriented Rust gate. Nothing in this target generates fixture bytes.
+# The Rust gate. The pinned corpus is an explicit prerequisite; nothing in this
+# target generates fixture bytes.
 rust-check:
-	@command -v go >/dev/null || { echo "rust-check requires Go for the compatibility oracle" >&2; exit 1; }
 	@make -C tests corpus-verify
-	VOD_REQUIRE_GO_ORACLE=1 VOD_TEST_CORPUS="$(RUST_TEST_CORPUS)" cargo fmt --all -- --check
-	VOD_REQUIRE_GO_ORACLE=1 VOD_TEST_CORPUS="$(RUST_TEST_CORPUS)" cargo clippy --locked --all-targets -- -D warnings
-	VOD_REQUIRE_GO_ORACLE=1 VOD_TEST_CORPUS="$(RUST_TEST_CORPUS)" cargo test --locked 
+	VOD_TEST_CORPUS="$(RUST_TEST_CORPUS)" cargo fmt --all -- --check
+	VOD_TEST_CORPUS="$(RUST_TEST_CORPUS)" cargo clippy --locked --all-targets -- -D warnings
+	VOD_TEST_CORPUS="$(RUST_TEST_CORPUS)" cargo test --locked

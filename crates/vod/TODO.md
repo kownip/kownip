@@ -9,8 +9,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
 
-- [ ] **V2 Delete the Go-oracle tests** (`VOD_REQUIRE_GO_ORACLE`) and Go-only
-  helpers; drop the variable from Makefiles and workflows.
 - [ ] **V3 Delete Go**: `cmd/`, `internal/`, root `*.go`, `go.mod`, `go.sum`,
   `tests/api/*.go`, `tests/corpus/pgsgen` (keep the pinned corpus file),
   `ci.yml` Go jobs. Rewrite `make ci`, `go-test`, `ci-go`, `check-transcode*`

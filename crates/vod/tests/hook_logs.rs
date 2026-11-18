@@ -70,12 +70,6 @@ fn corpus_dir() -> Option<PathBuf> {
         .find(|dir| dir.join("avc_aac.mp4").is_file())
 }
 
-fn module_root() -> Option<PathBuf> {
-    let root = Path::new(env!("CARGO_MANIFEST_DIR"));
-    (root.join("go.mod").is_file() && root.join("cmd/vod/main.go").is_file())
-        .then(|| root.to_path_buf())
-}
-
 fn free_port() -> u16 {
     TcpListener::bind("127.0.0.1:0")
         .unwrap()
@@ -345,23 +339,6 @@ fn check_reset_rows(rows: &[&RequestRow], label: &str, zero_bytes: bool) -> bool
     warned
 }
 
-fn build_go_oracle(root: &Path, dir: &Path) -> PathBuf {
-    let binary = dir.join("vod-go");
-    let output = Command::new("go")
-        .args(["build", "-o"])
-        .arg(&binary)
-        .arg("./cmd/vod")
-        .current_dir(root)
-        .output()
-        .expect("run go build");
-    assert!(
-        output.status.success(),
-        "go build ./cmd/vod failed: {}",
-        String::from_utf8_lossy(&output.stderr)
-    );
-    binary
-}
-
 #[test]
 fn request_lines_match_go_after_the_write() {
     // Two server binaries and (when available) the Go oracle build.
@@ -443,61 +420,4 @@ fn request_lines_match_go_after_the_write() {
     );
 
     // The Go oracle, when this checkout can build it.
-    let Some(root) = module_root() else {
-        eprintln!("Go sources are not here; the Go half of the comparison was skipped");
-        return;
-    };
-    if Command::new("go")
-        .arg("version")
-        .stdout(Stdio::null())
-        .stderr(Stdio::null())
-        .status()
-        .map(|status| !status.success())
-        .unwrap_or(true)
-    {
-        eprintln!("no Go toolchain; the Go half of the comparison was skipped");
-        return;
-    }
-    let work = tempfile::tempdir().expect("tempdir");
-    let go_binary = build_go_oracle(&root, work.path());
-    let go_server = Server::start(&go_binary, &corpus);
-    let go_responses = exchanges(&go_server);
-    go_server.wait_for_request_lines(Duration::from_secs(30));
-    let go_log = RequestLog::parse(&go_server.stop());
-    let go = own_rows(&go_log);
-    // Go must also write exactly one line per request.
-    assert_eq!(go.whole.len(), 1, "Go, the whole GET: {go_log:?}");
-    assert_eq!(go.head.len(), 1, "Go, the HEAD: {go_log:?}");
-    assert_eq!(go.missing.len(), 1, "Go, the 404: {go_log:?}");
-    assert_eq!(go.unparseable.len(), 1, "Go, the rejected GET: {go_log:?}");
-    assert_eq!(
-        go.unparseable_head.len(),
-        1,
-        "Go, the rejected HEAD: {go_log:?}"
-    );
-    let pairs = [
-        (rust.whole[0], go.whole[0], 0usize),
-        (rust.head[0], go.head[0], 1),
-        (rust.missing[0], go.missing[0], 2),
-        (rust.unparseable[0], go.unparseable[0], 3),
-        (rust.unparseable_head[0], go.unparseable_head[0], 4),
-    ];
-    for (rust_row, go_row, index) in pairs {
-        assert_eq!(
-            rust_row.outcome(),
-            go_row.outcome(),
-            "line {index} differs from Go (Go response length {}): Rust {rust_row:?}, Go {go_row:?}",
-            go_responses[index].1
-        );
-    }
-    check_parse_failure_rows(&go.unparseable, "go");
-    check_parse_failure_rows(&go.unparseable_head, "go");
-    // Go reports its own write error text and partial count; both
-    // implementations agree that each request has one line and status 200, and
-    // at least one of the attempts must fail its write on this machine.
-    assert!(
-        check_reset_rows(&go.resets, "go", false),
-        "Go never failed a reset write: {:?}",
-        go.resets
-    );
 }

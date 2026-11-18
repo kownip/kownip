@@ -19,8 +19,7 @@
 //! Reading: the persisted index blob still decodes through `flate2` (it reads
 //! Go's streams and Go reads ours), whereas `mp4::uncompress_moov` uses
 //! `inflate.rs` so malformed streams report Go's own zlib error strings and
-//! byte offsets. `oracle_tests` checks the decoder against `zlib.NewReader`,
-//! including mutated streams, and checks the encoder byte-for-byte.
+//! byte offsets. `known_answer_tests` pins the encoder against recorded Go output.
 
 mod bitwriter;
 mod compressor;
@@ -29,9 +28,7 @@ mod inflate;
 mod token;
 
 #[cfg(test)]
-mod oracle_tests;
-#[cfg(test)]
-pub(crate) use oracle_tests::go_zlib_roundtrip;
+mod known_answer_tests;
 
 pub(crate) use compressor::deflate_compress;
 pub(crate) use inflate::{zlib_decompress_exact, ZlibError};
