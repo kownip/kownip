@@ -26,6 +26,7 @@ import {
   ErrorIcon,
   FilterIcon,
   GearIcon,
+  Keycap,
   RefreshIcon,
   ScanIcon,
   SelectAllIcon,
@@ -55,7 +56,7 @@ import {
 import './pages.css'
 import './Libraries.css'
 
-const SHORTCUTS = 'Press / to search. Press Escape to close a menu or leave the search field.'
+const SHORTCUTS = <>Press <Keycap>/</Keycap> to search. Press <Keycap>Escape</Keycap> to close a menu or leave the search field.</>
 
 /** Libraries on a page: a comfortable list to scan, with a pager when there are more. */
 const LIBRARY_PAGE_SIZES = [10, 25, 50, 100, 'all'] as const
@@ -239,7 +240,8 @@ export function Libraries() {
   }, [])
 
   // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
-  // belongs to a field such as the header search.
+  // belongs to a field such as the header search. Capture phase, and the press is marked handled, so the shell's
+  // Escape-to-leave does not also fire.
   useEffect(() => {
     if (!selecting) return
     const onKey = (event: KeyboardEvent) => {
@@ -247,10 +249,11 @@ export function Libraries() {
       if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
       clearSelection()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [selecting, clearSelection])
 
   const selectedIds = () => {

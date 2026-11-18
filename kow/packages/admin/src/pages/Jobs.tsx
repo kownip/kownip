@@ -112,7 +112,8 @@ export function Jobs() {
   }, [clearRows])
 
   // Escape leaves select mode, unless a menu or dialog is open (each closes itself) or the press
-  // belongs to a field such as the header search.
+  // belongs to a field such as the header search. Capture phase, and the press is marked handled, so the shell's
+  // Escape-to-leave does not also fire.
   useEffect(() => {
     if (!selecting) return
     const onKey = (event: KeyboardEvent) => {
@@ -120,10 +121,11 @@ export function Jobs() {
       if (document.querySelector('[role="menu"], [role="dialog"], [role="alertdialog"]')) return
       const target = event.target instanceof Element ? event.target : null
       if (target?.closest('input, textarea, select, [contenteditable="true"]')) return
+      event.preventDefault()
       clearSelection()
     }
-    window.addEventListener('keydown', onKey)
-    return () => window.removeEventListener('keydown', onKey)
+    window.addEventListener('keydown', onKey, true)
+    return () => window.removeEventListener('keydown', onKey, true)
   }, [selecting, clearSelection])
 
   // The one button in the select-all slot: off, it enters select mode with nothing selected. On, it
