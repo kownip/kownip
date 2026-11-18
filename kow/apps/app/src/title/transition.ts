@@ -8,7 +8,6 @@ export const TITLE_ART = 'title-art'
 export interface Origin { shelf: string; id: string }
 
 let opened: Origin | null = null
-let returning: Origin | null = null
 let focusOrigin: Origin | null = null
 
 /** Remember the source card before navigation away from Home. */
@@ -21,15 +20,10 @@ export function restoreCardFocus(shelf: string, id: string) {
   return true
 }
 
-/** The name for the card at `origin`, only while Back is carrying the hero home; Home asks as it renders. */
-export function returnName(shelf: string, id: string) {
-  return returning && returning.shelf === shelf && returning.id === id ? TITLE_ART : undefined
-}
-
 /** react-router's own `viewTransition` option is not available in a hash router, so these call the browser API.
     The router commits synchronously (`useTransitions={false}`) so the new page is in the DOM when the browser takes
     its "after" snapshot. Without the API they just navigate. */
-const canMorph = () => 'startViewTransition' in document
+const canMorph = () => 'startViewTransition' in document && !window.matchMedia?.('(prefers-reduced-motion: reduce)').matches
 /** How long a click may wait for `ready` before the page opens as it is. */
 const READY_MS = 600
 const inTransition = (go: () => void, ready?: Promise<unknown>) => {
@@ -43,9 +37,9 @@ const inTransition = (go: () => void, ready?: Promise<unknown>) => {
     READY_MS) until the page's data and picture are in hand, so the transition arrives on the finished page. */
 export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph') {
   rememberCardFocus(origin)
-  opened = mode === 'morph' ? origin : null
+  opened = mode === 'morph' && canMorph() ? origin : null
   const art = card.querySelector<HTMLElement>('.hm-art')
-  // Two elements with one name abort the whole transition. Back leaves its name on a card until Home next renders, so clear any other.
+  // Two elements with one name abort the whole transition, so clear any other card.
   document.querySelectorAll<HTMLElement>('.hm-art').forEach((el) => { if (el !== art) el.style.viewTransitionName = '' })
   if (art && canMorph()) art.style.viewTransitionName = mode === 'morph' ? TITLE_ART : ''
   const t = inTransition(() => navigate(to), ready)
@@ -56,16 +50,15 @@ export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: str
   }
 }
 
-/** Back from a title page: the hero shrinks into the card it grew from, if the page was opened from one. Home reads
-    `returnName` as it renders, scrolls that card into view, and the browser morphs the hero into it. */
+/** Back from a title page: fade the whole page, including the hero, into the previous page. */
 export function closeTitle(navigate: NavigateFunction) {
   const to = () => (history.length > 1 ? navigate(-1) : navigate('/'))
-  if (!opened) { inTransition(to); return } // no card to shrink into: still a transition, a fade, not a bare swap
-  returning = opened
+  // Remove the hero's separate snapshot before the browser captures the outgoing page.
+  document.querySelectorAll<HTMLElement>('.hero').forEach((hero) => {
+    if (hero.style.viewTransitionName === TITLE_ART) hero.style.viewTransitionName = 'none'
+  })
   opened = null
-  const t = inTransition(to)
-  void t?.finished.finally(() => { returning = null })
-  if (!t) returning = null
+  inTransition(to)
 }
 
 /** The title page was reached by a card growing into it: its hero must already be on screen when the browser takes

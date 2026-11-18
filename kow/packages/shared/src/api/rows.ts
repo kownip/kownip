@@ -41,8 +41,8 @@ export async function listRows(): Promise<RowTemplate[]> {
 
 /** One page of a row. `filter` narrows it, so a shortcut plus a row is an intersection, not a stored collection.
     A row's sort is fixed: leave `sort` out. */
-export function getRow(id: string, query: TitleQuery = {}): Promise<TitlePage> {
-  return request<TitlePage>(`/api/v1/rows/${encodeURIComponent(id)}${queryString({ ...query, sort: undefined })}`)
+export function getRow(id: string, query: TitleQuery = {}, priority?: RequestPriority): Promise<TitlePage> {
+  return request<TitlePage>(`/api/v1/rows/${encodeURIComponent(id)}${queryString({ ...query, sort: undefined })}`, { priority })
 }
 
 /** Titles across every library the user may see, in any of moss's four sorts. */

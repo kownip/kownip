@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useState, type ButtonHTMLAttributes, type CSSProperties, type KeyboardEvent, type ReactNode, type RefObject } from 'react'
-import { useNavigate } from 'react-router'
+import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
@@ -15,7 +15,7 @@ import { Popover } from './Popover'
 import { FINDER_SCALE, LARGE_LIST, fitSpot, getSpot, keptResults, resetSpot, setSpot, getLarge, toggleLarge, useLarge, useSpot, type Spot } from './finderSpot'
 import { MAX_PINNED_SHORTCUTS, MAX_ROW, art, type Title } from './mock'
 import { readSize, type CardSize } from '../cardSize'
-import { openTitle, rememberCardFocus, restoreCardFocus, returnName, type Origin } from '../title/transition'
+import { openTitle, rememberCardFocus, restoreCardFocus, type Origin } from '../title/transition'
 import { prefetchTitle } from '../title/prefetch'
 import { useLoadingId, usePlay } from '../player/context'
 import { useHomeScopes } from './homeScopes'
@@ -23,6 +23,8 @@ import './HomePage.css'
 
 
 const sub = (t: Title) => `${t.year} · ${t.meta}`
+const HERO_HOVER_DWELL_MS = 500
+const SAFARI_FOCUS_DWELL_MS = 350
 
 type Preview = ReturnType<typeof useHeroIntent<Title>>
 let returningHero: { title: Title; target: 'hero' | 'play' } | undefined
@@ -52,31 +54,41 @@ function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title
   const client = useQueryClient()
   const { play: playTitle, loading } = usePlayTitle()
   const to = `/title/${t.id}${reveal && t.resume && t.kind === 'series' ? '?resume' : ''}`
-  const picture = useRef<HTMLSpanElement>(null)
   const button = useRef<HTMLButtonElement>(null)
   const pointerPreview = useRef(false)
+  const imageRef = useRef<HTMLImageElement>(null)
+  const [imageState, setImageState] = useState<{ url: string; status: 'loaded' | 'cached' | 'error' }>()
   useEffect(() => {
     const reset = () => { if (isKeyboardInput()) pointerPreview.current = false }
     document.addEventListener('kow:input-mode', reset)
     return () => document.removeEventListener('kow:input-mode', reset)
   }, [])
-  const name = returnName(shelf, t.id)
   const poster = posterSrc(t.poster, getConfig().apiBase)
-  const style = { background: poster ? undefined : art(t, wide), backgroundImage: poster ? `url("${poster}")` : undefined, backgroundSize: 'cover', viewTransitionName: name }
-  // Back from this title: bring the card on screen before the browser takes its "after" snapshot, so the hero lands on it.
+  const status = imageState && imageState.url === poster ? imageState.status : undefined
+  const style = { background: poster && status !== 'error' ? undefined : art(t, wide) }
   useLayoutEffect(() => {
-    if (name) picture.current?.scrollIntoView?.({ block: 'center', inline: 'center', behavior: 'instant' })
+    const image = imageRef.current
+    if (poster && image?.complete && image.naturalWidth > 0) setImageState({ url: poster, status: 'cached' })
+  }, [poster])
+  // Restore the source card when returning from the title or player.
+  useLayoutEffect(() => {
     if (restoreCardFocus(shelf, t.id)) {
       button.current?.focus({ preventScroll: true })
-      if (!name) button.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' })
+      button.current?.scrollIntoView?.({ block: 'center', inline: 'nearest', behavior: 'smooth' })
     }
-  }, [name, shelf, t.id])
+  }, [shelf, t.id])
   return (
-    <div data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))}>
+    <div data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))} onBlur={preview && ((e) => { if (!e.currentTarget.contains(e.relatedTarget)) preview.blur() })}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph')}>
-        <PosterArt ref={picture} className="hm-art" style={style}>
+        <PosterArt className="hm-art" style={style}>
+          {poster && status !== 'error' && <>
+            {!status && <span className="hm-image-loading sk" aria-hidden="true" />}
+            <img key={poster} ref={imageRef} className="hm-image" src={poster} alt="" data-ready={status === 'loaded' || status === 'cached' || undefined}
+              onLoad={() => setImageState((previous) => previous?.url === poster && previous.status === 'cached' ? previous : { url: poster, status: 'loaded' })}
+              onError={() => setImageState({ url: poster, status: 'error' })} />
+          </>}
           {t.offline && <span className="hm-badge">Offline</span>}
-          {!poster && <span className="hm-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
+          {(!poster || status === 'error') && <span className="hm-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
           {t.resume && <i className="hm-bar-progress"><i style={{ width: `${t.resume.pos * 100}%` }} /></i>}
         </PosterArt>
         <span className="hm-cap">
@@ -85,7 +97,7 @@ function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title
         </span>
       </button>
       {/* Over the picture, not inside the open button: only the disc plays; the rest of the card opens the title. */}
-      {!t.offline && (t.kind === 'movie' || ((t.resume || !t.poster) && t.playId)) && <span className="hm-disc-box"><button type="button" className="hm-disc" data-material="control" aria-label={`Play ${t.title}`} aria-busy={loading(t) || undefined} onClick={() => { if (!loading(t)) void playTitle(t) }}>
+      {!t.offline && t.playable !== false && <span className="hm-disc-box"><button type="button" className="hm-disc" data-material="control" aria-label={`Play ${t.title}`} aria-busy={loading(t) || undefined} onClick={() => { if (!loading(t)) void playTitle(t) }}>
           <PlayIcon />
           {loading(t) && <svg className="hm-ring" viewBox="0 0 48 48" aria-hidden="true"><circle className="hm-ring-track" cx="24" cy="24" r="23" pathLength="100" /><circle className="hm-ring-arc" cx="24" cy="24" r="23" pathLength="100" /></svg>}
         </button></span>}
@@ -127,11 +139,26 @@ function HeroLoading({ sectionRef }: { sectionRef?: RefObject<HTMLElement | null
   </Hero>
 }
 
-function HomeLoading() {
+function LoadingCard({ wide = false }: { wide?: boolean }) {
+  return <div className={`hm-card${wide ? ' hm-card--wide' : ''}`} aria-hidden="true">
+    <PosterArt className="hm-art"><span className="hm-image-loading sk" /></PosterArt>
+    <span className="hm-cap"><SkeletonBar width="75%" className="hm-sk-line" /><SkeletonBar width="45%" /></span>
+  </div>
+}
+
+function ContinueShelf({ slots, preview, featured }: { slots: { id: string; title?: Title; pending: boolean }[]; preview: Preview; featured?: Title }) {
+  return <section className="hm-shelf"><h2>Continue watching</h2><div className="hm-row" data-hero-row={featured ? true : undefined}>
+    {slots.map((slot) => slot.title
+      ? <Card key={slot.id} t={slot.title} wide preview={preview} reveal fade shelf="Continue watching" heroCurrent={slot.title.id === featured?.id && slot.title.kind === featured.kind} />
+      : slot.pending ? <LoadingCard key={slot.id} wide /> : null)}
+  </div></section>
+}
+
+function HomeLoading({ showShelf = true }: { showShelf?: boolean }) {
   return (
     <div className="hm-loading" aria-busy="true">
       <HeroLoading />
-      <section className="hm-shelf" aria-hidden="true">
+      {showShelf && <section className="hm-shelf" aria-hidden="true">
         <h2><SkeletonBar width={160} className="hm-sk-name" /></h2>
         <div className="hm-row hm-row--sk">
           {Array.from({ length: 10 }, (_, i) => (
@@ -141,7 +168,7 @@ function HomeLoading() {
             </div>
           ))}
         </div>
-      </section>
+      </section>}
     </div>
   )
 }
@@ -152,13 +179,14 @@ type ReadyHero = { detail?: HeroDetail; art: string; logo?: string }
 async function prepareHero(client: QueryClient, t: Title): Promise<ReadyHero> {
   const detail = await client.fetchQuery({
     queryKey: ['home-hero-art', t.kind, t.id],
-    queryFn: () => request<HeroDetail>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`),
+    queryFn: () => request<HeroDetail>(`/api/v1/${t.kind === 'movie' ? 'movies' : 'series'}/${encodeURIComponent(t.id)}`, { priority: 'high' }),
     staleTime: 60_000,
   }).catch(() => undefined)
   const backdrop = posterSrc(detail?.backdrop_url, getConfig().apiBase)
   const logo = posterSrc(detail?.logo_url, getConfig().apiBase)
   const load = (url?: string) => !url ? Promise.resolve(false) : new Promise<boolean>((resolve) => {
     const image = new Image()
+    image.fetchPriority = 'high'
     const finish = (ok: boolean) => { window.clearTimeout(timer); image.onload = null; image.onerror = null; resolve(ok) }
     const timer = window.setTimeout(() => finish(false), 10_000)
     image.onload = () => { void (image.decode?.() ?? Promise.resolve()).then(() => finish(true), () => finish(false)) }
@@ -183,7 +211,7 @@ function Billboard({ t, sectionRef, next, previous, onNext, onPrevious, slide, r
   return (
     <Hero sectionRef={sectionRef} slide={slide} label={`${r ? 'Resume' : 'Featured'} ${t.title}`} onNext={onNext} nextLabel={next ? `Next: ${next.title}` : undefined} onPrevious={onPrevious} previousLabel={previous ? `Previous: ${previous.title}` : undefined} art={ready.art} hue={t.hue} carouselPrevious={previous && <CarouselPreview t={previous} />} carouselNext={next && <CarouselPreview t={next} />}>
       {!r && <p className="hero-eyebrow">Just added</p>}
-      <HeroTitle key={logo} title={t.title} src={logo} />
+      <Link className="hm-hero-title" to={`/title/${t.id}`}><HeroTitle key={logo} title={t.title} src={logo} /></Link>
       {detail?.tagline && <p className="hero-eyebrow">“{detail.tagline}”</p>}
       <p className="hero-meta">{meta}</p>
       {r && <p className="hm-left"><i className="hm-bar-progress"><i style={{ width: `${r.pos * 100}%` }} /></i>{r.left}</p>}
@@ -709,6 +737,8 @@ export function TopBar() {
     from every library; a library page fills it from that library alone. */
 export interface HomeData {
   resuming: Title[]
+  resumeSlots?: { id: string; title?: Title; pending: boolean }[]
+  resumeListReady?: boolean
   resumeReady: boolean
   rows: HomeRow[]
   rowsReady: boolean
@@ -721,9 +751,22 @@ function Main({ embedded, children }: { embedded?: boolean; children: ReactNode 
   return embedded ? <div className="hm-main">{children}</div> : <main className="hm-main">{children}</main>
 }
 
+function useUltrawideHome(embedded?: boolean) {
+  const [wide, setWide] = useState(() => !embedded && !!window.matchMedia?.('(min-width: 1921px) and (min-aspect-ratio: 16/9)').matches)
+  useEffect(() => {
+    const media = window.matchMedia?.('(min-width: 1921px) and (min-aspect-ratio: 16/9)')
+    const update = () => setWide(!embedded && !!media?.matches)
+    update()
+    media?.addEventListener?.('change', update)
+    return () => media?.removeEventListener?.('change', update)
+  }, [embedded])
+  return wide
+}
+
 /** The body of a Home-style page: the hero, Continue watching and the shelves, from `data`. `top` is the bar above it
     (the front page's top bar; a library page has none). `hero` turns the billboard off. */
 export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, emptyText = 'Nothing to show yet. Add a library in the admin portal.' }: { chrome: Chrome; data: HomeData; top?: ReactNode; embedded?: boolean; hero?: boolean; emptyText?: string }) {
+  const skipHeroKeyboard = useUltrawideHome(embedded)
   const returning = useRef(returningHero)
   const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
   const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
@@ -733,14 +776,16 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   const page = useRef<HTMLDivElement>(null)
   const client = useQueryClient()
   const previewRequest = useRef(0)
+  const pointerPreviewRequest = useRef<number | undefined>(undefined)
+  const focusPreviewRequest = useRef<number | undefined>(undefined)
   useEffect(() => {
     const pending = previewRequest
     const mode = () => { if (isKeyboardInput()) { pending.current++; pendingStep.current = undefined } }
     document.addEventListener('kow:input-mode', mode)
     return () => { pending.current++; document.removeEventListener('kow:input-mode', mode) }
   }, [])
-  useHomeScopes(page)
-  const { resuming, resumeReady, rows, rowsReady, collections = [], libraryRows = [] } = data
+  useHomeScopes(page, skipHeroKeyboard)
+  const { resuming, resumeReady, resumeSlots, resumeListReady = resumeReady, rows, rowsReady, collections = [], libraryRows = [] } = data
   const featured = !showHero ? undefined : hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery({
     queryKey: ['home-hero-ready', featured?.kind, featured?.id],
@@ -750,12 +795,12 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
   })
   useLayoutEffect(() => {
     if (!returning.current || !hero.current || !readyHero) return
-    const target = returning.current.target === 'hero' ? hero.current : hero.current.querySelector<HTMLElement>('[data-hero-play]')
+    const target = returning.current.target === 'hero' ? (skipHeroKeyboard ? page.current?.querySelector<HTMLElement>('.hm-row [data-hero-current] .hm-open, .hm-row .hm-open') : hero.current) : hero.current.querySelector<HTMLElement>('[data-hero-play]')
     target?.focus({ preventScroll: true })
     target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' })
     returning.current = undefined
     returningHero = undefined
-  }, [featured, readyHero])
+  }, [featured, readyHero, skipHeroKeyboard])
   // The hero's next arrow steps through the row the hero is showing from (Continue watching, else the first row), the
   // way the shelf lists it, and comes back round to the start.
   const heroRow = (resuming.length > 0 ? resuming : rows[0]?.items ?? []).slice(0, MAX_ROW)
@@ -810,13 +855,15 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
                 staleTime: 60_000,
               })
               if (cancelled) return
-              const url = posterSrc(detail.backdrop_url, getConfig().apiBase)
-              if (url) await new Promise<void>((resolve) => {
+              const urls = [detail.backdrop_url, detail.logo_url]
+                .map((url) => posterSrc(url, getConfig().apiBase))
+                .filter((url): url is string => !!url)
+              await Promise.all(urls.map((url) => new Promise<void>((resolve) => {
                 const image = new Image()
                 image.fetchPriority = 'low'
                 image.onload = image.onerror = () => resolve()
                 image.src = url
-              })
+              })))
             } catch { /* A failed background preload should not affect the page. */ }
           }
         }
@@ -831,13 +878,16 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
       if (idle !== undefined) window.cancelIdleCallback(idle)
     }
   }, [client, heroRowKey, resumeReady, rowsReady])
-  const preview = useHeroIntent<Title>(hero, (item) => {
+  const preview = useHeroIntent<Title>(hero, (item, source) => {
     pendingStep.current = undefined
     const requestId = ++previewRequest.current
+    pointerPreviewRequest.current = source === 'pointer' ? requestId : undefined
+    focusPreviewRequest.current = source === 'focus' ? requestId : undefined
+    const deferSafariFocus = source === 'focus' && skipHeroKeyboard && typeof CSS !== 'undefined' && CSS.supports('font: -apple-system-body')
     const show = () => {
       if (requestId !== previewRequest.current) return
       const current = currentHero.current
-      if (current.featured && current.featured.id !== item.id) {
+      if (current.featured && current.featured.id !== item.id && !deferSafariFocus) {
         const from = current.heroRow.findIndex((title) => title.id === current.featured?.id)
         const to = current.heroRow.findIndex((title) => title.id === item.id)
         setSlide((s) => ({ direction: from >= 0 && to >= 0 && to < from ? -1 : 1, sequence: (s?.sequence ?? 0) + 1 }))
@@ -845,7 +895,18 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
       setHovered(item)
     }
     if (currentHero.current.featured?.id === item.id) return show()
-    void client.fetchQuery(heroReadyQuery(client, item)).then(show)
+    // Load the artwork during the dwell, but only switch if the pointer stays on this card.
+    const dwell = source === 'pointer' ? HERO_HOVER_DWELL_MS : deferSafariFocus ? SAFARI_FOCUS_DWELL_MS : 0
+    const hoverSettled = dwell
+      ? new Promise<void>((resolve) => window.setTimeout(resolve, dwell))
+      : Promise.resolve()
+    void Promise.all([client.fetchQuery(heroReadyQuery(client, item)), hoverSettled]).then(show)
+  }, () => {
+    if (pointerPreviewRequest.current === previewRequest.current) previewRequest.current++
+    pointerPreviewRequest.current = undefined
+  }, () => {
+    if (focusPreviewRequest.current === previewRequest.current) previewRequest.current++
+    focusPreviewRequest.current = undefined
   })
   const previous = heroRow.length > 1 ? heroRow[(at - 1 + heroRow.length) % heroRow.length] : undefined
   const next = heroRow.length > 1 ? heroRow[(at + 1) % heroRow.length] : undefined
@@ -883,9 +944,10 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
       <div ref={page} className={embedded ? 'hm hm--embedded' : 'hm'} data-size={size} data-skin={chrome.skin}>
         {top}
         <Main embedded={embedded}>
-          {loading && !featured && <HomeLoading />}
+          {loading && !featured && (!resumeListReady || !resumeSlots?.length) && <HomeLoading showShelf={!resumeListReady} />}
+          {loading && !featured && resumeListReady && !!resumeSlots?.length && <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>}
           {featured && (readyHero ? <Billboard t={featured} sectionRef={hero} slide={slide} ready={readyHero} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} /> : <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>)}
-          {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
+          {resumeSlots ? resumeSlots.some((slot) => slot.title || slot.pending) && <ContinueShelf slots={resumeSlots} preview={preview} featured={featured} /> : resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
@@ -898,9 +960,9 @@ export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, e
 
 /** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
 export function HomePage({ chrome }: { chrome: Chrome }) {
-  const { items: resuming, ready: resumeReady } = useContinueWatching()
+  const { items: resuming, slots: resumeSlots, ready: resumeReady, listReady: resumeListReady } = useContinueWatching()
   const { rows, ready: rowsReady } = useHomeRows()
   const collections = useCollectionRows()
   const libraryRows = useLibraryRows()
-  return <HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeReady, rows, rowsReady, collections, libraryRows }} />
+  return <HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeSlots, resumeListReady, resumeReady, rows, rowsReady, collections, libraryRows }} />
 }

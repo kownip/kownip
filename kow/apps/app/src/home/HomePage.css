@@ -143,6 +143,10 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 
 /* ---- hero: the shared Hero (packages/shared/src/components/Hero.css); only Home's own lines are here ---- */
 .hm .hm-main > .hero { touch-action: pan-y; }
+.hm .hm-main .hero-copy { z-index: 2; pointer-events: none; }
+.hm .hm-main .hero-actions button, .hm-hero-title { pointer-events: auto; }
+.hm-hero-title { position: relative; display: block; width: fit-content; max-width: min(100%, 640px); }
+.hm .hm-main .hero-fill:not(.hero-sliding):not([data-slid]) { animation-duration: var(--dur-slow); }
 /* Fill the regular billboard with a soft, enlarged copy of its artwork too. */
 @media (min-width: 821px) {
   .hm .hm-main .hero-fill > .hero-blur { display: none; }
@@ -172,9 +176,17 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
   .hm:not(.hm--embedded) .hm-main .hero-fill { bottom: -30vh; pointer-events: none; mask-image: linear-gradient(#000 50%, transparent 100%); }
   /* The oversized blurred backdrop is costly to zoom and blur again on each hover. */
   .hm:not(.hm--embedded) .hm-main .hero .hero-fill.hero-sliding { animation: none; }
-  .hm:not(.hm--embedded) .hm-main .hero-outgoing { display: block; position: absolute; inset: 0; pointer-events: none; animation: hero-in var(--dur-fast) var(--ease-soft) reverse forwards; }
+  .hm:not(.hm--embedded) .hm-main .hero-outgoing { display: block; position: absolute; inset: 0; pointer-events: none; animation: hero-in var(--dur-base) var(--ease-soft) reverse forwards; }
   .hm:not(.hm--embedded) .hm-main .hero-outgoing .hero-wide-blur { display: block; inset: -80px; filter: blur(80px); }
   .hm:not(.hm--embedded) .hm-main .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 65%, transparent), transparent 60%), linear-gradient(0deg, var(--ground), transparent 45%); }
+  /* Fade a complete backdrop over the previous one, keeping its sharp and blurred parts in sync. */
+  @supports (font: -apple-system-body) {
+    .hm:not(.hm--embedded) .hm-main .hero-fill > .hero-outgoing,
+    .hm:not(.hm--embedded) .hm-main .hero-fill > .hero-wide-blur,
+    .hm:not(.hm--embedded) .hm-main .hero-fill > .hero-picture { display: none; }
+    .hm:not(.hm--embedded) .hm-main .hero-safari-layer { display: block; position: absolute; inset: 0; }
+    .hm:not(.hm--embedded) .hm-main .hero-safari-layer.is-entering { animation: hero-in var(--dur-base) var(--ease-soft); }
+  }
 }
 @media (prefers-reduced-motion: reduce) { .hm .hm-main .hero-outgoing { display: none; } }
 .hm .hm-main > .hero > .hero-fill, .hm .hm-main > .hero > .hero-copy { translate: var(--hero-drag, 0px) 0; transition: translate var(--dur-slow) var(--ease-out); }
@@ -215,13 +227,27 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (hover: none) { .hm-disc { opacity: 0.9; scale: 1; } }
 .hm-art { transition: transform var(--dur-base) var(--ease-soft); }
+.hm-art .hm-image-loading { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
+.hm-art > .hm-image { position: absolute; inset: 0; opacity: 0; }
+.hm-art > .hm-image[data-ready] { opacity: 1; animation: hm-image-in var(--dur-slow) var(--ease-soft); }
+@keyframes hm-image-in { from { opacity: 0; } }
 :root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
 .hm-card--wide .hm-art { aspect-ratio: 16 / 9; }
 :root:not([data-input-mode="keyboard"]) .hm-open:hover .hm-art { transform: translateY(-2px); }
 :root[data-input-mode="keyboard"] .hm-card .hm-art[data-material="tile"]::after { opacity: 0; }
-/* Press: the card gives under the finger at once, then springs back as the page opens. */
-.hm-open:active .hm-art { transform: scale(0.97); transition-duration: var(--dur-fast); }
 .hm-open:not(:active) .hm-art { transition-timing-function: var(--ease-elastic); }
+/* Pointer presses give way briefly and return smoothly without moving keyboard focus. */
+@media (prefers-reduced-motion: no-preference) {
+  .hm .hero-actions .btn { transition: background-color var(--dur-fast) var(--ease-soft), transform var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-out); }
+  .hm .hm-round, .hm .hm-card--all, .hm .hm-open, .hm .hm-hero-title { transition: scale var(--dur-fast) var(--ease-out); }
+  :root:not([data-input-mode="keyboard"]) .hm .hero-actions .btn:active,
+  :root:not([data-input-mode="keyboard"]) .hm .hm-round:active,
+  :root:not([data-input-mode="keyboard"]) .hm .hm-nav .hm-nav-btn:active,
+  :root:not([data-input-mode="keyboard"]) .hm .hm-card--all:active,
+  :root:not([data-input-mode="keyboard"]) .hm .hm-open:active,
+  :root:not([data-input-mode="keyboard"]) .hm .hm-hero-title:active { scale: 0.97; }
+  :root:not([data-input-mode="keyboard"]) .hm .hm-disc:active { scale: 0.96; transition-duration: var(--dur-fast); }
+}
 .hm-ph { position: absolute; inset: 0; display: grid; place-content: center; justify-items: center; gap: 6px; padding: 16px; text-align: center; text-wrap: balance; }
 .hm-art .hm-ph b { position: static; display: -webkit-box; -webkit-line-clamp: 4; -webkit-box-orient: vertical; overflow: hidden; font-size: var(--fs-lg); font-weight: 600; line-height: 1.2; text-shadow: 0 1px 8px var(--scrim); }
 .hm-ph small { color: var(--meta); font-size: var(--fs-sm); }
@@ -243,7 +269,8 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 /* Loading: the shelf's cards as flat blocks at the real card size (see HomeLoading); the row does not scroll. */
 .hm-loading .hero-scrim { background: linear-gradient(90deg, color-mix(in srgb, var(--ground) 72%, transparent), transparent 65%), linear-gradient(180deg, transparent calc(100% - var(--foot)), color-mix(in srgb, var(--ground) 80%, transparent)); } /* the hero's scrim is tinted by a hue; a loading hero has none, so it stays neutral grey */
 .hm-row--sk { overflow: hidden; }
-.hm-card .hm-art--sk { display: block; height: auto; border-radius: var(--radius-item); }
+.hm-card .hm-art--sk { display: block; height: auto; aspect-ratio: 2 / 3; border-radius: var(--radius-item); }
+.hm-card--wide .hm-art--sk { aspect-ratio: 16 / 9; }
 .hm-sk-title { height: 40px; border-radius: var(--radius-item); }
 .hm-cap:has(> .sk) { gap: 6px; margin-top: 8px; }
 .hm-sk-name { height: 18px; }

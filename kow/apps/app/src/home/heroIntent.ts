@@ -27,7 +27,7 @@ const REST = 200
 /** The "safe triangle" for a hero that follows hovered cards: while the pointer is heading from
     one card up toward `target`, cards it grazes on the way are held back. `enter` and `leave`
     go on the cards' pointer events; `now` skips the wait (keyboard focus). */
-export function useHeroIntent<T>(target: RefObject<HTMLElement | null>, commit: (item: T) => void) {
+export function useHeroIntent<T>(target: RefObject<HTMLElement | null>, commit: (item: T, source: 'pointer' | 'focus') => void, cancelPointer?: () => void, cancelFocus?: () => void) {
   const trail = useRef<Point[]>([])
   const held = useRef<{ item: T; timer: number } | null>(null)
   const commitRef = useRef(commit)
@@ -43,7 +43,7 @@ export function useHeroIntent<T>(target: RefObject<HTMLElement | null>, commit: 
     const release = () => {
       const h = held.current
       held.current = null
-      if (h && !isKeyboardInput()) commitRef.current(h.item)
+      if (h && !isKeyboardInput()) commitRef.current(h.item, 'pointer')
     }
     const move = (e: PointerEvent) => {
       if (e.pointerType === 'touch') return
@@ -67,10 +67,11 @@ export function useHeroIntent<T>(target: RefObject<HTMLElement | null>, commit: 
       const box = target.current?.getBoundingClientRect()
       const apex = trail.current[0]
       if (box && apex && headsFor(apex, { x: e.clientX, y: e.clientY }, box)) {
-        held.current = { item, timer: window.setTimeout(() => { held.current = null; if (!isKeyboardInput()) commit(item) }, REST) }
-      } else commit(item)
+        held.current = { item, timer: window.setTimeout(() => { held.current = null; if (!isKeyboardInput()) commit(item, 'pointer') }, REST) }
+      } else commit(item, 'pointer')
     },
-    leave: clear,
-    now(item: T) { clear(); commit(item) },
+    leave() { clear(); cancelPointer?.() },
+    now(item: T) { clear(); commit(item, 'focus') },
+    blur() { cancelFocus?.() },
   }
 }

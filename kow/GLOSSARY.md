@@ -51,6 +51,15 @@ area wraps it in its own shell that supplies the nav items. Use these names in c
 
 Home, the title page and the search pages use none of these: they sit under the Home **top bar** (`TopBar`).
 
+## Loading states
+
+| Term | Meaning | Status |
+|---|---|---|
+| **Page skeleton** | Anonymous placeholder shapes for the page layout before its content is known. | decided |
+| **Component loading state** | A real component, such as a hero, row or card, shown while some of its content or actions are still loading. Available content can appear alongside placeholders. | decided |
+| **Loaded state** | The component has received its available content. | decided |
+| **Error state** | Loading and automatic retries have failed; the affected component can offer a retry control. | decided |
+
 ## Requests and status
 
 | Term | Meaning | Status |

@@ -6,7 +6,7 @@ const focusables = (root: Element, selector: string) => Array.from(root.querySel
 )
 
 /** Arrow keys move between and within page sections. Tab keeps its normal browser behavior. */
-export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
+export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = false) {
   useEffect(() => {
     const root = ref.current
     if (!root) return
@@ -50,7 +50,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
     }
     const hovered = () => {
       const el = hover && Date.now() - hover.at < hoverFresh ? hover.el : null
-      return el && el.isConnected && root.contains(el) && focusables(root, hoverable).includes(el) ? el : null
+      return el && el.isConnected && root.contains(el) && !(skipHero && el.matches('.hero')) && focusables(root, hoverable).includes(el) ? el : null
     }
     const bounce = (target: HTMLElement) => {
       const to = target.matches('.hero-stop') ? target.closest<HTMLElement>('.hero') ?? target : target // the hero's stop is invisible: the hero takes the pulse
@@ -70,7 +70,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       const titleHeroTarget = () => root.querySelector<HTMLElement>('.hero-stop') ?? root.querySelector<HTMLElement>('.hero-actions button')
       const target = titlePage && (hoveredTarget?.matches('.hero') || (fromPointer && active.matches('.hero')))
         ? titleHeroTarget()
-        : hoveredTarget ?? (titlePage ? root.querySelector<HTMLElement>('.hero-actions button') : root.querySelector<HTMLElement>('.hero'))
+        : hoveredTarget ?? (titlePage ? root.querySelector<HTMLElement>('.hero-actions button') : skipHero ? root.querySelector<HTMLElement>('.hero-actions button, .hm-row .hm-open, .hm-row .hm-card--all') : root.querySelector<HTMLElement>('.hero'))
       if (!target) return
       e.preventDefault()
       e.stopPropagation()
@@ -88,7 +88,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       const hero = root.querySelector<HTMLElement>('.hero')
       const rows = Array.from(root.querySelectorAll('.hm-row')).map((row) => focusables(row, '.hm-open, .hm-card--all')).filter((row) => row.length)
       const episodes = focusables(root, '.td-pick')
-      const scopes = [bar ? focusables(bar, 'a[href], button') : [], hero && !root.classList.contains('td') ? [hero] : [], root.classList.contains('td') ? focusables(root, '.td-back') : [], root.classList.contains('td') ? focusables(root, '.hero-stop').filter((el) => getComputedStyle(el).display !== 'none') : [], hero ? focusables(hero, '.hero-actions button') : [], focusables(root, '.td-chip'), episodes, rows.flat()].filter((scope) => scope.length)
+      const scopes = [bar ? focusables(bar, 'a[href], button') : [], hero && !skipHero && !root.classList.contains('td') ? [hero] : [], root.classList.contains('td') ? focusables(root, '.td-back') : [], root.classList.contains('td') ? focusables(root, '.hero-stop').filter((el) => getComputedStyle(el).display !== 'none') : [], hero ? focusables(hero, '.hero-actions button') : [], focusables(root, '.td-chip'), episodes, rows.flat()].filter((scope) => scope.length)
       let s = scopes.findIndex((scope) => scope.includes(at))
       const episodeRow = at.closest('.td-ep')
       if (s < 0 && episodeRow) s = scopes.findIndex((scope) => scope === episodes)
@@ -216,5 +216,13 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
     const lostFocus = (event: FocusEvent) => { leaveHintArea(event); const gone = event.target as HTMLElement; gone.classList.remove('hm-scope-pulse'); if (gone.matches('.hero-stop')) gone.closest('.hero')?.classList.remove('hm-scope-pulse') }
     root.addEventListener('focusout', lostFocus)
     return () => { canvas?.removeEventListener('scroll', scrollAwayFromHero); document.removeEventListener('kow:mouse-navigation', mouseNavigation); uninstallInputModality(); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('pointermove', pointerOver); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
-  }, [ref])
+  }, [ref, skipHero])
+  useEffect(() => {
+    if (!skipHero) return
+    const root = ref.current
+    const active = document.activeElement
+    if (active instanceof HTMLElement && active.matches('.hero') && root?.contains(active)) {
+      root.querySelector<HTMLElement>('.hm-row .hm-open, .hm-row .hm-card--all')?.focus({ preventScroll: true })
+    }
+  }, [ref, skipHero])
 }

@@ -1,8 +1,8 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import type { NavigateFunction } from 'react-router'
-import { TITLE_ART, arrivedByCard, closeTitle, openTitle, returnName } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle, openTitle, restoreCardFocus } from './transition'
 
-afterEach(() => vi.restoreAllMocks())
+afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.documentElement.removeAttribute('data-opening') })
 
 const card = () => {
   const el = document.createElement('button')
@@ -18,15 +18,59 @@ test('without view transitions it just navigates, and names nothing', () => {
   expect(el.querySelector<HTMLElement>('.hm-art')!.style.viewTransitionName).toBe('')
 })
 
-test('Back names the card it was opened from, in that shelf only, while it navigates', () => {
-  const seen: (string | undefined)[] = []
-  const navigate = vi.fn(() => seen.push(returnName('Just added', 't1'), returnName('Continue watching', 't1'))) as unknown as NavigateFunction
-  openTitle(vi.fn() as unknown as NavigateFunction, card(), '/title/t1', { shelf: 'Just added', id: 't1' })
-  vi.spyOn(history, 'length', 'get').mockReturnValue(3)
-  closeTitle(navigate)
-  expect(navigate).toHaveBeenLastCalledWith(-1)
-  expect(seen).toEqual([TITLE_ART, undefined])
-  expect(returnName('Just added', 't1')).toBeUndefined()
+test('keeps the opening sequence active until the view transition finishes', async () => {
+  let finish!: () => void
+  const finished = new Promise<void>((resolve) => { finish = resolve })
+  const transition = vi.fn((update: () => void) => { update(); return { finished } })
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
+  try {
+    openTitle(vi.fn() as unknown as NavigateFunction, card(), '/title/t1', { shelf: 'Just added', id: 't1' })
+    expect(document.documentElement).toHaveAttribute('data-opening')
+    finish()
+    await finished
+    expect(document.documentElement).not.toHaveAttribute('data-opening')
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
+})
+
+test('reduced motion opens immediately without a view transition', () => {
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: true })))
+  const transition = vi.fn()
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
+  try {
+    const navigate = vi.fn() as unknown as NavigateFunction
+    openTitle(navigate, card(), '/title/t1', { shelf: 'Just added', id: 't1' })
+    expect(navigate).toHaveBeenCalledWith('/title/t1')
+    expect(transition).not.toHaveBeenCalled()
+    expect(arrivedByCard()).toBe(false)
+    expect(document.documentElement).not.toHaveAttribute('data-opening')
+  } finally {
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
+})
+
+test('Back includes the hero in the page fade and preserves card focus', () => {
+  const hero = document.createElement('section')
+  hero.className = 'hero'
+  hero.style.viewTransitionName = TITLE_ART
+  document.body.append(hero)
+  const seen: string[] = []
+  const transition = vi.fn((update: () => void) => { seen.push(hero.style.viewTransitionName); update(); return { finished: Promise.resolve() } })
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
+  try {
+    openTitle(vi.fn() as unknown as NavigateFunction, card(), '/title/t1', { shelf: 'Just added', id: 't1' })
+    vi.spyOn(history, 'length', 'get').mockReturnValue(3)
+    const navigate = vi.fn() as unknown as NavigateFunction
+    closeTitle(navigate)
+    expect(navigate).toHaveBeenCalledWith(-1)
+    expect(seen).toEqual([TITLE_ART, 'none'])
+    expect(restoreCardFocus('Continue watching', 't1')).toBe(false)
+    expect(restoreCardFocus('Just added', 't1')).toBe(true)
+  } finally {
+    hero.remove()
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
 })
 
 test('Back from a page that was not opened from a card is a plain navigation', () => {
@@ -48,7 +92,7 @@ test('Continue watching uses a page fade both ways without naming the card or he
     expect(document.documentElement.hasAttribute('data-opening')).toBe(false)
     closeTitle(navigate)
     expect(transition).toHaveBeenCalledTimes(2)
-    expect(returnName('Continue watching', 't1')).toBeUndefined()
+    expect(arrivedByCard()).toBe(false)
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition')
   }

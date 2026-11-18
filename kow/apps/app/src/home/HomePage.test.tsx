@@ -19,7 +19,7 @@ function Where() {
 }
 
 /** Home, signed in, with a probe that prints the current route. */
-async function home(withPlayer = false, continueGate?: Promise<void>, backdrop = false, initialBackdrop = false, withCanvas = false) {
+async function home(withPlayer = false, continueGate?: Promise<void>, backdrop = false, initialBackdrop = false, withCanvas = false, laterCardGate?: Promise<void>, withLogo = false, withSeries = false) {
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
   const added = { kind: 'movie', id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2021, genres: ['Drama'], poster_url: '/api/v1/images/t1', playable: true, added_at: '2026-11-01T00:00:00Z' }
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
@@ -30,14 +30,14 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
       { item_id: 't2', title: 'Saltmarsh', year: 2023, position_ms: 1_000_000, duration_ms: 6_800_000, updated_at: '2026-11-03T00:00:00Z', next_episode: null },
     ] }) }
     if (path.includes('/api/v1/movies/e1')) return new Response(JSON.stringify({ error: { code: 'not_found', message: 'no such movie' } }), { status: 404 })
-    if (path.includes('/api/v1/movies/t2')) return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}) })
+    if (path.includes('/api/v1/movies/t2')) { await laterCardGate; return json({ id: 't2', library_id: 'l1', title: 'Saltmarsh', year: 2023, genres: ['Thriller'], overview: 'A long synopsis.', poster_url: '/api/v1/images/t2', ...(backdrop ? { backdrop_url: '/api/v1/images/backdrop' } : {}), ...(withLogo ? { logo_url: '/api/v1/images/logo' } : {}) }) }
     if (path.includes('/api/v1/episodes/e1')) return json({ id: 'e1', series_id: 't1', season_id: 's2', number: 4 })
     if (path.includes('/api/v1/series/t1/progress')) return json({ items: [], next_episode_id: 'e1' })
     if (path.includes('/api/v1/series/t1')) return json({ id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2024, genres: ['Drama'], poster_url: '/api/v1/images/t1', ...(initialBackdrop ? { backdrop_url: '/api/v1/images/initial' } : {}), seasons: [{ id: 's2', number: 2 }] })
     if (path.includes('/api/v1/libraries/l1/titles')) return json({ items: [added], has_more: false })
     if (path.includes('/api/v1/libraries')) return json({ items: [{ id: 'l1', name: 'Films' }] })
     if (path.includes('/api/v1/collections')) return json({ items: [{ id: 'c1', library_id: 'l1', name: 'Slow-burn mysteries', item_count: 2 }] })
-    if (path.includes('/api/v1/rows/just_added')) return json({ items: [added], has_more: false })
+    if (path.includes('/api/v1/rows/just_added')) return json({ items: [added, ...(withSeries ? [{ ...added, kind: 'series', id: 'series1', title: 'A series with a poster' }] : [])], has_more: false })
     if (path.includes('/api/v1/rows/')) return json({ items: [], has_more: false })
     if (path.includes('/api/v1/me/shortcuts')) return json({ items: [{ id: 's1', name: 'Documentaries', filter: { genre: 'Documentary' }, pinned: true, position: 0 }] })
     return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false })
@@ -88,6 +88,99 @@ test('waits for Continue watching before choosing the initial hero', async () =>
   expect(await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
 })
 
+test('reveals Home artwork when it loads and falls back if it fails', async () => {
+  const shelf = await home()
+  await screen.findByRole('heading', { name: 'Continue watching' })
+  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  const image = card.querySelector<HTMLImageElement>('.hm-image')!
+  expect(image).not.toHaveAttribute('data-ready')
+  expect(card.querySelector('.hm-image-loading')).toBeInTheDocument()
+  fireEvent.load(image)
+  expect(image).toHaveAttribute('data-ready')
+  expect(card.querySelector('.hm-image-loading')).not.toBeInTheDocument()
+  fireEvent.error(image)
+  expect(card.querySelector('.hm-image')).not.toBeInTheDocument()
+  expect(card.querySelector('.hm-ph')).toHaveTextContent('Ashfall Tapes')
+})
+
+test('a series poster has a play control even before its next episode is resolved', async () => {
+  const shelf = await home(false, undefined, false, false, false, undefined, false, true)
+  await screen.findByRole('heading', { name: 'Just added' })
+  expect(await shelf('Just added').findByRole('button', { name: 'Play A series with a poster', hidden: true })).toBeInTheDocument()
+})
+
+test('prioritizes Continue watching and hero requests over lower rows', async () => {
+  await home()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const calls = vi.mocked(fetch).mock.calls
+  const priority = (path: string) => calls.find(([url]) => String(url).includes(path))?.[1]?.priority
+  expect(priority('/api/v1/continue-watching')).toBe('high')
+  expect(priority('/api/v1/movies/e1')).toBe('high')
+  expect(priority('/api/v1/series/t1')).toBe('high')
+  expect(priority('/api/v1/rows/just_added')).toBe('low')
+})
+
+test('changes the hero only after a sustained hover and cancels when the pointer leaves', async () => {
+  const shelf = await home()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const card = (await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })).closest('.hm-card')!
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  expect(screen.getByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
+  fireEvent.pointerLeave(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 500)))
+  expect(screen.getByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
+  fireEvent.pointerEnter(card, { pointerType: 'mouse' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 150)))
+  expect(screen.getByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
+  expect(await screen.findByRole('region', { name: /Resume.*Saltmarsh/i })).toBeInTheDocument()
+})
+
+test('keyboard focus changes the hero without waiting for the hover dwell', async () => {
+  const shelf = await home()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const card = await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })
+  fireEvent.focus(card)
+  expect(await screen.findByRole('region', { name: /Resume.*Saltmarsh/i }, { timeout: 400 })).toBeInTheDocument()
+})
+
+test('preloads first-row clear art and backdrops at low priority', async () => {
+  const images: { src: string; priority: string }[] = []
+  class PreloadedImage {
+    onload: (() => void) | null = null
+    onerror: (() => void) | null = null
+    fetchPriority = ''
+    set src(src: string) {
+      images.push({ src, priority: this.fetchPriority })
+      queueMicrotask(() => this.onload?.())
+    }
+  }
+  vi.stubGlobal('Image', PreloadedImage)
+  await home(false, undefined, true, false, false, undefined, true)
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  await waitFor(() => {
+    expect(images).toEqual(expect.arrayContaining([
+      expect.objectContaining({ src: expect.stringContaining('/images/backdrop'), priority: 'low' }),
+      expect.objectContaining({ src: expect.stringContaining('/images/logo'), priority: 'low' }),
+    ]))
+  }, { timeout: 5000 })
+})
+
+test('shows the first continue-watching card and hero while a later card is loading', async () => {
+  let release!: () => void
+  const gate = new Promise<void>((resolve) => { release = resolve })
+  const shelf = await home(false, undefined, false, false, false, gate)
+  const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  expect(hero).toBeInTheDocument()
+  expect(shelf('Continue watching').getByRole('button', { name: /^Ashfall Tapes/ })).toBeInTheDocument()
+  expect(shelf('Continue watching').queryByRole('button', { name: /^Saltmarsh/ })).not.toBeInTheDocument()
+  const pending = shelf('Continue watching').getByRole('heading', { name: 'Continue watching' }).parentElement!.querySelector('.hm-card[aria-hidden="true"]')!
+  expect(pending.querySelector('.hm-art[data-material="tile"] .hm-image-loading.sk')).toBeInTheDocument()
+  expect(pending.querySelectorAll('.hm-cap .sk')).toHaveLength(2)
+  await act(async () => { release() })
+  expect(await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })).toBeInTheDocument()
+})
+
 test('shows a skeleton of the hero and a shelf until Home has loaded', async () => {
   let release!: () => void
   const gate = new Promise<void>((resolve) => { release = resolve })
@@ -132,6 +225,16 @@ test('a movie in Continue watching opens at the top of its page, like any other 
   await screen.findAllByRole('button', { name: /^Saltmarsh/ })
   fireEvent.click(shelf('Continue watching').getByRole('button', { name: /^Saltmarsh/ }))
   expect(where()).toBe('/title/t2')
+})
+
+test('the hero title opens the currently featured title', async () => {
+  await home()
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const title = within(hero).getByRole('link')
+  const destination = title.getAttribute('href')
+  expect(destination).toMatch(/^\/title\/t[12]$/)
+  fireEvent.click(title)
+  expect(where()).toBe(destination)
 })
 
 test('the same title in another shelf opens at the top of its page', async () => {
@@ -536,7 +639,7 @@ test('Enter plays the focused episode and Escape restores it', async () => {
 test('Just added comes from moss, with its poster, and an empty Top rated is left out', async () => {
   const shelf = await home()
   const card = await waitFor(() => shelf('Just added').getByRole('button', { name: /^Ashfall Tapes/ }))
-  expect(card.querySelector<HTMLElement>('.hm-art')?.style.backgroundImage).toContain('/api/v1/images/t1')
+  expect(card.querySelector<HTMLImageElement>('.hm-art img')?.src).toContain('/api/v1/images/t1')
   expect(screen.queryByRole('heading', { name: 'Top rated' })).toBeNull()
 })
 
@@ -783,6 +886,57 @@ test('Up and Down move between the navigation, hero, actions and rows', async ()
   expect(hero).toHaveFocus()
   fireEvent.keyDown(hero, { key: 'ArrowUp' })
   expect(nav).toHaveFocus()
+})
+
+test('ultrawide Home skips the backdrop but keeps its buttons in keyboard navigation', async () => {
+  let wide = true
+  const listeners = new Set<() => void>()
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({
+    get matches() { return query.includes('1921px') && wide },
+    media: query,
+    addEventListener: (_type: string, listener: () => void) => listeners.add(listener),
+    removeEventListener: (_type: string, listener: () => void) => listeners.delete(listener),
+  })))
+  const shelf = await home()
+  const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  const nav = screen.getByRole('link', { name: 'KOW home' })
+  const action = within(hero).getByRole('button', { name: /^Resume/ })
+  expect(within(hero).getAllByRole('button').every((button) => button.tabIndex === 0)).toBe(true)
+  nav.focus()
+  fireEvent.keyDown(nav, { key: 'ArrowDown' })
+  expect(action).toHaveFocus()
+  fireEvent.keyDown(action, { key: 'ArrowDown' })
+  expect(card).toHaveFocus()
+  fireEvent.keyDown(card, { key: 'ArrowUp' })
+  expect(action).toHaveFocus()
+  fireEvent.keyDown(action, { key: 'ArrowUp' })
+  expect(nav).toHaveFocus()
+  act(() => { wide = false; listeners.forEach((listener) => listener()) })
+  expect(within(hero).getAllByRole('button').every((button) => button.tabIndex === 0)).toBe(true)
+  fireEvent.keyDown(nav, { key: 'ArrowDown' })
+  expect(hero).toHaveFocus()
+  act(() => { wide = true; listeners.forEach((listener) => listener()) })
+  expect(card).toHaveFocus()
+})
+
+test('ultrawide Safari moves focus immediately and delays backdrop changes while navigating cards', async () => {
+  vi.stubGlobal('matchMedia', vi.fn((query: string) => ({ matches: query.includes('1921px'), addEventListener: vi.fn(), removeEventListener: vi.fn() })))
+  vi.stubGlobal('CSS', { supports: () => true })
+  const shelf = await home()
+  await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
+  const first = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
+  const second = await shelf('Continue watching').findByRole('button', { name: /^Saltmarsh/ })
+  first.focus()
+  fireEvent.keyDown(first, { key: 'ArrowRight' })
+  expect(second).toHaveFocus()
+  expect(screen.getByRole('region', { name: /Resume.*Ashfall Tapes/i })).toBeInTheDocument()
+  expect(await screen.findByRole('region', { name: /Resume.*Saltmarsh/i })).toBeInTheDocument()
+  fireEvent.keyDown(second, { key: 'ArrowLeft' })
+  expect(first).toHaveFocus()
+  fireEvent.keyDown(first, { key: 'ArrowUp' })
+  await act(() => new Promise((resolve) => setTimeout(resolve, 450)))
+  expect(screen.getByRole('region', { name: /Resume.*Saltmarsh/i })).toBeInTheDocument()
 })
 
 test('the poster hint reappears when returning from the hero actions', async () => {

@@ -1,4 +1,4 @@
-import { useQuery } from '@tanstack/react-query'
+import { useQueries, useQuery } from '@tanstack/react-query'
 import { ApiError, getRow, listShortcuts, request, type components, type Shortcut, type TitleListItem, type TitlePage } from '@kow/shared'
 import type { Title } from './mock'
 
@@ -48,7 +48,7 @@ export interface HomeRow {
 export function useHomeRows(): { rows: HomeRow[]; ready: boolean } {
   const results = HOME_ROWS.map((row) =>
     // eslint-disable-next-line react-hooks/rules-of-hooks -- HOME_ROWS is a constant, so the hook count never changes
-    useQuery({ queryKey: ['row', row.id], queryFn: () => getRow(row.id, { limit: ROW_LIMIT }), staleTime: 60_000 }),
+    useQuery({ queryKey: ['row', row.id], queryFn: () => getRow(row.id, { limit: ROW_LIMIT }, 'low'), staleTime: 60_000 }),
   )
   const rows = HOME_ROWS.flatMap((row, i) => {
     const items = results[i]?.data?.items.map(toCard) ?? []
@@ -80,7 +80,7 @@ export function useLibraryRows(): HomeRow[] {
     enabled: libraries.length > 0,
     staleTime: 60_000,
     queryFn: () => Promise.all(libraries.map((l) =>
-      request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(l.id)}/titles?limit=${ROW_LIMIT}`).then((page) => page.items, () => []))),
+      request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(l.id)}/titles?limit=${ROW_LIMIT}`, { priority: 'low' }).then((page) => page.items, () => []))),
   })
   return libraries.flatMap((l, i) => {
     const items = res.data?.[i]?.map(toCard) ?? []
@@ -95,9 +95,9 @@ export function useCollectionRows(): HomeRow[] {
     queryKey: ['collection-rows'],
     staleTime: 60_000,
     queryFn: async () => {
-      const { items } = await request<{ items: components['schemas']['Collection'][] }>('/api/v1/collections?limit=6')
+      const { items } = await request<{ items: components['schemas']['Collection'][] }>('/api/v1/collections?limit=6', { priority: 'low' })
       return Promise.all(items.map(async (c) => {
-        const page = await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: c.id } }).catch(() => undefined)
+        const page = await getRow('just_added', { limit: ROW_LIMIT, filter: { collection_id: c.id } }, 'low').catch(() => undefined)
         return { id: c.id, name: c.name, items: (page?.items ?? []).map(toCard) }
       }))
     },
@@ -107,7 +107,7 @@ export function useCollectionRows(): HomeRow[] {
 
 /** One continue-watching entry as a Home card. moss's entry names a movie or an episode and nothing more, so the title
     is looked up: a movie is its own card; an episode becomes its series, at that episode. */
-async function resumeCard(c: ContinueItem): Promise<Title> {
+async function resumeCard(c: ContinueItem, priority: RequestPriority): Promise<Title> {
   const pos = c.duration_ms > 0 ? Math.min(1, c.position_ms / c.duration_ms) : 0
   const minutes = Math.max(1, Math.round((c.duration_ms - c.position_ms) / 60_000))
   const resume = (label: string) => ({ label, pos, left: `${minutes} min left` })
@@ -117,29 +117,33 @@ async function resumeCard(c: ContinueItem): Promise<Title> {
     return { id: t.id, title: t.title, year: t.year ?? 0, kind, lib: t.library_id, genres, tags: [], hue, variant: (hue % 4) as Title['variant'], meta: genres.slice(0, 2).join(', '), poster: still ?? t.poster_url, playId: c.item_id }
   }
   try {
-    const movie = await request<components['schemas']['Movie']>(`/api/v1/movies/${encodeURIComponent(c.item_id)}`)
+    const movie = await request<components['schemas']['Movie']>(`/api/v1/movies/${encodeURIComponent(c.item_id)}`, { priority })
     // The row is landscape and shows where the user is, so it takes the episode's still (a movie's backdrop) over the series poster.
     return { ...base(movie, 'movie', movie.backdrop_url), resume: resume('') }
   } catch (err) {
     if (!(err instanceof ApiError) || err.status !== 404) throw err
   }
-  const episode = await request<components['schemas']['Episode']>(`/api/v1/episodes/${encodeURIComponent(c.item_id)}`)
-  const series = await request<components['schemas']['Series']>(`/api/v1/series/${encodeURIComponent(episode.series_id)}`)
+  const episode = await request<components['schemas']['Episode']>(`/api/v1/episodes/${encodeURIComponent(c.item_id)}`, { priority })
+  const series = await request<components['schemas']['Series']>(`/api/v1/series/${encodeURIComponent(episode.series_id)}`, { priority })
   const season = series.seasons.find((x) => x.id === episode.season_id)?.number
   return { ...base(series, 'series', episode.thumb_url ?? series.backdrop_url), resume: resume(`${season ? `S${season} ` : ''}E${episode.number}`) }
 }
 
-/** What the user can resume, most recent first, from `GET /api/v1/continue-watching`. Empty while loading, or when
-    nothing is under way. */
-export function useContinueWatching(): { items: Title[]; ready: boolean } {
-  const res = useQuery({
-    queryKey: ['continue-watching'],
-    staleTime: 30_000,
-    queryFn: async () => {
-      const { items } = await request<{ items: ContinueItem[] }>('/api/v1/continue-watching?limit=10')
-      const cards = await Promise.allSettled(items.map(resumeCard))
-      return cards.flatMap((r) => (r.status === 'fulfilled' ? [r.value] : []))
-    },
+/** The list determines row existence; each entry resolves independently and keeps its original position. */
+export function useContinueWatching(): { items: Title[]; slots: { id: string; title?: Title; pending: boolean }[]; ready: boolean; listReady: boolean } {
+  const list = useQuery({
+    queryKey: ['continue-watching'], staleTime: 30_000,
+    queryFn: () => request<{ items: ContinueItem[] }>('/api/v1/continue-watching?limit=10', { priority: 'high' }),
   })
-  return { items: res.data ?? [], ready: !res.isPending }
+  const entries = list.data?.items ?? []
+  const results = useQueries({ queries: entries.map((entry, index) => ({
+    queryKey: ['continue-watching-card', entry.item_id, entry.position_ms, entry.duration_ms],
+    queryFn: () => resumeCard(entry, index === 0 ? 'high' : 'auto'), staleTime: 30_000,
+  })) })
+  const slots = entries.map((entry, index) => ({ id: entry.item_id, title: results[index]?.data, pending: results[index]?.isPending ?? true }))
+  const items = slots.flatMap((slot) => slot.title ? [slot.title] : [])
+  // Do not choose a later entry as hero while an earlier one is still resolving.
+  const firstAvailable = slots.findIndex((slot) => slot.title || slot.pending)
+  const ready = !list.isPending && (firstAvailable < 0 || !slots[firstAvailable]?.pending)
+  return { items, slots, ready, listReady: !list.isPending }
 }

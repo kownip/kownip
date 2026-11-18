@@ -5,7 +5,7 @@ html:not([data-app="admin"]) { scrollbar-width: none; }
 html:not([data-app="admin"])::-webkit-scrollbar { display: none; }
 
 /* ---- opening a title: the clicked card grows into the title page's hero (see title/transition.ts) ---- */
-::view-transition-group(title-art) { animation-duration: var(--dur-morph); animation-timing-function: var(--ease-in-out); }
+::view-transition-group(title-art) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-out); }
 /* Card and hero differ in shape: crop both pictures to the moving frame instead of stretching them. */
 ::view-transition-old(title-art), ::view-transition-new(title-art) { width: 100%; height: 100%; object-fit: cover; }
 /* Opening only. The old picture is the poster, and it would grow with the morph: by 100ms it is several times its size.
@@ -13,3 +13,9 @@ html:not([data-app="admin"])::-webkit-scrollbar { display: none; }
 :root[data-opening]::view-transition-old(title-art) { display: none; }
 :root[data-opening]::view-transition-new(title-art) { animation: none; mix-blend-mode: normal; }
 ::view-transition-old(root), ::view-transition-new(root) { animation-duration: var(--dur-slow); animation-timing-function: var(--ease-soft); }
+/* Keep the new page behind the expanding hero until it reaches its final size. */
+:root[data-opening]::view-transition-group(root) { background: var(--ground); }
+:root[data-opening]::view-transition-old(root) { animation: title-background-dim calc(var(--dur-fast) / 3) var(--ease-soft) both; }
+:root[data-opening]::view-transition-new(root) { animation: title-body-in var(--dur-base) var(--ease-soft) var(--dur-slow) both; }
+@keyframes title-background-dim { from { opacity: 1; } to { opacity: 0.08; } }
+@keyframes title-body-in { from { opacity: 0; } to { opacity: 1; } }
