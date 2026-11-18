@@ -7,10 +7,10 @@
 # vod directly, or when a `vod::` path is used outside the boundary module.
 #
 # Allowed:
-#   crates/moss/src/vodengine/**   the boundary itself
-#   crates/moss/src/storage/local  implements vod's Source/File traits, which
+#   src/vodengine/**   the boundary itself
+#   src/storage/local  implements vod's Source/File traits, which
 #                                  only exist in vod
-#   crates/moss/tests/vod_link.rs  the test that proves the dependency links
+#   tests/vod_link.rs  the test that proves the dependency links
 #
 # Usage: scripts/check-vod-boundary.sh
 
@@ -23,10 +23,10 @@ status=0
 while IFS=: read -r file line text; do
     [[ -z "$file" ]] && continue
     case "$file" in
-        crates/moss/src/vodengine/*|crates/moss/src/vodengine.rs) continue ;;
-        crates/moss/src/storage/local/*) continue ;;
-        crates/moss/tests/vod_link.rs) continue ;;
-        crates/moss/src/lib.rs)
+        src/vodengine/*|src/vodengine.rs) continue ;;
+        src/storage/local/*) continue ;;
+        tests/vod_link.rs) continue ;;
+        src/lib.rs)
             # Re-exporting the crate is what makes `moss::vod` exist for tests;
             # the module itself must not call into it.
             continue
@@ -34,8 +34,8 @@ while IFS=: read -r file line text; do
     esac
     echo "vod boundary: $file:$line: $text"
     status=1
-done < <(grep -rn --include='*.rs' -E '\bvod::|(^|[^[:alnum:]_])use vod\b|extern crate vod' crates/ \
-    | grep -v '^crates/moss/src/vodengine' || true)
+done < <(grep -rn --include='*.rs' -E '\bvod::|(^|[^[:alnum:]_])use vod\b|extern crate vod' src tests \
+    | grep -v '^src/vodengine' || true)
 
 if [[ $status -ne 0 ]]; then
     echo "vod boundary: import vod through crate::vodengine, not directly" >&2

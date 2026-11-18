@@ -1262,6 +1262,8 @@ dependencies = [
  "hmac 0.12.1",
  "http",
  "http-body-util",
+ "hyper",
+ "hyper-util",
  "itoa",
  "percent-encoding",
  "postgres",
@@ -1279,27 +1281,6 @@ dependencies = [
  "sysinfo",
  "tempfile",
  "thiserror",
- "tokio",
- "tokio-util",
- "tower",
- "tracing",
- "tracing-subscriber",
- "unicode-normalization",
- "vod",
-]
-
-[[package]]
-name = "moss-server"
-version = "0.1.0"
-dependencies = [
- "axum",
- "hex",
- "http",
- "hyper",
- "hyper-util",
- "moss",
- "serde_json",
- "tempfile",
  "tikv-jemalloc-ctl",
  "tikv-jemallocator",
  "tokio",
@@ -1307,6 +1288,8 @@ dependencies = [
  "tower",
  "tracing",
  "tracing-subscriber",
+ "unicode-normalization",
+ "vod",
 ]
 
 [[package]]

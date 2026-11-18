@@ -1,0 +1,162 @@
+//! The migration runner and the embedded migrations. Port of
+//! `internal/platform/db/migrate.go`.
+//!
+//! The SQL files are `include_str!`-ed in place from
+//! `internal/platform/db/migrations/`, so they stay byte-identical and
+//! single-sourced with the Go server.
+
+use std::collections::HashSet;
+
+use super::{Db, Error};
+
+/// Every migration, in version order: the version (the file name without
+/// `.sql`) and its body.
+pub const MIGRATIONS: &[(&str, &str)] = &[
+    (
+        "0001_init",
+        include_str!("../../../migrations/0001_init.sql"),
+    ),
+    (
+        "0002_watch_progress",
+        include_str!("../../../migrations/0002_watch_progress.sql"),
+    ),
+    (
+        "0003_shows",
+        include_str!("../../../migrations/0003_shows.sql"),
+    ),
+    (
+        "0004_settings",
+        include_str!("../../../migrations/0004_settings.sql"),
+    ),
+    (
+        "0005_accounts",
+        include_str!("../../../migrations/0005_accounts.sql"),
+    ),
+    (
+        "0006_access",
+        include_str!("../../../migrations/0006_access.sql"),
+    ),
+    (
+        "0007_user_preferences",
+        include_str!("../../../migrations/0007_user_preferences.sql"),
+    ),
+    (
+        "0008_titles_metadata",
+        include_str!("../../../migrations/0008_titles_metadata.sql"),
+    ),
+    (
+        "0009_collections",
+        include_str!("../../../migrations/0009_collections.sql"),
+    ),
+    (
+        "0010_titles_listing",
+        include_str!("../../../migrations/0010_titles_listing.sql"),
+    ),
+    (
+        "0011_libraries_updated_at",
+        include_str!("../../../migrations/0011_libraries_updated_at.sql"),
+    ),
+    (
+        "0012_shortcuts",
+        include_str!("../../../migrations/0012_shortcuts.sql"),
+    ),
+    (
+        "0013_track_details",
+        include_str!("../../../migrations/0013_track_details.sql"),
+    ),
+    (
+        "0014_tasks",
+        include_str!("../../../migrations/0014_tasks.sql"),
+    ),
+    (
+        "0015_scan_stamp",
+        include_str!("../../../migrations/0015_scan_stamp.sql"),
+    ),
+    (
+        "0016_metadata_scheduling",
+        include_str!("../../../migrations/0016_metadata_scheduling.sql"),
+    ),
+    (
+        "0017_logo_images",
+        include_str!("../../../migrations/0017_logo_images.sql"),
+    ),
+    (
+        "0018_credits",
+        include_str!("../../../migrations/0018_credits.sql"),
+    ),
+    (
+        "0019_progress_revision",
+        include_str!("../../../migrations/0019_progress_revision.sql"),
+    ),
+    (
+        "0020_credits_backfill_pending",
+        include_str!("../../../migrations/0020_credits_backfill_pending.sql"),
+    ),
+];
+
+const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";
+
+/// Applies every embedded migration not yet recorded in `schema_migrations`.
+/// Each migration runs in its own transaction; running it twice applies
+/// nothing new.
+pub async fn migrate(db: &Db) -> Result<(), Error> {
+    create_migrations_table(db).await?;
+    let applied = applied_versions(db).await?;
+    for (version, body) in MIGRATIONS {
+        if applied.contains(*version) {
+            continue;
+        }
+        apply_migration(db, version, body).await?;
+    }
+    Ok(())
+}
+
+/// Creates the version-tracking table. `migrate` does this first; the tests use
+/// it to apply a subset of the migrations.
+pub(crate) async fn create_migrations_table(db: &Db) -> Result<(), Error> {
+    db.execute(CREATE_MIGRATIONS_TABLE)
+        .await
+        .map_err(|e| Error::query("create schema_migrations", e))?;
+    Ok(())
+}
+
+async fn applied_versions(db: &Db) -> Result<HashSet<String>, Error> {
+    let rows = db
+        .fetch_all("SELECT version FROM schema_migrations")
+        .await
+        .map_err(|e| Error::query("read schema_migrations", e))?;
+    let mut applied = HashSet::with_capacity(rows.len());
+    for row in rows {
+        let version: String = row
+            .get("version")
+            .map_err(|e| Error::query("scan schema_migrations", e))?;
+        applied.insert(version);
+    }
+    Ok(applied)
+}
+
+/// Applies one migration in its own transaction and records it.
+pub(crate) async fn apply_migration(db: &Db, version: &str, body: &str) -> Result<(), Error> {
+    let mut tx = db
+        .begin()
+        .await
+        .map_err(|e| Error::query(format!("begin migration {version}"), e))?;
+
+    // Migrations hold several statements, so they need the raw multi-statement
+    // executor rather than a prepared query.
+    tx.execute_raw(body)
+        .await
+        .map_err(|e| Error::query(format!("apply migration {version}"), e))?;
+
+    let insert = tx
+        .query("INSERT INTO schema_migrations (version, applied_at) VALUES (?, CURRENT_TIMESTAMP)")
+        .bind(version);
+    tx.execute(insert)
+        .await
+        .map_err(|e| Error::query(format!("record migration {version}"), e))?;
+
+    tx.commit()
+        .await
+        .map_err(|e| Error::query(format!("commit migration {version}"), e))?;
+    Ok(())
+}
