@@ -1,5 +1,9 @@
 # Backlog — work deliberately deferred
 
+Not important yet. Work that needs doing now is in `../TODO.md` (a queue: items
+leave it when done, verified, committed and merged). An item moves from here
+to `TODO.md` when it becomes the next thing to do.
+
 Everything here is known, measured and **not being worked on**. Each item carries
 why it matters, what evidence exists, roughly what it costs, and the gate that
 would let us call it done. Nothing in this file is a wish — every entry traces to
@@ -9,7 +13,7 @@ Rules that apply to every entry:
 
 - **No item starts without its gate.** A backlog item that cannot be verified is
   not ready to start; write the gate first.
-- **Performance work starts only after D11 is registered.** D11 is registered (PLAN.md §9):
+- **Performance work starts only after D11 is registered.** D11 is registered (the retired PLAN.md §9, kept under `.dev/archive/`):
   the port's read strategy contradicts two of the plan's own design principles, and that
   exception is on record before anything is optimised around it.
 - **Parity means behaviour, not speed.** Items in §A change what a client can
@@ -29,7 +33,7 @@ and therefore **parity is not yet claimed** for them:
 
 | Shape | Status |
 |---|---|
-| TTML / `smpte-tt` | **probed 2026-10-29, a real gap**: `dash/subs_en.vtt/fragment-N-x3.ttml` is 200 `video/mp4` on the reference (481 B for fragment 1) and 404 on the port (`subtitles are not implemented yet (T9)`). Recorded as 9 rows (`SUBTITLE_SHAPES` in `tests/parity/probe_matrix.py`). The route exists (`KindDASHTTML`, `internal/httpx/router.go`) and the handler is a stub that answers 404. This is feature work: B table, TTML row. H2 still skips the form |
+| TTML / `smpte-tt` | moved to `TODO.md` (section 4) |
 | `encryption.key` with a key configured | probed only with no key (both 400); untested with encryption enabled. Cannot be probed until a reference container runs with encryption configured |
 
 - **Cost**: small for the probes (add them to `tests/parity/probe_matrix.py`),
@@ -52,10 +56,7 @@ or ignore them — so they are feature work, not bugs.
 
 | Feature | State | Gate if taken on |
 |---|---|---|
-| AES-128 (key route + TS encryption) | absent; both servers 400 with no key configured | decrypt-and-compare against the reference, as its own test harness does |
-| Thumbnails (JPEG GOP) | absent; reference 400 (disabled in this config) | JPEG bytes + GOP alignment vs the reference |
-| ABR / multi-sequence (`-s`) | non-goal (CONTEXT §8) | multi-sequence playlists byte-identical |
-| TTML (`smpte-tt`) | absent; H2 skips the form | cue timing from the verifier, byte-identical to the reference |
+| AES-128, thumbnails, ABR, TTML | moved to `TODO.md` (section 4) | |
 | Multi-clip / discontinuity (`-c`) | engine is single-clip | playlist + segment boundaries vs the reference |
 
 ### B1. Full Matroska element coverage (added 2026-10-21, owner request)
@@ -252,21 +253,9 @@ Real consumers not tried:
 
 - mpv (not installed), VLC (installed, not driven), libpgs-js, ExoPlayer.
 
-### B5. Thumbnails (added 2026-10-21; undecided whether it belongs in vod)
+### B5. Thumbnails
 
-No thumbnail support exists: the reference's JPEG-GOP thumbnails are disabled in this
-configuration (section B table) and the code has only an unused request-class
-constant. Producing an image needs a video decoder, which a remuxer does not have.
-
-- **Decision needed first**: does vod own thumbnails (a thumbnail is a frame from the
-  video) or does the media server run its own tool? It depends on the transcoding
-  work, which will bring a decoder anyway. Related, cheaper building block that
-  already exists: the I-frame playlist (`iframes`) lists keyframe positions, usable
-  for scrub previews; keyframe timestamps could be added to `MediaInfo`.
-- **Gate (once decided)**: a frame at timestamp T matches an `ffmpeg` extract within
-  a stated tolerance, for H.264 and HEVC corpus files; bounded `ReadAt` bytes per
-  thumbnail through `File` (the keyframe plus its dependencies, not the file).
-- **Not started.**
+Moved to `TODO.md` (section 4).
 
 ### B6. Transcoding (decided 2026-10-23, requested by moss; vod owns the encoder)
 
@@ -677,11 +666,7 @@ returned nil.
 
 - H1: closed by B4; `Probe` now sets `SubtitleFormat` for embedded tracks (`probe.go`).
 - H2: closed; MP4 Title comes from the udta name (`internal/mp4/tracks.go`).
-- H3: edit-list durations not applied (MP4 pre-trim values).
-- H4: MKV per-track duration = file duration.
-- H5: MKV without Duration (`avc_aac_nocues.mkv`) fails Probe.
-- H6: VP9 RFC 6381 string is `vp9`, not `vp09.PP.LL.DD`.
-- H7: MKV language raw `und`; MKV bitrates are frame-size estimates.
+- H3 to H7: moved to `TODO.md` (section 3).
 
 ## I. Verified findings (2026-10-22, measured on main)
 
@@ -695,9 +680,5 @@ returned nil.
 
 ## K. Open items carried over from the retired working plans (2026-11-10)
 
-- K1. **Subtitle-only DASH (G8).** A DASH MPD for a subtitle-only asset reports `PT0.000S` and its init URL is a 500 (`internal/mp4/stsd_synth.go` rejects the subtitle media type; the frame-less track zeroes its duration). Fix it or refuse the manifest. The `vod-test` xfail G8 tracks it. Gate: a subtitle-only DASH request returns either a valid MPD with a working init or a documented refusal.
-- K2. **Handler and capability table can drift.** `CanServe` reads one rule table but some handler decisions are made separately. Gate: a test that walks the capability matrix and checks every "ok" cell is served and every refusal is refused by the handler.
-- K3. **Hooks do not fire for a malformed route.** A request whose URL fails to parse produces no `RequestEvent`.
-- K4. **QuickTime video sample entries are still copied raw** into the init segment (audio was fixed). No corpus fixture exists. Gate: add a QuickTime-flavoured video fixture and a Chrome/hls.js playback check.
+- K1 to K4 and K6: moved to `TODO.md` (section 3).
 - K5. **E1, watch item:** one transient truncated-body failure seen under load, not reproduced in 15+ runs; the server now logs failed body writes.
-- K6. **MKV HEVC parameter sets (uncommitted when written).** The tree on branch `fix/hevc-hvcc-parameter-sets` recovers missing HEVC parameter sets from Matroska samples and bumps `IndexParserVersion` to 3. Per B2a, clear stale `vod_index` rows when it lands.
