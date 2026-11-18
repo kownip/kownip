@@ -716,6 +716,9 @@ impl MetadataReader {
             self.file_size = size as u64;
         }
     }
+    pub fn metadata_limit(&self) -> u64 {
+        self.max_size
+    }
 }
 fn section_data_at(
     offset: u64,

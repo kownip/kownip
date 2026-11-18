@@ -201,8 +201,24 @@ pub fn read_container_metadata(
     let mut buf = head.to_vec();
     let mut previous_offset = 0;
     let mut previous_size: u64 = 0;
-    let mut last_parts: Vec<Vec<u8>> = Vec::new();
-    for i in 0..8 {
+    let metadata_limit = if is_mkv {
+        reader
+            .as_any_mut()
+            .downcast_mut::<crate::mkv::MetadataReader>()
+            .map(|reader| reader.metadata_limit())
+            .unwrap_or(file.size().max(0) as u64)
+    } else {
+        0
+    };
+    let max_rounds = if is_mkv {
+        // Each of the three sections can require at most a geometric series
+        // of windows up to the metadata budget, plus the initial layout read.
+        4 + 3 * (64 - metadata_limit.max(1).leading_zeros() as usize)
+    } else {
+        8
+    };
+    let mut last_parts = Vec::new();
+    for i in 0..max_rounds {
         let (parts, request, status) = reader.read_metadata(offset, &buf);
         let error = match status {
             Ok(()) => return Ok(parts),
@@ -218,28 +234,37 @@ pub fn read_container_metadata(
         } else {
             request.size
         };
-        if is_mkv && i > 0 && offset == previous_offset {
-            size = previous_size.wrapping_mul(2);
+        if is_mkv && offset == previous_offset && i > 0 {
+            size = previous_size.saturating_mul(2).min(metadata_limit);
         }
         if offset >= file.size() as u64 {
-            return Err(super::unsupported_format(
-                "failed to identify the file format",
-            ));
+            return Err(super::unsupported_format(if is_mkv {
+                "MKV metadata read requested an offset beyond the file"
+            } else {
+                "failed to identify the file format"
+            }));
+        }
+        if is_mkv {
+            size = size.min(metadata_limit);
         }
         if offset.wrapping_add(size) > file.size() as u64 {
             size = file.size() as u64 - offset;
+        }
+        if is_mkv && i > 0 && offset == previous_offset && size <= previous_size {
+            return Err(super::unsupported_format(format!(
+                "MKV metadata read made no progress at offset {offset} ({size} bytes)"
+            )));
         }
         previous_offset = offset;
         previous_size = size;
         buf = counters.read_at(file, offset, size, false, request.flags)?;
     }
-    // Go's ReadAt loaders (parseMP4Asset, parseMKVAsset in internal/httpx/
-    // engine.go, loops at ~743 and ~852) reassign err from readAt, so a loop
-    // that is still asking for more after round 8 leaves err nil and falls
-    // through to ParseMetadata with the last (empty) parts. Mirror that; the
-    // parse step then reports the Go error text. Only the whole-file loader
-    // (parseAsset) ends in ErrAgain, and this port has no such caller.
-    Ok(last_parts)
+    if !is_mkv {
+        return Ok(last_parts);
+    }
+    Err(super::unsupported_format(format!(
+        "MKV metadata exceeded the bounded read limit ({max_rounds} rounds)"
+    )))
 }
 
 #[cfg(test)]
@@ -331,11 +356,7 @@ mod tests {
         }
     }
     #[test]
-    fn exhausted_metadata_rounds_fall_through_with_empty_parts() {
-        // Go's ReadAt loaders (internal/httpx/engine.go parseMP4Asset ~743,
-        // parseMKVAsset ~852) reassign err from readAt, so after 8 rounds
-        // that still ask for more they continue into ParseMetadata with zero
-        // parts instead of returning ErrAgain.
+    fn exhausted_metadata_rounds_return_error() {
         let file = MemoryFile(vec![7; 200_000]);
         let counters = ReadCounters::default();
         let request = crate::media::ReadRequest {
@@ -345,13 +366,17 @@ mod tests {
         };
         for is_mkv in [false, true] {
             let mut reader = ScriptedReader {
-                requests: vec![request; 12],
+                requests: vec![request; 200],
                 calls: vec![],
             };
-            let parts =
-                read_container_metadata(&counters, &file, &mut reader, &[], is_mkv).unwrap();
-            assert!(parts.is_empty());
-            assert_eq!(reader.calls.len(), 8);
+            let result = read_container_metadata(&counters, &file, &mut reader, &[], is_mkv);
+            if is_mkv {
+                assert!(result.is_err());
+                assert!(reader.calls.len() > 8 && reader.calls.len() < 200);
+            } else {
+                assert!(result.unwrap().is_empty());
+                assert_eq!(reader.calls.len(), 8);
+            }
         }
     }
     #[test]
@@ -385,6 +410,34 @@ mod tests {
         );
     }
     #[test]
+    fn mkv_large_tracks_window_then_distant_cues() {
+        let file = MemoryFile(vec![7; 2_883_712]);
+        let counters = ReadCounters::default();
+        let tracks = crate::media::ReadRequest {
+            offset: 128,
+            size: 0,
+            flags: 0,
+        };
+        let cues = crate::media::ReadRequest {
+            offset: 2_750_000,
+            size: 65_536,
+            flags: 0,
+        };
+        let mut reader = ScriptedReader {
+            requests: vec![tracks; 7].into_iter().chain([cues]).collect(),
+            calls: vec![],
+        };
+        let parts = read_container_metadata(&counters, &file, &mut reader, &[], true).unwrap();
+        assert!(reader.calls.len() > 8);
+        assert_eq!(reader.calls[8], (2_750_000, 65_536));
+        assert!(!parts.is_empty());
+        assert_eq!(reader.calls[7], (128, 2_883_584));
+        assert!(reader
+            .calls
+            .iter()
+            .all(|(_, size)| *size <= file.size() as usize));
+    }
+    #[test]
     fn metadata_errors_keep_go_status_classes() {
         let cause = Error::wrap("limit exceeded", &crate::mp4::ERR_BAD_REQUEST);
         assert_eq!(super::super::status_code(&map_demuxer_error(cause)), 400);
@@ -405,6 +458,9 @@ mod tests {
             read_container_metadata(&ReadCounters::default(), &file, &mut reader, &[], false)
                 .unwrap_err();
         assert!(error.is(&crate::verr::ERR_UNSUPPORTED_FORMAT));
+        assert!(error
+            .to_string()
+            .contains("failed to identify the file format"));
     }
     #[test]
     fn identifies_container_before_reading_metadata() {
