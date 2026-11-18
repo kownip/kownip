@@ -104,6 +104,36 @@ fn validate_hw_accel_and_options() {
     .unwrap();
 }
 
+/// HDR to SDR needs no hardware: with hardware encoding off, a passing software
+/// tone-map chain (zscale) still lets HDR sources be transcoded, and a chain that
+/// only a hardware backend passed does not, because that backend is never used.
+#[test]
+fn hw_state_off_still_tone_maps_in_software() {
+    for mode in ["", HW_ACCEL_NONE] {
+        let state = HWState::test_state(mode, "darwin", vt_info(), config());
+        state.set_tone_maps(HashMap::new());
+        assert!(!state.tone_map_any(), "mode {mode}: no chain passed");
+
+        state.set_tone_maps(HashMap::from([(
+            "videotoolbox".to_string(),
+            ffargs::TONE_MAP_VT.to_string(),
+        )]));
+        assert!(
+            !state.tone_map_any(),
+            "mode {mode}: a hardware-only chain counted while hardware is off"
+        );
+
+        state.set_tone_maps(HashMap::from([(
+            "software".to_string(),
+            ffargs::TONE_MAP_ZSCALE.to_string(),
+        )]));
+        assert!(
+            state.tone_map_any(),
+            "mode {mode}: the software chain passed but HDR is refused"
+        );
+    }
+}
+
 /// With hardware off the probe still runs so the admin can see what the host
 /// can do, but nothing it finds is used.
 #[test]

@@ -403,10 +403,19 @@ impl HWState {
         out
     }
 
-    /// toneMapAny reports whether any tone-mapping chain passed the probe.
+    /// toneMapAny reports whether a tone-mapping chain passed the probe that
+    /// a stream would use. With hardware off every stream is encoded in
+    /// software, so only the software-frame chain (zscale, libplacebo) counts:
+    /// a hardware backend's chain passing must not make HDR transcodable when
+    /// that backend is never used, and the software chain must make it so even
+    /// though hardware is off. Policy applies that same chain to a software
+    /// stream (`policy::choose`).
     pub fn tone_map_any(&self) -> bool {
         let state = self.state.lock().unwrap();
-        !state.off && !state.tone_maps.is_empty()
+        if state.off {
+            return state.tone_maps.contains_key("software");
+        }
+        !state.tone_maps.is_empty()
     }
 }
 
