@@ -1,6 +1,6 @@
-//! The three index benchmarks from internal/httpx/index_bench_test.go, for the
+//! The three index benchmarks (ported from the removed Go benchmark) for the
 //! performance gate. Run with:
-//!   VOD_TEST_CORPUS=<corpus> cargo bench -q -p vod --bench index_bench
+//!   VOD_TEST_CORPUS=<corpus> cargo bench -q --bench index_bench
 use std::sync::Arc;
 use std::time::Instant;
 use vod::httpx::{decode_index, encode_index, Engine};

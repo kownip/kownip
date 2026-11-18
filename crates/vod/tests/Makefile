@@ -120,7 +120,7 @@ capture-goldens:
 
 # Byte-differential runner (harness gap H4). The positive control compares the
 # two reference containers on .mp4 inputs (they differ only by ENABLE_MKV), so
-# every artifact must be identical - a self-test that needs no Go server.
+# every artifact must be identical - a self-test that needs no vod server.
 check-differential-a:
 	@bash $(HERE)/differential/run.sh positive
 
@@ -200,9 +200,8 @@ check-reference-mkv:
 # the vod server, in dependency order. It requires the two oracle containers
 # (they ARE the specification), and the guard below refuses to run - with an
 # actionable message - rather than reporting failures that only mean "no
-# container". Deliberately NOT part of ci: the golden comparison against the Go
-# server (it is expected to differ on the eight .ts cases until the MPEG-TS
-# muxer lands; it stays a visible, explained 19/9, never a green lie).
+# container". Deliberately NOT part of ci: the golden comparison against the vod
+# server stays a visible, explained result, never a green lie.
 #
 # `make ci-server BASE=http://127.0.0.1:<port>` adds the vod-server gates: the
 # fixture sweep with the known-reference-defect list enabled, plus two grammar

@@ -5,14 +5,7 @@ done, verified (its gate passes), committed and merged, **delete it from this
 file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 `docs/backlog.md`. An item needs its gate written before it starts.
 
-## 1. Remove Go, one Rust package (plan: `docs/PLAN-rust-only.md`)
-
-Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
-
-- [ ] **V5 Tidy**: `benches/`, `examples/`, stale comments (`T9`, the `.ts`
-  note in the Makefile).
-
-## 2. Failing or unproven gates
+## 1. Failing or unproven gates
 
 - [ ] **vod-test suite is not green**: 15 failures, identical on Go and Rust
   (`test_q1`, `test_q2` x6, `test_q7/q10/q11/q12/q14/q17/q18`, one Chrome-version
@@ -41,7 +34,7 @@ Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
   transcode tests. Source at git tag `go-final`. Gate: Rust integration tests
   with the same assertions, run by `make -C tests check-transcode`.
 
-## 3. Known defects
+## 2. Known defects
 
 - [ ] **K1 Subtitle-only DASH (G8)**: MPD reports `PT0.000S`, init URL is 500.
   Gate: valid MPD with a working init, or a documented refusal (vod-test xfail G8).
@@ -59,7 +52,7 @@ Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
 - [ ] **moss integration (O28)**: remove the process-lifetime keep-alive in moss;
   update moss gates and docs.
 
-## 4. Missing reference features
+## 3. Missing reference features
 
 Each is optional and each needs its gate written first. Neither the Go code nor
 the Rust port has them. Do these after sections 1-3.

@@ -1,4 +1,5 @@
-//! Fuzz harnesses ported from the Go native fuzz targets.
+//! Fuzz harnesses ported from the Go native fuzz targets. The Go code was
+//! removed (git tag `go-final`); "Go" below names the provenance of each port.
 //!
 //! The seven Go targets (`mp4.FuzzMP4`, `mkv.FuzzMKV`, `mkv.FuzzMKVExtra`,
 //! `ebml.FuzzEBML`, `subtitles.FuzzBuildASSFile`, `subtitles.FuzzConverters`
