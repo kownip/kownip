@@ -252,7 +252,14 @@ pub fn extra_from_mkv(extra: &mkv::Extra) -> Extra {
         writing_app: text(&extra.writing_app),
         date_utc: extra
             .date_utc_nanos
-            .map(|nanos| format_rfc3339_utc(crate::gotime::Time::from_unix_nano(nanos)))
+            .map(|nanos| {
+                // Matroska DateUTC counts nanoseconds from 2001-01-01T00:00:00Z
+                // (internal/mkv/extras.go extraDateEpoch), not from 1970.
+                format_rfc3339_utc(crate::gotime::Time::from_unix(
+                    978_307_200i64.wrapping_add(nanos.div_euclid(1_000_000_000)),
+                    nanos.rem_euclid(1_000_000_000),
+                ))
+            })
             .unwrap_or_default(),
         tags: tags_from_mkv(&extra.tags),
         chapters: chapters_from_mkv(&extra.chapters),
@@ -318,21 +325,12 @@ fn attachments_from_mkv(items: &[mkv::Attachment]) -> Vec<Attachment> {
 /// format_rfc3339_utc is Go's `time.Time.UTC().Format(time.RFC3339)`.
 pub fn format_rfc3339_utc(t: crate::gotime::Time) -> String {
     let secs = t.unix();
-    let nanos = t.nanosecond();
     let days = secs.div_euclid(86_400);
     let rem = secs.rem_euclid(86_400);
     let (year, month, day) = civil_from_days(days);
     let (hour, minute, second) = (rem / 3600, (rem % 3600) / 60, rem % 60);
     let mut out = format!("{year:04}-{month:02}-{day:02}T{hour:02}:{minute:02}:{second:02}");
-    // RFC 3339 trims trailing zeros in the fraction and omits it when zero.
-    if nanos != 0 {
-        let mut frac = format!("{nanos:09}");
-        while frac.ends_with('0') {
-            frac.pop();
-        }
-        out.push('.');
-        out.push_str(&frac);
-    }
+    // Go's time.RFC3339 layout has no fractional seconds (they are truncated).
     out.push('Z');
     out
 }

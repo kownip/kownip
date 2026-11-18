@@ -1083,3 +1083,31 @@ fn check_other_corpus_meta(
         assert_eq!(extra.attachments.len(), attachments, "{name}: attachments");
     }
 }
+
+/// Matroska DateUTC counts nanoseconds from 2001-01-01T00:00:00Z. Expected
+/// strings come from Go: time.Date(2001,1,1,0,0,0,0,time.UTC).Add(
+/// time.Duration(n)).UTC().Format(time.RFC3339).
+#[test]
+fn extra_from_mkv_date_utc_uses_2001_epoch() {
+    let table: [(i64, &str); 10] = [
+        (0, "2001-01-01T00:00:00Z"),
+        (1, "2001-01-01T00:00:00Z"),
+        (-1, "2000-12-31T23:59:59Z"),
+        (999_999_999, "2001-01-01T00:00:00Z"),
+        (86_400_000_000_000, "2001-01-02T00:00:00Z"),
+        (-86_400_000_000_000, "2000-12-31T00:00:00Z"),
+        (774_000_000_000_000_000, "2025-07-12T08:00:00Z"),
+        (743_640_960_000_000_000, "2024-07-25T22:56:00Z"),
+        (i64::MAX, "2293-04-11T23:47:16Z"),
+        (i64::MIN, "1708-09-22T00:12:43Z"),
+    ];
+    for (nanos, want) in table {
+        let extra = crate::mkv::Extra {
+            date_utc_nanos: Some(nanos),
+            ..Default::default()
+        };
+        assert_eq!(extra_from_mkv(&extra).date_utc, want, "nanos {nanos}");
+    }
+    let none = crate::mkv::Extra::default();
+    assert_eq!(extra_from_mkv(&none).date_utc, "");
+}
