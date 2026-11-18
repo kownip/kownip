@@ -2,7 +2,7 @@
 
 moss is the media server and API for libraries, metadata, accounts, playback,
 and watch state. This checkout contains the Rust server port alongside the Go
-implementation used as a compatibility oracle and for the existing mock/stub
+implementation used as a compatibility oracle and for the existing stub
 development services. The normal development stack has not been switched to
 the Rust server.
 
@@ -45,5 +45,5 @@ MOSS_TEST_POSTGRES_DSN='postgres://user:password@localhost/database' cargo test 
 
 The black-box Go parity replay lives under `parity/`; see
 [`parity/README.md`](parity/README.md) for its `uv` commands and database setup.
-It runs the Go oracle and Rust server against recorded scenarios. Go mock and
-stub services remain part of the existing development stack.
+It runs the Go oracle and Rust server against recorded scenarios. The Go
+tmdb-stub service remains part of the existing development stack.
