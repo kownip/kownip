@@ -11,8 +11,6 @@ mod tv;
 
 #[cfg(test)]
 mod tests;
-#[cfg(test)]
-pub(crate) mod tmdbstub;
 
 pub use limiter::{Limiter, LimiterConfig, DEFAULT_BURST, DEFAULT_RATE, DEFAULT_TASK_SHARE};
 

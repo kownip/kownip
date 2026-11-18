@@ -5,14 +5,13 @@
 //! Port of `internal/vodengine`. Go's `*vod.Engine` satisfies the interface
 //! directly; the Rust vod engine is synchronous, so [`adapter::VodAdapter`]
 //! wraps it and every call runs in [`tokio::task::spawn_blocking`] (handoff
-//! O4). [`stub::Engine`] is the canned engine the tests use.
+//! O4). The canned engine the tests use lives under `src/mock/`.
 //!
 //! No other moss module may import `vod::` directly: `scripts/check-vod-boundary.sh`
 //! enforces that, and this module is the one place a vod API change lands.
 
 pub mod adapter;
 pub mod indexdb;
-pub mod stub;
 
 #[cfg(test)]
 mod tests;

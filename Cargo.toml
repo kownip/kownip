@@ -4,6 +4,20 @@ version = "0.1.0"
 edition = "2021"
 license = "UNLICENSED"
 
+[features]
+# Test and offline-development stand-ins (src/mock/). Not part of the product:
+# the release server is built without them.
+mock = []
+
+[[bin]]
+name = "moss"
+path = "src/main.rs"
+
+[[bin]]
+name = "tmdb-stub"
+path = "src/bin/tmdb-stub.rs"
+required-features = ["mock"]
+
 [dependencies]
 vod = { path = "../vod/crates/vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
@@ -48,6 +62,8 @@ tikv-jemalloc-ctl = { version = "0.7", features = ["stats"] }
 
 [dev-dependencies]
 tempfile = "3"
+# Lets tests/, benches/ and examples/ use src/mock/ without a feature flag.
+moss = { path = ".", features = ["mock"] }
 
 [profile.release]
 lto = "thin"

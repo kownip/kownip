@@ -693,7 +693,7 @@ async fn online_search_store() {
 #[tokio::test]
 async fn sweep_titles() {
     let e = new_env().await;
-    let stub = crate::catalog::metadata::tmdb::tmdbstub::Server::start(Vec::new()).await;
+    let stub = crate::mock::tmdb::Server::start(Vec::new()).await;
     let client = crate::catalog::metadata::tmdb::new_client("stub", stub.url()).expect("client");
     let dir = tempfile::tempdir().expect("tempdir");
     let service = crate::catalog::metadata::Service::new(
@@ -803,7 +803,7 @@ async fn sweep_titles() {
 #[tokio::test]
 async fn metadata_refresh_links_titles() {
     let e = new_env().await;
-    let stub = crate::catalog::metadata::tmdb::tmdbstub::Server::start(Vec::new()).await;
+    let stub = crate::mock::tmdb::Server::start(Vec::new()).await;
     let client = crate::catalog::metadata::tmdb::new_client("stub", stub.url()).expect("client");
     let dir = tempfile::tempdir().expect("tempdir");
     let service = crate::catalog::metadata::Service::new(

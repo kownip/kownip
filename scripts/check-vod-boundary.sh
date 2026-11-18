@@ -8,6 +8,7 @@
 #
 # Allowed:
 #   src/vodengine/**   the boundary itself
+#   src/mock/vod/**    the canned engine, which sits beside the boundary
 #   src/storage/local  implements vod's Source/File traits, which
 #                                  only exist in vod
 #   tests/vod_link.rs  the test that proves the dependency links
@@ -25,6 +26,7 @@ while IFS=: read -r file line text; do
     case "$file" in
         src/vodengine/*|src/vodengine.rs) continue ;;
         src/storage/local/*) continue ;;
+        src/mock/vod/*) continue ;;
         tests/vod_link.rs) continue ;;
         src/lib.rs)
             # Re-exporting the crate is what makes `moss::vod` exist for tests;

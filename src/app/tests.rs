@@ -10,11 +10,11 @@ use serde_json::{json, Value};
 
 use crate::admin::settings::store::Store as SettingsStore;
 use crate::catalog;
+use crate::mock::vod as stub;
 use crate::platform::config::{self, Config};
 use crate::platform::logging::Memory;
 use crate::platform::secrets::Secret;
 use crate::platform::tasks::{JobState, LaneSizes, NewJob, NewTask, Priority, PrunePolicy};
-use crate::vodengine::stub;
 
 use super::*;
 

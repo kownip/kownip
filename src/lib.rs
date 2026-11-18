@@ -8,6 +8,8 @@
 pub mod gotime;
 pub mod http;
 pub mod json;
+#[cfg(any(test, feature = "mock"))]
+pub mod mock;
 pub mod platform;
 pub mod playback;
 

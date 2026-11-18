@@ -86,7 +86,7 @@ async fn probe_answers_from_the_canned_map() {
         if want_err {
             let error = result.expect_err("want an error");
             assert!(
-                error.is(&super::super::ERR_NOT_FOUND),
+                error.is(&crate::vodengine::ERR_NOT_FOUND),
                 "Probe({id:?}) error = {error}, want ErrNotFound"
             );
             continue;
@@ -327,14 +327,14 @@ async fn location_is_the_relative_manifest_path() {
             id: "",
             target: target(PROTOCOL_HLS, PACKAGER_MPEGTS),
             want: "",
-            want_err: Some(&super::super::ERR_NOT_FOUND),
+            want_err: Some(&crate::vodengine::ERR_NOT_FOUND),
         },
         Case {
             name: "unsupported target",
             id: "abc",
             target: target(PROTOCOL_HLS, PACKAGER_WEBM),
             want: "",
-            want_err: Some(&super::super::ERR_UNSUPPORTED_FORMAT),
+            want_err: Some(&crate::vodengine::ERR_UNSUPPORTED_FORMAT),
         },
     ];
     for case in cases {

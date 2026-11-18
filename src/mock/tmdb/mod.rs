@@ -2,8 +2,8 @@
 
 //! A small stand-in for the TMDB API, for the tests: the endpoints the client
 //! calls, with the same JSON shapes, from an in-memory catalogue. Port of
-//! `internal/catalog/metadata/tmdb/tmdbstub` as test support (the binary stays
-//! out of scope, handoff section 2).
+//! `internal/catalog/metadata/tmdb/tmdbstub`; also served by the `tmdb-stub`
+//! binary for offline development.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -106,41 +106,11 @@ impl Server {
     /// Serves `titles` (the default catalogue when empty) on a loopback port
     /// until [`Server::close`].
     pub async fn start(titles: Vec<Title>) -> Server {
-        let titles = if titles.is_empty() {
-            default_catalogue()
-        } else {
-            titles
-        };
-        let state = Arc::new(Mutex::new(State_ {
-            base: String::new(),
-            titles,
-            calls: BTreeMap::new(),
-            variants: BTreeMap::new(),
-        }));
-        let app = Router::new()
-            .route("/3/configuration", get(configuration))
-            .route("/3/search/movie", get(search_movie))
-            .route("/3/search/tv", get(search_tv))
-            .route("/3/movie/{id}", get(movie_details))
-            .route("/3/collection/{id}", get(collection))
-            .route("/3/tv/{id}", get(tv_details))
-            .route("/3/tv/{id}/season/{season}", get(season))
-            .route(
-                "/3/tv/{id}/season/{season}/episode/{episode}/credits",
-                get(episode_credits),
-            )
-            .route("/3/movie/changes", get(movie_changes))
-            .route("/3/tv/changes", get(tv_changes))
-            .route("/3/__stub/poster/{kind}/{id}", put(control_poster))
-            .route("/t/p/{*path}", get(image))
-            .with_state(Arc::clone(&state));
         let listener = tokio::net::TcpListener::bind("127.0.0.1:0")
             .await
             .expect("bind tmdb stub");
         let address = listener.local_addr().expect("stub address");
-        if let Ok(mut guard) = state.lock() {
-            guard.base = format!("http://{address}/t/p/");
-        }
+        let (state, app) = build(titles, address);
         let (shutdown, stopped) = tokio::sync::oneshot::channel::<()>();
         let handle = tokio::spawn(async move {
             let _ = axum::serve(listener, app)
@@ -182,6 +152,49 @@ impl Server {
         let _ = self.shutdown.send(());
         self.handle.abort();
     }
+}
+
+/// The stub's shared state and router for a stub reachable at `address`
+/// (the configuration answer points the client's image URLs back at it).
+fn build(titles: Vec<Title>, address: std::net::SocketAddr) -> (Arc<Mutex<State_>>, Router) {
+    let titles = if titles.is_empty() {
+        default_catalogue()
+    } else {
+        titles
+    };
+    let state = Arc::new(Mutex::new(State_ {
+        base: format!("http://{address}/t/p/"),
+        titles,
+        calls: BTreeMap::new(),
+        variants: BTreeMap::new(),
+    }));
+    let app = Router::new()
+        .route("/3/configuration", get(configuration))
+        .route("/3/search/movie", get(search_movie))
+        .route("/3/search/tv", get(search_tv))
+        .route("/3/movie/{id}", get(movie_details))
+        .route("/3/collection/{id}", get(collection))
+        .route("/3/tv/{id}", get(tv_details))
+        .route("/3/tv/{id}/season/{season}", get(season))
+        .route(
+            "/3/tv/{id}/season/{season}/episode/{episode}/credits",
+            get(episode_credits),
+        )
+        .route("/3/movie/changes", get(movie_changes))
+        .route("/3/tv/changes", get(tv_changes))
+        .route("/3/__stub/poster/{kind}/{id}", put(control_poster))
+        .route("/t/p/{*path}", get(image))
+        .with_state(Arc::clone(&state));
+    (state, app)
+}
+
+/// Serves `titles` (the default catalogue when empty) on `listener` until the
+/// future is dropped or the listener fails. This is what the `tmdb-stub`
+/// binary runs.
+pub async fn serve(listener: tokio::net::TcpListener, titles: Vec<Title>) -> std::io::Result<()> {
+    let address = listener.local_addr()?;
+    let (_state, app) = build(titles, address);
+    axum::serve(listener, app).await
 }
 
 fn record(state: &Arc<Mutex<State_>>, path: &str) {

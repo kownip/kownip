@@ -13,7 +13,7 @@ use async_trait::async_trait;
 use percent_encoding::{utf8_percent_encode, AsciiSet, NON_ALPHANUMERIC};
 use tokio_util::sync::CancellationToken;
 
-use super::{
+use crate::vodengine::{
     Capabilities, CapabilityEntry, Error, MediaInfo, Result, Target, TrackVerdict, Verdict,
     VideoInfo, VodRequest, VodResponse, MODE_REMUX, MODE_TRANSCODE, PACKAGER_FMP4, PACKAGER_MPEGTS,
     PACKAGER_WEBM, PROTOCOL_DASH, PROTOCOL_HLS, REASON_BURN_IN_UNSUPPORTED,
@@ -26,7 +26,7 @@ use super::{
 pub struct Engine {
     probes: Mutex<BTreeMap<String, MediaInfo>>,
     invalidated: Mutex<Vec<String>>,
-    source: Option<std::sync::Arc<dyn super::Source>>,
+    source: Option<std::sync::Arc<dyn crate::vodengine::Source>>,
 }
 
 impl std::fmt::Debug for Engine {
@@ -38,12 +38,12 @@ impl std::fmt::Debug for Engine {
 /// Builds a stub engine, as Go's functional options do.
 pub struct Builder {
     probes: BTreeMap<String, MediaInfo>,
-    source: Option<std::sync::Arc<dyn super::Source>>,
+    source: Option<std::sync::Arc<dyn crate::vodengine::Source>>,
 }
 
 impl Builder {
     /// Attaches a Source; the stub does not read from it.
-    pub fn with_source(mut self, source: std::sync::Arc<dyn super::Source>) -> Builder {
+    pub fn with_source(mut self, source: std::sync::Arc<dyn crate::vodengine::Source>) -> Builder {
         self.source = Some(source);
         self
     }
@@ -111,7 +111,7 @@ pub fn load_probe_dir(
 
 impl Engine {
     /// The Source passed to the builder, if any.
-    pub fn source(&self) -> Option<&std::sync::Arc<dyn super::Source>> {
+    pub fn source(&self) -> Option<&std::sync::Arc<dyn crate::vodengine::Source>> {
         self.source.as_ref()
     }
 
@@ -124,13 +124,13 @@ impl Engine {
     }
 
     /// This engine as a shared trait object.
-    pub fn shared(self) -> std::sync::Arc<dyn super::Engine> {
+    pub fn shared(self) -> std::sync::Arc<dyn crate::vodengine::Engine> {
         std::sync::Arc::new(self)
     }
 }
 
 #[async_trait]
-impl super::Engine for Engine {
+impl crate::vodengine::Engine for Engine {
     async fn serve(&self, request: VodRequest) -> VodResponse {
         let not_found = || VodResponse {
             status: 404,
@@ -201,7 +201,7 @@ impl super::Engine for Engine {
             .lock()
             .map(|p| p.get(id).cloned())
             .unwrap_or_default();
-        found.ok_or_else(|| super::ERR_NOT_FOUND.clone())
+        found.ok_or_else(|| crate::vodengine::ERR_NOT_FOUND.clone())
     }
 
     async fn capabilities(&self) -> Capabilities {
@@ -216,7 +216,10 @@ impl super::Engine for Engine {
         synchronous_location(id, target)
     }
 
-    async fn with_engine(&self, task: super::EngineTask) -> Result<super::TaskOutput> {
+    async fn with_engine(
+        &self,
+        task: crate::vodengine::EngineTask,
+    ) -> Result<crate::vodengine::TaskOutput> {
         Ok(task(&SYNC_STUB))
     }
 
@@ -226,7 +229,7 @@ impl super::Engine for Engine {
         }
     }
 
-    async fn set_hardware(&self, _settings: &super::HWSettings) -> Result<()> {
+    async fn set_hardware(&self, _settings: &crate::vodengine::HWSettings) -> Result<()> {
         // The stub was built without ffmpeg, like a real engine started with
         // transcoding off.
         Err(vod::api::ERR_TRANSCODE_OFF.clone())
@@ -246,7 +249,7 @@ struct SyncStub;
 /// The one synchronous view there is; the stub is stateless.
 const SYNC_STUB: SyncStub = SyncStub;
 
-impl super::SyncEngine for SyncStub {
+impl crate::vodengine::SyncEngine for SyncStub {
     fn capabilities(&self) -> Capabilities {
         synchronous_capabilities()
     }
@@ -329,7 +332,7 @@ fn synchronous_capabilities() -> Capabilities {
     Capabilities {
         version: 2,
         entries,
-        transcode: Some(super::TranscodeCapabilities {
+        transcode: Some(crate::vodengine::TranscodeCapabilities {
             targets: transcode_targets(),
             video_codecs: vec!["h264".into()],
             audio_codecs: vec!["aac".into()],
@@ -338,7 +341,7 @@ fn synchronous_capabilities() -> Capabilities {
             hdr: false,
             hwaccel: String::new(),
             ffmpeg: "stub".into(),
-            ..super::TranscodeCapabilities::default()
+            ..crate::vodengine::TranscodeCapabilities::default()
         }),
     }
 }
@@ -346,7 +349,7 @@ fn synchronous_capabilities() -> Capabilities {
 /// The manifest location of `id` for `target`.
 fn synchronous_location(id: &str, target: &Target) -> Result<String> {
     if id.is_empty() {
-        return Err(super::ERR_NOT_FOUND.clone());
+        return Err(crate::vodengine::ERR_NOT_FOUND.clone());
     }
     let (prefix, artifact) = location_parts(target)?;
     let artifact = match &target.transcode {
@@ -505,8 +508,11 @@ fn check_transcode_target(target: &Target) -> Result<()> {
 /// `fmt.Errorf("...: %w", vodengine.ErrUnsupportedFormat)`.
 fn unsupported(message: String) -> Error {
     Error::wrap(
-        format!("{message}: {}", super::ERR_UNSUPPORTED_FORMAT.message()),
-        &super::ERR_UNSUPPORTED_FORMAT,
+        format!(
+            "{message}: {}",
+            crate::vodengine::ERR_UNSUPPORTED_FORMAT.message()
+        ),
+        &crate::vodengine::ERR_UNSUPPORTED_FORMAT,
     )
 }
 
@@ -592,7 +598,7 @@ fn transcode_verdict(info: &MediaInfo, target: &Target) -> Verdict {
 }
 
 /// The `-q` part of vod's URL grammar.
-fn transcode_token(spec: &super::TranscodeSpec) -> String {
+fn transcode_token(spec: &crate::vodengine::TranscodeSpec) -> String {
     let mut token = format!("qh{}r{}", spec.max_height, spec.max_bitrate_bps / 1000);
     if spec.burn_subtitle != 0 {
         token.push_str(&format!("b{}", spec.burn_subtitle));
@@ -611,7 +617,7 @@ fn track_index(info: &MediaInfo, track_type: &str, number: i64) -> usize {
         .unwrap_or(usize::MAX)
 }
 
-fn subtitle_format(track: &super::Track) -> String {
+fn subtitle_format(track: &crate::vodengine::Track) -> String {
     let format = if track.subtitle_format.is_empty() {
         track.codec_name.as_str()
     } else {
