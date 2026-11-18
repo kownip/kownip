@@ -20,6 +20,13 @@ make check                          # fmt, clippy, tests, boundary checks
 Run `target/release/moss --help` for the command-line options. Configuration
 is by `MOSS_*` environment variables.
 
+## Database
+
+A standalone instance uses SQLite (`MOSS_DB_DRIVER=sqlite`, the default), stored
+at `<data dir>/moss.db` unless `MOSS_DB_DSN` says otherwise. Postgres is
+supported by the code but is reserved for a future clustered deployment; see
+issue #4.
+
 ## Layout
 
 ```
