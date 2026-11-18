@@ -1,6 +1,8 @@
 /* The Home page. Both skins share this file; a skin only changes how Bar, Pill, Pane and Round are
    drawn (see TokensChrome.tsx, GlassChrome.tsx). Tokens only. */
 .hm { --cs: 1; --gc: 2; position: relative; z-index: 1; min-height: 100vh; padding: 0 var(--pad) 96px; }
+.hm--embedded { min-height: 0; padding: 0 0 24px; }
+.hm--embedded::before { display: none; }
 .hm[data-size='compact'] { --cs: 0.8; }
 .hm[data-size='large'] { --cs: 1.4; }
 .hm[data-size='x-large'] { --cs: 1.8; }
@@ -19,10 +21,17 @@
 .hm-nav-sep { width: 1px; height: 22px; margin: 0 10px; background: var(--rule); flex: none; }
 /* No box round the items: one lit capsule rests under the current page and slides to it, as in the Settings tab bar. */
 .hm-nav-pill { position: absolute; top: 0; left: 0; width: var(--pill-w, 0); height: var(--pill-h, 0); border: 1px solid var(--mat-control-edge); border-radius: var(--radius-control); background: rgba(255, 255, 255, 0.16); box-shadow: inset 0 1px 0 var(--mat-control-edge); translate: var(--pill-x, 0) var(--pill-y, 0); opacity: var(--pill-on, 0); scale: 1; pointer-events: none; }
+:root[data-slide] .hm-nav-pill { view-transition-name: app-nav-pill; }
+::view-transition-group(app-nav-pill) { animation-duration: var(--dur-base); animation-timing-function: var(--ease-soft); }
 .hm-nav[data-ready] .hm-nav-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
 .hm-nav .hm-nav-btn { position: relative; width: auto; min-width: 44px; height: var(--control-height); margin: 0; padding: 0 14px; border-radius: var(--radius-control); font: inherit; font-size: var(--fs-sm); white-space: nowrap; transition: color var(--dur-base) var(--ease-soft), scale var(--dur-slow) var(--ease-elastic), background-color var(--dur-fast) var(--ease-soft); }
+.hm-nav-btn[aria-current="page"] .browse-icon-box, .hm-nav-btn[aria-expanded="true"] .browse-icon-box { fill: currentColor; }
+.hm-nav-btn[aria-current="page"] .browse-icon-play, .hm-nav-btn[aria-expanded="true"] .browse-icon-play { display: none; }
 .hm-nav .hm-nav-btn svg { width: var(--icon); height: var(--icon); transform: none; }
 .hm-nav-btn .tip { position: absolute; top: calc(100% + 10px); left: 50%; transform: translateX(-50%); padding: 4px 8px; color: var(--text); font-size: var(--fs-sm); white-space: nowrap; opacity: 0; visibility: hidden; pointer-events: none; transition: opacity var(--dur-fast) var(--ease-soft); z-index: 30; }
+.hm-go-hint { display: none; position: absolute; top: calc(100% + 8px); left: 50%; translate: -50% 0; z-index: 31; pointer-events: none; }
+:root[data-go-hints] .hm-go-hint { display: block; }
+:root[data-go-hints] .hm-nav-btn .tip { visibility: hidden; }
 :root:not([data-input-mode="keyboard"]) .hm-nav-btn:hover .tip, .hm-nav-btn:focus-visible .tip { opacity: 1; visibility: visible; }
 .hm-nav-btn[aria-expanded='true'] .tip, .hm-nav[data-scrub] .tip { visibility: hidden; }
 /* The pinned shortcuts unroll to the right of the Personal shortcuts icon, out of the strip's flow so nothing beside it moves. */
@@ -77,7 +86,7 @@ a.hm-item { text-decoration: none; }
 /* ---- search ---- */
 .hm-field { display: flex; align-items: center; gap: 10px; height: 48px; padding: 0 14px; border: 1px solid var(--control); border-radius: var(--radius-control); color: var(--muted); }
 .hm-field svg { width: 20px; height: 20px; flex: none; }
-.hm-field kbd { flex: none; min-width: 20px; height: 20px; padding: 0 6px; display: grid; place-items: center; border: 1px solid var(--control); border-radius: 6px; color: var(--muted); font: 500 var(--fs-xs)/1 var(--font); pointer-events: none; }
+.hm-field kbd { flex: none; pointer-events: none; }
 .hm-search { display: flex; gap: 8px; }
 .hm-search .hm-field { flex: 1; min-width: 0; }
 .hm-go { flex: none; display: grid; place-items: center; width: 48px; height: 48px; padding: 0; border: 0; border-radius: var(--radius-control); background: var(--text); color: var(--ground); cursor: pointer; }
@@ -133,12 +142,12 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-state.is-off i { background: var(--warning); }
 
 /* ---- hero: the shared Hero (packages/shared/src/components/Hero.css); only Home's own lines are here ---- */
-.hm main > .hero { touch-action: pan-y; }
-.hm main > .hero > .hero-fill, .hm main > .hero > .hero-copy { translate: var(--hero-drag, 0px) 0; transition: translate var(--dur-slow) var(--ease-out); }
-.hm main > .hero .hero-carousel-neighbor { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: flex-end; pointer-events: none; transition: translate var(--dur-slow) var(--ease-out); }
-.hm main > .hero .hero-carousel-previous { translate: calc(-100% + var(--hero-drag, 0px)) 0; }
-.hm main > .hero .hero-carousel-next { translate: calc(100% + var(--hero-drag, 0px)) 0; }
-.hm main > .hero[data-hero-dragging] > .hero-fill, .hm main > .hero[data-hero-dragging] > .hero-copy, .hm main > .hero[data-hero-dragging] .hero-carousel-neighbor { transition: none; }
+.hm .hm-main > .hero { touch-action: pan-y; }
+.hm .hm-main > .hero > .hero-fill, .hm .hm-main > .hero > .hero-copy { translate: var(--hero-drag, 0px) 0; transition: translate var(--dur-slow) var(--ease-out); }
+.hm .hm-main > .hero .hero-carousel-neighbor { position: absolute; inset: 0; overflow: hidden; display: flex; align-items: flex-end; pointer-events: none; transition: translate var(--dur-slow) var(--ease-out); }
+.hm .hm-main > .hero .hero-carousel-previous { translate: calc(-100% + var(--hero-drag, 0px)) 0; }
+.hm .hm-main > .hero .hero-carousel-next { translate: calc(100% + var(--hero-drag, 0px)) 0; }
+.hm .hm-main > .hero[data-hero-dragging] > .hero-fill, .hm .hm-main > .hero[data-hero-dragging] > .hero-copy, .hm .hm-main > .hero[data-hero-dragging] .hero-carousel-neighbor { transition: none; }
 .hm-left { display: flex; align-items: center; gap: 12px; margin: 0; color: var(--muted); font-size: var(--fs-sm); }
 .hm-left .hm-bar-progress { width: 168px; }
 .btn.btn.hm-presence { margin: 4px 0 0; color: var(--muted); font-size: var(--fs-sm); }
@@ -147,10 +156,12 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 /* ---- rows and cards ---- */
 .hm-shelf { margin-bottom: 36px; }
 .hm-shelf h2 { margin: 0 0 12px; font-size: var(--fs-lg); font-weight: 600; }
-.hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168px * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 16px var(--pad) 14px; margin: -16px calc(-1 * var(--pad)) 0; scroll-padding: 0 var(--pad); scrollbar-width: none; }
+.hm-row { display: grid; grid-auto-flow: column; grid-auto-columns: calc(168px * var(--cs)); gap: var(--gap); overflow-x: auto; padding: 16px var(--pad) 16px; margin: -16px calc(-1 * var(--pad)) 0; scroll-padding: 0 var(--pad); scrollbar-width: none; }
 .hm-row::-webkit-scrollbar { display: none; }
 .hm-shelf:has(.hm-card--wide) .hm-row { grid-auto-columns: calc(300px * var(--cs)); }
 .hm-card { position: relative; }
+/* Keep the focused outline above neighboring artwork during its arrival pulse. */
+.hm-card:focus-visible, .hm-card:has(:focus-visible) { z-index: 1; }
 /* When the hero has keyboard focus, keep its title prominent in its source row. */
 :root[data-input-mode="keyboard"] .hm:has(.hero:focus-visible, .hero-actions :focus-visible) .hm-row[data-hero-row] > .hm-card:not([data-hero-current]) { opacity: 0.4; }
 .hm-open { display: grid; gap: 8px; align-content: start; width: 100%; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
@@ -169,7 +180,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-disc:hover, .hm-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; }
 .hm-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
 @media (hover: none) { .hm-disc { opacity: 0.9; scale: 1; } }
-.hm-art { position: relative; display: block; aspect-ratio: 2 / 3; overflow: hidden; transition: transform var(--dur-base) var(--ease-soft); }
+.hm-art { transition: transform var(--dur-base) var(--ease-soft); }
 :root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
 .hm-card--wide .hm-art { aspect-ratio: 16 / 9; }
 :root:not([data-input-mode="keyboard"]) .hm-open:hover .hm-art { transform: translateY(-2px); }
@@ -231,7 +242,7 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 @media (prefers-reduced-motion: reduce) { .hm-art, .hm-nav-btn, .hm-item { transition: none; } }
 
 /* Keyboard section focus and the one-time poster hint. */
-.hero:focus-visible, .hero:has(> .hero-stop:focus-visible) { z-index: 21; outline: 3px solid var(--text); outline-offset: 6px; }
+.hero:focus-visible, .hero:has(> .hero-stop:focus-visible) { z-index: 1; outline: 3px solid var(--text); outline-offset: 6px; }
 
 /* Focus outlines follow the rounded shape of keyboard targets. */
 .hm-brand, .hm-open, .hm-card--all { border-radius: var(--radius-item); }
@@ -239,12 +250,14 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 
 /* A brief pulse marks arrival in a new keyboard section. */
 .hm-bar :focus-visible, .hero-actions :focus-visible, .hm-open:focus-visible, .hm-card--all:focus-visible { outline-offset: 6px; }
-.hm-scope-pulse:focus-visible { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
-.td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: hm-focus-pulse calc(var(--dur-morph) * 1.5) var(--ease-in-out); }
+.hm-scope-pulse:focus-visible { animation: hm-focus-pulse var(--dur-slow) var(--ease-elastic); }
+.td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: hm-focus-pulse var(--dur-slow) var(--ease-elastic); }
 @keyframes hm-focus-pulse {
   0% { outline-offset: 14px; }
-  33.333% { outline-offset: 5px; }
   100% { outline-offset: 6px; }
+}
+@supports (animation-timing-function: linear(0, 1)) {
+  .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation-timing-function: var(--ease-spring); }
 }
 @media (prefers-reduced-motion: reduce) {
   .hm-scope-pulse:focus-visible, .td-pick.hm-scope-pulse:focus-visible::after, .hero.hm-scope-pulse:has(> .hero-stop:focus-visible) { animation: none; }

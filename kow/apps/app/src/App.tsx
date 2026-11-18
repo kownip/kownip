@@ -1,16 +1,19 @@
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { lazy, Suspense, useEffect, useState } from 'react'
-import { HashRouter, Route, Routes } from 'react-router'
-import { AuthPending, AuthProvider, Login, RequireAuth, ToastProvider } from '@kow/shared'
+import { HashRouter, Route, Routes, useLocation, useNavigate } from 'react-router'
+import { AuthPending, AuthProvider, Backdrop, Login, RequireAuth, ToastProvider, useAuth, useTrackOrigin, visibleRailLinks } from '@kow/shared'
+import { AppLayout } from './AppShell'
 import { HomePage } from './home/HomePage'
 import { PreferencesPage } from './preferences/PreferencesPage'
 import { DiscoverPage, SearchPage } from './search/SearchPages'
+import { ShortcutsPage } from './shortcuts/ShortcutsPage'
 import { LibrariesPage } from './libraries/LibrariesPage'
-import { LibraryPage, TitlePage } from './title/TitlePages'
+import { TitlePage } from './title/TitlePages'
+import { LibraryPage } from './libraries/LibraryPage'
 import { PlayerProvider } from './player/PlayerHost'
 import { tokensChrome } from './home/TokensChrome'
 import { AdminRoutes, loadAdmin } from './adminChunk'
-import { KeyboardHelp } from './help/KeyboardHelp'
+import { KeyboardTip } from './help/KeyboardTip'
 
 /** The admin portal is its own chunk: a viewer who never opens /admin never downloads it. Once it is loaded (a
     page transition into it loads it first) it renders at once; otherwise it suspends until it arrives. */
@@ -22,6 +25,71 @@ function AdminEntry() {
 /** The sign-in page sits outside the gate; everything else needs a signed-in user, admin or not. The admin
     portal does its own gate (it also hosts first-run setup, which cannot be behind a sign-in). */
 export function AppRoutes() {
+  useTrackOrigin()
+  const { state } = useAuth()
+  const navigate = useNavigate()
+  const { pathname } = useLocation()
+  useEffect(() => {
+    if (state.status !== 'signedIn') return
+    let waiting = false
+    let timer = 0
+    const end = () => {
+      if (!waiting) return
+      waiting = false
+      window.clearTimeout(timer)
+      delete document.documentElement.dataset.goHints
+      document.dispatchEvent(new CustomEvent('kow:go-hints', { detail: false }))
+    }
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (event.defaultPrevented || event.isComposing || event.repeat || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) { end(); return }
+      const key = event.key.toLowerCase()
+      if (waiting) {
+        const links = visibleRailLinks(document)
+        const railLink = /^[1-9]$/.test(key) ? links[Number(key) - 1] : undefined
+        end()
+        if (railLink) {
+          event.preventDefault()
+          document.dispatchEvent(new CustomEvent('kow:go-rail', { detail: railLink }))
+          return
+        }
+        const destination = key === 'h' ? '/' : key === 'l' ? '/library' : key === ',' ? '/preferences' : key === '.' && state.user.is_admin ? '/admin/dashboard' : undefined
+        if (destination) { event.preventDefault(); void navigate(destination) }
+      } else if (key === 'l' && pathname === '/' && !document.querySelector('[role="dialog"], [role="menu"], dialog[open], .pl[data-mode="full"]')) {
+        event.preventDefault()
+        void navigate('/library')
+      } else if (key === 'g') {
+        event.preventDefault()
+        waiting = true
+        document.documentElement.dataset.goHints = ''
+        document.dispatchEvent(new CustomEvent('kow:go-hints', { detail: true }))
+        timer = window.setTimeout(end, 5000)
+      }
+    }
+    document.addEventListener('keydown', onKey, true)
+    window.addEventListener('blur', end)
+    return () => { document.removeEventListener('keydown', onKey, true); window.removeEventListener('blur', end); end() }
+  }, [navigate, pathname, state])
+  useEffect(() => {
+    if (state.status !== 'signedIn') return
+    const onKey = (event: KeyboardEvent) => {
+      const target = event.target instanceof Element ? event.target : null
+      if (event.defaultPrevented || event.repeat || event.isComposing || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey ||
+          (event.key !== ',' && event.key !== '.') ||
+          target?.closest('input, textarea, select, [contenteditable]:not([contenteditable="false"])')) return
+      if (event.key === '.') {
+        if (!state.user.is_admin) return
+        event.preventDefault()
+        void navigate('/admin/dashboard')
+      } else {
+        event.preventDefault()
+        void navigate('/preferences')
+      }
+    }
+    document.addEventListener('keydown', onKey)
+    return () => document.removeEventListener('keydown', onKey)
+  }, [navigate, state])
   useEffect(() => {
     const start = (event: KeyboardEvent) => {
       if (event.defaultPrevented || event.altKey || event.ctrlKey || event.metaKey || event.shiftKey || !['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'].includes(event.key) || document.activeElement !== document.body) return
@@ -38,18 +106,24 @@ export function AppRoutes() {
     return () => document.removeEventListener('keydown', start)
   }, [])
   return (
+    <>
+    <Backdrop />
     <Routes>
       <Route path="login" element={<Login home="/" setupPath="/admin/setup" />} />
       <Route path="admin/*" element={<AdminEntry />} />
       <Route path="preferences/:section?" element={<RequireAuth><ToastProvider><PreferencesPage /></ToastProvider></RequireAuth>} />
-      <Route path="search" element={<RequireAuth><ToastProvider><SearchPage /></ToastProvider></RequireAuth>} />
-      <Route path="discover/:id" element={<RequireAuth><ToastProvider><DiscoverPage /></ToastProvider></RequireAuth>} />
+      <Route element={<RequireAuth><ToastProvider><AppLayout /></ToastProvider></RequireAuth>}>
+        <Route path="search" element={<SearchPage />} />
+        <Route path="discover/:id" element={<DiscoverPage />} />
+        <Route path="shortcuts" element={<ShortcutsPage />} />
+        <Route path="library" element={<LibrariesPage />} />
+        <Route path="library/:id" element={<LibraryPage />} />
+      </Route>
       <Route path="title/:id" element={<RequireAuth><ToastProvider><TitlePage /></ToastProvider></RequireAuth>} />
       <Route path="watch/:id" element={<RequireAuth><div /></RequireAuth>} />
-      <Route path="library" element={<RequireAuth><ToastProvider><LibrariesPage /></ToastProvider></RequireAuth>} />
-      <Route path="library/:id" element={<RequireAuth><ToastProvider><LibraryPage /></ToastProvider></RequireAuth>} />
       <Route path="*" element={<RequireAuth><ToastProvider><HomePage chrome={tokensChrome} /></ToastProvider></RequireAuth>} />
     </Routes>
+    </>
   )
 }
 
@@ -61,7 +135,7 @@ export function App() {
         <HashRouter useTransitions={false}>
           <PlayerProvider>
             <AppRoutes />
-            <KeyboardHelp />
+            <KeyboardTip />
           </PlayerProvider>
         </HashRouter>
       </AuthProvider>

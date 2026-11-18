@@ -19,7 +19,7 @@ function Where() {
 }
 
 /** Home, signed in, with a probe that prints the current route. */
-async function home(withPlayer = false, continueGate?: Promise<void>, backdrop = false, initialBackdrop = false) {
+async function home(withPlayer = false, continueGate?: Promise<void>, backdrop = false, initialBackdrop = false, withCanvas = false) {
   const json = (body: unknown) => new Response(JSON.stringify(body), { status: 200 })
   const added = { kind: 'movie', id: 't1', library_id: 'l1', title: 'Ashfall Tapes', year: 2021, genres: ['Drama'], poster_url: '/api/v1/images/t1', playable: true, added_at: '2026-11-01T00:00:00Z' }
   vi.stubGlobal('fetch', vi.fn(async (url: RequestInfo | URL) => {
@@ -43,6 +43,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
     return json({ id: 'u2', username: 'bo', display_name: 'Bo', is_admin: false })
   }))
   const client = new QueryClient({ defaultOptions: { queries: { retry: false } } })
+  const container = withCanvas ? document.body.appendChild(Object.assign(document.createElement('main'), { className: 'canvas' })) : undefined
   render(
     <QueryClientProvider client={client}>
       <AuthProvider>
@@ -51,6 +52,7 @@ async function home(withPlayer = false, continueGate?: Promise<void>, backdrop =
         </MemoryRouter>
       </AuthProvider>
     </QueryClientProvider>,
+    { container },
   )
   return (name: string) => within(screen.getByRole('heading', { name }).closest('section')!)
 }
@@ -732,6 +734,28 @@ test.each(['ArrowUp', 'ArrowDown', 'ArrowLeft', 'ArrowRight'])('%s starts keyboa
   fireEvent.keyDown(document.body, { key })
   expect(hero).toHaveFocus()
   expect(hero).toHaveClass('hm-scope-pulse')
+})
+
+test('scrolling the hero row to the middle leaves hero keyboard focus', async () => {
+  await home(false, undefined, false, false, true)
+  const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
+  const row = await waitFor(() => {
+    const found = document.querySelector<HTMLElement>('.hm-row[data-hero-row]')
+    expect(found).not.toBeNull()
+    return found!
+  })
+  const canvas = hero.closest<HTMLElement>('.canvas')!
+  vi.spyOn(canvas, 'getBoundingClientRect').mockReturnValue({ top: 100, height: 800 } as DOMRect)
+  const bounds = vi.spyOn(row, 'getBoundingClientRect').mockReturnValue({ top: 501 } as DOMRect)
+  fireEvent.keyDown(document.body, { key: 'ArrowDown' })
+  expect(hero).toHaveFocus()
+  canvas.scrollTop = 100
+  fireEvent.scroll(canvas)
+  expect(hero).toHaveFocus()
+  bounds.mockReturnValue({ top: 500 } as DOMRect)
+  canvas.scrollTop = 101
+  fireEvent.scroll(canvas)
+  expect(hero).not.toHaveFocus()
 })
 
 test('Up and Down move between the navigation, hero, actions and rows', async () => {

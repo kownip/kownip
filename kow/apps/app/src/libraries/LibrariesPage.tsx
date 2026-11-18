@@ -5,6 +5,7 @@ import { AppShell } from '../AppShell'
 import { ShelvesView, SplitView, TableView, type ViewProps } from './LibraryViews'
 import { LibraryInfo } from './LibraryInfo'
 import { scopeGroups, scopePath, useLibraryList, usePins, useServers, VIEWS, type Library, type Server, type ViewId } from './model'
+import { libraryArrowNavigation } from './libraryArrowNavigation'
 import './Libraries.css'
 
 const VIEW_NAMES: Record<ViewId, string> = { split: 'List and preview', shelves: 'Shelves', table: 'Table' }
@@ -48,16 +49,16 @@ export function LibrariesPage() {
   if (!known) return <Navigate to={scopePath('all')} replace />
   return (
     <AppShell>
-      <div className="lb-page">
+      <div className="lb-page" role="presentation" onKeyDown={libraryArrowNavigation}>
         <header className="lb-top">
           <h1>{title}</h1>
           <div className="lb-tools">
-            <span className="lb-scope"><Select name="Show" value={title} items={scopes} /></span>
-            <Select name="View" value={VIEW_NAMES[current]} items={views} />
+            <span className="lb-scope"><Select name="Show" value={title} items={scopes} navigateOnArrows /></span>
+            <Select name="View" value={VIEW_NAMES[current]} items={views} navigateOnArrows />
           </div>
         </header>
         <p className="lb-lead">Libraries on {servers.length === 1 ? servers[0]!.name : `${servers.length} servers`}.</p>
-        {body}
+        <div className="lb-body" data-rail-entry key={`${scope}/${current}`}>{body}</div>
         {info && <LibraryInfo lib={info.lib} server={info.server} onClose={() => setInfo(undefined)} />}
       </div>
     </AppShell>

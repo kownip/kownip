@@ -2,8 +2,8 @@ import { useCallback, useEffect, useEffectEvent, useLayoutEffect, useRef, useSta
 import { useNavigate } from 'react-router'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
-  AccountMenu, Backdrop, CategoriesIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
-  UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, recentSearches, rememberSearch, searchHitPath,
+  AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
+  PosterArt, UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, recentSearches, rememberSearch, searchHitPath,
   useAuth, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -74,11 +74,11 @@ function Card({ t, wide, preview, reveal, shelf, fade, heroCurrent }: { t: Title
   return (
     <div data-hero-current={heroCurrent || undefined} className={`hm-card${wide ? ' hm-card--wide' : ''}${t.offline ? ' is-offline' : ''}`} onPointerEnter={preview && ((e) => { if (!isKeyboardInput()) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerMove={preview && ((e) => { if (!isKeyboardInput() && !pointerPreview.current) { pointerPreview.current = true; preview.enter(t, e) } })} onPointerLeave={() => { pointerPreview.current = false; if (!isKeyboardInput()) preview?.leave() }} onFocus={preview && (() => preview.now(t))}>
       <button ref={button} type="button" className="hm-open" onKeyDown={(e) => { if (e.key === 'Enter' && !t.offline && t.playable !== false) { e.preventDefault(); void playTitle(t, { shelf, id: t.id }) } }} onClick={(e) => openTitle(navigate, e.currentTarget, to, { shelf, id: t.id }, prefetchTitle(client, t.id), fade ? 'fade' : 'morph')}>
-        <span ref={picture} className="hm-art" data-material="tile" style={style}>
+        <PosterArt ref={picture} className="hm-art" style={style}>
           {t.offline && <span className="hm-badge">Offline</span>}
           {!poster && <span className="hm-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
           {t.resume && <i className="hm-bar-progress"><i style={{ width: `${t.resume.pos * 100}%` }} /></i>}
-        </span>
+        </PosterArt>
         <span className="hm-cap">
           <span className="hm-t">{t.title}</span>
           <span className="hm-d">{t.resume ? `${t.resume.label ? `${t.resume.label} · ` : ''}${t.resume.left}` : sub(t)}</span>
@@ -433,7 +433,7 @@ function Finder({ close }: { close: () => void }) {
         </span>
       </button>
       <div className="hm-search">
-        <label className="hm-field"><SearchIcon /><input ref={field} type="search" placeholder="Search titles, libraries, settings" aria-label="Search" aria-keyshortcuts="/" value={q} onChange={(e) => setQ(e.target.value)} />{!q && <kbd aria-hidden="true">/</kbd>}</label>
+        <label className="hm-field"><SearchIcon /><input ref={field} type="search" placeholder="Search titles, libraries, settings" aria-label="Search" aria-keyshortcuts="/" value={q} onChange={(e) => setQ(e.target.value)} />{!q && <Keycap aria-hidden="true">/</Keycap>}</label>
         <button type="button" className="hm-go" aria-label="Open search page" title="Open search page" onClick={toSearch}><SearchIcon /></button>
       </div>
       <div className="hm-chips" role="group" aria-label="Filter results">
@@ -553,8 +553,8 @@ function NavStrip({ children }: { children: ReactNode }) {
     settle()
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(settle)
     watch?.observe(el)
-    const opened = new MutationObserver(settle) // a menu opening or closing moves the capsule
-    opened.observe(el, { attributes: true, attributeFilter: ['aria-expanded'], subtree: true })
+    const opened = new MutationObserver(settle) // Menu and route changes move or hide the capsule
+    opened.observe(el, { attributes: true, attributeFilter: ['aria-expanded', 'aria-current'], subtree: true })
     return () => { watch?.disconnect(); opened.disconnect() }
   }, [])
   const onKeyDown = (event: KeyboardEvent) => {
@@ -623,21 +623,19 @@ function ShortcutsGroup() {
 }
 
 /** One item of the main navigation. Icon-only ones say their name in a tooltip. */
-function NavBtn({ label, icon, ...rest }: { label: string; icon?: ReactNode } & ButtonHTMLAttributes<HTMLButtonElement>) {
+function NavBtn({ label, icon, goKey, ...rest }: { label: string; icon?: ReactNode; goKey?: string } & ButtonHTMLAttributes<HTMLButtonElement>) {
   return (
     <button type="button" className="icon-btn hm-nav-btn" aria-label={icon ? label : undefined} {...rest}>
       {icon ?? label}
+      {goKey && <span className="hm-go-hint" aria-hidden="true"><Keycap>{goKey}</Keycap></span>}
       {icon && <span className="tip" aria-hidden="true" data-material="tip">{label}</span>}
     </button>
   )
 }
 
-/** The top bar. `current` is the page it is on: the capsule rests under that item (Home on the front page, the others when
-    the browse frame is showing their page). */
-export function TopBar({ current = 'home' }: { current?: 'home' | 'browse' | 'search' | null }) {
-  const { Bar, Round } = useChrome()
-  const toast = useToast()
-  const { state } = useAuth()
+/** The nav strip: Home, Browse, Search and the shortcuts. `current` is the page it is on: the capsule rests under that
+    item (Home on the front page, the others when the browse frame is showing their page). */
+export function TopNav({ current = 'home' }: { current?: 'home' | 'browse' | 'search' | null }) {
   const navigate = useNavigate()
   const spot = useSpot()
   const large = useLarge()
@@ -655,11 +653,9 @@ export function TopBar({ current = 'home' }: { current?: 'home' | 'browse' | 'se
     return () => document.removeEventListener('keydown', onKey)
   }, [])
   return (
-    <Bar>
-      <a className="hm-brand" href="#/" aria-label="KOW home"><KowMark /><span className="wm">KOW</span></a>
       <NavStrip>
-        <NavBtn label="Home" icon={<HomeIcon />} aria-current={current === 'home' ? 'page' : undefined} onClick={current === 'home' ? undefined : () => navigate('/')} />
-        <Popover keyboardNavigation trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<CategoriesIcon />} aria-haspopup="menu" aria-expanded={open} aria-current={current === 'browse' ? 'page' : undefined}
+        <NavBtn label="Home" icon={<HomeIcon />} goKey="H" aria-current={current === 'home' ? 'page' : undefined} onClick={current === 'home' ? undefined : () => navigate('/')} />
+        <Popover keyboardNavigation trigger={({ toggle, open }) => <NavBtn label="Browse libraries" icon={<BrowseIcon />} goKey="L" aria-haspopup="menu" aria-expanded={open} aria-current={current === 'browse' ? 'page' : undefined}
           onFocus={(event) => { if (!open && (event.currentTarget.matches(':focus-visible') || event.currentTarget.hasAttribute('data-keyboard-navigation'))) { browseFocus.current = false; toggle() } }}
           onClick={() => {
             browseFocus.current = true
@@ -680,10 +676,28 @@ export function TopBar({ current = 'home' }: { current?: 'home' | 'browse' | 'se
         <span className="hm-nav-sep" aria-hidden="true" />
         <ShortcutsGroup />
       </NavStrip>
+  )
+}
+
+/** The Watch party button, shown beside the account menu. */
+export function WatchPartyButton() {
+  const { Round } = useChrome()
+  const toast = useToast()
+  return <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>
+}
+
+export function TopBar() {
+  const { Bar } = useChrome()
+  const { state } = useAuth()
+  const navigate = useNavigate()
+  return (
+    <Bar>
+      <a className="hm-brand" href="#/" aria-label="KOW home"><KowMark /><span className="wm">KOW</span></a>
+      <TopNav />
       <div className="hm-tools">
-        <Round label="Watch party" dot onClick={() => toast(mockMessage('Watch party'))}><UsersIcon /></Round>
+        <WatchPartyButton />
         <AccountMenu keyboardNavigation
-          onPreferences={() => navigate('/preferences')}
+          navigate={navigate}
           onSettings={state.status === 'signedIn' && state.user.is_admin ? () => navigate('/admin') : undefined}
         />
       </div>
@@ -691,8 +705,25 @@ export function TopBar({ current = 'home' }: { current?: 'home' | 'browse' | 'se
   )
 }
 
-/** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
-export function HomePage({ chrome }: { chrome: Chrome }) {
+/** What a Home body is built from: the rows its hero steps through and the shelves under it. The front page fills it
+    from every library; a library page fills it from that library alone. */
+export interface HomeData {
+  resuming: Title[]
+  resumeReady: boolean
+  rows: HomeRow[]
+  rowsReady: boolean
+  collections?: HomeRow[]
+  libraryRows?: HomeRow[]
+}
+
+/** The page's `main`. Inside another page's `main` (the library page's) it is a plain div, since a page has one. */
+function Main({ embedded, children }: { embedded?: boolean; children: ReactNode }) {
+  return embedded ? <div className="hm-main">{children}</div> : <main className="hm-main">{children}</main>
+}
+
+/** The body of a Home-style page: the hero, Continue watching and the shelves, from `data`. `top` is the bar above it
+    (the front page's top bar; a library page has none). `hero` turns the billboard off. */
+export function HomeBody({ chrome, data, top, embedded, hero: showHero = true, emptyText = 'Nothing to show yet. Add a library in the admin portal.' }: { chrome: Chrome; data: HomeData; top?: ReactNode; embedded?: boolean; hero?: boolean; emptyText?: string }) {
   const returning = useRef(returningHero)
   const [size] = useState<CardSize>(readSize) // set from the user settings page once there is one
   const [hovered, setHovered] = useState<Title | undefined>(() => returningHero?.title) // the hero follows the continue-watching card last hovered or focused
@@ -709,11 +740,8 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
     return () => { pending.current++; document.removeEventListener('kow:input-mode', mode) }
   }, [])
   useHomeScopes(page)
-  const { items: resuming, ready: resumeReady } = useContinueWatching()
-  const { rows, ready: rowsReady } = useHomeRows()
-  const collections = useCollectionRows()
-  const libraryRows = useLibraryRows()
-  const featured = hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
+  const { resuming, resumeReady, rows, rowsReady, collections = [], libraryRows = [] } = data
+  const featured = !showHero ? undefined : hovered ?? (resumeReady ? resuming[0] ?? (rowsReady ? rows[0]?.items[0] : undefined) : undefined)
   const { data: readyHero } = useQuery({
     queryKey: ['home-hero-ready', featured?.kind, featured?.id],
     queryFn: () => prepareHero(client, featured!),
@@ -852,19 +880,27 @@ export function HomePage({ chrome }: { chrome: Chrome }) {
   const empty = resumeReady && rowsReady && !featured && libraryRows.length === 0
   return (
     <ChromeProvider value={chrome}>
-      <Backdrop />
-      <div ref={page} className="hm" data-size={size} data-skin={chrome.skin}>
-        <TopBar />
-        <main>
+      <div ref={page} className={embedded ? 'hm hm--embedded' : 'hm'} data-size={size} data-skin={chrome.skin}>
+        {top}
+        <Main embedded={embedded}>
           {loading && !featured && <HomeLoading />}
           {featured && (readyHero ? <Billboard t={featured} sectionRef={hero} slide={slide} ready={readyHero} next={next} previous={previous} onNext={next && (() => stepHero(1))} onPrevious={previous && (() => stepHero(-1))} /> : <div aria-busy="true"><HeroLoading sectionRef={hero} /></div>)}
           {resuming.length > 0 && <Shelf name="Continue watching" items={resuming} wide preview={preview} reveal fade heroTitle={featured} />}
           {shelves(rows, resuming.length === 0)}
           {shelves(collections)}
           {shelves(libraryRows)}
-          {empty && <p className="hm-lab">Nothing to show yet. Add a library in the admin portal.</p>}
-        </main>
+          {empty && <p className="hm-lab">{emptyText}</p>}
+        </Main>
       </div>
     </ChromeProvider>
   )
+}
+
+/** The post-sign-in front page: everything on it comes from moss. `chrome` decides how the glass pieces are drawn. */
+export function HomePage({ chrome }: { chrome: Chrome }) {
+  const { items: resuming, ready: resumeReady } = useContinueWatching()
+  const { rows, ready: rowsReady } = useHomeRows()
+  const collections = useCollectionRows()
+  const libraryRows = useLibraryRows()
+  return <HomeBody chrome={chrome} top={<TopBar />} data={{ resuming, resumeReady, rows, rowsReady, collections, libraryRows }} />
 }

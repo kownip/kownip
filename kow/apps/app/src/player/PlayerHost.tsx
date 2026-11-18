@@ -382,7 +382,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         if (want.current && want.current !== shown && burnOf(sent) === undefined) setToast(shown ? 'The server chose another subtitle track' : 'The server has no subtitles it can show for that track')
         want.current = undefined
         if (restream) streamSub.current = res.tracks.subtitle ?? 0
-        if (restream) setFetched({ url: `${getConfig().apiBase}${res.url}` })
+        if (restream) { setFailed(undefined); setFetched({ url: `${getConfig().apiBase}${res.url}` }) } // a new stream supersedes the error on the old one
       })
       .catch((err) => {
         if (!live) return

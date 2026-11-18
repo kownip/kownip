@@ -25,6 +25,20 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
       if (active instanceof HTMLElement && root.contains(active) && !active.matches('input, textarea, select, [contenteditable="true"]')) active.blur()
     }
     document.addEventListener('kow:mouse-navigation', mouseNavigation)
+    // Once the first shelf reaches the middle of the scrolling viewport, the hero is no longer the user's context.
+    const canvas = root.closest<HTMLElement>('.canvas')
+    let lastScrollTop = canvas?.scrollTop ?? 0
+    const scrollAwayFromHero = () => {
+      if (!canvas) return
+      const movingDown = canvas.scrollTop > lastScrollTop
+      lastScrollTop = canvas.scrollTop
+      const active = document.activeElement
+      const row = root.querySelector<HTMLElement>('.hm-row[data-hero-row]')
+      if (!movingDown || !isKeyboardInput() || !row || !(active instanceof HTMLElement) || !active.closest('.hero')) return
+      const viewport = canvas.getBoundingClientRect()
+      if (row.getBoundingClientRect().top <= viewport.top + viewport.height / 2) active.blur()
+    }
+    canvas?.addEventListener('scroll', scrollAwayFromHero, { passive: true })
     // The last navigable item the pointer moved over: keyboard navigation starts there while the pointer is recent.
     const hoverable = '.hm-open, .hm-card--all, .td-pick, .td-chip, .hero-actions button, .hm-bar a[href], .hm-bar button, .hero'
     const hoverFresh = 3000
@@ -201,6 +215,6 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>) {
     }
     const lostFocus = (event: FocusEvent) => { leaveHintArea(event); const gone = event.target as HTMLElement; gone.classList.remove('hm-scope-pulse'); if (gone.matches('.hero-stop')) gone.closest('.hero')?.classList.remove('hm-scope-pulse') }
     root.addEventListener('focusout', lostFocus)
-    return () => { document.removeEventListener('kow:mouse-navigation', mouseNavigation); uninstallInputModality(); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('pointermove', pointerOver); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
+    return () => { canvas?.removeEventListener('scroll', scrollAwayFromHero); document.removeEventListener('kow:mouse-navigation', mouseNavigation); uninstallInputModality(); root.removeEventListener('keydown', keys); document.removeEventListener('keydown', start, true); root.removeEventListener('pointerdown', pointerStart); root.removeEventListener('pointermove', pointerOver); root.removeEventListener('focusout', lostFocus); root.removeEventListener('focusin', enteredFocus) }
   }, [ref])
 }

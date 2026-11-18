@@ -2,8 +2,9 @@ import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNo
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AddIcon, Backdrop, BackIcon, CheckIcon, ChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
+  AddIcon, BackIcon, CheckIcon, ChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
   getConfig, isKeyboardInput, mockMessage, posterSrc, request, useToast, type components, type MenuEntry,
+  useOriginName,
 } from '@kow/shared'
 import { TopBar } from '../home/HomePage'
 import { useHomeScopes } from '../home/homeScopes'
@@ -575,7 +576,6 @@ export function TitleLoading() {
   const navigate = useNavigate()
   return (
     <ChromeProvider value={tokensChrome}>
-      <Backdrop />
       <div className="hm td" data-skin="tokens" aria-busy="true">
         <TopBar />
         <main>
@@ -596,6 +596,7 @@ export function TitleLoading() {
 export function TitleDetail({ title }: { title: LoadedTitle }) {
   const page = useRef<HTMLDivElement>(null)
   useHomeScopes(page)
+  useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
   const toast = useToast()
   const toggleWatched = useWatchedToggle()
@@ -644,7 +645,6 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
 
   return (
     <ChromeProvider value={tokensChrome}>
-      <Backdrop />
       <div ref={page} className="hm td" data-skin="tokens">
         <TopBar />
         <main>

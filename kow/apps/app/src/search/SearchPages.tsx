@@ -9,7 +9,7 @@ import { useLibraries } from '../home/useHomeRows'
 import { AppShell } from '../AppShell'
 import './SearchPages.css'
 
-/** The pages search opens: online results and a discovery title, in the client's browse frame (the left rail). */
+/** The pages search opens: online results and a discovery title, in the client's browse frame (the left side rail). */
 export function Frame({ title, children }: { title: string; children: ReactNode }) {
   return (
     <AppShell>

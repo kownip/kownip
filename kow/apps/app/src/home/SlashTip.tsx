@@ -1,5 +1,5 @@
 import { useCallback, useEffect, useState } from 'react'
-import { Spotlight } from '@kow/shared'
+import { Keycap, Spotlight } from '@kow/shared'
 
 const SEEN_KEY = 'kow.tip.slash'
 const seen = () => { try { return localStorage.getItem(SEEN_KEY) === '1' } catch { return true } }
@@ -18,7 +18,7 @@ export function SlashTip({ target }: { target: () => HTMLElement | null }) {
   if (!open) return null
   return (
     <Spotlight target={lit} label="Tip: search shortcut" title="Search from anywhere" onClose={close}>
-      Press <kbd>/</kbd> on Home to open search. Press <kbd>Enter</kbd> on an empty search to open the full search page.
+      Press <Keycap>/</Keycap> on Home to open search. Press <Keycap>Enter</Keycap> on an empty search to open the full search page.
     </Spotlight>
   )
 }

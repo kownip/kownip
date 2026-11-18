@@ -70,6 +70,23 @@ export function countText(lib: Library): string {
   return `${n.toLocaleString('en-US')} ${word}`
 }
 
+const plural = (n: number, word: string) => `${n.toLocaleString('en-US')} ${word}${n === 1 ? '' : 's'}`
+const sizeText = (bytes: number) => {
+  const gb = bytes / 1e9
+  return gb >= 1000 ? `${(gb / 1000).toFixed(1)} TB` : gb >= 1 ? `${Math.round(gb).toLocaleString('en-US')} GB` : `${Math.max(1, Math.round(bytes / 1e6))} MB`
+}
+
+/** What a library holds beyond its title count: seasons and episodes, and the bytes on disk. Empty when moss counted nothing. */
+export function detailText(lib: Library): string {
+  const c = lib.counts
+  const parts = [
+    lib.kind === 'shows' && c?.seasons !== undefined ? plural(c.seasons, 'season') : '',
+    lib.kind === 'shows' && c?.episodes !== undefined ? plural(c.episodes, 'episode') : '',
+    lib.size_bytes !== undefined ? sizeText(lib.size_bytes) : '',
+  ]
+  return parts.filter(Boolean).join(' · ')
+}
+
 const UNITS: [number, Intl.RelativeTimeFormatUnit][] = [[86_400_000, 'day'], [3_600_000, 'hour'], [60_000, 'minute']]
 /** "2 hours ago", or "just now" inside a minute; nothing when there is no date. */
 export function agoText(iso: string | undefined, now = Date.now()): string | undefined {
@@ -87,7 +104,7 @@ export function useRecentTitles(libraryId: string, limit: number, enabled = true
     enabled,
     staleTime: 60_000,
     queryFn: () => request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(libraryId)}/titles?sort=added_desc&limit=${limit}`),
-    select: (page): PosterItem[] => page.items.map((t) => ({ id: t.id, title: t.title, detail: t.year ? String(t.year) : undefined, posterUrl: t.poster_url })),
+    select: (page): PosterItem[] => page.items.map((t) => ({ id: t.id, title: t.title, detail: t.year ? String(t.year) : undefined, posterUrl: t.poster_url, href: `/title/${t.id}` })),
   })
 }
 

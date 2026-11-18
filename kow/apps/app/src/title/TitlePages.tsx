@@ -1,7 +1,7 @@
 import { useRef, useState } from 'react'
-import { Link, useParams } from 'react-router'
+import { useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
-import { ApiError, Menu, Panel, PlayIcon, getConfig, posterSrc, request, type components } from '@kow/shared'
+import { ApiError, Menu, PlayIcon, getConfig, request, type components } from '@kow/shared'
 import { Frame } from '../search/SearchPages'
 import { TitleDetail, TitleLoading } from './TitleDetail'
 import { PROFILE, clock, loadProgress, resumeAt } from './playback'
@@ -10,9 +10,6 @@ import { loadTitle } from './prefetch'
 import './TitlePages.css'
 
 export { resumeAt }
-
-type Library = components['schemas']['Library']
-type Title = components['schemas']['Title']
 
 /** The play button (moss search decision Q4): "Continue" from the saved position when there is one, with "Play
     from Beginning" in its menu; "Play" otherwise. It starts playback in a native video element, which plays
@@ -75,38 +72,6 @@ export function TitlePage() {
   return (
     <Frame title="Title">
       <p className="tp-error" role="alert">This title could not be found.</p>
-    </Frame>
-  )
-}
-
-/** `#/library/:id`: the titles of a library, alphabetical, as moss lists them. */
-export function LibraryPage() {
-  const { id = '' } = useParams()
-  const lib = useQuery({ queryKey: ['library', id], queryFn: () => request<Library>(`/api/v1/libraries/${encodeURIComponent(id)}`), retry: false })
-  const titles = useQuery({
-    queryKey: ['library-titles', id],
-    queryFn: () => request<{ items: Title[]; next_cursor: string | null }>(`/api/v1/libraries/${encodeURIComponent(id)}/titles?limit=200`),
-    retry: false,
-  })
-  const base = getConfig().apiBase
-  return (
-    <Frame title={lib.data?.name ?? 'Library'}>
-      {(lib.isError || titles.isError) && <p className="tp-error" role="alert">This library could not be found.</p>}
-      {titles.data && (
-        <Panel title={`${titles.data.items.length}${titles.data.next_cursor ? '+' : ''} titles`}>
-          <ul className="tp-grid">
-            {titles.data.items.map((t) => (
-              <li key={t.id}>
-                <Link to={`/title/${t.id}`} className="tp-card">
-                  {t.poster_url ? <img src={posterSrc(t.poster_url, base)} alt="" loading="lazy" /> : <span className="tp-card-empty" />}
-                  <b>{t.title}</b>
-                  {t.year ? <span>{t.year}</span> : null}
-                </Link>
-              </li>
-            ))}
-          </ul>
-        </Panel>
-      )}
     </Frame>
   )
 }
