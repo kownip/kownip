@@ -18,7 +18,7 @@ interface Section { key: string; label: string; short?: string; icon: ReactNode;
 const SECTIONS: Section[] = [
   { key: 'general', label: 'General', icon: <GearIcon />, wide: true, body: () => <General /> },
   { key: 'appearance', label: 'Appearance', icon: <AppearanceIcon />, wide: true, body: () => <Appearance /> },
-  { key: 'playback', label: 'Playback', icon: <PlayIcon />, wide: true, body: () => <Playback /> },
+  { key: 'player', label: 'Player', icon: <PlayIcon />, wide: true, body: () => <Player /> },
   { key: 'shortcuts', label: 'Shortcuts and Pins', short: 'Pins', icon: <LibrariesIcon />, body: () => <Shortcuts /> },
   { key: 'security', label: 'Security', icon: <LockIcon />, body: () => <Security /> },
 ]
@@ -49,8 +49,8 @@ function General() {
   )
 }
 
-function Playback() {
-  return <SettingsTabs label="Playback areas" tabs={PLAYBACK} />
+function Player() {
+  return <SettingsTabs label="Player areas" tabs={PLAYBACK} />
 }
 
 function Shortcuts() {

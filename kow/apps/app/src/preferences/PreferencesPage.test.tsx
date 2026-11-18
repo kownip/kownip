@@ -21,20 +21,20 @@ const renderAt = (path: string) => render(
   </QueryClientProvider>,
 )
 
-test('Appearance has Layout and Theme tabs, Layout has General, Home, Library and Title sub tabs, and Playback is its own page', () => {
+test('Appearance has Layout and Theme tabs, Layout has General, Home, Library and Title sub tabs, and Player is its own page', () => {
   renderAt('/preferences/appearance')
   expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Layout', 'Theme', 'General', 'Home', 'Library', 'Title'])
-  expect(screen.getAllByRole('link', { name: 'Playback' }).length).toBeGreaterThan(0)
+  expect(screen.getAllByRole('link', { name: 'Player' }).length).toBeGreaterThan(0)
 })
 
-test('Playback has Video, Audio and Subtitles tabs', () => {
-  renderAt('/preferences/playback')
+test('Player has Video, Audio and Subtitles tabs', () => {
+  renderAt('/preferences/player')
   expect(screen.getAllByRole('tab').map((t) => t.textContent)).toEqual(['Video', 'Audio', 'Subtitles'])
 })
 
 test('settings arrows move tab focus without selecting and left reaches the current rail item', () => {
   vi.spyOn(HTMLElement.prototype, 'getClientRects').mockReturnValue([{}] as unknown as DOMRectList)
-  renderAt('/preferences/playback')
+  renderAt('/preferences/player')
   const video = screen.getByRole('tab', { name: 'Video' })
   const audio = screen.getByRole('tab', { name: 'Audio' })
   video.focus()
@@ -45,7 +45,7 @@ test('settings arrows move tab focus without selecting and left reaches the curr
   fireEvent.keyDown(audio, { key: 'ArrowLeft' })
   expect(video).toHaveFocus()
   fireEvent.keyDown(video, { key: 'ArrowLeft' })
-  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Playback' })).toHaveFocus()
+  expect(within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Player' })).toHaveFocus()
   fireEvent.click(audio)
   expect(audio).toHaveAttribute('aria-selected', 'true')
   vi.restoreAllMocks()
@@ -67,13 +67,13 @@ test('planned settings are disabled and marked Coming soon; poster size works', 
 })
 
 test('a description names its choices in bold', () => {
-  renderAt('/preferences/playback')
+  renderAt('/preferences/player')
   fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
   expect(screen.getAllByText('When needed').some((el) => el.tagName === 'STRONG')).toBe(true)
 })
 
 test('subtitle design edits are a draft until Save writes them', () => {
-  renderAt('/preferences/playback')
+  renderAt('/preferences/player')
   fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
   fireEvent.click(screen.getByRole('button', { name: 'Preview & edit' }))
   const save = screen.getByRole('button', { name: 'Save' })
@@ -89,17 +89,17 @@ test('subtitle design edits are a draft until Save writes them', () => {
 })
 
 test('the open tab is kept in the address, so a refresh stays on it', () => {
-  const view = renderAt('/preferences/playback')
+  const view = renderAt('/preferences/player')
   fireEvent.click(screen.getByRole('tab', { name: 'Subtitles' }))
   expect(screen.getByRole('tab', { name: 'Subtitles' })).toHaveAttribute('aria-selected', 'true')
   view.unmount()
-  renderAt('/preferences/playback?tab=subtitles') // what the address says after the click, as a refresh would load it
+  renderAt('/preferences/player?tab=subtitles') // what the address says after the click, as a refresh would load it
   expect(screen.getByRole('tab', { name: 'Subtitles' })).toHaveAttribute('aria-selected', 'true')
 })
 
 test('the side rail names are in Title Case', () => {
   renderAt('/preferences/appearance')
-  for (const name of ['Appearance', 'General', 'Playback', 'Shortcuts and Pins', 'Security']) {
+  for (const name of ['Appearance', 'General', 'Player', 'Shortcuts and Pins', 'Security']) {
     expect(screen.getAllByRole('link', { name }).length).toBeGreaterThan(0)
   }
 })
