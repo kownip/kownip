@@ -1,4 +1,5 @@
 import { useCallback, useEffect, useLayoutEffect, useRef, useState, type ReactNode } from 'react'
+import { useTitleSnap } from './useTitleSnap'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
@@ -596,6 +597,7 @@ export function TitleLoading() {
 export function TitleDetail({ title }: { title: LoadedTitle }) {
   const page = useRef<HTMLDivElement>(null)
   useHomeScopes(page)
+  useTitleSnap(title.kind === 'series')
   useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
   const toast = useToast()
@@ -646,6 +648,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   return (
     <ChromeProvider value={tokensChrome}>
       <div ref={page} className="hm td" data-skin="tokens">
+        {title.kind === 'series' && <span className="td-snap" aria-hidden />}
         <TopBar />
         <main>
           <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art}>
