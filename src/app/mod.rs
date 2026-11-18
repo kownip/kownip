@@ -236,8 +236,7 @@ pub struct App {
 }
 
 /// The version clients show. Release builds set `MOSS_BUILD_VERSION`; without
-/// it the answer is `dev`, as Go's `debug.ReadBuildInfo` returned for a plain
-/// `go build` binary.
+/// it the answer is `dev`.
 pub fn build_version() -> String {
     match option_env!("MOSS_BUILD_VERSION") {
         Some(version) if !version.is_empty() => version.to_string(),
