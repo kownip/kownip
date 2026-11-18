@@ -45,3 +45,12 @@ Written 2026-11-18. Intent and order only; the code is the source of truth.
   left are reference/ffmpeg goldens and Rust tests, so phase 0 must record them.
 - The reference goldens need Docker (nginx-vod-module image).
 - Phase 6+ feature work is large and open-ended; do it after the Go removal lands.
+
+## Baseline (V0, 2026-11-18, at 78c1267 + tag go-final)
+
+- `cargo test --locked --workspace` with `VOD_REQUIRE_GO_ORACLE=1` and
+  `VOD_TEST_CORPUS`: 937 passed, 0 failed, 1 ignored.
+- `cargo fmt --check`, `cargo clippy -D warnings --all-targets`: clean.
+- `make -C tests ci`: green ("all reference-facing gates passed"; differential
+  33/33).
+- vod-test v2 suite: not recorded (15 failures are known and identical on Go).

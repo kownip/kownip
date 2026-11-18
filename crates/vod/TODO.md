@@ -9,12 +9,6 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 
 Go stays at git tag `go-final`. Go-oracle tests are deleted, not frozen.
 
-- [ ] **V0 Baseline.** Record green results of `cargo test`, the `make -C tests`
-  targets that need no Go, and the vod-test suite. Gate: the numbers written down.
-- [ ] **V1 Collapse the workspace** (`crates/vod`, `vod-cli`, `vod-test-support`)
-  into one package (`src/lib.rs`, `src/main.rs`, `tests/`, `benches/`,
-  `examples/`). Update `moss/Cargo.toml` (`../vod`), `rust.yml`, `fuzz/`.
-  Gate: V0 numbers unchanged.
 - [ ] **V2 Delete the Go-oracle tests** (`VOD_REQUIRE_GO_ORACLE`) and Go-only
   helpers; drop the variable from Makefiles and workflows.
 - [ ] **V3 Delete Go**: `cmd/`, `internal/`, root `*.go`, `go.mod`, `go.sum`,

@@ -1,0 +1,820 @@
+//! Matroska layout and metadata reader.
+use super::*;
+use crate::{ebml, error::Error};
+
+pub const SECTION_INFO: usize = 0;
+pub const SECTION_TRACKS: usize = 1;
+pub const SECTION_CUES: usize = 2;
+pub const SECTION_LAYOUT: usize = 3;
+pub const SECTION_COUNT: usize = 4;
+
+#[derive(Clone, Debug, Default)]
+pub struct FileLayout {
+    pub position_reference: u64,
+    pub segment_size: u64,
+    pub positions: Vec<SectionPos>,
+}
+#[derive(Clone, Copy, Debug, Default)]
+pub struct SectionPos {
+    pub id: u32,
+    pub index: usize,
+    pub pos: u64,
+    pub present: bool,
+}
+fn wrap(prefix: &str, e: Error) -> Error {
+    Error::wrap(format!("{prefix}: {e}"), &e)
+}
+fn bad(prefix: &str) -> Error {
+    Error::wrap(format!("{prefix}: {}", *ERR_BAD_DATA), &ERR_BAD_DATA)
+}
+
+pub fn get_file_layout(buf: &[u8]) -> Result<FileLayout, Error> {
+    get_file_layout_size(buf, buf.len() as u64)
+}
+pub fn get_file_layout_size(buf: &[u8], file_size: u64) -> Result<FileLayout, Error> {
+    let mut c = ebml::Cursor::over(buf);
+    c.parse_header()
+        .map_err(|e| wrap("mkv_get_file_layout: ebml header", e))?;
+    let (id, _) = c
+        .read_id()
+        .map_err(|e| wrap("mkv_get_file_layout: segment id", e))?;
+    if id != ID_SEGMENT {
+        return Err(bad("mkv_get_file_layout: expected segment element"));
+    }
+    let (mut size, size_len) = c
+        .read_num(8, true)
+        .map_err(|e| wrap("mkv_get_file_layout: segment size", e))?;
+    let reference = c.pos as u64;
+    if ebml::is_unknown_size(size, size_len) {
+        if file_size < reference {
+            return Err(bad(&format!(
+                "mkv_get_file_layout: file size {file_size} is below the segment payload"
+            )));
+        }
+        size = file_size - reference;
+    }
+    let mut positions = [SectionPos::default(); SECTION_LAYOUT];
+    {
+        let entry = ebml::Spec::custom(ID_SEEK_ENTRY, |c, _end| {
+            let mut id = 0u64;
+            let mut pos = 0u64;
+            {
+                let mut fields = [
+                    ebml::Spec::uint(ID_SEEK_ID, |v| id = v.uint),
+                    ebml::Spec::uint(ID_SEEK_POSITION, |v| pos = v.uint),
+                ];
+                c.parse_master(&mut fields)?;
+            }
+            let index = match id as u32 {
+                ID_INFO => SECTION_INFO,
+                ID_TRACKS => SECTION_TRACKS,
+                ID_CUES => SECTION_CUES,
+                _ => return Ok(()),
+            };
+            positions[index] = SectionPos {
+                id: id as u32,
+                index,
+                pos,
+                present: true,
+            };
+            Ok(())
+        });
+        let mut specs = [ebml::Spec::master(ID_SEEK_HEAD, vec![entry])];
+        c.parse_single(&mut specs)
+            .map_err(|e| wrap("mkv_get_file_layout: seekhead", e))?;
+    }
+    let mut sorted = Vec::new();
+    for (i, mut p) in positions.into_iter().enumerate() {
+        if !p.present {
+            if i == SECTION_INFO || i == SECTION_TRACKS {
+                return Err(bad(&format!(
+                    "mkv_get_file_layout: missing position for index {i}"
+                )));
+            }
+            continue;
+        }
+        p.pos = p.pos.wrapping_add(reference);
+        sorted.push(p);
+    }
+    sorted.sort_by_key(|p| p.pos);
+    Ok(FileLayout {
+        position_reference: reference,
+        segment_size: size,
+        positions: sorted,
+    })
+}
+
+pub(super) fn section_data(
+    buf: &[u8],
+    pos: u64,
+    want_id: u32,
+    limit: u64,
+) -> Result<(&[u8], u64), Error> {
+    if pos >= buf.len() as u64 {
+        return Err(bad(&format!("mkv section 0x{want_id:x}: beyond buffer")));
+    }
+    let mut c = ebml::Cursor::new(buf, pos as usize, buf.len() - pos as usize);
+    let (id, _) = c.read_id()?;
+    if id != want_id {
+        return Err(bad(&format!(
+            "mkv section: expected id 0x{want_id:x} got 0x{id:x}"
+        )));
+    }
+    let (size, size_len) = c.read_num(8, true)?;
+    if ebml::is_unknown_size(size, size_len) {
+        return Err(bad(&format!("mkv section 0x{want_id:x} has unknown size")));
+    }
+    if size > limit {
+        return Err(bad("mkv section size exceeds the limit"));
+    }
+    let data_pos = c.pos as u64;
+    if data_pos.wrapping_add(size) > buf.len() as u64 {
+        return Err(bad(&format!("mkv section 0x{want_id:x} truncated")));
+    }
+    Ok((
+        &buf[data_pos as usize..(data_pos + size) as usize],
+        data_pos + size - pos,
+    ))
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct RawInfo {
+    pub timescale: u64,
+    pub duration: f64,
+}
+#[derive(Clone, Debug, Default)]
+pub(super) struct RawTrack {
+    pub num: u64,
+    pub typ: u64,
+    pub codec_id: Vec<u8>,
+    pub codec_private: Vec<u8>,
+    pub language: Vec<u8>,
+    pub name: Vec<u8>,
+    pub name_set: bool,
+    pub default_flag: bool,
+    pub forced_flag: bool,
+    pub transfer_char: u64,
+    pub default_duration: u64,
+    pub codec_delay: u64,
+    pub pixel_width: u64,
+    pub pixel_height: u64,
+    pub sample_rate: f64,
+    pub bit_depth: u64,
+    pub channels: u64,
+}
+
+pub(super) fn parse_info(payload: &[u8]) -> Result<RawInfo, Error> {
+    let mut info = RawInfo::default();
+    {
+        let mut specs = [
+            ebml::Spec::uint(ID_TIMECODE_SCALE, |v| info.timescale = v.uint),
+            ebml::Spec::float(ID_DURATION, |v| info.duration = v.float),
+        ];
+        ebml::Cursor::over(payload).parse_master(&mut specs)?;
+    }
+    Ok(info)
+}
+pub(super) fn parse_tracks(payload: &[u8]) -> Result<Vec<RawTrack>, Error> {
+    use std::cell::RefCell;
+    let mut tracks = Vec::new();
+    let mut top = ebml::Cursor::over(payload);
+    while top.pos < top.end {
+        let (id, _) = top.read_id()?;
+        if id != ID_TRACK_ENTRY {
+            top.parse_element(None)?;
+            continue;
+        }
+        let size = top.read_size(false)?;
+        let end = top.pos + size as usize;
+        if end > top.end {
+            return Err(bad("mkv track entry overflows scope"));
+        }
+        let track = RefCell::new(RawTrack {
+            default_flag: true,
+            language: b"eng".to_vec(),
+            ..Default::default()
+        });
+        {
+            let mut fields = [
+                ebml::Spec::uint(ID_TRACK_NUMBER, |v| track.borrow_mut().num = v.uint),
+                ebml::Spec::uint(ID_TRACK_TYPE, |v| track.borrow_mut().typ = v.uint),
+                ebml::Spec::string(ID_TRACK_CODEC_ID, |v| {
+                    track.borrow_mut().codec_id = v.str.to_vec()
+                }),
+                ebml::Spec::binary(ID_TRACK_CODEC_PRIVATE, |v| {
+                    track.borrow_mut().codec_private = v.str.to_vec()
+                }),
+                ebml::Spec::uint(ID_TRACK_DEFAULT_DURATION, |v| {
+                    track.borrow_mut().default_duration = v.uint
+                }),
+                ebml::Spec::uint(ID_TRACK_CODEC_DELAY, |v| {
+                    track.borrow_mut().codec_delay = v.uint
+                }),
+                ebml::Spec::string(ID_TRACK_LANGUAGE, |v| {
+                    track.borrow_mut().language = v.str.to_vec()
+                }),
+                ebml::Spec::string(ID_TRACK_NAME, |v| {
+                    let mut t = track.borrow_mut();
+                    t.name = v.str.to_vec();
+                    t.name_set = true;
+                }),
+                ebml::Spec::uint(ID_TRACK_FLAG_DEFAULT, |v| {
+                    track.borrow_mut().default_flag = v.uint != 0
+                }),
+                ebml::Spec::uint(ID_TRACK_FLAG_FORCED, |v| {
+                    track.borrow_mut().forced_flag = v.uint != 0
+                }),
+                ebml::Spec::master(
+                    ID_TRACK_VIDEO,
+                    vec![
+                        ebml::Spec::uint(ID_VIDEO_PIXEL_WIDTH, |v| {
+                            track.borrow_mut().pixel_width = v.uint
+                        }),
+                        ebml::Spec::uint(ID_VIDEO_PIXEL_HEIGHT, |v| {
+                            track.borrow_mut().pixel_height = v.uint
+                        }),
+                        ebml::Spec::master(
+                            ID_VIDEO_COLOUR,
+                            vec![ebml::Spec::uint(ID_VIDEO_TRANSFER_CHARACTERISTICS, |v| {
+                                track.borrow_mut().transfer_char = v.uint
+                            })],
+                        ),
+                    ],
+                ),
+                ebml::Spec::master(
+                    ID_TRACK_AUDIO,
+                    vec![
+                        ebml::Spec::float(ID_AUDIO_SAMPLING_FREQ, |v| {
+                            track.borrow_mut().sample_rate = v.float
+                        }),
+                        ebml::Spec::uint(ID_AUDIO_BIT_DEPTH, |v| {
+                            track.borrow_mut().bit_depth = v.uint
+                        }),
+                        ebml::Spec::uint(ID_AUDIO_CHANNELS, |v| {
+                            track.borrow_mut().channels = v.uint
+                        }),
+                    ],
+                ),
+            ];
+            ebml::Cursor::new(top.buf, top.pos, end - top.pos).parse_master(&mut fields)?;
+        }
+        tracks.push(track.into_inner());
+        top.pos = end;
+    }
+    Ok(tracks)
+}
+
+#[derive(Clone, Copy, Debug, Default)]
+pub(super) struct CueEntry {
+    pub track: u64,
+    pub time: u64,
+    pub cluster_pos: u64,
+    pub relative_pos: u64,
+}
+pub(super) fn parse_cues(payload: &[u8]) -> Result<Vec<CueEntry>, Error> {
+    use std::cell::Cell;
+    let mut cues = Vec::new();
+    {
+        let point = ebml::Spec::custom(ID_CUE_POINT, |c, _| {
+            let time = Cell::new(0u64);
+            let mut rows = Vec::new();
+            {
+                let row = ebml::Spec::custom(ID_CUE_TRACK_POSITIONS, |c, end| {
+                    let mut entry = CueEntry {
+                        time: time.get(),
+                        ..Default::default()
+                    };
+                    {
+                        let mut fields = [
+                            ebml::Spec::uint(ID_CUE_TRACK, |v| entry.track = v.uint),
+                            ebml::Spec::uint(ID_CUE_CLUSTER_POSITION, |v| {
+                                entry.cluster_pos = v.uint
+                            }),
+                            ebml::Spec::uint(ID_CUE_RELATIVE_POSITION, |v| {
+                                entry.relative_pos = v.uint
+                            }),
+                        ];
+                        ebml::Cursor::new(c.buf, c.pos, end - c.pos).parse_master(&mut fields)?;
+                    }
+                    rows.push(entry);
+                    Ok(())
+                });
+                let mut fields = [ebml::Spec::uint(ID_CUE_TIME, |v| time.set(v.uint)), row];
+                c.parse_master(&mut fields)?;
+            }
+            cues.extend(rows);
+            Ok(())
+        });
+        ebml::Cursor::over(payload).parse_master(&mut [point])?;
+    }
+    Ok(cues)
+}
+
+pub(super) fn language_id(code: &[u8]) -> crate::media::LanguageId {
+    if code.len() < 3 {
+        return 0;
+    }
+    let mut value = 0u32;
+    for c in &code[..3] {
+        let c = c.to_ascii_lowercase();
+        if !c.is_ascii_lowercase() {
+            return 0;
+        }
+        value = value * 27 + (c - b'a' + 1) as u32;
+    }
+    value
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct SourceTags {
+    pub label: crate::media::ByteString,
+    pub lang_str: crate::media::ByteString,
+    pub lang_id: crate::media::LanguageId,
+}
+fn codec_media_type(c: crate::media::CodecId) -> crate::media::MediaType {
+    use crate::media::{CodecId as C, MediaType as M};
+    match c {
+        C::AVC | C::HEVC | C::VP8 | C::VP9 | C::AV1 => M::Video,
+        C::AAC
+        | C::AC3
+        | C::EAC3
+        | C::MP3
+        | C::DTS
+        | C::Vorbis
+        | C::Opus
+        | C::FLAC
+        | C::TrueHD
+        | C::PCM
+        | C::ALAC
+        | C::MP2 => M::Audio,
+        C::WebVTT | C::SRT | C::ASS | C::SSA | C::MovText | C::PGS | C::VobSub | C::DVBSub => {
+            M::Subtitle
+        }
+        _ => M::None,
+    }
+}
+pub(super) fn build_tracks(
+    raw: &[RawTrack],
+    timescale: u32,
+    duration: u64,
+    p: &crate::media::ParseParams,
+    src: &SourceTags,
+) -> Result<Vec<crate::media::Track>, Error> {
+    use crate::media::{self, CodecId as C, MediaType as M};
+    let mut tracks = Vec::new();
+    let mut indexes = [0u32; media::MEDIA_TYPE_COUNT];
+    for (i, t) in raw.iter().enumerate() {
+        let typ = match t.typ {
+            1 => M::Video,
+            2 => M::Audio,
+            0x11 => M::Subtitle,
+            _ => continue,
+        };
+        let Some(codec) = lookup_codec(&t.codec_id) else {
+            continue;
+        };
+        if codec_media_type(codec.codec) != typ || !media::codec_in_mask(codec.codec, p.codecs_mask)
+        {
+            continue;
+        }
+        let mut lang_id = language_id(&t.language);
+        let mut lang_str: media::ByteString = t.language.clone().into();
+        let mut name: media::ByteString = t.name.clone().into();
+        if !src.label.is_empty() {
+            name = src.label.clone();
+            if !src.lang_str.is_empty() {
+                lang_str = src.lang_str.clone();
+                lang_id = src.lang_id;
+            }
+        }
+        let index = indexes[typ.0 as usize];
+        indexes[typ.0 as usize] += 1;
+        if let Some(masks) = &p.required_tracks_mask {
+            if !media::track_mask_is_bit_set(&masks[typ.0 as usize], index) {
+                continue;
+            }
+        }
+        if let Some(mask) = p.langs_mask {
+            if typ == M::Audio && mask & 1u64.checked_shl(lang_id).unwrap_or(0) == 0 {
+                continue;
+            }
+        }
+        if codec.extra_data_required && t.codec_private.is_empty() {
+            if typ == M::Video {
+                return Err(bad("mkv_metadata_parse: no extra data for track"));
+            }
+            continue;
+        }
+        if media::track_count_exceeded(tracks.len()) {
+            return Err(Error::wrap(
+                format!(
+                    "mkv_metadata_parse: track count exceeded: {}",
+                    *ERR_BAD_REQUEST
+                ),
+                &ERR_BAD_REQUEST,
+            ));
+        }
+        let mut info = media::MediaInfo::default();
+        if typ == M::Video {
+            let min_dur = media::rescale_time(t.default_duration, NANOS_PER_SEC as u32, timescale);
+            if min_dur == 0 {
+                return Err(bad("mkv_metadata_parse: min frame duration is zero"));
+            }
+            info.min_frame_duration = min_dur as u32;
+            info.video = Some(Box::new(media::VideoInfo {
+                width: t.pixel_width as u16,
+                height: t.pixel_height as u16,
+                colour_transfer: t.transfer_char as u8,
+                ..Default::default()
+            }));
+        } else if typ == M::Audio {
+            let mut audio = media::AudioInfo {
+                bits_per_sample: t.bit_depth as u16,
+                channels: t.channels as u16,
+                sample_rate: t.sample_rate as u32,
+                ..Default::default()
+            };
+            audio.object_type_id = match codec.codec {
+                C::AAC => 0x40,
+                C::MP3 if audio.sample_rate > 24000 => 0x6b,
+                C::MP3 => 0x69,
+                C::DTS => 0xa9,
+                _ => 0,
+            };
+            info.audio = Some(Box::new(audio));
+        }
+        info.tags.lang_str = lang_str.clone();
+        info.tags.language = lang_id;
+        info.tags.is_default = t.default_flag;
+        if t.name_set {
+            info.tags.title = name.clone();
+        }
+        info.tags.label = if !name.is_empty() {
+            name
+        } else if lang_id > 0 && lang_str == "eng" {
+            "English".into()
+        } else {
+            lang_str
+        };
+        info.media_type = typ;
+        info.codec_id = codec.codec;
+        info.format = codec.format;
+        info.track_id = t.num as u32;
+        info.timescale = timescale;
+        info.frames_timescale = timescale;
+        info.codec_delay = t.codec_delay;
+        info.duration = duration;
+        info.full_duration = duration;
+        info.duration_millis = media::rescale_time(duration, timescale, 1000) as u32;
+        info.extra_data = match codec.codec {
+            C::AC3 => vec![0x50, 0x11, 0xe0],
+            C::EAC3 => vec![0x07, 0x00, 0x20, 0x0f, 0x00, 0x00],
+            C::Opus => vec![
+                0x00, 0x02, 0x01, 0x38, 0x00, 0x00, 0xbb, 0x80, 0x00, 0x00, 0x00,
+            ],
+            _ => t.codec_private.clone(),
+        };
+        tracks.push(media::Track {
+            media_info: info,
+            index,
+            container_index: i as i64,
+            forced: t.forced_flag,
+            ..Default::default()
+        });
+    }
+    Ok(tracks)
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::media;
+
+    // TestBuildTracksDTSWithoutCodecPrivate and
+    // TestBuildTracksDropsAudioWithoutExtraData from dts_test.go.
+    #[test]
+    fn dts_without_private_and_other_missing_private() {
+        let params = media::ParseParams {
+            codecs_mask: u64::MAX,
+            ..Default::default()
+        };
+        let raw = RawTrack {
+            num: 2,
+            typ: TRACK_TYPE_AUDIO as u64,
+            codec_id: b"A_DTS".to_vec(),
+            sample_rate: 48000.,
+            channels: 2,
+            ..Default::default()
+        };
+        let tracks = build_tracks(&[raw], 1000, 12000, &params, &SourceTags::default()).unwrap();
+        assert_eq!(tracks.len(), 1);
+        let info = &tracks[0].media_info;
+        assert_eq!(info.codec_id, media::CodecId::DTS);
+        assert_eq!(info.format, FORMAT_MP4_A);
+        let audio = info.audio.as_ref().unwrap();
+        assert_eq!(audio.object_type_id, 0xa9);
+        assert!(info.extra_data.is_empty());
+        assert_eq!((audio.sample_rate, audio.channels), (48000, 2));
+        for codec in [b"A_AAC".as_slice(), b"A_VORBIS", b"A_OPUS", b"A_FLAC"] {
+            let raw = RawTrack {
+                num: 1,
+                typ: TRACK_TYPE_AUDIO as u64,
+                codec_id: codec.to_vec(),
+                ..Default::default()
+            };
+            assert!(
+                build_tracks(&[raw], 1000, 12000, &params, &SourceTags::default())
+                    .unwrap()
+                    .is_empty()
+            );
+        }
+        let video = RawTrack {
+            num: 1,
+            typ: TRACK_TYPE_VIDEO as u64,
+            codec_id: b"V_MPEG4/ISO/AVC".to_vec(),
+            pixel_width: 640,
+            pixel_height: 360,
+            default_duration: 33333333,
+            ..Default::default()
+        };
+        assert!(build_tracks(&[video], 1000, 12000, &params, &SourceTags::default()).is_err());
+    }
+}
+
+#[derive(Clone, Debug, Default)]
+pub(super) struct BaseMetadata {
+    pub tracks: Vec<crate::media::Track>,
+    pub timescale: u32,
+    pub duration: u64,
+    pub duration_unknown: bool,
+    pub cues: Vec<CueEntry>,
+    pub layout: FileLayout,
+    pub default_durs: Vec<u64>,
+    pub start_time: u64,
+    pub end_time: u64,
+    pub max_frame_count: u32,
+    pub parse_frames: bool,
+    pub read_offset: u64,
+    pub frame_window: Vec<u8>,
+}
+pub(super) fn parse_metadata(
+    p: &crate::media::ParseParams,
+    parts: &[Vec<u8>],
+    src: &SourceTags,
+) -> Result<BaseMetadata, Error> {
+    use crate::media;
+    if parts.len() != SECTION_COUNT {
+        return Err(bad(&format!(
+            "mkv_metadata_parse: {} parts, want {}",
+            parts.len(),
+            SECTION_COUNT
+        )));
+    }
+    let info = parse_info(&parts[SECTION_INFO]).map_err(|e| wrap("mkv_metadata_parse: info", e))?;
+    if info.timescale == 0 {
+        return Err(bad("mkv_metadata_parse: timescale is zero"));
+    }
+    let timescale = (NANOS_PER_SEC / info.timescale) as u32;
+    if (timescale as u64).wrapping_mul(info.timescale) != NANOS_PER_SEC {
+        return Err(bad("mkv_metadata_parse: timescale does not divide 1e9"));
+    }
+    if info.duration != 0.0
+        && info.duration > (media::MAX_DURATION_SEC as u64 * timescale as u64) as f64
+    {
+        return Err(bad("mkv_metadata_parse: duration too big"));
+    }
+    let raw =
+        parse_tracks(&parts[SECTION_TRACKS]).map_err(|e| wrap("mkv_metadata_parse: tracks", e))?;
+    let tracks = build_tracks(&raw, timescale, info.duration as u64, p, src)?;
+    let cues = parse_cues(&parts[SECTION_CUES]).map_err(|e| wrap("mkv_metadata_parse: cues", e))?;
+    let mut layout = FileLayout::default();
+    if parts[SECTION_LAYOUT].len() == 16 {
+        layout.position_reference =
+            u64::from_le_bytes(parts[SECTION_LAYOUT][..8].try_into().unwrap());
+        layout.segment_size = u64::from_le_bytes(parts[SECTION_LAYOUT][8..].try_into().unwrap());
+    }
+    let mut default_durs = vec![0; tracks.len()];
+    let mut track_idx = std::collections::HashMap::new();
+    for (i, t) in tracks.iter().enumerate() {
+        track_idx.insert(t.media_info.track_id, i);
+    }
+    for t in raw {
+        if let Some(&i) = track_idx.get(&(t.num as u32)) {
+            default_durs[i] =
+                media::rescale_time(t.default_duration, NANOS_PER_SEC as u32, timescale);
+        }
+    }
+    Ok(BaseMetadata {
+        tracks,
+        timescale,
+        duration: info.duration as u64,
+        duration_unknown: info.duration == 0.0,
+        cues,
+        layout,
+        default_durs,
+        ..Default::default()
+    })
+}
+
+#[cfg(test)]
+mod fixture_tests {
+    use super::*;
+    use crate::media;
+
+    #[test]
+    fn parses_fixture_metadata_sections() {
+        let path = std::env::var_os("VOD_TEST_CORPUS")
+            .map(std::path::PathBuf::from)
+            .unwrap_or_else(|| {
+                std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files")
+            });
+        let data = match std::fs::read(path.join("avc_aac.mkv")) {
+            Ok(v) => v,
+            Err(e) if e.kind() == std::io::ErrorKind::NotFound => return,
+            Err(e) => panic!("{e}"),
+        };
+        use crate::media::MetadataReader as _;
+        let mut reader = MetadataReader::new(&data, 16 << 20).unwrap();
+        reader.set_file_size(data.len() as i64);
+        let mut offset = 0u64;
+        let mut chunk = &data[..4096.min(data.len())];
+        let streamed_parts = loop {
+            let (parts, req, status) = reader.read_metadata(offset, chunk);
+            match status {
+                Ok(()) => break parts,
+                Err(e) if e.is(&media::ERR_AGAIN) => {
+                    offset = req.offset;
+                    let end = (offset + req.size).min(data.len() as u64);
+                    chunk = &data[offset as usize..end as usize];
+                }
+                Err(e) => panic!("incremental reader: {e}"),
+            }
+        };
+        let layout = get_file_layout(&data).unwrap();
+        let mut parts = vec![vec![]; SECTION_COUNT];
+        for section in &layout.positions {
+            parts[section.index] = section_data(&data, section.pos, section.id, u64::MAX)
+                .unwrap()
+                .0
+                .to_vec();
+        }
+        parts[SECTION_LAYOUT].extend_from_slice(&layout.position_reference.to_le_bytes());
+        parts[SECTION_LAYOUT].extend_from_slice(&layout.segment_size.to_le_bytes());
+        assert_eq!(streamed_parts, parts);
+        let md = parse_metadata(
+            &media::ParseParams {
+                codecs_mask: u64::MAX,
+                ..Default::default()
+            },
+            &parts,
+            &SourceTags::default(),
+        )
+        .unwrap();
+        assert_eq!(md.tracks.len(), 2);
+        assert_eq!(md.tracks[0].media_info.codec_id, media::CodecId::AVC);
+        assert_eq!(md.tracks[1].media_info.codec_id, media::CodecId::AAC);
+        assert_eq!(md.timescale, 1000);
+        assert!(!md.cues.is_empty());
+    }
+}
+
+sentinel!(ERR_SHORT, "mkv: short buffer");
+
+pub struct MetadataReader {
+    max_size: u64,
+    layout: Option<FileLayout>,
+    section: usize,
+    sections: [Vec<u8>; SECTION_COUNT],
+    size_limit: u64,
+    file_size: u64,
+    doc_type: Vec<u8>,
+}
+impl MetadataReader {
+    pub fn new(buf: &[u8], max_metadata_size: u64) -> Result<Self, Error> {
+        let header = ebml::Cursor::over(buf)
+            .parse_header()
+            .map_err(|_| crate::media::ERR_NOT_THIS_FORMAT.clone())?;
+        if header.doc_type != b"matroska" && header.doc_type != b"webm" {
+            return Err(crate::media::ERR_NOT_THIS_FORMAT.clone());
+        }
+        Ok(Self {
+            max_size: max_metadata_size,
+            layout: None,
+            section: 0,
+            sections: Default::default(),
+            size_limit: max_metadata_size,
+            file_size: 0,
+            doc_type: header.doc_type.to_vec(),
+        })
+    }
+    pub fn doc_type(&self) -> &[u8] {
+        &self.doc_type
+    }
+    pub fn set_file_size(&mut self, size: i64) {
+        if size > 0 {
+            self.file_size = size as u64;
+        }
+    }
+    pub fn metadata_limit(&self) -> u64 {
+        self.max_size
+    }
+}
+fn section_data_at(
+    offset: u64,
+    buf: &[u8],
+    pos: u64,
+    want_id: u32,
+    limit: u64,
+) -> Result<(&[u8], u64), Error> {
+    if pos < offset || pos.wrapping_add(16) > offset.wrapping_add(buf.len() as u64) {
+        return Err(ERR_SHORT.clone());
+    }
+    let rel = &buf[(pos - offset) as usize..];
+    let mut c = ebml::Cursor::over(rel);
+    let (id, _) = c.read_id().map_err(|_| ERR_SHORT.clone())?;
+    if id != want_id {
+        return Err(bad(&format!(
+            "mkv section: expected 0x{want_id:x} got 0x{id:x}"
+        )));
+    }
+    let (size, size_len) = c.read_num(8, true).map_err(|_| ERR_SHORT.clone())?;
+    if ebml::is_unknown_size(size, size_len) {
+        return Err(bad(&format!("mkv section 0x{want_id:x} has unknown size")));
+    }
+    if size > limit {
+        return Err(bad("mkv section size exceeds the limit"));
+    }
+    if (c.pos as u64).wrapping_add(size) > rel.len() as u64 {
+        return Err(ERR_SHORT.clone());
+    }
+    Ok((&rel[c.pos..c.pos + size as usize], c.pos as u64 + size))
+}
+impl crate::media::MetadataReader for MetadataReader {
+    fn read_metadata(
+        &mut self,
+        offset: u64,
+        buf: &[u8],
+    ) -> (Vec<Vec<u8>>, crate::media::ReadRequest, Result<(), Error>) {
+        use crate::media::{ReadRequest, ERR_AGAIN};
+        let fail = |e| (vec![], ReadRequest::default(), Err(e));
+        if self.layout.is_none() {
+            if offset != 0 {
+                return fail(bad("mkv reader: first read must start at 0"));
+            }
+            let file_size = if self.file_size == 0 {
+                buf.len() as u64
+            } else {
+                self.file_size
+            };
+            match get_file_layout_size(buf, file_size) {
+                Ok(layout) => self.layout = Some(layout),
+                Err(e) if e.is(&ebml::ERR_BAD_DATA) && (buf.len() as u64) < self.max_size => {
+                    return (
+                        vec![],
+                        ReadRequest {
+                            offset: 0,
+                            size: 65536,
+                            ..Default::default()
+                        },
+                        Err(ERR_AGAIN.clone()),
+                    )
+                }
+                Err(e) => return fail(e),
+            }
+        }
+        let layout = self.layout.as_ref().unwrap();
+        while self.section < layout.positions.len() {
+            let sp = layout.positions[self.section];
+            let want = [ID_INFO, ID_TRACKS, ID_CUES][sp.index];
+            match section_data_at(offset, buf, sp.pos, want, self.size_limit) {
+                Ok((payload, _)) => {
+                    self.sections[sp.index] = payload.to_vec();
+                    self.size_limit -= payload.len() as u64;
+                    self.section += 1;
+                }
+                Err(e) if e.is(&ERR_SHORT) => {
+                    return (
+                        vec![],
+                        ReadRequest {
+                            offset: sp.pos,
+                            size: 65536,
+                            ..Default::default()
+                        },
+                        Err(ERR_AGAIN.clone()),
+                    )
+                }
+                Err(e) => return fail(e),
+            }
+        }
+        let mut encoded = layout.position_reference.to_le_bytes().to_vec();
+        encoded.extend_from_slice(&layout.segment_size.to_le_bytes());
+        self.sections[SECTION_LAYOUT] = encoded;
+        (self.sections.to_vec(), ReadRequest::default(), Ok(()))
+    }
+    fn as_any(&self) -> &dyn std::any::Any {
+        self
+    }
+    fn as_any_mut(&mut self) -> &mut dyn std::any::Any {
+        self
+    }
+}

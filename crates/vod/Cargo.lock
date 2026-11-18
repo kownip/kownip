@@ -1914,6 +1914,7 @@ dependencies = [
  "hyper",
  "hyper-util",
  "idna",
+ "libc",
  "md5",
  "postgres",
  "process_guard",
@@ -1926,35 +1927,12 @@ dependencies = [
  "serde_json",
  "sha2 0.10.9",
  "tempfile",
+ "tikv-jemallocator",
  "tokio",
  "tokio-rustls",
  "tokio-util",
  "tower",
- "vod-test-support",
-]
-
-[[package]]
-name = "vod-cli"
-version = "0.1.0"
-dependencies = [
- "bytes",
- "http-body-util",
- "hyper",
- "hyper-util",
- "rustix",
- "tempfile",
- "tikv-jemallocator",
- "tokio",
  "vod",
- "vod-test-support",
-]
-
-[[package]]
-name = "vod-test-support"
-version = "0.1.0"
-dependencies = [
- "libc",
- "rustls",
 ]
 
 [[package]]

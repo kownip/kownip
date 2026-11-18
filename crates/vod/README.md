@@ -12,7 +12,7 @@ Install the toolchain pinned by `rust-toolchain.toml` (including rustfmt and
 clippy), then build the CLI:
 
 ```bash
-cargo build --locked --release -p vod-cli
+cargo build --locked --release
 ```
 
 The executable is `target/release/vod` (the Go and Rust CLIs use the same
