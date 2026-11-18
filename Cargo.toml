@@ -19,7 +19,7 @@ path = "src/bin/tmdb-stub.rs"
 required-features = ["mock"]
 
 [dependencies]
-vod = { path = "../vod/crates/vod" }
+vod = { path = "../vod" }
 argon2 = { version = "0.5", default-features = false, features = ["alloc"] }
 async-trait = "0.1"
 axum = { version = "0.8", default-features = false, features = ["http1", "tokio", "json", "query"] }
