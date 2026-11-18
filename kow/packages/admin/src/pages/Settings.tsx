@@ -57,6 +57,7 @@ interface RowProps {
 const isHardware = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('MOSS_HWACCEL')
 const isTracks = (s: Pick<ServerSetting, 'key'>) => /^(MOSS_AUDIO_|MOSS_SUBTITLE_)/.test(s.key)
 const isResume = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('MOSS_RESUME_')
+const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(s.key)
 
 function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid, options }: RowProps) {
   const labelId = useId()
@@ -177,7 +178,7 @@ export function Settings() {
   const sections = useMemo(
     () => AREAS.map((area) => ({
       ...area,
-      rows: area.id === 'general' ? [] : (items ?? []).filter((s) => s.key !== 'MOSS_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
+      rows: (items ?? []).filter((s) => s.key !== 'MOSS_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
     })).filter((area) => area.id === 'general' || area.rows.length > 0),
     [items, advanced],
   )
@@ -383,8 +384,8 @@ export function Settings() {
             >
               {/* Each intro sits beside its own content in a block, so a sticky intro can only travel
                   within its block and two intros never overlap. */}
-              {(open.id !== 'metadata' && open.id !== 'server' && open.id !== 'playback' || open.rows.some((r) =>
-                open.id === 'metadata' ? !r.key.startsWith('MOSS_SEARCH_') : open.id === 'playback' ? !isTracks(r) && !isResume(r) : !/^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key)
+              {(open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
+                open.id === 'metadata' ? !r.key.startsWith('MOSS_SEARCH_') : !isTracks(r) && !isResume(r)
               )) && <div className="set-block" ref={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? setHardwareEl : undefined} onMouseEnter={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? enterHardware : undefined}>
                 <div className="set-intro">
                   <h2>{open.title}</h2>
@@ -401,8 +402,7 @@ export function Settings() {
                   </>
                 ) : rowsPanel(open.rows.filter((r) =>
                   !(open.id === 'metadata' && r.key.startsWith('MOSS_SEARCH_')) &&
-                  !(open.id === 'playback' && (isTracks(r) || isResume(r))) &&
-                  !(open.id === 'server' && /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key))
+                  !(open.id === 'playback' && (isTracks(r) || isResume(r)))
                 ))}
               </div>}
               {open.id === 'playback' && open.rows.some(isTracks) && (
@@ -432,13 +432,22 @@ export function Settings() {
                   {rowsPanel(open.rows.filter((r) => r.key.startsWith('MOSS_SEARCH_')))}
                 </div>
               )}
-              {open.id === 'server' && open.rows.some((r) => /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key)) && (
+              {open.id === 'general' && open.rows.some((r) => !isStartup(r)) && (
+                <div className="set-block">
+                  <div className="set-intro">
+                    <h2>Server</h2>
+                    <p>The server's name, address, and where moss keeps its data.</p>
+                  </div>
+                  {rowsPanel(open.rows.filter((r) => !isStartup(r)))}
+                </div>
+              )}
+              {open.id === 'general' && open.rows.some(isStartup) && (
                 <div className="set-block">
                   <div className="set-intro">
                     <h2>Sign-in and setup</h2>
                     <p>Startup settings for the first-run setup and secure sign-in cookies.</p>
                   </div>
-                  {rowsPanel(open.rows.filter((r) => /^(MOSS_COOKIE_|MOSS_SETUP_)/.test(r.key)))}
+                  {rowsPanel(open.rows.filter(isStartup))}
                 </div>
               )}
               {open.id === 'transcoding' && open.rows.some(isHardware) && open.rows.some((r) => !isHardware(r)) && (

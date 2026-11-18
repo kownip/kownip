@@ -1,29 +1,28 @@
 import type { ServerSetting, SettingValue } from '../api/client'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
-    shown. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'libraries' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'server' | 'maintenance'
+    shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
+export type SettingArea = 'general' | 'libraries' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'maintenance'
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
-  { id: 'general', title: 'General', about: 'How KOW looks and behaves in this browser. These are not moss settings.' },
+  { id: 'general', title: 'General', about: 'How KOW looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
   { id: 'libraries', title: 'Libraries', about: 'How moss reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'metadata', title: 'Metadata', about: 'Where moss looks up titles, and the keys it uses. Secrets are never sent to KOW; it only says whether one is configured.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast moss may ask TMDB.' },
   { id: 'transcoding', title: 'Transcoding', about: 'How moss runs FFmpeg and cuts segments.' },
-  { id: 'server', title: 'Server', about: 'Server identity, networking, and where moss keeps its data.' },
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of KOW does not yet recognise.' },
 ]
 
 /** Which tab a moss key is shown in. `MOSS_` is stripped first. An unknown key goes to `maintenance`. */
-export function areaOf(setting: Pick<ServerSetting, 'key'>): Exclude<SettingArea, 'general'> {
+export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
   const name = setting.key.replace(/^MOSS_/, '')
   if (name.startsWith('LIBRARY_')) return 'libraries'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|SESSION_|AUDIO_|SUBTITLE_|RESUME_)/.test(name)) return 'playback'
   if (/^TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || /^(TASK_|JOB_)/.test(name)) return 'tasks'
   if (/^(TMDB_|METADATA_|SEARCH_)/.test(name)) return 'metadata'
   if (/^(TRANSCODE_|SEGMENT_|FFMPEG_|HWACCEL)/.test(name)) return 'transcoding'
-  if (/^(HTTP_|DATA_|DB_|SIGNING_|WEB_|SERVER_|COOKIE_|SETUP_)/.test(name)) return 'server'
+  if (/^(HTTP_|DATA_|DB_|SIGNING_|WEB_|SERVER_|COOKIE_|SETUP_)/.test(name)) return 'general'
   return 'maintenance'
 }
 
