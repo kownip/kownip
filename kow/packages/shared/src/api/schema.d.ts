@@ -35,7 +35,7 @@ export interface paths {
         /**
          * Server name, version and spec version
          * @description What a client shows before anyone signs in. `name` is the
-         *     `MOSS_SERVER_NAME` setting, an empty string when it is unset; a client
+         *     `KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client
          *     then shows `moss`. `version` is the moss build and `spec_version` the
          *     version of this spec the server serves. Read-only: it says nothing
          *     about libraries, users or the admin dashboard. It needs no credentials,
@@ -156,15 +156,25 @@ export interface paths {
          *     KOW renders its settings screen from this list, so a setting added to
          *     moss shows up here without a KOW release.
          *
-         *     `source` says which layer won: `stored` (set through `patchConfig`),
-         *     `env` (a `MOSS_*` variable) or `default`. A stored value beats the
-         *     environment, and the environment beats the default.
+         *     `source` says which layer won: `file` (set through `patchConfig` and
+         *     kept in the settings file), `stored` (a secret set through
+         *     `patchConfig` and kept in the database), `env` (a `KOWNIP_*` variable)
+         *     or `default`. A `file` or `stored` value beats the environment, and
+         *     the environment beats the default.
          *
-         *     Secrets (`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`, and their `_FILE`
-         *     forms) are never returned: their rows have `type: secret`, no `value`,
-         *     and `set` says whether one is configured. Settings the API cannot change
-         *     (`MOSS_DATA_DIR`, the database, the listen address, `MOSS_FFMPEG_PATH`,
-         *     secrets) are listed with `writable: false`.
+         *     Secrets are never returned: their rows have `type: secret`, no
+         *     `value`, and `set` says whether one is configured. The metadata API keys
+         *     (`KOWNIP_METADATA_TMDB_API_KEY`, `KOWNIP_METADATA_TVDB_API_KEY`) are writable secrets: send a
+         *     string to store one (it applies at once, and is never shown again) or
+         *     `null` to remove it, which falls back to the environment, a key file or
+         *     the key built into the server. The `_FILE` forms of the secrets and the settings the API
+         *     cannot change (`KOWNIP_SERVER_DATA_DIR`, the database, the listen address,
+         *     `KOWNIP_SERVER_CONFIG`) are listed with `writable: false`. moss makes its own
+         *     playback signing key at every start; it is not a setting.
+         *
+         *     `KOWNIP_METADATA_PROVIDER` picks the metadata server: `tmdb`, `tvdb`, or
+         *     `hybrid` (movies from TMDB, series from TVDB). A server with no key is
+         *     skipped, never replaced by the other one.
          */
         get: operations["getConfig"];
         put?: never;
@@ -181,7 +191,7 @@ export interface paths {
          *     Only the keys in `ConfigPatch` are accepted. A key that exists but is
          *     not writable, and an unknown key, are both `400 invalid_setting` with
          *     the key in `details`. A value of the wrong type or outside its range
-         *     (`MOSS_TASK_WORKERS` below 0, an unknown log level, a bad duration)
+         *     (`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)
          *     is `400 invalid_value`, with the key and the reason in `details`. `null`
          *     removes the stored value, so the setting falls back to the environment
          *     or the default.
@@ -189,10 +199,10 @@ export interface paths {
          *     A change applies at once, without a restart, unless the setting's
          *     `restart_required` is true. It never interrupts work already running:
          *     jobs and streams that started under the old limit keep going, and the
-         *     new limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only
+         *     new limit applies to the next ones. `KOWNIP_PLAYBACK_LINK_TTL` only
          *     affects links issued after the change.
          *
-         *     `MOSS_TRANSCODE_WORK_DIR` is the one path setting that can be changed.
+         *     `KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.
          *     It must be an absolute path. A directory that does not exist is created
          *     with mode 0700. An existing one must be a directory, be empty (or be the
          *     directory the process already uses), and be writable by moss; moss
@@ -211,7 +221,7 @@ export interface paths {
          *     files in the old directory, and it does not move segments. Orphaned
          *     segments there are vod's to remove: vod clears a directory it created
          *     when it is started on that directory again, and does not touch anything
-         *     else. With `MOSS_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived
+         *     else. With `KOWNIP_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived
          *     from the new directory's filesystem at the next start, and finished
          *     segments already cached stay in the old folder.
          *
@@ -276,8 +286,8 @@ export interface paths {
          *     A session opens when a playback is started (`POST /api/v1/items/{id}/playback`)
          *     and lasts as long as its signed link is in use. There is no stop call.
          *     A session is `idle` after 30 seconds without a request for its media
-         *     (`MOSS_SESSION_IDLE`), is no longer listed after 5 minutes without one
-         *     (`MOSS_SESSION_DROP`), and is removed when its link expires, whichever
+         *     (`KOWNIP_ACCOUNTS_SESSION_IDLE`), is no longer listed after 5 minutes without one
+         *     (`KOWNIP_ACCOUNTS_SESSION_DROP`), and is removed when its link expires, whichever
          *     comes first. A request on a still-valid link lists it again. Both gaps
          *     are read from the environment when the server starts.
          *
@@ -306,6 +316,32 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/schedules": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * Scheduled work and when it runs next
+         * @description Every timer moss runs: the changes feed, the title sweep, the history
+         *     prune, and one library scan per library. `last_run` is when the pass
+         *     last ran since start (null if it has not run). `next_run` is the next
+         *     planned time (null if none is planned). `next_run_reason` says why.
+         *     `cadence_s` is the period in seconds, or null when the work has none.
+         *     `runs_as_task` is true when a run shows in the task list.
+         *     Server timers come first, then library scans by library name.
+         */
+        get: operations["listSchedules"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -322,7 +358,7 @@ export interface paths {
          *
          *     `enabled` is false when transcoding is off (no ffmpeg). `active` is the
          *     backend new streams use; it is empty when streams are encoded in
-         *     software, which is the case when `MOSS_HWACCEL` is `none`, when no
+         *     software, which is the case when `KOWNIP_TRANSCODE_HWACCEL` is `none`, when no
          *     backend passed, or while the probe is still running. `backends` is empty
          *     in those cases too. A backend that failed carries a `reason`
          *     (`encoder_missing`, `device_missing`, `permission_denied`,
@@ -608,7 +644,7 @@ export interface paths {
          * List jobs
          * @description Queued, running, paused and finished jobs, newest first. Jobs are
          *     stored, so the list survives a restart; finished jobs are pruned by the
-         *     job retention settings (`MOSS_JOB_KEEP`, `MOSS_JOB_MAX_AGE`).
+         *     job retention settings (`KOWNIP_JOBS_KEEP`, `KOWNIP_JOBS_MAX_AGE`).
          */
         get: operations["listJobs"];
         put?: never;
@@ -1267,6 +1303,31 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/series/{id}/episodes": {
+        parameters: {
+            query?: {
+                /** @description Only the episodes of this season number (0 is specials). `seasons` always lists every season. */
+                season?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /**
+         * List every episode of a series, owned or not
+         * @description Merges the library's episodes with the provider's guide, so episodes the server does not hold (or that have not aired) are listed too. Seasons are in number order with specials (0) last; episodes are in season order, then number. Without a stored guide only the owned episodes appear.
+         */
+        get: operations["listSeriesEpisodes"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/series/{id}/languages": {
         parameters: {
             query?: never;
@@ -1320,25 +1381,6 @@ export interface paths {
          *     for a missing series.
          */
         get: operations["getSeriesProgress"];
-        put?: never;
-        post?: never;
-        delete?: never;
-        options?: never;
-        head?: never;
-        patch?: never;
-        trace?: never;
-    };
-    "/api/v1/seasons/{id}/episodes": {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        /** List the episodes of a season */
-        get: operations["listEpisodes"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1404,15 +1446,47 @@ export interface paths {
          *     library's hit; one held only by hidden libraries is a plain discovery
          *     hit. `library_id` returns owned hits only.
          *
-         *     Entries of the user settings registry (`listUserSettings`) come last,
-         *     as `kind: setting`, matched on name and label, then description, with
-         *     typos tolerated.
+         *     Settings come last, as `kind: setting`, matched on name and label, then
+         *     description, with typos tolerated. They are the caller's own user
+         *     settings (`listUserSettings`, ids `user.settings.*`) and, for an
+         *     administrator, the server settings (ids `admin.settings.*`). The scope
+         *     is the first part of `id`, and the subtitle starts with `Settings` or
+         *     `Server settings`. Values are never searched. A query with a dot
+         *     searches by area: `playback.` lists the area, `playback.link` matches
+         *     the words inside it (typos allowed there, not in the area, which is an
+         *     exact or prefix match), and `user.` or `admin.` limit the scope. The
+         *     word `settings` is not typed. A leading `kownip` word is ignored, so
+         *     `KOWNIP_PLAYBACK_LINK_TTL` and `playback link ttl` find the same
+         *     setting. Areas and keys for suggestions: `listSettingAreas`.
          *
          *     Build links from `kind` and `id` (and `parent.id` for an episode):
          *     `getMovie`, `getSeries`, `getEpisode`, `getLibrary`,
          *     `getTitleMetadata` for discovery hits.
          */
         get: operations["search"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/search/areas": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * List the settings areas for search suggestions
+         * @description The areas of the settings `search` can find, and per area the keys the
+         *     caller may find: user settings for everyone, server settings too for an
+         *     administrator. A client suggests `<area>.` and `<area>.<key>` from it.
+         *     Areas are sorted by name and keys by `id`.
+         */
+        get: operations["listSettingAreas"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1457,7 +1531,7 @@ export interface paths {
         };
         /**
          * Search the metadata providers
-         * @description Asks every configured metadata provider (TMDB today) for `q`, stores
+         * @description Asks the metadata provider the administrator chose (TMDB, TVDB, or both under `hybrid`, which uses TMDB for movies and TVDB for series; `KOWNIP_METADATA_PROVIDER`) for `q`, stores
          *     every result as a `titles_metadata` row, and answers once all of them
          *     have replied. Type-ahead (`search`) never calls the providers; this
          *     runs only when a user asks to search online. Results already held by a
@@ -1678,6 +1752,32 @@ export interface paths {
         };
         /** Season poster */
         get: operations["getSeasonPoster"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/images/series/{id}/episodes/{season}/{number}/thumb": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                season: number;
+                number: number;
+            };
+            cookie?: never;
+        };
+        /**
+         * Thumbnail of an episode the provider lists
+         * @description The still of an episode in the series' guide, whether or not the
+         *     library holds the episode. `SeriesEpisodeItem.thumb_url` points here for
+         *     an episode without a file.
+         */
+        get: operations["getGuideEpisodeThumb"];
         put?: never;
         post?: never;
         delete?: never;
@@ -1923,10 +2023,10 @@ export interface paths {
         put?: never;
         /**
          * Create the first administrator
-         * @description Needs the setup code moss logs at startup while no user exists, or
-         *     `MOSS_SETUP_CODE` when set. Creates an admin and signs them in like
-         *     `login` (token and cookie). Works from any address: the code is the
-         *     guard. Once any user exists it answers 409.
+         * @description Open to any client while no user exists: the first request creates an
+         *     admin and signs them in like `login` (token and cookie). Two requests
+         *     at the same time create one admin; the other answers 409. Once any user
+         *     exists it answers 409.
          */
         post: operations["setup"];
         delete?: never;
@@ -2281,7 +2381,7 @@ export interface components {
             root_path: string;
             /**
              * @description Left out, the library gets the server's default for new libraries
-             *     (`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).
+             *     (`KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL`, manual unless an admin changed it).
              *     Sent as 0, it gets manual scans whatever the default is.
              */
             scan_interval_s?: components["schemas"]["ScanInterval"];
@@ -2630,8 +2730,8 @@ export interface components {
         /** @description One setting. */
         ConfigSetting: {
             /**
-             * @description The environment variable name, for example `MOSS_TASK_WORKERS`. It is also the key in `ConfigPatch`.
-             * @example MOSS_TASK_WORKERS
+             * @description The environment variable name, for example `KOWNIP_JOBS_WORKERS`. It is also the key in `ConfigPatch`.
+             * @example KOWNIP_JOBS_WORKERS
              */
             key: string;
             /**
@@ -2663,8 +2763,8 @@ export interface components {
              * @description Which layer supplied the value in effect.
              * @enum {string}
              */
-            source: "stored" | "env" | "default";
-            /** @description The value used when neither `stored` nor `env` supplies one. Absent when the default is computed. */
+            source: "file" | "stored" | "env" | "default";
+            /** @description The value used when none of `file`, `stored` and `env` supplies one. Absent when the default is computed. */
             default?: number | string;
             /** @description Whether `patchConfig` accepts this key. */
             writable: boolean;
@@ -2677,7 +2777,7 @@ export interface components {
              *     know a key should still follow this flag.
              */
             advanced: boolean;
-            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today. */
+            /** @description The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` while the value in effect differs from the one the process started with (it goes false again if the value is changed back); false for every other key today. */
             restart_required: boolean;
             /** @description Only on `integer` rows. The smallest accepted value. */
             minimum?: number;
@@ -2692,13 +2792,13 @@ export interface components {
          * @description A partial set of writable settings. Send only the keys to change. `null`
          *     resets a key to its environment value or default.
          *
-         *     The playback defaults (`MOSS_SUBTITLE_DEFAULT_LANGUAGE`,
-         *     `MOSS_SUBTITLE_DEFAULT_MODE`, `MOSS_AUDIO_DEFAULT_LANGUAGE`,
-         *     `MOSS_AUDIO_USE_DEFAULT_TRACK`, `MOSS_RESUME_MIN_PERCENT`,
-         *     `MOSS_RESUME_MAX_PERCENT`) apply at once. They are defaults only:
+         *     The playback defaults (`KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE`,
+         *     `KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE`, `KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE`,
+         *     `KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK`, `KOWNIP_PLAYBACK_RESUME_MIN_PERCENT`,
+         *     `KOWNIP_PLAYBACK_RESUME_MAX_PERCENT`) apply at once. They are defaults only:
          *     a playback request that names its own `preferences` (`subtitle_mode`,
          *     `audio_languages`, `subtitle_languages`) overrides the track defaults,
-         *     and an omitted `subtitle_mode` takes `MOSS_SUBTITLE_DEFAULT_MODE`. The
+         *     and an omitted `subtitle_mode` takes `KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE`. The
          *     resume and watched percentages change how `/items/{id}/progress` and
          *     playback start read a title's saved position. A signed-in user's saved
          *     `playback` document and their `audio-language` and `subtitle-language`
@@ -2707,62 +2807,74 @@ export interface components {
          */
         ConfigPatch: {
             /** @description Background tasks that run at once in total. 0 picks max(4, CPU cores). */
-            MOSS_TASK_WORKERS?: number | null;
+            KOWNIP_JOBS_WORKERS?: number | null;
             /** @description Tasks that read files (walk, probe) at once. 0 means 4. */
-            MOSS_TASK_DISK_SLOTS?: number | null;
+            KOWNIP_JOBS_DISK_SLOTS?: number | null;
             /** @description CPU-heavy tasks at once. 0 picks max(1, CPU cores / 2). */
-            MOSS_TASK_CPU_SLOTS?: number | null;
+            KOWNIP_JOBS_CPU_SLOTS?: number | null;
             /** @description Tasks that call the metadata provider at once. 0 means 1. */
-            MOSS_TASK_TMDB_SLOTS?: number | null;
+            KOWNIP_JOBS_TMDB_SLOTS?: number | null;
             /** @description How long a background task may wait before it is ordered like normal work, as a duration such as `6h`. */
-            MOSS_TASK_AGE_AFTER?: string | null;
+            KOWNIP_JOBS_AGE_AFTER?: string | null;
             /** @description Finished jobs kept in the history. */
-            MOSS_JOB_KEEP?: number | null;
+            KOWNIP_JOBS_KEEP?: number | null;
             /** @description A finished job older than this is deleted with its log, as a duration such as `720h`. */
-            MOSS_JOB_MAX_AGE?: string | null;
+            KOWNIP_JOBS_MAX_AGE?: string | null;
             /** @description Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age. */
-            MOSS_JOB_LOG_MAX_AGE?: string | null;
+            KOWNIP_JOBS_LOG_MAX_AGE?: string | null;
             /** @description Requests per second sent to TMDB. */
-            MOSS_TMDB_RATE?: number | null;
+            KOWNIP_METADATA_TMDB_RATE?: number | null;
             /** @description Requests that may go to TMDB at once. */
-            MOSS_TMDB_BURST?: number | null;
+            KOWNIP_METADATA_TMDB_BURST?: number | null;
             /** @description Percent of the TMDB rate background lookups may use. */
-            MOSS_TMDB_TASK_SHARE?: number | null;
+            KOWNIP_METADATA_TMDB_TASK_SHARE?: number | null;
             /** @enum {string|null} */
-            MOSS_LOG_LEVEL?: "debug" | "info" | "warn" | "error" | null;
+            KOWNIP_SERVER_LOG_LEVEL?: "debug" | "info" | "warn" | "error" | null;
             /** @description Playback viewers admitted to transcoding. 0 means unlimited. */
-            MOSS_TRANSCODE_MAX_STREAMS?: number | null;
+            KOWNIP_TRANSCODE_MAX_STREAMS?: number | null;
             /** @description Running ffmpeg processes. 0 means unlimited. */
-            MOSS_TRANSCODE_MAX_CONCURRENT?: number | null;
+            KOWNIP_TRANSCODE_MAX_CONCURRENT?: number | null;
             /** @description How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change. */
-            MOSS_PLAYBACK_LINK_TTL?: string | null;
+            KOWNIP_PLAYBACK_LINK_TTL?: string | null;
             /** @description ISO 639-1 language for subtitles when a request names none; `none` for no language. */
-            MOSS_SUBTITLE_DEFAULT_LANGUAGE?: string | null;
+            KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE?: string | null;
             /**
              * @description When subtitles show by default. `off`; `forced_only` for forced
              *     subtitles in the audio language; `foreign_only` when the audio is not in
              *     the subtitle language (no subtitle language means off); `always`.
              * @enum {string|null}
              */
-            MOSS_SUBTITLE_DEFAULT_MODE?: "off" | "forced_only" | "foreign_only" | "always" | null;
+            KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE?: "off" | "forced_only" | "foreign_only" | "always" | null;
             /** @description ISO 639-1 language for audio when a request names none; `none` for no language. */
-            MOSS_AUDIO_DEFAULT_LANGUAGE?: string | null;
+            KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE?: string | null;
             /**
              * @description When no preferred language matches, take the file's default audio track (`true`) or the first audio track (`false`).
              * @enum {string|null}
              */
-            MOSS_AUDIO_USE_DEFAULT_TRACK?: "true" | "false" | null;
+            KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK?: "true" | "false" | null;
             /** @description A title resumes only from a saved position at least this percent of its length. 0 resumes any position. */
-            MOSS_RESUME_MIN_PERCENT?: number | null;
+            KOWNIP_PLAYBACK_RESUME_MIN_PERCENT?: number | null;
             /** @description A position at or above this percent of the length counts as watched. */
-            MOSS_RESUME_MAX_PERCENT?: number | null;
+            KOWNIP_PLAYBACK_RESUME_MAX_PERCENT?: number | null;
             /** @description The name of this server, shown on the admin dashboard. Empty for none. */
-            MOSS_SERVER_NAME?: string | null;
+            KOWNIP_SERVER_NAME?: string | null;
             /**
              * @description The scan interval a new library gets when its create request leaves `scan_interval_s` out. Existing libraries keep theirs.
              * @enum {string|null}
              */
-            MOSS_LIBRARY_SCAN_INTERVAL?: "manual" | "15m" | "1h" | "6h" | "24h" | null;
+            KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL?: "manual" | "15m" | "1h" | "6h" | "24h" | null;
+            /**
+             * @description The metadata server. `tmdb` matches movies and series at TMDB; `tvdb`
+             *     matches both at TVDB; `hybrid` matches movies at TMDB and series at
+             *     TVDB. Applies to the next refresh and the next online search; titles
+             *     already described keep their metadata until refreshed. Default `tmdb`.
+             * @enum {string|null}
+             */
+            KOWNIP_METADATA_PROVIDER?: "tmdb" | "tvdb" | "hybrid" | null;
+            /** @description Your own TMDB API key (a v3 key or a v4 read token). `null` removes it. Never returned. */
+            KOWNIP_METADATA_TMDB_API_KEY?: string | null;
+            /** @description Your TVDB v4 project API key. `null` removes it. Never returned. */
+            KOWNIP_METADATA_TVDB_API_KEY?: string | null;
         };
         /**
          * @description What one scan did. `failed` is capped at 100 entries; `failed_total`
@@ -2937,8 +3049,9 @@ export interface components {
         SearchHit: {
             /**
              * @description More kinds may be added; skip hits of kinds you do not know.
-             *     `setting` hits are entries of the user settings registry: `id` is the
-             *     setting's `name`.
+             *     `setting` hits are entries of the user settings registry
+             *     (`user.settings.*`) or, for an administrator, the server settings
+             *     registry (`admin.settings.*`): `id` is the setting's `name`.
              * @example movie
              * @example series
              * @example episode
@@ -2992,7 +3105,10 @@ export interface components {
             snippet?: components["schemas"]["SnippetSegment"][];
         };
         ProviderStatus: {
-            /** @example tmdb */
+            /**
+             * @example tmdb
+             * @example tvdb
+             */
             name: string;
             ok: boolean;
             /** @description Answered from memory without asking the provider. */
@@ -3176,6 +3292,7 @@ export interface components {
             gender: number;
             known_for_department: string;
             popularity: number;
+            /** @description A provider path: for `tmdb` relative to its image host; for `tvdb` an absolute URL. */
             profile_path: string;
             character: string;
             department: string;
@@ -3298,22 +3415,42 @@ export interface components {
             metadata_updated_at?: string;
             seasons: components["schemas"]["Season"][];
         };
-        EpisodeListItem: {
-            id: string;
-            season_id: string;
+        SeriesSeasonItem: {
+            /** @description Present when the library holds the season. */
+            id?: string;
+            number: number;
+            title: string;
+            overview?: string;
+            air_date?: string;
+            poster_url?: string;
+            /** @description Episodes owned or listed by the provider. */
+            episode_count: number;
+            /** @description Episodes with at least one file. */
+            available_count: number;
+        };
+        SeriesEpisodeItem: {
+            /** @description Absent unless the library holds the episode. */
+            id?: string;
+            season_id?: string;
             series_id: string;
+            season_number: number;
             number: number;
             absolute_number?: number;
             title: string;
             overview?: string;
             air_date?: string;
             runtime_s?: number;
-            match_status: string;
+            /**
+             * @description `available` has a file; `missing` has aired (or is owned without a file) and has none; `unaired` is listed with a future or unknown date.
+             * @enum {string}
+             */
+            availability: "available" | "missing" | "unaired";
+            match_status?: string;
             thumb_url?: string;
             playable: boolean;
             files: components["schemas"]["VideoFile"][];
             /** Format: date-time */
-            added_at: string;
+            added_at?: string;
         };
         Episode: {
             cast?: components["schemas"]["Credit"][];
@@ -3491,7 +3628,7 @@ export interface components {
             next_episode: null | components["schemas"]["NextEpisode"];
         };
         ServerInfo: {
-            /** @description The `MOSS_SERVER_NAME` setting; empty when unset. */
+            /** @description The `KOWNIP_SERVER_NAME` setting; empty when unset. */
             name: string;
             /** @description The moss build version, or `dev`. */
             version: string;
@@ -3629,6 +3766,27 @@ export interface components {
             /** @description Seconds to the first segment. */
             first_segment: number;
         };
+        Schedules: {
+            items: components["schemas"]["Schedule"][];
+        };
+        Schedule: {
+            /** @description Timer id, or the library id for a scan. */
+            id: string;
+            label: string;
+            /** @enum {string} */
+            scope: "server" | "library";
+            /** @description Set when scope is library. */
+            library_id?: string;
+            /** @description Period in seconds. */
+            cadence_s: number | null;
+            /** Format: date-time */
+            last_run: string | null;
+            /** Format: date-time */
+            next_run: string | null;
+            /** @description Why next_run has this value. May be absent. */
+            next_run_reason?: string;
+            runs_as_task: boolean;
+        };
         /**
          * @description Body of `getStreams`, and the dashboard's `streams` section. `items` is
          *     capped at 50; `active` and `transcodes` count every open session.
@@ -3756,7 +3914,7 @@ export interface components {
             };
             /** @description The running binary. Always present. */
             server: {
-                /** @description The server name from `MOSS_SERVER_NAME`; empty when none is set. */
+                /** @description The server name from `KOWNIP_SERVER_NAME`; empty when none is set. */
                 name: string;
                 /** @description Build version, or `dev`. */
                 version: string;
@@ -4305,6 +4463,28 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["Streams"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    listSchedules: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The schedules. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Schedules"];
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -5699,6 +5879,37 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    listSeriesEpisodes: {
+        parameters: {
+            query?: {
+                /** @description Only the episodes of this season number (0 is specials). `seasons` always lists every season. */
+                season?: number;
+            };
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The seasons and episodes. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        seasons: components["schemas"]["SeriesSeasonItem"][];
+                        items: components["schemas"]["SeriesEpisodeItem"][];
+                    };
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     getSeriesLanguages: {
         parameters: {
             query?: never;
@@ -5744,32 +5955,6 @@ export interface operations {
                 };
                 content: {
                     "application/json": components["schemas"]["SeriesProgress"];
-                };
-            };
-            401: components["responses"]["Unauthenticated"];
-            404: components["responses"]["NotFound"];
-        };
-    };
-    listEpisodes: {
-        parameters: {
-            query?: never;
-            header?: never;
-            path: {
-                id: components["parameters"]["Id"];
-            };
-            cookie?: never;
-        };
-        requestBody?: never;
-        responses: {
-            /** @description All episodes of the season, in order. */
-            200: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": {
-                        items: components["schemas"]["EpisodeListItem"][];
-                    };
                 };
             };
             401: components["responses"]["Unauthenticated"];
@@ -5836,6 +6021,47 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+        };
+    };
+    listSettingAreas: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The areas. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: {
+                            /** @example playback */
+                            area: string;
+                            keys: {
+                                /**
+                                 * @description The registry name, as in a `setting` hit.
+                                 * @example user.settings.playback.audio_language
+                                 */
+                                id: string;
+                                /**
+                                 * @description The part of `id` after the area.
+                                 * @example audio_language
+                                 */
+                                key: string;
+                                label: string;
+                                /** @enum {string} */
+                                scope: "user" | "admin";
+                            }[];
+                        }[];
+                    };
+                };
+            };
             401: components["responses"]["Unauthenticated"];
         };
     };
@@ -6111,6 +6337,24 @@ export interface operations {
             header?: never;
             path: {
                 id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            200: components["responses"]["Image"];
+            401: components["responses"]["Unauthenticated"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    getGuideEpisodeThumb: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+                season: number;
+                number: number;
             };
             cookie?: never;
         };
@@ -6655,8 +6899,6 @@ export interface operations {
         requestBody: {
             content: {
                 "application/json": {
-                    /** Format: password */
-                    setup_code: string;
                     username: string;
                     display_name: string;
                     /** Format: password */
@@ -6675,15 +6917,6 @@ export interface operations {
                 };
             };
             400: components["responses"]["BadRequest"];
-            /** @description The setup code is wrong (`invalid_setup_code`). */
-            403: {
-                headers: {
-                    [name: string]: unknown;
-                };
-                content: {
-                    "application/json": components["schemas"]["Error"];
-                };
-            };
             /** @description A user already exists (`already_set_up`). */
             409: {
                 headers: {

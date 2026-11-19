@@ -57,7 +57,7 @@ export function KeyboardTip() {
       <KeypressTip key={`${state.user.id}:${key}`} userId={state.user.id} helpShown={help.shown}
         ready={help.tipsReady} disabled={help.tipsDisabled} />
       {preview && (
-        <Spotlight target={previewTarget} label="Keyboard tip preview" title="Keyboard tips" showRing={false} animateCard={false} onClose={closePreview}
+        <Spotlight target={previewTarget} label="Keyboard tip preview" title="Keyboard tips" animateCard={false} onClose={closePreview}
           overlay={<KeyboardTipExample />}>
           Keyboard tips appear here when you navigate with the keyboard.
         </Spotlight>

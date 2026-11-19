@@ -21,10 +21,10 @@ export function AccountMenu({ navigate, onSettings, keyboardNavigation }: { navi
   // The sign-in answer carries only whether the person administers the server; role names need an admin call.
   const role = user?.is_admin ? 'Administrator' : 'Member'
   const items: MenuEntry[] = [
-    ...([ACCOUNT_ITEMS.search, ACCOUNT_ITEMS.browse, ACCOUNT_ITEMS.shortcuts] as const).map((item) => ({ label: item.label, icon: item.icon, shortcut: item === ACCOUNT_ITEMS.browse ? (navigationHint ? 'L' : 'G then L') : undefined, onSelect: () => navigate(item.to) })),
+    ...([ACCOUNT_ITEMS.search, ACCOUNT_ITEMS.browse, ACCOUNT_ITEMS.shortcuts] as const).map((item) => ({ label: item.label, icon: item.icon, shortcut: item === ACCOUNT_ITEMS.browse ? 'L' : undefined, onSelect: () => navigate(item.to) })),
     'separator',
-    { label: ACCOUNT_ITEMS.preferences.label, icon: ACCOUNT_ITEMS.preferences.icon, shortcut: navigationHint ? ',' : 'G then , · ,', onSelect: () => navigate(ACCOUNT_ITEMS.preferences.to) },
-    ...(onSettings ? ['separator' as const, { ...ACCOUNT_ITEMS.settings, shortcut: navigationHint ? '.' : 'G then . · .', onSelect: onSettings }] : []),
+    { label: ACCOUNT_ITEMS.preferences.label, icon: ACCOUNT_ITEMS.preferences.icon, shortcut: ',', onSelect: () => navigate(ACCOUNT_ITEMS.preferences.to) },
+    ...(onSettings ? ['separator' as const, { ...ACCOUNT_ITEMS.settings, shortcut: '.', onSelect: onSettings }] : []),
     'separator',
     { ...ACCOUNT_ITEMS.signOut, onSelect: () => void signOut() },
   ]

@@ -19,7 +19,7 @@ dashboard, see E4 in `DISCUSSION.md`) to the moss API contract.
 > not yet wired disk free, metadata providers, Playing now or the CPU and bandwidth graph. The moss branch
 > `feat/kow-requests-batch` (0.28.0) adds user summary fields, playback and server defaults, per-user `playback` preferences (`foreign_only` subtitles, an autoplay field), the public `GET /api/v1/server`, collections, and (branch `feat/rows-24`, 0.29.0) cross-library titles, rows, ETag caching and
 > per-user shortcuts. All of it is merged to moss `main` (now 0.31.0), which also adds `/openapi.yaml`, `/openapi.json`,
-> `GET /api/v1/series/{id}/progress`, HDR and TrueHD details on tracks, `MOSS_WEB_DIR` (serves the app at `/app/`),
+> `GET /api/v1/series/{id}/progress`, HDR and TrueHD details on tracks, `KOWNIP_SERVER_WEB_DIR` (serves the app at `/app/`),
 > `GET /api/v1/admin/fs` and `GET /api/v1/collections`. KOW's pin was refreshed to 0.31.0 on 2026-11-04; typecheck, lint, tests and build pass.
 >
 > Update 2026-10-28: the pinned spec (`api/moss-openapi.yaml`, see `api/PIN.md`) is

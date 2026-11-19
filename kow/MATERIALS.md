@@ -23,6 +23,7 @@ Glass is for the floating chrome layer only. Content is a quiet surface. Never g
 | `tile` | content | `Surface` tile, `Tile` |
 | `pending` | content | `Surface` pending, `PendingTile` |
 | `well` | content | Nested rows: list-page stats, failed-file and job lists, `.nest` lists |
+| `edge` | none | A control that sits on a glass surface and must not add glass of its own: the chevron that unfolds the Metadata Server row. No fill, blur, line or shadow, so it takes no theme tokens; only the lit edge from the sheen |
 
 `well` is in the contract because it is a distinct darker content material used in several places,
 not a variation of `panel`.
@@ -125,7 +126,7 @@ A theme is token values only. It does not target components.
 
 ## Sheen
 
-The lit edges of every chrome and content role except tip, pending and well brighten near the
+The lit edges of every chrome and content role except tip, pending and well (and `edge`, which is only a lit edge) brighten near the
 pointer, as if a light followed it. It is part of the recipe: `materials.css` paints a masked 1px ring on `::after`
 from `--sheen-rim` and `--sheen-radius` (tokens in `kow.css`), and `materials/sheen.ts`'s `installSheen()`,
 called once from each app's `main.tsx`, writes `--sheen-x`, `--sheen-y` and `--sheen-o` on each lit element. It

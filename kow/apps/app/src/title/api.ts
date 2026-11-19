@@ -1,9 +1,9 @@
 import { getConfig, posterSrc, request, type components } from '@kow/shared'
-import { demoContinue, demoEpisode, demoEpisodes, demoFile, demoLibrary, demoMore, demoSeriesProgress, isDemo } from './demo'
+import { demoContinue, demoEpisode, demoFile, demoLibrary, demoMore, demoSeriesEpisodes, demoSeriesProgress, isDemo } from './demo'
 
 type Episode = components['schemas']['Episode']
 type VideoFile = components['schemas']['VideoFile']
-type EpisodeListItem = components['schemas']['EpisodeListItem'] & { files?: VideoFile[] }
+type SeriesEpisodes = { seasons: components['schemas']['SeriesSeasonItem'][]; items: components['schemas']['SeriesEpisodeItem'][] }
 type Library = components['schemas']['Library']
 type ContinueItem = components['schemas']['ContinueItem']
 
@@ -11,8 +11,9 @@ type ContinueItem = components['schemas']['ContinueItem']
 
 export const loadEpisode = (id: string): Promise<Episode> => (isDemo(id) ? Promise.resolve(demoEpisode(id)) : request<Episode>(`/api/v1/episodes/${encodeURIComponent(id)}`))
 
-export const loadEpisodes = (seasonId: string): Promise<{ items: EpisodeListItem[] }> =>
-  isDemo(seasonId) ? Promise.resolve({ items: demoEpisodes(seasonId) }) : request(`/api/v1/seasons/${encodeURIComponent(seasonId)}/episodes`)
+/** Every season and episode of a series, the ones the server does not hold included. */
+export const loadSeriesEpisodes = (seriesId: string): Promise<SeriesEpisodes> =>
+  isDemo(seriesId) ? Promise.resolve(demoSeriesEpisodes(seriesId)) : request(`/api/v1/series/${encodeURIComponent(seriesId)}/episodes`)
 
 export const loadSeriesProgress = (id: string): Promise<components['schemas']['SeriesProgress']> =>
   isDemo(id) ? Promise.resolve(demoSeriesProgress(id)) : request(`/api/v1/series/${encodeURIComponent(id)}/progress`)

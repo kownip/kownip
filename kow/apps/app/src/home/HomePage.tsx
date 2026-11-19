@@ -3,7 +3,7 @@ import { Link, useNavigate } from 'react-router'
 import { useQuery, useQueryClient, type QueryClient } from '@tanstack/react-query'
 import {
   AccountMenu, BrowseIcon, ChevronIcon, GlobeIcon, HeroActions, HeroButton, HeroIconButton, Hero, HeroTitle, HomeIcon, InfoIcon, Keycap, KowMark, LibrariesIcon, LibraryIcon, MoreIcon, PlayIcon, SearchIcon, SettingsIcon, ShortcutsIcon, SkeletonBar,
-  PosterArt, UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, recentSearches, rememberSearch, searchHitPath,
+  PosterArt, UsersIcon, clearRecentSearches, getConfig, isKeyboardInput, mockMessage, placeOn, request, posterSrc, listSettingAreas, recentSearches, rememberSearch, searchHitPath, settingSuggestions,
   useAuth, useMagnifier, useToast, type components, type SearchHit,
 } from '@kow/shared'
 import { ChromeProvider, useChrome, type Chrome } from './chrome'
@@ -344,6 +344,9 @@ function Finder({ close }: { close: () => void }) {
   // Titles, libraries and user settings come from moss; the client's own pages are listed here.
   const found = useCatalogSearch(q)
   const pages = SETTINGS.filter((s) => needle && s.toLowerCase().includes(needle))
+  // A query with a dot is the settings form (`playback.`, `user.`): moss lists the areas and keys it may search.
+  const areas = useQuery({ queryKey: ['setting-areas'], queryFn: listSettingAreas, enabled: needle.includes('.'), staleTime: 5 * 60_000, retry: false })
+  const suggestions = settingSuggestions(areas.data?.items ?? [], q)
   const [recents, setRecents] = useState(recentSearches)
   // The search page: with a query it opens on it, without one it opens empty.
   const slashHint = useCallback(() => panel.current?.querySelector<HTMLElement>('.hm-field kbd') ?? null, [])
@@ -541,6 +544,13 @@ function Finder({ close }: { close: () => void }) {
           <button key={r} type="button" className="hm-hit hm-hit--recent" onClick={() => setQ(r)}>
             <span className="hm-mini hm-mini--glyph"><SearchIcon /></span>
             <span className="hm-ht"><b>{r}</b></span>
+          </button>
+        ))}
+        {suggestions.length > 0 && <p className="hm-lab">Settings suggestions</p>}
+        {suggestions.map((sug) => (
+          <button key={sug} type="button" className="hm-hit" onClick={() => { setQ(sug); field.current?.focus() }}>
+            <span className="hm-mini hm-mini--glyph"><SettingsIcon /></span>
+            <span className="hm-ht"><b>{sug}</b></span>
           </button>
         ))}
         {showTitles && needle && <p className="hm-lab" aria-live="polite">Titles <span>{found.failed ? 'unavailable' : found.loading && found.titles.length === 0 ? '…' : found.titles.length}</span></p>}

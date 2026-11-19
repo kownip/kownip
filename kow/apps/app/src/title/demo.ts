@@ -9,7 +9,7 @@ import type { LoadedTitle } from './TitleDetail'
 type Movie = components['schemas']['Movie']
 type Series = components['schemas']['Series']
 type Season = components['schemas']['Season']
-type EpisodeListItem = components['schemas']['EpisodeListItem'] & { files: VideoFile[] }
+type EpisodeListItem = components['schemas']['SeriesEpisodeItem'] & { id: string; files: VideoFile[] }
 type Episode = components['schemas']['Episode']
 type Progress = components['schemas']['Progress']
 type VideoFile = components['schemas']['VideoFile']
@@ -56,11 +56,19 @@ export function demoTitle(id: string): (LoadedTitle & { art: string }) | undefin
 }
 
 const episode = (seasonId: string, n: number): EpisodeListItem => ({
-  id: `${seasonId}-e${n}`, season_id: seasonId, series_id: seasonId.split('-')[0]!, number: n, title: NAMES[(n - 1) % NAMES.length]!, overview: OVERVIEW,
-  air_date: '2024-03-14', runtime_s: (MIN + n) * 60, match_status: 'matched', playable: true, files: [FILE], added_at: '',
+  id: `${seasonId}-e${n}`, season_id: seasonId, series_id: seasonId.split('-')[0]!, season_number: Number(seasonId.split('-s')[1]), number: n, title: NAMES[(n - 1) % NAMES.length]!, overview: OVERVIEW,
+  air_date: '2024-03-14', runtime_s: (MIN + n) * 60, match_status: 'matched', availability: 'available', playable: true, files: [FILE], added_at: '',
 })
 
 export const demoEpisodes = (seasonId: string): EpisodeListItem[] => Array.from({ length: 10 }, (_, i) => episode(seasonId, i + 1))
+
+/** The invented series' seasons and episodes, as the series episodes endpoint answers. */
+export function demoSeriesEpisodes(id: string): { seasons: components['schemas']['SeriesSeasonItem'][]; items: EpisodeListItem[] } {
+  const title = byId[id]
+  const count = title ? seasonCount(title) : 0
+  const seasons = Array.from({ length: count }, (_, i) => ({ id: `${id}-s${i + 1}`, number: i + 1, title: '', episode_count: 10, available_count: 10 }))
+  return { seasons, items: seasons.flatMap((s) => demoEpisodes(s.id)) }
+}
 
 export function demoEpisode(id: string): Episode {
   const [t, s] = id.split('-') as [string, string]

@@ -20,8 +20,16 @@
   animation: spot-fade var(--dur-slow) var(--ease-soft);
 }
 
-/* A hairline a few pixels off the target, so it reads as lit rather than merely undimmed. */
-.spot-ring { position: fixed; margin: -5px; padding: 5px; box-sizing: content-box; border-radius: var(--radius-control); box-shadow: 0 0 0 1px var(--glass-line); pointer-events: none; animation: spot-fade var(--dur-slow) var(--ease-soft); }
+/* The marked target wears the keyboard-focus outline (see base.css) while the tip shows. The outline sits inside the
+   target with round corners: a row flush with its panel would lose an outside outline to the panel's clip. */
+[data-spot-target] {
+  outline: 2px solid #fff;
+  outline-offset: -4px;
+  border-radius: var(--radius-tile);
+  animation: spot-mark var(--dur-slow) var(--ease-elastic);
+}
+@keyframes spot-mark { from { outline-offset: 0; } to { outline-offset: -4px; } }
+@media (prefers-reduced-motion: reduce) { [data-spot-target] { animation: none; } }
 
 .spot-card { position: fixed; isolation: isolate; display: grid; gap: 8px; padding: 16px 18px 14px; font-size: var(--fs-sm); color: var(--text); animation: spot-rise var(--dur-base) var(--ease-out); }
 .spot-card[data-static] { animation: none; }

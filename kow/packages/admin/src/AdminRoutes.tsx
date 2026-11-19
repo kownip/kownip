@@ -9,7 +9,7 @@ import { Queue } from './pages/Queue'
 import { TaskPage } from './pages/TaskPage'
 import { Libraries } from './pages/Libraries'
 import { More } from './pages/More'
-import { Settings } from './pages/Settings'
+import { PlaybackSettings, Settings } from './pages/Settings'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Developer } from './pages/Developer'
@@ -40,6 +40,7 @@ export function AdminPages() {
         <Route path="queue" element={<Queue />} />
         <Route path="tasks/:id" element={<TaskPage />} />
         <Route path="settings" element={<Settings />} />
+        <Route path="playback" element={<PlaybackSettings />} />
         <Route path="users" element={<Users />} />
         <Route path="developer" element={<Developer />} />
         <Route path="more" element={<More />} />

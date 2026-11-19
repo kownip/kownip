@@ -17,10 +17,12 @@ export function TextInput({ className, ...rest }: ComponentProps<'input'>) {
     option under the lens is chosen on release, and `onPreview` hears about each option the lens passes over
     (and `null` when the drag ends), for a live preview. More than four options belong in a menu, not here. */
 export function Segmented({
-  label, options, value, disabled = false, disabledOptions, onChange, onPreview,
+  label, options, labels, value, disabled = false, disabledOptions, onChange, onPreview,
 }: {
   label: string
   options: string[]
+  /** Text to show for an option whose value reads badly (`tmdb` shown as "TMDB"); the value is still what is chosen. */
+  labels?: Record<string, string>
   value: string
   disabled?: boolean
   /** Options that show but cannot be chosen; the rest of the control still works. */
@@ -31,9 +33,9 @@ export function Segmented({
   const name = useId()
   const track = useRef<HTMLDivElement>(null)
   const place = useRef<() => void>(() => undefined)
-  const labels = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('label'))
+  const optionEls = (bar: HTMLElement) => Array.from(bar.querySelectorAll<HTMLElement>('label'))
   const magnifier = useMagnifier(track, {
-    items: labels,
+    items: optionEls,
     prefix: 'seg',
     stretchMax: 0.1,
     current: (bar) => bar.querySelector<HTMLInputElement>('input:checked')?.parentElement ?? undefined,
@@ -78,7 +80,7 @@ export function Segmented({
             disabled={disabled || disabledOptions?.includes(option)}
             onChange={() => onChange(option)}
           />
-          <span>{option}</span>
+          <span>{labels?.[option] ?? option}</span>
         </label>
       ))}
     </div>

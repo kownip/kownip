@@ -68,7 +68,7 @@ export interface ServerSetting {
   value?: SettingValue
   /** Only on secret rows: whether one is configured. */
   set?: boolean
-  source: 'stored' | 'env' | 'default'
+  source: 'file' | 'stored' | 'env' | 'default'
   default?: SettingValue
   writable: boolean
   restart_required: boolean

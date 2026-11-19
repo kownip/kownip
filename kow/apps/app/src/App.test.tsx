@@ -59,7 +59,7 @@ test.each([{ user: admin, destination: '/admin/dashboard' }, { user: viewer, des
   },
 )
 
-test('the account menu shows only destination letters during G navigation and full shortcuts when opened normally', async () => {
+test('the account menu shows direct shortcuts during G navigation and when opened normally', async () => {
   moss({ 'GET /api/v1/auth/me': () => json(200, admin) })
   renderAt('/search')
   await screen.findByRole('searchbox', { name: 'Search' })
@@ -72,8 +72,10 @@ test('the account menu shows only destination letters during G navigation and fu
   fireEvent.keyDown(document.body, { key: 'Escape' })
   fireEvent.click(screen.getByRole('button', { name: 'Account menu' }))
   menu = await screen.findByRole('menu', { name: 'Account' })
-  expect(menu).toHaveTextContent('G then ,')
-  expect(menu).toHaveTextContent('G then .')
+  expect(within(menu).getByRole('menuitem', { name: 'Browse' }).querySelector('kbd')).toHaveTextContent('L')
+  expect(within(menu).getByRole('menuitem', { name: 'Preferences' }).querySelector('kbd')).toHaveTextContent(',')
+  expect(within(menu).getByRole('menuitem', { name: 'System' }).querySelector('kbd')).toHaveTextContent('.')
+  expect(menu).not.toHaveTextContent('then')
 })
 
 test.each([

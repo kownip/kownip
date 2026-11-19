@@ -40,7 +40,7 @@ Truthful screens only. From the OpenAPI contract:
 | Global search | none yet (`MOSS-REQUESTS.md` item 16) | Per-library `q` only. Search lives inside a library until moss adds it. |
 | Collections | `Movie.collection_name` only (a string, no id, no members) | Needs moss (`MOSS-REQUESTS.md` item 18). Mock-ups show it; the build waits. |
 | Movie detail | `GET /movies/{id}`: overview, tagline, genres, runtime, content rating, ratings, `files` | No cast or crew. Do not draw them. |
-| Series detail | `GET /series/{id}` with `seasons`, `GET /seasons/{id}/episodes` (`thumb_url`, `runtime_s`, `overview`) | No per-episode watched state in the list; use `Progress` once wired. |
+| Series detail | `GET /series/{id}` with `seasons`, `GET /series/{id}/episodes` (every season and episode, owned or listed by the guide, with `availability`) | No per-episode watched state in the list; use `Progress` once wired. |
 | Resume | `PlaybackResponse.resume_position_ms`, `next_episode` | Fine for Player and "Continue" labels. |
 
 ## States

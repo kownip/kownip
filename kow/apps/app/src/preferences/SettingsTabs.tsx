@@ -1,6 +1,6 @@
-import { Fragment, useEffect, useState, type KeyboardEvent } from 'react'
+import { Fragment, useCallback, useEffect, useRef, useState, type KeyboardEvent } from 'react'
 import { useSearchParams } from 'react-router'
-import { Segmented, Surface, Switch, Tabs, tabPanelId } from '@kow/shared'
+import { Segmented, Spotlight, Surface, Switch, Tabs, tabPanelId } from '@kow/shared'
 import type { Row, Tab } from './plan'
 
 function Control({ row }: { row: Row }) {
@@ -22,7 +22,7 @@ const Desc = ({ text }: { text: string }) => (
 function SettingRow({ row }: { row: Row }) {
   const planned = !('control' in row)
   return (
-    <li className="pf-row" data-planned={planned || undefined}>
+    <li className="pf-row" data-setting={row.id} data-planned={planned || undefined}>
       <div className="pf-row-text">
         <span className="pf-row-namerow">
           <span className="pf-row-name">{row.name}</span>
@@ -39,9 +39,17 @@ function SettingRow({ row }: { row: Row }) {
     settings themselves on the right. */
 export function SettingsSection({ tab, standalone = false }: { tab: Tab; standalone?: boolean }) {
   const Wrap = tab.Provider ?? Fragment
+  const [params, setParams] = useSearchParams()
+  const target = params.get('setting')
+  const section = useRef<HTMLElement>(null)
+  const lit = tab.groups.flatMap((g) => g.rows).find((r) => r.id === target)
+  // A link from search names the row (`?setting=sub-style`): it scrolls into view and a Spotlight points at it.
+  const find = useCallback(() => Array.from(section.current?.querySelectorAll<HTMLElement>('[data-setting]') ?? []).find((el) => el.dataset.setting === target) ?? null, [target])
+  useEffect(() => { find()?.scrollIntoView?.({ block: 'center' }) }, [find, tab.id])
+  const closeSpot = useCallback(() => setParams((p) => { const next = new URLSearchParams(p); next.delete('setting'); return next }, { replace: true }), [setParams])
   return (
     <Wrap>
-    <section className="pf-section" role={standalone ? undefined : "tabpanel"} id={standalone ? undefined : tabPanelId(tab.id)} aria-labelledby={standalone ? undefined : `tab-${tab.id}`}>
+    <section ref={section} className="pf-section" role={standalone ? undefined : "tabpanel"} id={standalone ? undefined : tabPanelId(tab.id)} aria-labelledby={standalone ? undefined : `tab-${tab.id}`}>
       {tab.lead && <div className="pf-lead">{tab.lead}</div>}
       <div className="pf-intro">
         <h2>{tab.label}</h2>
@@ -57,6 +65,7 @@ export function SettingsSection({ tab, standalone = false }: { tab: Tab; standal
           </div>
         ))}
       </div>
+      {lit && <Spotlight target={find} label={`Setting: ${lit.name}`} title={lit.name} mark onClose={closeSpot}><Desc text={lit.desc} /></Spotlight>}
     </section>
     </Wrap>
   )

@@ -22,22 +22,22 @@ let items: Record<string, unknown>[]
 beforeEach(() => {
   localStorage.clear()
   items = [
-    setting({ key: 'MOSS_TASK_WORKERS', value: 2, default: 2, minimum: 0, description: 'Background tasks that run at once; zero selects automatically.' }),
-    setting({ key: 'MOSS_LOG_LEVEL', type: 'enum', value: 'info', default: 'info', options: ['debug', 'info', 'warn', 'error'] }),
-    setting({ key: 'MOSS_DATA_DIR', type: 'path', value: 'data', writable: false }),
-    setting({ key: 'MOSS_TMDB_API_KEY', type: 'secret', set: true, writable: false }),
-    setting({ key: 'MOSS_METADATA_LANGUAGE', type: 'string', value: 'en-US', writable: false }),
-    setting({ key: 'MOSS_METADATA_COUNTRY', type: 'string', value: 'US', writable: false }),
-    setting({ key: 'MOSS_NEW_THING', type: 'string', value: 'x' }),
-    setting({ key: 'MOSS_TRANSCODE_MAX_STREAMS', value: 2, default: 2, minimum: 1 }),
-    setting({ key: 'MOSS_SEGMENT_SECONDS', value: 6 }),
-    setting({ key: 'MOSS_PLAYBACK_TTL', type: 'duration', value: '6h' }),
-    setting({ key: 'MOSS_AUDIO_DEFAULT_LANGUAGE', type: 'string', value: 'none' }),
-    setting({ key: 'MOSS_SUBTITLE_DEFAULT_LANGUAGE', type: 'string', value: 'none' }),
-    setting({ key: 'MOSS_RESUME_MAX_PERCENT', value: 90 }),
-    setting({ key: 'MOSS_LIBRARY_SCAN_INTERVAL', type: 'string', value: 'manual', advanced: false }),
-    setting({ key: 'MOSS_SEARCH_ONLINE_FOR_USERS', type: 'enum', value: 'false', options: ['false', 'true'], advanced: false }),
-    setting({ key: 'MOSS_COOKIE_SECURE', type: 'string', value: 'true', writable: false }),
+    setting({ key: 'KOWNIP_JOBS_WORKERS', value: 2, default: 2, minimum: 0, description: 'Background tasks that run at once; zero selects automatically.' }),
+    setting({ key: 'KOWNIP_SERVER_LOG_LEVEL', type: 'enum', value: 'info', default: 'info', options: ['debug', 'info', 'warn', 'error'] }),
+    setting({ key: 'KOWNIP_SERVER_DATA_DIR', type: 'path', value: 'data', writable: false }),
+    setting({ key: 'KOWNIP_METADATA_TMDB_API_KEY', type: 'secret', set: true, writable: false }),
+    setting({ key: 'KOWNIP_METADATA_LANGUAGE', type: 'string', value: 'en-US', writable: false }),
+    setting({ key: 'KOWNIP_METADATA_COUNTRY', type: 'string', value: 'US', writable: false }),
+    setting({ key: 'KOWNIP_NEW_THING', type: 'string', value: 'x' }),
+    setting({ key: 'KOWNIP_TRANSCODE_MAX_STREAMS', value: 2, default: 2, minimum: 1 }),
+    setting({ key: 'KOWNIP_TRANSCODE_SEGMENT_DURATION_MS', value: 6000 }),
+    setting({ key: 'KOWNIP_PLAYBACK_LINK_TTL', type: 'duration', value: '6h' }),
+    setting({ key: 'KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE', type: 'string', value: 'none' }),
+    setting({ key: 'KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE', type: 'string', value: 'none' }),
+    setting({ key: 'KOWNIP_PLAYBACK_RESUME_MAX_PERCENT', value: 90 }),
+    setting({ key: 'KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL', type: 'string', value: 'manual', advanced: false }),
+    setting({ key: 'KOWNIP_SEARCH_ONLINE_FOR_USERS', type: 'enum', value: 'false', options: ['false', 'true'], advanced: false }),
+    setting({ key: 'KOWNIP_ACCOUNTS_COOKIE_SECURE', type: 'string', value: 'true', writable: false }),
   ]
 })
 
@@ -62,13 +62,13 @@ test('shows one area at a time under tabs, with secrets and read-only rows', asy
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Libraries', 'Playback', 'Metadata', 'Tasks', 'Transcoding', 'Maintenance'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Libraries', 'Metadata', 'Tasks', 'Maintenance'])
   // the server's own settings are on General, which is the tab that opens
   expect(screen.getByText('Data Folder')).toBeTruthy()
   expect(screen.getByText('data')).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Data Folder' })).toBeNull()
   fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
-  expect(screen.getByText('Configured')).toBeTruthy()
+  expect(screen.getByText('Default')).toBeTruthy()
   await openTasks()
   expect(screen.getByText('Background Workers')).toBeTruthy()
   // a key KOW has no area for still shows, under Maintenance, with a label made from its name
@@ -80,13 +80,9 @@ test('shows one area at a time under tabs, with secrets and read-only rows', asy
 test('with Advanced off only basic rows and their tabs show', async () => {
   mount(() => json({ items }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Libraries', 'Playback', 'Metadata'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Libraries', 'Metadata'])
   expect(screen.getByRole('switch', { name: 'Advanced' }).getAttribute('aria-checked')).toBe('false')
-  fireEvent.click(screen.getByRole('tab', { name: 'Playback' }))
-  const panel = screen.getByRole('tabpanel')
-  expect(within(panel).getByRole('textbox', { name: 'Transcode Max Streams' })).toBeTruthy()
-  expect(within(panel).queryByText('Playback TTL')).toBeNull()
-  expect(within(panel).queryByText('Advanced')).toBeNull()
+  expect(screen.queryByRole('tab', { name: 'Playback' })).toBeNull()
 })
 
 test('turning Advanced on shows every tab and marks advanced rows', async () => {
@@ -94,12 +90,14 @@ test('turning Advanced on shows every tab and marks advanced rows', async () => 
   await screen.findAllByRole('tab')
   fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toContain('Transcoding')
+  expect(tabs.map((t) => t.textContent)).not.toContain('Transcoding')
   expect(tabs.map((t) => t.textContent)).not.toContain('Server')
   expect(tabs.map((t) => t.textContent)).toContain('Maintenance')
   expect(localStorage.getItem('kow.settings.advanced')).toBe('1')
-  fireEvent.click(screen.getByRole('tab', { name: 'Playback' }))
-  const advancedRow = screen.getByText('Playback TTL').closest('li')
+  cleanup()
+  mount(() => json({ items }), '/playback')
+  await screen.findAllByRole('tab')
+  const advancedRow = screen.getByText('Playback Link TTL').closest('li')
   expect(advancedRow?.hasAttribute('data-advanced')).toBe(true)
   expect(within(advancedRow as HTMLElement).getByText('Advanced')).toBeTruthy()
   const basicRow = screen.getByText('Transcode Max Streams').closest('li')
@@ -108,9 +106,9 @@ test('turning Advanced on shows every tab and marks advanced rows', async () => 
 
 test("moss's advanced flag beats the KOW list", async () => {
   items = items.map((item) =>
-    item.key === 'MOSS_TRANSCODE_MAX_STREAMS'
+    item.key === 'KOWNIP_TRANSCODE_MAX_STREAMS'
       ? { ...item, advanced: true }
-      : item.key === 'MOSS_NEW_THING'
+      : item.key === 'KOWNIP_NEW_THING'
         ? { ...item, advanced: false }
         : item,
   )
@@ -165,7 +163,7 @@ test('a valid change is sent alone, then shown as saved with a reset', async () 
   mount((_url, init) => {
     if (init?.method === 'PATCH') {
       patched = JSON.parse(String(init.body))
-      items[0] = { ...items[0], value: 4, source: 'stored' }
+      items[0] = { ...items[0], value: 4, source: 'file' }
     }
     return json({ items })
   })
@@ -173,11 +171,11 @@ test('a valid change is sent alone, then shown as saved with a reset', async () 
   const input = await screen.findByRole('textbox', { name: 'Background Workers' })
   fireEvent.change(input, { target: { value: '4' } })
   fireEvent.blur(input)
-  await waitFor(() => expect(patched).toEqual({ MOSS_TASK_WORKERS: 4 }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_JOBS_WORKERS: 4 }))
   expect(await screen.findByText('Saved')).toBeTruthy()
   expect(screen.queryByText('Set in KOW')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Reset Background Workers' }))
-  await waitFor(() => expect(patched).toEqual({ MOSS_TASK_WORKERS: null }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_JOBS_WORKERS: null }))
 })
 
 test('an enum saves when a choice is picked', async () => {
@@ -189,7 +187,7 @@ test('an enum saves when a choice is picked', async () => {
   })
   fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
   fireEvent.click(await screen.findByRole('radio', { name: 'true' }))
-  await waitFor(() => expect(patched).toEqual({ MOSS_SEARCH_ONLINE_FOR_USERS: 'true' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_SEARCH_ONLINE_FOR_USERS: 'true' }))
 })
 
 test('settings are grouped by purpose and log level stays on Developer', async () => {
@@ -197,12 +195,6 @@ test('settings are grouped by purpose and log level stays on Developer', async (
   mount(() => json({ items }))
   fireEvent.click(await screen.findByRole('tab', { name: 'Libraries' }))
   expect(screen.getByText('Library Scan Interval')).toBeTruthy()
-  fireEvent.click(screen.getByRole('tab', { name: 'Playback' }))
-  expect(screen.getByRole('heading', { name: 'Audio and subtitles' })).toBeTruthy()
-  expect(screen.getByText('Audio Default Language')).toBeTruthy()
-  expect(screen.getByText('Subtitle Default Language')).toBeTruthy()
-  expect(screen.getByRole('heading', { name: 'Resume and watched' })).toBeTruthy()
-  expect(screen.getByText('Resume Max Percent')).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
   expect(screen.getByRole('heading', { name: 'Search' })).toBeTruthy()
   expect(screen.getByText('Search Online for Users')).toBeTruthy()
@@ -220,11 +212,21 @@ test('settings are grouped by purpose and log level stays on Developer', async (
   expect(screen.queryByText('Resume Max Percent')).toBeNull()
 })
 
+test('the Playback page groups audio, subtitles and resume rows', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  mount(() => json({ items }), '/playback')
+  expect(await screen.findByRole('heading', { name: 'Audio and subtitles' })).toBeTruthy()
+  expect(screen.getByText('Audio Default Language')).toBeTruthy()
+  expect(screen.getByText('Subtitle Default Language')).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Resume and watched' })).toBeTruthy()
+  expect(screen.getByText('Resume Max Percent')).toBeTruthy()
+})
+
 test("moss's reason for refusing a value is shown on the row", async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount((_url, init) =>
     init?.method === 'PATCH'
-      ? json({ error: { code: 'invalid_value', message: 'no', details: { key: 'MOSS_TASK_WORKERS', reason: 'too many for this disk' } } }, 400)
+      ? json({ error: { code: 'invalid_value', message: 'no', details: { key: 'KOWNIP_JOBS_WORKERS', reason: 'too many for this disk' } } }, 400)
       : json({ items }),
   )
   await openTasks()
@@ -255,12 +257,12 @@ test('a failed load offers a retry', async () => {
 })
 
 const hwItems = (): Record<string, unknown>[] => [
-  setting({ key: 'MOSS_HWACCEL', type: 'enum', value: 'vaapi', default: 'none', options: ['none', 'smart', 'videotoolbox', 'qsv', 'vaapi'], advanced: false }),
-  setting({ key: 'MOSS_HWACCEL_DEVICE', type: 'string', value: '', advanced: true }),
-  setting({ key: 'MOSS_FFMPEG_PATH', type: 'string', value: '/usr/bin/ffmpeg', advanced: false }),
+  setting({ key: 'KOWNIP_TRANSCODE_HWACCEL', type: 'enum', value: 'vaapi', default: 'none', options: ['none', 'smart', 'videotoolbox', 'qsv', 'vaapi'], advanced: false }),
+  setting({ key: 'KOWNIP_TRANSCODE_HWACCEL_DEVICE', type: 'string', value: '', advanced: true }),
+  setting({ key: 'KOWNIP_TRANSCODE_FFMPEG_PATH', type: 'string', value: '/usr/bin/ffmpeg', advanced: false }),
 ]
 const hwMount = (hardware: unknown, rows = hwItems()) =>
-  mount((url) => (url.includes('/transcode/hardware') ? json(hardware) : json({ items: rows })))
+  mount((url) => (url.includes('/transcode/hardware') ? json(hardware) : json({ items: rows })), '/playback')
 
 test('hardware settings sit under Transcoding, not Maintenance', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
@@ -337,13 +339,13 @@ test('switching it on saves the fastest verified backend at once, and off saves 
   mount((url, init) => {
     if (init?.method === 'PATCH') patched.push(JSON.parse(String(init.body)))
     return url.includes('/transcode/hardware') ? json(probe) : json({ items: rows })
-  })
+  }, '/playback')
   fireEvent.click(await screen.findByRole('tab', { name: 'Transcoding' }))
   const sw = await screen.findByRole('switch', { name: 'Off' })
   await waitFor(() => expect((sw as HTMLButtonElement).disabled).toBe(false))
   fireEvent.click(sw)
   // nvenc is faster but experimental, so the verified vaapi wins
-  await waitFor(() => expect(patched).toEqual([{ MOSS_HWACCEL: 'vaapi' }]))
+  await waitFor(() => expect(patched).toEqual([{ KOWNIP_TRANSCODE_HWACCEL: 'vaapi' }]))
   expect(screen.queryByRole('button', { name: /restart/i })).toBeNull()
 })
 
@@ -352,10 +354,10 @@ test('switching it off saves none', async () => {
   mount((url, init) => {
     if (init?.method === 'PATCH') patched.push(JSON.parse(String(init.body)))
     return url.includes('/transcode/hardware') ? json(probe) : json({ items: hwItems() })
-  })
+  }, '/playback')
   fireEvent.click(await screen.findByRole('tab', { name: 'Transcoding' }))
   fireEvent.click(await screen.findByRole('switch', { name: 'On' }))
-  await waitFor(() => expect(patched).toEqual([{ MOSS_HWACCEL: 'none' }]))
+  await waitFor(() => expect(patched).toEqual([{ KOWNIP_TRANSCODE_HWACCEL: 'none' }]))
 })
 
 test('switching it on is not possible when nothing is usable', async () => {
@@ -426,4 +428,150 @@ test('with one usable encoder the Hardware Encoder row is fixed, not a choice', 
   await screen.findByText(/One hardware encoder is usable/)
   expect(screen.queryByRole('radiogroup', { name: 'Hardware Encoder' })).toBeNull()
   expect(screen.queryByRole('button', { name: 'Reset Hardware Encoder' })).toBeNull() // nothing to reset to
+})
+
+test('Playback is its own page with its own tabs, and an old link to its tab follows', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  mount(() => json({ items }), '/settings?area=transcoding')
+  expect((await screen.findAllByRole('tab')).map((t) => t.textContent)).toEqual(['Playback', 'Transcoding'])
+  expect(screen.getByRole('tab', { name: 'Transcoding' }).getAttribute('aria-selected')).toBe('true')
+})
+
+const providerItems = (provider = 'tmdb', tmdb: Record<string, unknown> = {}) => [
+  setting({ key: 'KOWNIP_METADATA_PROVIDER', type: 'enum', value: provider, default: 'tmdb', options: ['tmdb', 'tvdb', 'hybrid'], description: 'Which server supplies metadata.' }),
+  setting({ key: 'KOWNIP_METADATA_TMDB_API_KEY', type: 'secret', set: true, source: 'default', description: 'Your TMDB key.', ...tmdb }),
+  setting({ key: 'KOWNIP_METADATA_TVDB_API_KEY', type: 'secret', set: false, description: 'Your TVDB key.' }),
+  setting({ key: 'KOWNIP_METADATA_LANGUAGE', type: 'string', value: 'en-US', advanced: false }),
+]
+
+test('the metadata server is picked from labelled choices, with each one explained behind a chevron', async () => {
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
+    return json({ items: providerItems() })
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  expect(screen.getByText('Metadata Server')).toBeTruthy()
+  for (const name of ['TMDB', 'TVDB', 'Hybrid']) expect(screen.getByRole('radio', { name })).toBeTruthy()
+  const toggle = screen.getByRole('button', { name: 'Show how each server works' })
+  expect(toggle.getAttribute('aria-expanded')).toBe('false')
+  fireEvent.click(toggle)
+  expect(screen.getByRole('button', { name: 'Hide how each server works' }).getAttribute('aria-expanded')).toBe('true')
+  const guide = screen.getByRole('list', { name: 'How each metadata server works' })
+  expect(within(guide).getByText('In use')).toBeTruthy()
+  expect(within(guide).getByText(/Movies from TMDB, series from TVDB/)).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Hybrid' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_METADATA_PROVIDER: 'hybrid' }))
+})
+
+test('only the key of the chosen metadata server is offered, and Hybrid offers both', async () => {
+  const cases: [string, string[]][] = [['tmdb', ['TMDB API Key']], ['tvdb', ['TVDB API Key']], ['hybrid', ['TMDB API Key', 'TVDB API Key']]]
+  for (const [provider, shown] of cases) {
+    mount(() => json({ items: providerItems(provider) }))
+    fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+    for (const name of ['TMDB API Key', 'TVDB API Key']) {
+      expect(screen.queryByText(name) !== null, `${name} under ${provider}`).toBe(shown.includes(name))
+    }
+    cleanup()
+  }
+})
+
+test('the TMDB key is the one that comes with moss, or your own', async () => {
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
+    return json({ items: providerItems('tmdb') })
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  expect(screen.getByText('Default')).toBeTruthy()
+  expect((screen.getByRole('radio', { name: 'Use provided' }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.queryByPlaceholderText('Paste your key')).toBeNull()
+  fireEvent.click(screen.getByRole('radio', { name: 'Bring your own' }))
+  const field = screen.getByPlaceholderText('Paste your key') as HTMLInputElement
+  expect(field.type).toBe('password')
+  fireEvent.change(field, { target: { value: ' my-tmdb-key ' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_METADATA_TMDB_API_KEY: 'my-tmdb-key' }))
+})
+
+test('going back to the provided TMDB key from your own removes the stored one', async () => {
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
+    return json({ items: providerItems('tmdb', { source: 'stored' }) })
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  expect((screen.getByRole('radio', { name: 'Bring your own' }) as HTMLInputElement).checked).toBe(true)
+  expect(screen.getByText('Configured')).toBeTruthy()
+  fireEvent.click(screen.getByRole('radio', { name: 'Use provided' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_METADATA_TMDB_API_KEY: null }))
+})
+
+test('backing out of Bring your own sends nothing', async () => {
+  let sent = false
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') sent = true
+    return json({ items: providerItems('tmdb') })
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  fireEvent.click(screen.getByRole('radio', { name: 'Bring your own' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
+  expect(screen.queryByPlaceholderText('Paste your key')).toBeNull()
+  expect((screen.getByRole('radio', { name: 'Use provided' }) as HTMLInputElement).checked).toBe(true)
+  expect(sent).toBe(false)
+})
+
+test('a TVDB key is added in a password field and never shown again', async () => {
+  let patched: unknown
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
+    return json({ items: providerItems('tvdb') })
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  expect(screen.getByText('Not set')).toBeTruthy()
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
+  const field = screen.getByPlaceholderText('Paste your key') as HTMLInputElement
+  expect(field.type).toBe('password')
+  fireEvent.change(field, { target: { value: '  my-tvdb-key  ' } })
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  await waitFor(() => expect(patched).toEqual({ KOWNIP_METADATA_TVDB_API_KEY: 'my-tvdb-key' }))
+  expect(screen.queryByPlaceholderText('Paste your key')).toBeNull()
+  expect(screen.getByRole('link', { name: 'Get a TVDB key' }).getAttribute('href')).toBe('https://thetvdb.com/api-information')
+})
+
+test('a TVDB key already in the environment reads Default', async () => {
+  mount(() => json({ items: providerItems('tvdb').map((s: Record<string, unknown>) => s.key === 'KOWNIP_METADATA_TVDB_API_KEY' ? { ...s, set: true, source: 'env' as const } : s) }))
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  expect(screen.getByText('Default')).toBeTruthy()
+  expect(screen.getByRole('button', { name: 'Replace' })).toBeTruthy()
+})
+
+test('an empty key is refused before anything is sent', async () => {
+  let sent = false
+  mount((_url, init) => {
+    if (init?.method === 'PATCH') sent = true
+    return json({ items: providerItems('tvdb') })
+  })
+  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
+  fireEvent.click(screen.getByRole('button', { name: 'Save' }))
+  expect(await screen.findByText('Paste the key first.')).toBeTruthy()
+  expect(sent).toBe(false)
+})
+
+test('a link from search opens the tab, turns Advanced on and points a Spotlight at the named row', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  mount(() => json({ items }), '/settings?setting=admin.settings.jobs.workers')
+  const spot = await screen.findByRole('dialog', { name: 'Setting: Background Workers' })
+  expect(within(spot).getByText(/Background tasks that run at once/)).toBeTruthy()
+  expect(screen.getByRole('tab', { name: 'Tasks', selected: true })).toBeTruthy()
+  expect(document.querySelector('[data-key="KOWNIP_JOBS_WORKERS"][data-spot-target]')).toBeTruthy()
+  expect(spot.querySelector('.spot-ring')).toBeNull()
+})
+
+test('a link to a playback setting moves to the Playback page', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  mount(() => json({ items }), '/settings?setting=admin.settings.playback.link_ttl')
+  expect(await screen.findByRole('dialog', { name: /^Setting: / })).toBeTruthy()
+  expect(document.querySelector('[data-key="KOWNIP_PLAYBACK_LINK_TTL"]')).toBeTruthy()
 })

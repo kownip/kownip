@@ -61,6 +61,42 @@ export function searchOnline({ q, kinds, year }: { q: string; kinds?: ('movie' |
 
 export const getTitleMetadata = (id: string) => request<TitleMetadata>(`/api/v1/metadata/${encodeURIComponent(id)}`)
 
+/** One key of a settings area, as `GET /api/v1/search/areas` lists it. The pinned spec does not have this route
+    yet; replace these types with `components['schemas']` when the pin moves. */
+export interface SettingAreaKey { id: string; key: string; label: string; scope: 'user' | 'admin' }
+export interface SettingArea { area: string; keys: SettingAreaKey[] }
+
+/** The settings areas and keys the signed-in user may search, for suggestions. */
+export const listSettingAreas = () => request<{ items: SettingArea[] }>('/api/v1/search/areas')
+
+/** Completions for a query typed in the dotted form (`playback.`, `user.play`). A bare `.`, `user.` or `admin.`
+    suggests areas; `<area>.` and `<area>.<start>` suggest keys of that area (`playback.audio_language`). Nothing
+    for a query without a dot. At most `max`. */
+export function settingSuggestions(areas: SettingArea[], query: string, max = 5): string[] {
+  const q = query.trim().toLowerCase()
+  if (!q.includes('.')) return []
+  const parts = q.split('.')
+  let scope: 'user' | 'admin' | undefined
+  if (parts.length > 1 && (parts[0] === 'user' || parts[0] === 'admin')) scope = parts.shift() as 'user' | 'admin'
+  if (parts[0] === 'settings' && parts.length > 1) parts.shift()
+  const [area = '', ...rest] = parts
+  const start = rest.join(' ').trim()
+  const inScope = (k: SettingAreaKey) => !scope || k.scope === scope
+  const prefix = scope ? `${scope}.` : ''
+  if (parts.length === 1 || area === '') {
+    // Still typing the area (`.`, `user.`, `admin.` or `user.play`).
+    return areas.filter((a) => a.area.startsWith(area) && a.keys.some(inScope)).map((a) => `${prefix}${a.area}.`).slice(0, max)
+  }
+  const found = areas.find((a) => a.area === area) ?? areas.find((a) => a.area.startsWith(area))
+  if (!found) return []
+  const words = start.split(/\s+/).filter(Boolean)
+  return found.keys
+    .filter(inScope)
+    .filter((k) => words.every((w) => k.key.replace(/_/g, ' ').split(' ').some((x) => x.startsWith(w)) || k.label.toLowerCase().includes(w)))
+    .map((k) => `${prefix}${found.area}.${k.key}`)
+    .slice(0, max)
+}
+
 export const adminSearch = (q: string, limit = 5) =>
   request<{ items: AdminSearchHit[] }>(`/api/v1/admin/search?${new URLSearchParams({ q, limit: String(limit) })}`)
 
@@ -89,6 +125,23 @@ export function clearRecentSearches() {
   localStorage.removeItem(RECENT_KEY)
 }
 
+/** Where each user setting is edited: the preferences section, its tab and the row to highlight. */
+const USER_SETTING_ROWS: Record<string, string> = {
+  'user.settings.playback.audio_language': '/preferences/player?tab=audio&setting=audio-lang',
+  'user.settings.playback.subtitle_language': '/preferences/player?tab=subtitles&setting=sub-lang',
+  'user.settings.playback.autoplay_next_episode': '/preferences/player?tab=video&setting=autoplay-next',
+  'user.settings.subtitles.style': '/preferences/player?tab=subtitles&setting=sub-style',
+  'user.settings.appearance.scheme': '/preferences/appearance?tab=theme&setting=accent',
+}
+
+/** Where a settings hit opens. A server setting (`admin.settings.*`) opens the admin settings page, which finds
+    its tab and row from `setting`. A user setting opens its preferences row; one this client has no row for
+    opens the preferences page. */
+export function settingHitPath(id: string): string {
+  if (id.startsWith('admin.')) return `/admin/settings?${new URLSearchParams({ setting: id })}`
+  return USER_SETTING_ROWS[id] ?? '/preferences'
+}
+
 /** Where a hit opens in the client, built from its kind and ids (moss returns no URLs). Undefined for a kind
     this client does not know. */
 export function searchHitPath(hit: SearchHit): string | undefined {
@@ -102,7 +155,7 @@ export function searchHitPath(hit: SearchHit): string | undefined {
     case 'library':
       return `/library/${hit.id}`
     case 'setting':
-      return `/preferences`
+      return settingHitPath(hit.id)
     default:
       return undefined
   }

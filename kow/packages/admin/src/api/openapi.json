@@ -4,7 +4,7 @@
     "title": "moss API",
     "version": "0.34.0",
     "summary": "HTTP API of the moss media server.",
-    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; kow is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `MOSS_JOB_CONCURRENCY` and\n  `MOSS_JOB_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `MOSS_WEB_DIR` is set, `/app/` serves that directory\n(the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `MOSS_WEB_DIR` none of them exist.\n",
+    "description": "Hand-written contract for moss. It documents what the code does today,\nplus operations marked `x-status: proposed` that are specified but not\nbuilt. A test (`internal/server/openapi_test.go`) fails when the registered\nroutes and this file disagree. See `docs/api.md`.\n\n**Surfaces.** Every operation carries the tag `admin`, `user`, or both.\n`admin` is for KOW (the operations web portal). `user` is for the `nip-*`\nplayback clients. An operation tagged only `user` must never be needed by\nan admin tool, and a user token must never be accepted by an operation\ntagged only `admin`.\n\n**Auth.** Every operation needs a signed-in user (`bearerAuth` or\n`cookieAuth`) and answers 401 `unauthenticated` without one, except those\nmarked `security: []`: the health check, the server information\n(`/api/v1/server`), `login`, `logout`, the setup operations and the signed\n`/video/` link. `/metrics` keeps its own\n`adminToken`, which is not enforced yet. Operations tagged only `admin`\nalso need an administrator and answer 403 `forbidden` otherwise.\n\n**Conventions.** Everything under `/api/v1/` is JSON. Errors use the\n`Error` body; clients branch on `error.code`, never on `message`. Lists\nare `{\"items\": [...]}` and are `[]`, never `null`. Pagination is cursor\nbased. Ids are opaque UUID strings. Within v1 only additive changes are\nmade, except the ones the changelog below lists.\n\n**Changelog.**\n\n- 0.34.0: the job routes are served by the persistent task scheduler\n  (breaking inside v1; kow is the only consumer of them). Jobs and their\n  logs now survive a restart, so the \"held in memory only\" rule and the\n  client rule to drop cached jobs when `server.started_at` changes are\n  gone. `Job` gains `priority`, `tasks` counters, `created_by` and\n  `warnings`. The start routes (`startScan`, `startMetadataRefresh`,\n  `reindexSearch`) answer 202 with the job plus `promoted`, and no longer\n  answer 409 `already_running`: a start while a job of the same kind and\n  key is active joins it and raises it. Scan `progress` is now the walk\n  (`phase`, `found`, `dir`); probing progress is the job's `tasks`\n  counters. Stored job log entries are kept by count and age (see the\n  jobs settings). New operations: `promoteJob`, `listJobTasks`, `getTask`,\n  `retryTask`, `getQueue`, `streamQueueLogs`, `refreshTitleMetadata` and\n  `listLibraryFiles`. `Library` gains `auto_metadata`. New settings:\n  the four task lane sizes, task aging, job and log retention, and the\n  TMDB rate, burst and share. `KOWNIP_JOBS_CONCURRENCY` and\n  `KOWNIP_JOBS_LOG_ENTRIES` are gone.\n\n**Root documents.** `/openapi.yaml` and `/openapi.json` serve this spec\nitself, the same content in two formats, at the root and not under\n`/api/v1/`. They are admin-only (`admin` tag): a signed-in administrator\nneeds one, and a non-administrator gets 403 `forbidden`. `info.version`\nin the served copy is the version of the running build.\n\n**Web app.** When `KOWNIP_SERVER_WEB_DIR` is set, `/app/` serves that directory\n(the KOW bundle), `/` redirects to `/app/`, and `/admin` and `/admin/`\nredirect to `/app/#/admin/`. Those are browser pages, not operations, so\nthey are not listed here. Without `KOWNIP_SERVER_WEB_DIR` none of them exist.\n",
     "license": {
       "name": "Unlicensed (placeholder)"
     }
@@ -12,7 +12,7 @@
   "servers": [
     {
       "url": "{scheme}://{host}",
-      "description": "The address of this moss server. It is a deployment choice (`MOSS_HTTP_ADDR`\nand whatever sits in front of it), so set `scheme` and `host` for the\nserver you call. No public host is known, so the default is the local\naddress; it is not a guess at where a server runs.\n",
+      "description": "The address of this moss server. It is a deployment choice (`KOWNIP_SERVER_HTTP_ADDR`\nand whatever sits in front of it), so set `scheme` and `host` for the\nserver you call. No public host is known, so the default is the local\naddress; it is not a guess at where a server runs.\n",
       "variables": {
         "scheme": {
           "default": "http",
@@ -91,7 +91,7 @@
       "get": {
         "operationId": "getServerInfo",
         "summary": "Server name, version and spec version",
-        "description": "What a client shows before anyone signs in. `name` is the\n`MOSS_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `moss`. `version` is the moss build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not.\n",
+        "description": "What a client shows before anyone signs in. `name` is the\n`KOWNIP_SERVER_NAME` setting, an empty string when it is unset; a client\nthen shows `moss`. `version` is the moss build and `spec_version` the\nversion of this spec the server serves. Read-only: it says nothing\nabout libraries, users or the admin dashboard. It needs no credentials,\nsigned in or not.\n",
         "tags": [
           "admin",
           "user"
@@ -278,7 +278,7 @@
       "get": {
         "operationId": "getConfig",
         "summary": "Read the server settings",
-        "description": "Every setting moss reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nKOW renders its settings screen from this list, so a setting added to\nmoss shows up here without a KOW release.\n\n`source` says which layer won: `stored` (set through `patchConfig`),\n`env` (a `MOSS_*` variable) or `default`. A stored value beats the\nenvironment, and the environment beats the default.\n\nSecrets (`MOSS_SIGNING_KEY`, `MOSS_TMDB_API_KEY`, and their `_FILE`\nforms) are never returned: their rows have `type: secret`, no `value`,\nand `set` says whether one is configured. Settings the API cannot change\n(`MOSS_DATA_DIR`, the database, the listen address, `MOSS_FFMPEG_PATH`,\nsecrets) are listed with `writable: false`.\n",
+        "description": "Every setting moss reads from its environment, with the value in effect,\nwhere that value came from, and whether it can be changed over the API.\nKOW renders its settings screen from this list, so a setting added to\nmoss shows up here without a KOW release.\n\n`source` says which layer won: `stored` (set through `patchConfig`),\n`env` (a `KOWNIP_*` variable) or `default`. A stored value beats the\nenvironment, and the environment beats the default.\n\nSecrets (`KOWNIP_PLAYBACK_SIGNING_KEY`, `KOWNIP_METADATA_TMDB_API_KEY`, and their `_FILE`\nforms) are never returned: their rows have `type: secret`, no `value`,\nand `set` says whether one is configured. Settings the API cannot change\n(`KOWNIP_SERVER_DATA_DIR`, the database, the listen address, `KOWNIP_TRANSCODE_FFMPEG_PATH`,\nsecrets) are listed with `writable: false`.\n",
         "tags": [
           "admin"
         ],
@@ -312,7 +312,7 @@
       "patch": {
         "operationId": "patchConfig",
         "summary": "Change runtime settings",
-        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`MOSS_TASK_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `MOSS_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`MOSS_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by moss; moss\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. Moss never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `MOSS_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
+        "description": "Sets, or with `null` resets, one or more writable settings and returns\nthe whole `Config` as `getConfig` would. The request is all-or-nothing:\nif any key or value is rejected, nothing changes.\n\nOnly the keys in `ConfigPatch` are accepted. A key that exists but is\nnot writable, and an unknown key, are both `400 invalid_setting` with\nthe key in `details`. A value of the wrong type or outside its range\n(`KOWNIP_JOBS_WORKERS` below 0, an unknown log level, a bad duration)\nis `400 invalid_value`, with the key and the reason in `details`. `null`\nremoves the stored value, so the setting falls back to the environment\nor the default.\n\nA change applies at once, without a restart, unless the setting's\n`restart_required` is true. It never interrupts work already running:\njobs and streams that started under the old limit keep going, and the\nnew limit applies to the next ones. `KOWNIP_PLAYBACK_LINK_TTL` only\naffects links issued after the change.\n\n`KOWNIP_TRANSCODE_WORK_DIR` is the one path setting that can be changed.\nIt must be an absolute path. A directory that does not exist is created\nwith mode 0700. An existing one must be a directory, be empty (or be the\ndirectory the process already uses), and be writable by moss; moss\nproves that by creating and removing a temporary file. The stored path\nhas symlinks and `..` resolved. A directory that is a library root, lies\ninside one, or contains one is refused, because a scan would index vod's\nsegments. Each refusal is `400 invalid_value` with the key and the reason\nin `details`, and nothing is stored or created. At startup, a stored value\nthat fails these checks is ignored for that run, so the environment or\ndefault applies and `source` says so; the stored row is kept, and a\nnon-empty directory carrying vod's `.vod-transcode` marker is accepted.\n\nThe new directory takes effect at the next restart: vod takes its work\ndir when its engine is built, so `restart_required` is true until then\nand running streams keep using the old directory. Moss never deletes\nfiles in the old directory, and it does not move segments. Orphaned\nsegments there are vod's to remove: vod clears a directory it created\nwhen it is started on that directory again, and does not touch anything\nelse. With `KOWNIP_TRANSCODE_CACHE_BYTES` at 0, the cache cap is derived\nfrom the new directory's filesystem at the next start, and finished\nsegments already cached stay in the old folder.\n\nUntil accounts exist, this operation is accepted only from a loopback\naddress; any other peer gets `403 loopback_only`. The restriction goes\naway when `adminToken` is enforced.\n",
         "tags": [
           "admin"
         ],
@@ -420,7 +420,7 @@
       "get": {
         "operationId": "getStreams",
         "summary": "Playback streams",
-        "description": "The open playback sessions: who is watching what, and whether each one\nis a direct play (`remux`) or a transcode. The dashboard's `streams`\nsection holds the same body.\n\nA session opens when a playback is started (`POST /api/v1/items/{id}/playback`)\nand lasts as long as its signed link is in use. There is no stop call.\nA session is `idle` after 30 seconds without a request for its media\n(`MOSS_SESSION_IDLE`), is no longer listed after 5 minutes without one\n(`MOSS_SESSION_DROP`), and is removed when its link expires, whichever\ncomes first. A request on a still-valid link lists it again. Both gaps\nare read from the environment when the server starts.\n\n`active` counts every listed session, idle ones included, and\n`transcodes` counts those that transcode. `items` is capped at 50,\nnewest first. Sessions are kept in memory, so a restart forgets them.\n\nEach item also carries what the playback chose: `protocol` and `packager`,\nthe item's `duration_ms`, the source `video`, the chosen `audio` track, and\nfor transcodes the `output` (its video codec, the height cap in effect and\nthe requested bitrate cap). `bitrate_bps` is the rate delivered over the\nlast 10 seconds, omitted while the session is idle. `position_ms` is the\nitem's saved position, and only when that position was saved after the\nsession started; otherwise it is omitted and `started_at` stands in. A\nfield that is not known is omitted, never sent as zero.\n\nNot reported yet: the client name, since the start request carries no\nprofile name. A client address is never sent.\n",
+        "description": "The open playback sessions: who is watching what, and whether each one\nis a direct play (`remux`) or a transcode. The dashboard's `streams`\nsection holds the same body.\n\nA session opens when a playback is started (`POST /api/v1/items/{id}/playback`)\nand lasts as long as its signed link is in use. There is no stop call.\nA session is `idle` after 30 seconds without a request for its media\n(`KOWNIP_ACCOUNTS_SESSION_IDLE`), is no longer listed after 5 minutes without one\n(`KOWNIP_ACCOUNTS_SESSION_DROP`), and is removed when its link expires, whichever\ncomes first. A request on a still-valid link lists it again. Both gaps\nare read from the environment when the server starts.\n\n`active` counts every listed session, idle ones included, and\n`transcodes` counts those that transcode. `items` is capped at 50,\nnewest first. Sessions are kept in memory, so a restart forgets them.\n\nEach item also carries what the playback chose: `protocol` and `packager`,\nthe item's `duration_ms`, the source `video`, the chosen `audio` track, and\nfor transcodes the `output` (its video codec, the height cap in effect and\nthe requested bitrate cap). `bitrate_bps` is the rate delivered over the\nlast 10 seconds, omitted while the session is idle. `position_ms` is the\nitem's saved position, and only when that position was saved after the\nsession started; otherwise it is omitted and `started_at` stands in. A\nfield that is not known is omitted, never sent as zero.\n\nNot reported yet: the client name, since the start request carries no\nprofile name. A client address is never sent.\n",
         "tags": [
           "admin"
         ],
@@ -1123,7 +1123,7 @@
       "get": {
         "operationId": "listJobs",
         "summary": "List jobs",
-        "description": "Queued, running, paused and finished jobs, newest first. Jobs are\nstored, so the list survives a restart; finished jobs are pruned by the\njob retention settings (`MOSS_JOB_KEEP`, `MOSS_JOB_MAX_AGE`).\n",
+        "description": "Queued, running, paused and finished jobs, newest first. Jobs are\nstored, so the list survives a restart; finished jobs are pruned by the\njob retention settings (`KOWNIP_JOBS_KEEP`, `KOWNIP_JOBS_MAX_AGE`).\n",
         "tags": [
           "admin"
         ],
@@ -4230,7 +4230,7 @@
       "post": {
         "operationId": "setup",
         "summary": "Create the first administrator",
-        "description": "Needs the setup code moss logs at startup while no user exists, or\n`MOSS_SETUP_CODE` when set. Creates an admin and signs them in like\n`login` (token and cookie). Works from any address: the code is the\nguard. Once any user exists it answers 409.\n",
+        "description": "Needs the setup code moss logs at startup while no user exists, or\n`KOWNIP_ACCOUNTS_SETUP_CODE` when set. Creates an admin and signs them in like\n`login` (token and cookie). Works from any address: the code is the\nguard. Once any user exists it answers 409.\n",
         "tags": [
           "admin",
           "user"
@@ -5105,7 +5105,7 @@
         "type": "apiKey",
         "in": "cookie",
         "name": "moss_session",
-        "description": "The session cookie `login` sets (HttpOnly, SameSite=Lax, Path=/). The\nweb UI uses this. `Secure` follows `MOSS_COOKIE_SECURE`.\n"
+        "description": "The session cookie `login` sets (HttpOnly, SameSite=Lax, Path=/). The\nweb UI uses this. `Secure` follows `KOWNIP_ACCOUNTS_COOKIE_SECURE`.\n"
       }
     },
     "parameters": {
@@ -5787,7 +5787,7 @@
             "description": "Absolute path to an existing directory."
           },
           "scan_interval_s": {
-            "description": "Left out, the library gets the server's default for new libraries\n(`MOSS_LIBRARY_SCAN_INTERVAL`, manual unless an admin changed it).\nSent as 0, it gets manual scans whatever the default is.\n",
+            "description": "Left out, the library gets the server's default for new libraries\n(`KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL`, manual unless an admin changed it).\nSent as 0, it gets manual scans whatever the default is.\n",
             "allOf": [
               {
                 "$ref": "#/components/schemas/ScanInterval"
@@ -6619,9 +6619,9 @@
         "properties": {
           "key": {
             "type": "string",
-            "description": "The environment variable name, for example `MOSS_TASK_WORKERS`. It is also the key in `ConfigPatch`.",
+            "description": "The environment variable name, for example `KOWNIP_JOBS_WORKERS`. It is also the key in `ConfigPatch`.",
             "examples": [
-              "MOSS_TASK_WORKERS"
+              "KOWNIP_JOBS_WORKERS"
             ]
           },
           "name": {
@@ -6696,7 +6696,7 @@
           },
           "restart_required": {
             "type": "boolean",
-            "description": "The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `MOSS_TRANSCODE_WORK_DIR` until the next start; false for every other key today."
+            "description": "The value in effect differs from the one the running process uses, so a change takes effect only after a restart. True for `KOWNIP_TRANSCODE_WORK_DIR` until the next start; false for every other key today."
           },
           "minimum": {
             "type": "integer",
@@ -6721,11 +6721,11 @@
       },
       "ConfigPatch": {
         "type": "object",
-        "description": "A partial set of writable settings. Send only the keys to change. `null`\nresets a key to its environment value or default.\n\nThe playback defaults (`MOSS_SUBTITLE_DEFAULT_LANGUAGE`,\n`MOSS_SUBTITLE_DEFAULT_MODE`, `MOSS_AUDIO_DEFAULT_LANGUAGE`,\n`MOSS_AUDIO_USE_DEFAULT_TRACK`, `MOSS_RESUME_MIN_PERCENT`,\n`MOSS_RESUME_MAX_PERCENT`) apply at once. They are defaults only:\na playback request that names its own `preferences` (`subtitle_mode`,\n`audio_languages`, `subtitle_languages`) overrides the track defaults,\nand an omitted `subtitle_mode` takes `MOSS_SUBTITLE_DEFAULT_MODE`. The\nresume and watched percentages change how `/items/{id}/progress` and\nplayback start read a title's saved position. A signed-in user's saved\n`playback` document and their `audio-language` and `subtitle-language`\npreferences (`/me/preferences/{key}`) override these defaults for that\nuser, field by field. A request's own `preferences` override both.\n",
+        "description": "A partial set of writable settings. Send only the keys to change. `null`\nresets a key to its environment value or default.\n\nThe playback defaults (`KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE`,\n`KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE`, `KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE`,\n`KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK`, `KOWNIP_PLAYBACK_RESUME_MIN_PERCENT`,\n`KOWNIP_PLAYBACK_RESUME_MAX_PERCENT`) apply at once. They are defaults only:\na playback request that names its own `preferences` (`subtitle_mode`,\n`audio_languages`, `subtitle_languages`) overrides the track defaults,\nand an omitted `subtitle_mode` takes `KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE`. The\nresume and watched percentages change how `/items/{id}/progress` and\nplayback start read a title's saved position. A signed-in user's saved\n`playback` document and their `audio-language` and `subtitle-language`\npreferences (`/me/preferences/{key}`) override these defaults for that\nuser, field by field. A request's own `preferences` override both.\n",
         "additionalProperties": false,
         "minProperties": 1,
         "properties": {
-          "MOSS_TASK_WORKERS": {
+          "KOWNIP_JOBS_WORKERS": {
             "type": [
               "integer",
               "null"
@@ -6733,7 +6733,7 @@
             "minimum": 0,
             "description": "Background tasks that run at once in total. 0 picks max(4, CPU cores)."
           },
-          "MOSS_TASK_DISK_SLOTS": {
+          "KOWNIP_JOBS_DISK_SLOTS": {
             "type": [
               "integer",
               "null"
@@ -6741,7 +6741,7 @@
             "minimum": 0,
             "description": "Tasks that read files (walk, probe) at once. 0 means 4."
           },
-          "MOSS_TASK_CPU_SLOTS": {
+          "KOWNIP_JOBS_CPU_SLOTS": {
             "type": [
               "integer",
               "null"
@@ -6749,7 +6749,7 @@
             "minimum": 0,
             "description": "CPU-heavy tasks at once. 0 picks max(1, CPU cores / 2)."
           },
-          "MOSS_TASK_TMDB_SLOTS": {
+          "KOWNIP_JOBS_TMDB_SLOTS": {
             "type": [
               "integer",
               "null"
@@ -6757,14 +6757,14 @@
             "minimum": 0,
             "description": "Tasks that call the metadata provider at once. 0 means 1."
           },
-          "MOSS_TASK_AGE_AFTER": {
+          "KOWNIP_JOBS_AGE_AFTER": {
             "type": [
               "string",
               "null"
             ],
             "description": "How long a background task may wait before it is ordered like normal work, as a duration such as `6h`."
           },
-          "MOSS_JOB_KEEP": {
+          "KOWNIP_JOBS_KEEP": {
             "type": [
               "integer",
               "null"
@@ -6772,21 +6772,21 @@
             "minimum": 1,
             "description": "Finished jobs kept in the history."
           },
-          "MOSS_JOB_MAX_AGE": {
+          "KOWNIP_JOBS_MAX_AGE": {
             "type": [
               "string",
               "null"
             ],
             "description": "A finished job older than this is deleted with its log, as a duration such as `720h`."
           },
-          "MOSS_JOB_LOG_MAX_AGE": {
+          "KOWNIP_JOBS_LOG_MAX_AGE": {
             "type": [
               "string",
               "null"
             ],
             "description": "Job log lines older than this are deleted, as a duration such as `168h`; never longer than the job age."
           },
-          "MOSS_TMDB_RATE": {
+          "KOWNIP_METADATA_TMDB_RATE": {
             "type": [
               "integer",
               "null"
@@ -6794,7 +6794,7 @@
             "minimum": 1,
             "description": "Requests per second sent to TMDB."
           },
-          "MOSS_TMDB_BURST": {
+          "KOWNIP_METADATA_TMDB_BURST": {
             "type": [
               "integer",
               "null"
@@ -6802,7 +6802,7 @@
             "minimum": 1,
             "description": "Requests that may go to TMDB at once."
           },
-          "MOSS_TMDB_TASK_SHARE": {
+          "KOWNIP_METADATA_TMDB_TASK_SHARE": {
             "type": [
               "integer",
               "null"
@@ -6811,7 +6811,7 @@
             "maximum": 100,
             "description": "Percent of the TMDB rate background lookups may use."
           },
-          "MOSS_LOG_LEVEL": {
+          "KOWNIP_SERVER_LOG_LEVEL": {
             "type": [
               "string",
               "null"
@@ -6824,7 +6824,7 @@
               null
             ]
           },
-          "MOSS_TRANSCODE_MAX_STREAMS": {
+          "KOWNIP_TRANSCODE_MAX_STREAMS": {
             "type": [
               "integer",
               "null"
@@ -6832,7 +6832,7 @@
             "minimum": 0,
             "description": "Playback viewers admitted to transcoding. 0 means unlimited."
           },
-          "MOSS_TRANSCODE_MAX_CONCURRENT": {
+          "KOWNIP_TRANSCODE_MAX_CONCURRENT": {
             "type": [
               "integer",
               "null"
@@ -6840,21 +6840,21 @@
             "minimum": 0,
             "description": "Running ffmpeg processes. 0 means unlimited."
           },
-          "MOSS_PLAYBACK_LINK_TTL": {
+          "KOWNIP_PLAYBACK_LINK_TTL": {
             "type": [
               "string",
               "null"
             ],
             "description": "How long a signed `/video` link stays valid, as a duration such as `6h`. Applies to links issued after the change."
           },
-          "MOSS_SUBTITLE_DEFAULT_LANGUAGE": {
+          "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE": {
             "type": [
               "string",
               "null"
             ],
             "description": "ISO 639-1 language for subtitles when a request names none; `none` for no language."
           },
-          "MOSS_SUBTITLE_DEFAULT_MODE": {
+          "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE": {
             "type": [
               "string",
               "null"
@@ -6868,14 +6868,14 @@
             ],
             "description": "When subtitles show by default. `off`; `forced_only` for forced\nsubtitles in the audio language; `foreign_only` when the audio is not in\nthe subtitle language (no subtitle language means off); `always`.\n"
           },
-          "MOSS_AUDIO_DEFAULT_LANGUAGE": {
+          "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE": {
             "type": [
               "string",
               "null"
             ],
             "description": "ISO 639-1 language for audio when a request names none; `none` for no language."
           },
-          "MOSS_AUDIO_USE_DEFAULT_TRACK": {
+          "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK": {
             "type": [
               "string",
               "null"
@@ -6887,7 +6887,7 @@
             ],
             "description": "When no preferred language matches, take the file's default audio track (`true`) or the first audio track (`false`)."
           },
-          "MOSS_RESUME_MIN_PERCENT": {
+          "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT": {
             "type": [
               "integer",
               "null"
@@ -6896,7 +6896,7 @@
             "maximum": 100,
             "description": "A title resumes only from a saved position at least this percent of its length. 0 resumes any position."
           },
-          "MOSS_RESUME_MAX_PERCENT": {
+          "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT": {
             "type": [
               "integer",
               "null"
@@ -6905,14 +6905,14 @@
             "maximum": 100,
             "description": "A position at or above this percent of the length counts as watched."
           },
-          "MOSS_SERVER_NAME": {
+          "KOWNIP_SERVER_NAME": {
             "type": [
               "string",
               "null"
             ],
             "description": "The name of this server, shown on the admin dashboard. Empty for none."
           },
-          "MOSS_LIBRARY_SCAN_INTERVAL": {
+          "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL": {
             "type": [
               "string",
               "null"
@@ -8790,7 +8790,7 @@
         "properties": {
           "name": {
             "type": "string",
-            "description": "The `MOSS_SERVER_NAME` setting; empty when unset."
+            "description": "The `KOWNIP_SERVER_NAME` setting; empty when unset."
           },
           "version": {
             "type": "string",
@@ -9409,7 +9409,7 @@
             "properties": {
               "name": {
                 "type": "string",
-                "description": "The server name from `MOSS_SERVER_NAME`; empty when none is set."
+                "description": "The server name from `KOWNIP_SERVER_NAME`; empty when none is set."
               },
               "version": {
                 "type": "string",

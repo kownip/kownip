@@ -283,7 +283,7 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   recent titles is `PosterStrip` (use `focusable` for keyboard navigation), and `PosterArt` is the shared
   tile frame also used by Home. A per-browser setting (view, folds, pins) is `useStored`.
 - A one-time tip on an element: `Spotlight` (`components/Spotlight.tsx`). It takes a stable `target` finder, a title and a
-  body, and calls `onClose`; keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
+  body, and calls `onClose` (`mark` also gives the target the keyboard-focus outline); keep the "seen" flag in the caller (see `home/SlashTip.tsx`).
 - Hooks: `useRowSelection` (click, shift range, prune on filter), `useNow` (a ticking clock), `useMagnifier`
   (the scrub lens for any bar of items, see above).
 

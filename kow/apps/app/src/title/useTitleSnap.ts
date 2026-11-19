@@ -1,5 +1,16 @@
 import { useEffect } from 'react'
 
+/** Where the season chips rest: their top edge sits at the section's scroll-margin below the page top. */
+function chipsTop() {
+  const head = document.querySelector<HTMLElement>('.td-lhead')
+  if (!head) return undefined
+  const margin = parseFloat(getComputedStyle(head).scrollMarginTop) || 0
+  return Math.max(0, Math.round(head.getBoundingClientRect().top + scrollY - margin))
+}
+
+/** How long the wheel has to be silent before a jump is over: trackpad momentum can pause this long mid-tail. */
+const QUIET_MS = 160
+
 /**
  * A series page has two rest positions: the very top (the hero) and the season chips just under the bar.
  * CSS scroll-snap alone waits for the scroll to end, which feels slow, so a wheel or trackpad gesture jumps to the
@@ -13,29 +24,29 @@ export function useTitleSnap(enabled: boolean) {
     let dest = 0
     let quiet: ReturnType<typeof setTimeout> | undefined
     let guard: ReturnType<typeof setTimeout> | undefined
+    let lastWheel = 0
 
-    // Where the chips rest: their top edge sits at the section's scroll-margin below the page top.
-    const chipsTop = () => {
-      const head = document.querySelector<HTMLElement>('.td-lhead')
-      if (!head) return undefined
-      const margin = parseFloat(getComputedStyle(head).scrollMarginTop) || 0
-      return Math.max(0, Math.round(head.getBoundingClientRect().top + scrollY - margin))
-    }
     const release = () => { animating = false }
+    // The forced release after a jump waits for the wheel to go quiet, so a long momentum tail is never taken for a new swipe.
+    const settle = () => {
+      if (performance.now() - lastWheel < QUIET_MS) { guard = setTimeout(settle, 100); return }
+      release()
+    }
     const goTo = (top: number) => {
       animating = true
       dest = top
       clearTimeout(guard)
-      guard = setTimeout(release, 900) // never stay locked if the scroll is cut short
+      guard = setTimeout(settle, 900) // never stay locked if the scroll is cut short
       scrollTo({ top, behavior: reduce ? 'auto' : 'smooth' })
     }
 
     const onWheel = (e: WheelEvent) => {
       if (e.ctrlKey || Math.abs(e.deltaY) < Math.abs(e.deltaX)) return
+      lastWheel = performance.now()
       if (animating) { // swallow the rest of the gesture, including trackpad momentum, until it has been quiet
         e.preventDefault()
         clearTimeout(quiet)
-        quiet = setTimeout(() => { if (Math.abs(scrollY - dest) < 2) release() }, 120)
+        quiet = setTimeout(() => { if (Math.abs(scrollY - dest) < 2) release() }, QUIET_MS)
         return
       }
       if (Math.abs(e.deltaY) < 2) return
@@ -51,7 +62,7 @@ export function useTitleSnap(enabled: boolean) {
         goTo(0)
       }
     }
-    const onScroll = () => { if (animating && Math.abs(scrollY - dest) < 2) { clearTimeout(quiet); quiet = setTimeout(release, 120) } }
+    const onScroll = () => { if (animating && Math.abs(scrollY - dest) < 2) { clearTimeout(quiet); quiet = setTimeout(release, QUIET_MS) } }
 
     addEventListener('wheel', onWheel, { passive: false })
     addEventListener('scroll', onScroll, { passive: true })

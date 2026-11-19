@@ -150,3 +150,12 @@ test('General saves and restores keyboard tips across devices', async () => {
   fireEvent.click(toggle)
   await waitFor(() => expect(puts).toContainEqual({ value: { version: 1, scheme: 'ocean', keyboardTipsDisabled: false } }))
 })
+
+test('a link from search opens the tab and points a Spotlight at the named row', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  renderAt('/preferences/player?tab=audio&setting=audio-lang')
+  const spot = await screen.findByRole('dialog', { name: 'Setting: Preferred language' })
+  expect(spot.textContent).toContain('audio language to prefer')
+  expect(document.querySelector('[data-setting="audio-lang"][data-spot-target]')).toBeTruthy()
+  expect(spot.querySelector('.spot-ring')).toBeNull()
+})

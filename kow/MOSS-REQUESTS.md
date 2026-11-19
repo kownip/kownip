@@ -91,10 +91,10 @@ Settings KOW wants as basic rows. All are registry items; none needs a new endpo
 Questions for moss: which of these exist as env keys already, and which need a runtime
 switch rather than a restart (`restart_required` already says).
 
-**Status 2026-11-04:** built in moss (spec 0.28.0, pinned): `MOSS_SERVER_NAME` (writable, shown as
-`server.name` on the admin dashboard only), `MOSS_LIBRARY_SCAN_INTERVAL` (writable: `manual`, `15m`, `1h`,
-`6h`, `24h`; applies when a create request omits `scan_interval_s`), `MOSS_METADATA_LANGUAGE` and
-`MOSS_METADATA_COUNTRY` (env only, read at start, `writable` false). Still open: hardware acceleration,
+**Status 2026-11-04:** built in moss (spec 0.28.0, pinned): `KOWNIP_SERVER_NAME` (writable, shown as
+`server.name` on the admin dashboard only), `KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL` (writable: `manual`, `15m`, `1h`,
+`6h`, `24h`; applies when a create request omits `scan_interval_s`), `KOWNIP_METADATA_LANGUAGE` and
+`KOWNIP_METADATA_COUNTRY` (env only, read at start, `writable` false). Still open: hardware acceleration,
 remote connections, watch folders, scan on startup, download images in advance, purge grace, log
 retention, backup schedule.
 
@@ -190,7 +190,7 @@ saved styles live inside the one `subtitle-style` document; a separate collectio
 Original question, now answered: whether this is a general per-user preferences store (KOW would put
 poster size and other appearance settings there too, and would rather have one generic
 `/me/preferences/{key}` than one endpoint per feature), how it relates to the server-side
-defaults in item 12, and whether burn-in counts toward `MOSS_TRANSCODE_MAX_STREAMS`.
+defaults in item 12, and whether burn-in counts toward `KOWNIP_TRANSCODE_MAX_STREAMS`.
 Depends on user accounts, which are in the spec.
 
 ## Order

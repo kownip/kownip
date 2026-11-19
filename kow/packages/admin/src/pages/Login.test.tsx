@@ -154,7 +154,7 @@ test('a session that ends mid-use drops back to the login page', async () => {
 
 const setupNeeded = () => json(200, { needs_setup: true })
 const fillSetup = async (over: Partial<Record<string, string>> = {}) => {
-  const v = { 'Setup code': 'abc123', Username: 'ada', 'Display name': 'Ada Lovelace', Password: 'correct horse battery', 'Confirm password': 'correct horse battery', ...over }
+  const v = { Username: 'ada', 'Display name': 'Ada Lovelace', Password: 'correct horse battery', 'Confirm password': 'correct horse battery', ...over }
   for (const [label, value] of Object.entries(v)) fireEvent.change(await screen.findByLabelText(label), { target: { value } })
 }
 
@@ -187,18 +187,6 @@ test('setup checks the rules before sending anything', async () => {
   expect(fetchMock.mock.calls.some(([url, init]) => url === '/api/v1/auth/setup' && init?.method === 'POST')).toBe(false)
 })
 
-test('a wrong setup code says so', async () => {
-  moss({
-    'GET /api/v1/auth/me': unauthenticated,
-    'GET /api/v1/auth/setup': setupNeeded,
-    'POST /api/v1/auth/setup': () => json(403, { error: { code: 'invalid_setup_code', message: 'no' } }),
-  })
-  renderAt('/admin/setup')
-  await fillSetup()
-  fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
-  expect(await screen.findByRole('alert')).toHaveTextContent('setup code is wrong')
-})
-
 test('creating the first administrator signs them in', async () => {
   const fetchMock = moss({
     'GET /api/v1/auth/me': unauthenticated,
@@ -210,5 +198,5 @@ test('creating the first administrator signs them in', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Create administrator' }))
   expect(await screen.findByRole('button', { name: 'Account menu' })).toHaveTextContent('AL')
   const post = fetchMock.mock.calls.find(([url, init]) => url === '/api/v1/auth/setup' && init?.method === 'POST')
-  expect(JSON.parse(String(post?.[1]?.body))).toEqual({ setup_code: 'abc123', username: 'ada', display_name: 'Ada Lovelace', password: 'correct horse battery' })
+  expect(JSON.parse(String(post?.[1]?.body))).toEqual({ username: 'ada', display_name: 'Ada Lovelace', password: 'correct horse battery' })
 })

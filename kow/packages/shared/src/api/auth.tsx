@@ -12,7 +12,6 @@ export const login = (username: string, password: string) =>
   request<components['schemas']['LoginResponse']>('/api/v1/auth/login', { method: 'POST', body: { username, password } })
 export const getSetup = () => request<{ needs_setup: boolean }>('/api/v1/auth/setup')
 export interface SetupBody {
-  setup_code: string
   username: string
   display_name: string
   password: string

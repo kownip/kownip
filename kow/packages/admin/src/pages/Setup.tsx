@@ -16,7 +16,6 @@ export function setupProblem(f: { username: string; password: string; confirm: s
 
 export function setupError(err: unknown): string {
   if (err instanceof ApiError) {
-    if (err.code === 'invalid_setup_code') return "That setup code is wrong. It is printed in the server's startup log."
     if (err.code === 'invalid_username') return 'That username is not allowed.'
     if (err.code === 'invalid_password') return 'That password is not allowed.'
   }
@@ -28,7 +27,7 @@ export function Setup() {
   const { state, createAdmin } = useAuth()
   const { loading, needsSetup } = useNeedsSetup()
   const navigate = useNavigate()
-  const [form, setForm] = useState({ setup_code: '', username: '', display_name: '', password: '', confirm: '' })
+  const [form, setForm] = useState({ username: '', display_name: '', password: '', confirm: '' })
   const [error, setError] = useState<string | null>(null)
   const [busy, setBusy] = useState(false)
   const set = (key: keyof typeof form) => (e: { target: { value: string } }) => setForm({ ...form, [key]: e.target.value })
@@ -50,7 +49,7 @@ export function Setup() {
     setBusy(true)
     setError(null)
     try {
-      await createAdmin({ setup_code: form.setup_code.trim(), username, display_name: form.display_name.trim() || username, password: form.password })
+      await createAdmin({ username, display_name: form.display_name.trim() || username, password: form.password })
     } catch (err) {
       if (err instanceof ApiError && err.code === 'already_set_up') {
         navigate('/login', { replace: true })
@@ -64,17 +63,6 @@ export function Setup() {
   return (
     <AuthCard title="Set up KOW" lead="This server has no accounts yet. Create the first administrator.">
       <form className="auth-form" onSubmit={submit}>
-        <AuthField
-          label="Setup code"
-          hint="Printed in the server's startup log."
-          name="setup_code"
-          type="password"
-          autoComplete="off"
-          spellCheck={false}
-          required
-          value={form.setup_code}
-          onChange={set('setup_code')}
-        />
         <AuthField label="Username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={form.username} onChange={set('username')} />
         <AuthField label="Display name" name="display_name" autoComplete="name" value={form.display_name} onChange={set('display_name')} />
         <AuthField label="Password" name="password" type="password" autoComplete="new-password" required value={form.password} onChange={set('password')} hint={`At least ${PASSWORD_MIN} characters.`} />

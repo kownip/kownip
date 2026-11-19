@@ -8,6 +8,7 @@ import { JobsIcon } from './JobsIcon'
 import { LibrariesIcon } from './LibrariesIcon'
 import { LogsIcon } from './LogsIcon'
 import { MoreIcon } from './MoreIcon'
+import { PlayIcon } from './PlayIcon'
 import { PolicyIcon } from './PolicyIcon'
 import { SettingsIcon } from './SettingsIcon'
 import { UsersIcon } from './UsersIcon'
@@ -18,6 +19,7 @@ const NAV_ICONS = {
   inspector: InspectorIcon,
   jobs: JobsIcon,
   policy: PolicyIcon,
+  playback: PlayIcon,
   acquisition: AcquisitionIcon,
   logs: LogsIcon,
   apidocs: ApiDocsIcon,

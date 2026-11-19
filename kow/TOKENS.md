@@ -212,7 +212,7 @@ Components on top:
 - **AuthCard** (`AuthCard.tsx`): the pre-app card (login, admins only). Backdrop, mark, one `Surface` panel; no new tokens. See `PAGES.md`.
 - **Fields** (`Fields.tsx`): `TextInput` (one height, `--well` fill, `--control`
   line), `Segmented` (a short row of exclusive choices in one pill, the chosen one
-  on `--accent` with `--ground` ink), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
+  on `--accent` with `--ground` ink; the optional `labels` map shows other text for a stored value, e.g. `tmdb` as "TMDB"), `Checkbox` (a native checkbox under a drawn 20px box: `--well` with a `--control`
   hairline, `--accent` with a `--ground` tick when on, a dash when mixed; the tick draws in with
   `--dur-base`; pass `label` for a row, or `aria-label` for a bare box in a table or tile), `Switch` (a `role="switch"` button; the track
   is `--well` with a `--control` hairline and turns `--accent` when on, the thumb
@@ -377,8 +377,8 @@ whether the accent stays `#5e6ad2`.
 `Pill` (`neutral|positive|negative|warning|running`, a word with a shape), `FoldToggle` (chevron that
 rotates on `--dur-fast`/`--ease-soft`), `PosterArt` (shared material-tile frame for poster images),
 `PosterStrip` (one scrolling row of poster cells),
-`Spotlight` (a vignette, a ring and a glass `sheet` card with an arrow pointing at one element, for a one-time tip; the
-caller owns whether it shows), `useStored`
+`Spotlight` (a vignette and a glass `sheet` card with an arrow pointing at one element, for a one-time tip; the
+caller owns whether it shows; `mark` gives the target the keyboard-focus outline), `useStored`
 (JSON in `localStorage`), `ShellItem.sub`, and
 the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTableIcon`.
 

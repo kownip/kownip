@@ -4,6 +4,9 @@ import type { ServerSetting, SettingValue } from '../api/client'
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
 export type SettingArea = 'general' | 'libraries' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'maintenance'
 
+/** The areas shown on the Playback page rather than under Settings. */
+export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
+
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'general', title: 'General', about: 'How KOW looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
   { id: 'libraries', title: 'Libraries', about: 'How moss reads and organises your libraries.' },
@@ -14,55 +17,62 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of KOW does not yet recognise.' },
 ]
 
-/** Which tab a moss key is shown in. `MOSS_` is stripped first. An unknown key goes to `maintenance`. */
+/** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
 export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
-  const name = setting.key.replace(/^MOSS_/, '')
-  if (name.startsWith('LIBRARY_')) return 'libraries'
-  if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|SESSION_|AUDIO_|SUBTITLE_|RESUME_)/.test(name)) return 'playback'
-  if (/^TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || /^(TASK_|JOB_)/.test(name)) return 'tasks'
-  if (/^(TMDB_|METADATA_|SEARCH_)/.test(name)) return 'metadata'
-  if (/^(TRANSCODE_|SEGMENT_|FFMPEG_|HWACCEL)/.test(name)) return 'transcoding'
-  if (/^(HTTP_|DATA_|DB_|SIGNING_|WEB_|SERVER_|COOKIE_|SETUP_)/.test(name)) return 'general'
+  const name = setting.key.replace(/^KOWNIP_/, '')
+  if (name.startsWith('LIBRARIES_')) return 'libraries'
+  if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
+  if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
+  if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'
+  if (/^(METADATA_|SEARCH_)/.test(name)) return 'metadata'
+  if (name.startsWith('TRANSCODE_')) return 'transcoding'
+  if (name.startsWith('SERVER_')) return 'general'
   return 'maintenance'
 }
 
 /** Keys shown when the Advanced switch is off. Everything else, including an unknown key, is advanced. */
-export const BASIC_KEYS: ReadonlySet<string> = new Set(['MOSS_TMDB_API_KEY', 'MOSS_TRANSCODE_WORK_DIR', 'MOSS_TRANSCODE_MAX_STREAMS'])
+export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDER', 'KOWNIP_METADATA_TMDB_API_KEY', 'KOWNIP_METADATA_TVDB_API_KEY', 'KOWNIP_TRANSCODE_WORK_DIR', 'KOWNIP_TRANSCODE_MAX_STREAMS'])
 
 /** moss's `advanced` flag wins when it sends one; otherwise a key is advanced unless it is in BASIC_KEYS. */
 export const isAdvanced = (setting: Pick<ServerSetting, 'key' | 'advanced'>): boolean =>
   setting.advanced ?? !BASIC_KEYS.has(setting.key)
 
 const WORDS: Record<string, string> = {
-  TTL: 'TTL', DB: 'database', DSN: 'DSN', HTTP: 'HTTP', TMDB: 'TMDB', API: 'API', FFMPEG: 'FFmpeg',
+  TTL: 'TTL', DB: 'database', DSN: 'DSN', HTTP: 'HTTP', TMDB: 'TMDB', TVDB: 'TVDB', API: 'API', FFMPEG: 'FFmpeg',
   MS: '(ms)', ADDR: 'address', DIR: 'folder', DRIVER: 'driver',
 }
 
+/** The page word at the start of a key, dropped from a label made from the key when the page name adds nothing
+    ("Data Folder", not "Server Data Folder"). `SERVER_NAME` keeps it. */
+const PAGE_WORD = /^(SERVER_(?!NAME$)|ACCOUNTS_|METADATA_(?=T[MV]DB_)|PLAYBACK_(?=AUDIO_|SUBTITLE_|RESUME_))/
+
 /** Settings whose key does not read well as a sentence. Everything else is made from its key. */
 const LABELS: Record<string, string> = {
-  MOSS_TASK_WORKERS: 'Background Workers',
-  MOSS_TASK_DISK_SLOTS: 'Disk Tasks at Once',
-  MOSS_TASK_CPU_SLOTS: 'CPU Tasks at Once',
-  MOSS_TASK_TMDB_SLOTS: 'TMDB Tasks at Once',
-  MOSS_TASK_AGE_AFTER: 'Raise Waiting Background Tasks After',
-  MOSS_JOB_KEEP: 'Finished Jobs Kept',
-  MOSS_JOB_MAX_AGE: 'Keep Finished Jobs For',
-  MOSS_JOB_LOG_MAX_AGE: 'Keep Job Logs For',
-  MOSS_HWACCEL: 'Hardware Encoder',
-  MOSS_HWACCEL_DEVICE: 'Hardware Device',
-  MOSS_HWACCEL_DECODE: 'Hardware Decode',
-  MOSS_HWACCEL_MAX_SESSIONS: 'Hardware Sessions',
-  MOSS_HWACCEL_PREFER: 'Prefer',
-  MOSS_TMDB_RATE: 'TMDB Requests per Second',
-  MOSS_TMDB_BURST: 'TMDB Burst Size',
-  MOSS_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',
+  KOWNIP_METADATA_PROVIDER: 'Metadata Server',
+  KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL: 'Library Scan Interval',
+  KOWNIP_JOBS_WORKERS: 'Background Workers',
+  KOWNIP_JOBS_DISK_SLOTS: 'Disk Tasks at Once',
+  KOWNIP_JOBS_CPU_SLOTS: 'CPU Tasks at Once',
+  KOWNIP_JOBS_TMDB_SLOTS: 'TMDB Tasks at Once',
+  KOWNIP_JOBS_AGE_AFTER: 'Raise Waiting Background Tasks After',
+  KOWNIP_JOBS_KEEP: 'Finished Jobs Kept',
+  KOWNIP_JOBS_MAX_AGE: 'Keep Finished Jobs For',
+  KOWNIP_JOBS_LOG_MAX_AGE: 'Keep Job Logs For',
+  KOWNIP_TRANSCODE_HWACCEL: 'Hardware Encoder',
+  KOWNIP_TRANSCODE_HWACCEL_DEVICE: 'Hardware Device',
+  KOWNIP_TRANSCODE_HWACCEL_DECODE: 'Hardware Decode',
+  KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS: 'Hardware Sessions',
+  KOWNIP_TRANSCODE_HWACCEL_PREFER: 'Prefer',
+  KOWNIP_METADATA_TMDB_RATE: 'TMDB Requests per Second',
+  KOWNIP_METADATA_TMDB_BURST: 'TMDB Burst Size',
+  KOWNIP_METADATA_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',
 }
 
-/** `MOSS_TASK_WORKERS` becomes "Background Workers"; a key without a label is spelled out ("Job log entries"). */
+/** `KOWNIP_JOBS_WORKERS` becomes "Background Workers"; a key without a label is spelled out ("Job log entries"). */
 export function settingLabel(key: string): string {
   const known = LABELS[key]
   if (known) return known
-  return titleCase(key.replace(/^MOSS_/, '').split('_').map((w) => WORDS[w] ?? w.toLowerCase()).join(' '))
+  return titleCase(key.replace(/^KOWNIP_/, '').replace(PAGE_WORD, '').split('_').map((w) => WORDS[w] ?? w.toLowerCase()).join(' '))
 }
 
 const SMALL = new Set(['a', 'an', 'and', 'at', 'for', 'in', 'of', 'on', 'or', 'per', 'the', 'to'])
@@ -95,7 +105,35 @@ export function parseDraft(setting: ServerSetting, draft: string): Parsed {
   return { ok: true, value: text }
 }
 
+/** Text shown for an enum value that reads badly as it is stored. */
+export const OPTION_LABELS: Record<string, Record<string, string>> = {
+  KOWNIP_METADATA_PROVIDER: { tmdb: 'TMDB', tvdb: 'TVDB', hybrid: 'Hybrid' },
+}
+
+/** Where a person gets their own key for a provider. */
+export const KEY_HELP: Record<string, { name: string; href: string }> = {
+  KOWNIP_METADATA_TMDB_API_KEY: { name: 'TMDB', href: 'https://www.themoviedb.org/settings/api' },
+  KOWNIP_METADATA_TVDB_API_KEY: { name: 'TVDB', href: 'https://thetvdb.com/api-information' },
+}
+
+/** Keys moss may ship its own value for: the choice is "use the provided key" or "bring your own". */
+export const PROVIDED_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_TMDB_API_KEY'])
+
+/** Which metadata servers a key belongs to, so a key is only offered when the chosen server (or Hybrid) uses it. */
+export const KEY_SERVERS: Record<string, string> = { KOWNIP_METADATA_TMDB_API_KEY: 'tmdb', KOWNIP_METADATA_TVDB_API_KEY: 'tvdb' }
+
+/** Whether a key row is shown for the chosen server: its own server, or Hybrid, which uses both. An unknown value shows both. */
+export const keyShownFor = (key: string, provider: string): boolean =>
+  provider === 'hybrid' || !(provider in { tmdb: 1, tvdb: 1 }) || KEY_SERVERS[key] === provider
+
+/** A secret's state in words: a key already in the environment or built into moss is "Default", one saved here is "Configured". */
+export function secretState(setting: Pick<ServerSetting, 'set' | 'source'>): { label: string; tone: 'positive' | 'neutral'; title?: string } {
+  if (!setting.set) return { label: 'Not set', tone: 'neutral' }
+  if (setting.source === 'stored') return { label: 'Configured', tone: 'positive' }
+  return { label: 'Default', tone: 'positive', title: setting.source === 'env' ? 'Set in the environment when moss started' : 'The key that comes with moss' }
+}
+
 export const draftOf = (setting: ServerSetting) => String(setting.value ?? '')
 
 /** Where the value in effect comes from, in words. */
-export const SOURCE_LABEL = { stored: '', env: 'From environment', default: '' } as const
+export const SOURCE_LABEL = { file: '', stored: '', env: 'From environment', default: '' } as const

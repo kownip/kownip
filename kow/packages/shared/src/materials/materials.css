@@ -96,6 +96,11 @@
   box-shadow: inset 0 1px 0 var(--mat-control-edge);
 }
 
+/* edge: no glass at all, only the lit edge from the sheen below. For a control that sits on a glass surface, where a glass
+   fill would be glass on glass (the chevron that unfolds a row). It has no fill, blur, line or shadow, so it takes no
+   theme tokens. */
+[data-material="edge"] { border-radius: var(--radius-control); }
+
 /* ---- content ---- */
 
 /* panel: a quiet content panel. The line is an inset ring, and the lit edge is a fading hairline. */
@@ -168,8 +173,8 @@
    reduced motion, and writes the pointer's place inside each lit element to --sheen-x/--sheen-y and
    a 0 or 1 to --sheen-o. The edge is the element's own 1px ring, masked out of a soft spot of light, so
    it brightens only where the pointer is near. Without the flag nothing here paints. */
-:where([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"]) { position: relative; }
-:root[data-sheen] :is([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"])::after {
+:where([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"], [data-material="edge"]) { position: relative; }
+:root[data-sheen] :is([data-material="bar"], [data-material="side-rail"], [data-material="menu"], [data-material="sheet"], [data-material="toast"], [data-material="control"], [data-material="panel"], [data-material="tile"], [data-material="edge"])::after {
   content: "";
   position: absolute;
   inset: 0;

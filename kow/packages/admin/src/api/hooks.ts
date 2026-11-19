@@ -456,7 +456,7 @@ export function usePatchSettings() {
     onSuccess: (settings, patch) => {
       queryClient.setQueryData(['settings'], settings)
       // A hardware setting changes which encoder new streams get, and a new device is probed again.
-      if (Object.keys(patch).some((k) => k.startsWith('MOSS_HWACCEL'))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
+      if (Object.keys(patch).some((k) => k.startsWith('KOWNIP_TRANSCODE_HWACCEL'))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
     },
   })
 }

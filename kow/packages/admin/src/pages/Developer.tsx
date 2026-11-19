@@ -32,10 +32,10 @@ function ApiRows() {
   )
 }
 
-const LOG_KEY = 'MOSS_LOG_LEVEL'
+const LOG_KEY = 'KOWNIP_SERVER_LOG_LEVEL'
 const cap = (word: string) => word.charAt(0).toUpperCase() + word.slice(1)
 
-/** The log level is moss's own setting (`MOSS_LOG_LEVEL`); this is a shortcut to it for when you are chasing a problem. */
+/** The log level is moss's own setting (`KOWNIP_SERVER_LOG_LEVEL`); this is a shortcut to it for when you are chasing a problem. */
 function DiagnosticsRows() {
   const settingsQ = useSettings()
   const patch = usePatchSettings()

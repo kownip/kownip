@@ -16,12 +16,12 @@ interface Place {
   arrow: number
 }
 
-/** A spotlight on one element: the page falls into a soft vignette around it, a thin ring marks it, and a tip-material card
+/** A spotlight on one element: the page falls into a soft vignette around it, and a tip-material card
     beside it says what it is, with an arrow pointing at it. The card sits below the target, or above when there is
     no room. Any key, a click on the dimmed page, or the button calls `onClose` (and focus goes back to where it was); Escape and Enter are swallowed so
     they close only the spotlight, not what is under it. A click inside it is marked `data-spotlight`, so a popover under it does not take it for a click outside. `target` must be stable (a `useCallback`): it finds the
-    element to light, and returns null when there is nothing to light. The caller decides whether it shows. */
-export function Spotlight({ target, label, title, children, action = 'Got it', overlay, showRing = true, animateCard = true, onClose }: { target: () => HTMLElement | null; label: string; title: string; children: ReactNode; action?: string; overlay?: ReactNode; showRing?: boolean; animateCard?: boolean; onClose: () => void }) {
+    element to light, and returns null when there is nothing to light. The caller decides whether it shows. `mark` also gives the target the keyboard-focus outline while the tip shows. */
+export function Spotlight({ target, label, title, children, action = 'Got it', overlay, mark = false, animateCard = true, onClose }: { target: () => HTMLElement | null; label: string; title: string; children: ReactNode; action?: string; overlay?: ReactNode; mark?: boolean; animateCard?: boolean; onClose: () => void }) {
   const [box, setBox] = useState<DOMRect>()
   const [place, setPlace] = useState<Place>()
   const card = useRef<HTMLDivElement>(null)
@@ -42,6 +42,12 @@ export function Spotlight({ target, label, title, children, action = 'Got it', o
     const side = box.bottom + gap + height > window.innerHeight - EDGE && box.top - gap - height > EDGE ? 'above' : 'below'
     setPlace({ left, width, side, top: side === 'below' ? box.bottom + gap : box.top - gap - height, arrow: Math.max(ARROW, Math.min(centre - left, width - ARROW)) })
   }, [box])
+  useEffect(() => {
+    if (!mark) return
+    const el = target()
+    el?.setAttribute('data-spot-target', '')
+    return () => el?.removeAttribute('data-spot-target')
+  }, [mark, target])
   // Closing hands focus back to what had it (the search field, say), so typing carries on where it was.
   useEffect(() => {
     const before = document.activeElement instanceof HTMLElement ? document.activeElement : null
@@ -64,7 +70,6 @@ export function Spotlight({ target, label, title, children, action = 'Got it', o
     <div className="spot" data-spotlight role="dialog" aria-label={label} style={vars}>
       <button type="button" className="spot-dim" tabIndex={-1} aria-label="Close tip" onClick={onClose} />
       {overlay}
-      {showRing && <span className="spot-ring" style={{ left: box.left, top: box.top, width: box.width, height: box.height }} />}
       <div
         ref={card} className="spot-card" data-static={!animateCard || undefined} data-side={place?.side ?? 'below'}
         style={{ left: place?.left, top: place?.top ?? box.bottom + 22, width: place?.width ?? Math.min(CARD, window.innerWidth - EDGE * 2), visibility: place ? undefined : 'hidden', '--arrow': `${place?.arrow ?? ARROW}px` } as CSSProperties}

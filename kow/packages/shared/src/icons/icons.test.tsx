@@ -119,6 +119,7 @@ describe('the glyphs', () => {
       'inspector',
       'jobs',
       'policy',
+      'playback',
       'acquisition',
       'logs',
       'apidocs',

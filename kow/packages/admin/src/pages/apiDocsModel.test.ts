@@ -20,7 +20,7 @@ test('groupOf derives the resource noun from the path', () => {
   expect(groupOf('/api/v1/libraries')).toBe('libraries')
   expect(groupOf('/api/v1/libraries/{id}/movies')).toBe('movies')
   expect(groupOf('/api/v1/series/{id}')).toBe('series')
-  expect(groupOf('/api/v1/seasons/{id}/episodes')).toBe('episodes')
+  expect(groupOf('/api/v1/series/{id}/episodes')).toBe('episodes')
   expect(groupOf('/api/v1/continue-watching')).toBe('continue')
   expect(groupOf('/images/movies/{id}/poster')).toBe('images')
   expect(groupOf('/video/{token}/{path}')).toBe('media')

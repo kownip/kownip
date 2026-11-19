@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { searchCatalog, searchHitPath, type SearchHit } from './search'
+import { searchCatalog, searchHitPath, settingSuggestions, type SearchHit, type SettingArea } from './search'
 import { ApiError } from './request'
 
 let calls: ReturnType<typeof vi.fn>
@@ -55,7 +55,7 @@ test('searchHitPath builds links from kind and ids', () => {
   expect(searchHitPath({ ...base, kind: 'series', id: 's' })).toBe('/title/s')
   expect(searchHitPath({ ...base, kind: 'episode', id: 'e', parent: { id: 's', title: 'S' } })).toBe('/title/s?episode=e')
   expect(searchHitPath({ ...base, kind: 'library', id: 'l' })).toBe('/library/l')
-  expect(searchHitPath({ ...base, kind: 'setting', id: 'user.settings.playback.audio_language' })).toBe('/preferences')
+  expect(searchHitPath({ ...base, kind: 'setting', id: 'user.settings.playback.audio_language' })).toBe('/preferences/player?tab=audio&setting=audio-lang')
   expect(searchHitPath({ ...base, kind: 'person', id: 'x' })).toBeUndefined()
 })
 
@@ -97,4 +97,37 @@ test('posterSrc and discovery links', async () => {
   expect(posterSrc('https://image.tmdb.org/t/p/w185/x.jpg', 'http://moss')).toBe('https://image.tmdb.org/t/p/w185/x.jpg')
   expect(posterSrc(undefined, '')).toBeUndefined()
   expect(searchHitPath({ kind: 'movie', id: 'd', title: 't', subtitle: '', tier: 'other', matched: 'title', discovery: true })).toBe('/discover/d')
+})
+
+test('a settings hit opens its row: a user setting in preferences, a server setting in the admin portal', () => {
+  const base: SearchHit = { kind: 'setting', id: '', title: 'x', subtitle: '', tier: 'other', matched: 'label' }
+  expect(searchHitPath({ ...base, id: 'user.settings.playback.audio_language' })).toBe('/preferences/player?tab=audio&setting=audio-lang')
+  expect(searchHitPath({ ...base, id: 'user.settings.appearance.scheme' })).toBe('/preferences/appearance?tab=theme&setting=accent')
+  expect(searchHitPath({ ...base, id: 'user.settings.unknown.thing' })).toBe('/preferences')
+  expect(searchHitPath({ ...base, id: 'admin.settings.playback.link_ttl' })).toBe('/admin/settings?setting=admin.settings.playback.link_ttl')
+})
+
+const AREAS: SettingArea[] = [
+  { area: 'appearance', keys: [{ id: 'user.settings.appearance.scheme', key: 'scheme', label: 'Colour scheme', scope: 'user' }] },
+  {
+    area: 'playback',
+    keys: [
+      { id: 'admin.settings.playback.link_ttl', key: 'link_ttl', label: 'Playback link lifetime', scope: 'admin' },
+      { id: 'user.settings.playback.audio_language', key: 'audio_language', label: 'Default audio language', scope: 'user' },
+    ],
+  },
+  { area: 'server', keys: [{ id: 'admin.settings.server.log_level', key: 'log_level', label: 'Log level', scope: 'admin' }] },
+]
+
+test('settingSuggestions completes areas and keys in the dotted form', () => {
+  expect(settingSuggestions(AREAS, 'playback')).toEqual([])
+  expect(settingSuggestions(AREAS, '.')).toEqual(['appearance.', 'playback.', 'server.'])
+  expect(settingSuggestions(AREAS, 'admin.')).toEqual(['admin.playback.', 'admin.server.'])
+  expect(settingSuggestions(AREAS, 'user.')).toEqual(['user.appearance.', 'user.playback.'])
+  expect(settingSuggestions(AREAS, 'user.pl')).toEqual(['user.playback.'])
+  expect(settingSuggestions(AREAS, 'playback.')).toEqual(['playback.link_ttl', 'playback.audio_language'])
+  expect(settingSuggestions(AREAS, 'playback.aud')).toEqual(['playback.audio_language'])
+  expect(settingSuggestions(AREAS, 'admin.playback.')).toEqual(['admin.playback.link_ttl'])
+  expect(settingSuggestions(AREAS, 'nothing.x')).toEqual([])
+  expect(settingSuggestions(AREAS, '.', 2)).toHaveLength(2)
 })

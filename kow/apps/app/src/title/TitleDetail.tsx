@@ -13,7 +13,7 @@ import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { usePlay } from '../player/context'
 import { TITLE_ART, arrivedByCard, closeTitle, toggleTitleHero } from './transition'
-import { loadContinue, loadEpisode, loadEpisodes, loadLibrary, loadMore, loadSeriesProgress } from './api'
+import { loadContinue, loadEpisode, loadLibrary, loadMore, loadSeriesEpisodes, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
 import { audioChoices, needsTranscode, specLine, subtitleChoices, videoLabel, type SubtitleChoice } from './specs'
@@ -22,8 +22,12 @@ import './TitleDetail.css'
 
 type Movie = components['schemas']['Movie']
 type Series = components['schemas']['Series']
-type Season = components['schemas']['Season']
-type EpisodeListItem = components['schemas']['EpisodeListItem'] & { files?: VideoFile[] }
+/** A season chip: the number is its key, since a season only the guide lists has no id. */
+type Season = { number: number; title: string }
+type EpisodeListItem = components['schemas']['SeriesEpisodeItem']
+/** An episode the server holds: only these have an id to play, mark watched or ask about. */
+type OwnedEpisode = EpisodeListItem & { id: string }
+const isOwned = (e: EpisodeListItem): e is OwnedEpisode => e.availability === 'available' && !!e.id
 type Episode = components['schemas']['Episode']
 type VideoFile = components['schemas']['VideoFile']
 
@@ -31,7 +35,7 @@ type VideoFile = components['schemas']['VideoFile']
 export type LoadedTitle = ({ kind: 'movie'; movie: Movie } | { kind: 'series'; series: Series }) & { art?: string }
 
 type Play = (itemId: string, from: number, label: string, sub?: string, onNavigate?: () => void) => void
-let returningEpisode: { seriesId: string; seasonId: string; episodeId: string } | undefined
+let returningEpisode: { seriesId: string; season: number; episodeId: string } | undefined
 
 /* ---- small helpers ---- */
 
@@ -200,7 +204,7 @@ function FileInfo({ episodeId, files, label, onClose }: { episodeId: string; fil
 /* ---- the episode list ---- */
 
 function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggleDescription, onSelect, onFocus, play, onInfo, rememberReturn }: {
-  ep: EpisodeListItem; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
+  ep: OwnedEpisode; progress: Progress | null | undefined; /** The series and the episode's place in it, for the player's loading screen. */ eyebrow: string; selected: boolean; onSelect: (ev: { currentTarget: Element }) => void; play: Play
   descriptionOpen: boolean; onToggleDescription: () => void
   onInfo: () => void; onFocus: () => void; rememberReturn: () => void
 }) {
@@ -212,8 +216,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
     onToggleDescription()
   }
   const toggleWatched = useWatchedToggle()
-  const detail = useEpisode(ep.id, selected && ep.files === undefined)
-  const file = mainFile(ep.files ?? detail.data?.files)
+  const file = mainFile(ep.files)
   const client = useQueryClient()
   const saved = useQuery({ queryKey: ['item-subtitle', ep.id], queryFn: () => loadSubtitle(ep.id), enabled: selected, retry: false })
   const savedPick = saved.data && ('off' in saved.data.pick || saved.data.fileId === file?.id) ? saved.data.pick : undefined
@@ -284,40 +287,67 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
   )
 }
 
+/** An episode the server does not hold, from the provider's guide: greyed, with nothing to play, but selectable like
+    the others so its description and status can be read. */
+function MissingRow({ ep, selected, onSelect, onFocus }: { ep: EpisodeListItem; selected: boolean; onSelect: () => void; onFocus: () => void }) {
+  const aired = airDate(ep.air_date)
+  const status = ep.availability === 'unaired' ? (aired ? `Airs ${aired}` : 'Not aired yet') : 'Not downloaded'
+  const key = `${ep.season_number}-${ep.number}`
+  return (
+    <li id={`episode-${key}`} className={`td-ep is-missing${selected ? ' is-sel' : ''}`} data-ep={key}>
+      <span className="td-n">{ep.number}</span>
+      {/* eslint-disable-next-line jsx-a11y/click-events-have-key-events, jsx-a11y/no-static-element-interactions -- the title button beside it is the keyboard way to select */}
+      <div className="td-th" data-material="tile" style={{ background: art(`${ep.season_number}-${ep.number}`, posterSrc(ep.thumb_url, getConfig().apiBase)) }} onClick={onSelect} />
+      <div className="td-txt">
+        <button type="button" className="td-pick" aria-expanded={selected} onClick={onSelect} onFocus={onFocus}>
+          {aired && <span className="td-eyebrow">{ep.availability === 'unaired' ? 'Airs' : 'Aired'} {aired}</span>}
+          <b>{ep.title || `Episode ${ep.number}`}</b>
+          {ep.overview && <span className="td-d">{ep.overview}</span>}
+        </button>
+        <div className="td-more" inert={!selected}>
+          <div className="td-more-in"><p className="td-specs">{status}</p></div>
+        </div>
+      </div>
+      <span className="td-m">{status}</span>
+      <span aria-hidden="true" />
+    </li>
+  )
+}
+
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
 function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport }: {
   series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play
-  onCurrent: (ep: EpisodeListItem, season: Season) => void; focus?: Episode
+  onCurrent: (ep: OwnedEpisode, season: Season) => void; focus?: Episode
   /** Scroll the page down to the episode once the list is ready (arriving from Continue watching or an episode link). */
   reveal?: boolean
   fillViewport: boolean
 }) {
-  const seasons = [...series.seasons].sort((a, b) => a.number - b.number)
+  const guide = useQuery({ queryKey: ['series-episodes', series.id], retry: false, queryFn: () => loadSeriesEpisodes(series.id) })
+  // Until the guide arrives the chips come from the seasons the series itself lists; specials go last, as moss orders them.
+  const seasons: Season[] = guide.data?.seasons ?? [...series.seasons].sort((a, b) => (a.number || Infinity) - (b.number || Infinity))
   const resume = useQuery({
     queryKey: ['continue-watching', series.id], retry: false,
     queryFn: () => loadContinue(series.id),
   })
-  const resumeSeason = resume.data?.items.find((i) => i.next_episode?.series_id === series.id)?.next_episode?.season_id
-  const [chosen, setChosen] = useState<string | undefined>(() => returningEpisode?.seriesId === series.id ? returningEpisode.seasonId : undefined)
+  const numberOf = (seasonId: string | undefined) => series.seasons.find((s) => s.id === seasonId)?.number
+  const resumeSeason = numberOf(resume.data?.items.find((i) => i.next_episode?.series_id === series.id)?.next_episode?.season_id)
+  const [chosen, setChosen] = useState<number | undefined>(() => returningEpisode?.seriesId === series.id ? returningEpisode.season : undefined)
   const [seasonDirection, setSeasonDirection] = useState<-1 | 0 | 1>(0)
-  const season = seasons.find((s) => s.id === (chosen ?? focus?.season_id ?? resumeSeason)) ?? seasons.find((s) => s.number > 0) ?? seasons[0]
-  const eps = useQuery({
-    queryKey: ['episodes', season?.id], enabled: !!season, retry: false,
-    queryFn: () => loadEpisodes(season!.id),
-  })
-  const items = eps.data?.items ?? []
-  const settled = !!eps.data && !progressPending
-  // The episode to watch: one part way through, else the first not yet watched, else the first.
+  const season = seasons.find((s) => s.number === (chosen ?? numberOf(focus?.season_id) ?? resumeSeason)) ?? seasons.find((s) => s.number > 0) ?? seasons[0]
+  const items = (guide.data?.items ?? []).filter((e) => e.season_number === season?.number)
+  const settled = !!guide.data && !progressPending
+  // The episode to watch: one part way through, else the first not yet watched, else the first. One the server lacks cannot be it.
   const byId = progress
-  const current = items.find((e) => isPartial(byId.get(e.id))) ?? items.find((e) => !byId.get(e.id)?.watched) ?? items[0]
-  const [picked, setPicked] = useState<{ season?: string; id: string }>()
+  const there = items.filter(isOwned)
+  const current = there.find((e) => isPartial(byId.get(e.id))) ?? there.find((e) => !byId.get(e.id)?.watched) ?? there[0]
+  const [picked, setPicked] = useState<{ season?: number; id: string }>()
   const [expandedDescription, setExpandedDescription] = useState<string>()
-  const selectedId = picked && picked.season === season?.id ? picked.id : (focus?.season_id === season?.id ? focus?.id : undefined) ?? current?.id
-  const [info, setInfo] = useState<EpisodeListItem>()
+  const selectedId = picked && picked.season === season?.number ? picked.id : (numberOf(focus?.season_id) === season?.number ? focus?.id : undefined) ?? current?.id
+  const [info, setInfo] = useState<OwnedEpisode>()
   const scroller = useRef<HTMLUListElement>(null)
   const stopFollowing = useRef<() => void>(() => {})
-  const placed = useRef<string | undefined>(undefined)
+  const placed = useRef<number | undefined>(undefined)
   const revealed = useRef(false)
   // Switching season empties the list until the new episodes arrive; holding its last height keeps the page from
   // getting shorter, which would pull the scroll position up.
@@ -381,7 +411,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
     if (!season) return
     stopFollowing.current()
     if (id !== selectedId) setExpandedDescription(undefined)
-    setPicked({ season: season.id, id })
+    setPicked({ season: season.number, id })
     const row = [...(scroller.current?.querySelectorAll<HTMLElement>('[data-ep]') ?? [])].find((item) => item.dataset.ep === id)
     row?.querySelector<HTMLElement>('.td-pick')?.focus({ preventScroll: true })
   }
@@ -391,7 +421,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
   useLayoutEffect(() => {
     const el = scroller.current
     if (!el || !settled) return
-    if (returningEpisode?.seriesId === series.id && returningEpisode.seasonId === season?.id) {
+    if (returningEpisode?.seriesId === series.id && returningEpisode.season === season?.number) {
       const row = [...el.querySelectorAll<HTMLElement>('[data-ep]')].find((item) => item.dataset.ep === returningEpisode?.episodeId)
       const pick = row?.querySelector<HTMLElement>('.td-pick')
       if (pick) {
@@ -407,8 +437,8 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
       }
     }
     const row = selectedId ? el.querySelector<HTMLElement>(`[data-ep="${selectedId}"]`) : null
-    if (placed.current !== season?.id) { // once per season: the row to watch sits near the top, with the episode before it showing above
-      placed.current = season?.id
+    if (placed.current !== season?.number) { // once per season: the row to watch sits near the top, with the episode before it showing above
+      placed.current = season?.number
       const before = row?.previousElementSibling
       const top = before instanceof HTMLElement ? before.offsetTop : row?.offsetTop
       el.scrollTop = !before || top === undefined ? 0 : Math.max(0, top - 12)
@@ -427,7 +457,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(set)
     watch?.observe(el)
     return () => { watch?.disconnect(); el.removeEventListener('scroll', set) }
-  }, [settled, season?.id, selectedId, reveal, series.id])
+  }, [settled, season?.number, selectedId, reveal, series.id])
 
   if (!season) return null
   return (
@@ -435,16 +465,16 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
       <div className="td-lhead">
         <div className="td-chips" role="group" aria-label="Season">
           {seasons.map((s) => (
-            <button key={s.id} type="button" className="td-chip quiet" data-material="control" aria-pressed={s.id === season.id} onClick={() => { if (s.id !== season.id) { setHeld(scroller.current?.offsetHeight ?? 0); setSeasonDirection(s.number < season.number ? -1 : 1); setChosen(s.id) } }}>{seasonName(s)}</button>
+            <button key={s.number} type="button" className="td-chip quiet" data-material="control" aria-pressed={s.number === season.number} onClick={() => { if (s.number !== season.number) { setHeld(scroller.current?.offsetHeight ?? 0); setSeasonDirection(s.number < season.number ? -1 : 1); setChosen(s.number) } }}>{seasonName(s)}</button>
           ))}
         </div>
         <span className="td-count">{items.length} {items.length === 1 ? 'episode' : 'episodes'}</span>
       </div>
-      {eps.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
-      <ul key={season.id} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
-        {items.map((e) => (
+      {guide.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
+      <ul key={season.number} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
+        {items.map((e) => !isOwned(e) ? <MissingRow key={`${e.season_number}-${e.number}`} ep={e} selected={`${e.season_number}-${e.number}` === selectedId} onSelect={() => select(`${e.season_number}-${e.number}`)} onFocus={() => { stopFollowing.current(); if (`${e.season_number}-${e.number}` !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.number, id: `${e.season_number}-${e.number}` }); if (isKeyboardInput()) followFocused() }} /> : (
           <EpisodeRow key={e.id} ep={e} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} descriptionOpen={e.id === selectedId && e.id === expandedDescription} onToggleDescription={() => setExpandedDescription((id) => id === e.id ? undefined : e.id)} play={play}
-            onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.id, id: e.id }); if (isKeyboardInput()) followFocused() }} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, seasonId: season.id, episodeId: e.id } }} />
+            onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.number, id: e.id }); if (isKeyboardInput()) followFocused() }} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, season: season.number, episodeId: e.id } }} />
         ))}
       </ul>
       {info && <FileInfo episodeId={info.id} files={info.files} label={`${seasonName(season)} · ${info.number}. ${info.title}`} onClose={() => setInfo(undefined)} />}
@@ -678,8 +708,8 @@ export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; sta
   }, [navigate])
 
   // The hero's action follows the episode to watch in the season the page opened on, and stays there.
-  const [hero, setHero] = useState<{ ep: EpisodeListItem; season: Season }>()
-  const onCurrent = useCallback((ep: EpisodeListItem, season: Season) => setHero((h) => h ?? { ep, season }), [])
+  const [hero, setHero] = useState<{ ep: OwnedEpisode; season: Season }>()
+  const onCurrent = useCallback((ep: OwnedEpisode, season: Season) => setHero((h) => h ?? { ep, season }), [])
   const itemId = title.kind === 'movie' ? title.movie.id : hero?.ep.id
   const movieProgress = useProgress(title.kind === 'movie' ? itemId : undefined).data
   const seriesProgress = useQuery({ queryKey: ['series-progress', title.kind === 'series' ? title.series.id : undefined], queryFn: () => loadSeriesProgress(info.id), enabled: title.kind === 'series', retry: false })
