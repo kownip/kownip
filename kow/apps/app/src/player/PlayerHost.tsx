@@ -284,6 +284,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   // loaded one until the new one is ready, then picks up where it was. `applied` is what the loaded stream was asked for (null
   // while none is), `handoff` is where to resume. A new subtitle track alone only swaps the subtitle: the stream plays on.
   const [quality, setQuality] = useState<Quality>('original')
+  const [noOriginal, setNoOriginal] = useState(false) // moss declined the file as it is, so only converted streams are offered
   const [pick, setPick] = useState<SubtitlePick | undefined>(session.subtitle) // the viewer's pick; until there is one, their saved settings decide
   const [sessionSubtitle, setSessionSubtitle] = useState(session.subtitle)
   if (session.subtitle !== sessionSubtitle) {
@@ -328,6 +329,11 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const videoWhy = stream?.reason === 'quality' ? 'lower quality chosen' : stream?.reason === 'burn_subtitle' ? 'subtitles burned in' : stream?.reason === 'codec_unsupported' && !fits(videoCodec, PROFILE.video_codecs) ? `${videoCodec!.toUpperCase()} isn't supported` : undefined
   const audioWhy = stream?.reason === 'codec_unsupported' && !fits(audioCodec, PROFILE.audio_codecs) ? `${audioCodec!.toUpperCase()} isn't supported` : undefined
   const videoNote = trackNote(stream, 'video', videoWhy)
+  // A file this client cannot decode as it is has no Original to offer: moss converts it whatever the quality, so the menu starts at the presets.
+  const originalBlocked = noOriginal || stream?.reason === 'codec_unsupported' || !fits(videoCodec, PROFILE.video_codecs) || !fits(audioCodec, PROFILE.audio_codecs)
+  const qualities = originalBlocked ? QUALITIES.filter((q) => q.id !== 'original') : QUALITIES
+  // The stream moss converted without a preset is the top one on offer, so that is the entry the menu shows as playing.
+  const shownQuality = originalBlocked && quality === 'original' ? qualities[0]?.id : quality
   const audioNote = trackNote(stream, 'audio', audioWhy)
   const [muted, setMuted] = useState(false)
   const [volume, setVolume] = useState(1) // the video's own volume, kept in step by its volumechange event
@@ -388,8 +394,16 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
         if (!live) return
         if (!was) {
           const code = err instanceof ApiError ? err.code : undefined
+          // Moss declined the file as it is: start a converted stream instead, and stop offering Original. If that is declined too, the
+          // error below says why.
+          if (code === 'cannot_play' && quality === 'original') {
+            setNoOriginal(true)
+            setQuality('1080p')
+            return
+          }
           setFailed({ message: code === 'probe_failed' ? 'Failed to probe this file. Try again.'
             : code === 'probe_timeout' ? 'Probing this file is taking too long. Try again in a moment.'
+            : err instanceof ApiError && code === 'cannot_play' ? err.message
             : "The server didn't start the stream. Check that it is reachable." })
           return
         }
@@ -542,7 +556,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
     onStop()
   }
   const pickQuality = (q: Quality) => {
-    if (q === quality) return
+    if (q === quality || q === shownQuality) return
     setQuality(q)
   }
   const pickSub = (c: { number: number; language?: string; picture: boolean } | 'off') => {
@@ -712,7 +726,7 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
               <span className="pl-sp" />
               {cast.can && <Btn label="Cast to a screen" onClick={cast.open}><CastIcon /></Btn>}
               <Menu label="Video quality" triggerLabel="Video quality" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
-                items={[{ group: 'Video quality' }, ...QUALITIES.map((q) => ({ label: q.label, checked: q.id === quality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
+                items={[{ group: 'Video quality' }, ...qualities.map((q) => ({ label: q.label, checked: q.id === shownQuality, onSelect: () => pickQuality(q.id) }))]} footer={videoNote}><QualityIcon /></Menu>
               {audios.length > 1 && (
                 <Menu label="Audio" triggerLabel="Audio" triggerClassName="kow-glass kow-glass--control pl-btn" triggerMaterial="control" selection="single" container={root} allowOutsideClick focusSelectedOnKeyboardOpen onOpenChange={(o) => { menuUp.current = o; wake() }}
                   items={[{ group: 'Audio' }, { label: 'Use series or account default', onSelect: useDefaultAudio }, 'separator', ...audios.map((a) => ({ label: a.label, checked: a.number === activeAudio, onSelect: () => pickAudio(a) }))]} footer={audioNote}><AudioIcon /></Menu>
