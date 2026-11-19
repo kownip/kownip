@@ -104,7 +104,10 @@ export function useRecentTitles(libraryId: string, limit: number, enabled = true
     enabled,
     staleTime: 60_000,
     queryFn: () => request<TitlePage>(`/api/v1/libraries/${encodeURIComponent(libraryId)}/titles?sort=added_desc&limit=${limit}`),
-    select: (page): PosterItem[] => page.items.map((t) => ({ id: t.id, title: t.title, detail: t.year ? String(t.year) : undefined, posterUrl: t.poster_url, href: `/title/${t.id}` })),
+    select: (page): PosterItem[] => page.items.map((t) => ({
+      id: t.id, title: t.title, detail: t.year ? String(t.year) : undefined, posterUrl: t.poster_url, href: `/title/${t.id}`,
+      state: t.kind === 'series' ? { collapseHero: true } : undefined,
+    })),
   })
 }
 

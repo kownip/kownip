@@ -90,6 +90,7 @@
 .kow-select:disabled:hover { background: none; }
 .kow-select-k { color: var(--muted); }
 .kow-select-v { max-width: 22ch; overflow: hidden; text-overflow: ellipsis; font-weight: 500; }
+.kow-select-icon { display: none; }
 .kow-select svg { width: 16px; height: 16px; color: var(--muted); rotate: 90deg; }
 /* A box means you can choose. With one value there is nothing to choose, so it is plain text with no box. */
 .kow-select.is-static { padding: 0 8px; border-color: transparent; background: none; cursor: default; }

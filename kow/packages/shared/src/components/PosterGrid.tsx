@@ -15,6 +15,8 @@ export interface PosterItem {
   flag?: string
   /** An in-app path the card opens. Strips only; the grid's cards are not links yet. */
   href?: string
+  /** Router state handed to the page the card opens. */
+  state?: unknown
 }
 
 /** A poster, or the title's first letter when there is none or it fails to load: moss serves art only after a
@@ -66,7 +68,7 @@ export function PosterStrip({ items, label, end, focusable = false }: { items: P
           </>
         )
         return item.href
-          ? <li key={item.id} className="poster-card"><Link to={item.href} className="poster-link">{body}</Link></li>
+          ? <li key={item.id} className="poster-card"><Link to={item.href} state={item.state} className="poster-link">{body}</Link></li>
           // eslint-disable-next-line jsx-a11y/no-noninteractive-tabindex -- a card without a page is still reachable by keyboard
           : <li key={item.id} className="poster-card" tabIndex={focusable ? 0 : undefined} aria-label={focusable ? item.title : undefined}>{body}</li>
       })}

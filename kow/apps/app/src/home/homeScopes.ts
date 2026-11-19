@@ -40,7 +40,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
     }
     canvas?.addEventListener('scroll', scrollAwayFromHero, { passive: true })
     // The last navigable item the pointer moved over: keyboard navigation starts there while the pointer is recent.
-    const hoverable = '.hm-open, .hm-card--all, .td-pick, .td-chip, .hero-actions button, .hm-bar a[href], .hm-bar button, .hero'
+    const hoverable = '.hm-open, .hm-card--all, .td-pick, .td-chip, .td-hero-toggle, .hero-actions button, .hm-bar a[href], .hm-bar button, .hero'
     const hoverFresh = 3000
     let hover: { el: HTMLElement; at: number } | null = null
     const pointerOver = (e: PointerEvent) => {
@@ -67,10 +67,10 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
       const fromPointer = pointerMode && active instanceof HTMLElement && root.contains(active) && (!titlePage || active.matches('.hero')) && !active.matches('input, textarea, select, [contenteditable="true"]')
       if ((active !== document.body && !fromPointer) || document.querySelector('dialog[open], [role="dialog"], .pl[data-mode="full"]') || (active instanceof Element && active.closest('[role="menu"], [aria-haspopup="menu"][aria-expanded="true"]'))) return
       const hoveredTarget = hovered()
-      const titleHeroTarget = () => root.querySelector<HTMLElement>('.hero-stop') ?? root.querySelector<HTMLElement>('.hero-actions button')
+      const titleStart = () => root.querySelector<HTMLElement>('.hero-actions button') ?? root.querySelector<HTMLElement>('.td-hero-toggle')
       const target = titlePage && (hoveredTarget?.matches('.hero') || (fromPointer && active.matches('.hero')))
-        ? titleHeroTarget()
-        : hoveredTarget ?? (titlePage ? root.querySelector<HTMLElement>('.hero-actions button') : skipHero ? root.querySelector<HTMLElement>('.hero-actions button, .hm-row .hm-open, .hm-row .hm-card--all') : root.querySelector<HTMLElement>('.hero'))
+        ? root.querySelector<HTMLElement>('.hero-stop') ?? titleStart()
+        : hoveredTarget ?? (titlePage ? titleStart() : skipHero ? root.querySelector<HTMLElement>('.hero-actions button, .hm-row .hm-open, .hm-row .hm-card--all') : root.querySelector<HTMLElement>('.hero'))
       if (!target) return
       e.preventDefault()
       e.stopPropagation()
@@ -88,7 +88,17 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
       const hero = root.querySelector<HTMLElement>('.hero')
       const rows = Array.from(root.querySelectorAll('.hm-row')).map((row) => focusables(row, '.hm-open, .hm-card--all')).filter((row) => row.length)
       const episodes = focusables(root, '.td-pick')
-      const scopes = [bar ? focusables(bar, 'a[href], button') : [], hero && !skipHero && !root.classList.contains('td') ? [hero] : [], root.classList.contains('td') ? focusables(root, '.td-back') : [], root.classList.contains('td') ? focusables(root, '.hero-stop').filter((el) => getComputedStyle(el).display !== 'none') : [], hero ? focusables(hero, '.hero-actions button') : [], focusables(root, '.td-chip'), episodes, rows.flat()].filter((scope) => scope.length)
+      const titlePage = root.classList.contains('td')
+      const scopes = [
+        bar ? focusables(bar, 'a[href], button') : [],
+        hero && !skipHero && !titlePage ? [hero] : [],
+        titlePage ? focusables(root, '.td-back, .td-hero-summary .td-hero-toggle') : [],
+        titlePage ? focusables(root, '.hero-stop').filter((el) => getComputedStyle(el).display !== 'none') : [],
+        hero ? focusables(hero, '.hero-actions button') : [],
+        focusables(root, '.td-chip'),
+        episodes,
+        rows.flat(),
+      ].filter((scope) => scope.length)
       let s = scopes.findIndex((scope) => scope.includes(at))
       const episodeRow = at.closest('.td-ep')
       if (s < 0 && episodeRow) s = scopes.findIndex((scope) => scope === episodes)
@@ -115,7 +125,7 @@ export function useHomeScopes(ref: RefObject<HTMLElement | null>, skipHero = fal
         const enteringRows = rows.some((row) => row.includes(target))
         go(target, !enteringRows && !target.matches('.td-chip'))
         if (enteringRows) target.scrollIntoView?.({ behavior: 'smooth', block: 'center', inline: 'nearest' })
-        if (target === hero || (backwards && target.closest('.hero-actions, .td-back, .hm-bar'))) window.scrollTo({ top: 0, behavior: 'smooth' })
+        if (target === hero || (backwards && target.closest('.hero-actions, .td-back, .td-hero-toggle, .hm-bar'))) window.scrollTo({ top: 0, behavior: 'smooth' })
         return
       }
       if (at === hero && (e.key === 'Enter' || e.key === ' ')) {

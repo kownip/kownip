@@ -26,7 +26,7 @@ function TitleCard({ t }: { t: TitleListItem }) {
   const art = t.poster_url ? posterSrc(t.poster_url, getConfig().apiBase) : undefined
   const style = art ? { backgroundImage: `url("${art}")`, backgroundSize: 'cover' } : undefined
   return (
-    <Link to={`/title/${t.id}`} className="lp-card" data-letter={letterOf(t.title)}>
+    <Link to={`/title/${t.id}`} state={t.kind === 'series' ? { collapseHero: true } : undefined} className="lp-card" data-letter={letterOf(t.title)}>
       <span className="lp-art" data-material="tile" style={{ ...tint(t.title), ...style }}>
         {!art && <span className="lp-ph"><b>{t.title}</b>{t.year ? <small>{t.year}</small> : null}</span>}
       </span>

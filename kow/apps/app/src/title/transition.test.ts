@@ -1,6 +1,6 @@
 import { afterEach, expect, test, vi } from 'vitest'
 import type { NavigateFunction } from 'react-router'
-import { TITLE_ART, arrivedByCard, closeTitle, openTitle, restoreCardFocus } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle, openTitle, restoreCardFocus, toggleTitleHero } from './transition'
 
 afterEach(() => { vi.restoreAllMocks(); vi.unstubAllGlobals(); document.documentElement.removeAttribute('data-opening') })
 
@@ -45,9 +45,32 @@ test('reduced motion opens immediately without a view transition', () => {
     expect(transition).not.toHaveBeenCalled()
     expect(arrivedByCard()).toBe(false)
     expect(document.documentElement).not.toHaveAttribute('data-opening')
+    const toggle = vi.fn()
+    toggleTitleHero(toggle, true)
+    expect(toggle).toHaveBeenCalledOnce()
+    expect(transition).not.toHaveBeenCalled()
+    expect(document.documentElement).not.toHaveAttribute('data-title-folding')
   } finally {
     Reflect.deleteProperty(document, 'startViewTransition')
   }
+})
+
+test('a hero fold scopes the view transition until it finishes', async () => {
+  let finish!: () => void
+  const finished = new Promise<void>((resolve) => { finish = resolve })
+  const transition = vi.fn((update: () => void) => { update(); return { finished } })
+  Object.defineProperty(document, 'startViewTransition', { configurable: true, value: transition })
+  try {
+    const toggle = vi.fn()
+    toggleTitleHero(toggle, true)
+    expect(toggle).toHaveBeenCalledOnce()
+    expect(document.documentElement).toHaveAttribute('data-title-folding')
+  } finally {
+    finish()
+    await finished
+    Reflect.deleteProperty(document, 'startViewTransition')
+  }
+  expect(document.documentElement).not.toHaveAttribute('data-title-folding')
 })
 
 test('Back includes the hero in the page fade and preserves card focus', () => {

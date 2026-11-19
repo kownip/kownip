@@ -1,5 +1,5 @@
 import { useQuery, useQueryClient } from '@tanstack/react-query'
-import { Select, request, useToast } from '@kow/shared'
+import { AudioIcon, Select, SubtitlesIcon, request, useToast } from '@kow/shared'
 import { demoFile, isDemo } from './demo'
 
 type SeriesLanguagesDoc = { version: 1; audioLanguage?: string; subtitleLanguage?: string }
@@ -46,7 +46,9 @@ export function SeriesLanguages({ id }: { id: string }) {
     const loading = doc.isPending || inventory.isPending
     const failed = doc.isError || inventory.isError
     const rest = available.filter((code) => code !== 'en').map((code) => ({ code, name: label(code) })).sort((a, b) => a.name.localeCompare(b.name))
-    return <Select name={name} className="hero-sel td-series-language" menuClassName="td-series-language-menu" glass value={loading ? 'Loading…' : failed ? 'Unavailable' : `${label(selected)}${missing ? ' (unavailable)' : ''}`} items={loading || failed ? [] : [
+    return <Select name={name} className="hero-sel td-series-language" menuClassName="td-series-language-menu" glass
+      compactIcon={field === 'audioLanguage' ? <AudioIcon /> : <SubtitlesIcon />}
+      value={loading ? 'Loading…' : failed ? 'Unavailable' : `${label(selected)}${missing ? ' (unavailable)' : ''}`} items={loading || failed ? [] : [
       { label: 'Use account default', checked: !selected, onSelect: () => save(field) },
       ...(missing ? [{ label: `${label(selected)} (unavailable)`, checked: true, onSelect: () => {} }] : []),
       ...(available.includes('en') ? [{ label: 'English', checked: selected === 'en', onSelect: () => save(field, 'en') }] : []),
@@ -54,5 +56,5 @@ export function SeriesLanguages({ id }: { id: string }) {
       ...rest.map(({ code, name: language }) => ({ label: language, checked: selected === code, onSelect: () => save(field, code) })),
     ]} />
   }
-  return <>{selector('Default audio language', 'audioLanguage')}{selector('Default subtitle language', 'subtitleLanguage')}</>
+  return <div className="td-series-languages">{selector('Default audio language', 'audioLanguage')}{selector('Default subtitle language', 'subtitleLanguage')}</div>
 }

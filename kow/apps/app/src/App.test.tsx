@@ -21,7 +21,7 @@ function moss(routes: Record<string, () => Response>) {
   )
 }
 
-function renderAt(path: string, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
+function renderAt(path: string | { pathname: string; state: unknown }, client = new QueryClient({ defaultOptions: { queries: { retry: false } } })) {
   return render(
     <QueryClientProvider client={client}>
       <AuthProvider>
@@ -116,6 +116,51 @@ test('Escape in the app shell follows Back to Home', async () => {
   expect(document.querySelector('.side-rail a[aria-label="Back to Home"]')).toBeInTheDocument()
   fireEvent.keyDown(document.body, { key: 'Escape' })
   expect(screen.getByTestId('location')).toHaveTextContent('/')
+})
+
+test('the series hero folds to the title and facts while keeping the selected season', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  vi.stubGlobal('scrollTo', vi.fn())
+  vi.stubGlobal('matchMedia', vi.fn(() => ({ matches: false })))
+  renderAt('/title/t1')
+  const collapse = await screen.findByRole('button', { name: 'Collapse hero' })
+  expect(collapse.closest('.hero-actions')).toBeInTheDocument()
+  const season = screen.getByRole('button', { name: 'Season 3' })
+  fireEvent.click(season)
+  collapse.focus()
+  fireEvent.click(collapse)
+
+  const expand = screen.getByRole('button', { name: 'Expand hero' })
+  const summary = screen.getByRole('heading', { name: 'Ashfall Tapes' }).closest('header')!
+  expect(within(summary).getByText('2024')).toBeInTheDocument()
+  expect(within(summary).getByText('3 seasons')).toBeInTheDocument()
+  expect(summary.closest('.td')).toHaveAttribute('data-hero-collapsed')
+  expect(document.querySelector('.td-snap')).not.toBeInTheDocument()
+  expect(screen.queryByRole('button', { name: 'My list' })).not.toBeInTheDocument()
+  expect(expand).toHaveAttribute('aria-expanded', 'false')
+  expect(expand).toHaveFocus()
+  expect(season).toHaveAttribute('aria-pressed', 'true')
+
+  fireEvent.click(expand)
+  const restored = screen.getByRole('button', { name: 'Collapse hero' })
+  expect(restored).toHaveAttribute('aria-expanded', 'true')
+  expect(restored).toHaveFocus()
+  expect(document.querySelector('.td-snap')).toBeInTheDocument()
+  expect(screen.getByRole('button', { name: 'My list' })).toBeInTheDocument()
+  expect(season).toHaveAttribute('aria-pressed', 'true')
+  fireEvent.keyDown(restored, { key: 'Escape' })
+  expect(screen.getByTestId('location')).toHaveTextContent(/^\/$/)
+})
+
+test('opening a series from the library starts with the compact hero and episodes', async () => {
+  moss({ 'GET /api/v1/auth/me': () => json(200, viewer) })
+  vi.stubGlobal('scrollTo', vi.fn())
+  renderAt({ pathname: '/title/t1', state: { collapseHero: true } })
+
+  expect(await screen.findByRole('button', { name: 'Expand hero' })).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.getByRole('region', { name: 'Episodes' })).toBeInTheDocument()
+  expect(document.querySelector('.td-snap')).not.toBeInTheDocument()
+  expect(window.scrollTo).toHaveBeenCalledWith(0, 0)
 })
 
 test('G numbers the visible side rail and selects its destination', async () => {

@@ -3,7 +3,7 @@ import { useTitleSnap } from './useTitleSnap'
 import { useNavigate, useSearchParams } from 'react-router'
 import { useQuery, useQueryClient } from '@tanstack/react-query'
 import {
-  AddIcon, BackIcon, CheckIcon, ChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
+  AddIcon, BackIcon, CheckIcon, ChevronIcon, DisclosureChevronIcon, DotsIcon, Hero, HeroActions, HeroButton, HeroDivider, HeroIconButton, HeroTitle, HeroMenu, HeroSelector, DownloadIcon, InfoIcon, Menu, PlayIcon, RefreshIcon, SkeletonBar, SubtitlesIcon,
   getConfig, isKeyboardInput, mockMessage, posterSrc, request, useToast, type components, type MenuEntry,
   useOriginName,
 } from '@kow/shared'
@@ -12,7 +12,7 @@ import { useHomeScopes } from '../home/homeScopes'
 import { ChromeProvider } from '../home/chrome'
 import { tokensChrome } from '../home/TokensChrome'
 import { usePlay } from '../player/context'
-import { TITLE_ART, arrivedByCard, closeTitle } from './transition'
+import { TITLE_ART, arrivedByCard, closeTitle, toggleTitleHero } from './transition'
 import { loadContinue, loadEpisode, loadEpisodes, loadLibrary, loadMore, loadSeriesProgress } from './api'
 import { DemoError, isDemo } from './demo'
 import { clock, isPartial, loadProgress, loadSubtitle, saveSubtitle, resumeAt, setWatched, type Progress, type SubtitlePick } from './playback'
@@ -286,11 +286,12 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
 
 /** Season chips directly above a scrolling episode list. The list opens with the episode to watch near the top
     and fades before its top and bottom edges. */
-function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal }: {
+function SeasonList({ series, progress, progressPending, play, onCurrent, focus, reveal, fillViewport }: {
   series: Series; progress: Map<string, Progress>; progressPending: boolean; play: Play
   onCurrent: (ep: EpisodeListItem, season: Season) => void; focus?: Episode
   /** Scroll the page down to the episode once the list is ready (arriving from Continue watching or an episode link). */
   reveal?: boolean
+  fillViewport: boolean
 }) {
   const seasons = [...series.seasons].sort((a, b) => a.number - b.number)
   const resume = useQuery({
@@ -423,7 +424,9 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
     }
     set()
     el.addEventListener('scroll', set, { passive: true })
-    return () => el.removeEventListener('scroll', set)
+    const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(set)
+    watch?.observe(el)
+    return () => { watch?.disconnect(); el.removeEventListener('scroll', set) }
   }, [settled, season?.id, selectedId, reveal, series.id])
 
   if (!season) return null
@@ -438,7 +441,7 @@ function SeasonList({ series, progress, progressPending, play, onCurrent, focus,
         <span className="td-count">{items.length} {items.length === 1 ? 'episode' : 'episodes'}</span>
       </div>
       {eps.isError && <p className="tp-error" role="alert">The episodes could not be loaded.</p>}
-      <ul key={season.id} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled ? undefined : { minHeight: held }}>
+      <ul key={season.id} ref={scroller} className="td-scroll" data-season-transition={settled && seasonDirection ? (seasonDirection > 0 ? 'forward' : 'backward') : undefined} style={settled || fillViewport ? undefined : { minHeight: held }}>
         {items.map((e) => (
           <EpisodeRow key={e.id} ep={e} progress={progress.get(e.id)} eyebrow={episodeEyebrow(series.title, season, e)} selected={e.id === selectedId} descriptionOpen={e.id === selectedId && e.id === expandedDescription} onToggleDescription={() => setExpandedDescription((id) => id === e.id ? undefined : e.id)} play={play}
             onSelect={() => select(e.id)} onFocus={() => { stopFollowing.current(); if (e.id !== selectedId) setExpandedDescription(undefined); setPicked({ season: season.id, id: e.id }); if (isKeyboardInput()) followFocused() }} onInfo={() => setInfo(e)} rememberReturn={() => { returningEpisode = { seriesId: series.id, seasonId: season.id, episodeId: e.id } }} />
@@ -511,12 +514,37 @@ function MoreTitles({ libraryId, selfId, library }: { libraryId: string; selfId:
 
 /* ---- the page ---- */
 
-function TitleHero({ info, kind, library, picture, children }: { info: Movie | Series; kind: 'movie' | 'series'; library?: string; picture?: string; children: ReactNode }) {
+function CompactTitleHeader({ children, action }: { children: ReactNode; action?: ReactNode }) {
+  const navigate = useNavigate()
+  return (
+    <header className="td-hero-summary">
+      <div className="td-hero-summary-heading">
+        <button type="button" className="td-back td-back-icon quiet" data-material="control" aria-label="Back" onClick={() => closeTitle(navigate)}><BackIcon /></button>
+        <div className="td-hero-summary-copy">{children}</div>
+      </div>
+      {action}
+    </header>
+  )
+}
+
+function TitleHero({ info, kind, library, picture, collapsed, onToggle, children }: {
+  info: Movie | Series; kind: 'movie' | 'series'; library?: string; picture?: string
+  collapsed: boolean; onToggle: (animate: boolean) => void; children: (toggle: ReactNode) => ReactNode
+}) {
   const navigate = useNavigate()
   const backdrop = posterSrc(info.backdrop_url ?? info.poster_url, getConfig().apiBase)
   const logo = posterSrc(info.logo_url, getConfig().apiBase)
   const rating = info.ratings[0]?.value
   const [open, setOpen] = useState(false)
+  const disclosure = useRef<HTMLButtonElement>(null)
+  const [changedLayout, setChangedLayout] = useState(false)
+  const restoreDisclosureFocus = useRef<boolean | undefined>(undefined)
+  useLayoutEffect(() => {
+    if (restoreDisclosureFocus.current === undefined) return
+    if (window.scrollY) window.scrollTo({ top: 0, behavior: 'instant' })
+    if (restoreDisclosureFocus.current) disclosure.current?.focus({ preventScroll: true })
+    restoreDisclosureFocus.current = undefined
+  }, [collapsed])
   // The synopsis is clamped (3 lines, 2 on a phone): the toggle and the hero's keyboard stop exist only while it is cut off.
   const lede = useRef<HTMLParagraphElement>(null)
   const [cut, setCut] = useState(false)
@@ -536,18 +564,38 @@ function TitleHero({ info, kind, library, picture, children }: { info: Movie | S
     const watch = typeof ResizeObserver === 'undefined' ? undefined : new ResizeObserver(measure)
     watch?.observe(el)
     return () => { watch?.disconnect(); hero?.style.removeProperty('--lede-extra-height') }
-  }, [info.overview])
+  }, [info.overview, collapsed])
+  const seasonCount = kind === 'series' ? (info as Series).seasons.length : 0
+  const seasons = `${seasonCount} ${seasonCount === 1 ? 'season' : 'seasons'}`
+  const toggleLabel = collapsed ? 'Expand hero' : 'Collapse hero'
+  const toggle = kind === 'series' && (
+    <button ref={disclosure} type="button" className="td-hero-toggle" data-hero-ink={!collapsed || undefined}
+      aria-expanded={!collapsed} aria-label={toggleLabel} title={toggleLabel} onClick={(event) => {
+        restoreDisclosureFocus.current = document.activeElement === disclosure.current
+        setChangedLayout(true)
+        onToggle(event.detail > 0)
+      }}>
+      <span className="td-hero-toggle-glass" data-material="control" aria-hidden="true" />
+      <DisclosureChevronIcon />
+    </button>
+  )
+  if (collapsed) return (
+    <CompactTitleHeader action={toggle}>
+      <h1>{info.title}</h1>
+      <p className="td-facts">{info.year ? <span>{info.year}</span> : null}<span>{seasons}</span></p>
+    </CompactTitleHeader>
+  )
   const facts: Array<[ReactNode, string?]> = [
     [info.year || undefined],
     [info.content_rating && <span className="td-rated">{info.content_rating}</span>],
     [info.genres.join(', ') || undefined, 'td-genre'],
-    [kind === 'series' ? `${(info as Series).seasons.length} ${(info as Series).seasons.length === 1 ? 'season' : 'seasons'}` : minutes((info as Movie).runtime_s)],
+    [kind === 'series' ? seasons : minutes((info as Movie).runtime_s)],
     [info.status || undefined, 'td-status'],
   ]
   const shown = facts.filter(([f]) => f)
   return (
     <Hero
-      label={info.title} art={picture ?? art(info.id, backdrop)} hue={hue(info.id)} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard()}
+      label={info.title} art={picture ?? art(info.id, backdrop)} hue={hue(info.id)} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard() || changedLayout}
       stop={cut || open ? { label: 'Summary', expanded: open, onToggle: () => setOpen((o) => !o) } : undefined}
       top={<>
         <button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>
@@ -566,27 +614,30 @@ function TitleHero({ info, kind, library, picture, children }: { info: Movie | S
           {(cut || open) && <button type="button" className="td-lede-toggle" aria-expanded={open} onClick={() => setOpen(!open)}>{open ? 'Less' : 'More'}</button>}
         </div>
       )}
-      {children}
+      {children(toggle)}
     </Hero>
   )
 }
 
 /** The page while its title is still loading: the real page's top bar and hero frame with bars where the words will be,
     so opening a title fills in rather than flashing a different page first. */
-export function TitleLoading() {
+export function TitleLoading({ collapsed }: { collapsed: boolean }) {
   const navigate = useNavigate()
   return (
     <ChromeProvider value={tokensChrome}>
-      <div className="hm td" data-skin="tokens" aria-busy="true">
+      <div className="hm td" data-skin="tokens" data-hero-collapsed={collapsed || undefined} aria-busy="true">
         <TopBar />
         <main>
-          <Hero
+          {collapsed ? <CompactTitleHeader>
+            <h1 aria-label="Loading title"><SkeletonBar width="min(220px, 45vw)" /></h1>
+            <p className="td-facts"><SkeletonBar width={112} /></p>
+          </CompactTitleHeader> : <Hero
             label="Loading title" art={art('loading', undefined)} hue={0} transitionName={arrivedByCard() ? TITLE_ART : undefined} still={arrivedByCard()}
             top={<button type="button" className="td-back quiet" data-material="control" onClick={() => closeTitle(navigate)}><BackIcon />Back</button>}
           >
             <h1><SkeletonBar width="min(420px, 60%)" className="td-sk-title" /></h1>
             <p className="hero-meta td-facts"><SkeletonBar width={200} /></p>
-          </Hero>
+          </Hero>}
         </main>
       </div>
     </ChromeProvider>
@@ -594,10 +645,11 @@ export function TitleLoading() {
 }
 
 /** Play, My list, watched and more, then (for a movie) the Video, Audio and Subtitles choices on the same row. */
-export function TitleDetail({ title }: { title: LoadedTitle }) {
+export function TitleDetail({ title, startCollapsed }: { title: LoadedTitle; startCollapsed: boolean }) {
   const page = useRef<HTMLDivElement>(null)
+  const [heroCollapsed, setHeroCollapsed] = useState(startCollapsed)
   useHomeScopes(page)
-  useTitleSnap(title.kind === 'series')
+  useTitleSnap(title.kind === 'series' && !heroCollapsed)
   useOriginName(title.kind === 'movie' ? 'Movie' : 'Show')
   const info = title.kind === 'movie' ? title.movie : title.series
   const toast = useToast()
@@ -606,19 +658,19 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
   const [search] = useSearchParams()
   const focus = useEpisode(search.get('episode') ?? undefined).data
   // Only a series has an episode to reveal: Continue watching scrolls a series down to it, and a movie opens at the top.
-  const reveal = title.kind === 'series' && (search.has('resume') || search.has('episode'))
-  // A poster opens the page at its top, whatever the page before was scrolled to.
+  const reveal = !startCollapsed && title.kind === 'series' && (search.has('resume') || search.has('episode'))
+  // Start at the top unless an expanded series needs to reveal a specific episode.
   useLayoutEffect(() => { if (!reveal) window.scrollTo(0, 0) }, [info.id, reveal])
   const lib = useQuery({ queryKey: ['library', info.library_id], queryFn: () => loadLibrary(info.library_id, isDemo(info.id)), retry: false })
   const [showInfo, setShowInfo] = useState(false)
   const navigate = useNavigate()
-  // Escape leaves the page, which is Back. A menu, dialog or text field that wants the key keeps it; the selected
-  // episode's own title button is aria-expanded too, and (as with ?resume) is always there, so it does not count.
+  // Escape leaves the page, which is Back. An open menu, dialog or text field can keep the key. The episode and
+  // hero toggles also use aria-expanded for their inline layout and should still allow Back.
   useEffect(() => {
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape' || e.defaultPrevented || e.isComposing) return
       if (e.target instanceof Element && e.target.closest('input, textarea, select, video, [contenteditable]')) return
-      if (document.querySelector('[aria-expanded="true"]:not(.td-pick), [role="menu"], [role="dialog"]')) return
+      if (document.querySelector('[aria-expanded="true"]:not(.td-pick, .td-hero-toggle), [role="menu"], [role="dialog"]')) return
       closeTitle(navigate)
     }
     document.addEventListener('keydown', onKey)
@@ -645,30 +697,43 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
     ? [{ label: 'File info…', icon: <InfoIcon />, onSelect: () => setShowInfo(true) }, { label: 'Download', icon: <DownloadIcon />, onSelect: () => toast(mockMessage('Download')) }]
     : [{ label: 'Mark all watched', icon: <CheckIcon />, onSelect: () => toast(mockMessage('Mark all watched')) }, { label: 'Refresh metadata', icon: <RefreshIcon />, onSelect: () => toast(mockMessage('Refresh metadata')) }]
 
+  const actions = <>
+    {playable && itemId && (
+      <HeroButton primary aria-label={title.kind === 'series' ? label : undefined} title={title.kind === 'series' ? label : undefined}
+        onClick={() => hero ? play(itemId, resumeAt(progress ?? null), hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep)) : play(itemId, resumeAt(progress ?? null), info.title, info.year ? String(info.year) : undefined)}>
+        <PlayIcon /><span className="td-play-label">{label}</span>{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
+      </HeroButton>
+    )}
+    <HeroButton aria-label="My list" title={title.kind === 'series' ? 'My list' : undefined} onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
+    {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
+  </>
+  const moreAction = <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
+
   return (
     <ChromeProvider value={tokensChrome}>
-      <div ref={page} className="hm td" data-skin="tokens">
-        {title.kind === 'series' && <span className="td-snap" aria-hidden />}
+      <div ref={page} className="hm td" data-skin="tokens" data-hero-collapsed={heroCollapsed || undefined}>
+        {title.kind === 'series' && !heroCollapsed && <span className="td-snap" aria-hidden />}
         <TopBar />
         <main>
-          <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art}>
-            <HeroActions>
-              {playable && itemId && (
-                <HeroButton primary onClick={() => hero ? play(itemId, resumeAt(progress ?? null), hero.ep.title || `Episode ${hero.ep.number}`, episodeEyebrow(info.title, hero.season, hero.ep)) : play(itemId, resumeAt(progress ?? null), info.title, info.year ? String(info.year) : undefined)}>
-                  <PlayIcon />{label}{title.kind === 'movie' && isPartial(progress) && <span className="td-left">{left(progress)}</span>}
-                </HeroButton>
-              )}
-              <HeroButton aria-label="My list" onClick={() => toast(mockMessage('My list'))}><AddIcon /><span className="td-lbl">My list</span></HeroButton>
-              {itemId && <HeroIconButton label={watchedLabel} tip aria-pressed={watched} onClick={() => toggleWatched(itemId, progress, durationMs, title.kind === 'series' ? title.series.id : undefined)}><CheckIcon /></HeroIconButton>}
-              <HeroMenu label="More actions" items={more}><DotsIcon /></HeroMenu>
-              {title.kind === 'series' && <><HeroDivider /><SeriesLanguages id={title.series.id} /></>}
-              {title.kind === 'movie' && (
-                <>
-                  <HeroDivider />
-                  <MovieSelectors movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} />
-                </>
-              )}
-            </HeroActions>
+          <TitleHero info={info} kind={title.kind} library={lib.data?.name} picture={title.art} collapsed={heroCollapsed}
+            onToggle={(animate) => toggleTitleHero(() => setHeroCollapsed((value) => !value), animate)}>
+            {(collapse) => title.kind === 'series' ? (
+              <HeroActions className="td-series-actions">
+                <div className="td-series-buttons">{actions}</div>
+                {collapse}
+                <div className="td-series-trailing">
+                  {moreAction}
+                  <SeriesLanguages id={title.series.id} />
+                </div>
+              </HeroActions>
+            ) : (
+              <HeroActions>
+                {actions}
+                {moreAction}
+                <HeroDivider />
+                <MovieSelectors movie={title.movie} fileId={fileId} onFile={setFileId} audio={audio} onAudio={setAudio} subtitle={burn} onSubtitle={setBurn} />
+              </HeroActions>
+            )}
           </TitleHero>
           {title.kind === 'movie' && (
             <>
@@ -677,7 +742,7 @@ export function TitleDetail({ title }: { title: LoadedTitle }) {
               {showInfo && <FileInfoDialog file={movieFile} pending={false} label={title.movie.title} what="movie" onClose={() => setShowInfo(false)} />}
             </>
           )}
-          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} />}
+          {title.kind === 'series' && <SeasonList series={title.series} progress={progressById} progressPending={seriesProgress.isPending} play={play} onCurrent={onCurrent} focus={focus} reveal={reveal} fillViewport={heroCollapsed} />}
         </main>
       </div>
       {player}

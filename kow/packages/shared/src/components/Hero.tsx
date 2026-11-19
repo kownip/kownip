@@ -43,7 +43,7 @@ export interface HeroProps {
     Each text element gets `data-ink="dark"` where that patch is bright enough that light text would not read. The blur
     layers darken what they show (see TitleDetail.css), so the sample is scaled by the same amount. Nothing is set for a
     gradient or a picture that cannot be read (no CORS): the default light text stays. */
-const INK_TARGETS = '.hero-copy h1, .hero-meta, .hero-lede, .td-facts, .td-specs, .td-lede-toggle'
+const INK_TARGETS = '.hero-copy h1, .hero-meta, .hero-lede, .td-facts, .td-specs, .td-lede-toggle, [data-hero-ink]'
 const SAMPLE_W = 64, SAMPLE_H = 36
 
 type ArtPixels = { art: string; data: Uint8ClampedArray; ratio: number }
@@ -199,8 +199,8 @@ export function Hero({ label, art, hue = 0, top, sectionRef, transitionName, sti
 }
 
 /** The row under the text: buttons first, then (for a movie) the selectors after a divider. */
-export function HeroActions({ children }: { children: ReactNode }) {
-  return <div className="hero-actions">{children}</div>
+export function HeroActions({ children, className }: { children: ReactNode; className?: string }) {
+  return <div className={['hero-actions', className].filter(Boolean).join(' ')}>{children}</div>
 }
 
 /** The artwork replaces the heading's text while preserving its accessible name. */

@@ -34,6 +34,25 @@ const inTransition = (go: () => void, ready?: Promise<unknown>) => {
   return document.startViewTransition(ready ? () => Promise.race([ready, new Promise((r) => setTimeout(r, READY_MS))]).then(run) : run)
 }
 
+let heroFold: ReturnType<typeof inTransition>
+
+function finishHeroFold() {
+  heroFold = undefined
+  document.documentElement.removeAttribute('data-title-folding')
+}
+
+/** Reflow the real page in one commit while the browser moves the hero and episode snapshots. */
+export function toggleTitleHero(go: () => void, animate: boolean) {
+  heroFold?.skipTransition()
+  if (!animate || !canMorph()) { finishHeroFold(); go(); return }
+
+  document.documentElement.setAttribute('data-title-folding', '')
+  const transition = inTransition(go)
+  heroFold = transition
+  const finish = () => { if (heroFold === transition) finishHeroFold() }
+  void transition?.finished.then(finish, finish)
+}
+
 /** Open a title from a card using either a picture morph or a page fade. `ready` holds navigation back (up to
     READY_MS) until the page's data and picture are in hand, so the transition arrives on the finished page. */
 export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: string, origin: Origin, ready?: Promise<unknown>, mode: 'morph' | 'fade' = 'morph') {
@@ -53,6 +72,7 @@ export function openTitle(navigate: NavigateFunction, card: HTMLElement, to: str
 
 /** Back from a title page: fade the whole page, including the hero, into the previous page. */
 export function closeTitle(navigate: NavigateFunction) {
+  if (heroFold) { heroFold.skipTransition(); finishHeroFold() }
   const to = () => (history.length > 1 ? navigate(-1) : navigate('/'))
   // Remove the hero's separate snapshot before the browser captures the outgoing page.
   document.querySelectorAll<HTMLElement>('.hero').forEach((hero) => {

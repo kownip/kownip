@@ -1,5 +1,5 @@
 import { useRef, useState } from 'react'
-import { useParams } from 'react-router'
+import { useLocation, useParams } from 'react-router'
 import { useQuery } from '@tanstack/react-query'
 import { ApiError, Menu, PlayIcon, getConfig, request, type components } from '@kow/shared'
 import { Frame } from '../search/SearchPages'
@@ -66,9 +66,11 @@ export function PlayButton({ itemId, label }: { itemId: string; label: string })
 /** `#/title/:id`: a movie or series in a library the user can see; `?episode=` marks an episode of a series. */
 export function TitlePage() {
   const { id = '' } = useParams()
+  const arrival = useLocation().state as { collapseHero?: boolean } | null
+  const startCollapsed = arrival?.collapseHero === true
   const res = useQuery({ queryKey: ['title', id], queryFn: () => loadTitle(id), initialData: demoTitle(id), retry: false })
-  if (res.data) return <TitleDetail title={res.data} />
-  if (!res.isError) return <TitleLoading />
+  if (res.data) return <TitleDetail key={id} title={res.data} startCollapsed={startCollapsed && res.data.kind === 'series'} />
+  if (!res.isError) return <TitleLoading collapsed={startCollapsed} />
   return (
     <Frame title="Title">
       <p className="tp-error" role="alert">This title could not be found.</p>
