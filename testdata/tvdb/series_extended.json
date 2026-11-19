@@ -1,0 +1,1495 @@
+{
+ "status": "success",
+ "data": {
+  "id": 377543,
+  "name": "呪術廻戦",
+  "slug": "jujutsu-kaisen",
+  "image": "https://artworks.thetvdb.com/banners/v4/series/377543/posters/609cbb5bd37d8.jpg",
+  "nameTranslations": [
+   "eng",
+   "jpn",
+   "fra",
+   "pt",
+   "ita",
+   "spa",
+   "zho",
+   "kor",
+   "deu",
+   "rus",
+   "por",
+   "zhtw",
+   "ara",
+   "tha",
+   "tur",
+   "pol",
+   "fin",
+   "nld"
+  ],
+  "overviewTranslations": [
+   "eng",
+   "jpn",
+   "fra",
+   "pt",
+   "ita",
+   "spa",
+   "zho",
+   "kor",
+   "deu",
+   "rus",
+   "por",
+   "zhtw",
+   "ara",
+   "tur",
+   "pol",
+   "fin",
+   "nld"
+  ],
+  "aliases": [
+   {
+    "language": "spa",
+    "name": "Guerra de hechiceros"
+   },
+   {
+    "language": "ara",
+    "name": "صراع الشعوذة"
+   },
+   {
+    "language": "ara",
+    "name": "جوجتسو كايسن"
+   },
+   {
+    "language": "rus",
+    "name": "Магическая битва"
+   },
+   {
+    "language": "eng",
+    "name": "Sorcery Fight"
+   },
+   {
+    "language": "eng",
+    "name": "Jujutsu Kaisen: The Culling Game Part 1"
+   },
+   {
+    "language": "eng",
+    "name": "Jujutsu Kaisen Season 2"
+   }
+  ],
+  "firstAired": "2020-10-03",
+  "lastAired": "2026-03-27",
+  "nextAired": "",
+  "score": 1725029,
+  "status": {
+   "id": 1,
+   "name": "Continuing",
+   "recordType": "series",
+   "keepUpdated": true
+  },
+  "originalCountry": "jpn",
+  "originalLanguage": "jpn",
+  "defaultSeasonType": 1,
+  "isOrderRandomized": false,
+  "lastUpdated": "2026-11-12 17:35:02",
+  "averageRuntime": 24,
+  "episodes": null,
+  "overview": "少年は戦う――「正しい死」を求めて　辛酸・後悔・恥辱　人間が生む負の感情は呪いと化し日常に潜む 呪いは世に蔓延る禍源であり、最悪の場合、人間を死へと導く　そして、呪いは呪いでしか祓えない　驚異的な身体能力を持つ、少年・虎杖悠仁はごく普通の高校生活を送っていたが、ある日“呪い”に襲われた学友を救うため、特級呪物“両面宿儺の指”を喰らい、己の魂に呪いを宿してしまう　呪いである“両面宿儺”と肉体を共有することとなった虎杖は、最強の呪術師である五条 悟の案内で、対呪い専門機関である「東京都立呪術高等専門学校」へと編入することになり.....呪いを祓うべく呪いを宿した少年の後戻りのできない、壮絶な物語が廻りだす―",
+  "year": "2020",
+  "artworks": [
+   {
+    "id": 62604625,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/backgrounds/609cba7794bab.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/backgrounds/609cba7794bab_t.jpg",
+    "language": "jpn",
+    "type": 3,
+    "score": 100009,
+    "width": 1920,
+    "height": 1080,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62205465,
+    "image": "https://artworks.thetvdb.com/banners/series/377543/posters/5ecb7bcccc897.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/posters/5ecb7bcccc897_t.jpg",
+    "language": "jpn",
+    "type": 2,
+    "score": 100007,
+    "width": 680,
+    "height": 1000,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62428977,
+    "image": "https://artworks.thetvdb.com/banners/series/377543/posters/5fdf40a06a554.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/posters/5fdf40a06a554_t.jpg",
+    "language": "jpn",
+    "type": 2,
+    "score": 100007,
+    "width": 680,
+    "height": 1000,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62948631,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/backgrounds/61c47fea90ca0.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/backgrounds/61c47fea90ca0_t.jpg",
+    "language": "jpn",
+    "type": 3,
+    "score": 100005,
+    "width": 1920,
+    "height": 1080,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62452582,
+    "image": "https://artworks.thetvdb.com/banners/series/377543/backgrounds/5ffdc23c58fac.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/backgrounds/5ffdc23c58fac_t.jpg",
+    "language": null,
+    "type": 3,
+    "score": 100005,
+    "width": 1920,
+    "height": 1080,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62414286,
+    "image": "https://artworks.thetvdb.com/banners/series/377543/posters/5fcba31de5d22.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/posters/5fcba31de5d22_t.jpg",
+    "language": null,
+    "type": 2,
+    "score": 100002,
+    "width": 680,
+    "height": 1000,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62564634,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/icons/60735d109b705.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/icons/60735d109b705_t.png",
+    "language": "jpn",
+    "type": 5,
+    "score": 100001,
+    "width": 1024,
+    "height": 1024,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 63211044,
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1984327/posters/6330a891b3df9.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/season/1984327/posters/6330a891b3df9_t.jpg",
+    "language": "jpn",
+    "type": 7,
+    "score": 100001,
+    "width": 680,
+    "height": 1000,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "seasonId": 1984327,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62350057,
+    "image": "https://artworks.thetvdb.com/banners/series/377543/icons/5f778458ed090.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/icons/5f778458ed090_t.jpg",
+    "language": "jpn",
+    "type": 5,
+    "score": 100000,
+    "width": 1024,
+    "height": 1024,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 64815879,
+    "image": "https://artworks.thetvdb.com/banners/v4/season/2241725/posters/6a931646be18f.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/season/2241725/posters/6a931646be18f_t.jpg",
+    "language": "jpn",
+    "type": 7,
+    "score": 100000,
+    "width": 680,
+    "height": 1000,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "seasonId": 2241725,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62687508,
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823217/posters/60eea31977676.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/season/1823217/posters/60eea31977676_t.jpg",
+    "language": null,
+    "type": 7,
+    "score": 100000,
+    "width": 680,
+    "height": 1000,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "seasonId": 1823217,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62759771,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/clearart/611c6830d17a5.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/clearart/611c6830d17a5_t.png",
+    "language": "jpn",
+    "type": 22,
+    "score": 100000,
+    "width": 1000,
+    "height": 562,
+    "includesText": false,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62759768,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/clearlogo/611c68203514f.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/clearlogo/611c68203514f_t.png",
+    "language": "jpn",
+    "type": 23,
+    "score": 100000,
+    "width": 800,
+    "height": 310,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62759769,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/clearlogo/611c6822c8d6a.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/clearlogo/611c6822c8d6a_t.png",
+    "language": "jpn",
+    "type": 23,
+    "score": 100000,
+    "width": 800,
+    "height": 310,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62447883,
+    "image": "https://artworks.thetvdb.com/banners/series/377543/banners/5ff8299fd8bce.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/banners/5ff8299fd8bce_t.jpg",
+    "language": "jpn",
+    "type": 1,
+    "score": 100000,
+    "width": 758,
+    "height": 140,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62759770,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/clearart/611c682d927c3.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/clearart/611c682d927c3_t.png",
+    "language": "eng",
+    "type": 22,
+    "score": 1,
+    "width": 1000,
+    "height": 562,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 62759767,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/clearlogo/611c681d42ac0.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/clearlogo/611c681d42ac0_t.png",
+    "language": "eng",
+    "type": 23,
+    "score": 1,
+    "width": 800,
+    "height": 310,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 64352902,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/banners/683260d83fe47.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/banners/683260d83fe47_t.jpg",
+    "language": "eng",
+    "type": 1,
+    "score": 0,
+    "width": 758,
+    "height": 140,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 64352903,
+    "image": "https://artworks.thetvdb.com/banners/v4/series/377543/banners/683260e08c850.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/series/377543/banners/683260e08c850_t.jpg",
+    "language": "eng",
+    "type": 1,
+    "score": 0,
+    "width": 758,
+    "height": 140,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 64460697,
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823217/banners/68bb2083229a5.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/season/1823217/banners/68bb2083229a5_t.jpg",
+    "language": "eng",
+    "type": 6,
+    "score": 0,
+    "width": 758,
+    "height": 140,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "seasonId": 1823217,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 64460698,
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823217/banners/68bb2084e28f8.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/season/1823217/banners/68bb2084e28f8_t.jpg",
+    "language": "eng",
+    "type": 6,
+    "score": 0,
+    "width": 758,
+    "height": 140,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "seasonId": 1823217,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 64460699,
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823217/banners/68bb2086912fb.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/season/1823217/banners/68bb2086912fb_t.jpg",
+    "language": "eng",
+    "type": 6,
+    "score": 0,
+    "width": 758,
+    "height": 140,
+    "includesText": true,
+    "thumbnailWidth": 0,
+    "thumbnailHeight": 0,
+    "updatedAt": 0,
+    "seasonId": 1823217,
+    "status": {
+     "id": 0,
+     "name": null
+    },
+    "tagOptions": null
+   }
+  ],
+  "companies": [
+   {
+    "id": 138,
+    "name": "MBS",
+    "slug": "mbs",
+    "nameTranslations": [
+     "eng",
+     "pt"
+    ],
+    "overviewTranslations": [
+     "pt"
+    ],
+    "aliases": [
+     {
+      "language": "pt",
+      "name": "Mainichi Broadcasting System"
+     }
+    ],
+    "country": "jpn",
+    "primaryCompanyType": 1,
+    "activeDate": "1950-12-27",
+    "inactiveDate": null,
+    "companyType": {
+     "companyTypeId": 1,
+     "companyTypeName": "Network"
+    },
+    "parentCompany": {
+     "id": null,
+     "name": null,
+     "relation": {
+      "id": null,
+      "typeName": null
+     }
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 27489,
+    "name": "MAPPA",
+    "slug": "mappa",
+    "nameTranslations": [
+     "eng"
+    ],
+    "overviewTranslations": [],
+    "aliases": [],
+    "country": "jpn",
+    "primaryCompanyType": 2,
+    "activeDate": "2011-06-14",
+    "inactiveDate": null,
+    "companyType": {
+     "companyTypeId": 3,
+     "companyTypeName": "Production Company"
+    },
+    "parentCompany": {
+     "id": null,
+     "name": null,
+     "relation": {
+      "id": null,
+      "typeName": null
+     }
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 27489,
+    "name": "MAPPA",
+    "slug": "mappa",
+    "nameTranslations": [
+     "eng"
+    ],
+    "overviewTranslations": [],
+    "aliases": [],
+    "country": "jpn",
+    "primaryCompanyType": 2,
+    "activeDate": "2011-06-14",
+    "inactiveDate": null,
+    "companyType": {
+     "companyTypeId": 2,
+     "companyTypeName": "Studio"
+    },
+    "parentCompany": {
+     "id": null,
+     "name": null,
+     "relation": {
+      "id": null,
+      "typeName": null
+     }
+    },
+    "tagOptions": null
+   },
+   {
+    "id": 43225,
+    "name": "TOHO animation STUDIO",
+    "slug": "toho-animation",
+    "nameTranslations": [
+     "eng",
+     "jpn"
+    ],
+    "overviewTranslations": [],
+    "aliases": [
+     {
+      "language": "eng",
+      "name": "TOHO animation"
+     }
+    ],
+    "country": null,
+    "primaryCompanyType": 3,
+    "activeDate": null,
+    "inactiveDate": null,
+    "companyType": {
+     "companyTypeId": 3,
+     "companyTypeName": "Production Company"
+    },
+    "parentCompany": {
+     "id": null,
+     "name": null,
+     "relation": {
+      "id": null,
+      "typeName": null
+     }
+    },
+    "tagOptions": null
+   }
+  ],
+  "originalNetwork": {
+   "id": 138,
+   "name": "MBS",
+   "slug": "mbs",
+   "nameTranslations": [
+    "eng",
+    "pt"
+   ],
+   "overviewTranslations": [
+    "pt"
+   ],
+   "aliases": [
+    {
+     "language": "pt",
+     "name": "Mainichi Broadcasting System"
+    }
+   ],
+   "country": "jpn",
+   "primaryCompanyType": 1,
+   "activeDate": "1950-12-27",
+   "inactiveDate": null,
+   "companyType": {
+    "companyTypeId": 1,
+    "companyTypeName": "Network"
+   },
+   "parentCompany": {
+    "id": null,
+    "name": null,
+    "relation": {
+     "id": null,
+     "typeName": null
+    }
+   },
+   "tagOptions": null
+  },
+  "latestNetwork": {
+   "id": 138,
+   "name": "MBS",
+   "slug": "mbs",
+   "nameTranslations": [
+    "eng",
+    "pt"
+   ],
+   "overviewTranslations": [
+    "pt"
+   ],
+   "aliases": [
+    {
+     "language": "pt",
+     "name": "Mainichi Broadcasting System"
+    }
+   ],
+   "country": "jpn",
+   "primaryCompanyType": 1,
+   "activeDate": "1950-12-27",
+   "inactiveDate": null,
+   "companyType": {
+    "companyTypeId": 1,
+    "companyTypeName": "Network"
+   },
+   "parentCompany": {
+    "id": null,
+    "name": null,
+    "relation": {
+     "id": null,
+     "typeName": null
+    }
+   },
+   "tagOptions": null
+  },
+  "genres": [
+   {
+    "id": 6,
+    "name": "Horror",
+    "slug": "horror"
+   },
+   {
+    "id": 10,
+    "name": "Fantasy",
+    "slug": "fantasy"
+   },
+   {
+    "id": 12,
+    "name": "Drama",
+    "slug": "drama"
+   },
+   {
+    "id": 17,
+    "name": "Animation",
+    "slug": "animation"
+   },
+   {
+    "id": 18,
+    "name": "Adventure",
+    "slug": "adventure"
+   },
+   {
+    "id": 19,
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "id": 27,
+    "name": "Anime",
+    "slug": "anime"
+   }
+  ],
+  "trailers": [
+   {
+    "id": 203239,
+    "name": "Trailer",
+    "url": "https://www.youtube.com/watch?v=RIyb52EMx8c",
+    "language": "jpn",
+    "runtime": 0
+   }
+  ],
+  "lists": [
+   {
+    "id": 6887,
+    "name": "Anime Fall 2020 Season",
+    "overview": "",
+    "url": "6887",
+    "isOfficial": false,
+    "nameTranslations": [
+     "eng"
+    ],
+    "overviewTranslations": [
+     "eng"
+    ],
+    "aliases": [],
+    "score": 0,
+    "image": "",
+    "imageIsFallback": false,
+    "remoteIds": null,
+    "tags": null
+   }
+  ],
+  "remoteIds": [
+   {
+    "id": "10.5240/EC00-1B32-7500-CABE-54D9-V",
+    "type": 13,
+    "sourceName": "EIDR"
+   },
+   {
+    "id": "https://jujutsu-kaisen.fandom.com",
+    "type": 8,
+    "sourceName": "Fan Site"
+   },
+   {
+    "id": "tt12343534",
+    "type": 2,
+    "sourceName": "IMDB"
+   },
+   {
+    "id": "https://jujutsukaisen.jp",
+    "type": 4,
+    "sourceName": "Official Website"
+   },
+   {
+    "id": "JuJutsuKaisen",
+    "type": 7,
+    "sourceName": "Reddit"
+   },
+   {
+    "id": "95479",
+    "type": 12,
+    "sourceName": "TheMovieDB.com"
+   },
+   {
+    "id": "48450",
+    "type": 19,
+    "sourceName": "TV Maze"
+   },
+   {
+    "id": "Q98836216",
+    "type": 18,
+    "sourceName": "Wikidata"
+   },
+   {
+    "id": "Jujutsu_Kaisen_(TV_series)",
+    "type": 24,
+    "sourceName": "Wikipedia"
+   },
+   {
+    "id": "animejujutsu",
+    "type": 6,
+    "sourceName": "X (Twitter)"
+   }
+  ],
+  "characters": [
+   {
+    "id": 65530791,
+    "name": "Ryomen Sukuna",
+    "peopleId": 309354,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/person/309354/5f59324d96f32.jpg",
+    "sort": 2,
+    "isFeatured": true,
+    "url": "https://thetvdb.com/people/309354-junichi-suwabe",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Junichi Suwabe",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/309354/photo/62e22d918a92f.jpg"
+   },
+   {
+    "id": 65530792,
+    "name": "Yuji Itadori",
+    "peopleId": 7866750,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/person/7866750/5ed4d2bda3e4f.jpg",
+    "sort": 1,
+    "isFeatured": true,
+    "url": "https://thetvdb.com/people/7866750-junya-enoki",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Junya Enoki",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/person/7866750/primary.jpg"
+   },
+   {
+    "id": 65530793,
+    "name": "Megumi Fushiguro",
+    "peopleId": 7866754,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/person/7866754/5ed4d30b9bd28.jpg",
+    "sort": 3,
+    "isFeatured": true,
+    "url": "https://thetvdb.com/people/7866754-yuuma-uchida",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Yuma Uchida",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/person/7866754/6198ada067126.jpg"
+   },
+   {
+    "id": 65530795,
+    "name": "Nobara Kugisaki",
+    "peopleId": 7881476,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/person/7881476/5ed4d38299325.jpg",
+    "sort": 4,
+    "isFeatured": true,
+    "url": "https://thetvdb.com/people/7881476-asami-seto",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Asami Seto",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/person/7881476/61bda98ad683f.jpg"
+   },
+   {
+    "id": 69055346,
+    "name": null,
+    "peopleId": 8291119,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 1,
+    "image": null,
+    "sort": 49,
+    "isFeatured": false,
+    "url": "https://thetvdb.com/people/8291119-sunghoo-park",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Director",
+    "personName": "Sunghoo Park",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/8291119/photo/657c283068b96.jpg"
+   },
+   {
+    "id": 69055352,
+    "name": "Director of season 2",
+    "peopleId": 9107291,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 1,
+    "image": null,
+    "sort": 50,
+    "isFeatured": false,
+    "url": "https://thetvdb.com/people/9107291-shouta-goshozono",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Director",
+    "personName": "Shouta Goshozono",
+    "tagOptions": null,
+    "personImgURL": null
+   },
+   {
+    "id": 69055392,
+    "name": null,
+    "peopleId": 9120274,
+    "seriesId": 377543,
+    "series": null,
+    "movie": null,
+    "movieId": null,
+    "episodeId": null,
+    "type": 6,
+    "image": null,
+    "sort": 51,
+    "isFeatured": false,
+    "url": "https://thetvdb.com/people/9120274-gege-akutami",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Creator",
+    "personName": "Gege Akutami",
+    "tagOptions": null,
+    "personImgURL": null
+   }
+  ],
+  "airsDays": {
+   "sunday": false,
+   "monday": false,
+   "tuesday": false,
+   "wednesday": false,
+   "thursday": false,
+   "friday": true,
+   "saturday": false
+  },
+  "airsTime": "00:30",
+  "seasons": [
+   {
+    "id": 1823216,
+    "seriesId": 377543,
+    "type": {
+     "id": 1,
+     "name": "Aired Order",
+     "type": "official",
+     "alternateName": null
+    },
+    "number": 0,
+    "nameTranslations": [],
+    "overviewTranslations": [],
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823216/posters/65f4e1ca52246.jpg",
+    "imageType": 7,
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-07-22 08:12:37"
+   },
+   {
+    "id": 1823217,
+    "seriesId": 377543,
+    "type": {
+     "id": 1,
+     "name": "Aired Order",
+     "type": "official",
+     "alternateName": null
+    },
+    "number": 1,
+    "nameTranslations": [
+     "ita"
+    ],
+    "overviewTranslations": [
+     "ara,eng,ita,pol,deu,rus,spa,tur,kor,pt,fra,jpn,zhtw"
+    ],
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823217/posters/65f4e190c650c.jpg",
+    "imageType": 7,
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-11-12 17:35:02"
+   },
+   {
+    "id": 1984327,
+    "seriesId": 377543,
+    "type": {
+     "id": 1,
+     "name": "Aired Order",
+     "type": "official",
+     "alternateName": null
+    },
+    "name": "懐玉・玉折／渋谷事変",
+    "number": 2,
+    "nameTranslations": [
+     "eng,kor,pt,ita,deu,jpn,zho,rus,fra"
+    ],
+    "overviewTranslations": [
+     "eng,kor,pt,ita,deu,spa,tur,jpn,zho,zhtw"
+    ],
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1984327/posters/65f4e157ec5f7.jpg",
+    "imageType": 7,
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-10-25 04:05:18"
+   },
+   {
+    "id": 2203699,
+    "seriesId": 377543,
+    "type": {
+     "id": 1,
+     "name": "Aired Order",
+     "type": "official",
+     "alternateName": null
+    },
+    "name": "死滅回游 前編",
+    "number": 3,
+    "nameTranslations": [
+     "eng,jpn,zho,deu,rus,kor,spa,fra,pt,ita"
+    ],
+    "overviewTranslations": [
+     "eng,jpn,zho,deu,kor,spa,fra,ita,zhtw"
+    ],
+    "image": "https://artworks.thetvdb.com/banners/v4/season/2203699/posters/69606032e11c7.jpg",
+    "imageType": 7,
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-10-25 04:01:25"
+   },
+   {
+    "id": 2241725,
+    "seriesId": 377543,
+    "type": {
+     "id": 1,
+     "name": "Aired Order",
+     "type": "official",
+     "alternateName": null
+    },
+    "name": "死滅回游 後編",
+    "number": 4,
+    "nameTranslations": [
+     "jpn,eng,kor,ita"
+    ],
+    "overviewTranslations": [
+     "kor"
+    ],
+    "image": "https://artworks.thetvdb.com/banners/v4/season/2241725/posters/6a931646be18f.jpg",
+    "imageType": 7,
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-09-23 09:01:14"
+   },
+   {
+    "id": 2038964,
+    "seriesId": 377543,
+    "type": {
+     "id": 2,
+     "name": "DVD Order",
+     "type": "dvd",
+     "alternateName": null
+    },
+    "number": 1,
+    "nameTranslations": [],
+    "overviewTranslations": [],
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-11-12 17:35:02"
+   },
+   {
+    "id": 2196693,
+    "seriesId": 377543,
+    "type": {
+     "id": 2,
+     "name": "DVD Order",
+     "type": "dvd",
+     "alternateName": null
+    },
+    "number": 2,
+    "nameTranslations": [],
+    "overviewTranslations": [],
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-04-22 00:46:14"
+   },
+   {
+    "id": 2196695,
+    "seriesId": 377543,
+    "type": {
+     "id": 2,
+     "name": "DVD Order",
+     "type": "dvd",
+     "alternateName": null
+    },
+    "number": 0,
+    "nameTranslations": [],
+    "overviewTranslations": [],
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2025-07-16 22:48:48"
+   },
+   {
+    "id": 2228105,
+    "seriesId": 377543,
+    "type": {
+     "id": 2,
+     "name": "DVD Order",
+     "type": "dvd",
+     "alternateName": null
+    },
+    "number": 3,
+    "nameTranslations": [],
+    "overviewTranslations": [],
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-08-13 14:47:42"
+   },
+   {
+    "id": 1823218,
+    "seriesId": 377543,
+    "type": {
+     "id": 3,
+     "name": "Absolute Order",
+     "type": "absolute",
+     "alternateName": null
+    },
+    "number": 1,
+    "nameTranslations": [],
+    "overviewTranslations": [],
+    "image": "https://artworks.thetvdb.com/banners/v4/season/1823218/banners/68bb2138b3afb.jpg",
+    "imageType": 6,
+    "companies": {
+     "studio": null,
+     "network": null,
+     "production": null,
+     "distributor": null,
+     "special_effects": null
+    },
+    "lastUpdated": "2026-11-12 17:35:02"
+   }
+  ],
+  "translations": {
+   "nameTranslations": [
+    {
+     "name": "JUJUTSU KAISEN",
+     "language": "eng"
+    },
+    {
+     "name": "呪術廻戦",
+     "language": "jpn",
+     "isPrimary": true
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "fra"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "pt"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "ita"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "spa"
+    },
+    {
+     "name": "咒术回战",
+     "language": "zho"
+    },
+    {
+     "name": "주술회전",
+     "language": "kor"
+    },
+    {
+     "name": "JUJUTSU KAISEN",
+     "language": "deu"
+    },
+    {
+     "name": "Магическая битва",
+     "language": "rus"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "por"
+    },
+    {
+     "name": "咒術迴戰",
+     "language": "zhtw"
+    },
+    {
+     "name": "المعركة السحرية",
+     "language": "ara"
+    },
+    {
+     "name": "มหาเวทย์ผนึกมาร",
+     "language": "tha"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "tur"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "pol"
+    },
+    {
+     "name": "Guerra de hechiceros",
+     "isAlias": true,
+     "language": "spa"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "fin"
+    },
+    {
+     "name": "Jujutsu Kaisen",
+     "language": "nld"
+    },
+    {
+     "name": "صراع الشعوذة",
+     "isAlias": true,
+     "language": "ara"
+    },
+    {
+     "name": "جوجتسو كايسن",
+     "isAlias": true,
+     "language": "ara"
+    },
+    {
+     "name": "Магическая битва",
+     "isAlias": true,
+     "language": "rus"
+    },
+    {
+     "name": "Sorcery Fight",
+     "isAlias": true,
+     "language": "eng"
+    },
+    {
+     "name": "Jujutsu Kaisen: The Culling Game Part 1",
+     "isAlias": true,
+     "language": "eng"
+    },
+    {
+     "name": "Jujutsu Kaisen Season 2",
+     "isAlias": true,
+     "language": "eng"
+    }
+   ],
+   "overviewTranslations": [
+    {
+     "overview": "With his days numbered, high schooler Yuji decides to hunt down and consume the remaining 19 fingers of a deadly curse so it can die with him.",
+     "language": "eng"
+    },
+    {
+     "overview": "少年は戦う――「正しい死」を求めて　辛酸・後悔・恥辱　人間が生む負の感情は呪いと化し日常に潜む 呪いは世に蔓延る禍源であり、最悪の場合、人間を死へと導く　そして、呪いは呪いでしか祓えない　驚異的な身体能力を持つ、少年・虎杖悠仁はごく普通の高校生活を送っていたが、ある日“呪い”に襲われた学友を救うため、特級呪物“両面宿儺の指”を喰らい、己の魂に呪いを宿してしまう　呪いである“両面宿儺”と肉体を共有することとなった虎杖は、最強の呪術師である五条 悟の案内で、対呪い専門機関である「東京都立呪術高等専門学校」へと編入することになり.....呪いを祓うべく呪いを宿した少年の後戻りのできない、壮絶な物語が廻りだす―",
+     "language": "jpn",
+     "isPrimary": true
+    },
+    {
+     "overview": "Souffrance, regrets, humiliation : dans certains cas, leur accumulation dans un même endroit provoque des malédictions souvent fatales. Nous suivons le quotidien de Yuji Itadori, lycéen et membre du club de spiritisme. Il ne croit pas aux fantômes, mais sa force physique hors du commun est un précieux atout pour les missions du groupe… jusqu’à ce que l’une d’elles tourne mal. En avalant une relique pour conjurer un sort, le voilà possédé par Ryomen Sukuna, le célèbre démon à deux visages. Condamné à mort par l’organisation des exorcistes, il doit trouver et ingérer tous les doigts de Sukuna afin d’être libre. Et pour ça, l’adolescent va s’initier à l’art occulte et mystérieux de l’exorcisme.",
+     "language": "fra"
+    },
+    {
+     "overview": "Sofrimento, arrependimento, vergonha: os sentimentos negativos dos humanos tornam-se Maldições, causando terríveis acidentes que podem levar até mesmo à morte. E pra piorar, Maldições só podem ser exorcizadas por outras Maldições. Certo dia, para salvar amigos que estavam sendo atacados por Maldições, Yuji Itadori engole o dedo do Ryomen-Sukuna, absorvendo sua Maldição. Ele então decide se matricular no Colégio Técnico de Feitiçaria de Tóquio, uma organização que combate as Maldições... e assim começa a heroica lenda do garoto que tornou-se uma Maldição para exorcizar uma Maldição.",
+     "language": "pt"
+    },
+    {
+     "overview": "Yuuji eccelle nella corsa, ma non ha nessun interesse a correre in tondo su una pista. Fa parte del club di ricerche sull'occulto, anche se un po' per gioco, ma le cose si fanno serie quando uno spirito compare realmente a scuola...",
+     "language": "ita"
+    },
+    {
+     "overview": "Yuji Itadori decide pasar el tiempo con el Club de Ocultismo del instituto, pese a poseer unas habilidades atléticas extraordinarias. Con el tiempo, descubre que el mundo del oculto es real, y los miembros del club son atacados. Mientras, el misterioso Megumi Fushiguro está buscando un objeto maldito, y su búsqueda le lleva hasta Itadori...",
+     "language": "spa"
+    },
+    {
+     "overview": "少年战斗着——「为寻求正确的死亡」\r\n辛酸·后悔·耻辱人类产生的负面情感，化为诅咒，潜入日常生活诅咒是蔓延于世界的祸源，最糟糕的情况下，会让人类踏入死亡，并且诅咒只能以诅咒拔除。\r\n虎杖悠仁是一位体育万能的高中生，某天他为了从“咒物”危机中解救学姐，而吞下了被诅咒的手指“两面宿傩之指”，让“宿傩”这种诅咒跟自己合而为一。\r\n在最强咒术师五条悟的指引下，进入对诅咒专门机关「东京都立咒术高等专门学校」，并遇到了伏黑惠与钉崎野蔷薇这两位同学。\r\n某日，突然出现“特级咒物”，他们三人就奉命到现场支援。为了实现爷爷要他“助人”的遗言，虎杖将会继续与“诅咒”奋斗下去。\r\n为了祓除诅咒而成为诅咒的少年，无法回头的壮阔故事开始了——",
+     "language": "zho"
+    },
+    {
+     "overview": "소년은 싸운다 '올바른 죽음'을 위해 \r\n\r\n쓰라린 고통, 후회, 치욕\r\n인간으로부터 흘러나온 부정적인 감정이 저주로 변해 일상에 숨어든다.\r\n저주는 세상에 만연한 재앙의 근원이며, 최악의 경우 인간을 죽음으로 이끈다.\r\n그리고 저주는 저주로밖에 없앨 수 없다. \r\n\r\n경이적인 신체능력을 가진 소년 이타도리 유지는 아주 평범한 고등학생이었지만,\r\n어느 날 '저주'에 습격당한 친구를 구하기 위해 특급 주물 '양면 스쿠나의 손가락'을 먹고 영혼에 저주가 깃들게 된다.\r\n\r\n저주인 '양면 스쿠나'와 몸을 공유하게 된 이타도리는 최강의 주술사인 고죠 사토루의 안내로\r\n저주에 대항하는 전문 기관인 '도쿄 도립 주술 고등전문학교'에 편입하게 되는데......\r\n\r\n저주를 없애기 위해 저주가 된 소년의 돌이킬 수 없는\r\n장렬한 이야기가 움직이기 시작한다....",
+     "language": "kor"
+    },
+    {
+     "overview": "Elend, Reue, Schande: Die schrecklichen Gefühle, die den Herzen der Menschen entspringen, werden zu Flüchen, die sich in unser aller Leben einnisten. Und das Einzige, was einen Fluch brechen kann, ist ein anderer Fluch. Yuji verbringt seine Tage wie jeder andere Schüler. Doch eines Tages wird sein Freund von Flüchen angegriffen und um ihn zu retten, isst er den Finger des Zwiegesichts Sukuna. Fortan teilt er sich seinen Körper mit ihm und tritt der Fachoberschule für Magie bei, um gegen Flüche zu kämpfen. So beginnt die Geschichte des Jungen, der zum Fluch wurde, um einen Fluch zu brechen.",
+     "language": "deu"
+    },
+    {
+     "overview": "В мире, где человек перестал быть самым опасным хищником, правят демоны. Но большинство смертных и не подозревают об их существовании — даже легенды о великом Рёмэне Сукуне, что в давние времена был побеждён с величайшим трудом, помнят немногие. Остатки демона были разбросаны по всему свету, и если найдётся демон, что сможет найти и поглотить их все — он обретёт мощь, способную стереть человечество с лица земли. Эта история повествует о Юдзи Итадори — ученике старшей школы, отличающимся выдающейся физической силой. Каждый уважающий себя глава спортивного клуба пытается заполучить в свои ряды такого участника, но для Юдзи на первом месте стоят учёба и уход за больным дедушкой. Устав от постоянных приглашений, он предпочитает вступить в клуб оккультных наук, что бы избавиться от назойливого внимания. Но в один прекрасный день главе клуба попадается в руки древний проклятый артефакт. И лучше бы им было к нему даже не прикасаться. Ибо кто знает, что именно там запечатано…",
+     "language": "rus"
+    },
+    {
+     "overview": "Sofrimento, arrependimento, vergonha: os sentimentos negativos dos humanos tornam-se Maldições, causando terríveis acidentes que podem levar até mesmo à morte. E pra piorar, Maldições só podem ser exorcizadas por outras Maldições. Certo dia, para salvar amigos que estavam sendo atacados por Maldições, Yuji Itadori engole o dedo do Ryomen-Sukuna, absorvendo sua Maldição. Ele então decide se matricular no Colégio Técnico de Feitiçaria de Tóquio, uma organização que combate as Maldições... e assim começa a heroica lenda do garoto que tornou-se uma Maldição para exorcizar uma Maldição.",
+     "language": "por"
+    },
+    {
+     "overview": "少年戰鬥著—「為尋求正確的死亡」辛酸·後悔·恥辱人類產生的負面情感，化為詛咒，潛入日常生活詛咒是蔓延於世界的禍源，最糟糕的情況下，會讓人類踏入死亡並且，詛咒只能以詛咒祓除擁有驚人身體能力的少年·虎杖悠仁原本過著普通的高中生活有一天，為了拯救被“詛咒”襲擊的同伴，他吃下了特級咒物“兩面宿儺之指”，讓詛咒寄宿於自己的靈魂之中與詛咒“兩面宿儺”共有肉體的虎杖，在最強咒術師五條悟的指引下，進入對詛咒專門機關「東京都立咒術高等專門學校」……為了祓除詛咒而成為詛咒的少年，無法回頭的壯闊故事開始了\r\n\r\n",
+     "language": "zhtw"
+    },
+    {
+     "overview": "يبتلع فتى تعويذةً ملعونة متمثلة في إصبع شيطان، فتنتقل اللعنة إليه. ينضم إلى مدرسة متخصصة في فنون السحر ليتمكن من العثور على بقية أجزاء جسد الشيطان، على أمل جمعها والتخلّص من اللعنة التي أصابته.",
+     "language": "ara"
+    },
+    {
+     "overview": "Itadori Yuji, normal bir insandan fiziksel olarak çok daha güçlüdür. Bir gün arkadaşları bir lanet tarafından saldırıya uğrar. Yuji onları kurtarmak isterken tüm zamanların en güçlü laneti olan Sukuna’ın lanetli parmağını yer. Artık ikisi de aynı bedendedir.",
+     "language": "tur"
+    },
+    {
+     "overview": "Licealista Yuuji Itadori, beztrosko oddający się bezpodstawnym zajęciom paranormalnym w Klubie Okultystycznym, spędza dni albo w sali klubu, albo w szpitalu, gdzie odwiedza swojego przykutego do łóżka dziadka.  Jednak ten spokojny styl życia szybko zmienia się w dziwny, gdy nieświadomie napotyka przeklęty przedmiot.  Wyzwalając łańcuch nadprzyrodzonych zdarzeń, Yuuji zostaje nagle wrzucony do świata Klątw - przerażających istot stworzonych z ludzkich negatywnych emocji.",
+     "language": "pol"
+    },
+    {
+     "overview": "Lukittujen päiviensä jälkeen lukiolainen Yuji päättää metsästää ja kuluttaa loput 19 sormea tappavasta kirouksesta, jotta se voi kuolla hänen kanssaan.",
+     "language": "fin"
+    },
+    {
+     "overview": "Itadori Yuji, die over ongelooflijke fysieke vaardigheden beschikt, leidt een gewoon middelbareschoolleven, maar op een dag, om een ​​vriend te redden die door een vloek wordt aangevallen, eet hij het speciale vervloekte voorwerp op en de vloek wordt in zijn eigen ziel gelegd. Nu deelt Itadori zijn lichaam met de vloek, en onder begeleiding van Gojo Satoru, de sterkste tovenaar, stapt hij over naar het Tokyo Metropolitan Curse Technical College, een gespecialiseerde instelling voor het bestrijden van vloeken... Zo begint het epische verhaal van geen terugkeer, van een jongen die een vloek wordt om hem te kunnen uitdrijven.",
+     "language": "nld"
+    }
+   ],
+   "aliases": [
+    "Guerra de hechiceros",
+    "صراع الشعوذة",
+    "جوجتسو كايسن",
+    "Магическая битва",
+    "Sorcery Fight",
+    "Jujutsu Kaisen: The Culling Game Part 1",
+    "Jujutsu Kaisen Season 2"
+   ]
+  },
+  "tags": [
+   {
+    "id": 228,
+    "tag": 13,
+    "tagName": "Supernatural Beings",
+    "name": "Monsters",
+    "helpText": null
+   }
+  ],
+  "contentRatings": [
+   {
+    "id": 27,
+    "name": "16",
+    "country": "bra",
+    "description": "Suitable for viewers over the age of 16",
+    "contentType": "",
+    "order": 0,
+    "fullname": null
+   },
+   {
+    "id": 73,
+    "name": "-10",
+    "country": "fra",
+    "description": "Not recommended for children under 10",
+    "contentType": "",
+    "order": 0,
+    "fullname": null
+   },
+   {
+    "id": 246,
+    "name": "TV-14",
+    "country": "usa",
+    "description": "Not suitable for children under 14",
+    "contentType": "",
+    "order": 0,
+    "fullname": null
+   }
+  ],
+  "seasonTypes": [
+   {
+    "id": 1,
+    "name": "Aired Order",
+    "type": "official",
+    "alternateName": null
+   },
+   {
+    "id": 2,
+    "name": "DVD Order",
+    "type": "dvd",
+    "alternateName": null
+   },
+   {
+    "id": 3,
+    "name": "Absolute Order",
+    "type": "absolute",
+    "alternateName": null
+   }
+  ]
+ }
+}

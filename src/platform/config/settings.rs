@@ -1,4 +1,4 @@
-//! The MOSS_* settings registry and the three-layer resolution (stored, then
+//! The KOWNIP_* settings registry and the three-layer resolution (stored, then
 //! environment, then default). Port of `internal/platform/config/settings.go`.
 
 use std::collections::{BTreeMap, HashMap};
@@ -7,6 +7,7 @@ use std::fmt;
 use crate::timestamp::Duration;
 
 use super::{config_value, secret_configured, Config, Error};
+use crate::platform::secrets::Secret;
 
 /// How a setting's value is read and edited.
 #[derive(Debug, Clone, Copy, Default, PartialEq, Eq)]
@@ -49,8 +50,10 @@ impl fmt::Display for SettingType {
 /// The layer an effective value came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Source {
-    /// Set through the settings API and stored in the database.
+    /// A secret set through the settings API and stored in the database.
     Stored,
+    /// Set through the settings API and kept in the settings file.
+    File,
     /// Set in the process environment.
     Env,
     /// The registry default.
@@ -62,6 +65,7 @@ impl Source {
     pub fn as_str(self) -> &'static str {
         match self {
             Source::Stored => "stored",
+            Source::File => "file",
             Source::Env => "env",
             Source::Default => "default",
         }
@@ -74,11 +78,11 @@ impl fmt::Display for Source {
     }
 }
 
-/// One MOSS_* setting. The registry is the single list the settings API renders,
+/// One KOWNIP_* setting. The registry is the single list the settings API renders,
 /// so adding a setting here adds it to the screen without a client release.
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct Setting {
-    /// The environment variable name.
+    /// The environment variable name, derived from `name` by [`env_name`].
     pub key: String,
     /// The dotted registry key (`admin.settings.<page>.<name>`); the settings
     /// API accepts it as an alias of `key`, and admin search finds settings by
@@ -98,6 +102,9 @@ pub struct Setting {
     pub has_default: bool,
     /// Whether the settings API may change it.
     pub writable: bool,
+    /// Whether moss reads it once at start, so a change applies after a
+    /// restart.
+    pub startup: bool,
     /// Whether a settings screen hides it until the person asks for advanced
     /// settings.
     pub advanced: bool,
@@ -165,8 +172,16 @@ impl Resolved {
     }
 }
 
+/// The environment variable name of a setting: `KOWNIP_` plus the dotted
+/// registry name without its `admin.settings.` prefix, upper-cased, dots as
+/// underscores. `admin.settings.playback.link_ttl` gives
+/// `KOWNIP_PLAYBACK_LINK_TTL`. A secret also reads `<name>_FILE`.
+pub fn env_name(name: &str) -> String {
+    let short = name.strip_prefix("admin.settings.").unwrap_or(name);
+    format!("KOWNIP_{}", short.to_ascii_uppercase().replace('.', "_"))
+}
+
 fn setting(
-    key: &str,
     name: &str,
     label: &str,
     page: &str,
@@ -174,7 +189,7 @@ fn setting(
     description: &str,
 ) -> Setting {
     Setting {
-        key: key.to_string(),
+        key: env_name(name),
         name: name.to_string(),
         label: label.to_string(),
         page: page.to_string(),
@@ -193,6 +208,11 @@ impl Setting {
 
     fn writable(mut self) -> Setting {
         self.writable = true;
+        self
+    }
+
+    fn startup(mut self) -> Setting {
+        self.startup = true;
         self
     }
 
@@ -226,7 +246,6 @@ impl Setting {
 fn registry() -> Vec<Setting> {
     vec![
         setting(
-            "MOSS_HTTP_ADDR",
             "admin.settings.server.http_addr",
             "Listen address",
             "server",
@@ -236,7 +255,6 @@ fn registry() -> Vec<Setting> {
         .default_value("127.0.0.1:8080")
         .advanced(),
         setting(
-            "MOSS_DATA_DIR",
             "admin.settings.server.data_dir",
             "Data directory",
             "server",
@@ -246,17 +264,25 @@ fn registry() -> Vec<Setting> {
         .default_value("data")
         .advanced(),
         setting(
-            "MOSS_WEB_DIR",
+            "admin.settings.server.config",
+            "Settings file",
+            "server",
+            SettingType::Path,
+            "The file that holds the settings changed in the admin portal; defaults to <data dir>/settings.toml.",
+        )
+        .advanced(),
+        setting(
             "admin.settings.server.web_dir",
             "Web app directory",
             "server",
             SettingType::Path,
             "The built web app to serve at /app/. Empty serves no web app. Set at start-up only.",
         )
+        .startup()
+        .writable()
         .default_value("")
         .advanced(),
         setting(
-            "MOSS_DB_DRIVER",
             "admin.settings.server.db_driver",
             "Database driver",
             "server",
@@ -267,7 +293,6 @@ fn registry() -> Vec<Setting> {
         .options(&["sqlite", "postgres"])
         .advanced(),
         setting(
-            "MOSS_DB_DSN",
             "admin.settings.server.db_dsn",
             "Database connection",
             "server",
@@ -276,7 +301,6 @@ fn registry() -> Vec<Setting> {
         )
         .advanced(),
         setting(
-            "MOSS_LOG_LEVEL",
             "admin.settings.server.log_level",
             "Log level",
             "server",
@@ -288,17 +312,17 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_SEGMENT_DURATION_MS",
             "admin.settings.transcode.segment_duration_ms",
             "Segment length",
             "transcode",
             SettingType::Integer,
             "The transcoded segment length in milliseconds; 0 uses vod's default.",
         )
+        .startup()
+        .writable()
         .default_value("0")
         .advanced(),
         setting(
-            "MOSS_PLAYBACK_LINK_TTL",
             "admin.settings.playback.link_ttl",
             "Playback link lifetime",
             "playback",
@@ -309,7 +333,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_SUBTITLE_DEFAULT_LANGUAGE",
             "admin.settings.playback.subtitle_default_language",
             "Default subtitle language",
             "playback",
@@ -319,7 +342,6 @@ fn registry() -> Vec<Setting> {
         .default_value("none")
         .writable(),
         setting(
-            "MOSS_SUBTITLE_DEFAULT_MODE",
             "admin.settings.playback.subtitle_default_mode",
             "Default subtitle mode",
             "playback",
@@ -330,7 +352,6 @@ fn registry() -> Vec<Setting> {
         .options(&["off", "forced_only", "foreign_only", "always"])
         .writable(),
         setting(
-            "MOSS_AUDIO_DEFAULT_LANGUAGE",
             "admin.settings.playback.audio_default_language",
             "Default audio language",
             "playback",
@@ -340,7 +361,6 @@ fn registry() -> Vec<Setting> {
         .default_value("none")
         .writable(),
         setting(
-            "MOSS_AUDIO_USE_DEFAULT_TRACK",
             "admin.settings.playback.audio_use_default_track",
             "Use the file's default audio track",
             "playback",
@@ -351,7 +371,6 @@ fn registry() -> Vec<Setting> {
         .options(&["true", "false"])
         .writable(),
         setting(
-            "MOSS_RESUME_MIN_PERCENT",
             "admin.settings.playback.resume_min_percent",
             "Resume minimum",
             "playback",
@@ -363,7 +382,6 @@ fn registry() -> Vec<Setting> {
         .max(100)
         .writable(),
         setting(
-            "MOSS_RESUME_MAX_PERCENT",
             "admin.settings.playback.resume_max_percent",
             "Watched threshold",
             "playback",
@@ -375,7 +393,6 @@ fn registry() -> Vec<Setting> {
         .max(100)
         .writable(),
         setting(
-            "MOSS_SERVER_NAME",
             "admin.settings.server.name",
             "Server name",
             "server",
@@ -385,7 +402,6 @@ fn registry() -> Vec<Setting> {
         .default_value("")
         .writable(),
         setting(
-            "MOSS_LIBRARY_SCAN_INTERVAL",
             "admin.settings.libraries.default_scan_interval",
             "Default scan interval for new libraries",
             "libraries",
@@ -396,35 +412,37 @@ fn registry() -> Vec<Setting> {
         .options(&["manual", "15m", "1h", "6h", "24h"])
         .writable(),
         setting(
-            "MOSS_METADATA_LANGUAGE",
             "admin.settings.metadata.language",
             "Metadata language",
             "metadata",
             SettingType::Str,
-            "The language TMDB titles and overviews are fetched in, as a BCP 47 tag such as en-US. Read at start; restart to change it.",
+            "The language titles and overviews are fetched in, as a BCP 47 tag such as en-US. Both metadata servers use it; TVDB gets the matching three-letter code. Read at start; restart to change it.",
         )
+        .startup()
+        .writable()
         .default_value("en-US"),
         setting(
-            "MOSS_METADATA_COUNTRY",
             "admin.settings.metadata.country",
             "Metadata country",
             "metadata",
             SettingType::Str,
-            "The ISO 3166-1 country whose content rating TMDB matches are shown with. Read at start; restart to change it.",
+            "The ISO 3166-1 country whose content rating titles are shown with, on either metadata server. Read at start; restart to change it.",
         )
+        .startup()
+        .writable()
         .default_value("US"),
         setting(
-            "MOSS_FFMPEG_PATH",
             "admin.settings.transcode.ffmpeg_path",
             "ffmpeg binary",
             "transcode",
             SettingType::Path,
             "The ffmpeg binary. Unset, moss uses the ffmpeg on PATH; set it empty to disable transcoding.",
         )
+        .startup()
+        .writable()
         .default_value("")
         .advanced(),
         setting(
-            "MOSS_TRANSCODE_WORK_DIR",
             "admin.settings.transcode.work_dir",
             "Transcode work directory",
             "transcode",
@@ -433,18 +451,18 @@ fn registry() -> Vec<Setting> {
         )
         .writable(),
         setting(
-            "MOSS_TRANSCODE_CACHE_BYTES",
             "admin.settings.transcode.cache_bytes",
             "Segment cache size",
             "transcode",
             SettingType::Integer,
             "The finished-segment cache size in bytes; 0 uses vod's default.",
         )
+        .startup()
+        .writable()
         .default_value("0")
         .min(0)
         .advanced(),
         setting(
-            "MOSS_TRANSCODE_MAX_CONCURRENT",
             "admin.settings.transcode.max_concurrent",
             "Concurrent transcodes",
             "transcode",
@@ -456,7 +474,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_HWACCEL",
             "admin.settings.transcode.hwaccel",
             "Hardware encoding",
             "transcode",
@@ -477,7 +494,6 @@ fn registry() -> Vec<Setting> {
         ])
         .writable(),
         setting(
-            "MOSS_HWACCEL_DEVICE",
             "admin.settings.transcode.hwaccel_device",
             "Hardware device",
             "transcode",
@@ -488,7 +504,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_HWACCEL_DECODE",
             "admin.settings.transcode.hwaccel_decode",
             "Hardware decode",
             "transcode",
@@ -501,7 +516,6 @@ fn registry() -> Vec<Setting> {
         .writable()
         .empty_means_default(),
         setting(
-            "MOSS_HWACCEL_MAX_SESSIONS",
             "admin.settings.transcode.hwaccel_max_sessions",
             "Hardware sessions",
             "transcode",
@@ -513,7 +527,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_HWACCEL_PREFER",
             "admin.settings.transcode.hwaccel_prefer",
             "Prefer hardware",
             "transcode",
@@ -526,7 +539,6 @@ fn registry() -> Vec<Setting> {
         .writable()
         .empty_means_default(),
         setting(
-            "MOSS_TRANSCODE_MAX_STREAMS",
             "admin.settings.transcode.max_streams",
             "Transcoded viewers",
             "transcode",
@@ -537,7 +549,6 @@ fn registry() -> Vec<Setting> {
         .min(0)
         .writable(),
         setting(
-            "MOSS_TASK_WORKERS",
             "admin.settings.jobs.workers",
             "Task workers",
             "jobs",
@@ -548,7 +559,6 @@ fn registry() -> Vec<Setting> {
         .min(0)
         .writable(),
         setting(
-            "MOSS_TASK_DISK_SLOTS",
             "admin.settings.jobs.disk_slots",
             "Disk tasks at once",
             "jobs",
@@ -559,7 +569,6 @@ fn registry() -> Vec<Setting> {
         .min(0)
         .writable(),
         setting(
-            "MOSS_TASK_CPU_SLOTS",
             "admin.settings.jobs.cpu_slots",
             "CPU tasks at once",
             "jobs",
@@ -571,7 +580,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_TASK_TMDB_SLOTS",
             "admin.settings.jobs.tmdb_slots",
             "Metadata lookups at once",
             "jobs",
@@ -583,7 +591,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_TASK_AGE_AFTER",
             "admin.settings.jobs.age_after",
             "Background task aging",
             "jobs",
@@ -594,7 +601,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_JOB_KEEP",
             "admin.settings.jobs.keep",
             "Finished jobs kept",
             "jobs",
@@ -606,7 +612,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_JOB_MAX_AGE",
             "admin.settings.jobs.max_age",
             "Job history age",
             "jobs",
@@ -617,7 +622,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_JOB_LOG_MAX_AGE",
             "admin.settings.jobs.log_max_age",
             "Job log age",
             "jobs",
@@ -628,7 +632,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_TMDB_RATE",
             "admin.settings.metadata.tmdb_rate",
             "TMDB requests per second",
             "metadata",
@@ -640,7 +643,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_TMDB_BURST",
             "admin.settings.metadata.tmdb_burst",
             "TMDB request burst",
             "metadata",
@@ -652,7 +654,6 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_TMDB_TASK_SHARE",
             "admin.settings.metadata.tmdb_task_share",
             "TMDB share for background work",
             "metadata",
@@ -665,64 +666,66 @@ fn registry() -> Vec<Setting> {
         .advanced()
         .writable(),
         setting(
-            "MOSS_SESSION_TTL",
             "admin.settings.accounts.session_ttl",
             "Session idle lifetime",
             "accounts",
             SettingType::Duration,
             "How long a sign-in session lasts without activity; activity renews it.",
         )
+        .startup()
+        .writable()
         .default_value("720h0m0s")
         .advanced(),
         setting(
-            "MOSS_SESSION_MAX_AGE",
             "admin.settings.accounts.session_max_age",
             "Session maximum age",
             "accounts",
             SettingType::Duration,
             "The longest a sign-in session lasts, counted from sign-in, however active.",
         )
+        .startup()
+        .writable()
         .default_value("2160h0m0s")
         .advanced(),
         setting(
-            "MOSS_COOKIE_SECURE",
             "admin.settings.accounts.cookie_secure",
             "Secure sign-in cookie",
             "accounts",
             SettingType::Enum,
             "Whether the sign-in cookie is marked Secure; set true behind a TLS proxy.",
         )
+        .startup()
+        .writable()
         .default_value("false")
         .options(&["true", "false"])
         .advanced(),
         setting(
-            "MOSS_SIGNING_KEY",
-            "admin.settings.playback.signing_key",
-            "Playback signing key",
-            "playback",
-            SettingType::Secret,
-            "The HMAC key for signed playback links.",
+            "admin.settings.metadata.provider",
+            "Metadata server",
+            "metadata",
+            SettingType::Enum,
+            "Where titles are matched and described: tmdb for movies and series from TMDB; tvdb for both from TVDB; hybrid for movies from TMDB and series from TVDB. A server that has no key is skipped, never replaced by the other one. A change applies to the next refresh; titles already described keep their metadata until refreshed.",
         )
-        .advanced(),
+        .default_value("tmdb")
+        .options(&["tmdb", "tvdb", "hybrid"])
+        .writable(),
         setting(
-            "MOSS_SETUP_CODE",
-            "admin.settings.accounts.setup_code",
-            "First-run setup code",
-            "accounts",
-            SettingType::Secret,
-            "Presets the first-run setup code; otherwise moss logs a random one while no user exists.",
-        )
-        .advanced(),
-        setting(
-            "MOSS_TMDB_API_KEY",
             "admin.settings.metadata.tmdb_api_key",
             "TMDB API key",
             "metadata",
             SettingType::Secret,
-            "The TMDB API key; metadata lookups are skipped without it.",
-        ),
+            "Your own TMDB API key (v3 key or v4 read token). Without one, moss uses its built-in key when it has one; with neither, TMDB lookups are skipped. The key is never shown again after it is saved.",
+        )
+        .writable(),
         setting(
-            "MOSS_SEARCH_ONLINE_FOR_USERS",
+            "admin.settings.metadata.tvdb_api_key",
+            "TVDB API key",
+            "metadata",
+            SettingType::Secret,
+            "Your TVDB v4 project API key. Needed when TVDB is the metadata server for series; without it TVDB lookups are skipped. The key is never shown again after it is saved.",
+        )
+        .writable(),
+        setting(
             "admin.settings.search.online_for_users",
             "Online search for users",
             "search",
@@ -733,7 +736,6 @@ fn registry() -> Vec<Setting> {
         .options(&["true", "false"])
         .writable(),
         setting(
-            "MOSS_SEARCH_ONLINE_PER_MINUTE",
             "admin.settings.search.online_per_minute",
             "Online searches per minute",
             "search",
@@ -744,7 +746,6 @@ fn registry() -> Vec<Setting> {
         .min(0)
         .writable(),
         setting(
-            "MOSS_SEARCH_METADATA_MAX_AGE",
             "admin.settings.search.metadata_max_age",
             "Provider data lifetime",
             "search",
@@ -754,7 +755,6 @@ fn registry() -> Vec<Setting> {
         .default_value("3600h0m0s")
         .writable(),
         setting(
-            "MOSS_SEARCH_ALIAS_LANGUAGES",
             "admin.settings.search.alias_languages",
             "Searchable title languages",
             "search",
@@ -764,7 +764,6 @@ fn registry() -> Vec<Setting> {
         .default_value("en")
         .writable(),
         setting(
-            "MOSS_SEARCH_ALIAS_COUNTRIES",
             "admin.settings.search.alias_countries",
             "Searchable alternative-title countries",
             "search",
@@ -837,6 +836,7 @@ impl Setting {
                 )))
             }
             SettingType::Str | SettingType::Path => Ok(SettingValue::Text(raw.to_string())),
+            SettingType::Secret if self.writable => parse_secret(&self.key, raw),
             SettingType::Secret => Err(Error::msg(format!("{} is not writable", self.key))),
         }
     }
@@ -848,6 +848,31 @@ impl Setting {
             SettingValue::Text(s) => s.clone(),
         }
     }
+}
+
+/// The longest secret a writable secret setting accepts.
+const MAX_SECRET_LEN: usize = 512;
+
+/// Validates a secret written through the settings API and returns it trimmed.
+/// Errors name the key and the rule, never the value.
+fn parse_secret(key: &str, raw: &str) -> Result<SettingValue, Error> {
+    let value = raw.trim();
+    if value.is_empty() {
+        return Err(Error::msg(format!(
+            "{key} must not be empty; reset it with null instead"
+        )));
+    }
+    if value.len() > MAX_SECRET_LEN {
+        return Err(Error::msg(format!(
+            "{key} must be at most {MAX_SECRET_LEN} characters"
+        )));
+    }
+    if value.chars().any(|c| c.is_whitespace() || c.is_control()) {
+        return Err(Error::msg(format!(
+            "{key} must not contain spaces or control characters"
+        )));
+    }
+    Ok(SettingValue::Text(value.to_string()))
 }
 
 /// Merges the three layers for every setting: a stored value beats the
@@ -880,6 +905,11 @@ where
             if env_set(&s, &lookup_env) {
                 resolved.source = Source::Env;
             }
+            // A stored secret beats the environment and the built-in default.
+            if s.writable && stored.get(&s.key).is_some_and(|raw| !raw.is_empty()) {
+                resolved.set = true;
+                resolved.source = Source::Stored;
+            }
             out.push(resolved);
             continue;
         }
@@ -895,7 +925,7 @@ where
                     .parse(raw)
                     .map_err(|e| Error::msg(format!("config: stored {}: {}", s.key, e)))?;
                 resolved.value = value;
-                resolved.source = Source::Stored;
+                resolved.source = Source::File;
                 normalize_value(&mut resolved);
             }
         }
@@ -929,59 +959,88 @@ fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
     let text = v.text();
     let int = v.integer();
     match key {
-        "MOSS_SEARCH_ONLINE_FOR_USERS" => cfg.search_online_users_denied = text != "true",
-        "MOSS_SEARCH_ONLINE_PER_MINUTE" => cfg.search_online_per_minute = int,
-        "MOSS_SEARCH_ALIAS_LANGUAGES" => cfg.search_alias_languages = text.to_string(),
-        "MOSS_SEARCH_METADATA_MAX_AGE" => {
+        "KOWNIP_SEARCH_ONLINE_FOR_USERS" => cfg.search_online_users_denied = text != "true",
+        "KOWNIP_SEARCH_ONLINE_PER_MINUTE" => cfg.search_online_per_minute = int,
+        "KOWNIP_SEARCH_ALIAS_LANGUAGES" => cfg.search_alias_languages = text.to_string(),
+        "KOWNIP_SEARCH_METADATA_MAX_AGE" => {
             // parse already checked it
             cfg.title_metadata_max_age = Duration::parse(text).unwrap_or_default();
         }
-        "MOSS_SEARCH_ALIAS_COUNTRIES" => cfg.search_alias_countries = text.to_string(),
-        "MOSS_LOG_LEVEL" => cfg.log_level = text.to_string(),
-        "MOSS_TRANSCODE_MAX_STREAMS" => cfg.transcode_max_streams = int,
-        "MOSS_JOB_KEEP" => cfg.job_keep = int,
-        "MOSS_JOB_MAX_AGE" => {
+        "KOWNIP_SEARCH_ALIAS_COUNTRIES" => cfg.search_alias_countries = text.to_string(),
+        "KOWNIP_SERVER_LOG_LEVEL" => cfg.log_level = text.to_string(),
+        "KOWNIP_METADATA_PROVIDER" => cfg.metadata_provider = text.to_string(),
+        "KOWNIP_METADATA_TMDB_API_KEY" => cfg.tmdb_api_key = Secret::new(text),
+        "KOWNIP_METADATA_TVDB_API_KEY" => cfg.tvdb_api_key = Secret::new(text),
+        "KOWNIP_TRANSCODE_MAX_STREAMS" => cfg.transcode_max_streams = int,
+        "KOWNIP_JOBS_KEEP" => cfg.job_keep = int,
+        "KOWNIP_JOBS_MAX_AGE" => {
             cfg.job_max_age = Duration::parse(text).unwrap_or_default();
         }
-        "MOSS_JOB_LOG_MAX_AGE" => {
+        "KOWNIP_JOBS_LOG_MAX_AGE" => {
             cfg.job_log_max_age = Duration::parse(text).unwrap_or_default();
         }
-        "MOSS_TMDB_RATE" => cfg.tmdb_rate = int,
-        "MOSS_TMDB_BURST" => cfg.tmdb_burst = int,
-        "MOSS_TMDB_TASK_SHARE" => cfg.tmdb_task_share = int,
-        "MOSS_TASK_WORKERS" => cfg.task_workers = int,
-        "MOSS_TASK_DISK_SLOTS" => cfg.task_disk_slots = int,
-        "MOSS_TASK_CPU_SLOTS" => cfg.task_cpu_slots = int,
-        "MOSS_TASK_TMDB_SLOTS" => cfg.task_tmdb_slots = int,
-        "MOSS_TASK_AGE_AFTER" => {
+        "KOWNIP_METADATA_TMDB_RATE" => cfg.tmdb_rate = int,
+        "KOWNIP_METADATA_TMDB_BURST" => cfg.tmdb_burst = int,
+        "KOWNIP_METADATA_TMDB_TASK_SHARE" => cfg.tmdb_task_share = int,
+        "KOWNIP_JOBS_WORKERS" => cfg.task_workers = int,
+        "KOWNIP_JOBS_DISK_SLOTS" => cfg.task_disk_slots = int,
+        "KOWNIP_JOBS_CPU_SLOTS" => cfg.task_cpu_slots = int,
+        "KOWNIP_JOBS_TMDB_SLOTS" => cfg.task_tmdb_slots = int,
+        "KOWNIP_JOBS_AGE_AFTER" => {
             let mut d = Duration::parse(text).unwrap_or_default();
             if d.nanos() == 0 {
                 d = super::DEFAULT_TASK_AGE_AFTER;
             }
             cfg.task_age_after = d;
         }
-        "MOSS_TRANSCODE_MAX_CONCURRENT" => cfg.transcode_max_concurrent = int,
-        "MOSS_TRANSCODE_WORK_DIR" => cfg.transcode_work_dir = text.to_string(),
-        "MOSS_HWACCEL" => cfg.hw_accel = text.to_string(),
-        "MOSS_HWACCEL_DEVICE" => cfg.hw_accel_device = text.to_string(),
-        "MOSS_HWACCEL_DECODE" => cfg.hw_accel_decode = text.to_string(),
-        "MOSS_HWACCEL_MAX_SESSIONS" => cfg.hw_accel_max_sessions = int,
-        "MOSS_HWACCEL_PREFER" => cfg.hw_accel_prefer = text.to_string(),
-        "MOSS_PLAYBACK_LINK_TTL" => {
+        "KOWNIP_TRANSCODE_MAX_CONCURRENT" => cfg.transcode_max_concurrent = int,
+        "KOWNIP_TRANSCODE_WORK_DIR" => cfg.transcode_work_dir = text.to_string(),
+        "KOWNIP_TRANSCODE_HWACCEL" => cfg.hw_accel = text.to_string(),
+        "KOWNIP_TRANSCODE_HWACCEL_DEVICE" => cfg.hw_accel_device = text.to_string(),
+        "KOWNIP_TRANSCODE_HWACCEL_DECODE" => cfg.hw_accel_decode = text.to_string(),
+        "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS" => cfg.hw_accel_max_sessions = int,
+        "KOWNIP_TRANSCODE_HWACCEL_PREFER" => cfg.hw_accel_prefer = text.to_string(),
+        "KOWNIP_PLAYBACK_LINK_TTL" => {
             let mut d = Duration::parse(text).unwrap_or_default();
             if d.nanos() == 0 {
                 d = super::DEFAULT_PLAYBACK_LINK_TTL;
             }
             cfg.playback_link_ttl = d;
         }
-        "MOSS_SUBTITLE_DEFAULT_LANGUAGE" => cfg.subtitle_default_language = text.to_string(),
-        "MOSS_SUBTITLE_DEFAULT_MODE" => cfg.subtitle_default_mode = text.to_string(),
-        "MOSS_AUDIO_DEFAULT_LANGUAGE" => cfg.audio_default_language = text.to_string(),
-        "MOSS_AUDIO_USE_DEFAULT_TRACK" => cfg.audio_use_default_track = text == "true",
-        "MOSS_RESUME_MIN_PERCENT" => cfg.resume_min_percent = int,
-        "MOSS_RESUME_MAX_PERCENT" => cfg.resume_max_percent = int,
-        "MOSS_SERVER_NAME" => cfg.server_name = text.to_string(),
-        "MOSS_LIBRARY_SCAN_INTERVAL" => cfg.library_scan_interval = text.to_string(),
+        "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE" => {
+            cfg.subtitle_default_language = text.to_string()
+        }
+        "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE" => cfg.subtitle_default_mode = text.to_string(),
+        "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE" => cfg.audio_default_language = text.to_string(),
+        "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK" => cfg.audio_use_default_track = text == "true",
+        "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT" => cfg.resume_min_percent = int,
+        "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => cfg.resume_max_percent = int,
+        "KOWNIP_SERVER_WEB_DIR" => cfg.web_dir = text.to_string(),
+        "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS" => cfg.segment_duration_ms = int.max(0) as u64,
+        "KOWNIP_METADATA_LANGUAGE" => cfg.metadata_language = text.to_string(),
+        "KOWNIP_METADATA_COUNTRY" => cfg.metadata_country = text.to_string(),
+        "KOWNIP_TRANSCODE_FFMPEG_PATH" => {
+            cfg.ffmpeg_path = text.to_string();
+            cfg.ffmpeg_explicit = !text.is_empty();
+        }
+        "KOWNIP_TRANSCODE_CACHE_BYTES" => cfg.transcode_cache_bytes = int,
+        "KOWNIP_ACCOUNTS_SESSION_TTL" => {
+            let mut d = Duration::parse(text).unwrap_or_default();
+            if d.nanos() == 0 {
+                d = super::DEFAULT_AUTH_SESSION_TTL;
+            }
+            cfg.auth_session_ttl = d;
+        }
+        "KOWNIP_ACCOUNTS_SESSION_MAX_AGE" => {
+            let mut d = Duration::parse(text).unwrap_or_default();
+            if d.nanos() == 0 {
+                d = super::DEFAULT_AUTH_SESSION_MAX_AGE;
+            }
+            cfg.auth_session_max_age = d;
+        }
+        "KOWNIP_ACCOUNTS_COOKIE_SECURE" => cfg.cookie_secure = text == "true",
+        "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
+        "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => cfg.library_scan_interval = text.to_string(),
         _ => {}
     }
 }
@@ -990,7 +1049,7 @@ fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
 /// TTL as "use the default", so the settings screen reports the value the
 /// process really uses.
 fn normalize_value(r: &mut Resolved) {
-    if r.key() == "MOSS_PLAYBACK_LINK_TTL" && r.value.text() == "0s" {
+    if r.key() == "KOWNIP_PLAYBACK_LINK_TTL" && r.value.text() == "0s" {
         r.value = SettingValue::Text(super::DEFAULT_PLAYBACK_LINK_TTL.to_string());
     }
 }
@@ -1019,58 +1078,147 @@ mod tests {
     use crate::timestamp::{HOUR, MINUTE};
 
     #[test]
+    fn env_names_derive_from_the_dotted_name_and_never_collide() {
+        assert_eq!(
+            env_name("admin.settings.playback.link_ttl"),
+            "KOWNIP_PLAYBACK_LINK_TTL"
+        );
+        assert_eq!(env_name("server.http_addr"), "KOWNIP_SERVER_HTTP_ADDR");
+        let all = settings();
+        let mut keys = std::collections::HashSet::new();
+        let mut names = std::collections::HashSet::new();
+        for s in &all {
+            assert_eq!(s.key, env_name(&s.name), "{} is not derived", s.name);
+            assert!(s.name.starts_with("admin.settings."), "{}", s.name);
+            assert!(s.key.starts_with("KOWNIP_"), "{}", s.key);
+            assert!(names.insert(s.name.clone()), "duplicate name {}", s.name);
+            // `a.b_c` and `a_b.c` would both give `A_B_C`.
+            assert!(keys.insert(s.key.clone()), "{} collides", s.key);
+        }
+        // A secret's `_FILE` form must not be another setting's name.
+        for s in all.iter().filter(|s| s.setting_type == SettingType::Secret) {
+            assert!(!keys.contains(&format!("{}_FILE", s.key)));
+        }
+    }
+
+    /// Every `KOWNIP_*` name written in the source is a registry name (or its
+    /// `_FILE` form) or one of the few variables that are not settings, so a
+    /// hand-written name cannot drift from the registry, and none is left under
+    /// the old prefix.
+    #[test]
+    fn source_names_match_the_registry() {
+        const OTHER: &[&str] = &[
+            "KOWNIP",
+            "KOWNIP_ACCOUNTS_SESSION_DROP",
+            "KOWNIP_ACCOUNTS_SESSION_IDLE",
+            "KOWNIP_BENCH_ROUNDS",
+            "KOWNIP_BOGUS",
+            "KOWNIP_BUILD_VERSION",
+            "KOWNIP_BUNDLED_TMDB_KEY",
+            "KOWNIP_METADATA_TMDB_BASE_URL",
+            "KOWNIP_METADATA_TVDB_BASE_URL",
+            "KOWNIP_SEARCH",
+            "KOWNIP_SEARCH_LATENCY",
+            "KOWNIP_TEST_CORPUS",
+            "KOWNIP_TEST_GO_MIGRATED_DB",
+            "KOWNIP_TEST_GO_OPENAPI_JSON",
+            "KOWNIP_TEST_POSTGRES_DSN",
+            "KOWNIP_TEST_TMDB_KEY",
+        ];
+        let known: std::collections::HashSet<String> =
+            settings().into_iter().map(|s| s.key).collect();
+        let old_prefix = ["MOSS", "_"].concat();
+        let mut stack = vec![std::path::PathBuf::from(env!("CARGO_MANIFEST_DIR")).join("src")];
+        let mut bad = Vec::new();
+        while let Some(dir) = stack.pop() {
+            for entry in std::fs::read_dir(&dir).expect("read src").flatten() {
+                let path = entry.path();
+                if path.is_dir() {
+                    stack.push(path);
+                    continue;
+                }
+                if path.extension().and_then(|e| e.to_str()) != Some("rs") {
+                    continue;
+                }
+                let text = std::fs::read_to_string(&path).expect("read source");
+                // The one-time import of the old table names the old keys.
+                let legacy = path.ends_with("admin/settings/file.rs")
+                    || path.ends_with("admin/settings/file/tests.rs");
+                if !legacy && text.contains(&old_prefix) {
+                    bad.push(format!("{}: old prefix", path.display()));
+                }
+                let mut rest = text.as_str();
+                while let Some(at) = rest.find("KOWNIP_") {
+                    let tail = &rest[at..];
+                    let len = tail
+                        .find(|c: char| !(c.is_ascii_uppercase() || c.is_ascii_digit() || c == '_'))
+                        .unwrap_or(tail.len());
+                    let name = tail[..len].trim_end_matches('_');
+                    let base = name.strip_suffix("_FILE").unwrap_or(name);
+                    if !known.contains(name) && !known.contains(base) && !OTHER.contains(&name) {
+                        bad.push(format!("{}: {name}", path.display()));
+                    }
+                    rest = &tail[len.max(1)..];
+                }
+            }
+        }
+        assert!(bad.is_empty(), "names not in the registry: {bad:#?}");
+    }
+
+    #[test]
     fn registry_covers_config() {
         let want = [
-            "MOSS_HTTP_ADDR",
-            "MOSS_DATA_DIR",
-            "MOSS_WEB_DIR",
-            "MOSS_DB_DRIVER",
-            "MOSS_DB_DSN",
-            "MOSS_LOG_LEVEL",
-            "MOSS_SEGMENT_DURATION_MS",
-            "MOSS_PLAYBACK_LINK_TTL",
-            "MOSS_SUBTITLE_DEFAULT_LANGUAGE",
-            "MOSS_SUBTITLE_DEFAULT_MODE",
-            "MOSS_AUDIO_DEFAULT_LANGUAGE",
-            "MOSS_AUDIO_USE_DEFAULT_TRACK",
-            "MOSS_RESUME_MIN_PERCENT",
-            "MOSS_RESUME_MAX_PERCENT",
-            "MOSS_SERVER_NAME",
-            "MOSS_LIBRARY_SCAN_INTERVAL",
-            "MOSS_METADATA_LANGUAGE",
-            "MOSS_METADATA_COUNTRY",
-            "MOSS_FFMPEG_PATH",
-            "MOSS_TRANSCODE_WORK_DIR",
-            "MOSS_TRANSCODE_CACHE_BYTES",
-            "MOSS_TRANSCODE_MAX_CONCURRENT",
-            "MOSS_HWACCEL",
-            "MOSS_HWACCEL_DEVICE",
-            "MOSS_HWACCEL_DECODE",
-            "MOSS_HWACCEL_MAX_SESSIONS",
-            "MOSS_HWACCEL_PREFER",
-            "MOSS_TRANSCODE_MAX_STREAMS",
-            "MOSS_TASK_WORKERS",
-            "MOSS_TASK_DISK_SLOTS",
-            "MOSS_TASK_CPU_SLOTS",
-            "MOSS_TASK_TMDB_SLOTS",
-            "MOSS_TASK_AGE_AFTER",
-            "MOSS_JOB_KEEP",
-            "MOSS_JOB_MAX_AGE",
-            "MOSS_JOB_LOG_MAX_AGE",
-            "MOSS_TMDB_RATE",
-            "MOSS_TMDB_BURST",
-            "MOSS_TMDB_TASK_SHARE",
-            "MOSS_SESSION_TTL",
-            "MOSS_SESSION_MAX_AGE",
-            "MOSS_COOKIE_SECURE",
-            "MOSS_SIGNING_KEY",
-            "MOSS_SETUP_CODE",
-            "MOSS_TMDB_API_KEY",
-            "MOSS_SEARCH_ONLINE_FOR_USERS",
-            "MOSS_SEARCH_ONLINE_PER_MINUTE",
-            "MOSS_SEARCH_METADATA_MAX_AGE",
-            "MOSS_SEARCH_ALIAS_LANGUAGES",
-            "MOSS_SEARCH_ALIAS_COUNTRIES",
+            "KOWNIP_SERVER_HTTP_ADDR",
+            "KOWNIP_SERVER_DATA_DIR",
+            "KOWNIP_SERVER_CONFIG",
+            "KOWNIP_SERVER_WEB_DIR",
+            "KOWNIP_SERVER_DB_DRIVER",
+            "KOWNIP_SERVER_DB_DSN",
+            "KOWNIP_SERVER_LOG_LEVEL",
+            "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
+            "KOWNIP_PLAYBACK_LINK_TTL",
+            "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE",
+            "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE",
+            "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE",
+            "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK",
+            "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
+            "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
+            "KOWNIP_SERVER_NAME",
+            "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL",
+            "KOWNIP_METADATA_LANGUAGE",
+            "KOWNIP_METADATA_COUNTRY",
+            "KOWNIP_TRANSCODE_FFMPEG_PATH",
+            "KOWNIP_TRANSCODE_WORK_DIR",
+            "KOWNIP_TRANSCODE_CACHE_BYTES",
+            "KOWNIP_TRANSCODE_MAX_CONCURRENT",
+            "KOWNIP_TRANSCODE_HWACCEL",
+            "KOWNIP_TRANSCODE_HWACCEL_DEVICE",
+            "KOWNIP_TRANSCODE_HWACCEL_DECODE",
+            "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS",
+            "KOWNIP_TRANSCODE_HWACCEL_PREFER",
+            "KOWNIP_TRANSCODE_MAX_STREAMS",
+            "KOWNIP_JOBS_WORKERS",
+            "KOWNIP_JOBS_DISK_SLOTS",
+            "KOWNIP_JOBS_CPU_SLOTS",
+            "KOWNIP_JOBS_TMDB_SLOTS",
+            "KOWNIP_JOBS_AGE_AFTER",
+            "KOWNIP_JOBS_KEEP",
+            "KOWNIP_JOBS_MAX_AGE",
+            "KOWNIP_JOBS_LOG_MAX_AGE",
+            "KOWNIP_METADATA_TMDB_RATE",
+            "KOWNIP_METADATA_TMDB_BURST",
+            "KOWNIP_METADATA_TMDB_TASK_SHARE",
+            "KOWNIP_ACCOUNTS_SESSION_TTL",
+            "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
+            "KOWNIP_ACCOUNTS_COOKIE_SECURE",
+            "KOWNIP_METADATA_PROVIDER",
+            "KOWNIP_METADATA_TMDB_API_KEY",
+            "KOWNIP_METADATA_TVDB_API_KEY",
+            "KOWNIP_SEARCH_ONLINE_FOR_USERS",
+            "KOWNIP_SEARCH_ONLINE_PER_MINUTE",
+            "KOWNIP_SEARCH_METADATA_MAX_AGE",
+            "KOWNIP_SEARCH_ALIAS_LANGUAGES",
+            "KOWNIP_SEARCH_ALIAS_COUNTRIES",
         ];
         let got = settings();
         assert_eq!(got.len(), want.len());
@@ -1083,21 +1231,23 @@ mod tests {
             }
         }
         for key in [
-            "MOSS_LOG_LEVEL",
-            "MOSS_TRANSCODE_MAX_STREAMS",
-            "MOSS_TRANSCODE_MAX_CONCURRENT",
-            "MOSS_PLAYBACK_LINK_TTL",
-            "MOSS_TASK_WORKERS",
-            "MOSS_TASK_DISK_SLOTS",
-            "MOSS_TASK_CPU_SLOTS",
-            "MOSS_TASK_TMDB_SLOTS",
-            "MOSS_TASK_AGE_AFTER",
-            "MOSS_JOB_KEEP",
-            "MOSS_JOB_MAX_AGE",
-            "MOSS_JOB_LOG_MAX_AGE",
-            "MOSS_TMDB_RATE",
-            "MOSS_TMDB_BURST",
-            "MOSS_TMDB_TASK_SHARE",
+            "KOWNIP_SERVER_LOG_LEVEL",
+            "KOWNIP_TRANSCODE_MAX_STREAMS",
+            "KOWNIP_TRANSCODE_MAX_CONCURRENT",
+            "KOWNIP_PLAYBACK_LINK_TTL",
+            "KOWNIP_JOBS_WORKERS",
+            "KOWNIP_JOBS_DISK_SLOTS",
+            "KOWNIP_JOBS_CPU_SLOTS",
+            "KOWNIP_JOBS_TMDB_SLOTS",
+            "KOWNIP_JOBS_AGE_AFTER",
+            "KOWNIP_JOBS_KEEP",
+            "KOWNIP_JOBS_MAX_AGE",
+            "KOWNIP_JOBS_LOG_MAX_AGE",
+            "KOWNIP_METADATA_TMDB_RATE",
+            "KOWNIP_METADATA_TMDB_BURST",
+            "KOWNIP_METADATA_TMDB_TASK_SHARE",
+            "KOWNIP_METADATA_TMDB_API_KEY",
+            "KOWNIP_METADATA_TVDB_API_KEY",
         ] {
             assert!(writable.contains(key), "{key} should be writable");
         }
@@ -1106,34 +1256,38 @@ mod tests {
     #[test]
     fn parses_settings_values() {
         let tests: &[(&str, &str, Option<SettingValue>)] = &[
-            ("MOSS_TASK_WORKERS", "0", Some(SettingValue::Integer(0))),
-            ("MOSS_TASK_DISK_SLOTS", "8", Some(SettingValue::Integer(8))),
-            ("MOSS_TASK_TMDB_SLOTS", "-1", None),
+            ("KOWNIP_JOBS_WORKERS", "0", Some(SettingValue::Integer(0))),
             (
-                "MOSS_TASK_AGE_AFTER",
+                "KOWNIP_JOBS_DISK_SLOTS",
+                "8",
+                Some(SettingValue::Integer(8)),
+            ),
+            ("KOWNIP_JOBS_TMDB_SLOTS", "-1", None),
+            (
+                "KOWNIP_JOBS_AGE_AFTER",
                 "12h",
                 Some(SettingValue::Text("12h0m0s".into())),
             ),
-            ("MOSS_TASK_AGE_AFTER", "-1h", None),
+            ("KOWNIP_JOBS_AGE_AFTER", "-1h", None),
             (
-                "MOSS_TRANSCODE_MAX_STREAMS",
+                "KOWNIP_TRANSCODE_MAX_STREAMS",
                 "0",
                 Some(SettingValue::Integer(0)),
             ),
-            ("MOSS_TRANSCODE_MAX_STREAMS", "-1", None),
+            ("KOWNIP_TRANSCODE_MAX_STREAMS", "-1", None),
             (
-                "MOSS_LOG_LEVEL",
+                "KOWNIP_SERVER_LOG_LEVEL",
                 "debug",
                 Some(SettingValue::Text("debug".into())),
             ),
-            ("MOSS_LOG_LEVEL", "verbose", None),
+            ("KOWNIP_SERVER_LOG_LEVEL", "verbose", None),
             (
-                "MOSS_PLAYBACK_LINK_TTL",
+                "KOWNIP_PLAYBACK_LINK_TTL",
                 "90m",
                 Some(SettingValue::Text("1h30m0s".into())),
             ),
-            ("MOSS_PLAYBACK_LINK_TTL", "long", None),
-            ("MOSS_PLAYBACK_LINK_TTL", "-1h", None),
+            ("KOWNIP_PLAYBACK_LINK_TTL", "long", None),
+            ("KOWNIP_PLAYBACK_LINK_TTL", "-1h", None),
         ];
         for (key, raw, want) in tests {
             let s = lookup_setting(key).unwrap_or_else(|| panic!("{key} is not registered"));
@@ -1157,12 +1311,12 @@ mod tests {
             ..Config::default()
         };
         let env: HashMap<String, String> =
-            [("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "4".to_string())]
+            [("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "4".to_string())]
                 .into_iter()
                 .collect();
         let stored: HashMap<String, String> = [
-            ("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "3".to_string()),
-            ("MOSS_LOG_LEVEL".to_string(), "debug".to_string()),
+            ("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "3".to_string()),
+            ("KOWNIP_SERVER_LOG_LEVEL".to_string(), "debug".to_string()),
         ]
         .into_iter()
         .collect();
@@ -1172,17 +1326,17 @@ mod tests {
             .map(|r| (r.setting.key.clone(), r))
             .collect();
 
-        let got = &by_key["MOSS_TRANSCODE_MAX_STREAMS"];
-        assert_eq!(got.source, Source::Stored);
+        let got = &by_key["KOWNIP_TRANSCODE_MAX_STREAMS"];
+        assert_eq!(got.source, Source::File);
         assert_eq!(got.value, SettingValue::Integer(3));
-        let got = &by_key["MOSS_LOG_LEVEL"];
-        assert_eq!(got.source, Source::Stored);
+        let got = &by_key["KOWNIP_SERVER_LOG_LEVEL"];
+        assert_eq!(got.source, Source::File);
         assert_eq!(got.value, SettingValue::Text("debug".into()));
-        let got = &by_key["MOSS_PLAYBACK_LINK_TTL"];
+        let got = &by_key["KOWNIP_PLAYBACK_LINK_TTL"];
         assert_eq!(got.source, Source::Default);
         assert_eq!(got.value, SettingValue::Text("6h0m0s".into()));
-        assert!(by_key["MOSS_FFMPEG_PATH"].setting.has_default);
-        assert!(!by_key["MOSS_DB_DSN"].setting.has_default);
+        assert!(by_key["KOWNIP_TRANSCODE_FFMPEG_PATH"].setting.has_default);
+        assert!(!by_key["KOWNIP_SERVER_DB_DSN"].setting.has_default);
     }
 
     #[test]
@@ -1196,13 +1350,13 @@ mod tests {
             ..Config::default()
         };
         let resolved = resolve(&cfg, &HashMap::new(), |key| match key {
-            "MOSS_TRANSCODE_MAX_STREAMS" => Some("4".to_string()),
-            "MOSS_LOG_LEVEL" => Some("warn".to_string()),
+            "KOWNIP_TRANSCODE_MAX_STREAMS" => Some("4".to_string()),
+            "KOWNIP_SERVER_LOG_LEVEL" => Some("warn".to_string()),
             _ => None,
         })
         .unwrap();
         for r in resolved {
-            if r.key() == "MOSS_TRANSCODE_MAX_STREAMS" {
+            if r.key() == "KOWNIP_TRANSCODE_MAX_STREAMS" {
                 assert_eq!(r.source, Source::Env);
                 assert_eq!(r.value, SettingValue::Integer(4));
             }
@@ -1217,15 +1371,21 @@ mod tests {
             ..Config::default()
         };
         let stored: HashMap<String, String> = [
-            ("MOSS_LOG_LEVEL".to_string(), "error".to_string()),
-            ("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "7".to_string()),
-            ("MOSS_TRANSCODE_MAX_CONCURRENT".to_string(), "9".to_string()),
-            ("MOSS_PLAYBACK_LINK_TTL".to_string(), "30m".to_string()),
+            ("KOWNIP_SERVER_LOG_LEVEL".to_string(), "error".to_string()),
+            ("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "7".to_string()),
             (
-                "MOSS_TRANSCODE_WORK_DIR".to_string(),
+                "KOWNIP_TRANSCODE_MAX_CONCURRENT".to_string(),
+                "9".to_string(),
+            ),
+            ("KOWNIP_PLAYBACK_LINK_TTL".to_string(), "30m".to_string()),
+            (
+                "KOWNIP_TRANSCODE_WORK_DIR".to_string(),
                 "/srv/moss/transcode".to_string(),
             ),
-            ("MOSS_HTTP_ADDR".to_string(), "ignored:1234".to_string()),
+            (
+                "KOWNIP_SERVER_HTTP_ADDR".to_string(),
+                "ignored:1234".to_string(),
+            ),
         ]
         .into_iter()
         .collect();
@@ -1241,44 +1401,98 @@ mod tests {
     #[test]
     fn rejects_a_bad_stored_value() {
         let stored: HashMap<String, String> =
-            [("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "-1".to_string())]
+            [("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "-1".to_string())]
                 .into_iter()
                 .collect();
         assert!(apply_stored(&Config::default(), &stored).is_err());
     }
 
+    /// Only the keys moss needs before it can read the file or the database
+    /// stay out of the settings file.
+    #[test]
+    fn only_the_bootstrap_keys_are_read_only() {
+        let mut read_only: Vec<String> = settings()
+            .into_iter()
+            .filter(|s| s.setting_type != SettingType::Secret && !s.writable)
+            .map(|s| s.key)
+            .collect();
+        read_only.sort();
+        assert_eq!(
+            read_only,
+            [
+                "KOWNIP_SERVER_CONFIG",
+                "KOWNIP_SERVER_DATA_DIR",
+                "KOWNIP_SERVER_DB_DRIVER",
+                "KOWNIP_SERVER_DB_DSN",
+                "KOWNIP_SERVER_HTTP_ADDR",
+            ]
+        );
+        for s in settings().iter().filter(|s| s.startup) {
+            assert!(s.writable, "{}: a start-up setting is editable", s.key);
+        }
+        assert_eq!(settings().iter().filter(|s| s.startup).count(), 9);
+    }
+
+    #[test]
+    fn stored_start_up_values_reach_the_config() {
+        let stored: HashMap<String, String> = [
+            ("KOWNIP_SERVER_WEB_DIR", "/srv/web"),
+            ("KOWNIP_TRANSCODE_SEGMENT_DURATION_MS", "2000"),
+            ("KOWNIP_METADATA_LANGUAGE", "de-DE"),
+            ("KOWNIP_METADATA_COUNTRY", "DE"),
+            ("KOWNIP_TRANSCODE_FFMPEG_PATH", "/opt/ffmpeg"),
+            ("KOWNIP_TRANSCODE_CACHE_BYTES", "1048576"),
+            ("KOWNIP_ACCOUNTS_SESSION_TTL", "1h"),
+            ("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "48h"),
+            ("KOWNIP_ACCOUNTS_COOKIE_SECURE", "true"),
+        ]
+        .into_iter()
+        .map(|(k, v)| (k.to_string(), v.to_string()))
+        .collect();
+        let got = apply_stored(&Config::default(), &stored).unwrap();
+        assert_eq!(got.web_dir, "/srv/web");
+        assert_eq!(got.segment_duration_ms, 2000);
+        assert_eq!(got.metadata_language, "de-DE");
+        assert_eq!(got.metadata_country, "DE");
+        assert_eq!(got.ffmpeg_path, "/opt/ffmpeg");
+        assert!(got.ffmpeg_explicit);
+        assert_eq!(got.transcode_cache_bytes, 1_048_576);
+        assert_eq!(got.auth_session_ttl, HOUR);
+        assert_eq!(got.auth_session_max_age, 48 * HOUR);
+        assert!(got.cookie_secure);
+    }
+
     #[test]
     fn advanced_flags_match_go() {
         let advanced: std::collections::HashSet<&str> = [
-            "MOSS_HTTP_ADDR",
-            "MOSS_DATA_DIR",
-            "MOSS_WEB_DIR",
-            "MOSS_DB_DRIVER",
-            "MOSS_DB_DSN",
-            "MOSS_LOG_LEVEL",
-            "MOSS_SEGMENT_DURATION_MS",
-            "MOSS_PLAYBACK_LINK_TTL",
-            "MOSS_FFMPEG_PATH",
-            "MOSS_TRANSCODE_CACHE_BYTES",
-            "MOSS_TRANSCODE_MAX_CONCURRENT",
-            "MOSS_HWACCEL_DEVICE",
-            "MOSS_HWACCEL_DECODE",
-            "MOSS_HWACCEL_MAX_SESSIONS",
-            "MOSS_HWACCEL_PREFER",
-            "MOSS_SESSION_TTL",
-            "MOSS_SESSION_MAX_AGE",
-            "MOSS_COOKIE_SECURE",
-            "MOSS_SIGNING_KEY",
-            "MOSS_SETUP_CODE",
-            "MOSS_TASK_CPU_SLOTS",
-            "MOSS_TASK_TMDB_SLOTS",
-            "MOSS_TASK_AGE_AFTER",
-            "MOSS_JOB_KEEP",
-            "MOSS_JOB_MAX_AGE",
-            "MOSS_JOB_LOG_MAX_AGE",
-            "MOSS_TMDB_RATE",
-            "MOSS_TMDB_BURST",
-            "MOSS_TMDB_TASK_SHARE",
+            "KOWNIP_SERVER_HTTP_ADDR",
+            "KOWNIP_SERVER_DATA_DIR",
+            "KOWNIP_SERVER_WEB_DIR",
+            "KOWNIP_SERVER_DB_DRIVER",
+            "KOWNIP_SERVER_DB_DSN",
+            "KOWNIP_SERVER_LOG_LEVEL",
+            "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
+            "KOWNIP_PLAYBACK_LINK_TTL",
+            "KOWNIP_TRANSCODE_FFMPEG_PATH",
+            "KOWNIP_TRANSCODE_CACHE_BYTES",
+            "KOWNIP_SERVER_CONFIG",
+            "KOWNIP_TRANSCODE_MAX_CONCURRENT",
+            "KOWNIP_TRANSCODE_HWACCEL_DEVICE",
+            "KOWNIP_TRANSCODE_HWACCEL_DECODE",
+            "KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS",
+            "KOWNIP_TRANSCODE_HWACCEL_PREFER",
+            "KOWNIP_ACCOUNTS_SESSION_TTL",
+            "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
+            "KOWNIP_ACCOUNTS_COOKIE_SECURE",
+            "KOWNIP_JOBS_CPU_SLOTS",
+            "KOWNIP_JOBS_TMDB_SLOTS",
+            "KOWNIP_JOBS_AGE_AFTER",
+            "KOWNIP_JOBS_KEEP",
+            "KOWNIP_JOBS_MAX_AGE",
+            "KOWNIP_JOBS_LOG_MAX_AGE",
+            "KOWNIP_METADATA_TMDB_RATE",
+            "KOWNIP_METADATA_TMDB_BURST",
+            "KOWNIP_METADATA_TMDB_TASK_SHARE",
         ]
         .into_iter()
         .collect();
@@ -1295,29 +1509,37 @@ mod tests {
     #[test]
     fn parses_job_retention_and_tmdb_limits() {
         let tests: &[(&str, &str, Option<SettingValue>)] = &[
-            ("MOSS_JOB_KEEP", "50", Some(SettingValue::Integer(50))),
-            ("MOSS_JOB_KEEP", "0", None),
+            ("KOWNIP_JOBS_KEEP", "50", Some(SettingValue::Integer(50))),
+            ("KOWNIP_JOBS_KEEP", "0", None),
             (
-                "MOSS_JOB_MAX_AGE",
+                "KOWNIP_JOBS_MAX_AGE",
                 "48h",
                 Some(SettingValue::Text("48h0m0s".into())),
             ),
-            ("MOSS_JOB_MAX_AGE", "-1h", None),
+            ("KOWNIP_JOBS_MAX_AGE", "-1h", None),
             (
-                "MOSS_JOB_LOG_MAX_AGE",
+                "KOWNIP_JOBS_LOG_MAX_AGE",
                 "12h",
                 Some(SettingValue::Text("12h0m0s".into())),
             ),
-            ("MOSS_TMDB_RATE", "20", Some(SettingValue::Integer(20))),
-            ("MOSS_TMDB_RATE", "0", None),
-            ("MOSS_TMDB_BURST", "5", Some(SettingValue::Integer(5))),
             (
-                "MOSS_TMDB_TASK_SHARE",
+                "KOWNIP_METADATA_TMDB_RATE",
+                "20",
+                Some(SettingValue::Integer(20)),
+            ),
+            ("KOWNIP_METADATA_TMDB_RATE", "0", None),
+            (
+                "KOWNIP_METADATA_TMDB_BURST",
+                "5",
+                Some(SettingValue::Integer(5)),
+            ),
+            (
+                "KOWNIP_METADATA_TMDB_TASK_SHARE",
                 "100",
                 Some(SettingValue::Integer(100)),
             ),
-            ("MOSS_TMDB_TASK_SHARE", "101", None),
-            ("MOSS_TMDB_TASK_SHARE", "0", None),
+            ("KOWNIP_METADATA_TMDB_TASK_SHARE", "101", None),
+            ("KOWNIP_METADATA_TMDB_TASK_SHARE", "0", None),
         ];
         for (key, raw, want) in tests {
             let s = lookup_setting(key).unwrap_or_else(|| panic!("{key} is not registered"));
@@ -1332,12 +1554,15 @@ mod tests {
     #[test]
     fn applies_job_retention_and_tmdb_limits() {
         let stored: HashMap<String, String> = [
-            ("MOSS_JOB_KEEP".to_string(), "10".to_string()),
-            ("MOSS_JOB_MAX_AGE".to_string(), "24h".to_string()),
-            ("MOSS_JOB_LOG_MAX_AGE".to_string(), "48h".to_string()),
-            ("MOSS_TMDB_RATE".to_string(), "20".to_string()),
-            ("MOSS_TMDB_BURST".to_string(), "30".to_string()),
-            ("MOSS_TMDB_TASK_SHARE".to_string(), "50".to_string()),
+            ("KOWNIP_JOBS_KEEP".to_string(), "10".to_string()),
+            ("KOWNIP_JOBS_MAX_AGE".to_string(), "24h".to_string()),
+            ("KOWNIP_JOBS_LOG_MAX_AGE".to_string(), "48h".to_string()),
+            ("KOWNIP_METADATA_TMDB_RATE".to_string(), "20".to_string()),
+            ("KOWNIP_METADATA_TMDB_BURST".to_string(), "30".to_string()),
+            (
+                "KOWNIP_METADATA_TMDB_TASK_SHARE".to_string(),
+                "50".to_string(),
+            ),
         ]
         .into_iter()
         .collect();
@@ -1368,8 +1593,8 @@ mod tests {
     #[test]
     fn hardware_decode_and_prefer_default_to_a_real_choice() {
         for (key, want) in [
-            ("MOSS_HWACCEL_DECODE", "off"),
-            ("MOSS_HWACCEL_PREFER", "efficiency"),
+            ("KOWNIP_TRANSCODE_HWACCEL_DECODE", "off"),
+            ("KOWNIP_TRANSCODE_HWACCEL_PREFER", "efficiency"),
         ] {
             let s = lookup_setting(key).unwrap_or_else(|| panic!("{key}: no such setting"));
             assert_eq!(s.default, want);

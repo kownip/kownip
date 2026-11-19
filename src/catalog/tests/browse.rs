@@ -1999,7 +1999,7 @@ async fn season_episodes() {
     )
     .await;
 
-    let target = format!("/api/v1/seasons/{}/episodes", season.id);
+    let target = format!("/api/v1/series/{}/episodes?season=1", series.id);
     let reply = env.get(&target).await;
     assert_eq!(reply.status, 200, "{}", reply.text());
     let items = reply.json()["items"].clone();
@@ -2013,6 +2013,7 @@ async fn season_episodes() {
     assert_eq!(first["number"], 1);
     assert_eq!(first["title"], "Secrets");
     assert_eq!(first["playable"], true);
+    assert_eq!(first["availability"], "available");
     assert_eq!(
         first["thumb_url"],
         format!("/images/episodes/{}/thumb", episode1.id)
@@ -2032,6 +2033,7 @@ async fn season_episodes() {
     assert_eq!(second["air_date"], "2017-12-08");
     assert_eq!(second["runtime_s"], 3300);
     assert_eq!(second["playable"], false);
+    assert_eq!(second["availability"], "missing");
     assert!(second.get("thumb_url").is_none());
 
     // Conditional requests must validate the complete episode response,
@@ -2084,19 +2086,181 @@ async fn season_episodes() {
     );
 
     // A season without episodes is an empty list, never null.
-    let empty_season = super::season(&env.store, &series, 2).await;
+    let _empty_season = super::season(&env.store, &series, 2).await;
     let reply = env
-        .get(&format!("/api/v1/seasons/{}/episodes", empty_season.id))
+        .get(&format!("/api/v1/series/{}/episodes?season=2", series.id))
         .await;
     assert_eq!(reply.status, 200);
     assert_eq!(reply.item_count(), 0);
     assert!(reply.text().contains(r#""items":[]"#), "{}", reply.text());
 
-    let reply = env.get("/api/v1/seasons/no-such-season/episodes").await;
+    let reply = env.get("/api/v1/series/no-such-series/episodes").await;
     assert_eq!(
         (reply.status, reply.error_code().as_str()),
         (404, "not_found")
     );
+    let reply = env
+        .get(&format!("/api/v1/series/{}/episodes?season=x", series.id))
+        .await;
+    assert_eq!(reply.status, 400);
+    // The retired per-season route is gone.
+    let reply = env
+        .get(&format!("/api/v1/seasons/{}/episodes", season.id))
+        .await;
+    assert_eq!(reply.status, 404);
+}
+
+#[tokio::test]
+async fn series_episodes_merge_the_guide() {
+    let env = env().await;
+    let library = shows(&env.store).await;
+    let series = super::series(&env.store, &library, "Dark", 0).await;
+    let season = super::season(&env.store, &series, 1).await;
+    let episode1 = super::episode(&env.store, &season, 1, "Secrets").await;
+    file_of(
+        &env.store,
+        OWNER_EPISODE,
+        &episode1.id,
+        &library,
+        "dark-s01e01.mkv",
+        true,
+    )
+    .await;
+    let guide_episode = |number: i64, title: &str, air_date: &str| GuideEpisode {
+        number,
+        title: title.to_string(),
+        air_date: air_date.to_string(),
+        ..GuideEpisode::default()
+    };
+    let mut title = TitleMetadata {
+        kind: TITLE_SERIES.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "70523".to_string(),
+        title: "Dark".to_string(),
+        detailed: true,
+        ..TitleMetadata::default()
+    };
+    env.store
+        .upsert_title_metadata(&mut title)
+        .await
+        .expect("title");
+    env.store
+        .link_metadata(OWNER_SERIES, &series.id, &title.id)
+        .await
+        .expect("link");
+    env.store
+        .replace_series_guide(
+            &series.id,
+            "tmdb",
+            "70523",
+            &[
+                GuideSeason {
+                    number: 0,
+                    title: "Specials".to_string(),
+                    episode_count: 1,
+                    episodes: vec![guide_episode(1, "Recap", "2017-01-01")],
+                    ..GuideSeason::default()
+                },
+                GuideSeason {
+                    number: 1,
+                    episode_count: 3,
+                    episodes: vec![
+                        guide_episode(1, "Secrets", "2017-12-01"),
+                        guide_episode(2, "Lies", "2017-12-08"),
+                        guide_episode(3, "Future", "2999-01-01"),
+                    ],
+                    ..GuideSeason::default()
+                },
+                GuideSeason {
+                    number: 2,
+                    episode_count: 1,
+                    episodes: vec![guide_episode(1, "Only in the guide", "")],
+                    ..GuideSeason::default()
+                },
+            ],
+        )
+        .await
+        .expect("guide");
+
+    let reply = env
+        .get(&format!("/api/v1/series/{}/episodes", series.id))
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let body = reply.json();
+    let seasons = body["seasons"].as_array().expect("seasons");
+    let numbers: Vec<i64> = seasons
+        .iter()
+        .map(|s| s["number"].as_i64().unwrap())
+        .collect();
+    assert_eq!(numbers, [1, 2, 0], "specials last");
+    assert_eq!(seasons[0]["episode_count"], 3);
+    assert_eq!(seasons[0]["available_count"], 1);
+    assert_eq!(seasons[0]["id"], season.id);
+    assert!(
+        seasons[1].get("id").is_none(),
+        "guide-only season has no id"
+    );
+    let items = body["items"].as_array().expect("items");
+    let view: Vec<(i64, i64, &str)> = items
+        .iter()
+        .map(|i| {
+            (
+                i["season_number"].as_i64().unwrap(),
+                i["number"].as_i64().unwrap(),
+                i["availability"].as_str().unwrap(),
+            )
+        })
+        .collect();
+    assert_eq!(
+        view,
+        [
+            (1, 1, "available"),
+            (1, 2, "missing"),
+            (1, 3, "unaired"),
+            (2, 1, "unaired"),
+            (0, 1, "missing"),
+        ]
+    );
+    assert_eq!(items[0]["id"], episode1.id);
+    assert!(items[1].get("id").is_none());
+    assert_eq!(items[1]["title"], "Lies");
+    assert_eq!(items[1]["playable"], false);
+
+    // A downloaded still gives the guide-only episode a thumbnail.
+    assert!(items[1]["thumb_url"].is_null());
+    let row = env
+        .store
+        .guide_episode_id(&series.id, 1, 2)
+        .await
+        .expect("lookup")
+        .expect("guide episode row");
+    env.write_file(&format!("images/{row}/thumb.jpg"), b"still");
+    insert_image(
+        &env.db,
+        OWNER_METADATA,
+        &row,
+        IMAGE_THUMB,
+        &format!("images/{row}/thumb.jpg"),
+    )
+    .await;
+    let again = env
+        .get(&format!("/api/v1/series/{}/episodes", series.id))
+        .await;
+    let thumb = format!("/images/series/{}/episodes/1/2/thumb", series.id);
+    assert_eq!(again.json()["items"][1]["thumb_url"], thumb);
+    let still = env.get(&thumb).await;
+    assert_eq!(still.status, 200);
+    assert_eq!(still.body, b"still");
+    let missing = env
+        .get(&format!("/images/series/{}/episodes/1/3/thumb", series.id))
+        .await;
+    assert_eq!(missing.status, 404);
+
+    let only = env
+        .get(&format!("/api/v1/series/{}/episodes?season=2", series.id))
+        .await;
+    assert_eq!(only.item_count(), 1);
+    assert_eq!(only.json()["seasons"].as_array().unwrap().len(), 3);
 }
 
 #[tokio::test]

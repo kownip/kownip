@@ -1,4 +1,4 @@
-//! The process log level: one vocabulary for `MOSS_LOG_LEVEL`, the settings
+//! The process log level: one vocabulary for `KOWNIP_SERVER_LOG_LEVEL`, the settings
 //! API and the binary's tracing subscriber. Port of Go's `slog.Level` mapping
 //! in `internal/admin/settings/service.go` and `cmd/moss/main.go`.
 //!

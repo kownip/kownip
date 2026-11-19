@@ -39,7 +39,7 @@ Not built yet, parked here (the first two were deferred by the user on 2026-11-0
   what libass cannot match). Burn-in covers only PGS and VobSub today (`burn_subtitle`, `burn_in` in the transcode
   capabilities). Needs: vod to burn text tracks through libass with the curated fonts available to FFmpeg
   (`fontsdir`); a startup check that FFmpeg has libass; the capability report below; and a decision on whether
-  burn-in counts toward `MOSS_TRANSCODE_MAX_STREAMS`.
+  burn-in counts toward `KOWNIP_TRANSCODE_MAX_STREAMS`.
 - **Capability report (request 19 item 4).** A way for a client to say which style fields it can draw, so moss
   can decide when "when needed" burns in. Decide whether the per-request `burn_subtitle` stays as the override.
 - **Per-device override (request 19 item 2).** A style for one device on top of the account default. Needs a
@@ -87,7 +87,7 @@ see the tests in `src/playback/`. Open:
 ## Containerization: bundle ffmpeg and the libraries it needs
 
 Raised 2026-11-18. **Do this when the image is built; do not leave it to the host.** The image must ship its own
-pinned ffmpeg and set `MOSS_FFMPEG_PATH` to it, because what moss can transcode depends on that binary, and moss
+pinned ffmpeg and set `KOWNIP_TRANSCODE_FFMPEG_PATH` to it, because what moss can transcode depends on that binary, and moss
 cannot add what the build lacks.
 
 Why this is a hard requirement and not a nice-to-have:
@@ -125,7 +125,7 @@ Gate (write first; it must fail on an image without the libraries):
 - moss started in the image reports `transcode.hdr` true in `GET /api/v1/admin/transcode/hardware` and in the
   capabilities, with no hardware configured.
 - A playback start of an HDR10 file at 720p returns a transcode, not the original remux.
-- The same image on a host with no GPU still transcodes (software), and `MOSS_HWACCEL=nvenc` on that host falls back to
+- The same image on a host with no GPU still transcodes (software), and `KOWNIP_TRANSCODE_HWACCEL=nvenc` on that host falls back to
   software instead of failing (see `docs/hardware-settings.md`, "Decision: fall back, never fail to start").
 
 Related and not done: a refused quality change is reported to the client as a successful remux, so nothing says why.
@@ -155,9 +155,6 @@ Briefs written 2026-10-22; none is in the spec as of 0.35.0 (credits, 14.2, are 
   distinct from provider collections (`0009_collections.sql`) and shortcuts. Open: audience per user, per group or
   both; N for the Home row, server or client. Viewer responses filter by access and omit empty collections; the admin
   response lists missing items. Gate: decisions written, then spec and tests.
-- **14.5 TVDB provider (exploration).** moss only stores TVDB ids and never fetches from TVDB. Compare coverage,
-  licence, cost and language support against TMDB, and decide selection, matching, precedence and fallback. Gate: a
-  decision note.
 
 ## Task scheduler follow-ups
 
@@ -167,7 +164,7 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   propose timeouts and ask the user before changing (Q16); big scan with two streams on the same disk to choose the
   first governor rule (Q29). Gate: the numbers recorded. Playback-aware tuning is tracked in kownip/moss#2.
 - **Per-disk I/O lanes:** kownip/moss#1.
-- **Settings export and import** (JSON in the admin portal; the database stays the store) and a first-run setup step
+- **Settings export and import** (the portal exports `settings.toml` without secrets and imports a file into it) and a first-run setup step
   (a Gentle/Balanced/Fast preset, first library, TMDB key if required). `task-scheduler.md` Q14.
 - **Diagnostics download** in the admin portal: failed tasks, stored job log, queue snapshot, version, settings without
   secrets. Q26.
@@ -189,3 +186,10 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   per-user boosts, recent searches in the per-user settings store.
 - **vod-dependent:** thumbnails (B5), subtitle extraction (B4), chapters/tags/attachments (B1). Check `vod/docs/backlog.md`
   before starting; transcode (B6) is built.
+
+- [ ] **Wanted titles.** Nothing calls `want_title` yet: the request flow does,
+  and a request record (requester, state, job) should replace the bare flag.
+  A wanted title's guide uses TMDB's own list only (no library seasons to pick
+  a group or TVDB by). Gate: a request makes the guide and thumbnails appear
+  without a library.
+  Deferred by the user (2026-11-19): request flow comes soon, not now.

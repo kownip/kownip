@@ -61,15 +61,17 @@ fn run(args: Vec<String>) -> Result<(), String> {
 }
 
 /// Points the data directory (and so the database and the transcode work
-/// folder) at a new temporary directory by setting `MOSS_DATA_DIR`, and returns
+/// folder) at a new temporary directory by setting `KOWNIP_SERVER_DATA_DIR`, and returns
 /// it for the caller to delete. It also sets a random signing key unless one is
 /// configured.
 fn use_temp_data_dir() -> Result<String, String> {
-    if std::env::var("MOSS_DB_DRIVER").as_deref() == Ok("postgres") {
-        return Err("--ephemeral needs the sqlite database, but MOSS_DB_DRIVER is postgres".into());
+    if std::env::var("KOWNIP_SERVER_DB_DRIVER").as_deref() == Ok("postgres") {
+        return Err(
+            "--ephemeral needs the sqlite database, but KOWNIP_SERVER_DB_DRIVER is postgres".into(),
+        );
     }
-    if std::env::var("MOSS_DB_DSN").is_ok_and(|dsn| !dsn.is_empty()) {
-        return Err("--ephemeral stores the database in a temporary directory, so MOSS_DB_DSN must be unset".into());
+    if std::env::var("KOWNIP_SERVER_DB_DSN").is_ok_and(|dsn| !dsn.is_empty()) {
+        return Err("--ephemeral stores the database in a temporary directory, so KOWNIP_SERVER_DB_DSN must be unset".into());
     }
     let dir = std::env::temp_dir().join(format!(
         "moss-ephemeral-{}-{}",
@@ -78,15 +80,7 @@ fn use_temp_data_dir() -> Result<String, String> {
     ));
     std::fs::create_dir_all(&dir).map_err(|e| e.to_string())?;
     let setup = || -> Result<(), String> {
-        std::env::set_var("MOSS_DATA_DIR", &dir);
-        if std::env::var("MOSS_SIGNING_KEY").is_ok_and(|v| !v.is_empty())
-            || std::env::var("MOSS_SIGNING_KEY_FILE").is_ok_and(|v| !v.is_empty())
-        {
-            return Ok(());
-        }
-        let mut key = [0u8; 32];
-        getrandom(&mut key)?;
-        std::env::set_var("MOSS_SIGNING_KEY", hex::encode(key));
+        std::env::set_var("KOWNIP_SERVER_DATA_DIR", &dir);
         Ok(())
     };
     if let Err(e) = setup() {
@@ -102,14 +96,6 @@ fn moss_temp_suffix() -> u128 {
         .duration_since(UNIX_EPOCH)
         .map(|d| d.as_nanos())
         .unwrap_or(0)
-}
-
-fn getrandom(buffer: &mut [u8]) -> Result<(), String> {
-    use std::io::Read as _;
-    std::fs::File::open("/dev/urandom")
-        .map_err(|e| e.to_string())?
-        .read_exact(buffer)
-        .map_err(|e| e.to_string())
 }
 
 /// Loads the configuration, sets up logging and serves until a signal.

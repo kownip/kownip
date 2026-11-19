@@ -54,8 +54,8 @@ Out of scope (decided by the orchestrator):
 - `cmd/tmdb-stub` as a binary: the Go binary is used by the parity harness.
   `internal/catalog/metadata/tmdb/tmdbstub` is ported only as test support for
   the Rust TMDB tests.
-- Unimplemented doc-only flags (`--speed`, `MOSS_MOCK_SPEED`,
-  `MOSS_JOB_CONCURRENCY`).
+- Unimplemented doc-only flags (`--speed`, `KOWNIP_MOCK_SPEED`,
+  `KOWNIP_JOBS_CONCURRENCY`).
 - `invalid_json` message text may differ from Go (code and status must match).
 
 ## 3. Decisions (override the plan where they differ)
@@ -109,7 +109,7 @@ Create the untracked `go.work` at the worktree root if absent:
 
 Then `go build -o /tmp/moss-go ./cmd/moss` and
 `go build -o /tmp/tmdb-stub-go ./cmd/tmdb-stub`. Go moss needs
-`MOSS_SIGNING_KEY`; see `internal/platform/config/config.go` for the rest.
+`KOWNIP_PLAYBACK_SIGNING_KEY`; see `internal/platform/config/config.go` for the rest.
 
 ## 5. Status by area
 
@@ -123,10 +123,10 @@ Then `go build -o /tmp/moss-go ./cmd/moss` and
 | 5 | scan, metadata, tmdb | **done 2026-11-15:** `catalog::scan` (walk with checkpoints, probe through `vodengine`, `Starter`, `JobResult`, `FailedProbes`, the 30 s timer, the kinds), `catalog::metadata` (matching, providers, merging, image downloads, movie/series refreshes, `titles_metadata`, the metadata kinds, `Tasks`, the scan hand-off), `catalog::metadata::tmdb` (client, limiter, changes, credits, `tmdbstub` as test support), the catalog writes both drive, O13's `DbLocator`, and the jobsapi collaborators (scan/metadata start and latest, library files, per-title refresh, job results); the scan parity check against Go passes (4 corpus files, rows equal; fixture in `crates/moss/tests/fixtures/scan_rows_go.json`). **Every Go test of the step-5 packages is ported under its name:** `catalog/scan` 42/42/0/0, `catalog/metadata` 79/79/0/0, `catalog/metadata/tmdb` 50/50/0/0, `tmdbstub` 2/2/0/0, `catalog` 58/58/0/0, `admin/jobsapi` 34/32/2/0 at the time (step 6 ported the reindex test, leaving one for step 8). The test infrastructure Go used was rebuilt rather than skipped: a fake-clock scheduler harness with pause/restart for the scan, a failure-injecting fake store and scripted provider, the task-token cancellation the TMDB client observes, and the missing TMDB response variants. O15 and O16 are implemented. Rust suite 650 unit tests + vod-link + scan-parity, 1 ignored. |
 | 6 | search | **done 2026-11-15:** `catalog::search` (the index schema created in code with `search_meta.schema_version` = "2", `search_docs` plus FTS5 `search_fts`/`search_title_fts` with `unicode61 remove_diacritics 2` and prefix indexes on SQLite, or `BIGSERIAL` + generated weighted `tsvector` columns and `COLLATE "C"` indexes on Postgres; folding via Go's own Unicode category table; indexing/reindex/prune/drop; the phased query with Go's SQL verbatim; the base64url short-key cursor; the rebuild job `reindex`/`search.reindex` and its progess reporter; `GET /api/v1/search`, `GET /api/v1/search/online`, `GET /api/v1/metadata/{id}`), `admin::adminsearch` (`GET /api/v1/admin/search`, with `catalog::Store::search_files`), and the reindex starter behind `POST /api/v1/admin/search/reindex`. **Tests: `catalog/search` 25/25/0/0 (`BenchmarkSearch` and `TestSearchLatency` ported too), `admin/adminsearch` 0 Go tests (5 Rust tests added), `admin/jobsapi` 34/33/1/0 (the step-8 dashboard test left), `server` 58/21/37/1 (the four step-6 tests ported).** Folding matches Go for all 1,112,064 scalar values (table SHA-256 equal); the Go-built `moss.db` index is accepted without a rebuild and all 8 recorded search answers match byte for byte. Benchmark at 110k titles: Go p50 726 µs / p95 2.17 ms, Rust p50 378 µs / p95 881 µs (`BenchmarkSearch` 930 µs/op Go against 692 µs/op Rust); the 50 ms p95 target is met on both. Rust suite 688 unit tests + vod-link + scan-parity, 2 ignored. |
 | 7 | playback, storage/local, vodengine | **done 2026-11-15.** `vodengine`, `storage::local` and O13 were finished earlier (needed by step 5's probe). This step added the whole playback feature: `playback` (user id, next episode), `playback::signedlink` (HMAC-SHA256 links, the exact payload format, `Signer::authorize` for `/video/`), `playback::sessions` (the in-memory registry, 16-byte hex ids, idle/drop/expiry, the bitrate window), `playback::admission` (the two caps and the TTL fallback), `playback::mediabytes` (a response-*body* counter), `playback::activity` (the hook recorder, the fixed-millisecond time format, `GET /api/v1/activity`), `playback::selection` (+ `Defaults`/`DefaultsHolder`), `playback::start` (+ facts and the user/series preference overlay), `playback::progress` (store, thresholds, resume, catalog items, HTTP, series progress with the revision ETag), and the `/video/` mount (`server::video`) with `server::playback`'s session adapter. `/video/` runs the Go order: verify the signed link, touch the session, install its byte sink, serve through `vodengine::Engine` (O4 `spawn_blocking`), map vod's response back with net/http's implicit framing, count the bytes. `vodengine::adapter::open_engine` (Go's `newVodEngine`) builds a real engine from the moss-side pieces — source, segment length, the O5 index connection, vod's hooks, the transcode options and an optional authorizer (nil: the signed link is `/video/`'s authority) — and the parity test drives the activity recorder through it, so the hooks path is exercised end to end. **Tests: `internal/playback` 4/4, `selection` 44/44, `start` 80/80, `progress` 26/26, `sessions` 13/13, `signedlink` 8/8 (+ `FuzzVerify` as a seeded test), `admission` 12/12, `activity` 11/11, `mediabytes` 7 ported + 4 not portable** (Go `ResponseWriter` interfaces); `server` 58 / 27 / 30 / 1 (the seven step-7 server tests ported; `admin::streams`' three session/view cases and the delete half of `TestLibraryPatchDeleteAndProgress` wait for step 8; the one not-portable test is still Go's `recoverer`). Parity: every Go-issued signed link verifies and Rust issues the identical token; `/video/` answers (master/manifest, media playlist, init, segment, subtitle document) match Go for hls/fmp4, hls/mpegts, dash/fmp4 and a subtitle profile on the corpus files, status/content-type/body-hash included. |
-| 8 | admin, `/app/`, app composition, `cmd/moss` | **done 2026-11-16.** `admin::settings` (store contract on both databases, the service's validation order and error codes, the work-dir check with symlinks/library roots/marker adoption, the loopback-only PATCH), `admin::metricshistory`, `admin::dashboard`, `admin::fs`, the folder import, `admin::streams`, `admin::hardware`, `admin::useradmin`, `admin::accessadmin`, the `/app/` mount, `admin::peer`, `platform::logging`, and then 1.7-1.9: **`app::App`** (`App::new` in Go's 29-step order, `App::close`, `busy`, `server_name`, `library_scan_interval_default`, `playback_link_ttl`, and the settings applier over shared live state: `Live<String>` server name, `Live<OnlinePolicy>` search policy, nanosecond atomics for the link TTL, scan interval and metadata max age, plus the step 4-7 holders), **`server::from_app`** (the Rust `internal/server.New`: every admin route, dashboard sources, jobs with all collaborators, the web dir, `libraries::Handler` with the busy check and the engine invalidator) so `PENDING_ROUTES` is empty and `spec_matches_routes` is strict, the **`moss` binary** (`--ephemeral`, reloadable tracing level, hyper-util HTTP/1 with `header_read_timeout`, connect info for the loopback routes, 15 s graceful shutdown, SIGTERM, jemalloc behind the `MemoryStats` trait), **cleanup**: O18 (`scripts/gen-search-categories` regenerates `categories.rs` byte-identically), O19 (online search queries providers concurrently with Go's result order), O21 (`hmac` 0.12), O22/O23, and the `with_delete` wiring. **Tests: `internal/app` 25/25/0/0 (including the corpus-gated real-engine tests and `TestNewFailsOnMissingFFmpeg`), `cmd/moss` 9/9/0/0 (including `TestBinary`), `internal/server` 58/58/0/0** — the last 30 ported over a real `App` (`server::app_tests*`). Suite **1081 tests**, 2 ignored. **Checked:** `cargo fmt -p moss -p moss-server`; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace` **five times on SQLite** (1081 passed, 2 ignored, 35.6-66.5 s each), **three times with `--test-threads=1`** (1081 passed, 123-124 s; one earlier serial run failed a jobsapi summary test that 12 isolated reruns and three full reruns did not reproduce), and **twice on Postgres 17** (`moss-port-pg`, 55432; 1081 passed, 57 s and 63 s); `MOSS_TEST_CORPUS=<corpus>/files cargo test -p moss --lib app::contract_tests` and `--test playback_parity --test scan_parity` pass; `scripts/test-accounting.sh` clean with `internal/app` and `cmd/moss` added as ported (the script's acronym table needed `TestNewFailsOnMissingFFmpeg`); `scripts/check-vod-boundary.sh` clean; `cargo build --release -p moss-server` produces `target/release/moss`; `TestBinary` starts it, sets it up over HTTP, creates a library and SIGTERMs it. **The first parity replay: 50 of 317 requests differ, no crash, no 5xx, no status difference** — grouped in the notes by cause (serde_json key order ~30, Content-Length over 2048 bytes 17, `invalid_json` text, the web app's 404 cache header, one SSE keepalive line). Step 9 fixes those. |
+| 8 | admin, `/app/`, app composition, `cmd/moss` | **done 2026-11-16.** `admin::settings` (store contract on both databases, the service's validation order and error codes, the work-dir check with symlinks/library roots/marker adoption, the loopback-only PATCH), `admin::metricshistory`, `admin::dashboard`, `admin::fs`, the folder import, `admin::streams`, `admin::hardware`, `admin::useradmin`, `admin::accessadmin`, the `/app/` mount, `admin::peer`, `platform::logging`, and then 1.7-1.9: **`app::App`** (`App::new` in Go's 29-step order, `App::close`, `busy`, `server_name`, `library_scan_interval_default`, `playback_link_ttl`, and the settings applier over shared live state: `Live<String>` server name, `Live<OnlinePolicy>` search policy, nanosecond atomics for the link TTL, scan interval and metadata max age, plus the step 4-7 holders), **`server::from_app`** (the Rust `internal/server.New`: every admin route, dashboard sources, jobs with all collaborators, the web dir, `libraries::Handler` with the busy check and the engine invalidator) so `PENDING_ROUTES` is empty and `spec_matches_routes` is strict, the **`moss` binary** (`--ephemeral`, reloadable tracing level, hyper-util HTTP/1 with `header_read_timeout`, connect info for the loopback routes, 15 s graceful shutdown, SIGTERM, jemalloc behind the `MemoryStats` trait), **cleanup**: O18 (`scripts/gen-search-categories` regenerates `categories.rs` byte-identically), O19 (online search queries providers concurrently with Go's result order), O21 (`hmac` 0.12), O22/O23, and the `with_delete` wiring. **Tests: `internal/app` 25/25/0/0 (including the corpus-gated real-engine tests and `TestNewFailsOnMissingFFmpeg`), `cmd/moss` 9/9/0/0 (including `TestBinary`), `internal/server` 58/58/0/0** — the last 30 ported over a real `App` (`server::app_tests*`). Suite **1081 tests**, 2 ignored. **Checked:** `cargo fmt -p moss -p moss-server`; `cargo clippy --workspace --all-targets -- -D warnings` clean; `cargo test --workspace` **five times on SQLite** (1081 passed, 2 ignored, 35.6-66.5 s each), **three times with `--test-threads=1`** (1081 passed, 123-124 s; one earlier serial run failed a jobsapi summary test that 12 isolated reruns and three full reruns did not reproduce), and **twice on Postgres 17** (`moss-port-pg`, 55432; 1081 passed, 57 s and 63 s); `KOWNIP_TEST_CORPUS=<corpus>/files cargo test -p moss --lib app::contract_tests` and `--test playback_parity --test scan_parity` pass; `scripts/test-accounting.sh` clean with `internal/app` and `cmd/moss` added as ported (the script's acronym table needed `TestNewFailsOnMissingFFmpeg`); `scripts/check-vod-boundary.sh` clean; `cargo build --release -p moss-server` produces `target/release/moss`; `TestBinary` starts it, sets it up over HTTP, creates a library and SIGTERMs it. **The first parity replay: 50 of 317 requests differ, no crash, no 5xx, no status difference** — grouped in the notes by cause (serde_json key order ~30, Content-Length over 2048 bytes 17, `invalid_json` text, the web app's 404 cache header, one SSE keepalive line). Step 9 fixes those. |
 | 9 | end checks (plan section 6) | **done 2026-11-16: 9.1-9.8.** 9.1: `parity/allowances.yaml` (the three approved differences, applied by the replay and proved narrow by `tests/test_allowances.py`), and every cause of the step-8 replay fixed in the Rust code (see the notes file, "Step 9: the parity replay is clean on both databases"): typed structs in Go's field order for every `serde_json::Value` body, raw-JSON job payloads (`tasks::RawJson`), the web app's 404 cache header, the SSE tickers' first tick (Go's `NewTicker`), the O27 awaited invalidation, the cookie's `Max-Age` truncation, the user-admin message, and the Postgres start defect (O28). 9.2: `passwords.json` fixture test (37 entries), the real dev database compared by `parity/tests/test_realdb.py` (18 answers, no difference), and the hand-over test (`parity/tests/test_handover.py`) in both directions on SQLite and Postgres, with `schema_migrations` unchanged. **The scenario no longer races the oracle:** waits for the startup `metadata.changes` task (a `body_contains` text wait on the public `/metrics`, because the jobs API needs a session) and for a metrics sample taken while the five playback sessions are live; both recordings re-recorded from Go, **Go strict replay 5/5 clean per database and Rust 3/3 clean per database**, coverage 96/96. 9.3: the vod tree re-checked (no public API change; R1-R11 in section 6 marked), the corpus tests green, and `parity/transcode_check.py` clean (status, playlists, init and segment sizes, ffprobe agree). 9.4: kownip_regression passes against both binaries from a `/tmp` copy with prebuilt binaries; `kow/api/moss-openapi.yaml` is byte-identical to `api/openapi.yaml`. 9.5: `parity/gotools/seedcatalog` + `parity/perf_check.py`; Rust faster on search 1.9x, segments 2.0x, the default titles sort 2.3x and at concurrency 16/64 everywhere, Go ahead on playback POST and slightly on movie detail/library titles at concurrency 1 (the O4 blocking hop), peak RSS 324.6 MB Go against 333.2 MB Rust (table in section 7). 9.6: the quality pass (no TODO/FIXME, every `#[allow]` justified, dead code removed, doc comments complete, accounting clean, clippy/fmt clean, **1085 tests green 5x on SQLite and 2x on Postgres**, corpus tests green). 9.7: `docs/rust-port-cutover.md`. |
 | 10 | the two 9.5 performance gaps (`docs/rust-port-step10-plan.md`) | **done 2026-11-16.** 10.1 (O30): the series branch of `GET /titles` and the shows listing ask "has a playable episode file" with a nested EXISTS; **same rows** on SQLite and Postgres (proved by the seeded 110k-title equality test and an always-on edge-row test) and the default titles sort went from 4.8 s to **2.75 ms** per request at c1, 567/562 rps at c16/c64 (Go unchanged at 11.1 s and does not finish at c16). 10.2 (O31): playback start makes **one** blocking vod hop instead of three (`Engine::with_engine`); measured saving 16.3 µs of a ~470 µs request, so the c1 ratio stays 0.79-0.83× (residual: general c1 API overhead, not the hop). Verification: fmt/clippy clean, **1088 lib tests 3× on SQLite and 2× on Postgres**, corpus tests, both scripts, parity replay **317/317 clean twice per database**. Table and measurements in section 7. |
-| 10 | the two performance gaps (plan section 10) | **done 2026-11-16 (O30, O31).** 10.1: the series listings' "has a playable episode file" EXISTS is a nested EXISTS (titles list and shows listing), equal results pinned always-on (`catalog::tests::titles_equality`) and on the 110k-title catalog on SQLite and Postgres (`tests/titles_equality.rs`, `MOSS_TEST_PERF_DB`/`MOSS_TEST_PERF_PG`); `GET /api/v1/titles?limit=50` went from 4.8 s p50 to **3 ms p50 at c1 (337.5 rps)** and from unmeasurable to **608.8/589.4 rps at c16/c64** (Go still 12.0 s). 10.2: one blocking vod hop per playback start (`vodengine::Engine::with_engine` + `start::Engine::plan`), measured at **29.2 µs → 16.4 µs** per start (`benchmark_engine_hop`), which is 13 µs of a 478 µs request: the playback line stays **0.79× at c1** (the port's general per-request overhead, seen on engine-free routes too: movie 0.90×, library titles 0.88×) and leads at c16/c64 (7737/9393 against 6698/7339). Parity replay **317/317 clean twice per database**; peak RSS Go 280.7 MB, Rust 354.7 MB. Numbers and the equality evidence are in the notes file, "Step 10". |
+| 10 | the two performance gaps (plan section 10) | **done 2026-11-16 (O30, O31).** 10.1: the series listings' "has a playable episode file" EXISTS is a nested EXISTS (titles list and shows listing), equal results pinned always-on (`catalog::tests::titles_equality`) and on the 110k-title catalog on SQLite and Postgres (`tests/titles_equality.rs`, `KOWNIP_TEST_PERF_DB`/`KOWNIP_TEST_PERF_PG`); `GET /api/v1/titles?limit=50` went from 4.8 s p50 to **3 ms p50 at c1 (337.5 rps)** and from unmeasurable to **608.8/589.4 rps at c16/c64** (Go still 12.0 s). 10.2: one blocking vod hop per playback start (`vodengine::Engine::with_engine` + `start::Engine::plan`), measured at **29.2 µs → 16.4 µs** per start (`benchmark_engine_hop`), which is 13 µs of a 478 µs request: the playback line stays **0.79× at c1** (the port's general per-request overhead, seen on engine-free routes too: movie 0.90×, library titles 0.88×) and leads at c16/c64 (7737/9393 against 6698/7339). Parity replay **317/317 clean twice per database**; peak RSS Go 280.7 MB, Rust 354.7 MB. Numbers and the equality evidence are in the notes file, "Step 10". |
 | 11 | request-path efficiency (`docs/rust-port-step11-plan.md`) | **done 2026-11-16 (O33-O36).** P1 no acquire ping; P2 one connection per request on the hot read paths (`DbConn`/`DbRef`, the `_on` store methods, `Access::libraries_on` so the access check runs on the held connection, never held across the vod hop); P3 the titles routes reuse the ETag's stamps (4 statements → 3); P4 `Row::column_index` compares in place; P5 the session sweep is at most 1/s with every reader filtering expiry itself; P6 `Arc<str>` route labels, a static status table, lazy `access_log` labels, `itoa` integers; P7 the three preference reads are one statement (a start: 7 → 5 statements). **c1: movie 2032 → 3449 rps, library titles 2705 → 5148, playback 2081 → 4902, search 1677 → 2053, default titles 363.6 → 822 (1.2 ms)**, c16/c64 unchanged-to-better; CPU/req 0.26-0.54× Go. 7 new tests (one acquire per request is asserted); suite 1088 → **1095**; parity replay **317/317 clean twice per database**. Numbers in section 7, the method in the notes file, "Step 11". |
 
 ## 6. moss to vod contract (for the vod agent)
@@ -395,8 +395,8 @@ do.**
   --all-targets -- -D warnings` clean (only the vod path dependency's own
   warnings are printed, as before); `cargo test --workspace` **1088 passed,
   3 ignored** twice on SQLite (30.1 s, 29.5 s) and once with
-  `MOSS_TEST_POSTGRES_DSN` (55.9 s); the selection and start groups in
-  isolation (44 and 81); `MOSS_TEST_CORPUS=… cargo test -p moss --test
+  `KOWNIP_TEST_POSTGRES_DSN` (55.9 s); the selection and start groups in
+  isolation (44 and 81); `KOWNIP_TEST_CORPUS=… cargo test -p moss --test
   playback_parity` green (1 passed); `scripts/test-accounting.sh` and
   `scripts/check-vod-boundary.sh` clean. No server was started; no release
   build was made.
@@ -409,7 +409,7 @@ do.**
   and nothing is committed.**
   **10.1, the same rows (O30).** The rewrite and its two tests are in place
   from the earlier session; this run re-proves them and supplies the missing
-  measurement. `MOSS_TEST_PERF_DB=/tmp/perf/seed/moss.db cargo
+  measurement. `KOWNIP_TEST_PERF_DB=/tmp/perf/seed/moss.db cargo
   test --release -p moss --test titles_equality` (the 110k-title catalog
   `seedcatalog` writes, copied to a temporary directory first) **627 s,
   green**: Go's join-shaped text and production's nested text are compared for
@@ -420,7 +420,7 @@ do.**
   episode file is removed, one whose only file is unprobed, one with no
   episodes, and one whose only probed file is one episode of many; the run
   also re-asserts that the catalog still holds at least 2000 series. The same
-  file on **Postgres** (`MOSS_TEST_PERF_PG=1` plus `MOSS_TEST_POSTGRES_DSN`)
+  file on **Postgres** (`KOWNIP_TEST_PERF_PG=1` plus `KOWNIP_TEST_POSTGRES_DSN`)
   **51 s, green**; `seedcatalog` writes SQLite only, so that test generates the
   same shape (10k movies, 2k series of 50 episodes, every file probed) in the run's
   own schema with `generate_series`. The always-on edge-row test
@@ -507,12 +507,12 @@ do.**
   and for `list_series_page`; it also pins the listed set and the `playable`
   flag. It runs on SQLite and Postgres through `dbtest`.
   **Proof on the 9.5 catalog:** `crates/moss/tests/titles_equality.rs` copies
-  `/tmp/perf/seed/moss.db` (`MOSS_TEST_PERF_DB`, the 110k-title seed), adds the
+  `/tmp/perf/seed/moss.db` (`KOWNIP_TEST_PERF_DB`, the 110k-title seed), adds the
   same edge rows plus a genre, a tag and a search subject, and compares every
   sort bare and with a library filter, a genre, a tag, a search term and a
   cursor — the row count, every value of every row in order, and that each
-  scenario returns rows at all (**589.6 s, release**). `MOSS_TEST_PERF_PG=1`
-  with `MOSS_TEST_POSTGRES_DSN` runs the same matrix on a Postgres schema
+  scenario returns rows at all (**589.6 s, release**). `KOWNIP_TEST_PERF_PG=1`
+  with `KOWNIP_TEST_POSTGRES_DSN` runs the same matrix on a Postgres schema
   generated with `generate_series` in the seeded shape (**49.2 s, seeding
   included**). Both pass.
   **Re-measured** (`parity/perf_check.py`, same catalog, same machine). Two
@@ -554,7 +554,7 @@ do.**
   **Checked:** `cargo fmt -p moss -p moss-server`; clippy
   (`--workspace --all-targets -- -D warnings`) clean; **`cargo test
   --workspace` three times on SQLite (1088 passed, 3 ignored, 35.7-36.5 s) and
-  twice with `MOSS_TEST_POSTGRES_DSN` (1088 passed, 96.1 s and 105.2 s)**; the
+  twice with `KOWNIP_TEST_POSTGRES_DSN` (1088 passed, 96.1 s and 105.2 s)**; the
   corpus tests (`app::contract_tests` 5, `playback_parity`, `scan_parity`);
   `scripts/test-accounting.sh` and `scripts/check-vod-boundary.sh` clean;
   `uv run pytest` in `parity/` 36 passed, 4 skipped; the parity replay **clean
@@ -595,7 +595,7 @@ do.**
   not compared.
   **9.4:** kownip_regression (Playwright, Chromium) passes against Go moss and
   Rust moss from `/tmp/kownip-regression-rust`, whose `stack.ts` copies
-  `MOSS_BIN`/`STUB_BIN` instead of running `go build` (its spawn `cwd` also had
+  `KOWNIP_BIN`/`STUB_BIN` instead of running `go build` (its spawn `cwd` also had
   to move to the temp dir: a missing cwd surfaces as `ENOENT` on the binary).
   `kow/api/moss-openapi.yaml` equals `api/openapi.yaml` byte for byte.
   **9.5:** `parity/gotools/seedcatalog` (10k movies, 2k series, 100k episodes,
@@ -622,7 +622,7 @@ do.**
   `scripts/test-accounting.sh` clean; clippy (`--workspace --all-targets -D
   warnings`) and `cargo fmt -p moss -p moss-server` clean; **`cargo test
   --workspace` 1085 passed, 2 ignored, 5 runs on SQLite (35.1-36.5 s) and 2 with
-  `MOSS_TEST_POSTGRES_DSN` (68.1 s, 82.3 s)**; the corpus tests green. One
+  `KOWNIP_TEST_POSTGRES_DSN` (68.1 s, 82.3 s)**; the corpus tests green. One
   real flake was found and fixed deterministically:
   `retention_setting_drives_prune_of_finished_jobs` failed 2 of 5 workspace
   runs because the startup `metadata.changes` job could finish before the prune
@@ -682,7 +682,7 @@ do.**
   unchanged, so neither re-runs a migration. **Checked:** `cargo fmt -p moss -p
   moss-server`; clippy clean (`--workspace --all-targets -- -D warnings`);
   `cargo test --workspace` three times on SQLite (1085 passed, 2 ignored,
-  34.9-35.6 s) and once with `MOSS_TEST_POSTGRES_DSN` (1085 passed, 61.7 s);
+  34.9-35.6 s) and once with `KOWNIP_TEST_POSTGRES_DSN` (1085 passed, 61.7 s);
   `uv run pytest` 35 passed (the Go-vs-Go replay separately: one run of two
   failed once on a harness timing value, the next passed — see below);
   `scripts/test-accounting.sh` clean; `scripts/check-vod-boundary.sh` clean.
@@ -735,7 +735,7 @@ do.**
   async (the store read), and the engine invalidator spawns vod's async
   invalidate.
   **Tests.** `internal/app` 25/25 ported (the corpus tests skip with a clear
-  message without `MOSS_TEST_CORPUS`; `TestNewFailsOnMissingFFmpeg` needs no
+  message without `KOWNIP_TEST_CORPUS`; `TestNewFailsOnMissingFFmpeg` needs no
   ffmpeg), `cmd/moss` 9/9 (unit tests in `moss-server/src/tests.rs`, `TestBinary`
   as an integration test against `CARGO_BIN_EXE_moss`), `internal/server` 58/58
   — the last 30 in `server::app_tests*` over a real app, with the access fixtures
@@ -813,7 +813,7 @@ do.**
   **Checked.** `cargo fmt -p moss -p moss-server`; `cargo clippy --workspace
   --all-targets -- -D warnings` clean; `cargo test --workspace` on SQLite (1023
   passed, 2 ignored, 28.9 s and 30.4 s on two runs) and once with
-  `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg` (1023 passed, 56.8 s);
+  `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg` (1023 passed, 56.8 s);
   `scripts/test-accounting.sh` clean with the eight new admin packages marked
   ported; `scripts/check-vod-boundary.sh` clean. Not run: the five-times and
   `--test-threads=1` loops, the corpus tests, and the parity replay, because
@@ -905,8 +905,8 @@ do.**
   --all-targets -- -D warnings` clean for the workspace; `cargo test
   --workspace` **five times on SQLite** (908 passed, 2 ignored, 27.2-27.9 s
   each), **once with `--test-threads=1`** (908 passed, 85 s), and **twice with
-  `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg`** (Postgres 17, 55432; 908 passed,
-  51 s and 58 s); `MOSS_TEST_CORPUS=<corpus>/files cargo test -p moss --test
+  `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg`** (Postgres 17, 55432; 908 passed,
+  51 s and 58 s); `KOWNIP_TEST_CORPUS=<corpus>/files cargo test -p moss --test
   playback_parity --test scan_parity` passes (both equal to Go);
   `scripts/test-accounting.sh` and `scripts/check-vod-boundary.sh` clean. The
   Rust suite is 908 unit tests + `vod_link` + `scan_parity` + `playback_parity`,
@@ -992,7 +992,7 @@ do.**
   --all-targets -- -D warnings` clean for the workspace (the vod path
   dependency's own warnings are its agent's); `cargo test --workspace` five
   times on SQLite (688 passed, 2 ignored, 22.5-22.9 s each), once with
-  `--test-threads=1` (688 passed, 80 s), and twice with `MOSS_TEST_POSTGRES_DSN`
+  `--test-threads=1` (688 passed, 80 s), and twice with `KOWNIP_TEST_POSTGRES_DSN`
   on `moss-port-pg` (Postgres 17, 55432; 688 passed, 195 s and 141 s — the
   suite is slower than step 5's 40-50 s because the vod agent was compiling on
   the same machine; with the search tests skipped it still took 106 s);
@@ -1063,9 +1063,9 @@ do.**
   **Checked.** `cargo fmt -p moss -p moss-server`; `cargo clippy --workspace
   --all-targets -- -D warnings`; `cargo test --workspace` five times on
   SQLite (650 passed, 1 ignored, 21-50 s each), once with `--test-threads=1`
-  (650 passed, 120 s), twice with `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg`
+  (650 passed, 120 s), twice with `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg`
   (Postgres 17, 55432; 650 passed, 49 s and 39 s);
-  `MOSS_TEST_CORPUS=<vod>/tests/corpus/files cargo test -p moss --test scan_parity`
+  `KOWNIP_TEST_CORPUS=<vod>/tests/corpus/files cargo test -p moss --test scan_parity`
   passes; `scripts/test-accounting.sh` and `scripts/check-vod-boundary.sh`
   clean. The Postgres runs needed the harness fix in (0) above; at the old
   pool sizes and teardown they could not finish against a hundred-connection
@@ -1131,8 +1131,8 @@ do.**
   --all-targets -- -D warnings` clean for the workspace (the vod path
   dependency's own warnings are its agent's); `cargo test --workspace` **five
   times on SQLite** (534 passed, 1 ignored, 20-22 s each) and **twice with
-  `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg`** (Postgres 17, port 55432; 534
-  passed, ~50 s each); `MOSS_TEST_CORPUS=<vod>/tests/corpus/files cargo test
+  `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg`** (Postgres 17, port 55432; 534
+  passed, ~50 s each); `KOWNIP_TEST_CORPUS=<vod>/tests/corpus/files cargo test
   -p moss --test scan_parity` passes; `scripts/check-vod-boundary.sh` and
   `scripts/test-accounting.sh` are clean. One Postgres-only failure was found
   and fixed: the jobsapi collaborator harness let its `TestDb` drop, which
@@ -1208,7 +1208,7 @@ do.**
   warnings` (clean for the workspace; the only warnings are vod's own, in a
   non-member path dependency); `cargo test --workspace` **five times on SQLite**
   (421 passed, 1 ignored, ~18-20 s each) and **once with
-  `--test-threads=1`** (421 passed, 72 s); `MOSS_TEST_POSTGRES_DSN` on
+  `--test-threads=1`** (421 passed, 72 s); `KOWNIP_TEST_POSTGRES_DSN` on
   `moss-port-pg` (Postgres 17, port 55432) **twice** (421 passed, 27 s and 40 s).
   Two notes for the next agent: `cargo fmt --all` also visits the **vod path
   dependency** (the vod worktree, which its own agent edits), so prefer
@@ -1278,7 +1278,7 @@ do.**
   that is not written.
   **Checked.** `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D
   warnings`; `cargo test --workspace` five times on SQLite and once with
-  `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg` (Postgres 17, port 55432): 349
+  `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg` (Postgres 17, port 55432): 349
   unit tests + vod-link, 1 ignored. `scripts/check-vod-boundary.sh` clean;
   `scripts/test-accounting.sh` clean.
   **Next:** finish the step-4 scheduler tests with a dispatcher harness, then
@@ -1343,7 +1343,7 @@ do.**
   **Checked.** `cargo fmt --all`; `cargo clippy --workspace --all-targets -- -D
   warnings`; `cargo test --workspace` 10 times and once with
   `--test-threads=1`: 281 unit tests + vod-link, 1 ignored (the 500k-row stamp
-  benchmark); the same with `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg`
+  benchmark); the same with `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg`
   (Postgres 17, port 55432): 281 + vod-link. `scripts/test-accounting.sh`:
   clean.
   **Next:** step 4 (tasks, jobsapi, SSE). The step 5 agent ports the 22 catalog
@@ -1374,7 +1374,7 @@ do.**
   than at step 2.
   **Tested.** `cargo fmt`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo test --workspace` on SQLite and with
-  `MOSS_TEST_POSTGRES_DSN`: 172 unit tests + vod-link (step 2 had 160). Go
+  `KOWNIP_TEST_POSTGRES_DSN`: 172 unit tests + vod-link (step 2 had 160). Go
   test counts for the step-3 packages: catalog 58 + 1 benchmark, browse 48,
   collections 5, libraries 23 (134 + the benchmark); the Rust side has 14
   catalog tests here because the Go counts include the metadata, scan and
@@ -1421,7 +1421,7 @@ do.**
   constant moved from 10 to 32.
   **Tested.** `cargo fmt`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo test --workspace` clean on SQLite and with
-  `MOSS_TEST_POSTGRES_DSN` on `moss-port-pg` (port 55432): 159 unit tests + the
+  `KOWNIP_TEST_POSTGRES_DSN` on `moss-port-pg` (port 55432): 159 unit tests + the
   vod-link test. Go step-2 packages have 105 tests (users 17, auth 20, access 1,
   preferences 7, server 58, api 2); the Rust count is 160. The gap is the
   `internal/server` tests that drive packages from steps 4-8 (sessions, jobs,
@@ -1432,7 +1432,7 @@ do.**
   m=4096/t=1/p=2/key=16 to prove the parameters come from the hash). The Go
   program also printed the exact `Set-Cookie` values used in the cookie test.
   `openapi_json_matches_go_when_asked` compares the served JSON with Go's
-  `api.JSON()` byte for byte when `MOSS_TEST_GO_OPENAPI_JSON` names a file; it
+  `api.JSON()` byte for byte when `KOWNIP_TEST_GO_OPENAPI_JSON` names a file; it
   passes (311,908 bytes, identical).
   **Spec-vs-routes test.** `server::tests::spec_matches_routes` knows every
   operation in the spec. Routes not yet ported sit in `PENDING_ROUTES` with the
@@ -1452,7 +1452,7 @@ what is next, open questions for the orchestrator.)
   fixed request list and records status, an allowlisted header set and the body
   (`parity/README.md` has every command). 317 recorded requests reach 96/96 spec
   operations; 192/359 documented status codes were hit. Deterministic by
-  construction: transcoding off (`MOSS_FFMPEG_PATH=""`), one task worker, 24h
+  construction: transcoding off (`KOWNIP_TRANSCODE_FFMPEG_PATH=""`), one task worker, 24h
   session idle, fixed signing key/setup code, stub ports normalised.
   Normalised values: UUIDs/hex/base64url tokens/cursors become `id#N` by first
   appearance (also inside URLs and signed links), timestamps become
@@ -1499,7 +1499,7 @@ what is next, open questions for the orchestrator.)
   BIGINT, INTEGER, BOOLEAN, NULL and JSON-as-TEXT on both databases.
   **Tested.** `cargo fmt`, `cargo clippy --workspace --all-targets -- -D
   warnings`, `cargo test --workspace`: clean; 92 unit tests + 1 integration
-  test on SQLite, and again with `MOSS_TEST_POSTGRES_DSN` against
+  test on SQLite, and again with `KOWNIP_TEST_POSTGRES_DSN` against
   `postgres:17` on port 55432 (each DB test gets its own schema). Byte-level
   checks that were captured from Go with throwaway programs (in `/tmp`, not in
   the repo): JSON strings/floats/struct order/newline, `ParseDuration`
@@ -1511,7 +1511,7 @@ what is next, open questions for the orchestrator.)
   through Go's `language.Parse().Base()`.
   **Go-migrated database check (plan section 6, data check 1): passed.** Built
   `/tmp/moss-go` from `cmd/moss`, started it once against `/tmp/moss-go-data`
-  (health check 200), stopped it, then `MOSS_TEST_GO_MIGRATED_DB=<copy>
+  (health check 200), stopped it, then `KOWNIP_TEST_GO_MIGRATED_DB=<copy>
   cargo test accepts_a_database_migrated_by_go`: the Rust runner sees all 20
   versions with unchanged `applied_at` values and re-applies nothing.
   **Notes file** has the two Go metric tests not ported (both about Go's
@@ -1534,7 +1534,7 @@ what is next, open questions for the orchestrator.)
   integration against the current vod tree (vod notes and handoff last updated
   2026-11-16 08:14, `89bb202` plus uncommitted work; vod's latest passes are
   httpfile/TLS hardening and report "no API or wire change" and "Blockers:
-  none"). With `MOSS_TEST_CORPUS` set: `scan_parity` 1/1, `playback_parity` 1/1,
+  none"). With `KOWNIP_TEST_CORPUS` set: `scan_parity` 1/1, `playback_parity` 1/1,
   `app::contract_tests` 5/5 (scan, probe, manifest, segment and transcode
   through real vod), all green. Full suite 1088 passed, 3 ignored;
   test-accounting clean; vod-boundary clean; parity replay 317/317 on SQLite and
@@ -1584,10 +1584,10 @@ what is next, open questions for the orchestrator.)
   uncommitted Task A/V6 and Task B-vod work):** `cargo fmt -p moss -p moss-server`
   clean; `cargo clippy --workspace --all-targets -- -D warnings` clean;
   `cargo test --workspace` **2x SQLite 1109 passed / 0 failed / 3 ignored** and
-  **2x Postgres (`MOSS_TEST_POSTGRES_DSN=postgres://postgres:moss@127.0.0.1:55432/postgres`)
+  **2x Postgres (`KOWNIP_TEST_POSTGRES_DSN=postgres://postgres:moss@127.0.0.1:55432/postgres`)
   1109 / 0 / 3**, the index test in both modes (Postgres branch skipped when the
   DSN is unset, where it still proves an unreachable server is an error, not a
-  panic); corpus tests with `MOSS_TEST_CORPUS=…/vod/tests/corpus/files`:
+  panic); corpus tests with `KOWNIP_TEST_CORPUS=…/vod/tests/corpus/files`:
   `scan_rows_match_go` 1/1, `playback_answers_match_go` 1/1,
   `app::contract_tests` 5/5; `scripts/test-accounting.sh` clean and
   `scripts/check-vod-boundary.sh` clean; release build green; parity replay

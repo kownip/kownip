@@ -84,6 +84,14 @@ pub trait Store: Send + Sync {
         provider: &str,
         credits: &[Credit],
     ) -> catalog::Result<()>;
+    /// Replaces a series' provider guide (every listed season and episode).
+    async fn replace_series_guide(
+        &self,
+        series_id: &str,
+        provider: &str,
+        external_id: &str,
+        seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<catalog::GuideStored>;
     /// One series.
     async fn get_series(&self, id: &str) -> catalog::Result<Series>;
     /// Every series of the library, ordered by sort title.
@@ -138,6 +146,19 @@ pub trait TitleStore: Send + Sync {
         owner_id: &str,
         metadata_id: &str,
     ) -> catalog::Result<()>;
+    /// One titles_metadata row.
+    async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata>;
+    /// Marks a title as wanted by a request, or clears the mark.
+    async fn set_title_wanted(&self, id: &str, wanted: bool) -> catalog::Result<()>;
+    /// Replaces the guide under a titles_metadata series row; returns each
+    /// episode's row id with its still URL and the files of dropped rows' images.
+    async fn replace_title_guide(
+        &self,
+        parent: &str,
+        provider: &str,
+        external_id: &str,
+        seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<catalog::GuideStored>;
 }
 
 /// The part of the catalog the cache sweep needs.
@@ -149,8 +170,11 @@ pub trait StaleStore: Send + Sync {
         &self,
         before: Timestamp,
     ) -> catalog::Result<(Vec<TitleLink>, Vec<String>)>;
-    /// Deletes unlinked rows; returns how many went.
-    async fn delete_title_metadata(&self, ids: &[String]) -> catalog::Result<i64>;
+    /// Deletes unlinked rows; returns how many went and their image files.
+    async fn delete_title_metadata(
+        &self,
+        ids: &[String],
+    ) -> catalog::Result<catalog::titles_store::DeletedTitles>;
 }
 
 /// The libraries that existed when credits storage was installed.
@@ -258,6 +282,16 @@ impl Store for catalog::Store {
         catalog::Store::replace_credits(self, owner_kind, owner_id, provider, credits).await
     }
 
+    async fn replace_series_guide(
+        &self,
+        series_id: &str,
+        provider: &str,
+        external_id: &str,
+        seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<catalog::GuideStored> {
+        catalog::Store::replace_series_guide(self, series_id, provider, external_id, seasons).await
+    }
+
     async fn get_series(&self, id: &str) -> catalog::Result<Series> {
         catalog::Store::get_series(self, id).await
     }
@@ -328,6 +362,24 @@ impl TitleStore for catalog::Store {
     ) -> catalog::Result<()> {
         catalog::Store::link_metadata(self, owner_kind, owner_id, metadata_id).await
     }
+
+    async fn get_title_metadata(&self, id: &str) -> catalog::Result<TitleMetadata> {
+        catalog::Store::get_title_metadata(self, id).await
+    }
+
+    async fn set_title_wanted(&self, id: &str, wanted: bool) -> catalog::Result<()> {
+        catalog::Store::set_title_wanted(self, id, wanted).await
+    }
+
+    async fn replace_title_guide(
+        &self,
+        parent: &str,
+        provider: &str,
+        external_id: &str,
+        seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<catalog::GuideStored> {
+        catalog::Store::replace_title_guide(self, parent, provider, external_id, seasons).await
+    }
 }
 
 #[async_trait]
@@ -339,7 +391,10 @@ impl StaleStore for catalog::Store {
         catalog::Store::stale_titles(self, before).await
     }
 
-    async fn delete_title_metadata(&self, ids: &[String]) -> catalog::Result<i64> {
+    async fn delete_title_metadata(
+        &self,
+        ids: &[String],
+    ) -> catalog::Result<catalog::titles_store::DeletedTitles> {
         catalog::Store::delete_title_metadata(self, ids).await
     }
 }

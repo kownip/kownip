@@ -13,7 +13,6 @@ use crate::app::tests::{test_config, TestLog};
 use crate::app::Log as _;
 use crate::app::{App, Deps};
 use crate::platform::config;
-use crate::platform::secrets::Secret;
 use crate::server::{from_app as server_from_app, RequestLog};
 
 use super::SPEC_VERSION;
@@ -76,7 +75,6 @@ pub(crate) async fn new_env_with(mutate: impl FnOnce(&mut config::Config)) -> En
     let data_dir = base.path().join("data");
     let mut cfg = test_config(&data_dir);
     cfg.db_dsn = data_dir.join("moss.db").to_string_lossy().into_owned();
-    cfg.setup_code = Secret::new("server-test-setup");
     mutate(&mut cfg);
     let logs = Arc::new(TestLog::default());
     let app = App::new(
@@ -331,9 +329,10 @@ async fn routes() {
         "GET /api/v1/series/{id}",
         "GET /api/v1/series/{id}/languages",
         "GET /api/v1/series/{id}/progress",
-        "GET /api/v1/seasons/{id}/episodes",
+        "GET /api/v1/series/{id}/episodes",
         "GET /api/v1/episodes/{id}",
         "GET /api/v1/search",
+        "GET /api/v1/search/areas",
         "GET /api/v1/search/online",
         "GET /api/v1/metadata/{id}",
         "GET /api/v1/admin/search",
@@ -371,6 +370,7 @@ async fn routes() {
         "GET /api/v1/admin/metrics",
         "GET /api/v1/admin/streams",
         "GET /api/v1/admin/fs",
+        "GET /api/v1/admin/schedules",
         "GET /api/v1/admin/transcode/hardware",
         "DELETE /api/v1/libraries/{id}",
         "PATCH /api/v1/libraries/{id}",
@@ -381,6 +381,7 @@ async fn routes() {
         "GET /images/series/{id}/backdrop",
         "GET /images/series/{id}/logo",
         "GET /images/seasons/{id}/poster",
+        "GET /images/series/{id}/episodes/{season}/{number}/thumb",
         "GET /images/episodes/{id}/thumb",
         "GET /api/v1/jobs",
         "GET /api/v1/jobs/{id}",
@@ -472,7 +473,7 @@ async fn server_info_name_follows_setting() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"MOSS_SERVER_NAME": "Living room"})),
+            Some(json!({"KOWNIP_SERVER_NAME": "Living room"})),
         )
         .await;
     assert_eq!(status, 200, "PATCH config: {body}");
@@ -588,7 +589,7 @@ async fn config_endpoint() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"MOSS_PLAYBACK_LINK_TTL": "1h"})),
+            Some(json!({"KOWNIP_PLAYBACK_LINK_TTL": "1h"})),
         )
         .await;
     assert_eq!(status, 200, "{body}");
@@ -602,7 +603,7 @@ async fn config_endpoint() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"MOSS_PLAYBACK_LINK_TTL": null})),
+            Some(json!({"KOWNIP_PLAYBACK_LINK_TTL": null})),
         )
         .await;
     assert_eq!(status, 200, "{body}");

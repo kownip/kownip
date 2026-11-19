@@ -9,7 +9,6 @@ use crate::platform::db::dbtest;
 use crate::timestamp::{HOUR, MINUTE, SECOND};
 
 const TEST_PASSWORD: &str = "correct horse battery";
-const TEST_SETUP_CODE: &str = "preset-setup-code";
 
 struct Harness {
     users: Arc<users::Service>,
@@ -19,7 +18,7 @@ struct Harness {
 }
 
 impl Harness {
-    async fn new(ttl: Duration, max_age: Duration, setup_code: &str) -> Harness {
+    async fn new(ttl: Duration, max_age: Duration) -> Harness {
         let db = dbtest::open_test_db().await;
         let start = Timestamp(1_772_600_767_000);
         let clock = Arc::new(Mutex::new(start));
@@ -33,7 +32,6 @@ impl Harness {
             ttl,
             max_age,
             cookie_secure: false,
-            setup_code: setup_code.to_string(),
             now: users_clock,
         };
         let service = Service::new(Arc::clone(&users), cfg);
@@ -66,7 +64,6 @@ impl Harness {
             ttl: 10 * HOUR,
             max_age: 30 * HOUR,
             cookie_secure: false,
-            setup_code: TEST_SETUP_CODE.to_string(),
             now: Arc::clone(&self.service.cfg.now),
         }
     }
@@ -82,7 +79,7 @@ fn thirty_hours() -> Duration {
 
 #[tokio::test]
 async fn login_ok() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     let alice = h.create_user("alice", true).await;
     let t0 = h.now();
     let result = h
@@ -110,7 +107,7 @@ async fn login_ok() {
 
 #[tokio::test]
 async fn login_cookie_secure() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let result = h
         .service
@@ -128,7 +125,7 @@ async fn login_cookie_secure() {
 
 #[tokio::test]
 async fn login_failures_are_identical() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let bob = h.create_user("bob", false).await;
     h.users.set_disabled(&bob.id, true).await.expect("disable");
@@ -151,7 +148,7 @@ async fn login_failures_are_identical() {
 
 #[tokio::test]
 async fn logout_revokes() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let token = h
         .service
@@ -173,7 +170,7 @@ async fn logout_revokes() {
 
 #[tokio::test]
 async fn expired_and_revoked_rejected() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let token = h
         .service
@@ -202,7 +199,7 @@ async fn expired_and_revoked_rejected() {
 
 #[tokio::test]
 async fn session_renewal() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let token = h
         .service
@@ -217,7 +214,7 @@ async fn session_renewal() {
     assert!(auth.renewed);
     assert_eq!(auth.session.expires_at, at.add(ten_hours()));
     // The hard cap holds: no renewal can pass created_at + MaxAge.
-    let capped = Harness::new(ten_hours(), 12 * HOUR, "").await;
+    let capped = Harness::new(ten_hours(), 12 * HOUR).await;
     capped.create_user("alice", false).await;
     let token = capped
         .service
@@ -240,7 +237,7 @@ async fn session_renewal() {
 
 #[tokio::test]
 async fn last_seen_at_throttled() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let result = h
         .service
@@ -261,7 +258,7 @@ async fn last_seen_at_throttled() {
 
 #[tokio::test]
 async fn token_never_stored() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     let token = h
         .service
@@ -284,7 +281,7 @@ async fn token_never_stored() {
 
 #[tokio::test]
 async fn disabled_user_session_rejected() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     let alice = h.create_user("alice", false).await;
     let token = h
         .service
@@ -304,7 +301,7 @@ async fn disabled_user_session_rejected() {
 
 #[tokio::test]
 async fn login_rate_limit() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     h.create_user("alice", false).await;
     for _ in 0..10 {
         let _ = h.service.login("alice", "wrong password").await;
@@ -328,7 +325,7 @@ async fn login_rate_limit() {
 
 #[tokio::test]
 async fn login_rate_limit_unknown_user() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     for _ in 0..10 {
         let _ = h.service.login("ghost", TEST_PASSWORD).await;
     }
@@ -364,11 +361,11 @@ fn retry_after_caps() {
 
 #[tokio::test]
 async fn setup_creates_first_admin() {
-    let h = Harness::new(ten_hours(), thirty_hours(), TEST_SETUP_CODE).await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     assert!(h.service.needs_setup().await.expect("state"));
     let result = h
         .service
-        .setup(TEST_SETUP_CODE, "admin", "Admin", TEST_PASSWORD)
+        .setup("admin", "Admin", TEST_PASSWORD)
         .await
         .expect("setup");
     assert!(result.user.is_admin);
@@ -377,35 +374,21 @@ async fn setup_creates_first_admin() {
     assert_eq!(auth.user.username, "admin");
     assert!(!h.service.needs_setup().await.expect("state"));
     assert!(matches!(
-        h.service
-            .setup(TEST_SETUP_CODE, "second", "", TEST_PASSWORD)
-            .await,
+        h.service.setup("second", "", TEST_PASSWORD).await,
         Err(Error::AlreadySetUp)
     ));
     assert_eq!(h.users.count().await.expect("count"), 1);
 }
 
 #[tokio::test]
-async fn setup_wrong_code() {
-    let h = Harness::new(ten_hours(), thirty_hours(), TEST_SETUP_CODE).await;
-    assert!(matches!(
-        h.service.setup("nope", "admin", "", TEST_PASSWORD).await,
-        Err(Error::InvalidSetupCode)
-    ));
-    assert_eq!(h.users.count().await.expect("count"), 0);
-}
-
-#[tokio::test]
 async fn setup_invalid_username_and_password() {
-    let h = Harness::new(ten_hours(), thirty_hours(), TEST_SETUP_CODE).await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     assert!(matches!(
-        h.service
-            .setup(TEST_SETUP_CODE, "ADMIN", "", TEST_PASSWORD)
-            .await,
+        h.service.setup("ADMIN", "", TEST_PASSWORD).await,
         Err(Error::Users(users::Error::InvalidUsername(_)))
     ));
     assert!(matches!(
-        h.service.setup(TEST_SETUP_CODE, "admin", "", "short").await,
+        h.service.setup("admin", "", "short").await,
         Err(Error::Users(users::Error::InvalidPassword(_)))
     ));
     assert_eq!(h.users.count().await.expect("count"), 0);
@@ -413,15 +396,13 @@ async fn setup_invalid_username_and_password() {
 
 #[tokio::test]
 async fn setup_concurrent_creates_one_admin() {
-    let h = Harness::new(ten_hours(), thirty_hours(), TEST_SETUP_CODE).await;
+    let h = Harness::new(ten_hours(), thirty_hours()).await;
     let shared = Arc::new(Service::new(Arc::clone(&h.users), h.cfg()));
     let mut tasks = Vec::new();
     for _ in 0..8 {
         let service = Arc::clone(&shared);
         tasks.push(tokio::spawn(async move {
-            service
-                .setup(TEST_SETUP_CODE, "admin", "", TEST_PASSWORD)
-                .await
+            service.setup("admin", "", TEST_PASSWORD).await
         }));
     }
     let mut ok = 0;
@@ -434,41 +415,6 @@ async fn setup_concurrent_creates_one_admin() {
     }
     assert_eq!(ok, 1);
     assert_eq!(h.users.count().await.expect("count"), 1);
-}
-
-#[tokio::test]
-async fn setup_code_logging() {
-    let h = Harness::new(ten_hours(), thirty_hours(), "").await;
-    let code = h
-        .service
-        .setup_code()
-        .await
-        .expect("code")
-        .expect("generated");
-    // 20 random bytes as base32 without padding: 32 characters.
-    assert_eq!(code.len(), 32);
-    assert!(code
-        .bytes()
-        .all(|b| b.is_ascii_uppercase() || (b'2'..=b'7').contains(&b)));
-    // A second call returns the same code until a user exists.
-    assert_eq!(
-        h.service.setup_code().await.expect("code"),
-        Some(code.clone())
-    );
-    h.service
-        .setup(&code, "admin", "", TEST_PASSWORD)
-        .await
-        .expect("setup");
-    assert_eq!(h.service.setup_code().await.expect("code"), None);
-}
-
-#[tokio::test]
-async fn a_preset_code_is_used_verbatim() {
-    let h = Harness::new(ten_hours(), thirty_hours(), TEST_SETUP_CODE).await;
-    assert_eq!(
-        h.service.setup_code().await.expect("code"),
-        Some(TEST_SETUP_CODE.to_string())
-    );
 }
 
 #[test]

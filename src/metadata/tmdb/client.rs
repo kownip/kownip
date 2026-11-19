@@ -53,7 +53,8 @@ impl Client {
     /// Performs an authenticated GET and returns the body of a 200 response.
     /// Errors never contain the API key.
     pub(crate) async fn get(&self, path: &str, query: BTreeMap<String, String>) -> Result<Vec<u8>> {
-        if !self.key.is_set() {
+        let secret = self.api_key();
+        if !secret.is_set() {
             return Err(Error::NotConfigured);
         }
         // Go built every request with the caller's context; the refresh scopes
@@ -64,7 +65,7 @@ impl Client {
         }
         let never = tokio_util::sync::CancellationToken::new();
         let cancel_ref = cancel.as_ref().unwrap_or(&never);
-        let key = self.key.reveal().to_string();
+        let key = secret.reveal().to_string();
         let bearer = key.starts_with("eyJ"); // v4 read access token (JWT)
         let mut query = query;
         if !bearer {

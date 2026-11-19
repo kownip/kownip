@@ -16,7 +16,7 @@ use crate::platform::api;
 use crate::server::{add, Level};
 
 /// Registers the web app's routes when `dir` is set. An empty `dir` registers
-/// nothing, so a server without `MOSS_WEB_DIR` is unchanged.
+/// nothing, so a server without `KOWNIP_SERVER_WEB_DIR` is unchanged.
 pub fn mount(mux: &mut api::Mux, dir: &str) {
     if dir.is_empty() {
         return;

@@ -8,7 +8,6 @@ use axum::body::Body;
 use axum::response::Response;
 use http::header::{HeaderValue, SET_COOKIE};
 use http::StatusCode;
-use subtle::ConstantTimeEq;
 use thiserror::Error;
 
 use crate::accounts::users;
@@ -29,21 +28,17 @@ pub struct Config {
     pub max_age: Duration,
     /// Marks the session cookie `Secure`.
     pub cookie_secure: bool,
-    /// Presets the first-run setup code. Empty means a random code is generated
-    /// while no user exists.
-    pub setup_code: String,
     /// The clock.
     pub now: users::Clock,
 }
 
 impl Config {
-    /// The config of a server with `ttl`, `max_age`, cookies and a setup code.
-    pub fn new(ttl: Duration, max_age: Duration, cookie_secure: bool, setup_code: &str) -> Config {
+    /// The config of a server with `ttl`, `max_age` and cookies.
+    pub fn new(ttl: Duration, max_age: Duration, cookie_secure: bool) -> Config {
         Config {
             ttl,
             max_age,
             cookie_secure,
-            setup_code: setup_code.to_string(),
             now: std::sync::Arc::new(Timestamp::now),
         }
     }
@@ -51,7 +46,7 @@ impl Config {
 
 impl Default for Config {
     fn default() -> Self {
-        Config::new(Duration::ZERO, Duration::ZERO, false, "")
+        Config::new(Duration::ZERO, Duration::ZERO, false)
     }
 }
 
@@ -61,9 +56,6 @@ pub enum Error {
     /// A username locked out by the limiter.
     #[error("auth: too many failed sign-in attempts; retry after {0}")]
     TooManyAttempts(Duration),
-    /// A setup code that does not match.
-    #[error("auth: invalid setup code")]
-    InvalidSetupCode,
     /// A setup attempt after a user exists.
     #[error("auth: already set up")]
     AlreadySetUp,
@@ -105,7 +97,6 @@ pub struct Service {
     cfg: Config,
     limiter: Limiter,
     setup_mu: tokio::sync::Mutex<()>,
-    setup_code: Mutex<String>,
 }
 
 impl Service {
@@ -117,14 +108,12 @@ impl Service {
         if cfg.max_age == Duration::ZERO {
             cfg.max_age = config::DEFAULT_AUTH_SESSION_MAX_AGE;
         }
-        let setup_code = cfg.setup_code.clone();
         let limiter = Limiter::new(cfg.now.clone());
         Service {
             users,
             cfg,
             limiter,
             setup_mu: tokio::sync::Mutex::new(()),
-            setup_code: Mutex::new(setup_code),
         }
     }
 
@@ -255,41 +244,10 @@ impl Service {
         Ok(self.users.count().await? == 0)
     }
 
-    /// The code the first admin must present, creating a random one if none was
-    /// preset. It reports `None` when users already exist.
-    pub async fn setup_code(&self) -> Result<Option<String>> {
-        let _guard = self.setup_mu.lock().await;
-        if !self.needs_setup().await? {
-            return Ok(None);
-        }
-        let mut code = self.lock_setup_code();
-        if code.is_empty() {
-            let mut raw = [0u8; 20];
-            getrandom::getrandom(&mut raw).map_err(|e| {
-                Error::Users(users::Error::Message(format!("generate setup code: {e}")))
-            })?;
-            *code = base32_encode(&raw);
-        }
-        Ok(Some(code.clone()))
-    }
-
-    /// Logs the setup code once when no user exists. When users exist it logs
-    /// nothing.
-    pub async fn announce_setup(&self) -> Result<()> {
-        if let Some(code) = self.setup_code().await? {
-            tracing::warn!(
-                setup_code = %code,
-                "no users yet: create the first admin with this setup code"
-            );
-        }
-        Ok(())
-    }
-
     /// Creates the first admin and signs them in. The check and the insert run
     /// under one lock, so concurrent attempts create at most one admin.
     pub async fn setup(
         &self,
-        code: &str,
         username: &str,
         display_name: &str,
         password: &str,
@@ -298,48 +256,12 @@ impl Service {
         if !self.needs_setup().await? {
             return Err(Error::AlreadySetUp);
         }
-        let expected = self.lock_setup_code().clone();
-        if expected.is_empty() || code.as_bytes().ct_eq(expected.as_bytes()).unwrap_u8() != 1 {
-            return Err(Error::InvalidSetupCode);
-        }
         let user = self
             .users
             .create(username, display_name, password, true)
             .await?;
-        *self.lock_setup_code() = String::new();
         self.issue(&user).await
     }
-
-    fn lock_setup_code(&self) -> MutexGuard<'_, String> {
-        match self.setup_code.lock() {
-            Ok(guard) => guard,
-            Err(poisoned) => poisoned.into_inner(),
-        }
-    }
-}
-
-/// RFC 4648 base32 without padding, as Go's
-/// `base32.StdEncoding.WithPadding(base32.NoPadding)`.
-fn base32_encode(input: &[u8]) -> String {
-    const ALPHABET: &[u8; 32] = b"ABCDEFGHIJKLMNOPQRSTUVWXYZ234567";
-    let mut out = String::with_capacity(input.len().div_ceil(5) * 8);
-    for chunk in input.chunks(5) {
-        let mut buffer = [0u8; 5];
-        buffer[..chunk.len()].copy_from_slice(chunk);
-        let value = u64::from(buffer[0]) << 32
-            | u64::from(buffer[1]) << 24
-            | u64::from(buffer[2]) << 16
-            | u64::from(buffer[3]) << 8
-            | u64::from(buffer[4]);
-        let chars = chunk.len() * 8;
-        let symbols = chars.div_ceil(5);
-        for i in 0..symbols {
-            let shift = 35 - i * 5;
-            let index = (value >> shift) & 0x1f;
-            out.push(ALPHABET[index as usize] as char);
-        }
-    }
-    out
 }
 
 // --- limiter -----------------------------------------------------------

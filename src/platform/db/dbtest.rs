@@ -1,7 +1,7 @@
 //! Gives tests a migrated database. Port of `internal/platform/db/dbtest`.
 //!
 //! By default that is a fresh in-memory SQLite database. Set
-//! `MOSS_TEST_POSTGRES_DSN` to run the same tests against Postgres instead:
+//! `KOWNIP_TEST_POSTGRES_DSN` to run the same tests against Postgres instead:
 //! each test gets its own schema, dropped when the guard is dropped, so tests
 //! do not see each other's rows.
 
@@ -14,7 +14,7 @@ use super::{open, Db};
 
 /// The Postgres server the suite runs against. It must allow `CREATE SCHEMA`
 /// and `DROP SCHEMA` for the given user.
-pub const ENV_POSTGRES_DSN: &str = "MOSS_TEST_POSTGRES_DSN";
+pub const ENV_POSTGRES_DSN: &str = "KOWNIP_TEST_POSTGRES_DSN";
 
 static SCHEMA_SEQUENCE: AtomicU64 = AtomicU64::new(0);
 
@@ -58,7 +58,7 @@ fn cleanup_runtime() -> &'static tokio::runtime::Runtime {
 }
 
 /// Opens a database with the current schema applied. It is SQLite in memory
-/// unless `MOSS_TEST_POSTGRES_DSN` is set.
+/// unless `KOWNIP_TEST_POSTGRES_DSN` is set.
 pub async fn open_test_db() -> TestDb {
     let dsn = std::env::var(ENV_POSTGRES_DSN).unwrap_or_default();
     if dsn.is_empty() {
@@ -185,7 +185,7 @@ static SWEEP: tokio::sync::OnceCell<()> = tokio::sync::OnceCell::const_new();
 /// schema may outlive a run whose runtime shuts down first. Sweeping once, at
 /// the start of the first Postgres test in this process, keeps repeated runs
 /// from accumulating schemas. Run one suite at a time against
-/// `MOSS_TEST_POSTGRES_DSN`; a concurrent suite would lose its schemas.
+/// `KOWNIP_TEST_POSTGRES_DSN`; a concurrent suite would lose its schemas.
 async fn sweep_stale_schemas(admin: &Db) {
     SWEEP
         .get_or_init(|| async { drop_leftover_schemas(admin).await })

@@ -12,6 +12,7 @@ use crate::platform::config::{
     self, resolve, Config, Resolved, Setting, SettingType, SettingValue, Source,
 };
 use crate::platform::logging::Level;
+use crate::platform::secrets::Secret;
 use crate::timestamp::Duration;
 
 use super::workdir::{prepare_work_dir, same_path, LibraryRoots, WORK_DIR_KEY};
@@ -59,15 +60,15 @@ pub trait Applier: Send + Sync {
     fn set_log_level(&self, level: Level) {
         let _ = level;
     }
-    /// `MOSS_TRANSCODE_MAX_STREAMS`.
+    /// `KOWNIP_TRANSCODE_MAX_STREAMS`.
     fn set_transcode_max_streams(&self, n: i64) {
         let _ = n;
     }
-    /// `MOSS_TRANSCODE_MAX_CONCURRENT`.
+    /// `KOWNIP_TRANSCODE_MAX_CONCURRENT`.
     fn set_transcode_max_concurrent(&self, n: i64) {
         let _ = n;
     }
-    /// `MOSS_PLAYBACK_LINK_TTL`.
+    /// `KOWNIP_PLAYBACK_LINK_TTL`.
     fn set_playback_link_ttl(&self, ttl: Duration) {
         let _ = ttl;
     }
@@ -84,7 +85,16 @@ pub trait Applier: Send + Sync {
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
         let _ = (key, value);
     }
-    /// A `MOSS_SEARCH_*` setting.
+    /// `KOWNIP_METADATA_PROVIDER`: tmdb, tvdb or hybrid.
+    fn set_metadata_provider(&self, choice: &str) {
+        let _ = choice;
+    }
+    /// A metadata provider's API key after a change: the stored value, or the
+    /// environment, key file or built-in one after a reset. Empty means none.
+    fn set_metadata_secret(&self, key: &str, secret: &Secret) {
+        let _ = (key, secret);
+    }
+    /// A `KOWNIP_SEARCH_*` setting.
     fn set_search_setting(&self, key: &str, value: &SettingValue) {
         let _ = (key, value);
     }
@@ -98,15 +108,15 @@ pub trait Applier: Send + Sync {
 /// The five hardware acceleration settings in effect.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct HardwareSettings {
-    /// `MOSS_HWACCEL`.
+    /// `KOWNIP_TRANSCODE_HWACCEL`.
     pub mode: String,
-    /// `MOSS_HWACCEL_DEVICE`.
+    /// `KOWNIP_TRANSCODE_HWACCEL_DEVICE`.
     pub device: String,
-    /// `MOSS_HWACCEL_DECODE`.
+    /// `KOWNIP_TRANSCODE_HWACCEL_DECODE`.
     pub decode: String,
-    /// `MOSS_HWACCEL_MAX_SESSIONS`.
+    /// `KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS`.
     pub max_sessions: i64,
-    /// `MOSS_HWACCEL_PREFER`.
+    /// `KOWNIP_TRANSCODE_HWACCEL_PREFER`.
     pub prefer: String,
 }
 
@@ -123,6 +133,10 @@ pub struct Options {
     /// The library roots the work dir must stay out of. `None` means there are
     /// no libraries to check against.
     pub libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
+    /// The value each start-up setting had when the process started, keyed by
+    /// environment name and in canonical text form. A setting with a different
+    /// value in effect needs a restart. Empty means nothing to compare.
+    pub running: HashMap<String, String>,
 }
 
 /// Merges stored values, the environment and defaults, and applies changes
@@ -135,6 +149,7 @@ pub struct Service {
     running_work_dir: String,
     ignored_work_dir: String,
     libraries: Option<std::sync::Arc<dyn LibraryRoots>>,
+    running: HashMap<String, String>,
     /// Serialises patches so a later one sees the earlier one.
     mu: tokio::sync::Mutex<()>,
 }
@@ -156,6 +171,7 @@ impl Service {
             running_work_dir: opts.running_work_dir,
             ignored_work_dir: opts.ignored_work_dir,
             libraries: opts.libraries,
+            running: opts.running,
             mu: tokio::sync::Mutex::new(()),
         }
     }
@@ -188,6 +204,10 @@ impl Service {
         for item in &mut resolved {
             if item.key() == WORK_DIR_KEY {
                 item.restart_required = !same_path(item.value.text(), &self.running_work_dir);
+            } else if item.setting.startup {
+                if let Some(running) = self.running.get(item.key()) {
+                    item.restart_required = item.setting.format(&item.value) != *running;
+                }
             }
         }
         Ok(resolved)
@@ -263,7 +283,10 @@ impl Service {
         for change in &changes {
             if let Some(r) = by_key.get(change.key.as_str()) {
                 self.apply(r);
-                hardware = hardware || change.key.starts_with("MOSS_HWACCEL");
+                hardware = hardware || change.key.starts_with("KOWNIP_TRANSCODE_HWACCEL");
+            }
+            if change.setting.setting_type == SettingType::Secret {
+                self.apply_secret(change);
             }
         }
         // The hardware settings go to vod together: a new device re-probes, and
@@ -278,15 +301,29 @@ impl Service {
                 };
                 let integer = |key: &str| by_key.get(key).map(|r| r.value.integer()).unwrap_or(0);
                 applier.set_hardware(HardwareSettings {
-                    mode: text("MOSS_HWACCEL"),
-                    device: text("MOSS_HWACCEL_DEVICE"),
-                    decode: text("MOSS_HWACCEL_DECODE"),
-                    max_sessions: integer("MOSS_HWACCEL_MAX_SESSIONS"),
-                    prefer: text("MOSS_HWACCEL_PREFER"),
+                    mode: text("KOWNIP_TRANSCODE_HWACCEL"),
+                    device: text("KOWNIP_TRANSCODE_HWACCEL_DEVICE"),
+                    decode: text("KOWNIP_TRANSCODE_HWACCEL_DECODE"),
+                    max_sessions: integer("KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS"),
+                    prefer: text("KOWNIP_TRANSCODE_HWACCEL_PREFER"),
                 });
             }
         }
         Ok(resolved)
+    }
+
+    /// Sends a changed secret to the live components. A resolved secret
+    /// carries no value, so it is read from the change itself: the new value,
+    /// or the configuration's own after a reset.
+    fn apply_secret(&self, change: &Change) {
+        let Some(applier) = &self.applier else {
+            return;
+        };
+        let secret = match &change.value {
+            Some(value) => Secret::new(value.text()),
+            None => config::secret_value(&self.cfg, &change.key),
+        };
+        applier.set_metadata_secret(&change.key, &secret);
     }
 
     /// Validates a new work dir and returns its resolved path, the one that is
@@ -317,37 +354,42 @@ impl Service {
             return;
         };
         match r.key() {
-            "MOSS_LOG_LEVEL" => applier.set_log_level(Level::parse(r.value.text())),
-            "MOSS_TRANSCODE_MAX_STREAMS" => applier.set_transcode_max_streams(r.value.integer()),
-            "MOSS_TRANSCODE_MAX_CONCURRENT" => {
+            "KOWNIP_SERVER_LOG_LEVEL" => applier.set_log_level(Level::parse(r.value.text())),
+            "KOWNIP_TRANSCODE_MAX_STREAMS" => applier.set_transcode_max_streams(r.value.integer()),
+            "KOWNIP_TRANSCODE_MAX_CONCURRENT" => {
                 applier.set_transcode_max_concurrent(r.value.integer())
             }
-            "MOSS_PLAYBACK_LINK_TTL" => {
+            "KOWNIP_PLAYBACK_LINK_TTL" => {
                 if let Ok(d) = Duration::parse(r.value.text()) {
                     applier.set_playback_link_ttl(d);
                 }
             }
-            "MOSS_SUBTITLE_DEFAULT_LANGUAGE"
-            | "MOSS_SUBTITLE_DEFAULT_MODE"
-            | "MOSS_AUDIO_DEFAULT_LANGUAGE"
-            | "MOSS_AUDIO_USE_DEFAULT_TRACK"
-            | "MOSS_RESUME_MIN_PERCENT"
-            | "MOSS_RESUME_MAX_PERCENT" => applier.set_playback_setting(r.key(), &r.value),
-            "MOSS_SERVER_NAME" | "MOSS_LIBRARY_SCAN_INTERVAL" => {
+            "KOWNIP_METADATA_PROVIDER" => applier.set_metadata_provider(r.value.text()),
+            "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE"
+            | "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE"
+            | "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE"
+            | "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK"
+            | "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT"
+            | "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => {
+                applier.set_playback_setting(r.key(), &r.value)
+            }
+            "KOWNIP_SERVER_NAME" | "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => {
                 applier.set_server_setting(r.key(), &r.value)
             }
-            "MOSS_TASK_WORKERS"
-            | "MOSS_TASK_DISK_SLOTS"
-            | "MOSS_TASK_CPU_SLOTS"
-            | "MOSS_TASK_TMDB_SLOTS"
-            | "MOSS_TASK_AGE_AFTER"
-            | "MOSS_JOB_KEEP"
-            | "MOSS_JOB_MAX_AGE"
-            | "MOSS_JOB_LOG_MAX_AGE"
-            | "MOSS_TMDB_RATE"
-            | "MOSS_TMDB_BURST"
-            | "MOSS_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),
-            key if key.starts_with("MOSS_SEARCH_") => applier.set_search_setting(r.key(), &r.value),
+            "KOWNIP_JOBS_WORKERS"
+            | "KOWNIP_JOBS_DISK_SLOTS"
+            | "KOWNIP_JOBS_CPU_SLOTS"
+            | "KOWNIP_JOBS_TMDB_SLOTS"
+            | "KOWNIP_JOBS_AGE_AFTER"
+            | "KOWNIP_JOBS_KEEP"
+            | "KOWNIP_JOBS_MAX_AGE"
+            | "KOWNIP_JOBS_LOG_MAX_AGE"
+            | "KOWNIP_METADATA_TMDB_RATE"
+            | "KOWNIP_METADATA_TMDB_BURST"
+            | "KOWNIP_METADATA_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),
+            key if key.starts_with("KOWNIP_SEARCH_") => {
+                applier.set_search_setting(r.key(), &r.value)
+            }
             _ => {}
         }
     }

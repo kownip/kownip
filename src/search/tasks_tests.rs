@@ -388,16 +388,16 @@ const BENCH_QUERIES: &[&str] = &[
 ];
 
 /// The latency target (decision Q22) is p95 under 50 ms for a 2-3 character
-/// query at 10k titles plus 100k episodes. Set `MOSS_SEARCH_LATENCY=1` to run
+/// query at 10k titles plus 100k episodes. Set `KOWNIP_SEARCH_LATENCY=1` to run
 /// it, since seeding takes a while; [`benchmark_search`] reports the per-query
 /// time on the same corpus.
 #[tokio::test]
 async fn search_latency() {
-    if std::env::var("MOSS_SEARCH_LATENCY")
+    if std::env::var("KOWNIP_SEARCH_LATENCY")
         .unwrap_or_default()
         .is_empty()
     {
-        eprintln!("set MOSS_SEARCH_LATENCY=1 to seed 110k titles and check p95 latency");
+        eprintln!("set KOWNIP_SEARCH_LATENCY=1 to seed 110k titles and check p95 latency");
         return;
     }
     let db = dbtest::open_test_db().await;
@@ -454,7 +454,7 @@ async fn search_latency() {
 async fn benchmark_search() {
     let db = dbtest::open_test_db().await;
     let index = seed_corpus(&db).await;
-    let rounds: usize = std::env::var("MOSS_BENCH_ROUNDS")
+    let rounds: usize = std::env::var("KOWNIP_BENCH_ROUNDS")
         .ok()
         .and_then(|v| v.parse().ok())
         .unwrap_or(100);

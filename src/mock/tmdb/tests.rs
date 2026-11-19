@@ -133,3 +133,63 @@ async fn poster_variant_control() {
     );
     stub.close();
 }
+
+/// The stub's TVDB side must answer moss's own TVDB client: login, search,
+/// details, and the episode list the guide and the seasons are cut from.
+#[tokio::test]
+async fn tvdb_client_against_stub() {
+    use crate::metadata::tvdb;
+    use crate::metadata::GuideProvider;
+
+    let stub = Server::start(Vec::new()).await;
+    let client = tvdb::Client::new(tvdb::Config {
+        api_key: Secret::new("stub-key"),
+        base_url: stub.tvdb_url(),
+        ..tvdb::Config::default()
+    })
+    .expect("client");
+
+    let found = Provider::search_movie(
+        &client,
+        &Query {
+            title: "amelie".to_string(),
+            year: 0,
+        },
+    )
+    .await
+    .expect("search movie");
+    assert_eq!(found.len(), 1);
+    assert_eq!(found[0].external_id, "194");
+    assert_eq!(found[0].year, 2001);
+    let movie = Provider::movie(&client, "194").await.expect("movie");
+    assert_eq!(movie.title, "Amélie");
+    assert_eq!(movie.provider, "tvdb");
+    assert!(!movie.posters.is_empty() && !movie.backdrops.is_empty());
+    let poster = reqwest::get(&movie.posters[0].url).await.expect("poster");
+    assert_eq!(poster.status(), reqwest::StatusCode::OK);
+
+    let found = SeriesProvider::search_series(
+        &client,
+        &Query {
+            title: "breaking bad".to_string(),
+            year: 0,
+        },
+    )
+    .await
+    .expect("search series");
+    assert_eq!(found[0].external_id, "1396");
+    let series = SeriesProvider::series(&client, "1396")
+        .await
+        .expect("series");
+    assert_eq!(series.title, "Breaking Bad");
+    assert!(!series.seasons.is_empty());
+    let season = SeriesProvider::season(&client, "1396", series.seasons[0].number)
+        .await
+        .expect("season");
+    assert!(!season.episodes.is_empty());
+    assert!(season.episodes[0].stills[0].url.starts_with("https://"));
+    let guide = GuideProvider::guide(&client, "1396").await.expect("guide");
+    assert!(!guide.is_empty());
+
+    assert!(Provider::movie(&client, "999999").await.is_err());
+}

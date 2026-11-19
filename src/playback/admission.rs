@@ -1,6 +1,6 @@
 //! Bounds how many playback viewers moss lets into transcoding at once.
 //!
-//! Two caps apply. moss's own `MOSS_TRANSCODE_MAX_STREAMS` counts viewers: vod
+//! Two caps apply. moss's own `KOWNIP_TRANSCODE_MAX_STREAMS` counts viewers: vod
 //! shares one encoder run and its finished segments between viewers of the same
 //! stream, so vod's process cap alone would let one popular stream use the whole
 //! budget. vod's max-concurrent is a separate cap on ffmpeg processes; a start

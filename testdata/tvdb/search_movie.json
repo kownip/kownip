@@ -1,0 +1,180 @@
+{
+ "status": "success",
+ "data": [
+  {
+   "objectID": "movie-169",
+   "country": "usa",
+   "director": "Lana Wachowski",
+   "extended_title": "The Matrix (1999)",
+   "genres": [
+    "Action",
+    "Science Fiction"
+   ],
+   "studios": [
+    "Warner Bros. Pictures"
+   ],
+   "id": "movie-169",
+   "image_url": "https://artworks.thetvdb.com/banners/movies/169/posters/5f274c00c85c1.jpg",
+   "name": "The Matrix",
+   "first_air_time": "1999-03-31",
+   "overview": "In the 22nd Century, a computer hacker draws the attention of a group of underground insurgents fighting to overthrow their sentient AI overlords who now rule the earth.",
+   "primary_language": "eng",
+   "primary_type": "movie",
+   "status": "Released",
+   "type": "movie",
+   "tvdb_id": "169",
+   "year": "1999",
+   "slug": "the-matrix",
+   "overviews": {
+    "deu": "Der Film beginnt damit, dass Polizisten versuchen, eine junge Frau festzunehmen. Sie kann jedoch durch scheinbar übernatürliche Kräfte – extrem schnelle Kampfbewegungen – entkommen. Bei ihrer Flucht wird sie von mit der Polizei zusammenarbeitenden „Agenten“ in grauen Anzügen verfolgt, die ähnliche Fähigkeiten wie sie haben. Die Frau flüchtet in eine Telefonzelle, die einen Moment später von einem Agenten mit einem Lkw zerquetscht wird. Sie ist jedoch nicht in den Trümmern zu finden.",
+    "eng": "In the 22nd Century, a computer hacker draws the attention of a group of underground insurgents fighting to overthrow their sentient AI overlords who now rule the earth.",
+    "est": "Häkker Neo avastab, et tegelikult elame me 200 aasta taguses tulevikus. Meid ümbritsev maailm osutub kübervalitsejate loodud illusiooniks, mille abil nad orjastatud inimkonda kontrolli all hoiavad. Neo liitub mässajate Morpheuse ja Trinityga ning asub võitlusse maailma vabaduse eest."
+   },
+   "translations": {
+    "bul": "Матрицата",
+    "ces": "Matrix",
+    "deu": "The Matrix",
+    "eng": "The Matrix",
+    "est": "Matrix",
+    "fin": "Matrix",
+    "fra": "Matrix",
+    "heb": "מטריקס",
+    "hun": "Mátrix",
+    "ita": "Matrix",
+    "jpn": "マトリックス",
+    "kor": "매트릭스",
+    "pol": "Matrix",
+    "por": "Matrix",
+    "pt": "Matrix",
+    "rus": "Матрица",
+    "spa": "Matrix",
+    "swe": "Matrix",
+    "tur": "Matrix",
+    "ukr": "Матриця",
+    "zho": "黑客帝国"
+   },
+   "remote_ids": [
+    {
+     "id": "tt0133093",
+     "type": 2,
+     "sourceName": "IMDB"
+    },
+    {
+     "id": "http://www.warnerbros.com/matrix",
+     "type": 4,
+     "sourceName": "Official Website"
+    },
+    {
+     "id": "603",
+     "type": 10,
+     "sourceName": "TheMovieDB.com"
+    },
+    {
+     "id": "Q83495",
+     "type": 18,
+     "sourceName": "Wikidata"
+    },
+    {
+     "id": "The_Matrix",
+     "type": 24,
+     "sourceName": "Wikipedia"
+    }
+   ],
+   "thumbnail": "https://artworks.thetvdb.com/banners/movies/169/posters/5f274c00c85c1_t.jpg"
+  },
+  {
+   "objectID": "movie-152521",
+   "country": "usa",
+   "director": "Josh Oreck",
+   "extended_title": "Making 'The Matrix' (1999)",
+   "genres": [
+    "Documentary",
+    "Action",
+    "Science Fiction"
+   ],
+   "id": "movie-152521",
+   "image_url": "https://artworks.thetvdb.com/banners/movies/152521/posters/m2yIfRJYwpCgHON1Ig1pNKMWTxp.jpg",
+   "name": "Making 'The Matrix'",
+   "first_air_time": "1999-09-21",
+   "overview": "The digital and practical effects contained in the film The Matrix, seeing the cinematic secrets that they created solely for the this movie, that have now been spoofed and referenced in countless other films.",
+   "primary_language": "eng",
+   "primary_type": "movie",
+   "status": "Released",
+   "type": "movie",
+   "tvdb_id": "152521",
+   "year": "1999",
+   "slug": "making-the-matrix",
+   "overviews": {
+    "eng": "The digital and practical effects contained in the film The Matrix, seeing the cinematic secrets that they created solely for the this movie, that have now been spoofed and referenced in countless other films."
+   },
+   "translations": {
+    "eng": "Making 'The Matrix'"
+   },
+   "remote_ids": [
+    {
+     "id": "tt0365467",
+     "type": 2,
+     "sourceName": "IMDB"
+    },
+    {
+     "id": "684431",
+     "type": 10,
+     "sourceName": "TheMovieDB.com"
+    }
+   ],
+   "thumbnail": "https://artworks.thetvdb.com/banners/movies/152521/posters/m2yIfRJYwpCgHON1Ig1pNKMWTxp_t.jpg"
+  },
+  {
+   "objectID": "movie-164214",
+   "aliases": [
+    "What Is the Concept?"
+   ],
+   "country": "usa",
+   "extended_title": "The Matrix: What Is the Concept? (1999)",
+   "genres": [
+    "Documentary",
+    "Action",
+    "Science Fiction"
+   ],
+   "id": "movie-164214",
+   "image_url": "https://artworks.thetvdb.com/banners/movies/164214/posters/hSTervHaROcTd8Ir3DPfepN80dL.jpg",
+   "name": "The Matrix: What Is the Concept?",
+   "first_air_time": "1999-09-21",
+   "overview": "This documentary takes you though a comparison of the conceptual art and the final scenes.",
+   "primary_language": "eng",
+   "primary_type": "movie",
+   "status": "Released",
+   "type": "movie",
+   "tvdb_id": "164214",
+   "year": "1999",
+   "slug": "the-matrix-what-is-the-concept",
+   "overviews": {
+    "eng": "This documentary takes you though a comparison of the conceptual art and the final scenes."
+   },
+   "translations": {
+    "deu": "What Is the Concept?",
+    "eng": "The Matrix: What Is the Concept?"
+   },
+   "remote_ids": [
+    {
+     "id": "tt0371397",
+     "type": 2,
+     "sourceName": "IMDB"
+    },
+    {
+     "id": "684426",
+     "type": 10,
+     "sourceName": "TheMovieDB.com"
+    }
+   ],
+   "thumbnail": "https://artworks.thetvdb.com/banners/movies/164214/posters/hSTervHaROcTd8Ir3DPfepN80dL_t.jpg"
+  }
+ ],
+ "links": {
+  "prev": null,
+  "self": "https://api4.thetvdb.com/v4/search?query=The Matrix&type=movie&year=1999&limit=50&page=0",
+  "next": null,
+  "total_items": 4,
+  "page_size": 50
+ }
+}

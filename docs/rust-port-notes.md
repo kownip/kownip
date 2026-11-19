@@ -160,7 +160,7 @@ No step-5 test is deferred.
   `moss.db` dumped by `parity/dump_scan.py` after the same scan (4 files, 4
   movies, 12 tracks). The dumps drop random ids, timestamps and the file
   version (a copy has its own inode and mtime), and the library root path. The
-  two dumps are equal. Run it with `MOSS_TEST_CORPUS=<vod>/tests/corpus/files`;
+  two dumps are equal. Run it with `KOWNIP_TEST_CORPUS=<vod>/tests/corpus/files`;
   without it the test says so and passes.
 - The scan tests run against a real dispatcher and a fake engine over a
   `dbtest` database: the lifecycle, an unchanged rescan, a changed file, a
@@ -235,7 +235,7 @@ No step-5 test is deferred.
   `app::contract_tests` (including `transcode_contract` and
   `real_engine_serves_scanned_files`).
 - **9.3.3, the transcode path** (`parity/transcode_check.py`): Go and Rust
-  moss, `MOSS_FFMPEG_PATH` set, one 12 s movie scanned and played at
+  moss, `KOWNIP_TRANSCODE_FFMPEG_PATH` set, one 12 s movie scanned and played at
   `quality: 720p` (a forced transcode). Both answer 200, `mode: transcode`,
   `packager: fmp4`, both tracks transcoded; the master and media playlist
   texts are identical (ids and `EXTINF` normalised), the fMP4 init segment is
@@ -243,7 +243,7 @@ No step-5 test is deferred.
   both, decoding as `h264 640x360` plus `aac`. Encoder bytes are not compared.
 - **9.4, the regression suite.** The kownip_regression Playwright suite passes
   against both binaries from a `/tmp` copy whose `stack.ts` takes prebuilt
-  binaries (`MOSS_BIN`, `STUB_BIN`) instead of running `go build` (the copy's
+  binaries (`KOWNIP_BIN`, `STUB_BIN`) instead of running `go build` (the copy's
   spawn `cwd` had to be the temp dir: a non-existent cwd is reported as
   `ENOENT` on the binary). `kow/api/moss-openapi.yaml` is byte-identical to
   `api/openapi.yaml`, so `gen:api` cannot change.
@@ -311,7 +311,7 @@ No step-5 test is deferred.
   `retention_setting_drives_prune_of_finished_jobs` failed 2 of 5 full
   workspace runs (`left: 1, right: 2`): the app's startup `metadata.changes`
   job finishes a few milliseconds into the test and, if it finished before the
-  prune, took one of the two slots `MOSS_JOB_KEEP=2` keeps. The test now waits
+  prune, took one of the two slots `KOWNIP_JOBS_KEEP=2` keeps. The test now waits
   for the scheduler to settle, prunes the history empty, asserts it is empty,
   and only then seeds its five canceled jobs. The assertions are unchanged.
 
@@ -331,9 +331,9 @@ the replay stayed 317/317 clean on both databases after each.
   the four edge cases (only-removed file, only-unprobed file, no episodes, one
   probed file of twenty), for both the titles branch and `list_series_page`.
   `crates/moss/tests/titles_equality.rs` does the same over the 9.5 catalog —
-  `MOSS_TEST_PERF_DB=/tmp/perf/seed/moss.db` for the SQLite copy (110k titles
-  plus the edge rows, 589.6 s in release) and `MOSS_TEST_PERF_PG=1` with
-  `MOSS_TEST_POSTGRES_DSN` for a Postgres schema generated with
+  `KOWNIP_TEST_PERF_DB=/tmp/perf/seed/moss.db` for the SQLite copy (110k titles
+  plus the edge rows, 589.6 s in release) and `KOWNIP_TEST_PERF_PG=1` with
+  `KOWNIP_TEST_POSTGRES_DSN` for a Postgres schema generated with
   `generate_series` in the same shape (49.2 s, seeding included) — comparing,
   for every sort and for a bare query, a library filter, a genre, a tag, a
   search term and a cursor: the row count, every value of every row in order,
@@ -383,7 +383,7 @@ the replay stayed 317/317 clean on both databases after each.
 - **Verification.** `cargo fmt -p moss -p moss-server`; clippy
   (`--workspace --all-targets -D warnings`) clean; `cargo test --workspace`
   **3× on SQLite (1088 passed, 3 ignored, 35.7-36.5 s) and 2× with
-  `MOSS_TEST_POSTGRES_DSN` (1088 passed, 96.1 s and 105.2 s)**; the corpus
+  `KOWNIP_TEST_POSTGRES_DSN` (1088 passed, 96.1 s and 105.2 s)**; the corpus
   tests (`scan_parity`, `playback_parity`, `app::contract_tests`); both scripts;
   the parity replay **clean twice per database** (317/317); `uv run pytest` 36
   passed, 4 skipped. Every server was stopped. The vod tree briefly failed to
@@ -709,7 +709,7 @@ interfaces have no counterpart.
   independently of Go, and `fuzz_verify` runs a seeded corpus of 5,000 malformed
   and truncated tokens through `verify`.
 - **`/video/`, end to end through the real vod engine.**
-  `crates/moss/tests/playback_parity.rs` (skipped without `MOSS_TEST_CORPUS`)
+  `crates/moss/tests/playback_parity.rs` (skipped without `KOWNIP_TEST_CORPUS`)
   copies `avc_aac.mkv` and `avc_aac_subs.mkv` from the corpus into a temp
   library, scans them through the real `VodAdapter` and the O13 locator, serves
   a real axum app over TCP, starts playback for hls/fmp4, hls/mpegts, dash/fmp4
@@ -896,10 +896,10 @@ gone. Notes on how they were built:
   recording the difference. A client that keeps a connection open with no
   request will see it stay open until the peer or the OS closes it.
 - **`--ephemeral`** creates `$TMPDIR/moss-ephemeral-<pid>-<nanos>` (Go's
-  `os.MkdirTemp` naming differs), sets `MOSS_DATA_DIR`, generates a 32-byte hex
-  `MOSS_SIGNING_KEY` from `/dev/urandom` unless one or its `_FILE` is set, and
+  `os.MkdirTemp` naming differs), sets `KOWNIP_SERVER_DATA_DIR`, generates a 32-byte hex
+  `KOWNIP_PLAYBACK_SIGNING_KEY` from `/dev/urandom` unless one or its `_FILE` is set, and
   removes the directory on exit including on error.
-- **`app::build_version()`** returns `MOSS_BUILD_VERSION` when the build sets it
+- **`app::build_version()`** returns `KOWNIP_BUILD_VERSION` when the build sets it
   (`option_env!`; Go used `-ldflags -X`) and `dev` otherwise, which is what the
   recordings hold.
 
@@ -999,7 +999,7 @@ the oracle and a Rust test pinning it:
     compared against the SQLite recording, whose only difference from the
     Postgres one is exactly those lines.
 11. **A test flake, fixed in the test.** `retention_setting_drives_prune...`
-    counted *every* canceled job after pruning to `MOSS_JOB_KEEP`, so the
+    counted *every* canceled job after pruning to `KOWNIP_JOBS_KEEP`, so the
     startup `metadata.changes` job (now always created before the test body)
     could take one of the two kept slots. It counts the `reindex` jobs it
     seeded; the per-id assertions are unchanged. It still failed 2 of 5 runs
@@ -1056,8 +1056,8 @@ the oracle and a Rust test pinning it:
   f.owner_kind = ? AND f.owner_id = e.id ...))`. This is **performance only**:
   the same rows, the same order, the same columns, proved by
   `catalog::tests::titles_equality` (always on) and `tests/titles_equality.rs`
-  (the seeded 110k-title catalog, gated by `MOSS_TEST_PERF_DB` /
-  `MOSS_TEST_PERF_PG`). SQLite planned Go's shape from
+  (the seeded 110k-title catalog, gated by `KOWNIP_TEST_PERF_DB` /
+  `KOWNIP_TEST_PERF_PG`). SQLite planned Go's shape from
   `video_files_owner (owner_kind, owner_id)` with only `owner_kind` bound and
   scanned every episode file once per series; the nested form drives from
   `episodes_series (series_id, number)`. Postgres planned the old shape fine, so
@@ -1236,7 +1236,7 @@ the oracle and a Rust test pinning it:
   connections do not outlive it. If a process is killed the last few schemas
   can still outlive it; the first Postgres test in the next process sweeps
   every leftover `moss_t_*` schema. Run one suite at a time against
-  `MOSS_TEST_POSTGRES_DSN`.
+  `KOWNIP_TEST_POSTGRES_DSN`.
 - `Store` takes a clock (`set_clock`), as Go's unexported `Store.now` field
   let its tests. Every write that stamps a row (`create_library`,
   `create_movie`, `create_series`, `create_season`, `save_episode`,

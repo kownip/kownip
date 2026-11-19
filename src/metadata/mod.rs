@@ -6,10 +6,12 @@
 //! source's API. TMDB is the first, in [`tmdb`].
 
 pub mod tmdb;
+pub mod tvdb;
 
 mod images;
 mod matcher;
 mod merge;
+mod routing;
 mod series;
 mod service;
 mod store;
@@ -36,11 +38,12 @@ use crate::catalog;
 use crate::timestamp::Timestamp;
 
 pub use matcher::{choose_candidate, normalize_title};
+pub use routing::{Choice, Kind, Routing};
 pub use service::{Config as ServiceConfig, Service};
 pub use store::{CreditsBackfillStore, StaleStore, Store, TitleStore};
 pub use tasks::{
-    hand_off, register, Counts, Deps, JobEnqueuer, Tasks, TitleRef, JOB_KIND, KIND_CHANGES,
-    KIND_MOVIE, KIND_SERIES, SYNC_SCOPE,
+    hand_off, register, Counts, Deps, JobEnqueuer, Tasks, TitleRef, DEFAULT_TICK, JOB_KIND,
+    KIND_CHANGES, KIND_MOVIE, KIND_SERIES, SYNC_SCOPE,
 };
 pub use titles::{SweepResult, MAX_TITLE_AGE};
 
@@ -257,6 +260,35 @@ pub trait SeriesProvider: Send + Sync {
     fn as_episode_credits(&self) -> Option<&dyn EpisodeCreditsProvider> {
         None
     }
+
+    /// Aired-order seasons, when the provider keeps them apart from its own
+    /// season list.
+    fn as_season_groups(&self) -> Option<&dyn SeasonGroupsProvider> {
+        None
+    }
+}
+
+/// Seasons as a provider's editors grouped them, for shows whose own season
+/// list does not match how they aired.
+#[async_trait]
+pub trait SeasonGroupsProvider: Send + Sync {
+    /// The seasons of a grouping with exactly `seasons` seasons, or `None`.
+    async fn season_groups(
+        &self,
+        series_id: &str,
+        seasons: i64,
+    ) -> Result<Option<Vec<catalog::GuideSeason>>>;
+}
+
+/// A source of a series' seasons and episodes in aired order, keyed by that
+/// provider's own series id. It supplies the episode guide only.
+#[async_trait]
+pub trait GuideProvider: Send + Sync {
+    /// The provider's name, as in `external_ids` ("tvdb").
+    fn name(&self) -> &str;
+
+    /// Every season (specials as 0) with its episodes, or [`Error::NotFound`].
+    async fn guide(&self, external_id: &str) -> Result<Vec<catalog::GuideSeason>>;
 }
 
 /// Fetches complete credits for a single episode.

@@ -276,6 +276,16 @@ impl Store for FakeStore {
         Ok(())
     }
 
+    async fn replace_series_guide(
+        &self,
+        _series_id: &str,
+        _provider: &str,
+        _external_id: &str,
+        _seasons: &[catalog::GuideSeason],
+    ) -> catalog::Result<catalog::GuideStored> {
+        Ok(catalog::GuideStored::default())
+    }
+
     async fn get_series(&self, id: &str) -> catalog::Result<Series> {
         self.with(|state| {
             if let Some(message) = state.fail_get.get(id) {
@@ -536,6 +546,11 @@ pub struct ScriptedProvider {
     pub series_not_found: Vec<String>,
     pub seasons: BTreeMap<(String, i64), SeasonInfo>,
     pub season_fail: Option<Failure>,
+    /// The aired-order seasons the provider's episode groups give; `None` means
+    /// no group fits.
+    pub groups: Option<Vec<crate::catalog::GuideSeason>>,
+    /// The season counts the groups were asked for.
+    pub group_requests: Mutex<Vec<i64>>,
     /// Fails every call while set, as Go's `lockedProvider.setFail`.
     pub fail: Mutex<Option<Failure>>,
     /// Every call made, across methods.
@@ -637,6 +652,10 @@ impl super::Provider for ScriptedProvider {
 
 #[async_trait]
 impl SeriesProvider for ScriptedProvider {
+    fn as_season_groups(&self) -> Option<&dyn super::SeasonGroupsProvider> {
+        Some(self)
+    }
+
     async fn search_series(&self, q: &Query) -> Result<Vec<Candidate>> {
         if let Some(failure) = self.enter() {
             return Err(failure.error());
@@ -683,5 +702,59 @@ impl SeriesProvider for ScriptedProvider {
             .get(&(external_id.to_string(), season_number))
             .cloned()
             .ok_or_else(|| Error::not_found("not found"))
+    }
+}
+
+#[async_trait]
+impl super::SeasonGroupsProvider for ScriptedProvider {
+    async fn season_groups(
+        &self,
+        _series_id: &str,
+        seasons: i64,
+    ) -> Result<Option<Vec<crate::catalog::GuideSeason>>> {
+        if let Ok(mut requests) = self.group_requests.lock() {
+            requests.push(seasons);
+        }
+        Ok(self.groups.clone())
+    }
+}
+
+/// A guide provider with a scripted answer that records the ids it was asked for.
+pub struct ScriptedGuide {
+    pub name: String,
+    pub seasons: Vec<crate::catalog::GuideSeason>,
+    pub failure: Option<Failure>,
+    pub asked: Mutex<Vec<String>>,
+}
+
+impl ScriptedGuide {
+    pub fn new(name: &str, seasons: Vec<crate::catalog::GuideSeason>) -> ScriptedGuide {
+        ScriptedGuide {
+            name: name.to_string(),
+            seasons,
+            failure: None,
+            asked: Mutex::new(Vec::new()),
+        }
+    }
+
+    pub fn asked(&self) -> Vec<String> {
+        self.asked.lock().map(|a| a.clone()).unwrap_or_default()
+    }
+}
+
+#[async_trait]
+impl super::GuideProvider for ScriptedGuide {
+    fn name(&self) -> &str {
+        &self.name
+    }
+
+    async fn guide(&self, external_id: &str) -> Result<Vec<crate::catalog::GuideSeason>> {
+        if let Ok(mut asked) = self.asked.lock() {
+            asked.push(external_id.to_string());
+        }
+        match self.failure {
+            Some(failure) => Err(failure.error()),
+            None => Ok(self.seasons.clone()),
+        }
     }
 }

@@ -1,4 +1,4 @@
-//! The transcode work dir check: what `MOSS_TRANSCODE_WORK_DIR` may name.
+//! The transcode work dir check: what `KOWNIP_TRANSCODE_WORK_DIR` may name.
 //! Port of `internal/admin/settings/workdir.go`.
 //!
 //! vod keeps its transcoded segments in the work dir, so the directory must be
@@ -8,7 +8,7 @@ use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
 /// The one path setting the API may change.
-pub const WORK_DIR_KEY: &str = "MOSS_TRANSCODE_WORK_DIR";
+pub const WORK_DIR_KEY: &str = "KOWNIP_TRANSCODE_WORK_DIR";
 
 /// The file vod writes into a work dir it creates. vod clears a directory that
 /// carries it at startup and refuses a non-empty one without it. The name must

@@ -261,10 +261,10 @@ fn spec_job_queued_state_and_created_at() {
 }
 
 /// Compares the served JSON against one produced by Go, when the caller names
-/// it: `MOSS_TEST_GO_OPENAPI_JSON=/tmp/openapi-go.json cargo test`.
+/// it: `KOWNIP_TEST_GO_OPENAPI_JSON=/tmp/openapi-go.json cargo test`.
 #[test]
 fn openapi_json_matches_go_when_asked() {
-    let Ok(path) = std::env::var("MOSS_TEST_GO_OPENAPI_JSON") else {
+    let Ok(path) = std::env::var("KOWNIP_TEST_GO_OPENAPI_JSON") else {
         return;
     };
     let want = std::fs::read(path).expect("read Go JSON");
@@ -361,7 +361,6 @@ async fn test_deps() -> DepsFixture {
         config::DEFAULT_AUTH_SESSION_TTL,
         config::DEFAULT_AUTH_SESSION_MAX_AGE,
         false,
-        "",
     );
     let auth_service = Arc::new(auth::Service::new(Arc::clone(&users), cfg));
     let prefs = Arc::new(preferences::Handler::new(preferences::Store::new(
@@ -496,7 +495,7 @@ async fn test_deps() -> DepsFixture {
         users,
         auth: auth_service,
         preferences: prefs,
-        catalog: Some(store),
+        catalog: Some(Arc::clone(&store)),
         scheduler: Some(scheduler),
         metadata: Some(metadata),
         search: Some(search),
@@ -509,7 +508,7 @@ async fn test_deps() -> DepsFixture {
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
         started_at: Timestamp::now(),
-        metadata_providers: Vec::new(),
+        metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: Some(Arc::new(crate::admin::settings::service::Service::new(
             config::Config::default(),
@@ -519,6 +518,10 @@ async fn test_deps() -> DepsFixture {
         ))),
         metrics_history: Some(Arc::new(crate::admin::metricshistory::Ring::new())),
         fs: true,
+        schedules: Some((
+            Arc::new(crate::admin::schedules::Registry::new()),
+            Arc::clone(&store) as Arc<dyn crate::scan::LibraryLister>,
+        )),
         hardware_source: Some(Arc::new(FakeCapabilities(Arc::clone(&store_for_hardware)))
             as Arc<dyn crate::admin::hardware::Source>),
         streams_source: Some(Arc::new(crate::server::playback::SessionViews::new(
@@ -564,14 +567,12 @@ async fn test_server(secure_cookie: bool) -> TestServer {
             config::DEFAULT_AUTH_SESSION_TTL,
             config::DEFAULT_AUTH_SESSION_MAX_AGE,
             true,
-            "preset-setup-code",
         )
     } else {
         auth::Config::new(
             config::DEFAULT_AUTH_SESSION_TTL,
             config::DEFAULT_AUTH_SESSION_MAX_AGE,
             false,
-            "preset-setup-code",
         )
     };
     let auth_service = Arc::new(auth::Service::new(Arc::clone(&users), cfg));
@@ -599,11 +600,12 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
         started_at: Timestamp::now(),
-        metadata_providers: Vec::new(),
+        metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: None,
         metrics_history: None,
         fs: false,
+        schedules: None,
         hardware_source: None,
         streams_source: None,
         streams_positions: None,
@@ -1010,26 +1012,12 @@ async fn setup_over_http() {
     assert_eq!(state.status, 200);
     assert_eq!(state.json()["needs_setup"], true);
 
-    let wrong = server
-        .call(
-            Method::POST,
-            "/api/v1/auth/setup",
-            Some(
-                r#"{"setup_code":"nope","username":"admin","display_name":"Admin","password":"correct horse battery"}"#,
-            ),
-            None,
-            None,
-        )
-        .await;
-    assert_eq!(wrong.status, 403);
-    assert_eq!(wrong.error_code(), "invalid_setup_code");
-
     let ok = server
         .call(
             Method::POST,
             "/api/v1/auth/setup",
             Some(
-                r#"{"setup_code":"preset-setup-code","username":"admin","display_name":"Admin","password":"correct horse battery"}"#,
+                r#"{"username":"admin","display_name":"Admin","password":"correct horse battery"}"#,
             ),
             None,
             None,
@@ -1039,7 +1027,6 @@ async fn setup_over_http() {
     let body = ok.json();
     let token = body["token"].as_str().expect("token").to_string();
     assert_eq!(body["user"]["is_admin"], true);
-    assert!(!String::from_utf8_lossy(&ok.body).contains("preset-setup-code"));
     assert!(session_cookie(&ok).is_some());
     assert_eq!(
         server.get("/api/v1/auth/me", Some(&token)).await.status,
@@ -1054,9 +1041,7 @@ async fn setup_over_http() {
         .call(
             Method::POST,
             "/api/v1/auth/setup",
-            Some(
-                r#"{"setup_code":"preset-setup-code","username":"second","display_name":"","password":"correct horse battery"}"#,
-            ),
+            Some(r#"{"username":"second","display_name":"","password":"correct horse battery"}"#),
             None,
             None,
         )

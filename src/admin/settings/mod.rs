@@ -1,10 +1,11 @@
-//! The runtime settings API: it lists every MOSS_* setting with the value in
+//! The runtime settings API: it lists every KOWNIP_* setting with the value in
 //! effect, and changes the writable ones without a restart. Port of
 //! `internal/admin/settings`.
 //!
 //! Stored values live in the settings table and beat the environment, which
 //! beats the default.
 
+pub mod file;
 pub mod http;
 pub mod service;
 pub mod store;

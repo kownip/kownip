@@ -17,6 +17,7 @@ use serde_json::{json, Value};
 /// An alternative title of a title.
 #[cfg(test)]
 mod tests;
+mod tvdb;
 
 #[derive(Debug, Clone, Default)]
 pub struct Alias {
@@ -127,6 +128,11 @@ impl Server {
         }
     }
 
+    /// The base URL of the TVDB side, for `tvdb::Config::base_url`.
+    pub fn tvdb_url(&self) -> String {
+        self.url.trim_end_matches("/3").to_string() + "/tvdb/v4"
+    }
+
     /// The base URL to give the client.
     pub fn url(&self) -> &str {
         &self.url
@@ -184,6 +190,7 @@ fn build(titles: Vec<Title>, address: std::net::SocketAddr) -> (Arc<Mutex<State_
         .route("/3/tv/changes", get(tv_changes))
         .route("/3/__stub/poster/{kind}/{id}", put(control_poster))
         .route("/t/p/{*path}", get(image))
+        .merge(tvdb::routes())
         .with_state(Arc::clone(&state));
     (state, app)
 }

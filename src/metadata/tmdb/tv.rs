@@ -256,6 +256,7 @@ struct TvSeasonDetails {
 #[derive(Debug, Default, Deserialize)]
 struct EpisodeSummary {
     #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
     id: i64,
     #[serde(default)]
     #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
@@ -267,15 +268,76 @@ struct EpisodeSummary {
     #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
     air_date: String,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
     episode_number: i64,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
     season_number: i64,
     #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
     runtime: i64,
     #[serde(default)]
     #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
     still_path: String,
 }
+
+#[derive(Debug, Default, Deserialize)]
+struct GroupList {
+    #[serde(default)]
+    results: Vec<GroupSummary>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GroupSummary {
+    #[serde(default)]
+    id: String,
+    #[serde(default, rename = "type")]
+    kind: i64,
+    #[serde(default)]
+    group_count: i64,
+    #[serde(default)]
+    episode_count: i64,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GroupDetails {
+    #[serde(default)]
+    groups: Vec<GroupSeason>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GroupSeason {
+    #[serde(default)]
+    order: i64,
+    #[serde(default)]
+    episodes: Vec<GroupEpisode>,
+}
+
+#[derive(Debug, Default, Deserialize)]
+struct GroupEpisode {
+    #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    name: String,
+    #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    overview: String,
+    #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    air_date: String,
+    #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    runtime: i64,
+    #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_i64")]
+    order: i64,
+    #[serde(default)]
+    #[serde(deserialize_with = "crate::metadata::tmdb::null_string")]
+    still_path: String,
+}
+
+/// TMDB's episode-group types that number episodes in seasons: production (6)
+/// and TV (7).
+const SEASON_GROUP_TYPES: [i64; 2] = [6, 7];
 
 impl Client {
     /// Searches TV series; `year` is matched against the first air year.
@@ -426,6 +488,88 @@ impl Client {
         String::new()
     }
 
+    /// The seasons of the episode group that numbers `series_id` in
+    /// `seasons` seasons, when TMDB has one: a production or TV group with
+    /// exactly that many groups, the fullest if several. TMDB's own season list
+    /// folds a multi-cour show into one long season; these groups keep the
+    /// aired seasons. `None` when no group fits.
+    pub async fn season_groups(
+        &self,
+        series_id: &str,
+        seasons: i64,
+    ) -> Result<Option<Vec<crate::catalog::GuideSeason>>> {
+        if seasons <= 0
+            || series_id
+                .parse::<u64>()
+                .ok()
+                .filter(|id| *id != 0)
+                .is_none()
+        {
+            return Ok(None);
+        }
+        let mut values = BTreeMap::new();
+        values.insert("language".to_string(), self.language().to_string());
+        let body = self
+            .get(&format!("/tv/{series_id}/episode_groups"), values.clone())
+            .await?;
+        let list: GroupList = serde_json::from_slice(&body)
+            .map_err(|e| Error::Message(format!("tmdb: decode episode groups: {e}")))?;
+        let Some(pick) = list
+            .results
+            .iter()
+            .filter(|g| SEASON_GROUP_TYPES.contains(&g.kind) && g.group_count == seasons)
+            .max_by_key(|g| g.episode_count)
+        else {
+            return Ok(None);
+        };
+        let body = self
+            .get(&format!("/tv/episode_group/{}", pick.id), values)
+            .await?;
+        let details: GroupDetails = serde_json::from_slice(&body)
+            .map_err(|e| Error::Message(format!("tmdb: decode episode group: {e}")))?;
+        let config = self.images().await?;
+        let base = config.base_url.trim_end_matches('/').to_string();
+        let size = pick_size(&config.still_sizes, STILL_SIZE);
+        let still = |path: &str| {
+            if path.is_empty() {
+                String::new()
+            } else {
+                format!("{base}/{size}/{}", path.trim_start_matches('/'))
+            }
+        };
+        let mut out: Vec<crate::catalog::GuideSeason> = details
+            .groups
+            .into_iter()
+            .map(|group| {
+                let mut episodes = group.episodes;
+                episodes.sort_by_key(|e| e.order);
+                let episodes: Vec<crate::catalog::GuideEpisode> = episodes
+                    .into_iter()
+                    .enumerate()
+                    .map(|(i, e)| crate::catalog::GuideEpisode {
+                        number: i as i64 + 1,
+                        absolute_number: 0,
+                        title: e.name,
+                        overview: e.overview,
+                        air_date: e.air_date,
+                        runtime_s: e.runtime * 60,
+                        still_url: still(&e.still_path),
+                        ..crate::catalog::GuideEpisode::default()
+                    })
+                    .collect();
+                crate::catalog::GuideSeason {
+                    number: group.order,
+                    episode_count: episodes.len() as i64,
+                    episodes,
+                    ..crate::catalog::GuideSeason::default()
+                }
+            })
+            .filter(|s| s.number > 0)
+            .collect();
+        out.sort_by_key(|s| s.number);
+        Ok(Some(out))
+    }
+
     /// Fetches one season of a series, including its episodes and images.
     pub async fn season(&self, external_id: &str, season_number: i64) -> Result<SeasonInfo> {
         let parsed = external_id.parse::<u64>().ok().filter(|id| *id != 0);
@@ -537,4 +681,21 @@ fn names(items: &[NamedItem]) -> Vec<String> {
         .filter(|item| !item.name.is_empty())
         .map(|item| item.name.clone())
         .collect()
+}
+
+#[cfg(test)]
+mod guide_tests {
+    use super::*;
+
+    /// An unaired episode comes with `null` numbers and runtime; the guide
+    /// lists those episodes, so the season must still decode.
+    #[test]
+    fn season_decodes_null_runtime() {
+        let body = br#"{"season_number":6,"episodes":[
+            {"id":1,"name":"Next","air_date":null,"episode_number":3,"season_number":6,"runtime":null,"still_path":null}]}"#;
+        let season: TvSeasonDetails = serde_json::from_slice(body).expect("decode");
+        assert_eq!(season.episodes.len(), 1);
+        assert_eq!(season.episodes[0].runtime, 0);
+        assert_eq!(season.episodes[0].episode_number, 3);
+    }
 }

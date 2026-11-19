@@ -8,7 +8,7 @@
 //! MP4 with two audio tracks). Random ids, timestamps and the file version
 //! (which mixes the copy's inode and mtime) are left out of both dumps.
 //!
-//! Run with `MOSS_TEST_CORPUS` pointing at the vod corpus's `files` directory;
+//! Run with `KOWNIP_TEST_CORPUS` pointing at the vod corpus's `files` directory;
 //! without it the test says so and passes.
 
 use std::collections::BTreeMap;
@@ -23,7 +23,7 @@ use moss::scan::{job_result, register, Scanner};
 use moss::storage::local;
 use moss::vodengine;
 
-const CORPUS_ENV: &str = "MOSS_TEST_CORPUS";
+const CORPUS_ENV: &str = "KOWNIP_TEST_CORPUS";
 
 /// The four files the Go dump was made from, and the names they were copied to.
 const FILES: [(&str, &str); 4] = [
@@ -120,7 +120,7 @@ async fn scan_rows_match_go() {
     assert_eq!(result.failed_total, 0, "{result:?}");
 
     let got = dump(&database).await;
-    if let Ok(path) = std::env::var("MOSS_SCAN_DUMP") {
+    if let Ok(path) = std::env::var("KOWNIP_SCAN_DUMP") {
         std::fs::write(&path, serde_json::to_string_pretty(&got).expect("dump"))
             .expect("write dump");
     }

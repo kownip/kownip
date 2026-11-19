@@ -7,7 +7,7 @@
 //! `scripts/playback-parity.md`). Only statuses, content types and hashes are
 //! recorded: ids, tokens and timestamps never are.
 //!
-//! Run with `MOSS_TEST_CORPUS` pointing at the vod corpus's `files` directory;
+//! Run with `KOWNIP_TEST_CORPUS` pointing at the vod corpus's `files` directory;
 //! without it the test says so and passes.
 
 use std::collections::BTreeMap;
@@ -31,7 +31,7 @@ use moss::server::video::VideoMount;
 use moss::storage::local;
 use moss::vodengine;
 
-const CORPUS_ENV: &str = "MOSS_TEST_CORPUS";
+const CORPUS_ENV: &str = "KOWNIP_TEST_CORPUS";
 
 /// The two corpus files the Go dump used, and the names they were copied to.
 const FILES: [(&str, &str); 2] = [
@@ -280,7 +280,7 @@ async fn playback_answers_match_go() {
             requests: steps,
         });
     }
-    if let Ok(path) = std::env::var("MOSS_PLAYBACK_DUMP") {
+    if let Ok(path) = std::env::var("KOWNIP_PLAYBACK_DUMP") {
         std::fs::write(&path, serde_json::to_string_pretty(&got).expect("dump"))
             .expect("write dump");
     }

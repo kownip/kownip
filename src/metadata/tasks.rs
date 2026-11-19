@@ -59,6 +59,8 @@ pub struct Tasks {
     /// before it starts serving, and `run_timed` then skips its own first pass
     /// instead of starting a second job for a feed whose job already finished.
     pub(super) first_pass: std::sync::atomic::AtomicBool,
+    /// Called after each timed pass (the schedule view records it).
+    pass_hook: std::sync::Mutex<Option<Arc<dyn Fn() + Send + Sync>>>,
 }
 
 impl std::fmt::Debug for Tasks {
@@ -77,6 +79,7 @@ pub fn register(scheduler: &Arc<Scheduler>, svc: Arc<Service>, deps: Deps) -> Ar
         feeds: deps.feeds,
         clock,
         first_pass: std::sync::atomic::AtomicBool::new(false),
+        pass_hook: std::sync::Mutex::new(None),
     });
     for (name, series) in [(KIND_MOVIE, false), (KIND_SERIES, true)] {
         let service = Arc::clone(&svc);
@@ -445,6 +448,19 @@ impl Tasks {
         }
         self.first_pass
             .store(true, std::sync::atomic::Ordering::SeqCst);
+        self.passed();
+    }
+
+    /// Calls `hook` after every timed pass of the changes feeds.
+    pub fn set_pass_hook(&self, hook: Arc<dyn Fn() + Send + Sync>) {
+        *self.pass_hook.lock().expect("metadata: pass hook") = Some(hook);
+    }
+
+    fn passed(&self) {
+        let hook = self.pass_hook.lock().expect("metadata: pass hook").clone();
+        if let Some(hook) = hook {
+            hook();
+        }
     }
 
     /// Starts the timed refresh of every feed, now and then every `every`,
@@ -462,6 +478,7 @@ impl Tasks {
                 for feed in &self.feeds {
                     let _ = self.start_changes(feed.name(), Priority::Normal).await;
                 }
+                self.passed();
             }
             skip_first = false;
             let (sender, mut receiver) = tokio::sync::mpsc::channel::<()>(1);

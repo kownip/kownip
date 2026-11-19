@@ -36,6 +36,24 @@ pub(super) fn safe_rel(data_dir: &str, rel: &str) -> Option<std::path::PathBuf> 
     Some(std::path::Path::new(data_dir).join(rel))
 }
 
+impl Service {
+    /// Deletes image files whose rows are gone. A missing file is fine; a path
+    /// outside the data directory is skipped.
+    pub(super) fn remove_image_files(&self, paths: &[String]) {
+        for rel in paths {
+            let Some(path) = safe_rel(&self.data_dir, rel) else {
+                tracing::warn!(path = rel, "metadata: image path escapes data directory");
+                continue;
+            };
+            if let Err(e) = std::fs::remove_file(&path) {
+                if e.kind() != std::io::ErrorKind::NotFound {
+                    tracing::warn!(path = %path.display(), error = %e, "metadata: remove image");
+                }
+            }
+        }
+    }
+}
+
 /// Keeps host and path only; query strings often carry credentials.
 pub(super) fn redact(raw: &str) -> String {
     match reqwest::Url::parse(raw) {

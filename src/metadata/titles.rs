@@ -162,10 +162,12 @@ impl Service {
             .stale_titles((self.now)().sub(max_age))
             .await
             .map_err(Error::Catalog)?;
-        result.deleted = stale
+        let swept = stale
             .delete_title_metadata(&unlinked)
             .await
             .map_err(Error::Catalog)?;
+        result.deleted = swept.deleted;
+        self.remove_image_files(&swept.image_paths);
         for link in linked {
             if cancel.is_cancelled() {
                 return Err(Error::Canceled);

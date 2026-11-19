@@ -1,0 +1,942 @@
+{
+ "status": "success",
+ "data": {
+  "id": 169,
+  "name": "The Matrix",
+  "slug": "the-matrix",
+  "image": "https://artworks.thetvdb.com/banners/movies/169/posters/5f274c00c85c1.jpg",
+  "nameTranslations": [
+   "ces",
+   "deu",
+   "hun",
+   "ita",
+   "kor",
+   "rus",
+   "pol",
+   "jpn",
+   "heb",
+   "fra",
+   "por",
+   "spa",
+   "swe",
+   "tur",
+   "zho",
+   "fin",
+   "eng",
+   "est",
+   "pt",
+   "bul",
+   "ukr"
+  ],
+  "overviewTranslations": [
+   "ces",
+   "deu",
+   "hun",
+   "ita",
+   "kor",
+   "rus",
+   "pol",
+   "jpn",
+   "heb",
+   "fra",
+   "por",
+   "spa",
+   "swe",
+   "tur",
+   "zho",
+   "fin",
+   "eng",
+   "est",
+   "pt",
+   "bul",
+   "ukr",
+   "ukr"
+  ],
+  "aliases": [],
+  "score": 1279087,
+  "runtime": 136,
+  "status": {
+   "id": 5,
+   "name": "Released",
+   "recordType": "movie",
+   "keepUpdated": true
+  },
+  "lastUpdated": "2026-11-12 07:33:13",
+  "year": "1999",
+  "trailers": [
+   {
+    "id": 185547,
+    "name": "Trailer",
+    "url": "https://www.youtube.com/watch?v=tGgCqGm_6Hs",
+    "language": "eng",
+    "runtime": 0
+   }
+  ],
+  "genres": [
+   {
+    "id": 19,
+    "name": "Action",
+    "slug": "action"
+   },
+   {
+    "id": 2,
+    "name": "Science Fiction",
+    "slug": "science-fiction"
+   }
+  ],
+  "releases": [
+   {
+    "country": "usa",
+    "date": "1999-03-31",
+    "detail": null
+   },
+   {
+    "country": "global",
+    "date": "1999-04-08",
+    "detail": null
+   },
+   {
+    "country": "fra",
+    "date": "1999-05-24",
+    "detail": null
+   },
+   {
+    "country": "bra",
+    "date": "1999-05-21",
+    "detail": null
+   },
+   {
+    "country": "esp",
+    "date": "1999-06-25",
+    "detail": null
+   },
+   {
+    "country": "ita",
+    "date": "1999-05-07",
+    "detail": null
+   }
+  ],
+  "artworks": [
+   {
+    "id": 62278121,
+    "image": "https://artworks.thetvdb.com/banners/movies/169/posters/5f274c00c85c1.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/movies/169/posters/5f274c00c85c1_t.jpg",
+    "language": "eng",
+    "type": 14,
+    "score": 100003,
+    "width": 680,
+    "height": 1000,
+    "includesText": true
+   },
+   {
+    "id": 63204042,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/backgrounds/6329b65bb0f74.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/backgrounds/6329b65bb0f74_t.jpg",
+    "language": null,
+    "type": 15,
+    "score": 100001,
+    "width": 1920,
+    "height": 1080,
+    "includesText": true
+   },
+   {
+    "id": 63663924,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/posters/651174fdbbc9a.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/posters/651174fdbbc9a_t.jpg",
+    "language": "eng",
+    "type": 14,
+    "score": 100001,
+    "width": 680,
+    "height": 1000,
+    "includesText": true
+   },
+   {
+    "id": 2430163,
+    "image": "https://artworks.thetvdb.com/banners/movies/169/posters/169.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/movies/169/posters/169_t.jpg",
+    "language": "eng",
+    "type": 14,
+    "score": 100001,
+    "width": 680,
+    "height": 1000,
+    "includesText": true
+   },
+   {
+    "id": 62776327,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/clearart/61249113bc953.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/clearart/61249113bc953_t.png",
+    "language": "eng",
+    "type": 24,
+    "score": 100001,
+    "width": 1000,
+    "height": 562,
+    "includesText": true
+   },
+   {
+    "id": 64046747,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/clearlogo/66b38b0a7c944.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/clearlogo/66b38b0a7c944_t.png",
+    "language": "eng",
+    "type": 25,
+    "score": 100001,
+    "width": 800,
+    "height": 310,
+    "includesText": true
+   },
+   {
+    "id": 62776311,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/clearlogo/612490ec74b14.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/clearlogo/612490ec74b14_t.png",
+    "language": "eng",
+    "type": 25,
+    "score": 100001,
+    "width": 800,
+    "height": 310,
+    "includesText": true
+   },
+   {
+    "id": 63397156,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/backgrounds/6403248318d8f.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/backgrounds/6403248318d8f_t.jpg",
+    "language": null,
+    "type": 15,
+    "score": 100000,
+    "width": 1920,
+    "height": 1080,
+    "includesText": false
+   },
+   {
+    "id": 63397157,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/backgrounds/6403249b8eade.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/backgrounds/6403249b8eade_t.jpg",
+    "language": null,
+    "type": 15,
+    "score": 100000,
+    "width": 1920,
+    "height": 1080,
+    "includesText": true
+   },
+   {
+    "id": 63397152,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/icons/6403244a1e57a.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/icons/6403244a1e57a_t.png",
+    "language": "eng",
+    "type": 18,
+    "score": 100000,
+    "width": 1024,
+    "height": 1024,
+    "includesText": true
+   },
+   {
+    "id": 62776328,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/clearart/61249116f414d.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/clearart/61249116f414d_t.png",
+    "language": "eng",
+    "type": 24,
+    "score": 100000,
+    "width": 1000,
+    "height": 562,
+    "includesText": true
+   },
+   {
+    "id": 62776329,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/clearart/6124911a2e3b3.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/clearart/6124911a2e3b3_t.png",
+    "language": "eng",
+    "type": 24,
+    "score": 100000,
+    "width": 1000,
+    "height": 562,
+    "includesText": true
+   },
+   {
+    "id": 62776323,
+    "image": "https://artworks.thetvdb.com/banners/v4/movie/169/clearlogo/61249102a2b98.png",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/movie/169/clearlogo/61249102a2b98_t.png",
+    "language": "eng",
+    "type": 25,
+    "score": 100000,
+    "width": 800,
+    "height": 310,
+    "includesText": true
+   },
+   {
+    "id": 62563665,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/294100/photo/6072b2470fc1c.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/actor/294100/photo/6072b2470fc1c_t.jpg",
+    "language": null,
+    "type": 13,
+    "score": 0,
+    "width": 300,
+    "height": 450,
+    "includesText": false
+   },
+   {
+    "id": 62563667,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/282895/photo/6072b2cf74bb3.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/actor/282895/photo/6072b2cf74bb3_t.jpg",
+    "language": null,
+    "type": 13,
+    "score": 0,
+    "width": 300,
+    "height": 450,
+    "includesText": false
+   },
+   {
+    "id": 62563669,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/258614/photo/6072b364e404e.jpg",
+    "thumbnail": "https://artworks.thetvdb.com/banners/v4/actor/258614/photo/6072b364e404e_t.jpg",
+    "language": null,
+    "type": 13,
+    "score": 0,
+    "width": 300,
+    "height": 450,
+    "includesText": false
+   }
+  ],
+  "remoteIds": [
+   {
+    "id": "tt0133093",
+    "type": 2,
+    "sourceName": "IMDB"
+   },
+   {
+    "id": "http://www.warnerbros.com/matrix",
+    "type": 4,
+    "sourceName": "Official Website"
+   },
+   {
+    "id": "603",
+    "type": 10,
+    "sourceName": "TheMovieDB.com"
+   },
+   {
+    "id": "Q83495",
+    "type": 18,
+    "sourceName": "Wikidata"
+   },
+   {
+    "id": "The_Matrix",
+    "type": 24,
+    "sourceName": "Wikipedia"
+   }
+  ],
+  "characters": [
+   {
+    "id": 12141990,
+    "name": "Thomas A. Anderson / Neo",
+    "peopleId": 294100,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/294100/photo/6072b2470fc1c.jpg",
+    "sort": 1,
+    "isFeatured": true,
+    "url": "294100-keanu-reeves",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Keanu Reeves",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/person/294100/64f31de21ef7a.jpg"
+   },
+   {
+    "id": 12141991,
+    "name": "Morpheus",
+    "peopleId": 282895,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/282895/photo/6072b2cf74bb3.jpg",
+    "sort": 4,
+    "isFeatured": true,
+    "url": "282895-laurence-fishburne",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Laurence Fishburne",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/282895/photo/64d4e57ea0c57.jpg"
+   },
+   {
+    "id": 12141992,
+    "name": "Trinity",
+    "peopleId": 279670,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/279670/photo/6072b4fccecd9.jpg",
+    "sort": 2,
+    "isFeatured": true,
+    "url": "279670-carrie-anne-moss",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Carrie-Anne Moss",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/279670/photo/66faba85e8bab.jpg"
+   },
+   {
+    "id": 12141993,
+    "name": "Agent Smith",
+    "peopleId": 298680,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 3,
+    "image": "https://artworks.thetvdb.com/banners/v4/actor/298680/photo/6072b59c6ec5c.jpg",
+    "sort": 3,
+    "isFeatured": true,
+    "url": "298680-hugo-weaving",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Actor",
+    "personName": "Hugo Weaving",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/person/298680/primary.jpg"
+   },
+   {
+    "id": 12142015,
+    "name": null,
+    "peopleId": 353791,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 7,
+    "image": "",
+    "sort": 8,
+    "isFeatured": false,
+    "url": "353791-joel-silver",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Producer",
+    "personName": "Joel Silver",
+    "tagOptions": null,
+    "personImgURL": ""
+   },
+   {
+    "id": 12142016,
+    "name": null,
+    "peopleId": 568356,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 1,
+    "image": "",
+    "sort": 9,
+    "isFeatured": false,
+    "url": "568356-lana-wachowski",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Director",
+    "personName": "Lana Wachowski",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/568356/photo/6303e91aa9f81.jpg"
+   },
+   {
+    "id": 12142017,
+    "name": null,
+    "peopleId": 568356,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 2,
+    "image": "",
+    "sort": 9,
+    "isFeatured": false,
+    "url": "568356-lana-wachowski",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Writer",
+    "personName": "Lana Wachowski",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/568356/photo/6303e91aa9f81.jpg"
+   },
+   {
+    "id": 65549490,
+    "name": null,
+    "peopleId": 7955414,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 1,
+    "image": "",
+    "sort": 0,
+    "isFeatured": false,
+    "url": "7955414-lilly-wachowski",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Director",
+    "personName": "Lilly Wachowski",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/7955414/photo/6303e9b89618a.jpg"
+   },
+   {
+    "id": 65549491,
+    "name": null,
+    "peopleId": 7955414,
+    "seriesId": null,
+    "series": null,
+    "movie": null,
+    "movieId": 169,
+    "episodeId": null,
+    "type": 2,
+    "image": "",
+    "sort": 0,
+    "isFeatured": false,
+    "url": "7955414-lilly-wachowski",
+    "nameTranslations": null,
+    "overviewTranslations": null,
+    "aliases": null,
+    "peopleType": "Writer",
+    "personName": "Lilly Wachowski",
+    "tagOptions": null,
+    "personImgURL": "https://artworks.thetvdb.com/banners/v4/actor/7955414/photo/6303e9b89618a.jpg"
+   }
+  ],
+  "budget": "63000000.00",
+  "boxOffice": "463500000.00",
+  "boxOfficeUS": "",
+  "originalCountry": "usa",
+  "originalLanguage": "eng",
+  "audioLanguages": null,
+  "subtitleLanguages": null,
+  "studios": [
+   {
+    "id": 29,
+    "name": "Warner Bros. Pictures",
+    "parentStudio": null
+   }
+  ],
+  "awards": [
+   {
+    "id": 174647,
+    "year": "2000",
+    "details": null,
+    "isWinner": true,
+    "category": "Visual Effects",
+    "name": "Academy Awards",
+    "series": null,
+    "movie": null,
+    "episode": null,
+    "character": null
+   }
+  ],
+  "tagOptions": [
+   {
+    "id": 211,
+    "tag": 12,
+    "tagName": "Setting",
+    "name": "Post-Apocalyptic",
+    "helpText": null
+   }
+  ],
+  "lists": [
+   {
+    "id": 3,
+    "name": "The Matrix Franchise",
+    "overview": "An unassuming programmer comes to the attention of a rebel alliance who seek to overthrow their sentient AI overlords and upset the world's status quo.",
+    "url": "matrix",
+    "isOfficial": true,
+    "nameTranslations": [
+     "deu",
+     "eng",
+     "fra",
+     "pt",
+     "rus",
+     "spa",
+     "tur"
+    ],
+    "overviewTranslations": [
+     "deu",
+     "eng",
+     "pt",
+     "rus",
+     "spa",
+     "tur"
+    ],
+    "aliases": [],
+    "score": 2460384,
+    "image": "",
+    "imageIsFallback": false,
+    "remoteIds": null,
+    "tags": null
+   }
+  ],
+  "translations": {
+   "nameTranslations": [
+    {
+     "name": "Matrix",
+     "language": "ces"
+    },
+    {
+     "name": "The Matrix",
+     "language": "deu"
+    },
+    {
+     "name": "Mátrix",
+     "language": "hun"
+    },
+    {
+     "name": "Matrix",
+     "language": "ita"
+    },
+    {
+     "name": "매트릭스",
+     "language": "kor"
+    },
+    {
+     "name": "Матрица",
+     "tagline": "«Добро пожаловать в реальный мир»",
+     "language": "rus"
+    },
+    {
+     "name": "Matrix",
+     "language": "pol"
+    },
+    {
+     "name": "マトリックス",
+     "language": "jpn"
+    },
+    {
+     "name": "מטריקס",
+     "language": "heb"
+    },
+    {
+     "name": "Matrix",
+     "language": "fra"
+    },
+    {
+     "name": "Matrix",
+     "tagline": "Segredos de um fenómeno",
+     "language": "por"
+    },
+    {
+     "name": "Matrix",
+     "tagline": "Bienvenido al mundo real.",
+     "language": "spa"
+    },
+    {
+     "name": "Matrix",
+     "language": "swe"
+    },
+    {
+     "name": "Matrix",
+     "language": "tur"
+    },
+    {
+     "name": "黑客帝国",
+     "language": "zho"
+    },
+    {
+     "name": "Matrix",
+     "language": "fin"
+    },
+    {
+     "name": "The Matrix",
+     "language": "eng",
+     "isPrimary": true
+    },
+    {
+     "name": "Matrix",
+     "language": "est"
+    },
+    {
+     "name": "Matrix",
+     "language": "pt"
+    },
+    {
+     "name": "Матрицата",
+     "language": "bul"
+    },
+    {
+     "name": "Матриця",
+     "language": "ukr"
+    }
+   ],
+   "overviewTranslations": [
+    {
+     "overview": "Der Film beginnt damit, dass Polizisten versuchen, eine junge Frau festzunehmen. Sie kann jedoch durch scheinbar übernatürliche Kräfte – extrem schnelle Kampfbewegungen – entkommen. Bei ihrer Flucht wird sie von mit der Polizei zusammenarbeitenden „Agenten“ in grauen Anzügen verfolgt, die ähnliche Fähigkeiten wie sie haben. Die Frau flüchtet in eine Telefonzelle, die einen Moment später von einem Agenten mit einem Lkw zerquetscht wird. Sie ist jedoch nicht in den Trümmern zu finden.",
+     "language": "deu"
+    },
+    {
+     "overview": "Thomas Anderson programozó egy nagy számítástechnikai cégnél dolgozik, éjjel azonban Neo néven hacker az interneten. Kutatásai közben egyre gyakrabban találkozik a Mátrixszal. Egyik este valaki kapcsolatba lép vele a számítógépén keresztül, és arra utasítja, hogy kövesse a fehér nyulat. Nem sokkal később kopogtatnak nála, és bulizni hívják...",
+     "language": "hun"
+    },
+    {
+     "overview": "Seguendo un tatuaggio sulla spalla di una ragazza, l'hacker Neo scopre che la cosiddetta \"realtà\" è solo un impulso elettrico fornito al cervello degli umani da un'intelligenza artificiale. Per sopravvivere alla catastrofe l'umanità ha infatti avuto bisogno delle macchine, ma queste hanno vinto e necessitano degli uomini come fonte di energia. L'illusione in cui li fanno vivere è quindi finalizzata a \"coltivarli\" meglio. Nessuno è a conoscenza del tempo che è passato da quando il neurosimulatore ha assegnato una data fittizia al tempo. Solo Neo, con l'aiuto del pirata informatico Morpheus e della bella Trinity, può tentare di scoprire la verità, ma non sarà un'impresa facile.",
+     "language": "ita"
+    },
+    {
+     "overview": "Жизнь Томаса Андерсона разделена на две части: днём он — самый обычный офисный работник, получающий нагоняи от начальства, а ночью превращается в хакера по имени Нео, и нет места в сети, куда он не смог бы дотянуться. Но однажды всё меняется — герой, сам того не желая, узнаёт страшную правду: всё, что его окружает — не более, чем иллюзия, Матрица, а люди — всего лишь источник питания для искусственного интеллекта, поработившего человечество. И только Нео под силу изменить расстановку сил в этом чужом и страшном мире.",
+     "tagline": "«Добро пожаловать в реальный мир»",
+     "language": "rus"
+    },
+    {
+     "overview": "Neo (Keanu Reeves) jest genialnym hakerem. Pewnego dnia nawiązuje z nim kontakt tajemniczy Morfeusz (Laurence Fishburne) - człowiek, który obiecuje przekazać mu wiedzę o rzeczywistości, w jakiej żyje. Prawdę o dwóch światach: prawdziwym i wygenerowanym, który ma tylko udawać rzeczywistość. Neo przystaje do grupy Morfeusza i zaczyna dostrzegać, że świat, w którym egzystował to fikcja, a jego życiem cały czas ktoś kierował. Kolejne stopnie wtajemniczenia stawiają przed Neo nowe pytania. Czym jest Matrix i komu służy? I jaką rolę w planie Morfeusza ma do spełnienia on sam?",
+     "language": "pol"
+    },
+    {
+     "overview": "\"マトリックスが見ている\"という謎のメッセージに導かれるように、現実とは到底思えない体験をするハッカーのネオ。そして彼はこの世界の恐るべき真実を知り.",
+     "language": "jpn"
+    },
+    {
+     "overview": "Programmeur anonyme dans un service administratif le jour, Thomas Anderson devient Neo la nuit venue. Sous ce pseudonyme, il est l'un des pirates les plus recherchés du cyber-espace. A cheval entre deux mondes, Neo est assailli par d'étranges songes et des messages cryptés provenant d'un certain Morpheus. Celui-ci l'exhorte à aller au-delà des apparences et à trouver la réponse à la question qui hante constamment ses pensées : qu'est-ce que la Matrice ? Nul ne le sait, et aucun homme n'est encore parvenu à en percer les defenses. Mais Morpheus est persuadé que Neo est l'Elu, le libérateur mythique de l'humanité annoncé selon la prophétie. Ensemble, ils se lancent dans une lutte sans retour contre la Matrice et ses terribles agents...",
+     "language": "fra"
+    },
+    {
+     "overview": "Thomas Anderson é um jovem programador que fora das horas de serviço dá pelo nome de Neo e é um «hacker». Nas suas buscas informáticas persegue a Matrix e um personagem que dá pelo nome de Morpheus. A esperança de encontrar as respostas que procura, leva-o a seguir o «coelho branco», uma rapariga que o conduz a outra e a partir daí, a vida dele nunca mais será a mesma.",
+     "tagline": "Segredos de um fenómeno",
+     "language": "por"
+    },
+    {
+     "overview": "Thomas Anderson lleva una doble vida: por el día es programador en una importante empresa de software, y por la noche un hacker informático llamado Neo. Su vida no volverá a ser igual cuando unos misteriosos personajes le inviten a descubrir la respuesta a la pregunta que no le deja dormir: ¿qué es Matrix?",
+     "tagline": "Bienvenido al mundo real.",
+     "language": "spa"
+    },
+    {
+     "overview": "Bir bilgisayar programcısı olan Thomas Anderson aynı zamanda Neo nickname'li çok usta bir \"hacker\" dır. Ancak siyah takım elbiseli ve gözlüklü adamların yakın takibindedir. Bu takibin nedenini ise karşılaşacağı Morpheus'dan öğrenecektir. Neo, birden kendini Morpheus'un anlattıklarına güvenmek zorunda kaldığı büyük bir komplonun içinde bulacaktır. İçinde yaşadığımızı sandığımız bu dünya tamamiyle aldatıcıdır. Neo, Trinity ve Morpheus'un da yardımıyla kendilerini bu düzeni yıkmaya adayan bir grubun içine katılır.",
+     "language": "tur"
+    },
+    {
+     "overview": "In the 22nd Century, a computer hacker draws the attention of a group of underground insurgents fighting to overthrow their sentient AI overlords who now rule the earth.",
+     "language": "eng",
+     "isPrimary": true
+    },
+    {
+     "overview": "Häkker Neo avastab, et tegelikult elame me 200 aasta taguses tulevikus. Meid ümbritsev maailm osutub kübervalitsejate loodud illusiooniks, mille abil nad orjastatud inimkonda kontrolli all hoiavad. Neo liitub mässajate Morpheuse ja Trinityga ning asub võitlusse maailma vabaduse eest.",
+     "language": "est"
+    },
+    {
+     "overview": "Um jovem programador é atormentado por estranhos pesadelos nos quais sempre está conectado por cabos a um imenso sistema de computadores do futuro. À medida que o sonho se repete, ele começa a levantar dúvidas sobre a realidade. E quando encontra os misteriosos Morpheus e Trinity, ele descobre que é vítima do Matrix, um sistema inteligente e artificial que manipula a mente das pessoas e cria a ilusão de um mundo real enquanto usa os cérebros e corpos dos indivíduos para produzir energia.",
+     "language": "pt"
+    },
+    {
+     "overview": "Хакер Томас Андерсон одного дня опиняється перед вибором, запропонованим таємничими незнайомцями. Він може продовжувати жити у своєму звичайному світі, який насправді — лише сон. Або ж поглянути в обличчя страшній реальності?",
+     "language": "ukr"
+    }
+   ],
+   "aliases": null
+  },
+  "contentRatings": [
+   {
+    "id": 539,
+    "name": "12",
+    "country": "gbr",
+    "description": "Suitable for 12 years and over",
+    "contentType": "movie",
+    "order": 0,
+    "fullname": "12"
+   },
+   {
+    "id": 345,
+    "name": "16",
+    "country": "hun",
+    "description": "Not recommended for viewers under 16",
+    "contentType": "movie",
+    "order": 0,
+    "fullname": "16"
+   },
+   {
+    "id": 505,
+    "name": "18",
+    "country": "esp",
+    "description": "Not recommended for audiences under 18",
+    "contentType": "movie",
+    "order": 0,
+    "fullname": "18"
+   },
+   {
+    "id": 546,
+    "name": "R",
+    "country": "usa",
+    "description": "Restricted to ages 17 and over, unless accompanied by an adult",
+    "contentType": "movie",
+    "order": 0,
+    "fullname": "R"
+   }
+  ],
+  "companies": {
+   "studio": [
+    {
+     "id": 2076,
+     "name": "Warner Bros. Pictures",
+     "slug": "warner-bros-pictures",
+     "nameTranslations": null,
+     "overviewTranslations": null,
+     "aliases": null,
+     "country": null,
+     "primaryCompanyType": 2,
+     "activeDate": null,
+     "inactiveDate": null,
+     "companyType": {
+      "companyTypeId": 2,
+      "companyTypeName": "Studio"
+     },
+     "parentCompany": {
+      "id": null,
+      "name": null,
+      "relation": {
+       "id": null,
+       "typeName": null
+      }
+     },
+     "tagOptions": null
+    }
+   ],
+   "network": [],
+   "production": [
+    {
+     "id": 2076,
+     "name": "Warner Bros. Pictures",
+     "slug": "warner-bros-pictures",
+     "nameTranslations": null,
+     "overviewTranslations": null,
+     "aliases": null,
+     "country": null,
+     "primaryCompanyType": 2,
+     "activeDate": null,
+     "inactiveDate": null,
+     "companyType": {
+      "companyTypeId": 3,
+      "companyTypeName": "Production Company"
+     },
+     "parentCompany": {
+      "id": null,
+      "name": null,
+      "relation": {
+       "id": null,
+       "typeName": null
+      }
+     },
+     "tagOptions": null
+    },
+    {
+     "id": 2106,
+     "name": "Village Roadshow Pictures",
+     "slug": "village-roadshow-pictures",
+     "nameTranslations": null,
+     "overviewTranslations": null,
+     "aliases": null,
+     "country": null,
+     "primaryCompanyType": 2,
+     "activeDate": null,
+     "inactiveDate": null,
+     "companyType": {
+      "companyTypeId": 3,
+      "companyTypeName": "Production Company"
+     },
+     "parentCompany": {
+      "id": null,
+      "name": null,
+      "relation": {
+       "id": null,
+       "typeName": null
+      }
+     },
+     "tagOptions": null
+    },
+    {
+     "id": 19777,
+     "name": "Groucho II Film Partnership",
+     "slug": "groucho-ii-film-partnership",
+     "nameTranslations": null,
+     "overviewTranslations": null,
+     "aliases": null,
+     "country": null,
+     "primaryCompanyType": 3,
+     "activeDate": null,
+     "inactiveDate": null,
+     "companyType": {
+      "companyTypeId": 3,
+      "companyTypeName": "Production Company"
+     },
+     "parentCompany": {
+      "id": null,
+      "name": null,
+      "relation": {
+       "id": null,
+       "typeName": null
+      }
+     },
+     "tagOptions": null
+    },
+    {
+     "id": 38823,
+     "name": "Silver Pictures",
+     "slug": "silver-pictures",
+     "nameTranslations": null,
+     "overviewTranslations": null,
+     "aliases": null,
+     "country": null,
+     "primaryCompanyType": 3,
+     "activeDate": null,
+     "inactiveDate": null,
+     "companyType": {
+      "companyTypeId": 3,
+      "companyTypeName": "Production Company"
+     },
+     "parentCompany": {
+      "id": null,
+      "name": null,
+      "relation": {
+       "id": null,
+       "typeName": null
+      }
+     },
+     "tagOptions": null
+    }
+   ],
+   "distributor": [],
+   "special_effects": []
+  },
+  "production_countries": [
+   {
+    "id": 298585,
+    "country": "aus",
+    "name": "Australia"
+   },
+   {
+    "id": 298586,
+    "country": "usa",
+    "name": "United States of America"
+   }
+  ],
+  "inspirations": [],
+  "spoken_languages": [
+   "eng"
+  ],
+  "first_release": {
+   "country": "usa",
+   "date": "1999-03-31",
+   "detail": null
+  }
+ }
+}

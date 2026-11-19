@@ -100,6 +100,8 @@ struct FakeApplier {
     search: Mutex<HashMap<String, SettingValue>>,
     servers: Mutex<HashMap<String, SettingValue>>,
     playback: Mutex<HashMap<String, SettingValue>>,
+    secrets: Mutex<Vec<(String, String)>>,
+    providers: Mutex<Vec<String>>,
 }
 
 impl FakeApplier {
@@ -125,9 +127,23 @@ impl FakeApplier {
 }
 
 impl Applier for FakeApplier {
+    fn set_metadata_provider(&self, choice: &str) {
+        self.providers.lock().unwrap().push(choice.to_string());
+    }
+
+    fn set_metadata_secret(&self, key: &str, secret: &Secret) {
+        self.secrets
+            .lock()
+            .unwrap()
+            .push((key.to_string(), secret.reveal().to_string()));
+    }
+
     fn set_log_level(&self, level: Level) {
         *self.log_level.lock().unwrap() = Some(level);
-        self.applied.lock().unwrap().push("MOSS_LOG_LEVEL".into());
+        self.applied
+            .lock()
+            .unwrap()
+            .push("KOWNIP_SERVER_LOG_LEVEL".into());
     }
 
     fn set_transcode_max_streams(&self, n: i64) {
@@ -135,7 +151,7 @@ impl Applier for FakeApplier {
         self.applied
             .lock()
             .unwrap()
-            .push("MOSS_TRANSCODE_MAX_STREAMS".into());
+            .push("KOWNIP_TRANSCODE_MAX_STREAMS".into());
     }
 
     fn set_transcode_max_concurrent(&self, n: i64) {
@@ -143,7 +159,7 @@ impl Applier for FakeApplier {
         self.applied
             .lock()
             .unwrap()
-            .push("MOSS_TRANSCODE_MAX_CONCURRENT".into());
+            .push("KOWNIP_TRANSCODE_MAX_CONCURRENT".into());
     }
 
     fn set_playback_link_ttl(&self, ttl: Duration) {
@@ -151,7 +167,7 @@ impl Applier for FakeApplier {
         self.applied
             .lock()
             .unwrap()
-            .push("MOSS_PLAYBACK_LINK_TTL".into());
+            .push("KOWNIP_PLAYBACK_LINK_TTL".into());
     }
 
     fn set_playback_setting(&self, key: &str, value: &SettingValue) {
@@ -265,8 +281,8 @@ async fn store_contract() {
     store
         .apply(
             &[
-                ("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "3".to_string()),
-                ("MOSS_LOG_LEVEL".to_string(), "debug".to_string()),
+                ("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "3".to_string()),
+                ("KOWNIP_SERVER_LOG_LEVEL".to_string(), "debug".to_string()),
             ]
             .into_iter()
             .collect(),
@@ -275,23 +291,23 @@ async fn store_contract() {
         .await
         .unwrap();
     let all = store.all().await.unwrap();
-    assert_eq!(all["MOSS_TRANSCODE_MAX_STREAMS"], "3");
-    assert_eq!(all["MOSS_LOG_LEVEL"], "debug");
+    assert_eq!(all["KOWNIP_TRANSCODE_MAX_STREAMS"], "3");
+    assert_eq!(all["KOWNIP_SERVER_LOG_LEVEL"], "debug");
 
     // Upsert overwrites, and a removal in the same call lands too.
     store
         .apply(
-            &[("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "5".to_string())]
+            &[("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "5".to_string())]
                 .into_iter()
                 .collect(),
-            &["MOSS_LOG_LEVEL".to_string()],
+            &["KOWNIP_SERVER_LOG_LEVEL".to_string()],
         )
         .await
         .unwrap();
     let all = store.all().await.unwrap();
-    assert_eq!(all["MOSS_TRANSCODE_MAX_STREAMS"], "5");
+    assert_eq!(all["KOWNIP_TRANSCODE_MAX_STREAMS"], "5");
     assert!(
-        !all.contains_key("MOSS_LOG_LEVEL"),
+        !all.contains_key("KOWNIP_SERVER_LOG_LEVEL"),
         "log level still stored"
     );
 }
@@ -311,10 +327,10 @@ async fn patch_applies_every_writable_key() {
 
     let resolved = svc
         .patch(patch(&[
-            ("MOSS_LOG_LEVEL", json!("debug")),
-            ("MOSS_TRANSCODE_MAX_STREAMS", json!(4)),
-            ("MOSS_TRANSCODE_MAX_CONCURRENT", json!(5)),
-            ("MOSS_PLAYBACK_LINK_TTL", json!("30m")),
+            ("KOWNIP_SERVER_LOG_LEVEL", json!("debug")),
+            ("KOWNIP_TRANSCODE_MAX_STREAMS", json!(4)),
+            ("KOWNIP_TRANSCODE_MAX_CONCURRENT", json!(5)),
+            ("KOWNIP_PLAYBACK_LINK_TTL", json!("30m")),
         ]))
         .await
         .unwrap();
@@ -325,15 +341,15 @@ async fn patch_applies_every_writable_key() {
     assert_eq!(*applier.ttl.lock().unwrap(), Some(30 * MINUTE));
     assert_eq!(applier.applied().len(), 4, "want all four keys");
 
-    let ttl = resolved_value(&resolved, "MOSS_PLAYBACK_LINK_TTL");
-    assert_eq!(ttl.source, Source::Stored);
+    let ttl = resolved_value(&resolved, "KOWNIP_PLAYBACK_LINK_TTL");
+    assert_eq!(ttl.source, Source::File);
     assert_eq!(ttl.value.text(), "30m0s");
 }
 
 #[tokio::test]
 async fn patch_null_resets_to_env_or_default() {
     let store = Arc::new(FakeStore::new(Some(
-        [("MOSS_LOG_LEVEL".to_string(), "debug".to_string())]
+        [("KOWNIP_SERVER_LOG_LEVEL".to_string(), "debug".to_string())]
             .into_iter()
             .collect(),
     )));
@@ -346,19 +362,19 @@ async fn patch_null_resets_to_env_or_default() {
     );
 
     let resolved = svc
-        .patch(patch(&[("MOSS_LOG_LEVEL", Value::Null)]))
+        .patch(patch(&[("KOWNIP_SERVER_LOG_LEVEL", Value::Null)]))
         .await
         .unwrap();
-    assert!(!store.values().contains_key("MOSS_LOG_LEVEL"));
+    assert!(!store.values().contains_key("KOWNIP_SERVER_LOG_LEVEL"));
     assert_eq!(applier.log_level(), Some(Level::Info));
-    let level = resolved_value(&resolved, "MOSS_LOG_LEVEL");
+    let level = resolved_value(&resolved, "KOWNIP_SERVER_LOG_LEVEL");
     assert_eq!(level.source, Source::Default);
     assert_eq!(level.value.text(), "info");
 }
 
 #[tokio::test]
 async fn patch_rejects_unknown_and_read_only_keys() {
-    for key in ["MOSS_BOGUS", "MOSS_FFMPEG_PATH", "MOSS_SIGNING_KEY"] {
+    for key in ["KOWNIP_BOGUS", "KOWNIP_SERVER_HTTP_ADDR"] {
         let store = Arc::new(FakeStore::new(None));
         let applier = Arc::new(FakeApplier::default());
         let svc = service(
@@ -383,14 +399,22 @@ async fn patch_rejects_bad_values() {
     let cases: &[(&str, &str, Value)] = &[
         (
             "streams string",
-            "MOSS_TRANSCODE_MAX_STREAMS",
+            "KOWNIP_TRANSCODE_MAX_STREAMS",
             json!("three"),
         ),
-        ("log level", "MOSS_LOG_LEVEL", json!("verbose")),
-        ("duration", "MOSS_PLAYBACK_LINK_TTL", json!("long")),
-        ("streams negative", "MOSS_TRANSCODE_MAX_STREAMS", json!(-1)),
-        ("streams float", "MOSS_TRANSCODE_MAX_STREAMS", json!(1.5)),
-        ("streams exponent", "MOSS_TRANSCODE_MAX_STREAMS", json!(1e2)),
+        ("log level", "KOWNIP_SERVER_LOG_LEVEL", json!("verbose")),
+        ("duration", "KOWNIP_PLAYBACK_LINK_TTL", json!("long")),
+        (
+            "streams negative",
+            "KOWNIP_TRANSCODE_MAX_STREAMS",
+            json!(-1),
+        ),
+        ("streams float", "KOWNIP_TRANSCODE_MAX_STREAMS", json!(1.5)),
+        (
+            "streams exponent",
+            "KOWNIP_TRANSCODE_MAX_STREAMS",
+            json!(1e2),
+        ),
     ];
     for (name, key, value) in cases {
         let store = Arc::new(FakeStore::new(None));
@@ -418,7 +442,7 @@ async fn patch_rejects_bad_values() {
 #[tokio::test]
 async fn patch_is_all_or_nothing() {
     let store = Arc::new(FakeStore::new(Some(
-        [("MOSS_TRANSCODE_MAX_STREAMS".to_string(), "2".to_string())]
+        [("KOWNIP_TRANSCODE_MAX_STREAMS".to_string(), "2".to_string())]
             .into_iter()
             .collect(),
     )));
@@ -432,15 +456,15 @@ async fn patch_is_all_or_nothing() {
 
     want_api_error(
         svc.patch(patch(&[
-            ("MOSS_TRANSCODE_MAX_STREAMS", json!(5)),
-            ("MOSS_LOG_LEVEL", json!("verbose")),
+            ("KOWNIP_TRANSCODE_MAX_STREAMS", json!(5)),
+            ("KOWNIP_SERVER_LOG_LEVEL", json!("verbose")),
         ]))
         .await
         .unwrap_err(),
         StatusCode::BAD_REQUEST,
         "invalid_value",
     );
-    assert_eq!(store.values()["MOSS_TRANSCODE_MAX_STREAMS"], "2");
+    assert_eq!(store.values()["KOWNIP_TRANSCODE_MAX_STREAMS"], "2");
     assert!(applier.applied().is_empty());
 }
 
@@ -472,37 +496,43 @@ async fn patch_applies_task_settings_live() {
     );
 
     svc.patch(patch(&[
-        ("MOSS_TASK_WORKERS", json!(6)),
-        ("MOSS_TASK_AGE_AFTER", json!("2h")),
-        ("MOSS_JOB_KEEP", json!(10)),
-        ("MOSS_JOB_MAX_AGE", json!("48h")),
-        ("MOSS_JOB_LOG_MAX_AGE", json!("24h")),
-        ("MOSS_TMDB_RATE", json!(20)),
-        ("MOSS_TMDB_BURST", json!(25)),
-        ("MOSS_TMDB_TASK_SHARE", json!(50)),
+        ("KOWNIP_JOBS_WORKERS", json!(6)),
+        ("KOWNIP_JOBS_AGE_AFTER", json!("2h")),
+        ("KOWNIP_JOBS_KEEP", json!(10)),
+        ("KOWNIP_JOBS_MAX_AGE", json!("48h")),
+        ("KOWNIP_JOBS_LOG_MAX_AGE", json!("24h")),
+        ("KOWNIP_METADATA_TMDB_RATE", json!(20)),
+        ("KOWNIP_METADATA_TMDB_BURST", json!(25)),
+        ("KOWNIP_METADATA_TMDB_TASK_SHARE", json!(50)),
     ]))
     .await
     .unwrap();
 
     let want: HashMap<String, SettingValue> = [
-        ("MOSS_TASK_WORKERS".to_string(), SettingValue::Integer(6)),
+        ("KOWNIP_JOBS_WORKERS".to_string(), SettingValue::Integer(6)),
         (
-            "MOSS_TASK_AGE_AFTER".to_string(),
+            "KOWNIP_JOBS_AGE_AFTER".to_string(),
             SettingValue::Text("2h0m0s".into()),
         ),
-        ("MOSS_JOB_KEEP".to_string(), SettingValue::Integer(10)),
+        ("KOWNIP_JOBS_KEEP".to_string(), SettingValue::Integer(10)),
         (
-            "MOSS_JOB_MAX_AGE".to_string(),
+            "KOWNIP_JOBS_MAX_AGE".to_string(),
             SettingValue::Text("48h0m0s".into()),
         ),
         (
-            "MOSS_JOB_LOG_MAX_AGE".to_string(),
+            "KOWNIP_JOBS_LOG_MAX_AGE".to_string(),
             SettingValue::Text("24h0m0s".into()),
         ),
-        ("MOSS_TMDB_RATE".to_string(), SettingValue::Integer(20)),
-        ("MOSS_TMDB_BURST".to_string(), SettingValue::Integer(25)),
         (
-            "MOSS_TMDB_TASK_SHARE".to_string(),
+            "KOWNIP_METADATA_TMDB_RATE".to_string(),
+            SettingValue::Integer(20),
+        ),
+        (
+            "KOWNIP_METADATA_TMDB_BURST".to_string(),
+            SettingValue::Integer(25),
+        ),
+        (
+            "KOWNIP_METADATA_TMDB_TASK_SHARE".to_string(),
             SettingValue::Integer(50),
         ),
     ]
@@ -514,11 +544,15 @@ async fn patch_applies_task_settings_live() {
 #[tokio::test]
 async fn patch_rejects_bad_task_settings() {
     let cases: &[(&str, &str, Value)] = &[
-        ("share over 100", "MOSS_TMDB_TASK_SHARE", json!(101)),
-        ("rate zero", "MOSS_TMDB_RATE", json!(0)),
-        ("keep zero", "MOSS_JOB_KEEP", json!(0)),
-        ("age word", "MOSS_JOB_MAX_AGE", json!("long")),
-        ("workers minus", "MOSS_TASK_WORKERS", json!(-1)),
+        (
+            "share over 100",
+            "KOWNIP_METADATA_TMDB_TASK_SHARE",
+            json!(101),
+        ),
+        ("rate zero", "KOWNIP_METADATA_TMDB_RATE", json!(0)),
+        ("keep zero", "KOWNIP_JOBS_KEEP", json!(0)),
+        ("age word", "KOWNIP_JOBS_MAX_AGE", json!("long")),
+        ("workers minus", "KOWNIP_JOBS_WORKERS", json!(-1)),
     ];
     for (name, key, value) in cases {
         let applier = Arc::new(FakeApplier::default());
@@ -558,8 +592,8 @@ async fn hardware_settings_apply_live_together() {
     );
 
     svc.patch(patch(&[
-        ("MOSS_HWACCEL", json!("vaapi")),
-        ("MOSS_HWACCEL_PREFER", json!("speed")),
+        ("KOWNIP_TRANSCODE_HWACCEL", json!("vaapi")),
+        ("KOWNIP_TRANSCODE_HWACCEL_PREFER", json!("speed")),
     ]))
     .await
     .unwrap();
@@ -576,7 +610,7 @@ async fn hardware_settings_apply_live_together() {
         assert!(!r.restart_required, "{} reports restart_required", r.key());
     }
 
-    svc.patch(patch(&[("MOSS_TASK_WORKERS", json!(2))]))
+    svc.patch(patch(&[("KOWNIP_JOBS_WORKERS", json!(2))]))
         .await
         .unwrap();
     assert_eq!(applier.hardware().len(), 1, "another patch set hardware");
@@ -667,8 +701,7 @@ fn work_dir_service(running: &str, roots: Vec<String>) -> (Arc<Service>, Arc<Fak
 }
 
 fn new_test_handler() -> (Handler, Arc<FakeStore>, Arc<FakeApplier>) {
-    let mut cfg = test_config();
-    cfg.signing_key = Secret::new("secret");
+    let cfg = test_config();
     let store = Arc::new(FakeStore::new(None));
     let applier = Arc::new(FakeApplier::default());
     let svc = service(
@@ -739,7 +772,7 @@ async fn work_dir_patch_creates_resolves_and_stores() {
     assert!(meta.is_dir());
     assert_eq!(meta.permissions().mode() & 0o777, 0o700, "mode");
     let got = resolved_value(&resolved, WORK_DIR_KEY);
-    assert_eq!(got.source, Source::Stored);
+    assert_eq!(got.source, Source::File);
     assert_eq!(got.value.text(), want);
     assert!(got.restart_required, "the process still uses its old dir");
     assert_eq!(store.values()[WORK_DIR_KEY], want);
@@ -990,7 +1023,7 @@ async fn work_dir_restart_required_follows_running_dir() {
         .unwrap();
     let got = resolved_value(&resolved, WORK_DIR_KEY);
     assert!(!got.restart_required);
-    assert_eq!(got.source, Source::Stored);
+    assert_eq!(got.source, Source::File);
 
     let other = base.join("other");
     let resolved = svc
@@ -1184,19 +1217,19 @@ async fn get_config_lists_every_setting() {
             .await,
     )
     .await;
-    assert_eq!(items.len(), 50, "got {} settings", items.len());
+    assert_eq!(items.len(), 51, "got {} settings", items.len());
     for key in [
-        "MOSS_TASK_WORKERS",
-        "MOSS_TASK_DISK_SLOTS",
-        "MOSS_TASK_CPU_SLOTS",
-        "MOSS_TASK_TMDB_SLOTS",
-        "MOSS_TASK_AGE_AFTER",
-        "MOSS_JOB_KEEP",
-        "MOSS_JOB_MAX_AGE",
-        "MOSS_JOB_LOG_MAX_AGE",
-        "MOSS_TMDB_RATE",
-        "MOSS_TMDB_BURST",
-        "MOSS_TMDB_TASK_SHARE",
+        "KOWNIP_JOBS_WORKERS",
+        "KOWNIP_JOBS_DISK_SLOTS",
+        "KOWNIP_JOBS_CPU_SLOTS",
+        "KOWNIP_JOBS_TMDB_SLOTS",
+        "KOWNIP_JOBS_AGE_AFTER",
+        "KOWNIP_JOBS_KEEP",
+        "KOWNIP_JOBS_MAX_AGE",
+        "KOWNIP_JOBS_LOG_MAX_AGE",
+        "KOWNIP_METADATA_TMDB_RATE",
+        "KOWNIP_METADATA_TMDB_BURST",
+        "KOWNIP_METADATA_TMDB_TASK_SHARE",
     ] {
         let item = find_setting(&items, key).unwrap_or_else(|| panic!("{key} missing"));
         assert_eq!(item["writable"], json!(true), "{key}");
@@ -1207,7 +1240,7 @@ async fn get_config_lists_every_setting() {
         );
     }
 
-    let max_streams = find_setting(&items, "MOSS_TRANSCODE_MAX_STREAMS").unwrap();
+    let max_streams = find_setting(&items, "KOWNIP_TRANSCODE_MAX_STREAMS").unwrap();
     assert_eq!(max_streams["value"], json!(0));
     assert_eq!(max_streams["source"], json!("default"));
     assert_eq!(max_streams["writable"], json!(true));
@@ -1215,30 +1248,28 @@ async fn get_config_lists_every_setting() {
     assert_eq!(max_streams["minimum"], json!(0));
     assert_eq!(max_streams["type"], json!("integer"));
 
-    let log_level = find_setting(&items, "MOSS_LOG_LEVEL").unwrap();
+    let log_level = find_setting(&items, "KOWNIP_SERVER_LOG_LEVEL").unwrap();
     assert_eq!(log_level["options"].as_array().unwrap().len(), 4);
 
     // An empty path is a real value, not an omitted one.
-    let ffmpeg = find_setting(&items, "MOSS_FFMPEG_PATH").unwrap();
+    let ffmpeg = find_setting(&items, "KOWNIP_TRANSCODE_FFMPEG_PATH").unwrap();
     assert_eq!(ffmpeg["value"], json!(""), "ffmpeg path");
 
     // A secret reports only whether it is set.
-    let signing = find_setting(&items, "MOSS_SIGNING_KEY").unwrap();
-    assert!(signing.get("value").is_none(), "secret carries a value");
-    assert_eq!(signing["set"], json!(true));
-    assert_eq!(signing["writable"], json!(false));
-    assert!(signing.get("minimum").is_none(), "secret carries a minimum");
-
-    let tmdb = find_setting(&items, "MOSS_TMDB_API_KEY").unwrap();
+    let tmdb = find_setting(&items, "KOWNIP_METADATA_TMDB_API_KEY").unwrap();
     assert!(tmdb.get("value").is_none());
     assert_eq!(tmdb["set"], json!(false));
+    assert_eq!(tmdb["writable"], json!(true));
+    let tvdb = find_setting(&items, "KOWNIP_METADATA_TVDB_API_KEY").unwrap();
+    assert!(tvdb.get("value").is_none());
+    assert_eq!(tvdb["writable"], json!(true));
 
     // The wire types re the registry's declarations.
-    let ttl = find_setting(&items, "MOSS_PLAYBACK_LINK_TTL").unwrap();
+    let ttl = find_setting(&items, "KOWNIP_PLAYBACK_LINK_TTL").unwrap();
     assert_eq!(ttl["type"], json!("duration"));
-    let play = find_setting(&items, "MOSS_SUBTITLE_DEFAULT_MODE").unwrap();
+    let play = find_setting(&items, "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE").unwrap();
     assert_eq!(play["type"], json!("enum"));
-    let workers = find_setting(&items, "MOSS_TASK_WORKERS").unwrap();
+    let workers = find_setting(&items, "KOWNIP_JOBS_WORKERS").unwrap();
     assert_eq!(workers["default"], json!(0));
     assert_eq!(workers["type"], json!("integer"));
 }
@@ -1250,7 +1281,7 @@ async fn patch_config_from_non_loopback_is_forbidden() {
         .patch(request(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(r#"{"MOSS_TRANSCODE_MAX_STREAMS":3}"#),
+            Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":3}"#),
             Some("203.0.113.9:1234"),
         ))
         .await;
@@ -1282,15 +1313,15 @@ async fn patch_config_from_loopback_applies() {
         .patch(request(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(r#"{"MOSS_TRANSCODE_MAX_STREAMS":4,"MOSS_LOG_LEVEL":null}"#),
+            Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":4,"KOWNIP_SERVER_LOG_LEVEL":null}"#),
             Some("127.0.0.1:5555"),
         ))
         .await;
     let items = config_items(response).await;
-    let got = find_setting(&items, "MOSS_TRANSCODE_MAX_STREAMS").unwrap();
+    let got = find_setting(&items, "KOWNIP_TRANSCODE_MAX_STREAMS").unwrap();
     assert_eq!(got["value"], json!(4));
-    assert_eq!(got["source"], json!("stored"));
-    assert_eq!(store.values()["MOSS_TRANSCODE_MAX_STREAMS"], "4");
+    assert_eq!(got["source"], json!("file"));
+    assert_eq!(store.values()["KOWNIP_TRANSCODE_MAX_STREAMS"], "4");
     assert_eq!(applier.max_streams(), Some(4));
 }
 
@@ -1301,7 +1332,7 @@ async fn patch_config_rejects_invalid_json() {
         .patch(request(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(r#"{"MOSS_TRANSCODE_MAX_STREAMS":"#),
+            Some(r#"{"KOWNIP_TRANSCODE_MAX_STREAMS":"#),
             Some("127.0.0.1:5555"),
         ))
         .await;
@@ -1323,4 +1354,285 @@ async fn list_reports_a_store_failure_as_internal() {
         .get(request(Method::GET, "/api/v1/admin/config", None, None))
         .await;
     assert_eq!(response.status(), StatusCode::INTERNAL_SERVER_ERROR);
+}
+
+// --- writable secrets -------------------------------------------------
+
+const SECRET: &str = "tmdb-secret-0123456789abcdef";
+
+#[tokio::test]
+async fn a_patched_secret_is_stored_and_never_returned() {
+    let (handler, store, _) = new_test_handler();
+    let response = handler
+        .patch(request(
+            Method::PATCH,
+            "/api/v1/admin/config",
+            Some(&format!(
+                r#"{{"KOWNIP_METADATA_TMDB_API_KEY":"  {SECRET}  "}}"#
+            )),
+            Some("127.0.0.1:5555"),
+        ))
+        .await;
+    assert_eq!(response.status(), StatusCode::OK);
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    let text = String::from_utf8(bytes.to_vec()).unwrap();
+    assert!(!text.contains(SECRET), "the patch response carries the key");
+    let items: Value = serde_json::from_str(&text).unwrap();
+    let item = find_setting(
+        items["items"].as_array().unwrap(),
+        "KOWNIP_METADATA_TMDB_API_KEY",
+    )
+    .unwrap();
+    assert_eq!(item["set"], json!(true));
+    assert_eq!(item["source"], json!("stored"));
+    assert!(item.get("value").is_none());
+    assert_eq!(
+        store.values()["KOWNIP_METADATA_TMDB_API_KEY"],
+        SECRET,
+        "trimmed"
+    );
+
+    let response = handler
+        .get(request(Method::GET, "/api/v1/admin/config", None, None))
+        .await;
+    let bytes = response.into_body().collect().await.unwrap().to_bytes();
+    assert!(
+        !String::from_utf8(bytes.to_vec()).unwrap().contains(SECRET),
+        "the list carries the key"
+    );
+}
+
+#[tokio::test]
+async fn resetting_a_secret_falls_back_to_the_environment() {
+    let store = Arc::new(FakeStore::new(Some(HashMap::from([(
+        "KOWNIP_METADATA_TVDB_API_KEY".to_string(),
+        SECRET.to_string(),
+    )]))));
+    let mut cfg = test_config();
+    cfg.tvdb_api_key = Secret::new("from-env");
+    let svc = Arc::new(
+        Service::new(
+            cfg,
+            Arc::clone(&store) as Arc<dyn Stored>,
+            None,
+            Options::default(),
+        )
+        .with_env_lookup(|key| {
+            (key == "KOWNIP_METADATA_TVDB_API_KEY").then(|| "from-env".to_string())
+        }),
+    );
+    let before = svc.get().await.unwrap();
+    let got = resolved_value(&before, "KOWNIP_METADATA_TVDB_API_KEY");
+    assert_eq!((got.source, got.set), (Source::Stored, true));
+
+    let after = svc
+        .patch(patch(&[("KOWNIP_METADATA_TVDB_API_KEY", Value::Null)]))
+        .await
+        .unwrap();
+    let got = resolved_value(&after, "KOWNIP_METADATA_TVDB_API_KEY");
+    assert_eq!((got.source, got.set), (Source::Env, true));
+    assert!(!store.values().contains_key("KOWNIP_METADATA_TVDB_API_KEY"));
+}
+
+#[tokio::test]
+async fn a_secret_with_no_value_anywhere_is_not_set() {
+    let store = Arc::new(FakeStore::new(None));
+    let svc = service(
+        test_config(),
+        store,
+        Arc::new(FakeApplier::default()),
+        Options::default(),
+    );
+    let got = svc.get().await.unwrap();
+    let got = resolved_value(&got, "KOWNIP_METADATA_TVDB_API_KEY");
+    assert_eq!((got.source, got.set), (Source::Default, false));
+}
+
+#[tokio::test]
+async fn a_bad_secret_is_rejected_without_echoing_it() {
+    for bad in ["", "   ", "has space inside", "tab\there", &"x".repeat(513)] {
+        let store = Arc::new(FakeStore::new(None));
+        let svc = service(
+            test_config(),
+            Arc::clone(&store),
+            Arc::new(FakeApplier::default()),
+            Options::default(),
+        );
+        let error = want_api_error(
+            svc.patch(patch(&[("KOWNIP_METADATA_TMDB_API_KEY", json!(bad))]))
+                .await
+                .unwrap_err(),
+            StatusCode::BAD_REQUEST,
+            "invalid_value",
+        );
+        if bad.len() > 3 {
+            assert!(
+                !format!("{error:?}").contains(bad),
+                "error echoes the secret"
+            );
+        }
+        assert_eq!(store.applied(), 0, "a rejected secret was stored");
+    }
+    // Secrets that stay read-only still refuse a write.
+    let store = Arc::new(FakeStore::new(None));
+    let svc = service(
+        test_config(),
+        store,
+        Arc::new(FakeApplier::default()),
+        Options::default(),
+    );
+    want_api_error(
+        svc.patch(patch(&[("KOWNIP_SERVER_DATA_DIR", json!("x"))]))
+            .await
+            .unwrap_err(),
+        StatusCode::BAD_REQUEST,
+        "invalid_setting",
+    );
+}
+
+#[test]
+fn a_stored_secret_reaches_the_startup_config() {
+    let stored: HashMap<String, String> = [
+        (
+            "KOWNIP_METADATA_TMDB_API_KEY".to_string(),
+            SECRET.to_string(),
+        ),
+        (
+            "KOWNIP_METADATA_TVDB_API_KEY".to_string(),
+            "tvdb-key".to_string(),
+        ),
+    ]
+    .into();
+    let cfg = crate::platform::config::apply_stored(&Config::default(), &stored).unwrap();
+    assert_eq!(cfg.tmdb_api_key.reveal(), SECRET);
+    assert_eq!(cfg.tvdb_api_key.reveal(), "tvdb-key");
+}
+
+#[tokio::test]
+async fn a_secret_change_reaches_the_live_client_and_a_reset_restores_the_env_key() {
+    let store = Arc::new(FakeStore::new(None));
+    let applier = Arc::new(FakeApplier::default());
+    let mut cfg = test_config();
+    cfg.tvdb_api_key = Secret::new("from-env");
+    let svc = service(cfg, store, Arc::clone(&applier), Options::default());
+
+    svc.patch(patch(&[("KOWNIP_METADATA_TVDB_API_KEY", json!(SECRET))]))
+        .await
+        .unwrap();
+    svc.patch(patch(&[("KOWNIP_METADATA_TVDB_API_KEY", Value::Null)]))
+        .await
+        .unwrap();
+    assert_eq!(
+        *applier.secrets.lock().unwrap(),
+        [
+            (
+                "KOWNIP_METADATA_TVDB_API_KEY".to_string(),
+                SECRET.to_string()
+            ),
+            (
+                "KOWNIP_METADATA_TVDB_API_KEY".to_string(),
+                "from-env".to_string()
+            ),
+        ]
+    );
+}
+
+#[tokio::test]
+async fn the_metadata_server_choice_is_validated_stored_and_applied() {
+    let store = Arc::new(FakeStore::new(None));
+    let applier = Arc::new(FakeApplier::default());
+    let mut cfg = test_config();
+    cfg.metadata_provider = "tmdb".to_string();
+    let svc = service(
+        cfg,
+        Arc::clone(&store),
+        Arc::clone(&applier),
+        Options::default(),
+    );
+
+    // Nothing chosen: TMDB.
+    let before = svc.get().await.unwrap();
+    let item = resolved_value(&before, "KOWNIP_METADATA_PROVIDER");
+    assert_eq!(item.value.text(), "tmdb");
+    assert_eq!(item.setting.options, ["tmdb", "tvdb", "hybrid"]);
+
+    assert!(svc
+        .patch(patch(&[("KOWNIP_METADATA_PROVIDER", json!("imdb"))]))
+        .await
+        .is_err());
+    assert!(applier.providers.lock().unwrap().is_empty());
+
+    let after = svc
+        .patch(patch(&[("KOWNIP_METADATA_PROVIDER", json!("hybrid"))]))
+        .await
+        .unwrap();
+    assert_eq!(*applier.providers.lock().unwrap(), ["hybrid"]);
+    let item = resolved_value(&after, "KOWNIP_METADATA_PROVIDER");
+    assert_eq!((item.value.text(), item.source), ("hybrid", Source::File));
+    assert!(!item.restart_required);
+}
+
+#[tokio::test]
+async fn a_start_up_setting_needs_a_restart_once_it_differs_from_the_running_value() {
+    let mut cfg = test_config();
+    cfg.metadata_language = "en-US".into();
+    let running: std::collections::HashMap<String, String> = [
+        ("KOWNIP_METADATA_LANGUAGE", "en-US"),
+        ("KOWNIP_ACCOUNTS_COOKIE_SECURE", "false"),
+    ]
+    .into_iter()
+    .map(|(k, v)| (k.to_string(), v.to_string()))
+    .collect();
+    let svc = service(
+        cfg,
+        Arc::new(FakeStore::new(None)),
+        Arc::new(FakeApplier::default()),
+        Options {
+            running,
+            ..Options::default()
+        },
+    );
+
+    let resolved = svc.get().await.unwrap();
+    assert!(!resolved_value(&resolved, "KOWNIP_METADATA_LANGUAGE").restart_required);
+
+    let resolved = svc
+        .patch(patch(&[("KOWNIP_METADATA_LANGUAGE", json!("de-DE"))]))
+        .await
+        .unwrap();
+    let got = resolved_value(&resolved, "KOWNIP_METADATA_LANGUAGE");
+    assert!(got.restart_required);
+    assert_eq!(got.source, Source::File);
+    assert!(!resolved_value(&resolved, "KOWNIP_ACCOUNTS_COOKIE_SECURE").restart_required);
+
+    // Back to the running value: no restart needed.
+    let resolved = svc
+        .patch(patch(&[("KOWNIP_METADATA_LANGUAGE", json!("en-US"))]))
+        .await
+        .unwrap();
+    assert!(!resolved_value(&resolved, "KOWNIP_METADATA_LANGUAGE").restart_required);
+
+    // A live setting never needs one.
+    let resolved = svc
+        .patch(patch(&[("KOWNIP_SERVER_LOG_LEVEL", json!("debug"))]))
+        .await
+        .unwrap();
+    assert!(!resolved_value(&resolved, "KOWNIP_SERVER_LOG_LEVEL").restart_required);
+}
+
+#[tokio::test]
+async fn the_four_bootstrap_keys_and_the_file_path_are_refused_by_patch() {
+    let (svc, _) = work_dir_service("/tmp/x", Vec::new());
+    for key in [
+        "KOWNIP_SERVER_HTTP_ADDR",
+        "KOWNIP_SERVER_DATA_DIR",
+        "KOWNIP_SERVER_DB_DRIVER",
+        "KOWNIP_SERVER_DB_DSN",
+        "KOWNIP_SERVER_CONFIG",
+    ] {
+        assert!(
+            svc.patch(patch(&[(key, json!("x"))])).await.is_err(),
+            "{key} accepted"
+        );
+    }
 }

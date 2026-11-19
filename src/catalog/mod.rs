@@ -56,6 +56,8 @@ pub const OWNER_MOVIE: &str = "movie";
 pub const OWNER_SERIES: &str = "series";
 /// An owner kind.
 pub const OWNER_SEASON: &str = "season";
+/// A `titles_metadata` row, for the images of a guide episode.
+pub const OWNER_METADATA: &str = "metadata";
 /// An owner kind.
 pub const OWNER_EPISODE: &str = "episode";
 
@@ -254,6 +256,57 @@ pub struct SeriesListing {
     pub playable: bool,
     /// A poster image record exists.
     pub has_poster: bool,
+}
+
+/// What saving a guide left for the caller to do.
+#[derive(Debug, Default)]
+pub struct GuideStored {
+    /// Each episode row's id with its still URL, to download.
+    pub stills: Vec<(String, String)>,
+    /// Data-directory paths of the images of guide rows the new guide dropped;
+    /// their rows are gone and the files stay until the caller removes them.
+    pub removed_paths: Vec<String>,
+}
+
+/// A season as the provider's guide lists it, owned or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuideSeason {
+    /// The season number; 0 is specials.
+    pub number: i64,
+    /// The title; empty when the provider has none.
+    pub title: String,
+    /// The overview.
+    pub overview: String,
+    /// The air date, ISO 8601; empty when unknown.
+    pub air_date: String,
+    /// How many episodes the provider lists.
+    pub episode_count: i64,
+    /// The episodes, by number.
+    pub episodes: Vec<GuideEpisode>,
+}
+
+/// An episode as the provider's guide lists it, owned or not.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct GuideEpisode {
+    /// The number within the season.
+    pub number: i64,
+    /// The show-wide number; 0 unknown.
+    pub absolute_number: i64,
+    /// The title.
+    pub title: String,
+    /// The overview.
+    pub overview: String,
+    /// The air date, ISO 8601; empty when unknown.
+    pub air_date: String,
+    /// The runtime in seconds; 0 unknown.
+    pub runtime_s: i64,
+    /// The provider's still for the episode; empty when it has none.
+    pub still_url: String,
+    /// The `titles_metadata` row of a stored guide episode; empty before it is
+    /// saved.
+    pub id: String,
+    /// Whether a stored guide episode has a downloaded thumbnail.
+    pub has_thumb: bool,
 }
 
 /// A season of a series.
@@ -666,7 +719,7 @@ pub fn routes_with(
     browse_route!("GET /api/v1/movies/{id}", get_movie);
     browse_route!("GET /api/v1/series/{id}", get_series);
     browse_route!("GET /api/v1/series/{id}/languages", series_languages);
-    browse_route!("GET /api/v1/seasons/{id}/episodes", list_episodes);
+    browse_route!("GET /api/v1/series/{id}/episodes", list_series_episodes);
     browse_route!("GET /api/v1/episodes/{id}", get_episode);
     browse_route!("GET /api/v1/me/shortcuts", list_shortcuts);
     browse_route!("POST /api/v1/me/shortcuts", create_shortcut);
@@ -706,6 +759,23 @@ pub fn routes_with(
         OWNER_SEASON,
         IMAGE_POSTER
     );
+    {
+        let handler = std::sync::Arc::clone(&browse);
+        add(
+            mux,
+            "GET /images/series/{id}/episodes/{season}/{number}/thumb",
+            Level::User,
+            move |request| {
+                let handler = std::sync::Arc::clone(&handler);
+                async move {
+                    match handler.serve_guide_thumb(request).await {
+                        Ok(response) => response,
+                        Err(failure) => crate::platform::api::write_error(failure),
+                    }
+                }
+            },
+        );
+    }
     image_route!(
         "GET /images/episodes/{id}/thumb",
         OWNER_EPISODE,

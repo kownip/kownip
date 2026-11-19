@@ -1,6 +1,6 @@
 //! The Go tests of `internal/app`, ported. The contract tests that need the
 //! real vod engine are in `contract_tests.rs` and skip without
-//! `MOSS_TEST_CORPUS`.
+//! `KOWNIP_TEST_CORPUS`.
 
 use std::collections::BTreeMap;
 use std::sync::{Arc, Mutex};
@@ -53,7 +53,6 @@ pub fn test_config(dir: &std::path::Path) -> Config {
         db_driver: "sqlite".to_string(),
         db_dsn: dir.join("moss.db").to_string_lossy().into_owned(),
         log_level: "info".to_string(),
-        signing_key: Secret::new("signing-key"),
         session_idle: config::DEFAULT_SESSION_IDLE,
         session_drop: config::DEFAULT_SESSION_DROP,
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
@@ -231,7 +230,7 @@ pub async fn new_env_with(key: Secret, mutate: impl FnOnce(&mut Config)) -> Env 
 async fn new_rejects_bad_input() {
     let dir = tempfile::tempdir().expect("temp dir");
     let mut cfg = test_config(dir.path());
-    cfg.signing_key = Secret::default();
+    cfg.log_level = String::new();
     let error = App::new(
         cfg,
         Deps {
@@ -243,8 +242,8 @@ async fn new_rejects_bad_input() {
     .err()
     .expect("New succeeded");
     assert!(
-        error.to_string().contains("MOSS_SIGNING_KEY"),
-        "err = {error}, want one mentioning MOSS_SIGNING_KEY"
+        error.to_string().contains("KOWNIP_SERVER_LOG_LEVEL"),
+        "err = {error}, want one mentioning KOWNIP_SERVER_LOG_LEVEL"
     );
 }
 
@@ -616,9 +615,9 @@ async fn app_exports_lane_usage_and_capacity() {
 async fn task_settings_apply_to_the_running_scheduler() {
     let env = new_env(Secret::default()).await;
     env.patch(json!({
-        "MOSS_TASK_WORKERS": 7, "MOSS_TASK_DISK_SLOTS": 2,
-        "MOSS_TASK_CPU_SLOTS": 3, "MOSS_TASK_TMDB_SLOTS": 5,
-        "MOSS_TASK_AGE_AFTER": "2h",
+        "KOWNIP_JOBS_WORKERS": 7, "KOWNIP_JOBS_DISK_SLOTS": 2,
+        "KOWNIP_JOBS_CPU_SLOTS": 3, "KOWNIP_JOBS_TMDB_SLOTS": 5,
+        "KOWNIP_JOBS_AGE_AFTER": "2h",
     }))
     .await;
     let live = &env.app.task_live;
@@ -647,7 +646,7 @@ async fn task_settings_apply_to_the_running_scheduler() {
     }
 
     // Null resets to the default.
-    env.patch(json!({"MOSS_TASK_AGE_AFTER": null, "MOSS_TASK_WORKERS": null}))
+    env.patch(json!({"KOWNIP_JOBS_AGE_AFTER": null, "KOWNIP_JOBS_WORKERS": null}))
         .await;
     assert_eq!(
         live.age_after(),
@@ -671,8 +670,8 @@ async fn retention_settings_change_the_prune_policy() {
         }
     );
     env.patch(json!({
-        "MOSS_JOB_KEEP": 3, "MOSS_JOB_MAX_AGE": "48h",
-        "MOSS_JOB_LOG_MAX_AGE": "96h",
+        "KOWNIP_JOBS_KEEP": 3, "KOWNIP_JOBS_MAX_AGE": "48h",
+        "KOWNIP_JOBS_LOG_MAX_AGE": "96h",
     }))
     .await;
     let policy = live.prune_policy();
@@ -685,7 +684,7 @@ async fn retention_settings_change_the_prune_policy() {
         ),
         "keep 3, max age 48h and the log age capped by it"
     );
-    env.patch(json!({"MOSS_JOB_MAX_AGE": "240h", "MOSS_JOB_LOG_MAX_AGE": "96h"}))
+    env.patch(json!({"KOWNIP_JOBS_MAX_AGE": "240h", "KOWNIP_JOBS_LOG_MAX_AGE": "96h"}))
         .await;
     assert_eq!(
         live.prune_policy().log_max_age,
@@ -756,7 +755,7 @@ async fn retention_setting_drives_prune_of_finished_jobs() {
         a.finished_at.0.cmp(&b.finished_at.0)
     });
 
-    env.patch(json!({"MOSS_JOB_KEEP": 2})).await;
+    env.patch(json!({"KOWNIP_JOBS_KEEP": 2})).await;
     // A prune pass reads the setting now, as the app's hourly loop does. It is
     // run twice: a second pass must not delete more than the policy keeps.
     let live = Arc::clone(&env.app.task_live);
@@ -793,7 +792,7 @@ async fn retention_setting_drives_prune_of_finished_jobs() {
 async fn tmdb_settings_reach_the_limiter() {
     let env = new_env(Secret::default()).await;
     let live = &env.app.task_live;
-    env.patch(json!({"MOSS_TMDB_RATE": 5, "MOSS_TMDB_BURST": 9, "MOSS_TMDB_TASK_SHARE": 50}))
+    env.patch(json!({"KOWNIP_METADATA_TMDB_RATE": 5, "KOWNIP_METADATA_TMDB_BURST": 9, "KOWNIP_METADATA_TMDB_TASK_SHARE": 50}))
         .await;
     assert_eq!(
         (live.rate(), live.burst(), live.share_percent()),
@@ -862,12 +861,12 @@ async fn a_patch_applies_to_each_applier_group() {
 
     let mut patch: BTreeMap<String, Box<RawValue>> = BTreeMap::new();
     for (key, value) in [
-        ("MOSS_LOG_LEVEL", json!("debug")),
-        ("MOSS_PLAYBACK_LINK_TTL", json!("2h")),
-        ("MOSS_SERVER_NAME", json!("After")),
-        ("MOSS_SEARCH_ONLINE_FOR_USERS", json!("false")),
-        ("MOSS_SEARCH_ONLINE_PER_MINUTE", json!(3)),
-        ("MOSS_LIBRARY_SCAN_INTERVAL", json!("1h")),
+        ("KOWNIP_SERVER_LOG_LEVEL", json!("debug")),
+        ("KOWNIP_PLAYBACK_LINK_TTL", json!("2h")),
+        ("KOWNIP_SERVER_NAME", json!("After")),
+        ("KOWNIP_SEARCH_ONLINE_FOR_USERS", json!("false")),
+        ("KOWNIP_SEARCH_ONLINE_PER_MINUTE", json!(3)),
+        ("KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL", json!("1h")),
     ] {
         patch.insert(
             key.to_string(),
@@ -912,7 +911,7 @@ async fn new_work_dir_app(cfg: Config, log: Arc<dyn Log>) -> Arc<App> {
 async fn patch_work_dir(app: &Arc<App>, work: &str) {
     let mut patch: BTreeMap<String, Box<RawValue>> = BTreeMap::new();
     patch.insert(
-        "MOSS_TRANSCODE_WORK_DIR".to_string(),
+        "KOWNIP_TRANSCODE_WORK_DIR".to_string(),
         RawValue::from_string(json!(work).to_string()).expect("raw"),
     );
     app.settings.patch(patch).await.expect("patch work dir");
@@ -921,7 +920,7 @@ async fn patch_work_dir(app: &Arc<App>, work: &str) {
 fn work_dir_setting(resolved: &[config::Resolved]) -> &config::Resolved {
     resolved
         .iter()
-        .find(|r| r.key() == "MOSS_TRANSCODE_WORK_DIR")
+        .find(|r| r.key() == "KOWNIP_TRANSCODE_WORK_DIR")
         .expect("work dir setting")
 }
 
@@ -977,7 +976,7 @@ async fn transcode_work_dir_refuses_library_root() {
     for candidate in [root.clone(), root.join("segments")] {
         let mut patch: BTreeMap<String, Box<RawValue>> = BTreeMap::new();
         patch.insert(
-            "MOSS_TRANSCODE_WORK_DIR".to_string(),
+            "KOWNIP_TRANSCODE_WORK_DIR".to_string(),
             RawValue::from_string(json!(candidate.to_string_lossy()).to_string()).expect("raw"),
         );
         let error = app.settings.patch(patch).await.expect_err("accepted");
@@ -992,7 +991,7 @@ async fn transcode_work_dir_refuses_library_root() {
         .all()
         .await
         .expect("stored");
-    assert!(!stored.contains_key("MOSS_TRANSCODE_WORK_DIR"));
+    assert!(!stored.contains_key("KOWNIP_TRANSCODE_WORK_DIR"));
     app.close().await.expect("close");
 }
 
@@ -1044,19 +1043,11 @@ async fn unusable_stored_work_dir_falls_back() {
         patch_work_dir(&first, &work.to_string_lossy()).await;
         match (case.mutate)(work.clone(), root.clone()) {
             Mutate::Relative => {
-                let store = SettingsStore::new(first.db.clone());
-                store
-                    .apply(
-                        &[(
-                            "MOSS_TRANSCODE_WORK_DIR".to_string(),
-                            "transcode".to_string(),
-                        )]
-                        .into_iter()
-                        .collect(),
-                        &[],
-                    )
-                    .await
-                    .expect("store");
+                std::fs::write(
+                    std::path::Path::new(&cfg.data_dir).join("settings.toml"),
+                    "[transcode]\nwork_dir = \"transcode\"\n",
+                )
+                .expect("settings file");
             }
             Mutate::File => {
                 std::fs::remove_dir_all(&work).expect("remove");
@@ -1090,7 +1081,7 @@ async fn unusable_stored_work_dir_falls_back() {
         );
         let out = logs.captured();
         assert!(
-            out.contains("MOSS_TRANSCODE_WORK_DIR") && out.contains(case.reason),
+            out.contains("KOWNIP_TRANSCODE_WORK_DIR") && out.contains(case.reason),
             "{}: warning does not name the key and reason {:?}: {out}",
             case.name,
             case.reason
@@ -1104,13 +1095,14 @@ async fn unusable_stored_work_dir_falls_back() {
             case.name
         );
         assert!(!setting.restart_required, "{}", case.name);
-        let stored = SettingsStore::new(second.db.clone())
-            .all()
-            .await
-            .expect("stored");
+        let stored = crate::admin::settings::file::FileStore::open(
+            std::path::Path::new(&cfg.data_dir).join("settings.toml"),
+        )
+        .expect("settings file")
+        .all();
         assert!(
-            stored.contains_key("MOSS_TRANSCODE_WORK_DIR"),
-            "{}: the stored row was deleted",
+            stored.contains_key("KOWNIP_TRANSCODE_WORK_DIR"),
+            "{}: the stored value was deleted",
             case.name
         );
         second.close().await.expect("close");
@@ -1140,9 +1132,18 @@ async fn stored_work_dir_with_vod_marker_is_adopted() {
         "the marked directory was not adopted"
     );
     assert!(
-        !logs.captured().contains("MOSS_TRANSCODE_WORK_DIR"),
+        !logs.captured().contains("KOWNIP_TRANSCODE_WORK_DIR"),
         "a marked directory was reported: {}",
         logs.captured()
     );
     second.close().await.expect("close");
+}
+
+#[test]
+fn a_signing_key_is_random_per_call() {
+    let first = generate_signing_key();
+    let second = generate_signing_key();
+    assert_eq!(first.reveal().len(), 64);
+    assert!(first.reveal().chars().all(|c| c.is_ascii_hexdigit()));
+    assert_ne!(first.reveal(), second.reveal());
 }

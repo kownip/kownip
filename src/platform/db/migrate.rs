@@ -92,6 +92,14 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0020_credits_backfill_pending",
         include_str!("../../../migrations/0020_credits_backfill_pending.sql"),
     ),
+    (
+        "0021_title_guide",
+        include_str!("../../../migrations/0021_title_guide.sql"),
+    ),
+    (
+        "0022_settings_secret_key",
+        include_str!("../../../migrations/0022_settings_secret_key.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

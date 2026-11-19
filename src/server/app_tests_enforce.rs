@@ -16,7 +16,6 @@ pub(crate) struct Fixture {
     pub show_lib: String,
     pub movie: String,
     pub series: String,
-    pub season: String,
     pub episode: String,
 }
 
@@ -118,7 +117,6 @@ pub(crate) async fn fixture(env: &Env) -> Fixture {
         show_lib,
         movie: movie.id,
         series: series.id,
-        season: season.id,
         episode: episode.id,
     }
 }
@@ -141,7 +139,7 @@ fn item_routes(f: &Fixture) -> Vec<(Method, String, Option<Value>)> {
         get(format!("/api/v1/libraries/{}/titles", f.show_lib)),
         get(format!("/api/v1/movies/{}", f.movie)),
         get(format!("/api/v1/series/{}", f.series)),
-        get(format!("/api/v1/seasons/{}/episodes", f.season)),
+        get(format!("/api/v1/series/{}/episodes", f.series)),
         get(format!("/api/v1/episodes/{}", f.episode)),
         get(format!("/images/movies/{}/poster", f.movie)),
         get(format!("/images/episodes/{}/thumb", f.episode)),
@@ -243,8 +241,8 @@ async fn no_existence_leak() {
             "/api/v1/series/ghost".to_string(),
         ),
         (
-            format!("/api/v1/seasons/{}/episodes", f.season),
-            "/api/v1/seasons/ghost/episodes".to_string(),
+            format!("/api/v1/series/{}/episodes", f.series),
+            "/api/v1/series/ghost/episodes".to_string(),
         ),
         (
             format!("/api/v1/episodes/{}", f.episode),

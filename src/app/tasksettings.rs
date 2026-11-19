@@ -96,29 +96,29 @@ impl TaskSettings {
             }
         };
         match key {
-            "MOSS_TASK_WORKERS" => self.workers.store(value.integer(), Ordering::Relaxed),
-            "MOSS_TASK_DISK_SLOTS" => self.disk.store(value.integer(), Ordering::Relaxed),
-            "MOSS_TASK_CPU_SLOTS" => self.cpu.store(value.integer(), Ordering::Relaxed),
-            "MOSS_TASK_TMDB_SLOTS" => self.tmdb_slots.store(value.integer(), Ordering::Relaxed),
-            "MOSS_TASK_AGE_AFTER" => self
+            "KOWNIP_JOBS_WORKERS" => self.workers.store(value.integer(), Ordering::Relaxed),
+            "KOWNIP_JOBS_DISK_SLOTS" => self.disk.store(value.integer(), Ordering::Relaxed),
+            "KOWNIP_JOBS_CPU_SLOTS" => self.cpu.store(value.integer(), Ordering::Relaxed),
+            "KOWNIP_JOBS_TMDB_SLOTS" => self.tmdb_slots.store(value.integer(), Ordering::Relaxed),
+            "KOWNIP_JOBS_AGE_AFTER" => self
                 .age_after_ns
                 .store(duration(config::DEFAULT_TASK_AGE_AFTER), Ordering::Relaxed),
-            "MOSS_JOB_KEEP" => self.keep.store(value.integer().max(1), Ordering::Relaxed),
-            "MOSS_JOB_MAX_AGE" => self
+            "KOWNIP_JOBS_KEEP" => self.keep.store(value.integer().max(1), Ordering::Relaxed),
+            "KOWNIP_JOBS_MAX_AGE" => self
                 .max_age_ns
                 .store(duration(config::DEFAULT_JOB_MAX_AGE), Ordering::Relaxed),
-            "MOSS_JOB_LOG_MAX_AGE" => self
+            "KOWNIP_JOBS_LOG_MAX_AGE" => self
                 .log_max_age_ns
                 .store(duration(config::DEFAULT_JOB_LOG_MAX_AGE), Ordering::Relaxed),
-            "MOSS_TMDB_RATE" => {
+            "KOWNIP_METADATA_TMDB_RATE" => {
                 self.rate.store(value.integer(), Ordering::Relaxed);
                 self.apply_limiter();
             }
-            "MOSS_TMDB_BURST" => {
+            "KOWNIP_METADATA_TMDB_BURST" => {
                 self.burst.store(value.integer(), Ordering::Relaxed);
                 self.apply_limiter();
             }
-            "MOSS_TMDB_TASK_SHARE" => {
+            "KOWNIP_METADATA_TMDB_TASK_SHARE" => {
                 self.share_percent.store(value.integer(), Ordering::Relaxed);
                 self.apply_limiter();
             }
@@ -140,17 +140,17 @@ impl TaskSettings {
 }
 
 impl TaskSettings {
-    /// `MOSS_TMDB_RATE` in effect, for the settings tests.
+    /// `KOWNIP_METADATA_TMDB_RATE` in effect, for the settings tests.
     pub fn rate(&self) -> i64 {
         self.rate.load(Ordering::Relaxed)
     }
 
-    /// `MOSS_TMDB_BURST` in effect.
+    /// `KOWNIP_METADATA_TMDB_BURST` in effect.
     pub fn burst(&self) -> i64 {
         self.burst.load(Ordering::Relaxed)
     }
 
-    /// `MOSS_TMDB_TASK_SHARE` in effect, as a percentage.
+    /// `KOWNIP_METADATA_TMDB_TASK_SHARE` in effect, as a percentage.
     pub fn share_percent(&self) -> i64 {
         self.share_percent.load(Ordering::Relaxed)
     }

@@ -334,7 +334,7 @@ async fn open_rejects_unknown_driver() {
 async fn migrates_postgres() {
     let dsn = std::env::var(dbtest::ENV_POSTGRES_DSN).unwrap_or_default();
     if dsn.is_empty() {
-        eprintln!("MOSS_TEST_POSTGRES_DSN not set: skipping");
+        eprintln!("KOWNIP_TEST_POSTGRES_DSN not set: skipping");
         return;
     }
     let db = super::open_postgres(&dsn).await.unwrap();
@@ -361,8 +361,8 @@ async fn rebinds_placeholders() {
 async fn accepts_a_database_migrated_by_go() {
     // The check in handoff section 7: a database created by Go moss is accepted
     // by the Rust runner with no migration re-applied. Run with
-    // MOSS_TEST_GO_MIGRATED_DB pointing at the Go-created moss.db.
-    let Ok(path) = std::env::var("MOSS_TEST_GO_MIGRATED_DB") else {
+    // KOWNIP_TEST_GO_MIGRATED_DB pointing at the Go-created moss.db.
+    let Ok(path) = std::env::var("KOWNIP_TEST_GO_MIGRATED_DB") else {
         return;
     };
     let dir = tempfile::TempDir::new().unwrap();

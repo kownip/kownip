@@ -72,7 +72,7 @@ pub type StreamsFn = Arc<dyn Fn() -> BoxFuture<'static, Result<RawJson, String>>
 /// Describes the running binary.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
 pub struct ServerInfo {
-    /// The server name from `MOSS_SERVER_NAME`; empty for none.
+    /// The server name from `KOWNIP_SERVER_NAME`; empty for none.
     pub name: String,
     /// The moss build version.
     pub version: String,

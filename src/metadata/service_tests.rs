@@ -1482,6 +1482,149 @@ async fn refresh_series_unsafe_id_rejected() {
     }
 }
 
+// ---------------------------------------------------------------------------
+// Routing: which provider answers for movies and for series.
+
+fn dune_at(provider: &str) -> ScriptedProvider {
+    let mut p = tmdb_provider(vec![MovieInfo {
+        external_id: "1".into(),
+        title: "Dune".into(),
+        year: 2021,
+        overview: format!("from {provider}"),
+        ..MovieInfo::default()
+    }]);
+    p.name = provider.to_string();
+    p
+}
+
+fn thrones_at(provider: &str) -> ScriptedProvider {
+    let mut p = tmdb_series_provider(
+        SeriesInfo {
+            external_id: "7".into(),
+            title: "Game of Thrones".into(),
+            year: 2011,
+            overview: format!("from {provider}"),
+            ..SeriesInfo::default()
+        },
+        vec![],
+    );
+    p.name = provider.to_string();
+    p
+}
+
+/// Both providers know the same movie and the same series.
+fn both() -> (Arc<ScriptedProvider>, Arc<ScriptedProvider>) {
+    let mut tmdb = dune_at("tmdb");
+    let series = thrones_at("tmdb");
+    tmdb.series_search = series.series_search;
+    tmdb.series = series.series;
+    let mut tvdb = dune_at("tvdb");
+    let series = thrones_at("tvdb");
+    tvdb.series_search = series.series_search;
+    tvdb.series = series.series;
+    (Arc::new(tmdb), Arc::new(tvdb))
+}
+
+fn routed(
+    store: &Arc<FakeStore>,
+    tmdb: &Arc<ScriptedProvider>,
+    tvdb: &Arc<ScriptedProvider>,
+    choice: Choice,
+) -> (Service, Arc<Routing>) {
+    let routing = Routing::new(choice);
+    let svc = new_svc(
+        Arc::clone(store),
+        vec![
+            Arc::clone(tmdb) as Arc<dyn Provider>,
+            Arc::clone(tvdb) as Arc<dyn Provider>,
+        ],
+    )
+    .with_routing(Arc::clone(&routing));
+    (svc, routing)
+}
+
+#[tokio::test]
+async fn tmdb_choice_asks_only_tmdb() {
+    let store = Arc::new(FakeStore::new(vec![dune()]));
+    let (tmdb, tvdb) = both();
+    let (svc, _) = routed(&store, &tmdb, &tvdb, Choice::Tmdb);
+    assert_eq!(
+        refresh(&svc, "m1").await.expect("refresh"),
+        Outcome::Matched
+    );
+    assert_eq!(store.with(|s| s.applied[0].overview.clone()), "from tmdb");
+    assert_eq!(tvdb.calls(), 0);
+}
+
+#[tokio::test]
+async fn tvdb_choice_asks_only_tvdb_for_movies_and_series() {
+    let store = Arc::new(series_store());
+    store.with(|s| {
+        s.movies.insert("m1".to_string(), dune());
+    });
+    let (tmdb, tvdb) = both();
+    let (svc, _) = routed(&store, &tmdb, &tvdb, Choice::Tvdb);
+    assert_eq!(refresh(&svc, "m1").await.expect("movie"), Outcome::Matched);
+    assert_eq!(
+        refresh_series(&svc, "s1").await.expect("series"),
+        Outcome::Matched
+    );
+    assert_eq!(store.with(|s| s.applied[0].overview.clone()), "from tvdb");
+    assert_eq!(tmdb.calls(), 0);
+    assert_eq!(tvdb.series_fetches(), vec!["7"]);
+}
+
+#[tokio::test]
+async fn hybrid_asks_tmdb_for_movies_and_tvdb_for_series() {
+    let store = Arc::new(series_store());
+    store.with(|s| {
+        s.movies.insert("m1".to_string(), dune());
+    });
+    let (tmdb, tvdb) = both();
+    let (svc, _) = routed(&store, &tmdb, &tvdb, Choice::Hybrid);
+    assert_eq!(refresh(&svc, "m1").await.expect("movie"), Outcome::Matched);
+    assert_eq!(tmdb.fetches(), vec!["1"]);
+    assert!(tvdb.fetches().is_empty());
+    assert_eq!(
+        refresh_series(&svc, "s1").await.expect("series"),
+        Outcome::Matched
+    );
+    assert_eq!(tvdb.series_fetches(), vec!["7"]);
+    assert!(tmdb.series_fetches().is_empty());
+}
+
+#[tokio::test]
+async fn a_chosen_provider_without_a_key_is_skipped_not_replaced() {
+    let store = Arc::new(FakeStore::new(vec![dune()]));
+    let (tmdb, _) = both();
+    let mut unconfigured = dune_at("tvdb");
+    unconfigured.search_fail = Some(Failure::NotConfigured);
+    let tvdb = Arc::new(unconfigured);
+    let (svc, _) = routed(&store, &tmdb, &tvdb, Choice::Tvdb);
+    assert_eq!(
+        refresh(&svc, "m1").await.expect("refresh"),
+        Outcome::Skipped
+    );
+    assert_eq!(tmdb.calls(), 0, "TMDB must not stand in for TVDB");
+    assert_eq!(store.with(|s| s.writes), 0);
+}
+
+#[tokio::test]
+async fn the_choice_changes_while_running() {
+    let store = Arc::new(FakeStore::new(vec![dune()]));
+    let (tmdb, tvdb) = both();
+    let (svc, routing) = routed(&store, &tmdb, &tvdb, Choice::Tmdb);
+    refresh(&svc, "m1").await.expect("first");
+    assert_eq!(tvdb.calls(), 0);
+    routing.set(Choice::Tvdb);
+    refresh(&svc, "m1").await.expect("second");
+    assert_eq!(tvdb.fetches(), vec!["1"]);
+    assert_eq!(
+        store.with(|s| s.applied.last().map(|a| a.overview.clone())),
+        Some("from tvdb".to_string())
+    );
+}
+
 #[test]
 fn merged_series_fills_gaps() {
     let merged = super::merge::merge_series_infos(&[
@@ -1529,3 +1672,567 @@ fn merged_series_fills_gaps() {
 
 #[allow(dead_code)]
 fn unused(_: CollectionRef) {}
+
+#[tokio::test]
+async fn wanted_title_gets_its_guide_without_a_library() {
+    use crate::platform::db::dbtest;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "42".into(),
+        title: "Requested".into(),
+        seasons: vec![SeasonInfo {
+            number: 1,
+            ..SeasonInfo::default()
+        }],
+        ..SeriesInfo::default()
+    };
+    let season = SeasonInfo {
+        number: 1,
+        episodes: vec![
+            EpisodeInfo {
+                season_number: 1,
+                number: 1,
+                title: "Pilot".into(),
+                ..EpisodeInfo::default()
+            },
+            EpisodeInfo {
+                season_number: 1,
+                number: 2,
+                ..EpisodeInfo::default()
+            },
+        ],
+        ..SeasonInfo::default()
+    };
+    let p = tmdb_series_provider(info, vec![(1, season)]);
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(p)],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+
+    let mut title = catalog::TitleMetadata {
+        kind: catalog::TITLE_SERIES.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "42".to_string(),
+        title: "Requested".to_string(),
+        ..catalog::TitleMetadata::default()
+    };
+    cat.upsert_title_metadata(&mut title).await.expect("title");
+    service.want_title(&title.id, &token()).await.expect("want");
+
+    let rows = cat
+        .guide_rows_for_test(&title.id)
+        .await
+        .expect("guide rows");
+    assert_eq!(rows, 3, "one season row and two episode rows");
+    // The sweep keeps a wanted title that no library holds.
+    let deleted = cat
+        .delete_title_metadata(&[title.id.clone()])
+        .await
+        .expect("sweep");
+    assert_eq!(deleted.deleted, 0);
+}
+
+#[tokio::test]
+async fn refresh_stores_provider_seasons_the_library_lacks_in_the_guide() {
+    use crate::platform::db::dbtest;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Lacking", 2020).await;
+    catalog::tests::season(&cat, &series, 1).await;
+
+    let episode = |season: i64, number: i64| EpisodeInfo {
+        season_number: season,
+        number,
+        title: format!("S{season}E{number}"),
+        ..EpisodeInfo::default()
+    };
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "77".into(),
+        title: "Lacking".into(),
+        year: 2020,
+        seasons: vec![
+            SeasonInfo {
+                number: 1,
+                ..SeasonInfo::default()
+            },
+            SeasonInfo {
+                number: 2,
+                ..SeasonInfo::default()
+            },
+        ],
+        ..SeriesInfo::default()
+    };
+    let s1 = SeasonInfo {
+        number: 1,
+        episodes: vec![episode(1, 1)],
+        ..SeasonInfo::default()
+    };
+    let s2 = SeasonInfo {
+        number: 2,
+        episodes: vec![episode(2, 1), episode(2, 2)],
+        ..SeasonInfo::default()
+    };
+    let p = tmdb_series_provider(info, vec![(1, s1), (2, s2)]);
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(p)],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+
+    refresh_series(&service, &series.id).await.expect("refresh");
+
+    let stored = cat.get_series(&series.id).await.expect("series");
+    assert!(
+        !stored.metadata_id.is_empty(),
+        "refresh made the series row"
+    );
+    let rows = cat
+        .guide_rows_for_test(&stored.metadata_id)
+        .await
+        .expect("guide rows");
+    // Two season rows and three episode rows, though the library holds season 1 only.
+    assert_eq!(rows, 5, "the guide lists season 2 as well");
+}
+
+/// Every file under `dir`, recursively.
+fn files_under(dir: &std::path::Path) -> Vec<std::path::PathBuf> {
+    let mut out = Vec::new();
+    let Ok(entries) = std::fs::read_dir(dir) else {
+        return out;
+    };
+    for entry in entries.flatten() {
+        let path = entry.path();
+        if path.is_dir() {
+            out.extend(files_under(&path));
+        } else {
+            out.push(path);
+        }
+    }
+    out
+}
+
+#[tokio::test]
+async fn guide_still_files_go_with_their_rows() {
+    use crate::platform::db::dbtest;
+    let server = super::fake::MediaServer::start().await;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let still = |number: i64| EpisodeInfo {
+        season_number: 1,
+        number,
+        title: format!("E{number}"),
+        stills: vec![ImageRef {
+            url: format!("{}/poster", server.url),
+            ..ImageRef::default()
+        }],
+        ..EpisodeInfo::default()
+    };
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "43".into(),
+        title: "Stills".into(),
+        seasons: vec![SeasonInfo {
+            number: 1,
+            ..SeasonInfo::default()
+        }],
+        ..SeriesInfo::default()
+    };
+    let season = |episodes: Vec<EpisodeInfo>| SeasonInfo {
+        number: 1,
+        episodes,
+        ..SeasonInfo::default()
+    };
+    let p = tmdb_series_provider(info.clone(), vec![(1, season(vec![still(1), still(2)]))]);
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(p)],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+
+    let mut title = catalog::TitleMetadata {
+        kind: catalog::TITLE_SERIES.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "43".to_string(),
+        title: "Stills".to_string(),
+        ..catalog::TitleMetadata::default()
+    };
+    cat.upsert_title_metadata(&mut title).await.expect("title");
+    service.want_title(&title.id, &token()).await.expect("want");
+    let images = data_dir.join("images");
+    assert_eq!(files_under(&images).len(), 2, "one still per episode");
+
+    // A new guide without episode 2 drops its row and its file.
+    let p = tmdb_series_provider(info, vec![(1, season(vec![still(1)]))]);
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(p)],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+    service.want_title(&title.id, &token()).await.expect("want");
+    assert_eq!(
+        files_under(&images).len(),
+        1,
+        "the dropped row's file is gone"
+    );
+
+    // The sweep deletes an unwanted title and the file of its last still.
+    cat.set_title_wanted(&title.id, false)
+        .await
+        .expect("unwant");
+    let later = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![provider(ScriptedProvider::new("tmdb"))],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(|| {
+                Timestamp(fixed_now().0 + 400 * crate::timestamp::DAY.0)
+            })),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+    let swept = later
+        .sweep_titles(
+            crate::timestamp::Duration(180 * crate::timestamp::DAY.0),
+            &token(),
+        )
+        .await
+        .expect("sweep");
+    assert_eq!(swept.deleted, 1);
+    assert!(
+        files_under(&images).is_empty(),
+        "the sweep left a still file"
+    );
+}
+
+// --- which provider the guide comes from ---------------------------------
+
+fn guide_season(number: i64, title: &str, episodes: i64) -> catalog::GuideSeason {
+    catalog::GuideSeason {
+        number,
+        episode_count: episodes,
+        episodes: (1..=episodes)
+            .map(|n| catalog::GuideEpisode {
+                number: n,
+                title: format!("{title} S{number}E{n}"),
+                ..catalog::GuideEpisode::default()
+            })
+            .collect(),
+        ..catalog::GuideSeason::default()
+    }
+}
+
+/// What a refresh stored as the guide (provider, season, episode, title) for a
+/// library holding the `owned` seasons, when the provider lists the `listed`
+/// ones, has the given episode groups, and the guide provider answers as given.
+async fn stored_guide(
+    owned: &[i64],
+    listed: &[i64],
+    groups: Option<Vec<catalog::GuideSeason>>,
+    guide: Option<&Arc<super::fake::ScriptedGuide>>,
+    tvdb_id: bool,
+    provider_ref: &mut Option<Arc<ScriptedProvider>>,
+) -> Vec<(String, i64, i64, String)> {
+    use crate::platform::db::dbtest;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Guide", 2020).await;
+    for number in owned {
+        catalog::tests::season(&cat, &series, *number).await;
+    }
+    let mut other_ids = std::collections::BTreeMap::new();
+    if tvdb_id {
+        other_ids.insert("tvdb".to_string(), "99".to_string());
+    }
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "5".into(),
+        title: "Guide".into(),
+        year: 2020,
+        other_ids,
+        seasons: listed
+            .iter()
+            .map(|n| SeasonInfo {
+                number: *n,
+                ..SeasonInfo::default()
+            })
+            .collect(),
+        ..SeriesInfo::default()
+    };
+    let seasons = listed
+        .iter()
+        .map(|n| {
+            (
+                *n,
+                SeasonInfo {
+                    number: *n,
+                    episodes: vec![EpisodeInfo {
+                        season_number: *n,
+                        number: 1,
+                        title: format!("tmdb S{n}E1"),
+                        ..EpisodeInfo::default()
+                    }],
+                    ..SeasonInfo::default()
+                },
+            )
+        })
+        .collect();
+    let mut p = tmdb_series_provider(info, seasons);
+    p.groups = groups;
+    let p = Arc::new(p);
+    *provider_ref = Some(Arc::clone(&p));
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let mut service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![p as Arc<dyn Provider>],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service");
+    if let Some(guide) = guide {
+        service = service.with_guide_provider(Arc::clone(guide) as Arc<dyn super::GuideProvider>);
+    }
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let stored = cat.get_series(&series.id).await.expect("series");
+    cat.guide_titles_for_test(&stored.metadata_id)
+        .await
+        .expect("guide rows")
+}
+
+fn episodes_of(rows: &[(String, i64, i64, String)]) -> Vec<(i64, i64, &str)> {
+    rows.iter()
+        .filter(|r| r.2 > 0)
+        .map(|r| (r.1, r.2, r.3.as_str()))
+        .collect()
+}
+
+#[tokio::test]
+async fn guide_from_the_provider_when_it_covers_the_library() {
+    let guide = Arc::new(super::fake::ScriptedGuide::new(
+        "tvdb",
+        vec![guide_season(1, "tvdb", 2)],
+    ));
+    let mut p = None;
+    let rows = stored_guide(
+        &[1],
+        &[1, 2],
+        Some(vec![guide_season(1, "group", 2)]),
+        Some(&guide),
+        true,
+        &mut p,
+    )
+    .await;
+    assert!(rows.iter().all(|r| r.0 == "tmdb:guide"));
+    assert_eq!(
+        episodes_of(&rows),
+        vec![(1, 1, "tmdb S1E1"), (2, 1, "tmdb S2E1")]
+    );
+    assert!(guide.asked().is_empty(), "the guide provider is not asked");
+    assert!(
+        p.expect("provider")
+            .group_requests
+            .lock()
+            .unwrap()
+            .is_empty(),
+        "no groups are asked for"
+    );
+}
+
+#[tokio::test]
+async fn guide_from_a_tmdb_group_when_the_season_list_is_folded() {
+    let guide = Arc::new(super::fake::ScriptedGuide::new(
+        "tvdb",
+        vec![guide_season(1, "tvdb", 2)],
+    ));
+    let mut p = None;
+    // The library has seasons 1 and 2; TMDB lists season 1 only.
+    let rows = stored_guide(
+        &[1, 2],
+        &[1],
+        Some(vec![
+            guide_season(1, "group", 1),
+            guide_season(2, "group", 1),
+        ]),
+        Some(&guide),
+        true,
+        &mut p,
+    )
+    .await;
+    assert_eq!(
+        episodes_of(&rows),
+        vec![(1, 1, "group S1E1"), (2, 1, "group S2E1")]
+    );
+    assert_eq!(
+        *p.expect("provider").group_requests.lock().unwrap(),
+        vec![2]
+    );
+    assert!(
+        guide.asked().is_empty(),
+        "a group wins over the guide provider"
+    );
+}
+
+#[tokio::test]
+async fn guide_from_the_guide_provider_when_no_group_fits() {
+    let guide = Arc::new(super::fake::ScriptedGuide::new(
+        "tvdb",
+        vec![guide_season(1, "tvdb", 2), guide_season(2, "tvdb", 1)],
+    ));
+    let mut p = None;
+    let rows = stored_guide(&[1, 2], &[1], None, Some(&guide), true, &mut p).await;
+    assert!(rows.iter().all(|r| r.0 == "tvdb:guide"));
+    assert_eq!(
+        episodes_of(&rows),
+        vec![
+            (1, 1, "tvdb S1E1"),
+            (1, 2, "tvdb S1E2"),
+            (2, 1, "tvdb S2E1")
+        ]
+    );
+    assert_eq!(guide.asked(), vec!["99"]);
+}
+
+#[tokio::test]
+async fn guide_provider_titles_reach_owned_episodes_tmdb_cannot_match() {
+    use crate::platform::db::dbtest;
+    let db = dbtest::open_test_db().await;
+    let cat = Arc::new(catalog::Store::new(db.db().clone()));
+    let library = catalog::tests::show_library(&cat).await;
+    let series = catalog::tests::series(&cat, &library, "Guide", 2020).await;
+    let s1 = catalog::tests::season(&cat, &series, 1).await;
+    let s2 = catalog::tests::season(&cat, &series, 2).await;
+    catalog::tests::episode(&cat, &s1, 1, "file one").await;
+    catalog::tests::episode(&cat, &s2, 1, "file two").await;
+    let mut other_ids = std::collections::BTreeMap::new();
+    other_ids.insert("tvdb".to_string(), "99".to_string());
+    let info = SeriesInfo {
+        provider: "tmdb".into(),
+        external_id: "5".into(),
+        title: "Guide".into(),
+        year: 2020,
+        other_ids,
+        seasons: vec![SeasonInfo {
+            number: 1,
+            ..SeasonInfo::default()
+        }],
+        ..SeriesInfo::default()
+    };
+    let seasons = vec![(
+        1,
+        SeasonInfo {
+            number: 1,
+            episodes: vec![EpisodeInfo {
+                season_number: 1,
+                number: 1,
+                title: "tmdb S1E1".into(),
+                ..EpisodeInfo::default()
+            }],
+            ..SeasonInfo::default()
+        },
+    )]
+    .into_iter()
+    .collect();
+    let p = Arc::new(tmdb_series_provider(info, seasons));
+    let guide = Arc::new(super::fake::ScriptedGuide::new(
+        "tvdb",
+        vec![guide_season(1, "tvdb", 1), guide_season(2, "tvdb", 1)],
+    ));
+    let data_dir = tempfile::tempdir().expect("data dir").keep();
+    let service = Service::new(
+        Arc::clone(&cat) as Arc<dyn MetadataStore>,
+        vec![p as Arc<dyn Provider>],
+        super::ServiceConfig {
+            data_dir: data_dir.to_string_lossy().into_owned(),
+            now: Some(Arc::new(fixed_now)),
+            ..super::ServiceConfig::default()
+        },
+    )
+    .expect("service")
+    .with_guide_provider(Arc::clone(&guide) as Arc<dyn super::GuideProvider>);
+    refresh_series(&service, &series.id).await.expect("refresh");
+    let title = |season: &catalog::Season| {
+        let cat = Arc::clone(&cat);
+        let id = season.id.clone();
+        async move {
+            cat.list_episodes(&id).await.expect("episodes")[0]
+                .title
+                .clone()
+        }
+    };
+    assert_eq!(title(&s1).await, "tmdb S1E1", "TMDB's own match stays");
+    assert_eq!(
+        title(&s2).await,
+        "tvdb S2E1",
+        "the guide title replaces the bare one"
+    );
+}
+
+#[tokio::test]
+async fn guide_falls_back_to_the_providers_own_list() {
+    let owned: &[i64] = &[1, 2];
+    let listed: &[i64] = &[1];
+    let own = vec![(1, 1, "tmdb S1E1")];
+
+    // The series has no id at the guide provider.
+    let guide = Arc::new(super::fake::ScriptedGuide::new(
+        "tvdb",
+        vec![guide_season(1, "tvdb", 2)],
+    ));
+    let mut p = None;
+    let rows = stored_guide(owned, listed, None, Some(&guide), false, &mut p).await;
+    assert_eq!(episodes_of(&rows), own);
+    assert!(guide.asked().is_empty());
+
+    // There is no guide provider.
+    let rows = stored_guide(owned, listed, None, None, true, &mut p).await;
+    assert_eq!(episodes_of(&rows), own);
+
+    // The guide provider fails.
+    let mut failing = super::fake::ScriptedGuide::new("tvdb", vec![guide_season(1, "tvdb", 2)]);
+    failing.failure = Some(Failure::Unavailable);
+    let failing = Arc::new(failing);
+    let rows = stored_guide(owned, listed, None, Some(&failing), true, &mut p).await;
+    assert_eq!(episodes_of(&rows), own);
+    assert_eq!(failing.asked(), vec!["99"], "it was tried first");
+
+    // The guide provider has no key (not configured) or lists nothing.
+    let mut unkeyed = super::fake::ScriptedGuide::new("tvdb", Vec::new());
+    unkeyed.failure = Some(Failure::NotConfigured);
+    let rows = stored_guide(owned, listed, None, Some(&Arc::new(unkeyed)), true, &mut p).await;
+    assert_eq!(episodes_of(&rows), own);
+    let empty = Arc::new(super::fake::ScriptedGuide::new("tvdb", Vec::new()));
+    let rows = stored_guide(owned, listed, None, Some(&empty), true, &mut p).await;
+    assert_eq!(episodes_of(&rows), own);
+}

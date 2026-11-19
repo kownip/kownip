@@ -29,6 +29,12 @@ pub trait OnlineProvider: Send + Sync {
     /// The provider's name, as `titles_metadata.provider` stores it.
     fn name(&self) -> &str;
 
+    /// Whether the provider answers searches for `kind` now. A provider the
+    /// administrator has not chosen for that kind is not asked.
+    fn serves(&self, _kind: &str) -> bool {
+        true
+    }
+
     /// Searches the provider.
     async fn search(
         &self,
@@ -243,6 +249,9 @@ impl Online {
             let mut misses = 0;
             for provider in &self.providers {
                 for kind in kinds {
+                    if !provider.serves(kind) {
+                        continue;
+                    }
                     let key = format!("{}|{}|{}|{}", provider.name(), kind, folded, year);
                     if !state.cache.contains_key(&key) {
                         misses += 1;

@@ -854,7 +854,7 @@ async fn patch_library_auto_metadata_switch() {
 /// O12: Go answered 500 on Postgres for `GET`/`PATCH /api/v1/libraries/{id}`
 /// because `catalog.libraryCounts` built its SQL without `db.Rebind`. The Rust
 /// port rebinds, so both routes answer on whichever driver `dbtest` selected;
-/// run the suite with `MOSS_TEST_POSTGRES_DSN` to exercise the Postgres branch.
+/// run the suite with `KOWNIP_TEST_POSTGRES_DSN` to exercise the Postgres branch.
 #[tokio::test]
 async fn library_get_and_patch_answer_on_every_driver() {
     let env = new_test_server().await;

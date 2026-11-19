@@ -476,6 +476,8 @@ struct FakeProvider {
     calls: Mutex<i64>,
     error: Mutex<Option<ProviderError>>,
     results: HashMap<String, Vec<OnlineResult>>,
+    /// A kind the provider is not chosen for.
+    not_serving: Mutex<Option<String>>,
 }
 
 impl FakeProvider {
@@ -483,6 +485,7 @@ impl FakeProvider {
         FakeProvider {
             calls: Mutex::new(0),
             error: Mutex::new(None),
+            not_serving: Mutex::new(None),
             results: results
                 .iter()
                 .map(|(kind, list)| ((*kind).to_string(), list.clone()))
@@ -494,6 +497,10 @@ impl FakeProvider {
         *self.calls.lock().expect("calls")
     }
 
+    fn stop_serving(&self, kind: &str) {
+        *self.not_serving.lock().expect("kind") = Some(kind.to_string());
+    }
+
     fn fail(&self, error: Option<ProviderError>) {
         *self.error.lock().expect("error") = error;
     }
@@ -503,6 +510,10 @@ impl FakeProvider {
 impl OnlineProvider for FakeProvider {
     fn name(&self) -> &str {
         "tmdb"
+    }
+
+    fn serves(&self, kind: &str) -> bool {
+        self.not_serving.lock().expect("kind").as_deref() != Some(kind)
     }
 
     async fn search(
@@ -527,6 +538,44 @@ fn online_result(provider_id: &str, title: &str, year: i64, popularity: f64) -> 
         popularity,
         ..OnlineResult::default()
     }
+}
+
+/// A provider the administrator has not chosen for a kind is not asked for it.
+#[tokio::test]
+async fn online_search_skips_a_kind_the_provider_is_not_chosen_for() {
+    let grants = Arc::new(Grants::default());
+    let mut h = new_http_env(Arc::clone(&grants)).await;
+    let fake = Arc::new(FakeProvider::new(&[
+        (KIND_MOVIE, vec![online_result("1", "Dune", 2021, 1.0)]),
+        (
+            KIND_SERIES,
+            vec![online_result("2", "Dune: Prophecy", 2024, 1.0)],
+        ),
+    ]));
+    fake.stop_serving(KIND_SERIES);
+    let online = Arc::new(Online::new(
+        Arc::clone(&h.env.index),
+        Arc::clone(&h.env.store) as Arc<dyn OnlineStore>,
+        vec![Arc::clone(&fake) as Arc<dyn OnlineProvider>],
+        Some(Box::new(|| DEFAULT_ONLINE_POLICY)),
+    ));
+    h.rebuild(Some(online));
+    let reply = h
+        .do_request(
+            Method::GET,
+            "/api/v1/search/online?q=dune",
+            Some(("admin", true)),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    let titles: Vec<String> = reply.json()["items"]
+        .as_array()
+        .expect("items")
+        .iter()
+        .map(|i| i["title"].as_str().unwrap_or_default().to_string())
+        .collect();
+    assert_eq!(titles, ["Dune"]);
+    assert_eq!(fake.calls(), 1, "only the movie search ran");
 }
 
 /// Online search over the real index on both drivers: results are stored as

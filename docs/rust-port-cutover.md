@@ -6,7 +6,7 @@ Written 2026-11-16 (step 9.7). **Nothing outside this worktree was changed.**
 This file is the exact edit list for the developer-mode stack once the user
 approves the switch; until then `./dev real` keeps running the Go binary.
 
-The Rust server is drop-in: same `MOSS_*` environment, same data directory
+The Rust server is drop-in: same `KOWNIP_*` environment, same data directory
 (`moss.db`, `images/`), same ports, same Postgres DSN. Step 9.2's hand-over test
 started Go over Rust-written data and Rust over Go-written data, in both
 directions on SQLite and Postgres, with `schema_migrations` unchanged, so a
@@ -19,7 +19,7 @@ Go service with `go build` and restarts it on source changes. The moss service
 becomes a cargo build; **`moss-mock` stays Go** until its port exists.
 
 1. **`dev:151`** — `goBuild`'s only build line:
-   `spawnSync('go', ['build', '-o', next, svc.pkg], { cwd: MOSS_DIR, ... })`.
+   `spawnSync('go', ['build', '-o', next, svc.pkg], { cwd: KOWNIP_DIR, ... })`.
    Generalise the function to either toolchain, for example:
 
    ```js
@@ -27,11 +27,11 @@ becomes a cargo build; **`moss-mock` stays Go** until its port exists.
      mkdirSync(BIN_DIR, { recursive: true })
      const next = svc.bin + '.next'
      const r = svc.rust
-       ? spawnSync('cargo', ['build', '--release', '-p', 'moss-server'], { cwd: MOSS_DIR, encoding: 'utf8' })
-       : spawnSync('go', ['build', '-o', next, svc.pkg], { cwd: MOSS_DIR, encoding: 'utf8' })
+       ? spawnSync('cargo', ['build', '--release', '-p', 'moss-server'], { cwd: KOWNIP_DIR, encoding: 'utf8' })
+       : spawnSync('go', ['build', '-o', next, svc.pkg], { cwd: KOWNIP_DIR, encoding: 'utf8' })
      if (r.status !== 0) { for (const l of (r.stderr + r.stdout).trim().split('\n')) out(svc.name, l); return false }
      if (svc.rust) {
-       const built = join(MOSS_DIR, 'target', 'release', 'moss')
+       const built = join(KOWNIP_DIR, 'target', 'release', 'moss')
        if (!existsSync(built)) { out(svc.name, `no release binary at ${built}`); return false }
        cpSync(built, next)
      }
@@ -50,11 +50,11 @@ becomes a cargo build; **`moss-mock` stays Go** until its port exists.
    or the watcher rebuilds on its own output.
 
 3. **`dev:278`** — the real-backend plan entry:
-   `{ name: 'moss', pkg: './cmd/moss', bin: join(BIN_DIR, 'moss'), cwd: MOSS_DIR, go: true, ... }`
-   becomes `{ name: 'moss', rust: true, bin: join(BIN_DIR, 'moss'), cwd: MOSS_DIR, ... }`
+   `{ name: 'moss', pkg: './cmd/moss', bin: join(BIN_DIR, 'moss'), cwd: KOWNIP_DIR, go: true, ... }`
+   becomes `{ name: 'moss', rust: true, bin: join(BIN_DIR, 'moss'), cwd: KOWNIP_DIR, ... }`
    (drop `pkg`/`go`). `env` is unchanged: the Rust binary reads the same
-   `MOSS_SIGNING_KEY`, `MOSS_DATA_DIR`, `MOSS_DB_DRIVER`, `MOSS_DB_DSN`,
-   `MOSS_HTTP_ADDR`, `MOSS_WEB_DIR`, `MOSS_TMDB_*`, `MOSS_FFMPEG_PATH`, etc.
+   `KOWNIP_PLAYBACK_SIGNING_KEY`, `KOWNIP_SERVER_DATA_DIR`, `KOWNIP_SERVER_DB_DRIVER`, `KOWNIP_SERVER_DB_DSN`,
+   `KOWNIP_SERVER_HTTP_ADDR`, `KOWNIP_SERVER_WEB_DIR`, `KOWNIP_TMDB_*`, `KOWNIP_TRANSCODE_FFMPEG_PATH`, etc.
 
 4. **`dev:287`** — the mock entry keeps `pkg: './cmd/moss-mock'`, `go: true`
    and the Go build path. `./dev mock`, `./dev moss-mock` and every
@@ -86,17 +86,17 @@ for (const name of ['moss', 'tmdb-stub']) {
 }
 
 // After: the binary under test comes from the environment, the stub stays Go.
-const mossBin = process.env.MOSS_BIN;   // e.g. moss/target/release/moss
+const mossBin = process.env.KOWNIP_BIN;   // e.g. moss/target/release/moss
 const stubBin = process.env.STUB_BIN;   // the Go cmd/tmdb-stub build
-if (!mossBin || !stubBin) throw new Error('MOSS_BIN and STUB_BIN must be set');
+if (!mossBin || !stubBin) throw new Error('KOWNIP_BIN and STUB_BIN must be set');
 await cp(mossBin, path.join(this.dir, 'moss'));
 await cp(stubBin, path.join(this.dir, 'tmdb-stub'));
 // Both spawn() calls then pass this.dir (not `moss`) as cwd, because the cwd
 // must exist and the copied binaries live beside it.
 ```
 
-`MOSS_SRC`/`KOW_SRC` keep their meaning for `KOW_SRC` (Vite is started from
-`kow/apps/app`); `MOSS_SRC` is then unused. `KOWNIP_VIDEO` is unchanged.
+`KOWNIP_SRC`/`KOW_SRC` keep their meaning for `KOW_SRC` (Vite is started from
+`kow/apps/app`); `KOWNIP_SRC` is then unused. `KOWNIP_VIDEO` is unchanged.
 
 ## 3. `moss-mock`
 
@@ -114,10 +114,10 @@ kownip_regression).
   `vod` stays Go in its table row until its own cutover; note that `moss-mock`
   and `cmd/tmdb-stub` are still Go and need `go` on PATH.
 - **moss `README.md` and `AGENTS.md`**: the build/run section (`cargo build
-  --release -p moss-server`, binary at `target/release/moss`, the same `MOSS_*`
+  --release -p moss-server`, binary at `target/release/moss`, the same `KOWNIP_*`
   variables), the test gate (`cargo test --workspace`, 5 runs on SQLite and 2
-  with `MOSS_TEST_POSTGRES_DSN` before calling a change done; the corpus tests
-  need `MOSS_TEST_CORPUS`), the parity harness (`parity/README.md`, including
+  with `KOWNIP_TEST_POSTGRES_DSN` before calling a change done; the corpus tests
+  need `KOWNIP_TEST_CORPUS`), the parity harness (`parity/README.md`, including
   `--no-allowances` for the Go-vs-recording check), and a pointer to this file
   and to `docs/rust-port-handoff.md`.
 - `docs/PLAN.md` (cross-project): the moss line becomes the Rust server once the
@@ -149,8 +149,8 @@ The data is the contract, not the binary:
 
 - **SQLite**: stop the Rust server, start the Go binary on the same data
   directory (`go build -o /tmp/moss-go ./cmd/moss` from the Go tree), keep the
-  same `MOSS_SIGNING_KEY`. Sessions created by either server work on the other.
-- **Postgres**: same, with the same `MOSS_DB_DSN`.
+  same `KOWNIP_PLAYBACK_SIGNING_KEY`. Sessions created by either server work on the other.
+- **Postgres**: same, with the same `KOWNIP_SERVER_DB_DSN`.
 - **Neither re-runs a migration on the other's data** (step 9.2.3:
   `schema_migrations` identical before and after the second server starts), and
   the search index built by one is accepted by the other (`EnsureSchema`

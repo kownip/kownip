@@ -12,6 +12,7 @@ use super::store::{
 };
 use super::*;
 use crate::platform::db;
+use crate::platform::db::DbRef;
 use crate::timestamp::Timestamp;
 
 /// One provider-derived column written by [`Store::apply_movie_metadata`].
@@ -750,6 +751,314 @@ impl Store {
         Ok((payload.into_bytes(), Timestamp(row.get("fetched_at")?)))
     }
 
+    /// Replaces a series' provider guide (every season and episode the provider
+    /// lists, owned or not) with `seasons`. The guide is kept as season and
+    /// episode rows of `titles_metadata` under the series' row, in the
+    /// namespace `<provider>:guide`, so rows keep their id (and their image)
+    /// across a refresh. Returns each episode's row id with its still URL, for
+    /// the caller to download; empty when the series has no metadata row.
+    pub async fn replace_series_guide(
+        &self,
+        series_id: &str,
+        provider: &str,
+        external_id: &str,
+        seasons: &[GuideSeason],
+    ) -> Result<GuideStored> {
+        let row = self
+            .db
+            .query(&self.q("SELECT metadata_id FROM series WHERE id = ?"))
+            .bind(series_id.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        let parent: Option<String> = match row {
+            Some(row) => row.get("metadata_id")?,
+            None => None,
+        };
+        let Some(parent) = parent else {
+            return Ok(GuideStored::default());
+        };
+        self.replace_title_guide(&parent, provider, external_id, seasons)
+            .await
+    }
+
+    /// As [`Store::replace_series_guide`], for the `titles_metadata` series row
+    /// `parent` itself, which a request may hold without any library.
+    pub async fn replace_title_guide(
+        &self,
+        parent: &str,
+        provider: &str,
+        external_id: &str,
+        seasons: &[GuideSeason],
+    ) -> Result<GuideStored> {
+        let parent = parent.to_string();
+        let mut tx = self.db.begin().await?;
+        let namespace = format!("{provider}:guide");
+        let rows = tx
+            .query(
+                &self.q("SELECT id, provider, provider_id FROM titles_metadata \
+                 WHERE parent_id = ? AND provider LIKE '%:guide'"),
+            )
+            .bind(parent.clone())
+            .fetch_all_tx(&mut tx)
+            .await?;
+        let mut existing: BTreeMap<(String, String), String> = BTreeMap::new();
+        for row in &rows {
+            existing.insert(
+                (row.get("provider")?, row.get("provider_id")?),
+                row.get("id")?,
+            );
+        }
+        let mut keep: std::collections::BTreeSet<String> = std::collections::BTreeSet::new();
+        let mut stills = Vec::new();
+        let now = self.now();
+        for season in seasons {
+            let mut rows = vec![GuideRow {
+                provider_id: format!("{external_id}/s{}", season.number),
+                kind: TITLE_SEASON,
+                season_number: season.number,
+                number: 0,
+                absolute: 0,
+                title: if season.title.is_empty() {
+                    format!("Season {}", season.number)
+                } else {
+                    season.title.clone()
+                },
+                overview: season.overview.clone(),
+                date: season.air_date.clone(),
+                runtime: 0,
+                still: String::new(),
+            }];
+            rows.extend(season.episodes.iter().map(|e| GuideRow {
+                provider_id: format!("{external_id}/s{}e{}", season.number, e.number),
+                kind: TITLE_EPISODE,
+                season_number: season.number,
+                number: e.number,
+                absolute: e.absolute_number,
+                title: if e.title.is_empty() {
+                    format!("Episode {}", e.number)
+                } else {
+                    e.title.clone()
+                },
+                overview: e.overview.clone(),
+                date: e.air_date.clone(),
+                runtime: e.runtime_s,
+                still: e.still_url.clone(),
+            }));
+            for row in rows {
+                let GuideRow {
+                    provider_id,
+                    kind,
+                    season_number,
+                    number,
+                    absolute,
+                    title,
+                    overview,
+                    date,
+                    runtime,
+                    still,
+                } = row;
+                let key = (namespace.clone(), provider_id.clone());
+                let id = match existing.get(&key) {
+                    Some(id) => id.clone(),
+                    None => new_id(),
+                };
+                if !keep.insert(id.clone()) {
+                    continue;
+                }
+                tx.query(&self.q("INSERT INTO titles_metadata \
+                     (id, kind, provider, provider_id, parent_id, title, date, runtime_s, overview, \
+                      season_number, episode_number, absolute_number, poster_url, detailed, fetched_at) \
+                     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?) \
+                     ON CONFLICT (provider, provider_id) DO UPDATE SET \
+                      parent_id = excluded.parent_id, title = excluded.title, date = excluded.date, \
+                      runtime_s = excluded.runtime_s, overview = excluded.overview, \
+                      season_number = excluded.season_number, episode_number = excluded.episode_number, \
+                      absolute_number = excluded.absolute_number, poster_url = excluded.poster_url, \
+                      fetched_at = excluded.fetched_at"))
+                    .bind(id.clone())
+                    .bind(kind)
+                    .bind(namespace.clone())
+                    .bind(provider_id)
+                    .bind(parent.clone())
+                    .bind(title)
+                    .bind(str_or_null(&date))
+                    .bind(int_or_null(runtime))
+                    .bind(str_or_null(&overview))
+                    .bind(season_number)
+                    .bind(if kind == TITLE_SEASON { None } else { Some(number) })
+                    .bind(if absolute == 0 { None } else { Some(absolute) })
+                    .bind(str_or_null(&still))
+                    .bind(true)
+                    .bind(now)
+                    .execute_tx(&mut tx)
+                    .await?;
+                if kind == TITLE_EPISODE && !still.is_empty() {
+                    stills.push((id, still));
+                }
+            }
+        }
+        let mut removed_paths = Vec::new();
+        for id in existing.values().filter(|id| !keep.contains(*id)) {
+            let rows = tx
+                .query(
+                    &self.q("SELECT file_path FROM images WHERE owner_kind = ? AND owner_id = ?"),
+                )
+                .bind(OWNER_METADATA)
+                .bind(id.clone())
+                .fetch_all_tx(&mut tx)
+                .await?;
+            for row in &rows {
+                removed_paths.push(row.get::<String>("file_path")?);
+            }
+            tx.query(&self.q("DELETE FROM images WHERE owner_kind = ? AND owner_id = ?"))
+                .bind(OWNER_METADATA)
+                .bind(id.clone())
+                .execute_tx(&mut tx)
+                .await?;
+            tx.query(&self.q("DELETE FROM titles_metadata WHERE id = ?"))
+                .bind(id.clone())
+                .execute_tx(&mut tx)
+                .await?;
+        }
+        tx.commit().await?;
+        Ok(GuideStored {
+            stills,
+            removed_paths,
+        })
+    }
+
+    /// How many guide rows hang under a `titles_metadata` row.
+    #[cfg(test)]
+    pub(crate) async fn guide_rows_for_test(&self, parent: &str) -> Result<i64> {
+        let row = self
+            .db
+            .query(&self.q("SELECT COUNT(*) AS n FROM titles_metadata \
+                 WHERE parent_id = ? AND provider LIKE '%:guide'"))
+            .bind(parent.to_string())
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => Ok(row.get("n")?),
+            None => Ok(0),
+        }
+    }
+
+    /// Every guide row under a `titles_metadata` row as (provider, season,
+    /// episode, title); a season row has episode 0.
+    #[cfg(test)]
+    pub(crate) async fn guide_titles_for_test(
+        &self,
+        parent: &str,
+    ) -> Result<Vec<(String, i64, i64, String)>> {
+        let rows = self
+            .db
+            .query(
+                &self.q("SELECT provider, season_number, episode_number, title \
+                 FROM titles_metadata WHERE parent_id = ? AND provider LIKE '%:guide' \
+                 ORDER BY season_number, episode_number"),
+            )
+            .bind(parent.to_string())
+            .fetch_all(&self.db)
+            .await?;
+        let mut out = Vec::new();
+        for row in &rows {
+            out.push((
+                row.get("provider")?,
+                row.get::<Option<i64>>("season_number")?.unwrap_or(0),
+                row.get::<Option<i64>>("episode_number")?.unwrap_or(0),
+                row.get("title")?,
+            ));
+        }
+        Ok(out)
+    }
+
+    /// The `titles_metadata` row of a guide episode, when the series has one.
+    pub async fn guide_episode_id(
+        &self,
+        series_id: &str,
+        season: i64,
+        number: i64,
+    ) -> Result<Option<String>> {
+        let row = self
+            .db
+            .query(&self.q("SELECT t.id FROM titles_metadata t \
+                 WHERE t.parent_id = (SELECT metadata_id FROM series WHERE id = ?) \
+                 AND t.provider LIKE '%:guide' AND t.kind = ? AND t.season_number = ? \
+                 AND t.episode_number = ?"))
+            .bind(series_id.to_string())
+            .bind(TITLE_EPISODE)
+            .bind(season)
+            .bind(number)
+            .fetch_optional(&self.db)
+            .await?;
+        match row {
+            Some(row) => Ok(Some(row.get("id")?)),
+            None => Ok(None),
+        }
+    }
+
+    /// The stored guide, seasons in number order with their episodes; empty when
+    /// the series has never been refreshed against a provider.
+    pub(crate) async fn series_guide_on(
+        &self,
+        db: &mut DbRef<'_>,
+        series_id: &str,
+    ) -> Result<Vec<GuideSeason>> {
+        let rows = db
+            .query(&self.q(
+                "SELECT t.id, t.kind, t.season_number, t.episode_number, t.absolute_number, \
+                 t.title, t.overview, t.date, t.runtime_s, \
+                 (SELECT COUNT(*) FROM images i WHERE i.owner_kind = ? AND i.owner_id = t.id \
+                  AND i.kind = ?) AS thumbs \
+                 FROM titles_metadata t \
+                 WHERE t.parent_id = (SELECT metadata_id FROM series WHERE id = ?) \
+                 AND t.provider LIKE '%:guide' ORDER BY t.season_number, t.episode_number",
+            ))
+            .bind(OWNER_METADATA)
+            .bind(IMAGE_THUMB)
+            .bind(series_id.to_string())
+            .fetch_all_on(db)
+            .await?;
+        let mut seasons: Vec<GuideSeason> = Vec::new();
+        for row in &rows {
+            let kind: String = row.get("kind")?;
+            let number = row.get::<Option<i64>>("season_number")?.unwrap_or(0);
+            if kind == TITLE_SEASON {
+                seasons.push(GuideSeason {
+                    number,
+                    title: row.get("title")?,
+                    overview: row.get::<Option<String>>("overview")?.unwrap_or_default(),
+                    air_date: row.get::<Option<String>>("date")?.unwrap_or_default(),
+                    ..GuideSeason::default()
+                });
+            }
+        }
+        for row in &rows {
+            let kind: String = row.get("kind")?;
+            if kind != TITLE_EPISODE {
+                continue;
+            }
+            let number = row.get::<Option<i64>>("season_number")?.unwrap_or(0);
+            if let Some(season) = seasons.iter_mut().find(|s| s.number == number) {
+                season.episodes.push(GuideEpisode {
+                    id: row.get("id")?,
+                    number: row.get::<Option<i64>>("episode_number")?.unwrap_or(0),
+                    absolute_number: row.get::<Option<i64>>("absolute_number")?.unwrap_or(0),
+                    title: row.get("title")?,
+                    overview: row.get::<Option<String>>("overview")?.unwrap_or_default(),
+                    air_date: row.get::<Option<String>>("date")?.unwrap_or_default(),
+                    runtime_s: row.get::<Option<i64>>("runtime_s")?.unwrap_or(0),
+                    still_url: String::new(),
+                    has_thumb: row.get::<i64>("thumbs")? > 0,
+                });
+            }
+        }
+        for season in &mut seasons {
+            season.episode_count = season.episodes.len() as i64;
+        }
+        Ok(seasons)
+    }
+
     /// The row's locked fields, or `None` when the row does not exist.
     async fn locked_fields(
         &self,
@@ -1121,4 +1430,18 @@ impl Store {
             .await?;
         Ok(())
     }
+}
+
+/// One season or episode row of a guide, before it is stored.
+struct GuideRow {
+    provider_id: String,
+    kind: &'static str,
+    season_number: i64,
+    number: i64,
+    absolute: i64,
+    title: String,
+    overview: String,
+    date: String,
+    runtime: i64,
+    still: String,
 }

@@ -1,0 +1,116 @@
+{
+ "status": "success",
+ "data": [
+  {
+   "objectID": "series-377543",
+   "aliases": [
+    "Sorcery Fight",
+    "Jujutsu Kaisen: The Culling Game Part 1",
+    "Jujutsu Kaisen Season 2",
+    "Guerra de hechiceros",
+    "Магическая битва",
+    "صراع الشعوذة",
+    "جوجتسو كايسن"
+   ],
+   "country": "jpn",
+   "id": "series-377543",
+   "image_url": "https://artworks.thetvdb.com/banners/series/377543/posters/5ecb7bcccc897.jpg",
+   "name": "呪術廻戦",
+   "first_air_time": "2020-10-03",
+   "overview": "少年は戦う――「正しい死」を求めて　辛酸・後悔・恥辱　人間が生む負の感情は呪いと化し日常に潜む 呪いは世に蔓延る禍源であり、最悪の場合、人間を死へと導く　そして、呪いは呪いでしか祓えない　驚異的な身体能力を持つ、少年・虎杖悠仁はごく普通の高校生活を送っていたが、ある日“呪い”に襲われた学友を救うため、特級呪物“両面宿儺の指”を喰らい、己の魂に呪いを宿してしまう　呪いである“両面宿儺”と肉体を共有することとなった虎杖は、最強の呪術師である五条 悟の案内で、対呪い専門機関である「東京都立呪術高等専門学校」へと編入することになり.....呪いを祓うべく呪いを宿した少年の後戻りのできない、壮絶な物語が廻りだす―",
+   "primary_language": "jpn",
+   "primary_type": "series",
+   "status": "Continuing",
+   "type": "series",
+   "tvdb_id": "377543",
+   "year": "2020",
+   "slug": "jujutsu-kaisen",
+   "overviews": {
+    "ara": "يبتلع فتى تعويذةً ملعونة متمثلة في إصبع شيطان، فتنتقل اللعنة إليه. ينضم إلى مدرسة متخصصة في فنون السحر ليتمكن من العثور على بقية أجزاء جسد الشيطان، على أمل جمعها والتخلّص من اللعنة التي أصابته.",
+    "deu": "Elend, Reue, Schande: Die schrecklichen Gefühle, die den Herzen der Menschen entspringen, werden zu Flüchen, die sich in unser aller Leben einnisten. Und das Einzige, was einen Fluch brechen kann, ist ein anderer Fluch. Yuji verbringt seine Tage wie jeder andere Schüler. Doch eines Tages wird sein Freund von Flüchen angegriffen und um ihn zu retten, isst er den Finger des Zwiegesichts Sukuna. Fortan teilt er sich seinen Körper mit ihm und tritt der Fachoberschule für Magie bei, um gegen Flüche zu kämpfen. So beginnt die Geschichte des Jungen, der zum Fluch wurde, um einen Fluch zu brechen.",
+    "eng": "With his days numbered, high schooler Yuji decides to hunt down and consume the remaining 19 fingers of a deadly curse so it can die with him."
+   },
+   "translations": {
+    "ara": "المعركة السحرية",
+    "deu": "JUJUTSU KAISEN",
+    "eng": "JUJUTSU KAISEN",
+    "fin": "Jujutsu Kaisen",
+    "fra": "Jujutsu Kaisen",
+    "ita": "Jujutsu Kaisen",
+    "jpn": "呪術廻戦",
+    "kor": "주술회전",
+    "nld": "Jujutsu Kaisen",
+    "pol": "Jujutsu Kaisen",
+    "por": "Jujutsu Kaisen",
+    "pt": "Jujutsu Kaisen",
+    "rus": "Магическая битва",
+    "spa": "Jujutsu Kaisen",
+    "tha": "มหาเวทย์ผนึกมาร",
+    "tur": "Jujutsu Kaisen",
+    "zho": "咒术回战",
+    "zhtw": "咒術迴戰"
+   },
+   "network": "MBS",
+   "remote_ids": [
+    {
+     "id": "10.5240/EC00-1B32-7500-CABE-54D9-V",
+     "type": 13,
+     "sourceName": "EIDR"
+    },
+    {
+     "id": "https://jujutsu-kaisen.fandom.com",
+     "type": 8,
+     "sourceName": "Fan Site"
+    },
+    {
+     "id": "tt12343534",
+     "type": 2,
+     "sourceName": "IMDB"
+    },
+    {
+     "id": "https://jujutsukaisen.jp",
+     "type": 4,
+     "sourceName": "Official Website"
+    },
+    {
+     "id": "JuJutsuKaisen",
+     "type": 7,
+     "sourceName": "Reddit"
+    },
+    {
+     "id": "95479",
+     "type": 12,
+     "sourceName": "TheMovieDB.com"
+    },
+    {
+     "id": "48450",
+     "type": 19,
+     "sourceName": "TV Maze"
+    },
+    {
+     "id": "Q98836216",
+     "type": 18,
+     "sourceName": "Wikidata"
+    },
+    {
+     "id": "Jujutsu_Kaisen_(TV_series)",
+     "type": 24,
+     "sourceName": "Wikipedia"
+    },
+    {
+     "id": "animejujutsu",
+     "type": 6,
+     "sourceName": "X (Twitter)"
+    }
+   ],
+   "thumbnail": "https://artworks.thetvdb.com/banners/series/377543/posters/5ecb7bcccc897_t.jpg"
+  }
+ ],
+ "links": {
+  "prev": null,
+  "self": "https://api4.thetvdb.com/v4/search?query=Jujutsu Kaisen&type=series&limit=50&page=0",
+  "next": null,
+  "total_items": 1,
+  "page_size": 50
+ }
+}

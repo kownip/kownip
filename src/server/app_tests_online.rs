@@ -100,7 +100,7 @@ async fn online_search_policy() {
         .call(
             Method::PATCH,
             "/api/v1/admin/config",
-            Some(json!({"MOSS_SEARCH_ONLINE_FOR_USERS": "false"})),
+            Some(json!({"KOWNIP_SEARCH_ONLINE_FOR_USERS": "false"})),
         )
         .await;
     assert_eq!(status, 200, "disable online search");

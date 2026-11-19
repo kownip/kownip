@@ -589,89 +589,242 @@ impl Handler {
         api::write_conditional_json(&request, &body)
     }
 
-    /// GET `/api/v1/seasons/{id}/episodes`.
-    pub async fn list_episodes(&self, request: Request) -> R<Response> {
+    /// GET `/api/v1/series/{id}/episodes`: every episode of the series, owned or
+    /// not, merged from the library rows and the provider guide.
+    pub async fn list_series_episodes(&self, request: Request) -> R<Response> {
         let user = identity::user_from(request.extensions()).cloned();
-        let season_id = path_param(&request, "id");
+        let id = path_param(&request, "id");
+        let only = match Query::parse(request.uri().query().unwrap_or(""))?.get("season") {
+            None | Some("") => None,
+            Some(raw) => Some(raw.parse::<i64>().map_err(|_| -> Failure {
+                api::bad_request("invalid_season", "season must be a number").into()
+            })?),
+        };
         let mut conn = self.acquire().await?;
         let mut db = DbRef::Conn(&mut conn);
-        if let Err(e) = self.store.get_season_on(&mut db, &season_id).await {
-            return match e {
-                Error::NotFound => Err(not_found("season not found")),
-                e => Err(Failure::internal(e)),
-            };
-        }
-        self.guard_owner(
+        let series = match self.store.get_series_on(&mut db, &id).await {
+            Ok(series) => series,
+            Err(Error::NotFound) => return Err(not_found("series not found")),
+            Err(e) => return Err(Failure::internal(e)),
+        };
+        self.guard_library(
             Some(&mut db),
             user.as_ref(),
-            OWNER_SEASON,
-            &season_id,
-            "season not found",
+            &series.library_id,
+            "series not found",
         )
         .await?;
-        let episodes = self
+        let stored = self
             .store
-            .list_episodes_on(&mut db, &season_id)
+            .list_seasons_on(&mut db, &id)
             .await
             .map_err(Failure::internal)?;
-        let files = self
+        let guide = self
             .store
-            .list_season_episode_files_on(&mut db, &season_id)
+            .series_guide_on(&mut db, &id)
             .await
             .map_err(Failure::internal)?;
-        let tracks = self
-            .store
-            .list_season_tracks_on(&mut db, &season_id)
-            .await
-            .map_err(Failure::internal)?;
-        let mut tracks_by_file: std::collections::HashMap<String, Vec<Track>> =
-            std::collections::HashMap::new();
-        for track in tracks {
-            tracks_by_file
-                .entry(track.video_file_id.clone())
-                .or_default()
-                .push(track);
+        let now = Timestamp::now().rfc3339();
+        let today = &now[..10.min(now.len())];
+
+        let mut numbers: std::collections::BTreeSet<i64> =
+            stored.iter().map(|s| s.number).collect();
+        numbers.extend(guide.iter().map(|s| s.number));
+        // Specials (season 0) come after the numbered seasons.
+        let mut ordered: Vec<i64> = numbers.iter().copied().filter(|n| *n != 0).collect();
+        if numbers.contains(&0) {
+            ordered.push(0);
         }
-        let mut files_by_episode: std::collections::HashMap<String, Vec<FileJson>> =
-            std::collections::HashMap::new();
-        for file in files {
-            let tracks = tracks_by_file.remove(&file.id).unwrap_or_default();
-            files_by_episode
-                .entry(file.owner_id.clone())
-                .or_default()
-                .push(file_from(&file, &tracks));
-        }
-        let mut items = Vec::with_capacity(episodes.len());
-        for episode in episodes {
-            let thumb = self
-                .image_url(
-                    &mut db,
-                    OWNER_EPISODE,
-                    &episode.id,
-                    IMAGE_THUMB,
-                    &episode_thumb_url(&episode.id),
-                )
-                .await?;
-            let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
-            let playable = file_items.iter().any(|f| f.playable);
-            items.push(EpisodeListItem {
-                id: episode.id,
-                season_id: episode.season_id,
-                series_id: episode.series_id,
-                number: episode.number,
-                absolute_number: episode.absolute_number,
-                title: episode.title,
-                overview: episode.overview,
-                air_date: episode.air_date,
-                runtime_s: episode.runtime_s,
-                match_status: episode.match_status,
-                thumb_url: thumb,
-                playable,
-                files: file_items,
-                added_at: episode.added_at,
+
+        let mut seasons_out = Vec::with_capacity(ordered.len());
+        let mut items = Vec::new();
+        for number in ordered {
+            let owned = stored.iter().find(|s| s.number == number);
+            let listed = guide.iter().find(|s| s.number == number);
+            let mut rows: std::collections::BTreeMap<i64, Episode> =
+                std::collections::BTreeMap::new();
+            let mut files_by_episode: std::collections::HashMap<String, Vec<FileJson>> =
+                std::collections::HashMap::new();
+            if let Some(season) = owned {
+                for episode in self
+                    .store
+                    .list_episodes_on(&mut db, &season.id)
+                    .await
+                    .map_err(Failure::internal)?
+                {
+                    rows.insert(episode.number, episode);
+                }
+                let files = self
+                    .store
+                    .list_season_episode_files_on(&mut db, &season.id)
+                    .await
+                    .map_err(Failure::internal)?;
+                let tracks = self
+                    .store
+                    .list_season_tracks_on(&mut db, &season.id)
+                    .await
+                    .map_err(Failure::internal)?;
+                let mut tracks_by_file: std::collections::HashMap<String, Vec<Track>> =
+                    std::collections::HashMap::new();
+                for track in tracks {
+                    tracks_by_file
+                        .entry(track.video_file_id.clone())
+                        .or_default()
+                        .push(track);
+                }
+                for file in files {
+                    let tracks = tracks_by_file.remove(&file.id).unwrap_or_default();
+                    files_by_episode
+                        .entry(file.owner_id.clone())
+                        .or_default()
+                        .push(file_from(&file, &tracks));
+                }
+            }
+            let mut episode_numbers: std::collections::BTreeSet<i64> =
+                rows.keys().copied().collect();
+            if let Some(listed) = listed {
+                episode_numbers.extend(listed.episodes.iter().map(|e| e.number));
+            }
+            let mut available = 0;
+            for episode_number in &episode_numbers {
+                let planned =
+                    listed.and_then(|l| l.episodes.iter().find(|e| e.number == *episode_number));
+                let row = rows.remove(episode_number);
+                let item = match row {
+                    Some(mut episode) => {
+                        // A file the metadata provider could not match carries only
+                        // the name its file gave it; the guide knows better.
+                        if let Some(planned) =
+                            planned.filter(|_| episode.match_status == "unmatched")
+                        {
+                            if !planned.title.is_empty() {
+                                episode.title = planned.title.clone();
+                            }
+                            if episode.overview.is_empty() {
+                                episode.overview = planned.overview.clone();
+                            }
+                            if episode.air_date.is_empty() {
+                                episode.air_date = planned.air_date.clone();
+                            }
+                            if episode.runtime_s == 0 {
+                                episode.runtime_s = planned.runtime_s;
+                            }
+                        }
+                        let mut thumb = self
+                            .image_url(
+                                &mut db,
+                                OWNER_EPISODE,
+                                &episode.id,
+                                IMAGE_THUMB,
+                                &episode_thumb_url(&episode.id),
+                            )
+                            .await?;
+                        // The guide's still stands in for one the episode lacks.
+                        if thumb.is_empty() && planned.is_some_and(|p| p.has_thumb) {
+                            thumb = guide_thumb_url(&id, number, episode.number);
+                        }
+                        let file_items = files_by_episode.remove(&episode.id).unwrap_or_default();
+                        let playable = file_items.iter().any(|f| f.playable);
+                        let has_files = !file_items.is_empty();
+                        if has_files {
+                            available += 1;
+                        }
+                        SeriesEpisodeItem {
+                            id: Some(episode.id),
+                            season_id: Some(episode.season_id),
+                            series_id: episode.series_id,
+                            season_number: number,
+                            number: episode.number,
+                            absolute_number: episode.absolute_number,
+                            title: episode.title,
+                            overview: episode.overview,
+                            air_date: episode.air_date,
+                            runtime_s: episode.runtime_s,
+                            availability: if has_files { "available" } else { "missing" },
+                            match_status: Some(episode.match_status),
+                            thumb_url: thumb,
+                            playable,
+                            files: file_items,
+                            added_at: Some(episode.added_at),
+                        }
+                    }
+                    None => {
+                        let planned = planned.cloned().unwrap_or_default();
+                        let has_thumb = planned.has_thumb;
+                        let unaired =
+                            planned.air_date.is_empty() || planned.air_date.as_str() > today;
+                        SeriesEpisodeItem {
+                            id: None,
+                            season_id: owned.map(|s| s.id.clone()),
+                            series_id: id.clone(),
+                            season_number: number,
+                            number: *episode_number,
+                            absolute_number: planned.absolute_number,
+                            title: planned.title,
+                            overview: planned.overview,
+                            air_date: planned.air_date,
+                            runtime_s: planned.runtime_s,
+                            availability: if unaired { "unaired" } else { "missing" },
+                            match_status: None,
+                            thumb_url: if has_thumb {
+                                guide_thumb_url(&id, number, *episode_number)
+                            } else {
+                                String::new()
+                            },
+                            playable: false,
+                            files: Vec::new(),
+                            added_at: None,
+                        }
+                    }
+                };
+                if only.is_none_or(|n| n == number) {
+                    items.push(item);
+                }
+            }
+            let title = match (owned, listed) {
+                (_, Some(l)) if !l.title.is_empty() => l.title.clone(),
+                (Some(s), _) if !s.title.is_empty() => s.title.clone(),
+                _ => format!("Season {number}"),
+            };
+            let poster = match owned {
+                Some(season) => {
+                    self.image_url(
+                        &mut db,
+                        OWNER_SEASON,
+                        &season.id,
+                        IMAGE_POSTER,
+                        &season_poster_url(&season.id),
+                    )
+                    .await?
+                }
+                None => String::new(),
+            };
+            seasons_out.push(SeriesSeasonItem {
+                id: owned.map(|s| s.id.clone()),
+                number,
+                title,
+                overview: listed
+                    .map(|l| l.overview.clone())
+                    .filter(|o| !o.is_empty())
+                    .or_else(|| owned.map(|s| s.overview.clone()))
+                    .unwrap_or_default(),
+                air_date: listed
+                    .map(|l| l.air_date.clone())
+                    .filter(|d| !d.is_empty())
+                    .or_else(|| owned.map(|s| s.air_date.clone()))
+                    .unwrap_or_default(),
+                poster_url: poster,
+                episode_count: episode_numbers.len() as i64,
+                available_count: available,
             });
         }
-        api::write_conditional_json(&request, &EpisodeListResponse { items })
+        api::write_conditional_json(
+            &request,
+            &SeriesEpisodesResponse {
+                seasons: seasons_out,
+                items,
+            },
+        )
     }
 
     /// GET `/api/v1/episodes/{id}`.
@@ -789,9 +942,46 @@ impl Handler {
         let id = path_param(&request, "id");
         self.guard_owner(None, user.as_ref(), owner_kind, &id, "image not found")
             .await?;
+        self.serve_image_of(request, owner_kind, &id, image_kind)
+            .await
+    }
+
+    /// GET `/images/series/{id}/episodes/{season}/{number}/thumb`: the
+    /// thumbnail of an episode the provider lists, which the library may not
+    /// hold.
+    pub async fn serve_guide_thumb(&self, request: Request) -> R<Response> {
+        let user = identity::user_from(request.extensions()).cloned();
+        let id = path_param(&request, "id");
+        let (Ok(season), Ok(number)) = (
+            path_param(&request, "season").parse::<i64>(),
+            path_param(&request, "number").parse::<i64>(),
+        ) else {
+            return Err(not_found("image not found"));
+        };
+        self.guard_owner(None, user.as_ref(), OWNER_SERIES, &id, "image not found")
+            .await?;
+        let row = self
+            .store
+            .guide_episode_id(&id, season, number)
+            .await
+            .map_err(Failure::internal)?;
+        let Some(row) = row else {
+            return Err(not_found("image not found"));
+        };
+        self.serve_image_of(request, OWNER_METADATA, &row, IMAGE_THUMB)
+            .await
+    }
+
+    async fn serve_image_of(
+        &self,
+        request: Request,
+        owner_kind: &'static str,
+        id: &str,
+        image_kind: &'static str,
+    ) -> R<Response> {
         let images = self
             .store
-            .list_images(owner_kind, &id)
+            .list_images(owner_kind, id)
             .await
             .map_err(Failure::internal)?;
         let Some(image) = images.iter().find(|i| i.kind == image_kind) else {
@@ -1368,10 +1558,13 @@ struct SeriesJson {
 }
 
 #[derive(Serialize)]
-struct EpisodeListItem {
-    id: String,
-    season_id: String,
+struct SeriesEpisodeItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    season_id: Option<String>,
     series_id: String,
+    season_number: i64,
     number: i64,
     #[serde(skip_serializing_if = "is_zero")]
     absolute_number: i64,
@@ -1382,17 +1575,37 @@ struct EpisodeListItem {
     air_date: String,
     #[serde(skip_serializing_if = "is_zero")]
     runtime_s: i64,
-    match_status: String,
+    availability: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    match_status: Option<String>,
     #[serde(skip_serializing_if = "String::is_empty")]
     thumb_url: String,
     playable: bool,
     files: Vec<FileJson>,
-    added_at: Timestamp,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    added_at: Option<Timestamp>,
 }
 
 #[derive(Serialize)]
-struct EpisodeListResponse {
-    items: Vec<EpisodeListItem>,
+struct SeriesSeasonItem {
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<String>,
+    number: i64,
+    title: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    overview: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    air_date: String,
+    #[serde(skip_serializing_if = "String::is_empty")]
+    poster_url: String,
+    episode_count: i64,
+    available_count: i64,
+}
+
+#[derive(Serialize)]
+struct SeriesEpisodesResponse {
+    seasons: Vec<SeriesSeasonItem>,
+    items: Vec<SeriesEpisodeItem>,
 }
 
 #[derive(Serialize)]
@@ -1537,6 +1750,10 @@ fn series_logo_url(id: &str) -> String {
 
 fn season_poster_url(id: &str) -> String {
     format!("/images/seasons/{id}/poster")
+}
+
+fn guide_thumb_url(series_id: &str, season: i64, number: i64) -> String {
+    format!("/images/series/{series_id}/episodes/{season}/{number}/thumb")
 }
 
 fn episode_thumb_url(id: &str) -> String {

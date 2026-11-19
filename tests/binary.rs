@@ -84,34 +84,14 @@ fn post(url: &str, body: &str) -> Option<(u16, Vec<u8>)> {
 fn binary() {
     let bin = env!("CARGO_BIN_EXE_moss");
 
-    // It refuses to start without a signing key.
-    let dir = tempfile::tempdir().expect("temp dir");
-    let output = Command::new(bin)
-        .env_clear()
-        .env("MOSS_DATA_DIR", dir.path())
-        .env("PATH", std::env::var("PATH").unwrap_or_default())
-        .output()
-        .expect("run");
-    assert!(
-        !output.status.success(),
-        "exited with success, want a non-zero exit"
-    );
-    let stderr = String::from_utf8_lossy(&output.stderr);
-    assert!(
-        stderr.contains("MOSS_SIGNING_KEY"),
-        "the error does not name the missing setting:\n{stderr}"
-    );
-
-    // It serves and shuts down cleanly.
+    // It serves and shuts down cleanly, with no signing key set.
     let addr = free_addr();
     let root = tempfile::tempdir().expect("library dir");
     let data_dir = tempfile::tempdir().expect("data dir");
     let mut child = Command::new(bin)
         .env_clear()
-        .env("MOSS_HTTP_ADDR", &addr)
-        .env("MOSS_DATA_DIR", data_dir.path())
-        .env("MOSS_SIGNING_KEY", "k")
-        .env("MOSS_SETUP_CODE", "binary-test-setup")
+        .env("KOWNIP_SERVER_HTTP_ADDR", &addr)
+        .env("KOWNIP_SERVER_DATA_DIR", data_dir.path())
         .env("PATH", std::env::var("PATH").unwrap_or_default())
         .stdout(Stdio::null())
         .stderr(Stdio::piped())
@@ -123,7 +103,8 @@ fn binary() {
         matches!(get(&format!("{base}/healthz")), Some((200, _)))
     });
 
-    let setup = r#"{"setup_code":"binary-test-setup","username":"admin","display_name":"Binary test","password":"correct horse battery"}"#;
+    let setup =
+        r#"{"username":"admin","display_name":"Binary test","password":"correct horse battery"}"#;
     let (status, body) = post(&format!("{base}/api/v1/auth/setup"), setup).expect("setup");
     assert_eq!(status, 200, "setup: {}", String::from_utf8_lossy(&body));
     let session: serde_json::Value = serde_json::from_slice(&body).expect("setup json");

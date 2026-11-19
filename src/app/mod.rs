@@ -28,6 +28,7 @@ use crate::platform::config::{self, Config, SettingValue};
 use crate::platform::db::{self, Db};
 use crate::platform::logging::{self, Level};
 use crate::platform::metrics::Registry;
+use crate::platform::secrets::Secret;
 use crate::platform::tasks::{self, Scheduler};
 use crate::playback::{activity, admission, mediabytes, progress, selection, sessions, signedlink};
 use crate::scan;
@@ -177,6 +178,8 @@ pub struct App {
     pub metadata: Arc<metadata::Tasks>,
     /// Rebuilds the search index as a job.
     pub reindex: Arc<search::tasks::Starter>,
+    /// When the server timers last ran and run next.
+    pub schedules: Arc<crate::admin::schedules::Registry>,
     /// Issues and checks the `/video/` links.
     pub signer: Arc<signedlink::Signer>,
     /// The watch-progress store.
@@ -201,8 +204,9 @@ pub struct App {
     pub transcode_limit: Arc<admission::Limiter>,
     /// The live settings.
     pub settings: Arc<Settings>,
-    /// The metadata sources this build knows.
-    pub metadata_providers: Vec<MetadataProviderInfo>,
+    /// The metadata sources this build knows, read each time so a key saved
+    /// in the settings shows at once.
+    pub metadata_providers: Arc<dyn Fn() -> Vec<MetadataProviderInfo> + Send + Sync>,
     /// When this app was built.
     pub started_at: Timestamp,
     /// The scheduler settings changed live.
@@ -211,7 +215,7 @@ pub struct App {
     pub log_handle: Arc<dyn logging::Handle>,
     /// Whether this app built the engine, and so closes it.
     pub owns_engine: bool,
-    /// The live server name (`MOSS_SERVER_NAME`).
+    /// The live server name (`KOWNIP_SERVER_NAME`).
     server_name: Arc<Live<String>>,
     /// The live new-library scan interval, in seconds.
     library_scan_interval: Arc<AtomicI64>,
@@ -235,10 +239,10 @@ pub struct App {
     closed: Mutex<bool>,
 }
 
-/// The version clients show. Release builds set `MOSS_BUILD_VERSION`; without
+/// The version clients show. Release builds set `KOWNIP_BUILD_VERSION`; without
 /// it the answer is `dev`.
 pub fn build_version() -> String {
-    match option_env!("MOSS_BUILD_VERSION") {
+    match option_env!("KOWNIP_BUILD_VERSION") {
         Some(version) if !version.is_empty() => version.to_string(),
         _ => "dev".to_string(),
     }
@@ -247,9 +251,10 @@ pub fn build_version() -> String {
 impl App {
     /// Creates the data directory, opens the database, applies migrations and
     /// wires every service. It validates `cfg`, so callers need not.
-    pub async fn new(cfg: Config, deps: Deps) -> Result<Arc<App>> {
+    pub async fn new(mut cfg: Config, deps: Deps) -> Result<Arc<App>> {
         // 1. validate the configuration.
         cfg.validate()?;
+        cfg.default_settings_file();
         // 2. the data directory.
         std::fs::create_dir_all(&cfg.data_dir).map_err(|e| format!("app: data dir: {e}"))?;
 
@@ -269,8 +274,27 @@ impl App {
 
         // 5. stored settings beat the environment; keep the environment layer
         // for the settings service to report and fall back to.
-        let settings_store = settings::store::Store::new(database.clone());
-        let stored_rows = match settings_store.all().await {
+        let settings_file = match settings::file::FileStore::open(&cfg.settings_file) {
+            Ok(file) => Arc::new(file),
+            Err(e) => {
+                database.close().await;
+                return Err(e.message().to_string().into());
+            }
+        };
+        let settings_db = settings::store::Store::new(database.clone());
+        let imported =
+            match settings::file::import_database_rows(&settings_file, &settings_db).await {
+                Ok(imported) => imported,
+                Err(e) => {
+                    database.close().await;
+                    return Err(e.message().to_string().into());
+                }
+            };
+        let settings_store = Arc::new(settings::file::Split::new(
+            settings_file,
+            Arc::new(settings_db),
+        ));
+        let stored_rows = match settings::service::Stored::all(&*settings_store).await {
             Ok(stored) => stored,
             Err(e) => {
                 database.close().await;
@@ -283,6 +307,18 @@ impl App {
             .log
             .clone()
             .unwrap_or_else(|| Arc::new(TracingLog) as Arc<dyn Log>);
+        if !imported.moved.is_empty() {
+            log.info(
+                "settings: moved the stored settings into the settings file",
+                &[("count", imported.moved.len().to_string())],
+            );
+        }
+        for (key, reason) in &imported.dropped {
+            log.warn(
+                "settings: dropped a stored setting",
+                &[("key", key.clone()), ("reason", reason.clone())],
+            );
+        }
         let ignored_work_dir = match ignore_unusable_work_dir(&log, &catalog, &mut stored).await {
             Ok(ignored) => ignored,
             Err(e) => {
@@ -493,12 +529,46 @@ impl App {
                 )
             }
         };
-        let providers: Vec<Arc<dyn metadata::Provider>> =
-            vec![Arc::clone(&provider) as Arc<dyn metadata::Provider>];
-        let provider_infos = vec![MetadataProviderInfo {
-            name: provider.name().to_string(),
-            configured: cfg.tmdb_api_key.is_set(),
-        }];
+        // The TVDB client always exists; it answers "not configured" until a
+        // key is set, so a key saved in the admin settings applies live.
+        let tvdb_client = match metadata::tvdb::Client::new(metadata::tvdb::Config {
+            api_key: cfg.tvdb_api_key.clone(),
+            base_url: cfg.tvdb_base_url.clone(),
+            language: cfg.metadata_language.clone(),
+            region: cfg.metadata_country.clone(),
+        }) {
+            Ok(client) => Arc::new(client),
+            Err(e) => {
+                return Err(
+                    fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
+                )
+            }
+        };
+        // Both providers are always registered; the routing decides which
+        // answers for movies and for series, and follows the setting live.
+        let providers: Vec<Arc<dyn metadata::Provider>> = vec![
+            Arc::clone(&provider) as Arc<dyn metadata::Provider>,
+            Arc::clone(&tvdb_client) as Arc<dyn metadata::Provider>,
+        ];
+        let routing = metadata::Routing::new(
+            metadata::Choice::parse(&cfg.metadata_provider).unwrap_or_default(),
+        );
+        let provider_infos: Arc<dyn Fn() -> Vec<MetadataProviderInfo> + Send + Sync> = {
+            let tmdb = Arc::clone(&provider);
+            let tvdb = Arc::clone(&tvdb_client);
+            Arc::new(move || {
+                vec![
+                    MetadataProviderInfo {
+                        name: tmdb.name().to_string(),
+                        configured: tmdb.is_configured(),
+                    },
+                    MetadataProviderInfo {
+                        name: "tvdb".to_string(),
+                        configured: tvdb.is_configured(),
+                    },
+                ]
+            })
+        };
 
         // 19. the metadata service.
         let service = match metadata::Service::new(
@@ -509,7 +579,13 @@ impl App {
                 ..metadata::ServiceConfig::default()
             },
         ) {
-            Ok(service) => Arc::new(service),
+            Ok(service) => Arc::new(
+                service
+                    .with_routing(Arc::clone(&routing))
+                    .with_guide_provider(
+                        Arc::clone(&tvdb_client) as Arc<dyn metadata::GuideProvider>
+                    ),
+            ),
             Err(e) => {
                 return Err(
                     fail_engine(e.to_string(), &engine, owns_engine, &recorder, &database).await,
@@ -575,6 +651,29 @@ impl App {
         // goroutine runs it while `app.New` is still constructing the server,
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
+        let schedules = Arc::new(crate::admin::schedules::Registry::new());
+        schedules.register(
+            "metadata.changes",
+            "Metadata changes feed",
+            metadata::DEFAULT_TICK,
+            true,
+        );
+        schedules.register(
+            "metadata.sweep",
+            "Stored title data sweep",
+            Duration(crate::timestamp::DAY.0),
+            false,
+        );
+        schedules.register(
+            "tasks.prune",
+            "Job history prune",
+            tasks::Scheduler::PRUNE_EVERY,
+            false,
+        );
+        {
+            let schedules = Arc::clone(&schedules);
+            metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
+        }
         let timed = Arc::clone(&metadata_tasks);
         timed.start_changes_now().await;
         let timers_token = CancellationToken::new();
@@ -596,9 +695,14 @@ impl App {
         let prune_scheduler = Arc::clone(&scheduler);
         let prune_live = Arc::clone(&task_live);
         let prune_run_token = prune_token.clone();
+        let prune_schedules = Arc::clone(&schedules);
         let prune = tokio::spawn(async move {
             prune_scheduler
-                .run_prune(prune_run_token, move || prune_live.prune_policy())
+                .run_prune(prune_run_token, move || {
+                    // The policy is read at the start of every pass.
+                    prune_schedules.ran("tasks.prune");
+                    prune_live.prune_policy()
+                })
                 .await;
         });
 
@@ -614,7 +718,7 @@ impl App {
         .start(CancellationToken::new());
 
         // 24. the signer.
-        let signer = match signedlink::Signer::new(&cfg.signing_key) {
+        let signer = match signedlink::Signer::new(&generate_signing_key()) {
             Ok(signer) => Arc::new(signer),
             Err(e) => {
                 return Err(fail_engine(
@@ -635,13 +739,20 @@ impl App {
         }));
         let online = {
             let policy = Arc::clone(&search_policy);
-            let adapter: Arc<dyn search::online::OnlineProvider> = Arc::new(
-                OnlineProviderAdapter::new(Arc::clone(&provider) as Arc<dyn metadata::Provider>),
-            );
+            let adapters: Vec<Arc<dyn search::online::OnlineProvider>> = [
+                Arc::clone(&provider) as Arc<dyn metadata::Provider>,
+                Arc::clone(&tvdb_client) as Arc<dyn metadata::Provider>,
+            ]
+            .into_iter()
+            .map(|p| {
+                Arc::new(OnlineProviderAdapter::new(p, Arc::clone(&routing)))
+                    as Arc<dyn search::online::OnlineProvider>
+            })
+            .collect();
             Arc::new(search::online::Online::new(
                 Arc::clone(&search_index),
                 Arc::clone(&store) as Arc<dyn search::online::OnlineStore>,
-                vec![adapter],
+                adapters,
                 Some(Box::new(move || policy.load().as_ref().clone())),
             ))
         };
@@ -652,9 +763,14 @@ impl App {
         // 27. the metadata max age and the title sweep.
         let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
         let sweep_token = CancellationToken::new();
+        schedules.planned(
+            "metadata.sweep",
+            Timestamp::now().add(Duration(crate::timestamp::MINUTE.0)),
+        );
         let sweep = start_title_sweep(
             Arc::clone(&service),
             Arc::clone(&metadata_max_age),
+            Arc::clone(&schedules),
             sweep_token.clone(),
         );
 
@@ -690,13 +806,24 @@ impl App {
             server_name: Arc::clone(&server_name),
             library_scan_interval: Arc::clone(&library_scan_interval),
             engine: Arc::clone(&engine),
+            tmdb: Arc::clone(&provider),
+            tvdb: Arc::clone(&tvdb_client),
+            routing: Arc::clone(&routing),
         });
         let settings_service = Arc::new(Settings::new(
             env_cfg,
-            Arc::new(settings::store::Store::new(database.clone())),
+            settings_store,
             Some(applier),
             settings::service::Options {
                 running_work_dir: cfg.transcode_work_dir.clone(),
+                running: config::settings()
+                    .into_iter()
+                    .filter(|s| s.startup)
+                    .map(|s| {
+                        let text = s.format(&config::config_value(&cfg, &s.key));
+                        (s.key, text)
+                    })
+                    .collect(),
                 ignored_work_dir: ignored_work_dir.unwrap_or_default(),
                 libraries: Some(Arc::new(LibraryRootsSource {
                     store: Arc::clone(&store),
@@ -719,6 +846,7 @@ impl App {
             scanner,
             metadata: metadata_tasks,
             reindex,
+            schedules,
             tasks: scheduler,
             signer,
             progress: Arc::new(progress::Store::new(progress_store_db, None)),
@@ -898,11 +1026,15 @@ impl LibraryRoots for LibraryRootsSource {
 /// Adapts a metadata provider to online search, as Go's `onlineProvider` did.
 struct OnlineProviderAdapter {
     provider: Arc<dyn metadata::Provider>,
+    routing: Arc<metadata::Routing>,
 }
 
 impl OnlineProviderAdapter {
-    fn new(provider: Arc<dyn metadata::Provider>) -> OnlineProviderAdapter {
-        OnlineProviderAdapter { provider }
+    fn new(
+        provider: Arc<dyn metadata::Provider>,
+        routing: Arc<metadata::Routing>,
+    ) -> OnlineProviderAdapter {
+        OnlineProviderAdapter { provider, routing }
     }
 }
 
@@ -910,6 +1042,15 @@ impl OnlineProviderAdapter {
 impl search::online::OnlineProvider for OnlineProviderAdapter {
     fn name(&self) -> &str {
         self.provider.name()
+    }
+
+    fn serves(&self, kind: &str) -> bool {
+        let kind = if kind == crate::search::KIND_SERIES {
+            metadata::Kind::Series
+        } else {
+            metadata::Kind::Movie
+        };
+        self.routing.serves(self.provider.name(), kind)
     }
 
     async fn search(
@@ -980,9 +1121,26 @@ struct SettingsApplier {
     server_name: Arc<Live<String>>,
     library_scan_interval: Arc<AtomicI64>,
     engine: Arc<dyn vodengine::Engine>,
+    tmdb: Arc<tmdb::Client>,
+    tvdb: Arc<metadata::tvdb::Client>,
+    routing: Arc<metadata::Routing>,
 }
 
 impl Applier for SettingsApplier {
+    fn set_metadata_provider(&self, choice: &str) {
+        if let Some(choice) = metadata::Choice::parse(choice) {
+            self.routing.set(choice);
+        }
+    }
+
+    fn set_metadata_secret(&self, key: &str, secret: &Secret) {
+        match key {
+            "KOWNIP_METADATA_TMDB_API_KEY" => self.tmdb.set_api_key(secret.clone()),
+            "KOWNIP_METADATA_TVDB_API_KEY" => self.tvdb.set_api_key(secret.clone()),
+            _ => {}
+        }
+    }
+
     fn set_log_level(&self, level: Level) {
         self.level.set_level(level);
     }
@@ -1007,21 +1165,21 @@ impl Applier for SettingsApplier {
 
     fn set_playback_setting(&self, key: &str, value: &SettingValue) {
         match key {
-            "MOSS_RESUME_MIN_PERCENT" => self.thresholds.set_min(value.integer()),
-            "MOSS_RESUME_MAX_PERCENT" => self.thresholds.set_max(value.integer()),
+            "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT" => self.thresholds.set_min(value.integer()),
+            "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT" => self.thresholds.set_max(value.integer()),
             _ => {
                 let mut defaults = self.defaults.get();
                 match key {
-                    "MOSS_SUBTITLE_DEFAULT_LANGUAGE" => {
+                    "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE" => {
                         defaults.subtitle_language = value.text().to_string()
                     }
-                    "MOSS_SUBTITLE_DEFAULT_MODE" => {
+                    "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE" => {
                         defaults.subtitle_mode = value.text().to_string()
                     }
-                    "MOSS_AUDIO_DEFAULT_LANGUAGE" => {
+                    "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE" => {
                         defaults.audio_language = value.text().to_string()
                     }
-                    "MOSS_AUDIO_USE_DEFAULT_TRACK" => {
+                    "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK" => {
                         defaults.audio_no_default_track = value.text() != "true"
                     }
                     _ => return,
@@ -1033,8 +1191,8 @@ impl Applier for SettingsApplier {
 
     fn set_server_setting(&self, key: &str, value: &SettingValue) {
         match key {
-            "MOSS_SERVER_NAME" => self.server_name.store(value.text().to_string()),
-            "MOSS_LIBRARY_SCAN_INTERVAL" => self.library_scan_interval.store(
+            "KOWNIP_SERVER_NAME" => self.server_name.store(value.text().to_string()),
+            "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL" => self.library_scan_interval.store(
                 config::scan_interval_seconds(value.text()),
                 Ordering::Relaxed,
             ),
@@ -1048,23 +1206,23 @@ impl Applier for SettingsApplier {
 
     fn set_search_setting(&self, key: &str, value: &SettingValue) {
         match key {
-            "MOSS_SEARCH_ONLINE_FOR_USERS" | "MOSS_SEARCH_ONLINE_PER_MINUTE" => {
+            "KOWNIP_SEARCH_ONLINE_FOR_USERS" | "KOWNIP_SEARCH_ONLINE_PER_MINUTE" => {
                 let mut policy = self.policy.load().as_ref().clone();
-                if key == "MOSS_SEARCH_ONLINE_FOR_USERS" {
+                if key == "KOWNIP_SEARCH_ONLINE_FOR_USERS" {
                     policy.users_allowed = value.text() == "true";
                 } else {
                     policy.per_minute = value.integer();
                 }
                 self.policy.store(policy);
             }
-            "MOSS_SEARCH_METADATA_MAX_AGE" => {
+            "KOWNIP_SEARCH_METADATA_MAX_AGE" => {
                 if let Ok(d) = Duration::parse(value.text()) {
                     self.max_age.store(d.nanos(), Ordering::Relaxed);
                 }
             }
-            "MOSS_SEARCH_ALIAS_LANGUAGES" | "MOSS_SEARCH_ALIAS_COUNTRIES" => {
+            "KOWNIP_SEARCH_ALIAS_LANGUAGES" | "KOWNIP_SEARCH_ALIAS_COUNTRIES" => {
                 let (mut languages, mut countries) = self.search.alias_filter();
-                if key == "MOSS_SEARCH_ALIAS_LANGUAGES" {
+                if key == "KOWNIP_SEARCH_ALIAS_LANGUAGES" {
                     languages = split_list(value.text());
                 } else {
                     countries = split_list(value.text());
@@ -1121,7 +1279,7 @@ async fn ignore_unusable_work_dir(
     store: &Store,
     stored: &mut HashMap<String, String>,
 ) -> Result<Option<String>> {
-    const KEY: &str = "MOSS_TRANSCODE_WORK_DIR";
+    const KEY: &str = "KOWNIP_TRANSCODE_WORK_DIR";
     let Some(raw) = stored.get(KEY).cloned() else {
         return Ok(None);
     };
@@ -1152,7 +1310,7 @@ async fn ignore_unusable_work_dir(
 /// The second value is set when the engine came up with transcoding off
 /// because the ffmpeg moss found on PATH cannot run vod transcoding (a missing
 /// decoder, no libzimg, too old); it holds vod's reason. An ffmpeg the admin
-/// named with MOSS_FFMPEG_PATH is never second-guessed: if vod rejects it,
+/// named with KOWNIP_TRANSCODE_FFMPEG_PATH is never second-guessed: if vod rejects it,
 /// that is the error. Hardware that is missing needs no such step, because
 /// vod's own probe and policy already send those streams to software.
 fn new_vod_engine(
@@ -1223,6 +1381,7 @@ async fn fail_engine(
 fn start_title_sweep(
     service: Arc<metadata::Service>,
     max_age: Arc<AtomicI64>,
+    schedules: Arc<crate::admin::schedules::Registry>,
     token: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -1234,7 +1393,9 @@ fn start_title_sweep(
             }
             wait = Duration(crate::timestamp::DAY.0);
             let age = Duration(max_age.load(Ordering::Relaxed));
-            match service.sweep_titles(age, &token).await {
+            let swept = service.sweep_titles(age, &token).await;
+            schedules.ran("metadata.sweep");
+            match swept {
                 Ok(result) => {
                     if result.refreshed + result.deleted + result.failed > 0 {
                         tracing::info!(
@@ -1253,4 +1414,12 @@ fn start_title_sweep(
             }
         }
     })
+}
+
+/// A signing key for this run: 32 random bytes in hex. It is kept nowhere, so
+/// links issued before a restart stop verifying.
+fn generate_signing_key() -> Secret {
+    let mut key = [0u8; 32];
+    getrandom::getrandom(&mut key).expect("system random source");
+    Secret::new(hex::encode(key))
 }

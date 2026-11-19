@@ -658,3 +658,41 @@ async fn title_metadata_upsert_keeps_detailed_rows() {
     assert_eq!(got.aliases.len(), 1);
     assert_eq!(got.aliases[0].language, "de");
 }
+
+#[tokio::test]
+async fn wanted_title_survives_the_sweep() {
+    let (store, _db) = store().await;
+    let mut kept = TitleMetadata {
+        kind: TITLE_SERIES.to_string(),
+        provider: "tmdb".to_string(),
+        provider_id: "1".to_string(),
+        title: "Wanted".to_string(),
+        detailed: true,
+        ..TitleMetadata::default()
+    };
+    store
+        .upsert_title_metadata(&mut kept)
+        .await
+        .expect("upsert");
+    let mut dropped = TitleMetadata {
+        provider_id: "2".to_string(),
+        title: "Unwanted".to_string(),
+        ..kept.clone()
+    };
+    dropped.id = String::new();
+    store
+        .upsert_title_metadata(&mut dropped)
+        .await
+        .expect("upsert");
+    store
+        .set_title_wanted(&kept.id, true)
+        .await
+        .expect("wanted");
+    let deleted = store
+        .delete_title_metadata(&[kept.id.clone(), dropped.id.clone()])
+        .await
+        .expect("delete");
+    assert_eq!(deleted.deleted, 1);
+    store.get_title_metadata(&kept.id).await.expect("kept");
+    assert!(store.get_title_metadata(&dropped.id).await.is_err());
+}

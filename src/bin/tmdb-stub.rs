@@ -1,8 +1,8 @@
 //! Command tmdb-stub serves a stand-in for the TMDB API from a small built-in
 //! catalogue, so a local moss can match titles and run online search without
-//! the real API. Point moss at it with `MOSS_TMDB_BASE_URL=<printed URL>/3` (as
+//! the real API. Point moss at it with `KOWNIP_METADATA_TMDB_BASE_URL=<printed URL>/3` (as
 //! with the real API, the base URL ends in `/3`) and any non-empty
-//! `MOSS_TMDB_API_KEY`.
+//! `KOWNIP_METADATA_TMDB_API_KEY`.
 
 use std::net::SocketAddr;
 use std::process::ExitCode;
@@ -51,7 +51,7 @@ async fn main() -> ExitCode {
         }
     };
     println!("tmdb-stub: serving on http://{addr}");
-    println!("tmdb-stub: MOSS_TMDB_BASE_URL=http://{addr}/3");
+    println!("tmdb-stub: KOWNIP_METADATA_TMDB_BASE_URL=http://{addr}/3");
     match moss::mock::tmdb::serve(listener, Vec::new()).await {
         Ok(()) => ExitCode::SUCCESS,
         Err(e) => {

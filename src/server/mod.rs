@@ -29,7 +29,11 @@ use crate::timestamp::Timestamp;
 
 /// `info.version` of `api/openapi.yaml`, the contract this binary serves. The
 /// spec test fails when the two drift apart.
-pub const SPEC_VERSION: &str = "0.35.0";
+pub const SPEC_VERSION: &str = "0.39.0";
+
+/// The metadata sources and whether each is configured, read on every
+/// dashboard request.
+pub type MetadataProvidersFn = Arc<dyn Fn() -> Vec<(String, bool)> + Send + Sync>;
 
 /// What a server needs from the rest of the program.
 #[derive(Clone)]
@@ -67,11 +71,11 @@ pub struct Deps {
     pub video: Option<Arc<crate::server::video::VideoMount>>,
     /// The access service, used to scope what a user may see.
     pub access: Option<Arc<crate::accounts::access::Service>>,
-    /// `MOSS_DATA_DIR`.
+    /// `KOWNIP_SERVER_DATA_DIR`.
     pub data_dir: String,
-    /// `MOSS_WEB_DIR`; empty serves no web app.
+    /// `KOWNIP_SERVER_WEB_DIR`; empty serves no web app.
     pub web_dir: String,
-    /// `MOSS_SERVER_NAME`; empty for none. Read per request, so a settings
+    /// `KOWNIP_SERVER_NAME`; empty for none. Read per request, so a settings
     /// change shows at once.
     pub server_name: Arc<dyn Fn() -> String + Send + Sync>,
     /// The build version clients show.
@@ -80,7 +84,7 @@ pub struct Deps {
     pub started_at: Timestamp,
     /// The metadata sources this build registers and whether each is
     /// configured, for the dashboard.
-    pub metadata_providers: Vec<(String, bool)>,
+    pub metadata_providers: MetadataProvidersFn,
     /// The metrics registry `/metrics` renders.
     pub metrics: Arc<Registry>,
     /// The dashboard's process memory figures; `None` reports none.
@@ -92,6 +96,12 @@ pub struct Deps {
     pub metrics_history: Option<Arc<crate::admin::metricshistory::Ring>>,
     /// Mounts the admin file browser at `GET /api/v1/admin/fs`.
     pub fs: bool,
+    /// The server timers and the library lister; when set, the schedules
+    /// route is served.
+    pub schedules: Option<(
+        Arc<crate::admin::schedules::Registry>,
+        Arc<dyn crate::scan::LibraryLister>,
+    )>,
     /// The hardware section's source; when set, the hardware route is served.
     pub hardware_source: Option<Arc<dyn crate::admin::hardware::Source>>,
     /// The streams section's sessions; when set, the streams route is served
@@ -418,6 +428,9 @@ impl Server {
         if deps.fs {
             crate::admin::fs::http::Handler::new().routes(&mut mux);
         }
+        if let Some((registry, libraries)) = deps.schedules.clone() {
+            crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
+        }
         if let Some(source) = deps.hardware_source.clone() {
             crate::admin::hardware::Handler::new(source).routes(&mut mux);
         }
@@ -449,7 +462,7 @@ impl Server {
         }
 
         // The built web app at /app/, with the redirects into it. Nothing is
-        // registered without MOSS_WEB_DIR.
+        // registered without KOWNIP_SERVER_WEB_DIR.
         webapp::mount(&mut mux, &deps.web_dir);
 
         // Anything else under /api/ is a JSON 404, never an HTML page.
@@ -596,16 +609,8 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         })
         .collect();
 
-    let search = Arc::new(
-        crate::search::Handler::new(Arc::clone(&app.search))
-            .with_access(Some(Arc::clone(&access)))
-            .with_titles(Arc::clone(&app.store) as Arc<dyn crate::search::Titles>)
-            .with_online(Arc::clone(&app.online))
-            .with_settings(user_settings),
-    );
-
-    // The admin search: the settings and pages registries, files, accounts
-    // and jobs.
+    // The server settings registry as search entries: the admin search and an
+    // administrator's app search use it.
     let admin_settings: Vec<registry::Entry> = crate::platform::config::settings::settings()
         .into_iter()
         .map(|s| registry::Entry {
@@ -616,6 +621,17 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             page: s.page,
         })
         .collect();
+    let search = Arc::new(
+        crate::search::Handler::new(Arc::clone(&app.search))
+            .with_access(Some(Arc::clone(&access)))
+            .with_titles(Arc::clone(&app.store) as Arc<dyn crate::search::Titles>)
+            .with_online(Arc::clone(&app.online))
+            .with_settings(user_settings)
+            .with_admin_settings(admin_settings.clone()),
+    );
+
+    // The admin search: the settings and pages registries, files, accounts
+    // and jobs.
     let admin_search = {
         let store = Arc::clone(&app.store);
         let users = Arc::clone(&app.users);
@@ -777,19 +793,15 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         crate::server::playback::SessionViews::new(Arc::clone(&app.sessions), names),
     );
 
-    // The sign-in service, which announces the setup code once at startup.
+    // The sign-in service.
     let auth_service = Arc::new(auth::Service::new(
         Arc::clone(&app.users),
         auth::Config::new(
             app.config.auth_session_ttl,
             app.config.auth_session_max_age,
             app.config.cookie_secure,
-            app.config.setup_code.reveal(),
         ),
     ));
-    if let Err(e) = auth_service.announce_setup().await {
-        tracing::error!(error = %e, "auth: setup code");
-    }
 
     let server_name = {
         let app = Arc::clone(app);
@@ -829,16 +841,24 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         server_name,
         version: crate::app::build_version(),
         started_at: app.started_at,
-        metadata_providers: app
-            .metadata_providers
-            .iter()
-            .map(|p| (p.name.clone(), p.configured))
-            .collect(),
+        metadata_providers: {
+            let providers = Arc::clone(&app.metadata_providers);
+            Arc::new(move || {
+                providers()
+                    .into_iter()
+                    .map(|p| (p.name, p.configured))
+                    .collect()
+            })
+        },
         metrics: Arc::clone(&app.metrics),
         memory: Some(Arc::clone(&app.memory)),
         settings: Some(Arc::clone(&app.settings)),
         metrics_history: Some(Arc::clone(&app.history)),
         fs: true,
+        schedules: Some((
+            Arc::clone(&app.schedules),
+            Arc::clone(&app.store) as Arc<dyn crate::scan::LibraryLister>,
+        )),
         hardware_source: Some(Arc::new(EngineHardware {
             engine: Arc::clone(&app.engine),
         })),
@@ -1133,7 +1153,6 @@ struct PasswordRequest {
 
 #[derive(Deserialize)]
 struct SetupRequest {
-    setup_code: String,
     username: String,
     display_name: String,
     password: String,
@@ -1388,12 +1407,9 @@ fn dashboard_sources(
 
     let providers = deps.metadata_providers.clone();
     let metadata_providers: Option<dashboard::http::ProvidersFn> = Some(Arc::new(move || {
-        Ok(providers
-            .iter()
-            .map(|(name, configured)| dashboard::MetadataProvider {
-                name: name.clone(),
-                configured: *configured,
-            })
+        Ok(providers()
+            .into_iter()
+            .map(|(name, configured)| dashboard::MetadataProvider { name, configured })
             .collect())
     }));
 
@@ -1440,12 +1456,7 @@ async fn setup(service: &auth::Service, request: Request) -> Response {
         Err(failure) => return api::write_error(failure),
     };
     match service
-        .setup(
-            &body.setup_code,
-            &body.username,
-            &body.display_name,
-            &body.password,
-        )
+        .setup(&body.username, &body.display_name, &body.password)
         .await
     {
         Ok(result) => {
@@ -1461,14 +1472,6 @@ async fn setup(service: &auth::Service, request: Request) -> Response {
         }
         Err(auth::Error::AlreadySetUp) => api::write_error(
             api::conflict("already_set_up", "an administrator already exists").into(),
-        ),
-        Err(auth::Error::InvalidSetupCode) => api::write_error(
-            api::error(
-                StatusCode::FORBIDDEN,
-                "invalid_setup_code",
-                "the setup code is wrong",
-            )
-            .into(),
         ),
         Err(auth::Error::Users(e @ users::Error::InvalidUsername(_))) => {
             api::write_error(api::bad_request("invalid_username", e.to_string()).into())

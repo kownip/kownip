@@ -32,7 +32,6 @@ fn test_config(dir: &std::path::Path) -> Config {
         db_driver: "sqlite".to_string(),
         db_dsn: dir.join("moss.db").to_string_lossy().into_owned(),
         log_level: "info".to_string(),
-        signing_key: moss::platform::secrets::Secret::new("k"),
         session_idle: config::DEFAULT_SESSION_IDLE,
         session_drop: config::DEFAULT_SESSION_DROP,
         auth_session_ttl: config::DEFAULT_AUTH_SESSION_TTL,
@@ -168,37 +167,15 @@ async fn serve_stays_quiet_on_loopback() {
 #[test]
 fn use_temp_data_dir() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::remove_var("MOSS_DB_DRIVER");
-    std::env::remove_var("MOSS_DB_DSN");
+    std::env::remove_var("KOWNIP_SERVER_DB_DRIVER");
+    std::env::remove_var("KOWNIP_SERVER_DB_DSN");
     let dir = super::use_temp_data_dir().expect("temp dir");
-    assert_eq!(std::env::var("MOSS_DATA_DIR").as_deref(), Ok(dir.as_str()));
+    assert_eq!(
+        std::env::var("KOWNIP_SERVER_DATA_DIR").as_deref(),
+        Ok(dir.as_str())
+    );
     assert!(std::path::Path::new(&dir).exists(), "temporary directory");
     let _ = std::fs::remove_dir_all(&dir);
-}
-
-/// `TestUseTempDataDirSigningKey`.
-#[test]
-fn use_temp_data_dir_signing_key() {
-    let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
-    std::env::remove_var("MOSS_DB_DRIVER");
-    std::env::remove_var("MOSS_DB_DSN");
-    std::env::remove_var("MOSS_SIGNING_KEY_FILE");
-    std::env::remove_var("MOSS_SIGNING_KEY");
-
-    let dir = super::use_temp_data_dir().expect("temp dir");
-    let _ = std::fs::remove_dir_all(&dir);
-    let key = std::env::var("MOSS_SIGNING_KEY").expect("generated key");
-    assert_eq!(
-        key.len(),
-        64,
-        "generated key {key:?}, want 64 hex characters"
-    );
-
-    std::env::set_var("MOSS_SIGNING_KEY", "mine");
-    let dir = super::use_temp_data_dir().expect("temp dir");
-    let _ = std::fs::remove_dir_all(&dir);
-    assert_eq!(std::env::var("MOSS_SIGNING_KEY").as_deref(), Ok("mine"));
-    std::env::remove_var("MOSS_SIGNING_KEY");
 }
 
 /// `TestUseTempDataDirRefusesOtherStorage`.
@@ -206,11 +183,11 @@ fn use_temp_data_dir_signing_key() {
 fn use_temp_data_dir_refuses_other_storage() {
     let _env = ENV_LOCK.lock().unwrap_or_else(|e| e.into_inner());
     for (key, value) in [
-        ("MOSS_DB_DRIVER", "postgres"),
-        ("MOSS_DB_DSN", "/var/lib/moss.db"),
+        ("KOWNIP_SERVER_DB_DRIVER", "postgres"),
+        ("KOWNIP_SERVER_DB_DSN", "/var/lib/moss.db"),
     ] {
-        std::env::remove_var("MOSS_DB_DRIVER");
-        std::env::remove_var("MOSS_DB_DSN");
+        std::env::remove_var("KOWNIP_SERVER_DB_DRIVER");
+        std::env::remove_var("KOWNIP_SERVER_DB_DSN");
         std::env::set_var(key, value);
         assert!(
             super::use_temp_data_dir().is_err(),

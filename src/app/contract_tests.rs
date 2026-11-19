@@ -1,7 +1,7 @@
 //! The contract tests of `internal/app/contract_test.go`: scan, probe, choose
 //! a target, fetch the manifest and its first segment through the real vod
 //! engine. They need vod's generated corpus and skip without
-//! `MOSS_TEST_CORPUS`.
+//! `KOWNIP_TEST_CORPUS`.
 
 use std::collections::BTreeMap;
 use std::path::{Path, PathBuf};
@@ -16,7 +16,7 @@ use crate::vodengine::{self, Target, VodRequest};
 
 /// The corpus directory, or `None` when the caller did not name one.
 fn corpus_dir() -> Option<PathBuf> {
-    let dir = std::env::var("MOSS_TEST_CORPUS").ok()?;
+    let dir = std::env::var("KOWNIP_TEST_CORPUS").ok()?;
     if dir.is_empty() {
         None
     } else {
@@ -25,7 +25,7 @@ fn corpus_dir() -> Option<PathBuf> {
 }
 
 fn skip(what: &str) {
-    eprintln!("skipping {what}: set MOSS_TEST_CORPUS to vod's corpus/files directory");
+    eprintln!("skipping {what}: set KOWNIP_TEST_CORPUS to vod's corpus/files directory");
 }
 
 /// The candidate targets, tried in order.
@@ -361,7 +361,7 @@ async fn transcoding_off_by_default() {
 }
 
 /// `TestNewFailsOnMissingFFmpeg`: an ffmpeg the admin named with
-/// MOSS_FFMPEG_PATH must work, or moss refuses to start.
+/// KOWNIP_TRANSCODE_FFMPEG_PATH must work, or moss refuses to start.
 #[tokio::test]
 async fn new_fails_on_missing_ffmpeg() {
     let dir = tempfile::tempdir().expect("temp dir");

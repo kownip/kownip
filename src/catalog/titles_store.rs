@@ -511,24 +511,76 @@ impl Store {
         Ok((linked, unlinked))
     }
 
-    /// Deletes titles_metadata rows that no library item links to, with their
-    /// index entries. Returns how many it deleted.
-    pub async fn delete_title_metadata(&self, ids: &[String]) -> Result<i64> {
-        let mut deleted = 0;
+    /// Marks a title as wanted (or not): a request holds it even when no
+    /// library does, so the sweep keeps it.
+    pub async fn set_title_wanted(&self, id: &str, wanted: bool) -> Result<()> {
+        let affected = self
+            .db
+            .query(&self.q("UPDATE titles_metadata SET wanted = ? WHERE id = ?"))
+            .bind(wanted)
+            .bind(id.to_string())
+            .execute(&self.db)
+            .await?;
+        if affected == 0 {
+            return Err(Error::NotFound);
+        }
+        Ok(())
+    }
+
+    /// Deletes titles_metadata rows that no library item links to and nobody
+    /// wants, with their
+    /// index entries. Returns how many it deleted and the files of the guide
+    /// images that went with them, for the caller to remove.
+    pub async fn delete_title_metadata(&self, ids: &[String]) -> Result<DeletedTitles> {
+        let mut out = DeletedTitles::default();
         for id in ids {
             let mut tx = self.db.begin().await?;
+            // The images of its guide episodes go with it.
+            let owners = "owner_kind = ? AND owner_id IN \
+                 (SELECT id FROM titles_metadata WHERE parent_id = ? \
+                  AND NOT EXISTS (SELECT 1 FROM movies WHERE metadata_id = ?) \
+                  AND NOT EXISTS (SELECT 1 FROM series WHERE metadata_id = ?)) \
+                 AND NOT EXISTS (SELECT 1 FROM titles_metadata w WHERE w.id = ? AND w.wanted = ?)";
+            let rows = tx
+                .query(&self.q(&format!("SELECT file_path FROM images WHERE {owners}")))
+                .bind(OWNER_METADATA)
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(true)
+                .fetch_all_tx(&mut tx)
+                .await
+                .map_err(|e| Error::Message(format!("catalog: list title images: {e}")))?;
+            let mut paths = Vec::new();
+            for row in &rows {
+                paths.push(row.get::<String>("file_path")?);
+            }
+            tx.query(&self.q(&format!("DELETE FROM images WHERE {owners}")))
+                .bind(OWNER_METADATA)
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(id.clone())
+                .bind(true)
+                .execute_tx(&mut tx)
+                .await
+                .map_err(|e| Error::Message(format!("catalog: delete title images: {e}")))?;
             let affected = tx
                 .query(&self.q("DELETE FROM titles_metadata WHERE id = ? \
                      AND NOT EXISTS (SELECT 1 FROM movies WHERE metadata_id = ?) \
-                     AND NOT EXISTS (SELECT 1 FROM series WHERE metadata_id = ?)"))
+                     AND NOT EXISTS (SELECT 1 FROM series WHERE metadata_id = ?) \
+                     AND wanted = ?"))
                 .bind(id.clone())
                 .bind(id.clone())
                 .bind(id.clone())
+                .bind(false)
                 .execute_tx(&mut tx)
                 .await
                 .map_err(|e| Error::Message(format!("catalog: delete title metadata: {e}")))?;
             if affected > 0 {
-                deleted += 1;
+                out.deleted += 1;
+                out.image_paths.extend(paths);
             }
             self.reindex(
                 &mut tx,
@@ -541,6 +593,16 @@ impl Store {
             .await?;
             tx.commit().await?;
         }
-        Ok(deleted)
+        Ok(out)
     }
+}
+
+/// What [`Store::delete_title_metadata`] removed.
+#[derive(Debug, Default)]
+pub struct DeletedTitles {
+    /// How many titles_metadata rows went.
+    pub deleted: i64,
+    /// Data-directory paths of the guide images whose rows went; the files stay
+    /// until the caller removes them.
+    pub image_paths: Vec<String>,
 }

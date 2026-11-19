@@ -67,7 +67,6 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
             config::DEFAULT_AUTH_SESSION_TTL,
             config::DEFAULT_AUTH_SESSION_MAX_AGE,
             false,
-            "preset-setup-code",
         ),
     ));
     let prefs = Arc::new(preferences::Handler::new(preferences::Store::new(
@@ -88,7 +87,8 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
     let mut handler = search::Handler::new(Arc::clone(&index))
         .with_access(Some(Arc::clone(&access_trait)))
         .with_titles(Arc::clone(&store) as Arc<dyn search::Titles>)
-        .with_settings(user_setting_entries());
+        .with_settings(user_setting_entries())
+        .with_admin_settings(admin_setting_entries());
     if let Some(providers) = providers {
         let online = Arc::new(Online::new(
             Arc::clone(&index),
@@ -199,11 +199,12 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         web_dir: String::new(),
         server_name: Arc::new(String::new) as Arc<dyn Fn() -> String + Send + Sync>,
         started_at: crate::timestamp::Timestamp::now(),
-        metadata_providers: Vec::new(),
+        metadata_providers: Arc::new(Vec::new),
         memory: None,
         settings: None,
         metrics_history: None,
         fs: false,
+        schedules: None,
         hardware_source: None,
         streams_source: None,
         streams_positions: None,
@@ -556,5 +557,141 @@ async fn user_settings_registry() {
         hits.len() == 1 && hits[0]["kind"] == "setting",
         "second settings page = {}",
         reply.json()
+    );
+}
+
+#[tokio::test]
+async fn app_search_finds_server_settings_for_an_admin_only() {
+    let server = search_server(None).await;
+    server.create_user("bob", false).await;
+    let root = server.create_user("root", true).await;
+    let admin = server.token(&root.username).await;
+    let bob = server.token("bob").await;
+
+    let ids = |body: &serde_json::Value| -> Vec<String> {
+        items(body)
+            .iter()
+            .filter(|h| h["kind"] == "setting")
+            .map(|h| h["id"].as_str().unwrap_or("").to_string())
+            .collect()
+    };
+    let find = |token: &str, q: &str| {
+        let path = format!("/api/v1/search?kind=setting&limit=50&q={q}");
+        let server = &server;
+        let token = token.to_string();
+        async move { server.get(&path, Some(&token)).await.json() }
+    };
+
+    // One query finds a user key and a server key for an admin.
+    let body = find(&admin, "playback").await;
+    let got = ids(&body);
+    assert!(
+        got.iter()
+            .any(|id| id.starts_with("user.settings.playback.")),
+        "admin playback = {got:?}"
+    );
+    assert!(
+        got.iter()
+            .any(|id| id.starts_with("admin.settings.playback.")),
+        "admin playback = {got:?}"
+    );
+    let hit = items(&body)
+        .into_iter()
+        .find(|h| h["id"].as_str().is_some_and(|id| id.starts_with("admin.")))
+        .expect("a server hit");
+    assert!(
+        hit["subtitle"]
+            .as_str()
+            .unwrap_or("")
+            .starts_with("Server settings"),
+        "scope in the subtitle: {hit}"
+    );
+
+    // A non-admin gets no server key, for any form of the query.
+    for q in [
+        "playback",
+        "playback.",
+        "admin.",
+        "KOWNIP_PLAYBACK_LINK_TTL",
+    ] {
+        let got = ids(&find(&bob, q).await);
+        assert!(
+            got.iter().all(|id| id.starts_with("user.")),
+            "bob {q:?} = {got:?}"
+        );
+    }
+
+    // Area, trailing dot, scope and the product prefix.
+    let got = ids(&find(&admin, "playback.").await);
+    assert!(
+        got.iter().all(|id| registry::area_of(id) == "playback") && got.len() > 1,
+        "playback. = {got:?}"
+    );
+    let got = ids(&find(&admin, "user.").await);
+    assert!(
+        !got.is_empty() && got.iter().all(|id| id.starts_with("user.")),
+        "user. = {got:?}"
+    );
+    let a = ids(&find(&admin, "KOWNIP_PLAYBACK_LINK_TTL").await);
+    let b = ids(&find(&admin, "playback%20link%20ttl").await);
+    assert!(a == b && !a.is_empty(), "env form {a:?} vs words {b:?}");
+    // A typo is allowed after the area, not in it.
+    let got = ids(&find(&admin, "playback.langauge").await);
+    assert!(
+        got.contains(&"user.settings.playback.audio_language".to_string()),
+        "typo after the area = {got:?}"
+    );
+    assert!(ids(&find(&admin, "playbak.language").await).is_empty());
+}
+
+#[tokio::test]
+async fn setting_areas_differ_for_admin_and_user() {
+    let server = search_server(None).await;
+    server.create_user("bob", false).await;
+    let root = server.create_user("root", true).await;
+    let admin = server.token(&root.username).await;
+    let bob = server.token("bob").await;
+
+    let areas = |body: &serde_json::Value| -> Vec<serde_json::Value> {
+        body["items"].as_array().cloned().unwrap_or_default()
+    };
+    let user = server.get("/api/v1/search/areas", Some(&bob)).await.json();
+    let all = server
+        .get("/api/v1/search/areas", Some(&admin))
+        .await
+        .json();
+    let (user, all) = (areas(&user), areas(&all));
+    assert!(
+        !user.is_empty() && all.len() > user.len(),
+        "{user:?} vs {all:?}"
+    );
+    for area in &user {
+        for key in area["keys"].as_array().expect("keys") {
+            assert_eq!(key["scope"], "user", "non-admin key {key}");
+        }
+    }
+    assert!(
+        all.iter().any(|a| a["keys"]
+            .as_array()
+            .is_some_and(|k| k.iter().any(|k| k["scope"] == "admin"))),
+        "admin list has server keys"
+    );
+    let playback = user
+        .iter()
+        .find(|a| a["area"] == "playback")
+        .expect("playback");
+    assert!(
+        playback["keys"]
+            .as_array()
+            .expect("keys")
+            .iter()
+            .any(|k| k["key"] == "audio_language"
+                && k["id"] == "user.settings.playback.audio_language"),
+        "{playback}"
+    );
+    assert_eq!(
+        server.get("/api/v1/search/areas", None).await.status,
+        401,
+        "signed out"
     );
 }

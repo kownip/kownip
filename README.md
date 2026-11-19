@@ -17,15 +17,68 @@ cargo build --locked --release      # target/release/moss
 make check                          # fmt, clippy, tests, boundary checks
 ```
 
-Run `target/release/moss --help` for the command-line options. Configuration
-is by `MOSS_*` environment variables.
+Run `target/release/moss --help` for the command-line options.
+
+## Configuration
+
+Every setting is in the settings registry (`src/platform/config/settings.rs`).
+For each setting, moss uses the first of these that has a value:
+
+1. the stored value, set in the admin portal (source `file` or `stored`)
+2. an environment variable `KOWNIP_<AREA>_<NAME>` (source `env`)
+3. the default
+
+Five settings are read-only and can be set only by environment variable,
+because moss needs them before it can open the store:
+
+| Variable | Meaning |
+|---|---|
+| `KOWNIP_SERVER_HTTP_ADDR` | Address moss listens on. |
+| `KOWNIP_SERVER_DATA_DIR` | Data directory. |
+| `KOWNIP_SERVER_DB_DRIVER` | `sqlite` (default) or `postgres`. |
+| `KOWNIP_SERVER_DB_DSN` | Database DSN. Default: `<data dir>/moss.db`. |
+| `KOWNIP_SERVER_CONFIG` | Path of the settings file. Default: `<data dir>/settings.toml`. |
+
+All other settings can be changed in the admin portal (or with `PATCH` on the
+settings API):
+
+- **Plain settings** are saved in the settings file, a TOML file with one table
+  per page (for example `[playback]`, `link_ttl = "6h"`). moss reads it once at
+  start and writes it on each change (mode 0600). A bad file stops the start
+  and the error names the key.
+- **Secrets** (for example the TMDB API key) are saved in the database and are
+  never shown again.
+- **Start-up settings** (web dir, segment duration, metadata language and
+  country, ffmpeg path, cache size, session TTL, max age and secure cookie) are
+  read once at start. After a change the API reports `restart_required` until
+  moss restarts.
+
+On the first start after an upgrade, moss moves plain settings it finds in the
+database rows into the settings file and keeps the secrets in the database.
+
+The TMDB key: moss uses the key you saved in the admin portal, then
+`KOWNIP_METADATA_TMDB_API_KEY`; without one it uses its built-in key when it
+has one; with neither, TMDB lookups are skipped.
+
+The playback signing key is new on each start and is not stored, so playback
+links from before a restart stop working.
+
+The first admin is created at the first-run screen (`POST /api/v1/auth/setup`).
+That endpoint is open while no user exists and closes after the first one.
 
 ## Database
 
-A standalone instance uses SQLite (`MOSS_DB_DRIVER=sqlite`, the default), stored
-at `<data dir>/moss.db` unless `MOSS_DB_DSN` says otherwise. Postgres is
+A standalone instance uses SQLite (`KOWNIP_SERVER_DB_DRIVER=sqlite`, the default), stored
+at `<data dir>/moss.db` unless `KOWNIP_SERVER_DB_DSN` says otherwise. Postgres is
 supported by the code but is reserved for a future clustered deployment; see
 issue #4.
+
+## Backup
+
+Stop moss, then copy the whole data directory. It holds the database
+(`moss.db`) and `settings.toml`. Both are needed: the file holds the plain
+settings and the database holds the secrets. If you moved either with
+`KOWNIP_SERVER_DB_DSN` or `KOWNIP_SERVER_CONFIG`, copy those paths too.
 
 ## Layout
 
@@ -48,15 +101,15 @@ docs/               notes; the code is the source of truth
 ## Tests
 
 `cargo test` runs the unit and integration tests on SQLite. Corpus-backed tests
-need `MOSS_TEST_CORPUS` pointing at the absolute `vod/tests/corpus/files`
+need `KOWNIP_TEST_CORPUS` pointing at the absolute `vod/tests/corpus/files`
 directory of the sibling vod checkout:
 
 ```bash
-MOSS_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --test scan_parity --test playback_parity
+KOWNIP_TEST_CORPUS=/absolute/path/to/vod/tests/corpus/files cargo test --test scan_parity --test playback_parity
 ```
 
 Postgres tests are separate: start a disposable Postgres database and set
-`MOSS_TEST_POSTGRES_DSN`, then run `cargo test platform::db::tests`.
+`KOWNIP_TEST_POSTGRES_DSN`, then run `cargo test platform::db::tests`.
 
 ## Offline development: the TMDB stub
 
@@ -67,7 +120,7 @@ only for tests or with `--features mock`, and product code must not use it
 ```bash
 make tmdb-stub                                   # builds target/debug/tmdb-stub
 target/debug/tmdb-stub -addr 127.0.0.1:18090     # serves a small catalogue
-MOSS_TMDB_BASE_URL=http://127.0.0.1:18090/3 MOSS_TMDB_API_KEY=any target/release/moss
+KOWNIP_METADATA_TMDB_BASE_URL=http://127.0.0.1:18090/3 KOWNIP_METADATA_TMDB_API_KEY=any target/release/moss
 ```
 
 From the workspace root, `./dev offline` starts the stub, moss (on a throwaway

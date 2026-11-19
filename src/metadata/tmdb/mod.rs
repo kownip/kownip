@@ -20,6 +20,7 @@ use std::sync::Mutex;
 use crate::platform::secrets::Secret;
 use crate::timestamp::{Duration, Timestamp};
 
+pub(crate) use client::query_escape;
 pub use client::ImageConfig;
 
 /// A TMDB client. Implements [`Provider`](super::Provider),
@@ -27,7 +28,7 @@ pub use client::ImageConfig;
 /// [`ChangesProvider`](super::ChangesProvider) and
 /// [`EpisodeCreditsProvider`](super::EpisodeCreditsProvider).
 pub struct Client {
-    key: Secret,
+    key: std::sync::RwLock<Secret>,
     base: String,
     hc: reqwest::Client,
     language: String,
@@ -103,7 +104,7 @@ impl Client {
                 .map_err(|e| crate::metadata::Error::message(format!("tmdb: http client: {e}")))?,
         };
         Ok(Client {
-            key: cfg.api_key,
+            key: std::sync::RwLock::new(cfg.api_key),
             base: if base.is_empty() {
                 DEFAULT_BASE_URL.to_string()
             } else {
@@ -130,6 +131,21 @@ impl Client {
     /// The client's name in external ids and provider data: `tmdb`.
     pub fn name(&self) -> &'static str {
         "tmdb"
+    }
+
+    /// Replaces the API key. A request already sent keeps the old one; the
+    /// next uses the new one.
+    pub fn set_api_key(&self, key: Secret) {
+        *self.key.write().expect("tmdb: key lock") = key;
+    }
+
+    /// Whether a key is set.
+    pub fn is_configured(&self) -> bool {
+        self.key.read().expect("tmdb: key lock").is_set()
+    }
+
+    fn api_key(&self) -> Secret {
+        self.key.read().expect("tmdb: key lock").clone()
     }
 
     /// Sets the base delay between 5xx retries, as the tests do.
@@ -165,6 +181,15 @@ where
 {
     use serde::Deserialize as _;
     Ok(Option::<String>::deserialize(deserializer)?.unwrap_or_default())
+}
+
+/// As [`null_string`], for an integer field (an unaired episode's `runtime`).
+pub(crate) fn null_i64<'de, D>(deserializer: D) -> std::result::Result<i64, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    use serde::Deserialize as _;
+    Ok(Option::<i64>::deserialize(deserializer)?.unwrap_or_default())
 }
 
 /// A timestamp in the shape the changes endpoints take: `YYYY-MM-DD` in UTC.
@@ -246,6 +271,21 @@ impl super::SeriesProvider for Client {
 
     fn as_episode_credits(&self) -> Option<&dyn super::EpisodeCreditsProvider> {
         Some(self)
+    }
+
+    fn as_season_groups(&self) -> Option<&dyn super::SeasonGroupsProvider> {
+        Some(self)
+    }
+}
+
+#[async_trait::async_trait]
+impl super::SeasonGroupsProvider for Client {
+    async fn season_groups(
+        &self,
+        series_id: &str,
+        seasons: i64,
+    ) -> crate::metadata::Result<Option<Vec<crate::catalog::GuideSeason>>> {
+        Client::season_groups(self, series_id, seasons).await
     }
 }
 

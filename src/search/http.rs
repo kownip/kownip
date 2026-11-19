@@ -61,6 +61,8 @@ pub struct Handler {
     pub(super) online: Option<Arc<Online>>,
     /// The user settings registry, returned as kind [`KIND_SETTING`].
     pub(super) settings: Vec<registry::Entry>,
+    /// The server settings registry; only an administrator's search returns it.
+    pub(super) admin_settings: Vec<registry::Entry>,
 }
 
 impl std::fmt::Debug for Handler {
@@ -78,6 +80,7 @@ impl Handler {
             titles: None,
             online: None,
             settings: Vec::new(),
+            admin_settings: Vec::new(),
         }
     }
 
@@ -112,6 +115,15 @@ impl Handler {
         }
     }
 
+    /// Makes the in-app search return entries of the server settings registry
+    /// as kind `setting` for an administrator.
+    pub fn with_admin_settings(self, entries: Vec<registry::Entry>) -> Handler {
+        Handler {
+            admin_settings: entries,
+            ..self
+        }
+    }
+
     /// The index underneath.
     pub fn index(&self) -> &Arc<Index> {
         &self.index
@@ -127,6 +139,16 @@ impl Handler {
             move |request| {
                 let handler = Arc::clone(&handler);
                 async move { api::finish(handler.search(request).await) }
+            },
+        );
+        let handler = Arc::clone(self);
+        crate::server::add(
+            mux,
+            "GET /api/v1/search/areas",
+            crate::server::Level::User,
+            move |request| {
+                let handler = Arc::clone(&handler);
+                async move { api::finish(handler.setting_areas(request)) }
             },
         );
         if self.titles.is_some() {
@@ -153,6 +175,55 @@ impl Handler {
                 },
             );
         }
+    }
+}
+
+// --- GET /api/v1/search/areas ------------------------------------------------
+
+#[derive(Debug, Clone, Serialize)]
+struct AreaKeyJson {
+    id: String,
+    key: String,
+    label: String,
+    scope: String,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AreaJson {
+    area: String,
+    keys: Vec<AreaKeyJson>,
+}
+
+#[derive(Debug, Clone, Serialize)]
+struct AreasResponse {
+    items: Vec<AreaJson>,
+}
+
+impl Handler {
+    /// The settings areas, and per area the keys the caller may search: the
+    /// user preferences, and for an administrator the server settings too.
+    fn setting_areas(&self, request: Request) -> Result<Response, Failure> {
+        let is_admin = identity::user_from(request.extensions()).is_some_and(|u| u.is_admin);
+        let mut entries = self.settings.clone();
+        if is_admin {
+            entries.extend(self.admin_settings.iter().cloned());
+        }
+        let items = registry::areas(&entries)
+            .into_iter()
+            .map(|(area, list)| AreaJson {
+                keys: list
+                    .into_iter()
+                    .map(|e| AreaKeyJson {
+                        key: e.name.splitn(4, '.').nth(3).unwrap_or("").to_string(),
+                        scope: registry::scope_of(&e.name).to_string(),
+                        id: e.name,
+                        label: e.label,
+                    })
+                    .collect(),
+                area,
+            })
+            .collect();
+        Ok(api::write_json(StatusCode::OK, &AreasResponse { items }))
     }
 }
 
@@ -296,14 +367,16 @@ impl Handler {
             next = page.next;
         }
         // User settings come after every title and library (decision Q20).
-        if next.is_none() && self.wants_settings(&q) {
+        let is_admin = user.is_some_and(|u| u.is_admin);
+        if next.is_none() && self.wants_settings(&q, is_admin) {
             let mut after = String::new();
             if in_settings {
                 if let Some(cursor) = &q.after {
                     after = cursor.ref_id.clone();
                 }
             }
-            let (hits, more) = self.setting_hits(&text, &after, q.limit - out.items.len() as i64);
+            let (hits, more) =
+                self.setting_hits(&text, &after, q.limit - out.items.len() as i64, is_admin);
             let last_id = hits.last().map(|h| h.id.clone()).unwrap_or_default();
             out.items.extend(hits);
             if more && !last_id.is_empty() {
@@ -329,8 +402,10 @@ impl Handler {
         Ok(api::write_json(StatusCode::OK, &out))
     }
 
-    fn wants_settings(&self, q: &Query) -> bool {
-        if self.settings.is_empty() || !q.library_id.is_empty() {
+    fn wants_settings(&self, q: &Query, is_admin: bool) -> bool {
+        if (self.settings.is_empty() && !(is_admin && !self.admin_settings.is_empty()))
+            || !q.library_id.is_empty()
+        {
             return false;
         }
         if super::normalize::parse_query(&q.text).has_sxe {
@@ -345,8 +420,18 @@ impl Handler {
     /// Matches the settings registry (name and label, then description, typos
     /// tolerated) and returns up to `limit` hits after the one named `after`,
     /// and whether more follow.
-    fn setting_hits(&self, text: &str, after: &str, limit: i64) -> (Vec<HitJson>, bool) {
-        let mut matches = registry::search(&self.settings, text);
+    fn setting_hits(
+        &self,
+        text: &str,
+        after: &str,
+        limit: i64,
+        is_admin: bool,
+    ) -> (Vec<HitJson>, bool) {
+        let mut entries = self.settings.clone();
+        if is_admin {
+            entries.extend(self.admin_settings.iter().cloned());
+        }
+        let mut matches = registry::search_scoped(&entries, text);
         if !after.is_empty() {
             if let Some(i) = matches.iter().position(|m| m.entry.name == after) {
                 matches.drain(..=i);
@@ -366,7 +451,17 @@ impl Handler {
                 kind: KIND_SETTING.to_string(),
                 id: m.entry.name.clone(),
                 title: m.entry.label.clone(),
-                subtitle: join_non_empty(" · ", &["Settings", &title_case(&m.entry.page)]),
+                subtitle: join_non_empty(
+                    " · ",
+                    &[
+                        if registry::scope_of(&m.entry.name) == "admin" {
+                            "Server settings"
+                        } else {
+                            "Settings"
+                        },
+                        &title_case(&m.entry.page),
+                    ],
+                ),
                 tier: "other".to_string(),
                 matched: m.matched.to_string(),
                 ..HitJson::default()

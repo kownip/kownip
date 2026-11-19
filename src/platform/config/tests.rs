@@ -6,56 +6,54 @@ use std::path::{Path, PathBuf};
 use tempfile::TempDir;
 
 use super::*;
-use crate::platform::secrets::Secret;
 use crate::timestamp::{Duration, MINUTE, SECOND};
 
 const ALL_ENV: &[&str] = &[
-    "MOSS_HTTP_ADDR",
-    "MOSS_DATA_DIR",
-    "MOSS_WEB_DIR",
-    "MOSS_DB_DRIVER",
-    "MOSS_DB_DSN",
-    "MOSS_LOG_LEVEL",
-    "MOSS_PLAYBACK_LINK_TTL",
-    "MOSS_SESSION_IDLE",
-    "MOSS_SESSION_DROP",
-    "MOSS_SESSION_TTL",
-    "MOSS_SESSION_MAX_AGE",
-    "MOSS_COOKIE_SECURE",
-    "MOSS_SEGMENT_DURATION_MS",
-    "MOSS_FFMPEG_PATH",
-    "MOSS_TRANSCODE_WORK_DIR",
-    "MOSS_TRANSCODE_CACHE_BYTES",
-    "MOSS_TRANSCODE_MAX_CONCURRENT",
-    "MOSS_TRANSCODE_MAX_STREAMS",
-    "MOSS_TASK_WORKERS",
-    "MOSS_TASK_DISK_SLOTS",
-    "MOSS_TASK_CPU_SLOTS",
-    "MOSS_TASK_TMDB_SLOTS",
-    "MOSS_TASK_AGE_AFTER",
-    "MOSS_JOB_KEEP",
-    "MOSS_JOB_MAX_AGE",
-    "MOSS_JOB_LOG_MAX_AGE",
-    "MOSS_TMDB_RATE",
-    "MOSS_TMDB_BURST",
-    "MOSS_TMDB_TASK_SHARE",
-    "MOSS_SUBTITLE_DEFAULT_LANGUAGE",
-    "MOSS_SUBTITLE_DEFAULT_MODE",
-    "MOSS_AUDIO_DEFAULT_LANGUAGE",
-    "MOSS_AUDIO_USE_DEFAULT_TRACK",
-    "MOSS_RESUME_MIN_PERCENT",
-    "MOSS_RESUME_MAX_PERCENT",
-    "MOSS_SERVER_NAME",
-    "MOSS_LIBRARY_SCAN_INTERVAL",
-    "MOSS_METADATA_LANGUAGE",
-    "MOSS_METADATA_COUNTRY",
-    "MOSS_SIGNING_KEY",
-    "MOSS_SIGNING_KEY_FILE",
-    "MOSS_TMDB_API_KEY",
-    "MOSS_TMDB_API_KEY_FILE",
+    "KOWNIP_SERVER_HTTP_ADDR",
+    "KOWNIP_SERVER_DATA_DIR",
+    "KOWNIP_SERVER_WEB_DIR",
+    "KOWNIP_SERVER_DB_DRIVER",
+    "KOWNIP_SERVER_DB_DSN",
+    "KOWNIP_SERVER_LOG_LEVEL",
+    "KOWNIP_PLAYBACK_LINK_TTL",
+    "KOWNIP_ACCOUNTS_SESSION_IDLE",
+    "KOWNIP_ACCOUNTS_SESSION_DROP",
+    "KOWNIP_ACCOUNTS_SESSION_TTL",
+    "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
+    "KOWNIP_ACCOUNTS_COOKIE_SECURE",
+    "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
+    "KOWNIP_TRANSCODE_FFMPEG_PATH",
+    "KOWNIP_TRANSCODE_WORK_DIR",
+    "KOWNIP_TRANSCODE_CACHE_BYTES",
+    "KOWNIP_TRANSCODE_MAX_CONCURRENT",
+    "KOWNIP_TRANSCODE_MAX_STREAMS",
+    "KOWNIP_JOBS_WORKERS",
+    "KOWNIP_JOBS_DISK_SLOTS",
+    "KOWNIP_JOBS_CPU_SLOTS",
+    "KOWNIP_JOBS_TMDB_SLOTS",
+    "KOWNIP_JOBS_AGE_AFTER",
+    "KOWNIP_JOBS_KEEP",
+    "KOWNIP_JOBS_MAX_AGE",
+    "KOWNIP_JOBS_LOG_MAX_AGE",
+    "KOWNIP_METADATA_TMDB_RATE",
+    "KOWNIP_METADATA_TMDB_BURST",
+    "KOWNIP_METADATA_TMDB_TASK_SHARE",
+    "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE",
+    "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE",
+    "KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE",
+    "KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK",
+    "KOWNIP_PLAYBACK_RESUME_MIN_PERCENT",
+    "KOWNIP_PLAYBACK_RESUME_MAX_PERCENT",
+    "KOWNIP_SERVER_NAME",
+    "KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL",
+    "KOWNIP_METADATA_LANGUAGE",
+    "KOWNIP_METADATA_COUNTRY",
+    "KOWNIP_METADATA_PROVIDER",
+    "KOWNIP_METADATA_TMDB_API_KEY",
+    "KOWNIP_METADATA_TMDB_API_KEY_FILE",
 ];
 
-/// The environment `t.Setenv` produces in the Go tests: every MOSS_* variable
+/// The environment `t.Setenv` produces in the Go tests: every KOWNIP_* variable
 /// is set (empty unless the case sets it) and HOME is a fresh directory.
 struct TestEnv {
     vars: HashMap<String, String>,
@@ -115,7 +113,6 @@ fn defaults() -> Config {
             .to_string_lossy()
             .into_owned(),
         log_level: "info".into(),
-        signing_key: Secret::new("secret"),
         playback_link_ttl: DEFAULT_PLAYBACK_LINK_TTL,
         session_idle: DEFAULT_SESSION_IDLE,
         session_drop: DEFAULT_SESSION_DROP,
@@ -141,6 +138,7 @@ fn defaults() -> Config {
         library_scan_interval: "manual".into(),
         metadata_language: "en-US".into(),
         metadata_country: "US".into(),
+        metadata_provider: "tmdb".into(),
         ..Config::default()
     }
 }
@@ -154,32 +152,30 @@ fn load() {
         want_err: &'static str,
     }
 
-    let empty: Vec<(&str, &str)> = Vec::new();
     let cases = vec![
         Case {
             name: "defaults",
-            env: vec![("MOSS_SIGNING_KEY", "secret")],
+            env: vec![],
             want: Some(defaults()),
             want_err: "",
         },
         Case {
             name: "all values set",
             env: vec![
-                ("MOSS_HTTP_ADDR", "127.0.0.1:9090"),
-                ("MOSS_DATA_DIR", "/var/lib/moss"),
-                ("MOSS_DB_DRIVER", "postgres"),
-                ("MOSS_DB_DSN", "postgres://moss@localhost/moss"),
-                ("MOSS_LOG_LEVEL", "DEBUG"),
-                ("MOSS_SEGMENT_DURATION_MS", "6000"),
-                ("MOSS_PLAYBACK_LINK_TTL", "90m"),
-                ("MOSS_SESSION_IDLE", "45s"),
-                ("MOSS_SESSION_DROP", "10m"),
-                ("MOSS_FFMPEG_PATH", "/usr/bin/ffmpeg"),
-                ("MOSS_TRANSCODE_WORK_DIR", "/var/cache/moss/transcode"),
-                ("MOSS_TRANSCODE_CACHE_BYTES", "4294967296"),
-                ("MOSS_TRANSCODE_MAX_CONCURRENT", "2"),
-                ("MOSS_TRANSCODE_MAX_STREAMS", "3"),
-                ("MOSS_SIGNING_KEY", "secret"),
+                ("KOWNIP_SERVER_HTTP_ADDR", "127.0.0.1:9090"),
+                ("KOWNIP_SERVER_DATA_DIR", "/var/lib/moss"),
+                ("KOWNIP_SERVER_DB_DRIVER", "postgres"),
+                ("KOWNIP_SERVER_DB_DSN", "postgres://moss@localhost/moss"),
+                ("KOWNIP_SERVER_LOG_LEVEL", "DEBUG"),
+                ("KOWNIP_TRANSCODE_SEGMENT_DURATION_MS", "6000"),
+                ("KOWNIP_PLAYBACK_LINK_TTL", "90m"),
+                ("KOWNIP_ACCOUNTS_SESSION_IDLE", "45s"),
+                ("KOWNIP_ACCOUNTS_SESSION_DROP", "10m"),
+                ("KOWNIP_TRANSCODE_FFMPEG_PATH", "/usr/bin/ffmpeg"),
+                ("KOWNIP_TRANSCODE_WORK_DIR", "/var/cache/moss/transcode"),
+                ("KOWNIP_TRANSCODE_CACHE_BYTES", "4294967296"),
+                ("KOWNIP_TRANSCODE_MAX_CONCURRENT", "2"),
+                ("KOWNIP_TRANSCODE_MAX_STREAMS", "3"),
             ],
             want: Some(Config {
                 http_addr: "127.0.0.1:9090".into(),
@@ -204,10 +200,9 @@ fn load() {
         Case {
             name: "auth settings",
             env: vec![
-                ("MOSS_SIGNING_KEY", "secret"),
-                ("MOSS_SESSION_TTL", "1h"),
-                ("MOSS_SESSION_MAX_AGE", "2h"),
-                ("MOSS_COOKIE_SECURE", "true"),
+                ("KOWNIP_ACCOUNTS_SESSION_TTL", "1h"),
+                ("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "2h"),
+                ("KOWNIP_ACCOUNTS_COOKIE_SECURE", "true"),
             ],
             want: Some(Config {
                 auth_session_ttl: Duration(3600 * 1_000_000_000),
@@ -219,244 +214,174 @@ fn load() {
         },
         Case {
             name: "postgres requires a DSN",
-            env: vec![
-                ("MOSS_DB_DRIVER", "postgres"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_SERVER_DB_DRIVER", "postgres")],
             want: None,
-            want_err: "MOSS_DB_DSN",
+            want_err: "KOWNIP_SERVER_DB_DSN",
         },
         Case {
             name: "invalid driver",
-            env: vec![("MOSS_DB_DRIVER", "mysql"), ("MOSS_SIGNING_KEY", "secret")],
+            env: vec![("KOWNIP_SERVER_DB_DRIVER", "mysql")],
             want: None,
-            want_err: "MOSS_DB_DRIVER",
+            want_err: "KOWNIP_SERVER_DB_DRIVER",
         },
         Case {
             name: "invalid log level",
-            env: vec![
-                ("MOSS_LOG_LEVEL", "verbose"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_SERVER_LOG_LEVEL", "verbose")],
             want: None,
-            want_err: "MOSS_LOG_LEVEL",
+            want_err: "KOWNIP_SERVER_LOG_LEVEL",
         },
         Case {
             name: "invalid listen address",
-            env: vec![("MOSS_HTTP_ADDR", "8080"), ("MOSS_SIGNING_KEY", "secret")],
+            env: vec![("KOWNIP_SERVER_HTTP_ADDR", "8080")],
             want: None,
             want_err: "host:port",
         },
         Case {
-            name: "missing signing key",
-            env: empty.clone(),
-            want: None,
-            want_err: "MOSS_SIGNING_KEY",
-        },
-        Case {
             name: "unparsable playback link ttl",
-            env: vec![
-                ("MOSS_PLAYBACK_LINK_TTL", "long"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_PLAYBACK_LINK_TTL", "long")],
             want: None,
-            want_err: "MOSS_PLAYBACK_LINK_TTL",
+            want_err: "KOWNIP_PLAYBACK_LINK_TTL",
         },
         Case {
             name: "negative playback link ttl",
-            env: vec![
-                ("MOSS_PLAYBACK_LINK_TTL", "-1h"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_PLAYBACK_LINK_TTL", "-1h")],
             want: None,
-            want_err: "MOSS_PLAYBACK_LINK_TTL",
+            want_err: "KOWNIP_PLAYBACK_LINK_TTL",
         },
         Case {
             name: "unparsable session idle",
-            env: vec![
-                ("MOSS_SESSION_IDLE", "soon"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_ACCOUNTS_SESSION_IDLE", "soon")],
             want: None,
-            want_err: "MOSS_SESSION_IDLE",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_IDLE",
         },
         Case {
             name: "unparsable session drop",
-            env: vec![
-                ("MOSS_SESSION_DROP", "later"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_ACCOUNTS_SESSION_DROP", "later")],
             want: None,
-            want_err: "MOSS_SESSION_DROP",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_DROP",
         },
         Case {
             name: "unparsable auth session ttl",
-            env: vec![("MOSS_SESSION_TTL", "long"), ("MOSS_SIGNING_KEY", "secret")],
+            env: vec![("KOWNIP_ACCOUNTS_SESSION_TTL", "long")],
             want: None,
-            want_err: "MOSS_SESSION_TTL",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_TTL",
         },
         Case {
             name: "negative auth session ttl",
-            env: vec![("MOSS_SESSION_TTL", "-1h"), ("MOSS_SIGNING_KEY", "secret")],
+            env: vec![("KOWNIP_ACCOUNTS_SESSION_TTL", "-1h")],
             want: None,
-            want_err: "MOSS_SESSION_TTL",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_TTL",
         },
         Case {
             name: "unparsable auth session max age",
-            env: vec![
-                ("MOSS_SESSION_MAX_AGE", "long"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "long")],
             want: None,
-            want_err: "MOSS_SESSION_MAX_AGE",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
         },
         Case {
             name: "negative auth session max age",
-            env: vec![
-                ("MOSS_SESSION_MAX_AGE", "-1h"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "-1h")],
             want: None,
-            want_err: "MOSS_SESSION_MAX_AGE",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
         },
         Case {
             name: "max age shorter than ttl",
             env: vec![
-                ("MOSS_SESSION_TTL", "2h"),
-                ("MOSS_SESSION_MAX_AGE", "1h"),
-                ("MOSS_SIGNING_KEY", "secret"),
+                ("KOWNIP_ACCOUNTS_SESSION_TTL", "2h"),
+                ("KOWNIP_ACCOUNTS_SESSION_MAX_AGE", "1h"),
             ],
             want: None,
-            want_err: "MOSS_SESSION_MAX_AGE must not be shorter",
+            want_err: "KOWNIP_ACCOUNTS_SESSION_MAX_AGE must not be shorter",
         },
         Case {
             name: "unparsable cookie secure",
-            env: vec![
-                ("MOSS_COOKIE_SECURE", "maybe"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_ACCOUNTS_COOKIE_SECURE", "maybe")],
             want: None,
-            want_err: "MOSS_COOKIE_SECURE",
+            want_err: "KOWNIP_ACCOUNTS_COOKIE_SECURE",
         },
         Case {
             name: "unparsable segment duration",
-            env: vec![
-                ("MOSS_SEGMENT_DURATION_MS", "soon"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_SEGMENT_DURATION_MS", "soon")],
             want: None,
-            want_err: "MOSS_SEGMENT_DURATION_MS",
+            want_err: "KOWNIP_TRANSCODE_SEGMENT_DURATION_MS",
         },
         Case {
             name: "unparsable transcode cache size",
-            env: vec![
-                ("MOSS_TRANSCODE_CACHE_BYTES", "lots"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_CACHE_BYTES", "lots")],
             want: None,
-            want_err: "MOSS_TRANSCODE_CACHE_BYTES",
+            want_err: "KOWNIP_TRANSCODE_CACHE_BYTES",
         },
         Case {
             name: "negative transcode cache size",
-            env: vec![
-                ("MOSS_TRANSCODE_CACHE_BYTES", "-1"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_CACHE_BYTES", "-1")],
             want: None,
-            want_err: "MOSS_TRANSCODE_CACHE_BYTES",
+            want_err: "KOWNIP_TRANSCODE_CACHE_BYTES",
         },
         Case {
             name: "unparsable transcode max concurrent",
-            env: vec![
-                ("MOSS_TRANSCODE_MAX_CONCURRENT", "two"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_MAX_CONCURRENT", "two")],
             want: None,
-            want_err: "MOSS_TRANSCODE_MAX_CONCURRENT",
+            want_err: "KOWNIP_TRANSCODE_MAX_CONCURRENT",
         },
         Case {
             name: "negative transcode max concurrent",
-            env: vec![
-                ("MOSS_TRANSCODE_MAX_CONCURRENT", "-1"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_MAX_CONCURRENT", "-1")],
             want: None,
-            want_err: "MOSS_TRANSCODE_MAX_CONCURRENT",
+            want_err: "KOWNIP_TRANSCODE_MAX_CONCURRENT",
         },
         Case {
             name: "unparsable task workers",
-            env: vec![
-                ("MOSS_TASK_WORKERS", "many"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_JOBS_WORKERS", "many")],
             want: None,
-            want_err: "MOSS_TASK_WORKERS",
+            want_err: "KOWNIP_JOBS_WORKERS",
         },
         Case {
             name: "bad task aging threshold",
-            env: vec![
-                ("MOSS_TASK_AGE_AFTER", "0s"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_JOBS_AGE_AFTER", "0s")],
             want: None,
-            want_err: "MOSS_TASK_AGE_AFTER",
+            want_err: "KOWNIP_JOBS_AGE_AFTER",
         },
         Case {
             name: "zero job history age",
-            env: vec![("MOSS_JOB_MAX_AGE", "0s"), ("MOSS_SIGNING_KEY", "secret")],
+            env: vec![("KOWNIP_JOBS_MAX_AGE", "0s")],
             want: None,
-            want_err: "MOSS_JOB_MAX_AGE",
+            want_err: "KOWNIP_JOBS_MAX_AGE",
         },
         Case {
             name: "unparsable job log age",
-            env: vec![
-                ("MOSS_JOB_LOG_MAX_AGE", "week"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_JOBS_LOG_MAX_AGE", "week")],
             want: None,
-            want_err: "MOSS_JOB_LOG_MAX_AGE",
+            want_err: "KOWNIP_JOBS_LOG_MAX_AGE",
         },
         Case {
             name: "negative finished jobs kept",
-            env: vec![("MOSS_JOB_KEEP", "-1"), ("MOSS_SIGNING_KEY", "secret")],
+            env: vec![("KOWNIP_JOBS_KEEP", "-1")],
             want: None,
-            want_err: "MOSS_JOB_KEEP",
+            want_err: "KOWNIP_JOBS_KEEP",
         },
         Case {
             name: "tmdb task share over 100 percent",
-            env: vec![
-                ("MOSS_TMDB_TASK_SHARE", "150"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_METADATA_TMDB_TASK_SHARE", "150")],
             want: None,
-            want_err: "MOSS_TMDB_TASK_SHARE",
+            want_err: "KOWNIP_METADATA_TMDB_TASK_SHARE",
         },
         Case {
             name: "negative task tmdb slots",
-            env: vec![
-                ("MOSS_TASK_TMDB_SLOTS", "-1"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_JOBS_TMDB_SLOTS", "-1")],
             want: None,
-            want_err: "MOSS_TASK_TMDB_SLOTS",
+            want_err: "KOWNIP_JOBS_TMDB_SLOTS",
         },
         Case {
             name: "unparsable transcode max streams",
-            env: vec![
-                ("MOSS_TRANSCODE_MAX_STREAMS", "many"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_MAX_STREAMS", "many")],
             want: None,
-            want_err: "MOSS_TRANSCODE_MAX_STREAMS",
+            want_err: "KOWNIP_TRANSCODE_MAX_STREAMS",
         },
         Case {
             name: "negative transcode max streams",
-            env: vec![
-                ("MOSS_TRANSCODE_MAX_STREAMS", "-1"),
-                ("MOSS_SIGNING_KEY", "secret"),
-            ],
+            env: vec![("KOWNIP_TRANSCODE_MAX_STREAMS", "-1")],
             want: None,
-            want_err: "MOSS_TRANSCODE_MAX_STREAMS",
+            want_err: "KOWNIP_TRANSCODE_MAX_STREAMS",
         },
     ];
 
@@ -490,7 +415,6 @@ fn validate() {
             .to_string_lossy()
             .into_owned(),
         log_level: "info".into(),
-        signing_key: Secret::new("secret"),
         ..Config::default()
     };
     valid.validate().expect("valid Config");
@@ -501,27 +425,27 @@ fn validate() {
         (
             "empty listen address",
             Box::new(|c: &mut Config| c.http_addr = String::new()),
-            "MOSS_HTTP_ADDR",
+            "KOWNIP_SERVER_HTTP_ADDR",
         ),
         (
             "negative session idle",
             Box::new(|c: &mut Config| c.session_idle = Duration(-1_000_000_000)),
-            "MOSS_SESSION_IDLE",
+            "KOWNIP_ACCOUNTS_SESSION_IDLE",
         ),
         (
             "negative session drop",
             Box::new(|c: &mut Config| c.session_drop = Duration(-1_000_000_000)),
-            "MOSS_SESSION_DROP",
+            "KOWNIP_ACCOUNTS_SESSION_DROP",
         ),
         (
             "negative auth session ttl",
             Box::new(|c: &mut Config| c.auth_session_ttl = Duration(-1_000_000_000)),
-            "MOSS_SESSION_TTL",
+            "KOWNIP_ACCOUNTS_SESSION_TTL",
         ),
         (
             "negative auth session max age",
             Box::new(|c: &mut Config| c.auth_session_max_age = Duration(-1_000_000_000)),
-            "MOSS_SESSION_MAX_AGE",
+            "KOWNIP_ACCOUNTS_SESSION_MAX_AGE",
         ),
         (
             "auth max age shorter than ttl",
@@ -529,7 +453,7 @@ fn validate() {
                 c.auth_session_ttl = Duration(2 * 3600 * 1_000_000_000);
                 c.auth_session_max_age = Duration(3600 * 1_000_000_000);
             }),
-            "MOSS_SESSION_MAX_AGE must not be shorter",
+            "KOWNIP_ACCOUNTS_SESSION_MAX_AGE must not be shorter",
         ),
         (
             "session drop shorter than idle",
@@ -537,7 +461,7 @@ fn validate() {
                 c.session_idle = Duration(60 * 1_000_000_000);
                 c.session_drop = Duration(30 * 1_000_000_000);
             }),
-            "MOSS_SESSION_DROP must not be shorter",
+            "KOWNIP_ACCOUNTS_SESSION_DROP must not be shorter",
         ),
         (
             "listen address without port",
@@ -547,7 +471,7 @@ fn validate() {
         (
             "empty data dir",
             Box::new(|c: &mut Config| c.data_dir = String::new()),
-            "MOSS_DATA_DIR",
+            "KOWNIP_SERVER_DATA_DIR",
         ),
         (
             "web dir missing",
@@ -555,7 +479,7 @@ fn validate() {
                 let missing = temp.path().join("missing").to_string_lossy().into_owned();
                 Box::new(move |c: &mut Config| c.web_dir = missing.clone())
             },
-            "MOSS_WEB_DIR",
+            "KOWNIP_SERVER_WEB_DIR",
         ),
         (
             "web dir without index.html",
@@ -568,42 +492,37 @@ fn validate() {
         (
             "empty driver",
             Box::new(|c: &mut Config| c.db_driver = String::new()),
-            "MOSS_DB_DRIVER",
+            "KOWNIP_SERVER_DB_DRIVER",
         ),
         (
             "empty DSN",
             Box::new(|c: &mut Config| c.db_dsn = String::new()),
-            "MOSS_DB_DSN",
+            "KOWNIP_SERVER_DB_DSN",
         ),
         (
             "empty log level",
             Box::new(|c: &mut Config| c.log_level = String::new()),
-            "MOSS_LOG_LEVEL",
-        ),
-        (
-            "empty signing key",
-            Box::new(|c: &mut Config| c.signing_key = Secret::default()),
-            "MOSS_SIGNING_KEY",
+            "KOWNIP_SERVER_LOG_LEVEL",
         ),
         (
             "negative transcode cache",
             Box::new(|c: &mut Config| c.transcode_cache_bytes = -1),
-            "MOSS_TRANSCODE_CACHE_BYTES",
+            "KOWNIP_TRANSCODE_CACHE_BYTES",
         ),
         (
             "negative max concurrent",
             Box::new(|c: &mut Config| c.transcode_max_concurrent = -1),
-            "MOSS_TRANSCODE_MAX_CONCURRENT",
+            "KOWNIP_TRANSCODE_MAX_CONCURRENT",
         ),
         (
             "negative task workers",
             Box::new(|c: &mut Config| c.task_workers = -1),
-            "MOSS_TASK_WORKERS",
+            "KOWNIP_JOBS_WORKERS",
         ),
         (
             "negative max streams",
             Box::new(|c: &mut Config| c.transcode_max_streams = -1),
-            "MOSS_TRANSCODE_MAX_STREAMS",
+            "KOWNIP_TRANSCODE_MAX_STREAMS",
         ),
     ];
     for (name, mutate, want_err) in tests {
@@ -646,7 +565,12 @@ fn tmdb_api_key() {
         },
         Case {
             name: "from the environment",
-            env: Box::new(|| vec![("MOSS_TMDB_API_KEY".to_string(), "abc123".to_string())]),
+            env: Box::new(|| {
+                vec![(
+                    "KOWNIP_METADATA_TMDB_API_KEY".to_string(),
+                    "abc123".to_string(),
+                )]
+            }),
             want_key: "abc123",
             want_err: "",
         },
@@ -654,7 +578,12 @@ fn tmdb_api_key() {
             name: "from a file, trailing newline trimmed",
             env: {
                 let path = write("tmdb", "abc123\n");
-                Box::new(move || vec![("MOSS_TMDB_API_KEY_FILE".to_string(), path.clone())])
+                Box::new(move || {
+                    vec![(
+                        "KOWNIP_METADATA_TMDB_API_KEY_FILE".to_string(),
+                        path.clone(),
+                    )]
+                })
             },
             want_key: "abc123",
             want_err: "",
@@ -665,8 +594,14 @@ fn tmdb_api_key() {
                 let path = write("both", "x");
                 Box::new(move || {
                     vec![
-                        ("MOSS_TMDB_API_KEY".to_string(), "abc123".to_string()),
-                        ("MOSS_TMDB_API_KEY_FILE".to_string(), path.clone()),
+                        (
+                            "KOWNIP_METADATA_TMDB_API_KEY".to_string(),
+                            "abc123".to_string(),
+                        ),
+                        (
+                            "KOWNIP_METADATA_TMDB_API_KEY_FILE".to_string(),
+                            path.clone(),
+                        ),
                     ]
                 })
             },
@@ -677,24 +612,33 @@ fn tmdb_api_key() {
             name: "empty file",
             env: {
                 let path = write("empty", " \n");
-                Box::new(move || vec![("MOSS_TMDB_API_KEY_FILE".to_string(), path.clone())])
+                Box::new(move || {
+                    vec![(
+                        "KOWNIP_METADATA_TMDB_API_KEY_FILE".to_string(),
+                        path.clone(),
+                    )]
+                })
             },
             want_key: "",
-            want_err: "MOSS_TMDB_API_KEY_FILE",
+            want_err: "KOWNIP_METADATA_TMDB_API_KEY_FILE",
         },
         Case {
             name: "missing file",
             env: {
                 let path = dir.path().join("nope").to_string_lossy().into_owned();
-                Box::new(move || vec![("MOSS_TMDB_API_KEY_FILE".to_string(), path.clone())])
+                Box::new(move || {
+                    vec![(
+                        "KOWNIP_METADATA_TMDB_API_KEY_FILE".to_string(),
+                        path.clone(),
+                    )]
+                })
             },
             want_key: "",
-            want_err: "MOSS_TMDB_API_KEY_FILE",
+            want_err: "KOWNIP_METADATA_TMDB_API_KEY_FILE",
         },
     ];
     for case in cases {
-        let mut vars = (case.env)();
-        vars.push(("MOSS_SIGNING_KEY".to_string(), "secret".to_string()));
+        let vars = (case.env)();
         let refs: Vec<(&str, &str)> = vars.iter().map(|(k, v)| (k.as_str(), v.as_str())).collect();
         let env = test_env(&refs, home.path());
         let result = load_with(&env);
@@ -738,45 +682,33 @@ fn tmdb_local_key() {
     std::fs::write(&path, "local-key\n").unwrap();
 
     let mut env = test_env(
-        &[("MOSS_TMDB_API_KEY", ""), ("MOSS_TMDB_API_KEY_FILE", "")],
+        &[
+            ("KOWNIP_METADATA_TMDB_API_KEY", ""),
+            ("KOWNIP_METADATA_TMDB_API_KEY_FILE", ""),
+        ],
         home.path(),
     );
     let key = tmdb_secret(&env).unwrap();
     assert_eq!(key.reveal(), "local-key", "local key not loaded");
 
-    env.vars
-        .insert("MOSS_TMDB_API_KEY".to_string(), "override".to_string());
+    env.vars.insert(
+        "KOWNIP_METADATA_TMDB_API_KEY".to_string(),
+        "override".to_string(),
+    );
     let key = tmdb_secret(&env).unwrap();
     assert_eq!(key.reveal(), "override", "environment key not used");
 
     env.vars
-        .insert("MOSS_TMDB_API_KEY".to_string(), String::new());
+        .insert("KOWNIP_METADATA_TMDB_API_KEY".to_string(), String::new());
     std::fs::write(&path, " \n").unwrap();
     assert!(tmdb_secret(&env).is_err(), "empty local key accepted");
-}
-
-#[test]
-fn signing_key_from_file() {
-    let dir = TempDir::new().unwrap();
-    let path = dir.path().join("signing");
-    std::fs::write(&path, "from-file\n").unwrap();
-    let env = test_env(
-        &[("MOSS_SIGNING_KEY_FILE", path.to_string_lossy().as_ref())],
-        dir.path(),
-    );
-    let cfg = load_with(&env).unwrap();
-    cfg.validate().unwrap();
-    assert_eq!(cfg.signing_key.reveal(), "from-file");
 }
 
 #[test]
 fn config_does_not_leak_secrets() {
     let home = TempDir::new().unwrap();
     let env = test_env(
-        &[
-            ("MOSS_SIGNING_KEY", "signing-key-value"),
-            ("MOSS_TMDB_API_KEY", "tmdb-key-value"),
-        ],
+        &[("KOWNIP_METADATA_TMDB_API_KEY", "tmdb-key-value")],
         home.path(),
     );
     let cfg = load_with(&env).unwrap();
@@ -795,8 +727,11 @@ fn secret_file_errors_do_not_reveal_contents() {
     std::fs::write(&path, "file-secret-value").unwrap();
     let env = test_env(
         &[
-            ("MOSS_TMDB_API_KEY", "env-secret-value"),
-            ("MOSS_TMDB_API_KEY_FILE", path.to_string_lossy().as_ref()),
+            ("KOWNIP_METADATA_TMDB_API_KEY", "env-secret-value"),
+            (
+                "KOWNIP_METADATA_TMDB_API_KEY_FILE",
+                path.to_string_lossy().as_ref(),
+            ),
         ],
         dir.path(),
     );
@@ -811,18 +746,18 @@ fn secret_file_errors_do_not_reveal_contents() {
 fn load_playback_defaults() {
     let home = TempDir::new().unwrap();
     let load = |vars: &[(&str, &str)]| {
-        let mut all = vec![("MOSS_SIGNING_KEY", "k")];
+        let mut all: Vec<(&str, &str)> = Vec::new();
         all.extend_from_slice(vars);
         let env = test_env(&all, home.path());
         load_with(&env)
     };
 
     let cfg = load(&[
-        ("MOSS_SUBTITLE_DEFAULT_MODE", "always"),
-        ("MOSS_SUBTITLE_DEFAULT_LANGUAGE", "fr"),
-        ("MOSS_AUDIO_USE_DEFAULT_TRACK", "false"),
-        ("MOSS_RESUME_MIN_PERCENT", "5"),
-        ("MOSS_RESUME_MAX_PERCENT", "95"),
+        ("KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE", "always"),
+        ("KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE", "fr"),
+        ("KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK", "false"),
+        ("KOWNIP_PLAYBACK_RESUME_MIN_PERCENT", "5"),
+        ("KOWNIP_PLAYBACK_RESUME_MAX_PERCENT", "95"),
     ])
     .unwrap();
     assert_eq!(cfg.subtitle_default_mode, "always");
@@ -832,11 +767,11 @@ fn load_playback_defaults() {
     assert_eq!(cfg.resume_max_percent, 95);
 
     for vars in [
-        vec![("MOSS_SUBTITLE_DEFAULT_MODE", "sometimes")],
-        vec![("MOSS_AUDIO_USE_DEFAULT_TRACK", "maybe")],
-        vec![("MOSS_RESUME_MAX_PERCENT", "0")],
-        vec![("MOSS_RESUME_MAX_PERCENT", "101")],
-        vec![("MOSS_RESUME_MIN_PERCENT", "-1")],
+        vec![("KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE", "sometimes")],
+        vec![("KOWNIP_PLAYBACK_AUDIO_USE_DEFAULT_TRACK", "maybe")],
+        vec![("KOWNIP_PLAYBACK_RESUME_MAX_PERCENT", "0")],
+        vec![("KOWNIP_PLAYBACK_RESUME_MAX_PERCENT", "101")],
+        vec![("KOWNIP_PLAYBACK_RESUME_MIN_PERCENT", "-1")],
     ] {
         assert!(
             load(&vars).is_err(),
@@ -874,21 +809,23 @@ fn ffmpeg_comes_from_the_environment() {
 
     // Unset takes the one on PATH.
     let mut env = test_env(&[("PATH", &path)], dir.path());
-    env.vars.remove("MOSS_FFMPEG_PATH");
+    env.vars.remove("KOWNIP_TRANSCODE_FFMPEG_PATH");
     assert_eq!(default_ffmpeg(&env), bin.to_string_lossy());
 
     // Set wins.
-    env.vars
-        .insert("MOSS_FFMPEG_PATH".to_string(), "/opt/ffmpeg".to_string());
+    env.vars.insert(
+        "KOWNIP_TRANSCODE_FFMPEG_PATH".to_string(),
+        "/opt/ffmpeg".to_string(),
+    );
     assert_eq!(default_ffmpeg(&env), "/opt/ffmpeg");
 
     // Empty turns transcoding off.
     env.vars
-        .insert("MOSS_FFMPEG_PATH".to_string(), String::new());
+        .insert("KOWNIP_TRANSCODE_FFMPEG_PATH".to_string(), String::new());
     assert_eq!(default_ffmpeg(&env), "");
 
     // Nothing on PATH is empty.
-    env.vars.remove("MOSS_FFMPEG_PATH");
+    env.vars.remove("KOWNIP_TRANSCODE_FFMPEG_PATH");
     let empty_dir = TempDir::new().unwrap();
     env.vars.insert(
         "PATH".to_string(),

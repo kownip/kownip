@@ -1310,7 +1310,7 @@ async fn title_logos() {
 
 #[tokio::test]
 async fn live_search() {
-    let Ok(key) = std::env::var("MOSS_TEST_TMDB_KEY") else {
+    let Ok(key) = std::env::var("KOWNIP_TEST_TMDB_KEY") else {
         // Go skips this test without the key.
         return;
     };
@@ -1336,4 +1336,133 @@ async fn live_search() {
     assert_eq!(movie.title, "The Matrix");
     assert_eq!(movie.year, 1999);
     assert!(!movie.posters.is_empty());
+}
+
+#[tokio::test]
+async fn a_new_key_applies_to_the_next_request() {
+    let fake = Fake::new().await;
+    let client = fake.client(Config::default());
+    assert!(!client.is_configured());
+    let query = metadata::Query {
+        title: "The Matrix".to_string(),
+        year: 0,
+    };
+
+    // No key yet: nothing is sent.
+    let error = Provider::search_movie(&client, &query)
+        .await
+        .expect_err("no key");
+    assert!(error.is_not_configured());
+    assert!(fake.requests().is_empty());
+
+    client.set_api_key(Secret::new("first-key"));
+    assert!(client.is_configured());
+    Provider::search_movie(&client, &query)
+        .await
+        .expect("first");
+    client.set_api_key(Secret::new("second-key"));
+    Provider::search_movie(&client, &query)
+        .await
+        .expect("second");
+    let keys: Vec<String> = fake
+        .requests()
+        .iter()
+        .map(|r| r.query.get("api_key").cloned().unwrap_or_default())
+        .collect();
+    assert_eq!(keys, ["first-key", "second-key"]);
+
+    // A removed key stops requests again.
+    client.set_api_key(Secret::default());
+    let error = Provider::search_movie(&client, &query)
+        .await
+        .expect_err("removed");
+    assert!(error.is_not_configured());
+    assert_eq!(fake.requests().len(), 2);
+    fake.close();
+}
+
+fn group_list(groups: &[(&str, i64, i64, i64)]) -> String {
+    let rows: Vec<String> = groups
+        .iter()
+        .map(|(id, kind, group_count, episode_count)| {
+            format!(
+                r#"{{"id":"{id}","type":{kind},"group_count":{group_count},"episode_count":{episode_count}}}"#
+            )
+        })
+        .collect();
+    format!(r#"{{"results":[{}]}}"#, rows.join(","))
+}
+
+const GROUP_DETAILS: &str = r#"{"groups":[
+  {"order":1,"episodes":[
+    {"name":"Two","order":1,"air_date":"2020-01-08","runtime":24,"still_path":"/b.jpg"},
+    {"name":"One","order":0,"air_date":"2020-01-01","runtime":24,"still_path":"/a.jpg"}]},
+  {"order":2,"episodes":[{"name":"Three","order":0,"runtime":0,"still_path":""}]},
+  {"order":0,"episodes":[{"name":"Special","order":0}]}]}"#;
+
+#[tokio::test]
+async fn season_groups_picks_the_fullest_group_with_the_library_season_count() {
+    let fake = Fake::new().await;
+    fake.set_body(
+        "/tv/1399/episode_groups",
+        group_list(&[
+            ("small", 6, 2, 10),
+            ("full", 7, 2, 40),
+            ("wrong-type", 3, 2, 99),
+            ("wrong-count", 6, 3, 99),
+        ]),
+    );
+    fake.set_body("/tv/episode_group/full", GROUP_DETAILS);
+    let client = fake.client(keyed());
+
+    let seasons = client
+        .season_groups("1399", 2)
+        .await
+        .expect("groups")
+        .expect("a group fits");
+
+    assert_eq!(fake.count("/tv/episode_group/full"), 1);
+    assert_eq!(fake.count("/tv/episode_group/small"), 0);
+    let numbers: Vec<i64> = seasons.iter().map(|s| s.number).collect();
+    assert_eq!(numbers, vec![1, 2], "specials (order 0) are left out");
+    // Episodes are numbered by their order in the group, not by TMDB's own number.
+    let first: Vec<(&str, i64)> = seasons[0]
+        .episodes
+        .iter()
+        .map(|e| (e.title.as_str(), e.number))
+        .collect();
+    assert_eq!(first, vec![("One", 1), ("Two", 2)]);
+    assert_eq!(seasons[0].episode_count, 2);
+    assert_eq!(seasons[0].episodes[0].runtime_s, 24 * 60);
+    assert_eq!(
+        seasons[0].episodes[0].still_url,
+        "https://image.tmdb.org/t/p/w300/a.jpg"
+    );
+    assert!(seasons[1].episodes[0].still_url.is_empty());
+    fake.close();
+}
+
+#[tokio::test]
+async fn season_groups_none_when_no_group_fits() {
+    let fake = Fake::new().await;
+    fake.set_body(
+        "/tv/1399/episode_groups",
+        group_list(&[("a", 6, 3, 30), ("b", 1, 2, 30)]),
+    );
+    let client = fake.client(keyed());
+    assert!(client
+        .season_groups("1399", 2)
+        .await
+        .expect("groups")
+        .is_none());
+    assert_eq!(fake.count("/tv/episode_group/a"), 0, "no group fetched");
+    // Nothing is asked for a library without a numbered season or a bad id.
+    assert!(client
+        .season_groups("1399", 0)
+        .await
+        .expect("zero")
+        .is_none());
+    assert!(client.season_groups("abc", 2).await.expect("id").is_none());
+    assert_eq!(fake.count("/tv/1399/episode_groups"), 1);
+    fake.close();
 }

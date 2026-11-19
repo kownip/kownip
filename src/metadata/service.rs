@@ -26,6 +26,12 @@ pub struct Config {
 pub struct Service {
     pub(super) store: Arc<dyn Store>,
     pub(super) providers: Arc<Vec<Arc<dyn Provider>>>,
+    /// Where the episode guide comes from when it knows the series; TMDB's
+    /// own season list is the fallback.
+    pub(super) guide: Option<Arc<dyn super::GuideProvider>>,
+    /// Which providers answer for a movie and for a series; every provider
+    /// until a choice is set.
+    pub(super) routing: Arc<super::Routing>,
     pub(super) data_dir: String,
     pub(super) client: reqwest::Client,
     pub(super) now: Arc<dyn Fn() -> Timestamp + Send + Sync>,
@@ -56,10 +62,25 @@ impl Service {
         Ok(Service {
             store,
             providers: Arc::new(providers),
+            guide: None,
+            routing: super::Routing::all(),
             data_dir: cfg.data_dir,
             client,
             now: cfg.now.unwrap_or_else(|| Arc::new(Timestamp::now)),
         })
+    }
+
+    /// Uses `guide` for a series' seasons and episodes when it has the series.
+    pub fn with_guide_provider(mut self, guide: Arc<dyn super::GuideProvider>) -> Service {
+        self.guide = Some(guide);
+        self
+    }
+
+    /// Follows `routing` to pick the provider that answers for movies and for
+    /// series.
+    pub fn with_routing(mut self, routing: Arc<super::Routing>) -> Service {
+        self.routing = routing;
+        self
     }
 
     /// The store underneath.
@@ -111,6 +132,9 @@ impl Service {
         let mut infos: Vec<MovieInfo> = Vec::new();
         let mut used = 0;
         for provider in self.providers.iter() {
+            if !self.routing.serves(provider.name(), super::Kind::Movie) {
+                continue;
+            }
             let looked = self
                 .lookup(
                     provider.as_ref(),

@@ -4,10 +4,10 @@
 //!
 //! Two runs, each gated because the catalog is large:
 //!
-//! - SQLite: `MOSS_TEST_PERF_DB=<path>/moss.db`, the file
+//! - SQLite: `KOWNIP_TEST_PERF_DB=<path>/moss.db`, the file
 //!   `go-final:parity/gotools/seedcatalog` wrote for the 9.5 performance check. It is
 //!   copied to a temporary directory first, so the original is never written.
-//! - Postgres: `MOSS_TEST_PERF_PG=1` together with `MOSS_TEST_POSTGRES_DSN`.
+//! - Postgres: `KOWNIP_TEST_PERF_PG=1` together with `KOWNIP_TEST_POSTGRES_DSN`.
 //!   The catalog is generated in the run's own schema with `generate_series`
 //!   (the same shape: 10k movies, 2k series of 50 episodes, every file probed),
 //!   so the routine Postgres suite stays fast.
@@ -28,8 +28,8 @@ use moss::catalog::{
 };
 use moss::platform::db::{self, Value};
 
-const PERF_DB_ENV: &str = "MOSS_TEST_PERF_DB";
-const PERF_PG_ENV: &str = "MOSS_TEST_PERF_PG";
+const PERF_DB_ENV: &str = "KOWNIP_TEST_PERF_DB";
+const PERF_PG_ENV: &str = "KOWNIP_TEST_PERF_PG";
 
 /// Go's pre-O30 playable rule, from `internal/catalog/titles_list.go:279-289`.
 const GO_HAS_PROBED_FILE: &str = "EXISTS (SELECT 1 FROM episodes e JOIN video_files f ON f.owner_id = e.id WHERE e.series_id = series.id AND f.owner_kind = ? AND f.removed_at IS NULL AND f.probed_at IS NOT NULL)";
