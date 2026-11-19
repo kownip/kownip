@@ -1,5 +1,5 @@
 import { useId, useLayoutEffect, useRef, type ComponentProps, type CSSProperties, type KeyboardEvent, type PointerEvent, type ReactNode } from 'react'
-import { ChevronIcon } from '../icons'
+import { CheckboxMarkIcon, ChevronIcon } from '../icons'
 import { placeOn, useMagnifier } from '../hooks/useMagnifier'
 import { Menu, type MenuEntry } from './Menu'
 import './Fields.css'
@@ -100,7 +100,7 @@ export function Checkbox({
     <span className={['kow-check', className].filter(Boolean).join(' ')}>
       <input ref={ref} type="checkbox" {...rest} />
       <span className="kow-check-box" aria-hidden="true">
-        <svg viewBox="0 0 16 16"><path className="kow-check-tick" d="M3.75 8.5l3 3 5.5-6.5" /><path className="kow-check-dash" d="M4.5 8h7" /></svg>
+        <CheckboxMarkIcon />
       </span>
     </span>
   )

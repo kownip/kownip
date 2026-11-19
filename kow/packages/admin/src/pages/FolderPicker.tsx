@@ -1,12 +1,6 @@
 import { useEffect, useState } from 'react'
-import { ApiError } from '@kow/shared'
+import { ApiError, FolderIcon } from '@kow/shared'
 import { useDirectories } from '../api/hooks'
-
-const FolderGlyph = () => (
-  <svg className="folder-glyph" viewBox="0 0 20 20" width="18" height="18" aria-hidden="true" fill="none" stroke="currentColor" strokeWidth="1.5" strokeLinejoin="round">
-    <path d="M2.5 5.5a1.5 1.5 0 0 1 1.5-1.5h3.4l1.6 1.8H16a1.5 1.5 0 0 1 1.5 1.5v7A1.5 1.5 0 0 1 16 16H4a1.5 1.5 0 0 1-1.5-1.5z" />
-  </svg>
-)
 
 function messageFor(error: unknown): string {
   if (error instanceof ApiError) {
@@ -102,7 +96,7 @@ export function FolderPicker({ onChange, onPick, pickLabel }: FolderPickerProps)
           {listing.data.entries.map((e) => (
             <li key={e.path}>
               <button className="folder-entry" type="button" onClick={() => open(e.path)}>
-                <FolderGlyph />
+                <FolderIcon className="folder-glyph" width={18} height={18} />
                 <span>{e.name}</span>
               </button>
             </li>

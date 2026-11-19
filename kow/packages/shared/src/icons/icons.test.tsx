@@ -21,7 +21,7 @@ const modules = import.meta.glob('./*.tsx', { eager: true }) as Record<string, R
 /** The two frames are not glyphs themselves; the exception list is deliberately short and explicit. */
 const FRAMES = new Set(['Icon', 'Shape'])
 const SHAPES = new Set(['StateCanceledIcon', 'StateDotIcon', 'StateRingIcon', 'StateRunningIcon', 'StateTriangleIcon'])
-const SPECIAL = new Set(['NavIcon', 'KowMark', 'ErrorIcon'])
+const SPECIAL = new Set(['NavIcon', 'KowMark', 'ErrorIcon', 'CheckboxMarkIcon'])
 
 const STROKE_ICONS = Object.entries(exported)
   .filter(([name, value]) => typeof value === 'function' && !FRAMES.has(name) && !SHAPES.has(name) && !SPECIAL.has(name))
