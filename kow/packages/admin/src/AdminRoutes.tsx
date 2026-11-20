@@ -13,12 +13,9 @@ import { PlaybackSettings, Settings } from './pages/Settings'
 import { Setup } from './pages/Setup'
 import { Users } from './pages/Users'
 import { Developer } from './pages/Developer'
+import { Acquisition } from './pages/Acquisition'
 import { Placeholder } from './pages/Placeholder'
 import { Navigate, libraryPath } from './router'
-
-const PLACEHOLDERS: [path: string, title: string][] = [
-  ['acquisition', 'Acquisition'],
-]
 
 function ToLibrary() {
   return <AppNavigate to={libraryPath(useParams().id ?? '')} replace />
@@ -44,11 +41,9 @@ export function AdminPages() {
         <Route path="settings" element={<Settings />} />
         <Route path="playback" element={<PlaybackSettings />} />
         <Route path="users" element={<Users />} />
+        <Route path="acquisition" element={<Acquisition />} />
         <Route path="developer" element={<Developer />} />
         <Route path="more" element={<More />} />
-        {PLACEHOLDERS.map(([path, title]) => (
-          <Route key={path} path={path} element={<Placeholder title={title} />} />
-        ))}
         <Route path="*" element={<Placeholder title="Not found" />} />
       </Route>
     </Routes>

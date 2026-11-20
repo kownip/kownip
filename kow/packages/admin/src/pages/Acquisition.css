@@ -1,0 +1,22 @@
+:where(html[data-app="admin"]) {
+/* Acquisition: the page's own pieces. The section layout is FormSection; a size row is SizeRow; the editor is ProfileDrawer. */
+.acquisition-page .acq-lead { margin: 0 0 16px; color: var(--faint); font-size: var(--fs-md); max-width: 62ch; }
+.acquisition-page .acq-tabbar { display: flex; margin-bottom: 12px; }
+.acquisition-page .acq-tabbar .kow-tabs { margin: 0; min-width: 0; }
+.acquisition-page .acq-actions { display: flex; justify-content: flex-end; }
+.acquisition-page .acq-actions .btn { display: inline-flex; align-items: center; gap: 8px; }
+.acquisition-page .acq-actions .btn svg { width: 14px; height: 14px; }
+
+.acquisition-page ul.acq-profiles, .acquisition-page ul.acq-sizes { list-style: none; margin: 0; padding: 0; }
+.acquisition-page .acq-profile { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 24px; padding: 16px 22px; }
+.acquisition-page .acq-profile + .acq-profile { border-top: 1px solid var(--surface-line); }
+.acquisition-page .acq-profile-text { display: grid; gap: 3px; min-width: 0; }
+.acquisition-page .acq-profile-name { font-size: var(--fs-base); font-weight: 500; }
+.acquisition-page .acq-profile-desc { color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
+
+/* Phone: a profile row keeps its edit button at the right. */
+@media (max-width: 860px) {
+  .acquisition-page .acq-profile { padding: 14px 16px; gap: 12px; }
+  .acquisition-page .acq-actions { justify-content: flex-start; }
+}
+}

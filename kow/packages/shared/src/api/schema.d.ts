@@ -342,6 +342,106 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/qualities": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /**
+         * The quality list with size limits
+         * @description The fixed list of qualities, worst first (the order is the default
+         *     rank). Each has a stable `key`, a display `name`, the size `limits` in
+         *     effect and the built-in `defaults`. Limits are in MB per minute of
+         *     runtime. `preferred` and `max` are null when there is none. `customized`
+         *     is true when an administrator changed the limits.
+         */
+        get: operations["listQualities"];
+        put?: never;
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/qualities/{key}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The quality key, for example `webdl-1080p`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the size limits of a quality
+         * @description Limits equal to the built-in ones are stored as no change. `min` must be
+         *     0 or more, and not above `preferred` or `max`; `preferred` must not be
+         *     above `max`. A bad set is `invalid_size_limits`.
+         */
+        put: operations["setQualityLimits"];
+        post?: never;
+        /** Return a quality to its built-in size limits */
+        delete: operations["resetQualityLimits"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/quality-profiles": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Quality profiles */
+        get: operations["listQualityProfiles"];
+        put?: never;
+        /**
+         * Create a quality profile
+         * @description A profile that breaks a rule is `invalid_profile`; `error.details.reason`
+         *     is one of `empty_name`, `no_items`, `empty_item`, `unnamed_group`,
+         *     `bad_group_name`, `duplicate_quality`, `nothing_allowed`,
+         *     `cutoff_out_of_range`, `cutoff_not_allowed`, `min_upgrade_below_one`,
+         *     `score_cutoff_below_min`. A name another profile has (ignoring case) is
+         *     `profile_name_taken`.
+         */
+        post: operations["createQualityProfile"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/quality-profiles/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** A quality profile */
+        get: operations["getQualityProfile"];
+        /**
+         * Replace a quality profile
+         * @description Same checks and error codes as `createQualityProfile`.
+         */
+        put: operations["replaceQualityProfile"];
+        post?: never;
+        /** Delete a quality profile */
+        delete: operations["deleteQualityProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/transcode/hardware": {
         parameters: {
             query?: never;
@@ -3787,6 +3887,57 @@ export interface components {
             next_run_reason?: string;
             runs_as_task: boolean;
         };
+        /** @description Size limits in MB per minute of runtime. */
+        SizeLimits: {
+            /** @description 0 means no minimum. */
+            min: number;
+            /** @description The size that ranks first among equal releases. Null for none. */
+            preferred: number | null;
+            /** @description Null means no maximum. */
+            max: number | null;
+        };
+        Quality: {
+            /** @description Stable key, for example `webdl-1080p`. */
+            key: string;
+            /** @description Display name, for example `WEBDL-1080p`. */
+            name: string;
+            limits: components["schemas"]["SizeLimits"];
+            defaults: components["schemas"]["SizeLimits"];
+            customized: boolean;
+        };
+        /**
+         * @description One step of a profile. A step with one quality has no `name`; a group
+         *     has a name, and its qualities rank the same.
+         */
+        QualityProfileItem: {
+            name?: string;
+            qualities: string[];
+            allowed: boolean;
+        };
+        FormatScores: {
+            /** @description A release below this score is refused. */
+            min: number;
+            /** @description A file at or above this score is not upgraded. 0 means no cutoff. */
+            cutoff: number;
+            /** @description An upgrade must raise the score by at least this much. */
+            min_upgrade: number;
+        };
+        QualityProfileInput: {
+            name: string;
+            /** @description The steps, worst first. */
+            items: components["schemas"]["QualityProfileItem"][];
+            /** @description The index of the item that is good enough. It must be an allowed item. */
+            cutoff: number;
+            upgrade_allowed: boolean;
+            formats?: components["schemas"]["FormatScores"];
+        };
+        QualityProfile: components["schemas"]["QualityProfileInput"] & {
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
         /**
          * @description Body of `getStreams`, and the dashboard's `streams` section. `items` is
          *     capped at 50; `active` and `transcodes` count every open session.
@@ -4091,6 +4242,15 @@ export interface components {
         };
         /** @description The role name is invalid (`invalid_role`). */
         InvalidRole: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Another profile has that name (`profile_name_taken`). */
+        ProfileNameTaken: {
             headers: {
                 [name: string]: unknown;
             };
@@ -4489,6 +4649,216 @@ export interface operations {
             };
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
+        };
+    };
+    listQualities: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The qualities. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["Quality"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    setQualityLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The quality key, for example `webdl-1080p`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["SizeLimits"];
+            };
+        };
+        responses: {
+            /** @description The quality with its new limits. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quality"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    resetQualityLimits: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The quality key, for example `webdl-1080p`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Reset. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    listQualityProfiles: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every profile, ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["QualityProfile"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QualityProfileInput"];
+            };
+        };
+        responses: {
+            /** @description The new profile. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["ProfileNameTaken"];
+        };
+    };
+    getQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityProfile"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["QualityProfileInput"];
+            };
+        };
+        responses: {
+            /** @description The changed profile. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["QualityProfile"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["ProfileNameTaken"];
+        };
+    };
+    deleteQualityProfile: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
         };
     };
     getTranscodeHardware: {

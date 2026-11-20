@@ -166,3 +166,27 @@ export async function getLatestScan(libraryId: string): Promise<Job | null> {
     throw error
   }
 }
+
+/* Quality list, size limits and quality profiles (`/api/v1/admin/qualities`, `/admin/quality-profiles`). */
+export type Quality = components['schemas']['Quality']
+export type SizeLimits = components['schemas']['SizeLimits']
+export type QualityProfile = components['schemas']['QualityProfile']
+export type QualityProfileInput = components['schemas']['QualityProfileInput']
+export type QualityProfileItem = components['schemas']['QualityProfileItem']
+export type FormatScores = components['schemas']['FormatScores']
+
+const QUALITIES = '/api/v1/admin/qualities'
+const PROFILES = '/api/v1/admin/quality-profiles'
+
+export const listQualities = () => request<{ items: Quality[] }>(QUALITIES)
+export const setQualityLimits = (key: string, limits: SizeLimits) =>
+  request<Quality>(`${QUALITIES}/${encodeURIComponent(key)}`, { method: 'PUT', body: limits })
+export const resetQualityLimits = (key: string) =>
+  request<undefined>(`${QUALITIES}/${encodeURIComponent(key)}`, { method: 'DELETE' })
+export const listQualityProfiles = () => request<{ items: QualityProfile[] }>(PROFILES)
+export const createQualityProfile = (profile: QualityProfileInput) =>
+  request<QualityProfile>(PROFILES, { method: 'POST', body: profile })
+export const replaceQualityProfile = (id: string, profile: QualityProfileInput) =>
+  request<QualityProfile>(`${PROFILES}/${encodeURIComponent(id)}`, { method: 'PUT', body: profile })
+export const deleteQualityProfile = (id: string) =>
+  request<undefined>(`${PROFILES}/${encodeURIComponent(id)}`, { method: 'DELETE' })

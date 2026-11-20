@@ -1,0 +1,27 @@
+:where(html[data-app="admin"]) {
+/* One quality's size limits: name and range on the left, three number fields on the right. */
+.size-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 28px; padding: 16px 22px; }
+.size-row + .size-row { border-top: 1px solid var(--surface-line); }
+.size-name { display: grid; gap: 3px; min-width: 0; }
+.size-title { font-size: var(--fs-base); font-weight: 500; }
+.size-range { display: flex; flex-wrap: wrap; gap: 0 16px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.size-range span { white-space: nowrap; }
+.size-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.size-fields { position: relative; display: flex; align-items: flex-end; gap: 10px; }
+.size-field { display: grid; gap: 4px; }
+.size-field label { color: var(--faint); font-size: var(--fs-xs); }
+.size-field .kow-input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
+.size-reset { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; margin-bottom: 2px; padding: 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.size-reset:hover:not(:disabled) { background: var(--active); color: var(--text); }
+.size-reset:disabled { opacity: 0.35; cursor: default; }
+.size-reset svg { width: 16px; height: 16px; }
+.size-stamp { position: absolute; top: calc(100% + 4px); right: 0; color: var(--accent); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
+
+/* Phone: the fields drop under the name and share the row. */
+@media (max-width: 860px) {
+  .size-row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 16px; }
+  .size-fields { flex-wrap: wrap; }
+  .size-field { flex: 1 1 80px; }
+  .size-field .kow-input { width: 100%; }
+}
+}

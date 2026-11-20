@@ -1,0 +1,13 @@
+:where(html[data-app="admin"]) {
+/* A form page's section: the label column beside the content. The same layout as a Settings block. */
+.form-section { display: grid; grid-template-columns: minmax(0, 300px) minmax(0, 1fr); gap: 32px; padding: 20px 0 28px; }
+.form-section-intro { align-self: start; position: sticky; top: calc(var(--header-h) + 24px); }
+.form-section-intro h2 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 600; letter-spacing: -0.005em; }
+.form-section-intro p { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+.form-section-body { display: grid; gap: 16px; align-content: start; min-width: 0; }
+
+@media (max-width: 1100px) {
+  .form-section { grid-template-columns: minmax(0, 1fr); gap: 14px; padding: 24px 0; }
+  .form-section-intro { position: static; }
+}
+}

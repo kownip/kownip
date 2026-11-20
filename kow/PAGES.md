@@ -65,6 +65,26 @@ key and where the value comes from on the left, and the control on the right (un
 - These preferences live in this browser only: `localStorage` under `kow.prefs`, handled by
   `packages/admin/src/prefs.ts`; the Advanced switch is under `kow.settings.advanced`.
 
+## Acquisition
+
+`packages/admin/src/pages/Acquisition.tsx` (route `/acquisition`) sets the rules moss uses to pick a release.
+It is a form page like Settings: a title, one lead line, then `Tabs` (`?area=profiles|sizes`), and each area is a
+`FormSection` (`components/FormSection.tsx`: label column beside the content) holding a `Surface` panel.
+
+- **Profiles**: one row per quality profile, with a plain line made by `summary()` in `acquisitionModel.ts`
+  ("Takes 3 qualities, up to Remux-2160p. Replaces a file with a better quality until it reaches
+  WEBDL-1080p."). Add and edit open `ProfileDrawer` (`components/ProfileDrawer.tsx`): name, the upgrade switch, then the qualities best first.
+  Each row has Allow, Cutoff, move up and down, and Group with next (a group's qualities rank the same;
+  Ungroup splits it). The cutoff is always an allowed row; refusing the cutoff row moves it to the nearest
+  allowed one. The drawer saves with one button, and deleting asks first and names the profile.
+- **Sizes**: one `SizeRow` (`components/SizeRow.tsx`) per quality, best first, with Minimum, Preferred and Maximum in MB per minute and the size
+  range that gives for a 45-minute episode and a 110-minute film. The three fields save when focus leaves the
+  row, with a quiet "Saved"; the reset icon is on when the row differs from its default. A wrong value stays
+  in its field with the reason, and nothing is sent.
+- The profile list runs best first on screen and worst first on the wire; `acquisitionModel.ts` does the
+  reversing and the other pure logic (moves, groups, checks that repeat moss's, size reading). Format scores
+  are kept as moss sent them: the editor does not show them yet.
+
 ## A library's own page
 
 The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,
@@ -268,6 +288,9 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Pills, progress, rows, tiles: the components in `components/`.
 - Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading
   state keeps its real layout and puts one `SkeletonBar` per value or line; it does not add its own grey bar.
+- Quality profile editor and size row: `ProfileDrawer`, `SizeRow` (`components/`), used by Acquisition.
+- Form page sections: `FormSection` (`components/FormSection.tsx`), a title and a short line beside the content; Settings
+  draws the same layout with its own `set-block` rules.
 - Drawers and confirmations: `Drawer`, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports

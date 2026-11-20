@@ -1,0 +1,17 @@
+:where(html[data-app="admin"]) {
+/* The quality profile editor, inside a Drawer. */
+.profile-form .profile-items { display: grid; gap: 8px; margin: 0; padding: 12px 0 0; border: 0; border-top: 1px solid var(--rule); min-width: 0; }
+.profile-form .profile-items legend { padding: 0; margin-bottom: 2px; color: var(--faint); font-size: var(--fs-md); }
+.profile-form .profile-items ol { list-style: none; margin: 0; padding: 0; display: grid; gap: 2px; }
+.profile-form .profile-item { display: grid; grid-template-columns: auto minmax(0, 1fr) auto; align-items: center; gap: 6px 12px; padding: 8px 0; }
+.profile-form .profile-item + .profile-item { border-top: 1px solid var(--rule); }
+.profile-form .profile-item:not([data-allowed]) .profile-item-name { color: var(--faint); }
+.profile-form .profile-item-text { display: grid; gap: 2px; min-width: 0; }
+.profile-form .profile-item-name { font-size: var(--fs-base); }
+.profile-form .profile-item-sub { color: var(--faint); font-size: var(--fs-xs); }
+.profile-form .profile-cutoff { display: inline-flex; align-items: center; gap: 6px; color: var(--muted); font-size: var(--fs-sm); }
+.profile-form .profile-item[data-cutoff] .profile-cutoff { color: var(--accent); }
+.profile-form .profile-item-actions { grid-column: 2 / -1; display: flex; flex-wrap: wrap; align-items: center; gap: 4px; }
+.profile-form .profile-down svg { rotate: 180deg; }
+.profile-form .profile-summary { margin: 0; color: var(--muted); font-size: var(--fs-md); }
+}

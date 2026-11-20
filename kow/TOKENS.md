@@ -382,6 +382,14 @@ caller owns whether it shows; `mark` gives the target the keyboard-focus outline
 (JSON in `localStorage`), `ShellItem.sub`, and
 the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTableIcon`.
 
+## Added with Acquisition
+
+`FormSection` (admin, `components/FormSection.tsx`): a label column (title and a short line, sticky on
+desktop, above the content at 1100px and below) beside the content. It uses only `--fs-*`, `--faint`
+and `--header-h`. `ProfileDrawer` and `SizeRow` (`components/`, each with its own CSS) and the profile rows in `pages/Acquisition.css`
+and use the same tokens as Settings rows (`--surface-line`, `--muted`, `--faint`, `--accent` for the
+cutoff and the "Saved" stamp, `--pill-negative-ink` for errors).
+
 ## Not yet done
 
 - Icon set: one set, not chosen.

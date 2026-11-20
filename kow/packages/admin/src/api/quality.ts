@@ -1,0 +1,56 @@
+/* Hooks for the quality list, size limits and quality profiles. */
+import { useMutation, useQuery, useQueryClient } from '@tanstack/react-query'
+import {
+  createQualityProfile, deleteQualityProfile, listQualities, listQualityProfiles, replaceQualityProfile,
+  resetQualityLimits, setQualityLimits,
+  type Quality, type QualityProfileInput, type SizeLimits,
+} from './client'
+
+const QUALITIES = ['quality-list']
+const PROFILES = ['quality-profiles']
+
+export function useQualities() {
+  return useQuery({ queryKey: QUALITIES, queryFn: listQualities })
+}
+
+/** Save one quality's limits. The answer replaces that row in the cached list, so the table stays current. */
+export function useSetQualityLimits() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ key, limits }: { key: string; limits: SizeLimits }) => setQualityLimits(key, limits),
+    onSuccess: (quality) => {
+      queryClient.setQueryData<{ items: Quality[] }>(QUALITIES, (list) =>
+        list && { items: list.items.map((q) => (q.key === quality.key ? quality : q)) })
+    },
+  })
+}
+
+export function useResetQualityLimits() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (key: string) => resetQualityLimits(key),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: QUALITIES }),
+  })
+}
+
+export function useQualityProfiles() {
+  return useQuery({ queryKey: PROFILES, queryFn: listQualityProfiles })
+}
+
+/** Create a profile, or replace the one with `id`. */
+export function useSaveQualityProfile() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: ({ id, profile }: { id?: string; profile: QualityProfileInput }) =>
+      id ? replaceQualityProfile(id, profile) : createQualityProfile(profile),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROFILES }),
+  })
+}
+
+export function useDeleteQualityProfile() {
+  const queryClient = useQueryClient()
+  return useMutation({
+    mutationFn: (id: string) => deleteQualityProfile(id),
+    onSuccess: () => queryClient.invalidateQueries({ queryKey: PROFILES }),
+  })
+}

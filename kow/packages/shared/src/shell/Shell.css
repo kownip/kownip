@@ -9,7 +9,7 @@
 @media (max-width: 860px) {
   .app { display: flex; flex-direction: column; }
   /* The header floats over the canvas on a phone, so the canvas leaves room for it at the top. */
-  .canvas { flex: 1; padding: calc(var(--header-h) + 24px) var(--gap) calc(104px + env(safe-area-inset-bottom, 0px)); -webkit-mask-image: none; mask-image: none; overflow-x: hidden; scrollbar-width: none; }
+  .canvas { flex: 1; padding: calc(var(--header-h) + 24px) 16px calc(104px + env(safe-area-inset-bottom, 0px)); -webkit-mask-image: none; mask-image: none; overflow-x: hidden; scrollbar-width: none; }
   .canvas::-webkit-scrollbar { display: none; }
 }
 @media (max-width: 480px) {
@@ -209,7 +209,7 @@
 @media (max-width: 860px) {
   .topbar { padding: 0 12px; gap: 4px; }
   .brand { padding: 0 4px; }
-  .topbar { position: fixed; top: var(--gap); left: var(--gap); right: var(--gap); transition: transform var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
+  .topbar { position: fixed; top: var(--gap); left: 16px; right: 16px; transition: transform var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
   .app[data-header="hidden"] .topbar:not(:focus-within) { transform: translateY(calc(-100% - 16px)); opacity: 0; pointer-events: none; }
 }
 @media (max-width: 860px) and (prefers-reduced-motion: reduce) { .topbar { transition: none; } }
