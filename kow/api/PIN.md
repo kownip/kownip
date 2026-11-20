@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.39.0
-- moss commit: `4bf0154bdc25106c625003b9ab5431be8cc0ecb6` (`feat(release): add quality list, quality profiles and upgrade rules with admin API`)
+- moss commit: `675d18cfa34be1ce12b6d47860933895d20d159e` (`feat(release): add custom formats, decision engine, quality titles and per-profile sizes`)
 - Copied: 2026-11-20, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

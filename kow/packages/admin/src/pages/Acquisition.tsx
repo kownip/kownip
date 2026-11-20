@@ -1,35 +1,66 @@
 import { useState } from 'react'
 import { useSearchParams } from 'react-router'
-import { AddIcon, ErrorIcon, PencilIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast } from '@kow/shared'
-import { FormSection } from '../components/FormSection'
-import { useQualities, useQualityProfiles } from '../api/quality'
-import { fromProfile, summary } from './acquisitionModel'
-import { ProfileDrawer } from '../components/ProfileDrawer'
+import { AddIcon, CloneIcon, ConfirmDialog, DownloadIcon, ErrorIcon, ResetIcon, SkeletonBar, Surface, Tabs, tabPanelId, useToast } from '@kow/shared'
+import { useQualities, useQualityProfiles, useResetQualityLimits } from '../api/quality'
+import { useCustomFormats } from '../api/formats'
+import { byName, cardChips, cardStatus, fromProfile } from './acquisitionModel'
+import { conditionTitle, describe, fromFormat } from './formatModel'
+import { FormatModal } from '../components/FormatModal'
+import { ExportDialog } from '../components/FormatTransfer'
+import { ProfileModal } from '../components/ProfileModal'
+import { AddCard, SettingsCard, TipChip } from '../components/SettingsCard'
 import { SizeRow } from '../components/SizeRow'
 import './pages.css'
 import './Acquisition.css'
 
 const AREAS = [
   { id: 'profiles', label: 'Profiles' },
+  { id: 'formats', label: 'Formats' },
   { id: 'sizes', label: 'Sizes' },
 ]
 
-/** What the drawer is open for: a new profile, or one profile by id. */
-type Open = { id?: string } | null
+const CUTOFF_TIP = 'Upgrade until this quality is met or exceeded.'
 
-/** Quality profiles and file-size limits: the rules moss will use to pick a release. */
+/** What the dialog is open for: a new profile, a copy of one (`cloneId`), or one profile by id. */
+type Open = { id?: string; cloneId?: string } | null
+
+const plural = (n: number, word: string) => `${n} ${word}${n === 1 ? '' : 's'}`
+
+/** Quality profiles, custom formats and file-size limits: the rules moss will use to pick a release. */
 export function Acquisition() {
   const toast = useToast()
   const [params, setParams] = useSearchParams()
   const area = AREAS.some((a) => a.id === params.get('area')) ? params.get('area')! : 'profiles'
   const qualitiesQ = useQualities()
   const profilesQ = useQualityProfiles()
+  const formatsQ = useCustomFormats()
   const [open, setOpen] = useState<Open>(null)
+  const [openFormat, setOpenFormat] = useState<Open>(null)
 
   const qualities = qualitiesQ.data?.items ?? []
   const profiles = profilesQ.data?.items ?? []
   const nameOf = (key: string) => qualities.find((q) => q.key === key)?.name ?? key
+  const formats = formatsQ.data?.items ?? []
   const editing = open?.id ? profiles.find((p) => p.id === open.id) : undefined
+  const cloning = open?.cloneId ? profiles.find((p) => p.id === open.cloneId) : undefined
+  const [expanded, setExpanded] = useState<ReadonlySet<string>>(new Set())
+  const editingFormat = openFormat?.id ? formats.find((f) => f.id === openFormat.id) : undefined
+  const cloningFormat = openFormat?.cloneId ? formats.find((f) => f.id === openFormat.cloneId) : undefined
+  const [exportId, setExportId] = useState<string>()
+  const resetLimits = useResetQualityLimits()
+  const [resettingAll, setResettingAll] = useState(false)
+  const exporting = exportId ? formats.find((f) => f.id === exportId) : undefined
+
+  const customized = qualities.filter((q) => q.customized)
+  const resetAll = async () => {
+    try {
+      for (const quality of customized) await resetLimits.mutateAsync(quality.key)
+      toast('Reset every size to its default.')
+    } catch {
+      toast("Couldn't reset every size. Is moss running?")
+    }
+    setResettingAll(false)
+  }
 
   const loading = qualitiesQ.isPending || profilesQ.isPending
   const failed = (qualitiesQ.isError && !qualitiesQ.data) || (profilesQ.isError && !profilesQ.data)
@@ -37,7 +68,9 @@ export function Acquisition() {
 
   const lead = area === 'profiles'
     ? 'A profile says which qualities moss accepts and when a better file replaces the one you have.'
-    : 'Size limits reject a release that is too small or too large for its quality.'
+    : area === 'formats'
+      ? 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.'
+      : 'Size limits reject a release that is too small or too large for its quality.'
 
   return (
     <div className="list-page page-head acquisition-page">
@@ -47,18 +80,14 @@ export function Acquisition() {
       <p className="acq-lead">{lead}</p>
 
       {loading ? (
-        <FormSection id="acq-loading" title={area === 'sizes' ? 'File sizes' : 'Quality profiles'} about={lead}>
-          <Surface variant="panel" as="ul" className="acq-profiles" aria-label="Loading">
-            {[0, 1, 2].map((row) => (
-              <li key={row} className="acq-profile">
-                <div className="acq-profile-text">
-                  <SkeletonBar width={120} />
-                  <SkeletonBar width="70%" />
-                </div>
-              </li>
-            ))}
-          </Surface>
-        </FormSection>
+        <ul className="acq-cards" aria-label="Loading">
+          {[0, 1, 2].map((card) => (
+            <li key={card} className="settings-card">
+              <SkeletonBar width={120} />
+              <SkeletonBar width="80%" />
+            </li>
+          ))}
+        </ul>
       ) : failed ? (
         <Surface variant="panel" aria-label="Acquisition">
           <div className="err" role="alert">
@@ -71,63 +100,157 @@ export function Acquisition() {
         <>
           <div className="acq-tabbar">
             <Tabs label="Acquisition areas" tabs={AREAS} value={area} onChange={(id) => setParams({ area: id }, { replace: true })} />
+            {area === 'sizes' && (
+              <button type="button" className="btn acq-reset-all" disabled={customized.length === 0} onClick={() => setResettingAll(true)}>
+                <ResetIcon /> Reset all
+              </button>
+            )}
           </div>
           <div role="tabpanel" id={tabPanelId(area)} aria-labelledby={`tab-${area}`}>
             {area === 'profiles' ? (
-              <FormSection
-                id="acq-profiles"
-                title="Quality profiles"
-                about="List the qualities to accept, best first. Pick a cutoff. Once a file reaches it, moss stops looking for a better one."
-              >
-                <div className="acq-actions">
-                  <button type="button" className="btn" onClick={() => setOpen({})}>
-                    <AddIcon /> Add profile
-                  </button>
+              <ul className="acq-cards" aria-label="Quality profiles">
+                {byName(profiles).map((profile) => {
+                  const draft = fromProfile(profile)
+                  const status = cardStatus(draft, nameOf)
+                  const { chips, hidden } = cardChips(draft, nameOf, expanded.has(profile.id))
+                  return (
+                    <SettingsCard
+                      key={profile.id}
+                      name={profile.name}
+                      openLabel={`Edit ${profile.name}`}
+                      onOpen={() => setOpen({ id: profile.id })}
+                      actions={[{ label: `Clone ${profile.name}`, icon: <CloneIcon />, onPress: () => setOpen({ cloneId: profile.id }) }]}
+                      status={{
+                        dot: status.active ? 'active' : 'muted',
+                        segments: [status.upgrades, status.cutoff ? <>Cutoff <strong>{status.cutoff}</strong></> : null],
+                      }}
+                    >
+                      <span className="card-chips">
+                        {chips.length === 0 && <span className="card-empty">No quality is allowed.</span>}
+                        {chips.map((chip) => chip.members.length > 0 ? (
+                          <TipChip key={chip.key} label={chip.label} count={chip.members.length} members={chip.members} cutoff={chip.cutoff} title={chip.cutoff ? CUTOFF_TIP : undefined} />
+                        ) : (
+                          <span key={chip.key} className="card-chip" data-cutoff={chip.cutoff || undefined} title={chip.cutoff ? CUTOFF_TIP : undefined}>
+                            <span className="card-chip-text">{chip.label}</span>
+                          </span>
+                        ))}
+                        {hidden > 0 && (
+                          <button type="button" className="card-more" onClick={() => setExpanded(new Set(expanded).add(profile.id))}>Show {hidden} more</button>
+                        )}
+                      </span>
+                    </SettingsCard>
+                  )
+                })}
+                <AddCard label="Add profile" icon={<AddIcon />} onPress={() => setOpen({})} />
+              </ul>
+            ) : area === 'formats' ? (
+              formatsQ.isPending ? (
+                <ul className="acq-cards" aria-label="Loading">
+                  {[0, 1].map((card) => (
+                    <li key={card} className="settings-card">
+                      <SkeletonBar width={120} />
+                      <SkeletonBar width="80%" />
+                    </li>
+                  ))}
+                </ul>
+              ) : formatsQ.isError && !formatsQ.data ? (
+                <div className="err" role="alert">
+                  <ErrorIcon />
+                  <span>Couldn't load custom formats.</span>
+                  <button className="btn text" type="button" onClick={() => void formatsQ.refetch()}>Retry</button>
                 </div>
-                {profiles.length === 0 ? (
-                  <div className="empty">
-                    <span>No profiles yet. Add one to set which qualities moss accepts.</span>
-                  </div>
-                ) : (
-                  <Surface variant="panel" as="ul" className="acq-profiles" aria-label="Quality profiles">
-                    {profiles.map((profile) => (
-                      <li key={profile.id} className="acq-profile">
-                        <div className="acq-profile-text">
-                          <span className="acq-profile-name">{profile.name}</span>
-                          <span className="acq-profile-desc">{summary(fromProfile(profile), nameOf)}</span>
-                        </div>
-                        <button type="button" className="icon-btn" aria-label={`Edit ${profile.name}`} onClick={() => setOpen({ id: profile.id })}>
-                          <PencilIcon />
-                        </button>
-                      </li>
-                    ))}
-                  </Surface>
-                )}
-              </FormSection>
+              ) : (
+                <ul className="acq-cards" aria-label="Custom formats">
+                  {byName(formats).map((format) => {
+                    const conditions = fromFormat(format).conditions
+                    return (
+                      <SettingsCard
+                        key={format.id}
+                        name={format.name}
+                        openLabel={`Edit ${format.name}`}
+                        onOpen={() => setOpenFormat({ id: format.id })}
+                        actions={[
+                          { label: `Clone ${format.name}`, icon: <CloneIcon />, onPress: () => setOpenFormat({ cloneId: format.id }) },
+                          { label: `Export ${format.name}`, icon: <DownloadIcon />, onPress: () => setExportId(format.id) },
+                        ]}
+                        status={{ dot: conditions.length > 0 ? 'active' : 'muted', segments: [plural(conditions.length, 'condition')] }}
+                      >
+                        <span className="card-chips">
+                          {conditions.map((condition) => (
+                            <span key={condition.key} className="card-chip" title={describe(condition)} data-kind={condition.negate ? 'negate' : condition.required ? 'required' : undefined}>
+                              <span className="card-chip-text">{conditionTitle(condition)}</span>
+                            </span>
+                          ))}
+                        </span>
+                      </SettingsCard>
+                    )
+                  })}
+                  <AddCard label="Add format" icon={<AddIcon />} onPress={() => setOpenFormat({})} />
+                </ul>
+              )
             ) : (
-              <FormSection
-                id="acq-sizes"
-                title="File sizes"
-                about="Limits in megabytes per minute of runtime. A season pack counts every episode. A file with no known size always passes."
-              >
-                <Surface variant="panel" as="ul" className="acq-sizes" aria-label="File size limits">
+              <>
+              <Surface variant="panel" className="acq-sizes-panel">
+                <div className="size-head" aria-hidden="true">
+                  <span>Quality and title</span>
+                  <span>Size per minute of runtime</span>
+                  <span>Minimum</span>
+                  <span>Preferred</span>
+                  <span>Maximum</span>
+                  <span />
+                </div>
+                <ul className="acq-sizes" aria-label="File size limits">
                   {[...qualities].reverse().map((quality) => (
                     <SizeRow key={quality.key} quality={quality} onSaved={toast} />
                   ))}
-                </Surface>
-              </FormSection>
+                </ul>
+              </Surface>
+              <p className="acq-sizes-help">Each limit is for one minute. moss multiplies it by the runtime of the film or episode.</p>
+              <p className="acq-sizes-help acq-not-built" role="note">
+                <span className="acq-soon">Not built yet</span> A title is the name of the quality in file names. File naming is not built yet, so a title has no effect.
+              </p>
+              </>
             )}
           </div>
         </>
       )}
 
-      {open && (open.id === undefined || editing) && (
-        <ProfileDrawer
-          key={open.id ?? 'new'}
+      {open && (open.id === undefined || editing) && (open.cloneId === undefined || cloning) && (
+        <ProfileModal
+          key={open.id ?? (open.cloneId ? `copy-${open.cloneId}` : 'new')}
           profile={editing}
+          clone={cloning}
           qualities={qualities}
+          formats={formats}
           onClose={() => setOpen(null)}
           onSaved={(message) => { setOpen(null); toast(message) }}
+        />
+      )}
+
+      {resettingAll && (
+        <ConfirmDialog
+          tone="danger"
+          layer="page"
+          title="Reset every size?"
+          confirmLabel="Reset all"
+          pendingLabel="Resetting…"
+          pending={resetLimits.isPending}
+          onConfirm={() => void resetAll()}
+          onCancel={() => setResettingAll(false)}
+        >
+          <p>Every size you changed goes back to its default. This cannot be undone.</p>
+        </ConfirmDialog>
+      )}
+
+      {exporting && <ExportDialog format={exporting} onClose={() => setExportId(undefined)} onCopied={toast} />}
+
+      {openFormat && (openFormat.id === undefined || editingFormat) && (openFormat.cloneId === undefined || cloningFormat) && (
+        <FormatModal
+          key={openFormat.id ?? (openFormat.cloneId ? `copy-${openFormat.cloneId}` : 'new')}
+          format={editingFormat}
+          clone={cloningFormat}
+          onClose={() => setOpenFormat(null)}
+          onSaved={(message) => { setOpenFormat(null); toast(message) }}
         />
       )}
     </div>

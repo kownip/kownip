@@ -1,0 +1,22 @@
+:where(html[data-app="admin"]) {
+/* One quality's size limits in the profile editor: name and state, the slider, then three number fields. */
+.psize-list { list-style: none; margin: 0; padding: 0; display: grid; gap: 8px; }
+.psize-row { display: grid; gap: 10px; padding: 10px 12px; border: 1px solid var(--control); border-radius: 10px; background: var(--surface); }
+.psize-row[data-own] { border-color: var(--accent); }
+.psize-row:not([data-allowed]) .psize-name { color: var(--faint); }
+.psize-head { display: flex; align-items: center; gap: 10px; min-width: 0; }
+.psize-name { flex: 1 1 auto; min-width: 0; overflow: hidden; text-overflow: ellipsis; white-space: nowrap; font-size: var(--fs-md); font-weight: 500; }
+.psize-state { flex: none; color: var(--faint); font-size: var(--fs-xs); }
+.psize-row[data-own] .psize-state { color: var(--accent); }
+.psize-fields { display: flex; flex-wrap: wrap; gap: 10px; }
+.psize-field { display: grid; flex: 1 1 5.5rem; gap: 4px; min-width: 0; }
+.psize-field label { color: var(--faint); font-size: var(--fs-xs); }
+.psize-field .kow-input { width: 100%; text-align: right; font-variant-numeric: tabular-nums; }
+.psize-reset { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.psize-reset:hover:not(:disabled) { background: var(--active); color: var(--text); }
+.psize-reset:disabled { opacity: 0.35; cursor: default; }
+.psize-reset svg { width: 16px; height: 16px; }
+.psize-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
+.psize-hour, .psize-global { color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
+.psize-hour { text-align: right; }
+}

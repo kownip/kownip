@@ -2,7 +2,7 @@
    makes to it, the checks moss repeats, and the size figures. A profile on the wire runs worst first (a later item
    ranks higher). The editor shows the best first, so a draft keeps the items best first and `toInput` reverses them. */
 import { ApiError } from '@kow/shared'
-import type { FormatScores, Quality, QualityProfile, QualityProfileInput, SizeLimits } from '../api/client'
+import type { FormatScore, Quality, QualityProfile, QualityProfileInput, QualityProfileSize, SizeLimits } from '../api/client'
 
 export interface DraftItem {
   /** The group name. Absent for a step with one quality. */
@@ -19,11 +19,20 @@ export interface Draft {
   /** The index in `items` of the item that is good enough. */
   cutoff: number
   upgradeAllowed: boolean
-  /** Kept as moss sent it: custom formats do not exist yet, so the editor does not change it. */
-  formats: FormatScores
+  /** The score of each custom format, by format id, as typed. A format with no entry adds nothing. */
+  scores: Record<string, string>
+  /** The three score limits, as typed. */
+  limits: ScoreLimits
+  /** The size limits this profile sets, by quality key. A quality with no entry uses the global limits. */
+  sizes: Record<string, SizeLimits>
 }
 
-export const DEFAULT_FORMATS: FormatScores = { min: 0, cutoff: 0, min_upgrade: 1 }
+/** The score limits as typed: the lowest score taken, the score where upgrades stop (0 for never), and the least
+    a better release must add. */
+export interface ScoreLimits { min: string; cutoff: string; minUpgrade: string }
+
+export const DEFAULT_LIMITS: ScoreLimits = { min: '0', cutoff: '0', minUpgrade: '1' }
+export const MAX_SCORE = 1_000_000
 
 /** What a new profile starts with: the HD qualities allowed, the WEB ones grouped, 1080p WEB as the cutoff. */
 const STARTER_GROUPS: Record<string, string[]> = {
@@ -47,7 +56,7 @@ export function newDraft(qualities: Pick<Quality, 'key'>[]): Draft {
     }
   }
   const cutoff = Math.max(0, items.findIndex((i) => i.name === 'WEB 1080p'))
-  return { name: '', items, cutoff, upgradeAllowed: true, formats: DEFAULT_FORMATS }
+  return { name: '', items, cutoff, upgradeAllowed: true, scores: {}, limits: DEFAULT_LIMITS, sizes: {} }
 }
 
 export function fromProfile(profile: QualityProfile): Draft {
@@ -57,7 +66,13 @@ export function fromProfile(profile: QualityProfile): Draft {
     items,
     cutoff: items.length - 1 - profile.cutoff,
     upgradeAllowed: profile.upgrade_allowed,
-    formats: profile.formats ?? DEFAULT_FORMATS,
+    scores: Object.fromEntries((profile.scores ?? []).map((s) => [s.format, String(s.score)])),
+    limits: {
+      min: String(profile.formats?.min ?? 0),
+      cutoff: String(profile.formats?.cutoff ?? 0),
+      minUpgrade: String(profile.formats?.min_upgrade ?? 1),
+    },
+    sizes: Object.fromEntries((profile.sizes ?? []).map((s) => [s.quality, { min: s.min, preferred: s.preferred, max: s.max }])),
   }
 }
 
@@ -67,8 +82,54 @@ export function toInput(draft: Draft): QualityProfileInput {
     items: [...draft.items].reverse().map((i) => ({ ...(i.name ? { name: i.name.trim() } : {}), qualities: i.qualities, allowed: i.allowed })),
     cutoff: draft.items.length - 1 - draft.cutoff,
     upgrade_allowed: draft.upgradeAllowed,
-    formats: draft.formats,
+    formats: { min: Number(draft.limits.min), cutoff: Number(draft.limits.cutoff), min_upgrade: Number(draft.limits.minUpgrade) },
+    scores: scoreList(draft.scores),
+    sizes: sizeList(draft),
   }
+}
+
+/** The size limits that go to moss: one entry per quality of the profile that has its own limits, worst quality first. */
+function sizeList(draft: Draft): QualityProfileSize[] {
+  const keys = [...draft.items].reverse().flatMap((i) => i.qualities)
+  return keys.flatMap((quality) => (draft.sizes[quality] ? [{ quality, ...draft.sizes[quality] }] : []))
+}
+
+/** Gives a quality its own limits. Limits equal to the global ones are not an override, so they drop it. */
+export function setSize(draft: Draft, key: string, limits: SizeLimits, global: SizeLimits): Draft {
+  if (sameLimits(limits, global)) return clearSize(draft, key)
+  return { ...draft, sizes: { ...draft.sizes, [key]: limits } }
+}
+
+/** Returns a quality to the global limits. */
+export function clearSize(draft: Draft, key: string): Draft {
+  const sizes = { ...draft.sizes }
+  delete sizes[key]
+  return { ...draft, sizes }
+}
+
+/** The scores that have a value, in format order of the map. An empty or zero field adds nothing, so it is left out. */
+function scoreList(scores: Draft['scores']): FormatScore[] {
+  return Object.entries(scores)
+    .filter(([, text]) => text.trim() !== '' && Number(text) !== 0)
+    .map(([format, text]) => ({ format, score: Number(text) }))
+}
+
+/** Sets the score text of one format. */
+export function setScore(draft: Draft, format: string, text: string): Draft {
+  return { ...draft, scores: { ...draft.scores, [format]: text } }
+}
+
+/** Sets one of the three score limits. */
+export function setLimit(draft: Draft, name: keyof ScoreLimits, text: string): Draft {
+  return { ...draft, limits: { ...draft.limits, [name]: text } }
+}
+
+/** A whole number within the score range, or `undefined`. */
+function whole(text: string): number | undefined {
+  const t = text.trim()
+  if (t === '') return undefined
+  const n = Number(t)
+  return Number.isInteger(n) && Math.abs(n) <= MAX_SCORE ? n : undefined
 }
 
 /** Moves the item at `index` by `delta` places (negative is toward the best). The cutoff stays on its item. */
@@ -97,36 +158,100 @@ export function setCutoff(draft: Draft, index: number): Draft {
   return draft.items[index]?.allowed ? { ...draft, cutoff: index } : draft
 }
 
-/** Joins the item at `index` and the one below it into one group, so the two rank the same. */
-export function groupWithNext(draft: Draft, index: number, nameOf: (key: string) => string): Draft {
-  const a = draft.items[index]
-  const b = draft.items[index + 1]
-  if (!a || !b) return draft
-  const label = (item: DraftItem) => item.name ?? nameOf(item.qualities[0] ?? '')
-  const merged: DraftItem = { name: `${label(a)} / ${label(b)}`, qualities: [...a.qualities, ...b.qualities], allowed: a.allowed || b.allowed }
-  const items = [...draft.items.slice(0, index), merged, ...draft.items.slice(index + 2)]
-  const cutoff = draft.cutoff > index + 1 ? draft.cutoff - 1 : draft.cutoff >= index ? index : draft.cutoff
-  return { ...draft, items, cutoff }
+/** Wraps a single quality in a group of its own, named after it (made unique), so that others can be dragged in. */
+export function makeGroup(draft: Draft, index: number, nameOf: (key: string) => string): Draft {
+  const item = draft.items[index]
+  if (!item || item.name !== undefined) return draft
+  const taken = new Set(draft.items.flatMap((i) => (i.name === undefined ? [] : [i.name.trim().toLowerCase()])))
+  const base = nameOf(item.qualities[0] ?? '')
+  let name = base
+  for (let n = 2; taken.has(name.toLowerCase()); n++) name = `${base} (${n})`
+  return { ...draft, items: draft.items.map((i, at) => (at === index ? { ...i, name } : i)) }
 }
 
 /** Splits a group into one item per quality, keeping the order inside it. A cutoff on the group moves to its
     worst quality: a file had to reach the group, and it still has to. */
 export function ungroup(draft: Draft, index: number): Draft {
   const group = draft.items[index]
-  if (!group || group.qualities.length < 2) return draft
+  if (!group || group.name === undefined) return draft
   const singles = group.qualities.map((key) => ({ qualities: [key], allowed: group.allowed }))
   const items = [...draft.items.slice(0, index), ...singles, ...draft.items.slice(index + 1)]
   const cutoff = draft.cutoff > index ? draft.cutoff + singles.length - 1 : draft.cutoff === index ? index + singles.length - 1 : draft.cutoff
   return { ...draft, items, cutoff }
 }
 
+/** Where a quality sits: item `item`, and when that item is a group, its `member`-th quality. */
+export interface Place { item: number; member?: number }
+/** Where a drop goes: before item `at` (the item count is after the last), or into group `item` before its
+    `at`-th member. */
+export type Drop = { kind: 'item'; at: number } | { kind: 'group'; item: number; at: number }
+
+/** Moves a whole item (a quality or a group) or one quality of a group to a drop. A quality dropped in the list
+    becomes an item of its own; one dropped in a group joins it. A group cannot go into a group. A group left with no
+    quality is removed. The cutoff stays on its item; when that item goes, it moves to the nearest allowed one. */
+export function moveTo(draft: Draft, from: Place, drop: Drop): Draft {
+  const src = draft.items[from.item]
+  if (!src) return draft
+  const key = from.member === undefined ? undefined : src.qualities[from.member]
+  if (from.member !== undefined && key === undefined) return draft
+  if (drop.kind === 'group') {
+    if (draft.items[drop.item]?.name === undefined) return draft
+    if (from.member === undefined && src.name !== undefined) return draft
+  }
+
+  const slots: (DraftItem | undefined)[] = [...draft.items]
+  let moved: DraftItem | undefined
+  if (from.member === undefined) {
+    slots[from.item] = undefined
+    moved = src
+  } else {
+    const rest = src.qualities.filter((_, i) => i !== from.member)
+    slots[from.item] = rest.length > 0 ? { ...src, qualities: rest } : undefined
+    moved = { qualities: [key!], allowed: src.allowed }
+  }
+
+  if (drop.kind === 'group') {
+    const target = slots[drop.item]
+    if (!target) return draft
+    const at = drop.item === from.item && from.member !== undefined && drop.at > from.member ? drop.at - 1 : drop.at
+    const qualities = [...target.qualities]
+    qualities.splice(at, 0, moved.qualities[0]!)
+    slots[drop.item] = { ...target, qualities }
+    moved = undefined
+  }
+
+  const items: DraftItem[] = []
+  const place = drop.kind === 'item' ? drop.at : -1
+  slots.forEach((slot, i) => {
+    if (i === place && moved) items.push(moved)
+    if (slot) items.push(slot)
+  })
+  if (place === slots.length && moved) items.push(moved)
+  if (items.length === draft.items.length && items.every((item, i) => item === draft.items[i])) return draft
+
+  const kept = from.member === undefined && from.item === draft.cutoff ? moved ?? (drop.kind === 'group' ? slots[drop.item] : undefined) : slots[draft.cutoff]
+  const found = kept?.allowed ? items.indexOf(kept) : -1
+  const allowed = items.flatMap((item, i) => (item.allowed ? [i] : []))
+  const nearest = allowed.sort((a, b) => Math.abs(a - draft.cutoff) - Math.abs(b - draft.cutoff))[0] ?? 0
+  return { ...draft, items, cutoff: found >= 0 ? found : nearest }
+}
+
+/** Moves a quality inside its group by one place (negative is toward the best). */
+export function moveMember(draft: Draft, item: number, member: number, delta: -1 | 1): Draft {
+  const count = draft.items[item]?.qualities.length ?? 0
+  const to = member + delta
+  if (to < 0 || to >= count) return draft
+  return moveTo(draft, { item, member }, { kind: 'group', item, at: delta > 0 ? member + 2 : member - 1 })
+}
+
 export function renameGroup(draft: Draft, index: number, name: string): Draft {
   return { ...draft, items: draft.items.map((item, i) => (i === index && item.name !== undefined ? { ...item, name } : item)) }
 }
 
-export type ProfileField = 'name' | 'items'
-/** A mistake to show: beside `field` when it names one, above the buttons when it does not. */
-export interface Problem { field?: ProfileField; text: string }
+export type ProfileField = 'name' | 'items' | 'scores' | 'limits' | 'sizes'
+/** A mistake to show: beside `field` when it names one, above the buttons when it does not. `quality` is the key of the
+    quality a size mistake is about. */
+export interface Problem { field?: ProfileField; text: string; quality?: string }
 
 /** The rules moss checks, so a mistake costs no request. */
 export function problemWith(draft: Draft): Problem | undefined {
@@ -137,6 +262,14 @@ export function problemWith(draft: Draft): Problem | undefined {
   const names = draft.items.filter((i) => i.name !== undefined).map((i) => (i.name ?? '').trim().toLowerCase())
   if (names.some((n) => !n)) return { field: 'items', text: 'Give each group a name.' }
   if (new Set(names).size !== names.length) return { field: 'items', text: 'Two groups have the same name.' }
+  const badScore = Object.values(draft.scores).some((t) => t.trim() !== '' && whole(t) === undefined)
+  if (badScore) return { field: 'scores', text: `Use a whole number from -${MAX_SCORE} to ${MAX_SCORE}.` }
+  const [min, scoreCutoff, minUpgrade] = [whole(draft.limits.min), whole(draft.limits.cutoff), whole(draft.limits.minUpgrade)]
+  if (min === undefined || scoreCutoff === undefined || minUpgrade === undefined) {
+    return { field: 'limits', text: `Use a whole number from -${MAX_SCORE} to ${MAX_SCORE}.` }
+  }
+  if (minUpgrade < 1) return { field: 'limits', text: 'The least upgrade must be 1 or more.' }
+  if (scoreCutoff > 0 && scoreCutoff < min) return { field: 'limits', text: 'The cutoff score is below the lowest score.' }
   return undefined
 }
 
@@ -145,11 +278,17 @@ export function refusalFor(error: unknown): Problem {
   if (error instanceof ApiError) {
     if (error.code === 'profile_name_taken') return { field: 'name', text: 'Another profile has that name.' }
     if (error.code === 'invalid_profile') {
-      const reason = (error.details as { reason?: string } | undefined)?.reason
+      const { reason, quality } = (error.details ?? {}) as { reason?: string; quality?: string }
+      if (reason === 'size_not_in_profile' || reason === 'duplicate_size' || reason === 'invalid_size') {
+        return { field: 'sizes', text: error.message, ...(quality ? { quality } : {}) }
+      }
       if (reason === 'empty_name') return { field: 'name', text: 'Give the profile a name.' }
       if (reason === 'bad_group_name' || reason === 'unnamed_group') return { field: 'items', text: 'Give each group its own name.' }
+      if (reason === 'duplicate_score' || reason === 'score_too_large') return { field: 'scores', text: error.message }
+      if (reason === 'min_upgrade_below_one' || reason === 'score_cutoff_below_min') return { field: 'limits', text: error.message }
       return { field: 'items', text: error.message }
     }
+    if (error.code === 'unknown_format') return { field: 'scores', text: 'A format with a score no longer exists. Close the editor and open it again.' }
     if (error.code === 'invalid_size_limits') return { text: error.message }
     return { text: `moss refused the change (${error.code}).` }
   }
@@ -164,10 +303,12 @@ export function summary(draft: Draft, nameOf: (key: string) => string): string {
   const cutoff = draft.items[draft.cutoff]
   const best = allowed[0]!
   const count = allowed.reduce((n, i) => n + i.qualities.length, 0)
+  const scored = Object.values(draft.scores).some((t) => whole(t) !== undefined && Number(t) !== 0)
   const takes = `Takes ${count === 1 ? label(best) : `${count} qualities, up to ${label(best)}`}.`
   if (!cutoff?.allowed) return takes
   if (!draft.upgradeAllowed) return `${takes} Replaces a file with a better quality until it reaches ${label(cutoff)}. Nothing else replaces a file.`
-  return `${takes} Replaces a file with a better quality until it reaches ${label(cutoff)}, then with a repack or a better format.`
+  const then = scored ? 'a repack or a release with a higher format score' : 'a repack or a better format'
+  return `${takes} Replaces a file with a better quality until it reaches ${label(cutoff)}, then with ${then}.`
 }
 
 // --- size limits -------------------------------------------------------------
@@ -214,6 +355,102 @@ export function readLimits(min: string, preferred: string, max: string): { limit
 
 export const sameLimits = (a: SizeLimits, b: SizeLimits) => a.min === b.min && a.preferred === b.preferred && a.max === b.max
 
+/** One limit as a size for an hour of runtime: `1.8 GB/h`. A preferred size or maximum that is not set reads `Unlimited`; a minimum of 0 reads `0 MB/h`. */
+export const perHour = (mb: number | null): string => (mb === null ? 'Unlimited' : `${formatMegabytes(mb * 60)}/h`)
+
+/** The runtimes a limit is spelled out for in its tip, as on Radarr. */
+export const TIP_MINUTES = [60, 90, 120]
+
+/** What one limit allows at each runtime in `TIP_MINUTES`, or `none` when the limit is not set. */
+export function limitByRuntime(mb: number | null, none: string): string[] {
+  if (mb === null || mb === 0) return [none]
+  return TIP_MINUTES.map((minutes) => `${minutes} min: ${formatMegabytes(mb * minutes)}`)
+}
+
 /** The runtimes the size table shows the range for. */
 export const EPISODE_MINUTES = 45
 export const FILM_MINUTES = 110
+
+/** The most chips a profile card shows before "Show more". */
+export const CARD_CHIP_LIMIT = 6
+
+/** The profiles, A to Z by name, as the cards list them. */
+export const byName = <T extends { name: string }>(items: T[]): T[] =>
+  [...items].sort((a, b) => a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+
+/** One chip on a profile card: a quality, or a group with the qualities it holds. */
+export interface CardChip {
+  key: string
+  label: string
+  /** The qualities of a group; empty for a single quality. */
+  members: string[]
+  /** The item the profile upgrades until. Only marked when upgrades are allowed. */
+  cutoff: boolean
+}
+
+/** What a profile card shows: a chip for each allowed item, best first, and how many more `limit` hides. */
+export function cardChips(draft: Draft, nameOf: (key: string) => string, expanded: boolean, limit = CARD_CHIP_LIMIT) {
+  const all: CardChip[] = draft.items.flatMap((item, index) =>
+    item.allowed
+      ? [{
+          key: item.qualities.join(','),
+          label: item.name ?? nameOf(item.qualities[0] ?? ''),
+          members: item.name ? item.qualities.map(nameOf) : [],
+          cutoff: draft.upgradeAllowed && index === draft.cutoff,
+        }]
+      : [],
+  )
+  const shown = expanded || all.length <= limit ? all : all.slice(0, limit)
+  return { chips: shown, hidden: all.length - shown.length }
+}
+
+/** The status line of a profile card: whether upgrades are on, and the quality the profile upgrades until. */
+export function cardStatus(draft: Draft, nameOf: (key: string) => string): { active: boolean; upgrades: string; cutoff?: string } {
+  const item = draft.items[draft.cutoff]
+  const cutoff = item?.allowed ? item.name ?? nameOf(item.qualities[0] ?? '') : undefined
+  return { active: draft.upgradeAllowed, upgrades: draft.upgradeAllowed ? 'Upgrades on' : 'Upgrades off', ...(cutoff ? { cutoff } : {}) }
+}
+
+/** A new profile that starts as a copy of `profile`, named "<name> - Copy". */
+export function cloneDraft(profile: QualityProfile): Draft {
+  return { ...fromProfile(profile), name: `${profile.name} - Copy` }
+}
+
+/** One entry of the Move menu of a row: a step up or down, out of its group, or into a group. */
+export type MoveChoice = { kind: 'up' } | { kind: 'down' } | { kind: 'out' } | { kind: 'into'; item: number; name: string }
+
+/** The moves open to the row at `from`: up and down while there is room, out of a group for a quality in one, and into
+    each other group for a quality (a group cannot go into a group). */
+export function moveChoices(draft: Draft, from: Place): MoveChoice[] {
+  const src = draft.items[from.item]
+  if (!src) return []
+  const inGroup = from.member !== undefined
+  const index = from.member ?? from.item
+  const count = inGroup ? src.qualities.length : draft.items.length
+  const choices: MoveChoice[] = []
+  if (index > 0) choices.push({ kind: 'up' })
+  if (index < count - 1) choices.push({ kind: 'down' })
+  if (inGroup) choices.push({ kind: 'out' })
+  if (inGroup || src.name === undefined) {
+    draft.items.forEach((item, i) => {
+      if (i !== from.item && item.name !== undefined) choices.push({ kind: 'into', item: i, name: item.name })
+    })
+  }
+  return choices
+}
+
+/** The draft after the row at `from` takes `choice`. */
+export function applyMove(draft: Draft, from: Place, choice: MoveChoice): Draft {
+  if (choice.kind === 'up' || choice.kind === 'down') {
+    const delta = choice.kind === 'up' ? -1 : 1
+    return from.member === undefined ? moveItem(draft, from.item, delta) : moveMember(draft, from.item, from.member, delta)
+  }
+  if (choice.kind === 'out') return moveTo(draft, from, { kind: 'item', at: from.item + 1 })
+  return moveTo(draft, from, { kind: 'group', item: choice.item, at: draft.items[choice.item]?.qualities.length ?? 0 })
+}
+
+/** Custom formats with a score first, the highest score at the top; the rest follow by name. */
+export function sortedFormats<T extends { id: string; name: string }>(formats: T[], scores: Draft['scores']): T[] {
+  const score = (id: string) => (scores[id]?.trim() ? Number(scores[id]) || 0 : 0)
+  return [...formats].sort((a, b) => score(b.id) - score(a.id) || a.name.localeCompare(b.name, undefined, { numeric: true, sensitivity: 'base' }))
+}

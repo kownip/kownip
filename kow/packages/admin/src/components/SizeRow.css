@@ -1,27 +1,44 @@
 :where(html[data-app="admin"]) {
-/* One quality's size limits: name and range on the left, three number fields on the right. */
-.size-row { display: grid; grid-template-columns: minmax(0, 1fr) auto; align-items: center; gap: 12px 28px; padding: 16px 22px; }
+/* One quality's size limits: name and range, the slider, then three number fields. */
+.size-row { display: grid; grid-template-columns: minmax(10rem, 14rem) minmax(0, 1fr) auto; align-items: center; gap: 12px 10px; padding: 12px 22px; }
 .size-row + .size-row { border-top: 1px solid var(--surface-line); }
-.size-name { display: grid; gap: 3px; min-width: 0; }
+.size-name { display: grid; gap: 2px; min-width: 0; }
 .size-title { font-size: var(--fs-base); font-weight: 500; }
+.size-title-label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.size-name .size-title-input { width: 100%; max-width: 14rem; margin: 4px 0 2px; }
 .size-range { display: flex; flex-wrap: wrap; gap: 0 16px; color: var(--faint); font-size: var(--fs-xs); font-variant-numeric: tabular-nums; }
 .size-range span { white-space: nowrap; }
 .size-error { color: var(--pill-negative-ink); font-size: var(--fs-sm); }
-.size-fields { position: relative; display: flex; align-items: flex-end; gap: 10px; }
+.size-fields { position: relative; display: flex; align-items: center; gap: 10px; }
 .size-field { display: grid; gap: 4px; }
-.size-field label { color: var(--faint); font-size: var(--fs-xs); }
-.size-field .kow-input { width: 96px; text-align: right; font-variant-numeric: tabular-nums; }
-.size-reset { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; margin-bottom: 2px; padding: 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
+.size-field label { position: absolute; width: 1px; height: 1px; margin: -1px; overflow: hidden; clip-path: inset(50%); white-space: nowrap; }
+.size-field .kow-input { width: 7rem; text-align: right; font-variant-numeric: tabular-nums; }
+.size-hour { position: relative; justify-self: end; padding: 0 12px 0 0; border: 0; background: none; color: var(--faint); font: inherit; font-size: var(--fs-xs); font-variant-numeric: tabular-nums; white-space: nowrap; cursor: default; }
+.size-hour:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; border-radius: 4px; }
+.size-tip { position: absolute; top: calc(100% + 6px); right: 0; z-index: 3; display: none; gap: 2px; width: max-content; padding: 8px 10px; color: var(--text); font-size: var(--fs-sm); text-align: left; white-space: nowrap; }
+.size-tip strong { font-weight: 500; }
+.size-hour:hover > .size-tip, .size-hour:focus-visible > .size-tip { display: grid; }
+.size-reset { display: inline-grid; place-items: center; flex: none; width: 28px; height: 28px; padding: 0; border: 0; border-radius: var(--radius-item); background: transparent; color: var(--muted); cursor: pointer; transition: background var(--dur-fast) var(--ease-soft), color var(--dur-fast) var(--ease-soft); }
 .size-reset:hover:not(:disabled) { background: var(--active); color: var(--text); }
 .size-reset:disabled { opacity: 0.35; cursor: default; }
 .size-reset svg { width: 16px; height: 16px; }
 .size-stamp { position: absolute; top: calc(100% + 4px); right: 0; color: var(--accent); font-size: var(--fs-xs); font-weight: 500; white-space: nowrap; pointer-events: none; }
 
+/* Narrow desktop: the slider takes its own line under the name and fields. */
+@media (max-width: 1180px) {
+  .size-row { grid-template-columns: minmax(0, 1fr) auto; }
+  .size-slider { grid-column: 1 / -1; grid-row: 2; }
+}
+
 /* Phone: the fields drop under the name and share the row. */
 @media (max-width: 860px) {
   .size-row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 16px; }
+  .size-slider { grid-row: auto; }
   .size-fields { flex-wrap: wrap; }
   .size-field { flex: 1 1 80px; }
+  .size-field label { position: static; width: auto; height: auto; margin: 0; overflow: visible; clip-path: none; color: var(--faint); font-size: var(--fs-xs); }
   .size-field .kow-input { width: 100%; }
+  .size-hour { justify-self: start; padding: 0; }
+  .size-field:first-child .size-tip { right: auto; left: 0; }
 }
 }

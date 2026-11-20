@@ -386,9 +386,17 @@ the icons `PinIcon`, `ServerIcon`, `ViewSplitIcon`, `ViewShelvesIcon`, `ViewTabl
 
 `FormSection` (admin, `components/FormSection.tsx`): a label column (title and a short line, sticky on
 desktop, above the content at 1100px and below) beside the content. It uses only `--fs-*`, `--faint`
-and `--header-h`. `ProfileDrawer` and `SizeRow` (`components/`, each with its own CSS) and the profile rows in `pages/Acquisition.css`
+and `--header-h`. `ProfileDrawer`, `FormatDrawer` and `SizeRow` (`components/`, each with its own CSS) and the profile rows in `pages/Acquisition.css`
 and use the same tokens as Settings rows (`--surface-line`, `--muted`, `--faint`, `--accent` for the
-cutoff and the "Saved" stamp, `--pill-negative-ink` for errors).
+cutoff, the "Saved" stamp and a matching format, `--pill-negative-ink` for errors). `Checkbox` with a `label`
+prop now has a style (`.kow-check-row`, in `Fields.css`): box and label in one row.
+
+`SettingsCard`, `AddCard` and `TipChip` (admin, `components/SettingsCard.tsx` and `.css`): the card grid on Acquisition.
+A card is `--surface` with a `--surface-line` border; on hover the border is `--glass-edge` and the fill `--active`. The
+status dot is `--pill-positive-ink` (active) or `--faint`. A chip is outlined; the cutoff chip is filled with `--accent`
+and `--ground`; a required chip uses `--pill-positive-*` and a negated chip `--pill-negative-*`. The member tip of a group
+chip is `data-material="tip"`. `CloneIcon` (`packages/shared/src/icons/`) is the Clone button. The size slider's track is a
+curve (value to the power 1/1.1), and the size-per-hour tip under a size field is also `data-material="tip"`. The profile editor's size rows (`.psize-*`, in `ProfileSizeRow.css`) use `--control` borders, with `--accent` on a row that has its own limits. A "Not built yet" tag (`.acq-soon`, in `Acquisition.css`) uses `--pill-warning-*`.
 
 ## Not yet done
 

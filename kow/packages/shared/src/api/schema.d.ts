@@ -392,6 +392,33 @@ export interface paths {
         patch?: never;
         trace?: never;
     };
+    "/api/v1/admin/qualities/{key}/title": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The quality key, for example `webdl-1080p`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        get?: never;
+        /**
+         * Set the title of a quality
+         * @description The title is the text file naming uses for the quality. File naming is
+         *     not built yet, so a title has no effect on files. The title is trimmed.
+         *     An empty title, or one equal to the quality's name, clears it. A title of
+         *     more than 100 characters is `invalid_title`. Resetting the size limits
+         *     keeps the title.
+         */
+        put: operations["setQualityTitle"];
+        post?: never;
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
     "/api/v1/admin/quality-profiles": {
         parameters: {
             query?: never;
@@ -408,8 +435,12 @@ export interface paths {
          *     is one of `empty_name`, `no_items`, `empty_item`, `unnamed_group`,
          *     `bad_group_name`, `duplicate_quality`, `nothing_allowed`,
          *     `cutoff_out_of_range`, `cutoff_not_allowed`, `min_upgrade_below_one`,
-         *     `score_cutoff_below_min`. A name another profile has (ignoring case) is
-         *     `profile_name_taken`.
+         *     `score_cutoff_below_min`, `duplicate_score`, `score_too_large`,
+         *     `size_not_in_profile`, `duplicate_size`, `invalid_size`. The three size
+         *     reasons also set `error.details.quality` to the quality key. A score for
+         *     a custom format that does not exist is `unknown_format`
+         *     (`error.details.format` is the id). A name another profile has
+         *     (ignoring case) is `profile_name_taken`.
          */
         post: operations["createQualityProfile"];
         delete?: never;
@@ -437,6 +468,85 @@ export interface paths {
         post?: never;
         /** Delete a quality profile */
         delete: operations["deleteQualityProfile"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/custom-formats": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        /** Custom formats */
+        get: operations["listCustomFormats"];
+        put?: never;
+        /**
+         * Create a custom format
+         * @description A format that breaks a rule is `invalid_format`; `error.details.reason`
+         *     is one of `empty_name`, `no_conditions`, `too_many_conditions`,
+         *     `empty_value`, `bad_pattern`, `unknown_key`, `bad_range`, `no_bounds`,
+         *     `name_too_long`, and `error.details.condition` is the 0-based index of the condition at
+         *     fault, or null. A name another format has (ignoring case) is
+         *     `format_name_taken`.
+         */
+        post: operations["createCustomFormat"];
+        delete?: never;
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/custom-formats/{id}": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        /** A custom format */
+        get: operations["getCustomFormat"];
+        /**
+         * Replace a custom format
+         * @description Same checks and error codes as `createCustomFormat`.
+         */
+        put: operations["replaceCustomFormat"];
+        post?: never;
+        /**
+         * Delete a custom format
+         * @description Also removes the format's score from every quality profile that has
+         *     one.
+         */
+        delete: operations["deleteCustomFormat"];
+        options?: never;
+        head?: never;
+        patch?: never;
+        trace?: never;
+    };
+    "/api/v1/admin/custom-format-tests": {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        get?: never;
+        put?: never;
+        /**
+         * Test a release name against the custom formats
+         * @description Parses a release name and says which stored formats match it and what
+         *     each quality profile scores it. `format` is an unsaved format to test
+         *     along with the stored ones; `draft_matches` then says if it matches.
+         *     A format that breaks a rule is `invalid_format`, as for
+         *     `createCustomFormat`. A name that is empty or over 1000 bytes is
+         *     `invalid_release_name`.
+         */
+        post: operations["testCustomFormats"];
+        delete?: never;
         options?: never;
         head?: never;
         patch?: never;
@@ -3901,6 +4011,8 @@ export interface components {
             key: string;
             /** @description Display name, for example `WEBDL-1080p`. */
             name: string;
+            /** @description The title for file naming: the one the administrator set, or the name. File naming is not built yet. */
+            title: string;
             limits: components["schemas"]["SizeLimits"];
             defaults: components["schemas"]["SizeLimits"];
             customized: boolean;
@@ -3914,6 +4026,15 @@ export interface components {
             qualities: string[];
             allowed: boolean;
         };
+        FormatScore: {
+            /** @description The custom format id. */
+            format: string;
+            score: number;
+        };
+        /**
+         * @description Limits on the sum of the scores of the custom formats a release
+         *     matches.
+         */
         FormatScores: {
             /** @description A release below this score is refused. */
             min: number;
@@ -3930,6 +4051,24 @@ export interface components {
             cutoff: number;
             upgrade_allowed: boolean;
             formats?: components["schemas"]["FormatScores"];
+            /**
+             * @description The score each custom format adds when a release matches it. A
+             *     format with no entry adds nothing. At most one entry per format;
+             *     each score is between -1000000 and 1000000.
+             */
+            scores?: components["schemas"]["FormatScore"][];
+            /**
+             * @description Size limits for single qualities. An entry replaces the global
+             *     limits of that quality for this profile only; a quality with no
+             *     entry uses the global limits. Each quality must be in one of the
+             *     profile's items and appear once, and the numbers follow the same
+             *     rules as `setQualityLimits`. Absent means none.
+             */
+            sizes?: components["schemas"]["QualityProfileSize"][];
+        };
+        QualityProfileSize: components["schemas"]["SizeLimits"] & {
+            /** @description A quality key. It must be in one of the profile's items. A group name is not accepted. */
+            quality: string;
         };
         QualityProfile: components["schemas"]["QualityProfileInput"] & {
             id: string;
@@ -3937,6 +4076,200 @@ export interface components {
             created_at: string;
             /** Format: date-time */
             updated_at: string;
+        };
+        ConditionFlags: {
+            /** @description A name for the person who edits the format. It has no effect on a match. Empty or absent means no name. */
+            name?: string;
+            /**
+             * @description Flip the result of the test.
+             * @default false
+             */
+            negate: boolean;
+            /**
+             * @description The group of this type matches only if this condition matches.
+             * @default false
+             */
+            required: boolean;
+        };
+        TitleCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "title";
+            /** @description A regular expression on the whole release name. Case does not matter. No look-around or back-references. */
+            pattern: string;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "title";
+        };
+        GroupCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "group";
+            /** @description A regular expression on the release group. */
+            pattern: string;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "group";
+        };
+        EditionCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "edition";
+            /** @description A regular expression on the edition words. */
+            pattern: string;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "edition";
+        };
+        LanguageCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "language";
+            /** @description A language name, for example `French`. Case does not matter. */
+            value: string;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "language";
+        };
+        SourceCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "source";
+            /** @enum {string} */
+            value: "unknown" | "cam" | "telesync" | "telecine" | "workprint" | "screener" | "regional" | "sdtv" | "hdtv" | "dvd" | "web-dl" | "webrip" | "bluray";
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "source";
+        };
+        ResolutionCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "resolution";
+            /** @description Vertical resolution, for example 1080. */
+            value: number;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "resolution";
+        };
+        ModifierCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "modifier";
+            /** @enum {string} */
+            value: "none" | "remux" | "br-disk" | "dvd-r" | "raw-hd";
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "modifier";
+        };
+        SizeCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "size";
+            min_gb?: number;
+            max_gb?: number;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "size";
+        };
+        YearCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "year";
+            min?: number;
+            max?: number;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "year";
+        };
+        IndexerFlagCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "indexer_flag";
+            /** @description A flag the indexer set, for example `freeleech`. Case does not matter. */
+            value: string;
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "indexer_flag";
+        };
+        ReleaseTypeCondition: components["schemas"]["ConditionFlags"] & {
+            /** @enum {string} */
+            type: "release_type";
+            /** @enum {string} */
+            value: "single_episode" | "multi_episode" | "season_pack";
+        } & {
+            /**
+             * @description discriminator enum property added by openapi-typescript
+             * @enum {string}
+             */
+            type: "release_type";
+        };
+        /**
+         * @description One test on a release. The format matches when every type group
+         *     matches. In a group, no `required` condition may fail and at least one
+         *     condition must match (after `negate`).
+         */
+        FormatCondition: components["schemas"]["TitleCondition"] | components["schemas"]["GroupCondition"] | components["schemas"]["EditionCondition"] | components["schemas"]["LanguageCondition"] | components["schemas"]["SourceCondition"] | components["schemas"]["ResolutionCondition"] | components["schemas"]["ModifierCondition"] | components["schemas"]["SizeCondition"] | components["schemas"]["YearCondition"] | components["schemas"]["IndexerFlagCondition"] | components["schemas"]["ReleaseTypeCondition"];
+        CustomFormatInput: {
+            name: string;
+            conditions: components["schemas"]["FormatCondition"][];
+        };
+        CustomFormat: components["schemas"]["CustomFormatInput"] & {
+            id: string;
+            /** Format: date-time */
+            created_at: string;
+            /** Format: date-time */
+            updated_at: string;
+        };
+        CustomFormatTest: {
+            parsed: {
+                title: string;
+                year: number | null;
+                /** @description A quality key. */
+                quality: string;
+                source: string;
+                resolution: number | null;
+                modifier: string;
+                group: string | null;
+                edition: string | null;
+                languages: string[];
+                /** @enum {string|null} */
+                release_type: "single_episode" | "multi_episode" | "season_pack" | null;
+            };
+            /** @description The stored formats the name matches. */
+            matches: {
+                id: string;
+                name: string;
+            }[];
+            /** @description Whether the unsaved `format` matches. Null when none was sent. */
+            draft_matches: boolean | null;
+            /** @description What each profile scores the name. */
+            profiles: {
+                profile_id: string;
+                profile_name: string;
+                score: number;
+                /** @description The score reaches the profile's minimum. */
+                allowed: boolean;
+            }[];
         };
         /**
          * @description Body of `getStreams`, and the dashboard's `streams` section. `items` is
@@ -4242,6 +4575,15 @@ export interface components {
         };
         /** @description The role name is invalid (`invalid_role`). */
         InvalidRole: {
+            headers: {
+                [name: string]: unknown;
+            };
+            content: {
+                "application/json": components["schemas"]["Error"];
+            };
+        };
+        /** @description Another custom format has that name (`format_name_taken`). */
+        FormatNameTaken: {
             headers: {
                 [name: string]: unknown;
             };
@@ -4730,6 +5072,39 @@ export interface operations {
             404: components["responses"]["NotFound"];
         };
     };
+    setQualityTitle: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                /** @description The quality key, for example `webdl-1080p`. */
+                key: string;
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    title: string;
+                };
+            };
+        };
+        responses: {
+            /** @description The quality with its new title. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["Quality"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
     listQualityProfiles: {
         parameters: {
             query?: never;
@@ -4859,6 +5234,172 @@ export interface operations {
             401: components["responses"]["Unauthenticated"];
             403: components["responses"]["Forbidden"];
             404: components["responses"]["NotFound"];
+        };
+    };
+    listCustomFormats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Every custom format, ordered by name. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": {
+                        items: components["schemas"]["CustomFormat"][];
+                    };
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+        };
+    };
+    createCustomFormat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFormatInput"];
+            };
+        };
+        responses: {
+            /** @description The new format. */
+            201: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFormat"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            409: components["responses"]["FormatNameTaken"];
+        };
+    };
+    getCustomFormat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description The format. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFormat"];
+                };
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    replaceCustomFormat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": components["schemas"]["CustomFormatInput"];
+            };
+        };
+        responses: {
+            /** @description The changed format. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFormat"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+            409: components["responses"]["FormatNameTaken"];
+        };
+    };
+    deleteCustomFormat: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path: {
+                id: components["parameters"]["Id"];
+            };
+            cookie?: never;
+        };
+        requestBody?: never;
+        responses: {
+            /** @description Deleted. */
+            204: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content?: never;
+            };
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
+            404: components["responses"]["NotFound"];
+        };
+    };
+    testCustomFormats: {
+        parameters: {
+            query?: never;
+            header?: never;
+            path?: never;
+            cookie?: never;
+        };
+        requestBody: {
+            content: {
+                "application/json": {
+                    /** @description The release name. */
+                    name: string;
+                    /** @description The size, when known. */
+                    size_bytes?: number | null;
+                    /** @description Flags the indexer set, for example `freeleech`. */
+                    flags?: string[];
+                    format?: components["schemas"]["CustomFormatInput"];
+                };
+            };
+        };
+        responses: {
+            /** @description What the name says and what it matches. */
+            200: {
+                headers: {
+                    [name: string]: unknown;
+                };
+                content: {
+                    "application/json": components["schemas"]["CustomFormatTest"];
+                };
+            };
+            400: components["responses"]["BadRequest"];
+            401: components["responses"]["Unauthenticated"];
+            403: components["responses"]["Forbidden"];
         };
     };
     getTranscodeHardware: {

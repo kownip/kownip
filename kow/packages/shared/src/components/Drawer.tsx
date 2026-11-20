@@ -21,11 +21,15 @@ interface DrawerProps {
   onClose: () => void
   children: ReactNode
   className?: string
+  /** "side" (the default) is a panel on the right; "modal" is a wide panel in the middle of the window. */
+  variant?: 'side' | 'modal'
+  /** Buttons pinned under the scrolling body (for example Cancel and Save). */
+  footer?: ReactNode
 }
 
-/** A glass panel on the right. Escape and the backdrop close it; focus goes in on open and back
-    to whatever opened it on close. */
-export function Drawer({ title, onClose, children, className }: DrawerProps) {
+/** A glass panel on the right, or with `variant="modal"` a wide one in the middle. Escape and the backdrop
+    close it; focus goes in on open and back to whatever opened it on close. */
+export function Drawer({ title, onClose, children, className, variant = 'side', footer }: DrawerProps) {
   const panel = useRef<HTMLDivElement>(null)
   const returnTo = useRef<HTMLElement | null>(null)
   const close = useRef(onClose)
@@ -47,6 +51,8 @@ export function Drawer({ title, onClose, children, className }: DrawerProps) {
   }, [])
 
   const onKeyDown = (e: KeyboardEvent<HTMLDivElement>) => {
+    // A drawer over a drawer is a child in the React tree: keep its keys from reaching the one below.
+    if (e.key === 'Escape' || e.key === 'Tab') e.stopPropagation()
     if (e.key === 'Escape') {
       e.preventDefault()
       close.current()
@@ -75,7 +81,7 @@ export function Drawer({ title, onClose, children, className }: DrawerProps) {
       {/* eslint-disable-next-line jsx-a11y/no-noninteractive-element-interactions */}
       <div
         ref={panel}
-        className={`drawer list-page${className ? ` ${className}` : ''}`}
+        className={`drawer list-page${variant === 'modal' ? ' drawer-modal' : ''}${className ? ` ${className}` : ''}`}
         role="dialog"
         aria-modal="true"
         aria-labelledby={titleId}
@@ -90,6 +96,7 @@ export function Drawer({ title, onClose, children, className }: DrawerProps) {
           </button>
         </header>
         <div className="drawer-body">{children}</div>
+        {footer && <footer className="drawer-foot">{footer}</footer>}
       </div>
     </>,
     document.body,

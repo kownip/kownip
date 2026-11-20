@@ -14,15 +14,24 @@
 .drawer-close { flex: none; }
 .drawer-body { flex: 1; min-height: 0; overflow-y: auto; overscroll-behavior: contain; padding: 8px 24px 28px; scrollbar-width: thin; scrollbar-color: var(--control) transparent; }
 
+/* The pinned button row under the body. */
+.drawer-foot { display: flex; align-items: center; justify-content: flex-end; gap: 10px; flex: none; padding: 12px 24px; border-top: 1px solid var(--surface-line); }
+.drawer-foot .drawer-foot-start { margin-right: auto; }
+
+/* The modal variant: wide, in the middle of the window, as tall as its content up to the window. */
+.drawer-modal { top: 50%; left: 50%; right: auto; bottom: auto; width: min(var(--modal-w, 1240px), calc(100vw - 2 * var(--drawer-inset))); max-height: calc(100vh - 2 * var(--drawer-inset)); transform: translate(-50%, -50%); animation: modal-in var(--dur-base) var(--ease-out); }
+
 /* A phone has no room to float: the drawer fills the screen and drops its frame. */
 @media (max-width: 520px) {
   .drawer { inset: 0; width: 100vw; }
+  .drawer-modal { top: 0; left: 0; transform: none; max-height: none; height: 100%; }
   .drawer[data-material="sheet"] { border-radius: 0; border-width: 0; }
 }
 
 @keyframes drawer-in { from { transform: translateX(24px); opacity: 0; } }
+@keyframes modal-in { from { transform: translate(-50%, calc(-50% + 16px)); opacity: 0; } }
 @keyframes drawer-fade { from { opacity: 0; } }
 
 @media (prefers-reduced-motion: reduce) {
-  .drawer, .drawer-backdrop { animation: none; }
+  .drawer, .drawer-modal, .drawer-backdrop { animation: none; }
 }

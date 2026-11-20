@@ -549,6 +549,50 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/qualities/{key}/title:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: The quality key, for example `webdl-1080p`.
+        schema: { type: string }
+    put:
+      operationId: setQualityTitle
+      summary: Set the title of a quality
+      description: |
+        The title is the text file naming uses for the quality. File naming is
+        not built yet, so a title has no effect on files. The title is trimmed.
+        An empty title, or one equal to the quality's name, clears it. A title of
+        more than 100 characters is `invalid_title`. Resetting the size limits
+        keeps the title.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [title]
+              additionalProperties: false
+              properties:
+                title: { type: string, maxLength: 100 }
+      responses:
+        "200":
+          description: The quality with its new title.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quality" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/quality-profiles:
     get:
       operationId: listQualityProfiles
@@ -581,8 +625,12 @@ paths:
         is one of `empty_name`, `no_items`, `empty_item`, `unnamed_group`,
         `bad_group_name`, `duplicate_quality`, `nothing_allowed`,
         `cutoff_out_of_range`, `cutoff_not_allowed`, `min_upgrade_below_one`,
-        `score_cutoff_below_min`. A name another profile has (ignoring case) is
-        `profile_name_taken`.
+        `score_cutoff_below_min`, `duplicate_score`, `score_too_large`,
+        `size_not_in_profile`, `duplicate_size`, `invalid_size`. The three size
+        reasons also set `error.details.quality` to the quality key. A score for
+        a custom format that does not exist is `unknown_format`
+        (`error.details.format` is the id). A name another profile has
+        (ignoring case) is `profile_name_taken`.
       tags: [admin]
       security:
         - bearerAuth: []
@@ -673,6 +721,175 @@ paths:
           $ref: "#/components/responses/Forbidden"
         "404":
           $ref: "#/components/responses/NotFound"
+  /api/v1/admin/custom-formats:
+    get:
+      operationId: listCustomFormats
+      summary: Custom formats
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Every custom format, ordered by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/CustomFormat" }
+    post:
+      operationId: createCustomFormat
+      summary: Create a custom format
+      description: |
+        A format that breaks a rule is `invalid_format`; `error.details.reason`
+        is one of `empty_name`, `no_conditions`, `too_many_conditions`,
+        `empty_value`, `bad_pattern`, `unknown_key`, `bad_range`, `no_bounds`,
+        `name_too_long`, and `error.details.condition` is the 0-based index of the condition at
+        fault, or null. A name another format has (ignoring case) is
+        `format_name_taken`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomFormatInput" }
+      responses:
+        "201":
+          description: The new format.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomFormat" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/FormatNameTaken"
+  /api/v1/admin/custom-formats/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getCustomFormat
+      summary: A custom format
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The format.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomFormat" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceCustomFormat
+      summary: Replace a custom format
+      description: Same checks and error codes as `createCustomFormat`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/CustomFormatInput" }
+      responses:
+        "200":
+          description: The changed format.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomFormat" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/FormatNameTaken"
+    delete:
+      operationId: deleteCustomFormat
+      summary: Delete a custom format
+      description: |
+        Also removes the format's score from every quality profile that has
+        one.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/custom-format-tests:
+    post:
+      operationId: testCustomFormats
+      summary: Test a release name against the custom formats
+      description: |
+        Parses a release name and says which stored formats match it and what
+        each quality profile scores it. `format` is an unsaved format to test
+        along with the stored ones; `draft_matches` then says if it matches.
+        A format that breaks a rule is `invalid_format`, as for
+        `createCustomFormat`. A name that is empty or over 1000 bytes is
+        `invalid_release_name`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              required: [name]
+              properties:
+                name: { type: string, description: "The release name." }
+                size_bytes: { type: [integer, "null"], minimum: 0, description: "The size, when known." }
+                flags:
+                  type: array
+                  items: { type: string }
+                  description: Flags the indexer set, for example `freeleech`.
+                format: { $ref: "#/components/schemas/CustomFormatInput" }
+      responses:
+        "200":
+          description: What the name says and what it matches.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/CustomFormatTest" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -3731,6 +3948,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    FormatNameTaken:
+      description: Another custom format has that name (`format_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     ProfileNameTaken:
       description: Another profile has that name (`profile_name_taken`).
       content:
@@ -5628,10 +5850,11 @@ components:
           description: "Null means no maximum."
     Quality:
       type: object
-      required: [key, name, limits, defaults, customized]
+      required: [key, name, title, limits, defaults, customized]
       properties:
         key: { type: string, description: "Stable key, for example `webdl-1080p`." }
         name: { type: string, description: "Display name, for example `WEBDL-1080p`." }
+        title: { type: string, description: "The title for file naming: the one the administrator set, or the name. File naming is not built yet." }
         limits: { $ref: "#/components/schemas/SizeLimits" }
         defaults: { $ref: "#/components/schemas/SizeLimits" }
         customized: { type: boolean }
@@ -5648,7 +5871,16 @@ components:
           minItems: 1
           items: { type: string, description: "A quality key." }
         allowed: { type: boolean }
+    FormatScore:
+      type: object
+      required: [format, score]
+      properties:
+        format: { type: string, description: "The custom format id." }
+        score: { type: integer, minimum: -1000000, maximum: 1000000 }
     FormatScores:
+      description: |
+        Limits on the sum of the scores of the custom formats a release
+        matches.
       type: object
       required: [min, cutoff, min_upgrade]
       properties:
@@ -5671,15 +5903,229 @@ components:
           description: The index of the item that is good enough. It must be an allowed item.
         upgrade_allowed: { type: boolean }
         formats: { $ref: "#/components/schemas/FormatScores" }
+        scores:
+          description: |
+            The score each custom format adds when a release matches it. A
+            format with no entry adds nothing. At most one entry per format;
+            each score is between -1000000 and 1000000.
+          type: array
+          items: { $ref: "#/components/schemas/FormatScore" }
+        sizes:
+          description: |
+            Size limits for single qualities. An entry replaces the global
+            limits of that quality for this profile only; a quality with no
+            entry uses the global limits. Each quality must be in one of the
+            profile's items and appear once, and the numbers follow the same
+            rules as `setQualityLimits`. Absent means none.
+          type: array
+          items: { $ref: "#/components/schemas/QualityProfileSize" }
+    QualityProfileSize:
+      allOf:
+        - $ref: "#/components/schemas/SizeLimits"
+        - type: object
+          required: [quality]
+          properties:
+            quality: { type: string, description: "A quality key. It must be in one of the profile's items. A group name is not accepted." }
     QualityProfile:
       allOf:
         - $ref: "#/components/schemas/QualityProfileInput"
         - type: object
-          required: [id, formats, created_at, updated_at]
+          required: [id, formats, scores, sizes, created_at, updated_at]
           properties:
             id: { type: string }
             created_at: { type: string, format: date-time }
             updated_at: { type: string, format: date-time }
+    ConditionFlags:
+      type: object
+      properties:
+        name: { type: string, maxLength: 100, description: "A name for the person who edits the format. It has no effect on a match. Empty or absent means no name." }
+        negate: { type: boolean, default: false, description: "Flip the result of the test." }
+        required: { type: boolean, default: false, description: "The group of this type matches only if this condition matches." }
+    TitleCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, pattern]
+          properties:
+            type: { type: string, enum: [title] }
+            pattern: { type: string, maxLength: 500, description: "A regular expression on the whole release name. Case does not matter. No look-around or back-references." }
+    GroupCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, pattern]
+          properties:
+            type: { type: string, enum: [group] }
+            pattern: { type: string, maxLength: 500, description: "A regular expression on the release group." }
+    EditionCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, pattern]
+          properties:
+            type: { type: string, enum: [edition] }
+            pattern: { type: string, maxLength: 500, description: "A regular expression on the edition words." }
+    LanguageCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [language] }
+            value: { type: string, description: "A language name, for example `French`. Case does not matter." }
+    SourceCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [source] }
+            value: { type: string, enum: [unknown, cam, telesync, telecine, workprint, screener, regional, sdtv, hdtv, dvd, web-dl, webrip, bluray] }
+    ResolutionCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [resolution] }
+            value: { type: integer, minimum: 1, description: "Vertical resolution, for example 1080." }
+    ModifierCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [modifier] }
+            value: { type: string, enum: [none, remux, br-disk, dvd-r, raw-hd] }
+    SizeCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          description: A release of unknown size does not match. At least one bound is needed.
+          required: [type]
+          properties:
+            type: { type: string, enum: [size] }
+            min_gb: { type: number, minimum: 0 }
+            max_gb: { type: number, minimum: 0 }
+    YearCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          description: A name with no year does not match. At least one bound is needed.
+          required: [type]
+          properties:
+            type: { type: string, enum: [year] }
+            min: { type: integer, minimum: 0 }
+            max: { type: integer, minimum: 0 }
+    IndexerFlagCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [indexer_flag] }
+            value: { type: string, description: "A flag the indexer set, for example `freeleech`. Case does not matter." }
+    ReleaseTypeCondition:
+      allOf:
+        - $ref: "#/components/schemas/ConditionFlags"
+        - type: object
+          required: [type, value]
+          properties:
+            type: { type: string, enum: [release_type] }
+            value: { type: string, enum: [single_episode, multi_episode, season_pack] }
+    FormatCondition:
+      description: |
+        One test on a release. The format matches when every type group
+        matches. In a group, no `required` condition may fail and at least one
+        condition must match (after `negate`).
+      oneOf:
+        - $ref: "#/components/schemas/TitleCondition"
+        - $ref: "#/components/schemas/GroupCondition"
+        - $ref: "#/components/schemas/EditionCondition"
+        - $ref: "#/components/schemas/LanguageCondition"
+        - $ref: "#/components/schemas/SourceCondition"
+        - $ref: "#/components/schemas/ResolutionCondition"
+        - $ref: "#/components/schemas/ModifierCondition"
+        - $ref: "#/components/schemas/SizeCondition"
+        - $ref: "#/components/schemas/YearCondition"
+        - $ref: "#/components/schemas/IndexerFlagCondition"
+        - $ref: "#/components/schemas/ReleaseTypeCondition"
+      discriminator:
+        propertyName: type
+        mapping:
+          title: "#/components/schemas/TitleCondition"
+          group: "#/components/schemas/GroupCondition"
+          edition: "#/components/schemas/EditionCondition"
+          language: "#/components/schemas/LanguageCondition"
+          source: "#/components/schemas/SourceCondition"
+          resolution: "#/components/schemas/ResolutionCondition"
+          modifier: "#/components/schemas/ModifierCondition"
+          size: "#/components/schemas/SizeCondition"
+          year: "#/components/schemas/YearCondition"
+          indexer_flag: "#/components/schemas/IndexerFlagCondition"
+          release_type: "#/components/schemas/ReleaseTypeCondition"
+    CustomFormatInput:
+      type: object
+      required: [name, conditions]
+      properties:
+        name: { type: string }
+        conditions:
+          type: array
+          minItems: 1
+          maxItems: 40
+          items: { $ref: "#/components/schemas/FormatCondition" }
+    CustomFormat:
+      allOf:
+        - $ref: "#/components/schemas/CustomFormatInput"
+        - type: object
+          required: [id, created_at, updated_at]
+          properties:
+            id: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
+    CustomFormatTest:
+      type: object
+      required: [parsed, matches, draft_matches, profiles]
+      properties:
+        parsed:
+          type: object
+          required: [title, year, quality, source, resolution, modifier, group, edition, languages, release_type]
+          properties:
+            title: { type: string }
+            year: { type: [integer, "null"] }
+            quality: { type: string, description: "A quality key." }
+            source: { type: string }
+            resolution: { type: [integer, "null"] }
+            modifier: { type: string }
+            group: { type: [string, "null"] }
+            edition: { type: [string, "null"] }
+            languages: { type: array, items: { type: string } }
+            release_type:
+              type: [string, "null"]
+              enum: [single_episode, multi_episode, season_pack, null]
+        matches:
+          description: The stored formats the name matches.
+          type: array
+          items:
+            type: object
+            required: [id, name]
+            properties:
+              id: { type: string }
+              name: { type: string }
+        draft_matches:
+          type: [boolean, "null"]
+          description: Whether the unsaved `format` matches. Null when none was sent.
+        profiles:
+          description: What each profile scores the name.
+          type: array
+          items:
+            type: object
+            required: [profile_id, profile_name, score, allowed]
+            properties:
+              profile_id: { type: string }
+              profile_name: { type: string }
+              score: { type: integer }
+              allowed: { type: boolean, description: "The score reaches the profile's minimum." }
     Streams:
       description: |
         Body of `getStreams`, and the dashboard's `streams` section. `items` is

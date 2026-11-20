@@ -68,22 +68,69 @@ key and where the value comes from on the left, and the control on the right (un
 ## Acquisition
 
 `packages/admin/src/pages/Acquisition.tsx` (route `/acquisition`) sets the rules moss uses to pick a release.
-It is a form page like Settings: a title, one lead line, then `Tabs` (`?area=profiles|sizes`), and each area is a
-`FormSection` (`components/FormSection.tsx`: label column beside the content) holding a `Surface` panel.
+The layout follows Sonarr and Radarr. It has a title, one lead line, then `Tabs` (`?area=profiles|formats|sizes`).
 
-- **Profiles**: one row per quality profile, with a plain line made by `summary()` in `acquisitionModel.ts`
-  ("Takes 3 qualities, up to Remux-2160p. Replaces a file with a better quality until it reaches
-  WEBDL-1080p."). Add and edit open `ProfileDrawer` (`components/ProfileDrawer.tsx`): name, the upgrade switch, then the qualities best first.
-  Each row has Allow, Cutoff, move up and down, and Group with next (a group's qualities rank the same;
-  Ungroup splits it). The cutoff is always an allowed row; refusing the cutoff row moves it to the nearest
-  allowed one. The drawer saves with one button, and deleting asks first and names the profile.
-- **Sizes**: one `SizeRow` (`components/SizeRow.tsx`) per quality, best first, with Minimum, Preferred and Maximum in MB per minute and the size
-  range that gives for a 45-minute episode and a 110-minute film. The three fields save when focus leaves the
-  row, with a quiet "Saved"; the reset icon is on when the row differs from its default. A wrong value stays
-  in its field with the reason, and nothing is sent.
+- **Profiles**: a grid of `SettingsCard`s (`components/SettingsCard.tsx`), A to Z by name, then a dashed "Add profile"
+  card (`AddCard`). A card shows the name, a Clone button (`CloneIcon`), a status line (a dot, "Upgrades on" or "Upgrades
+  off", "Cutoff <quality>") and the allowed qualities as chips. The cutoff chip is filled. A group chip shows `+N`; on
+  hover or focus a tip (`TipChip`, `data-material="tip"`) lists its members. A card shows 6 chips, then "Show N more".
+  The whole card opens `ProfileModal` (the name button stretches over the card; Clone and the chips sit above it). Clone
+  opens the same dialog as a new profile named "<name> - Copy".
+  `ProfileModal` (`components/ProfileModal.tsx`) is a wide centred dialog (`Drawer variant="modal"`) with Cancel and Save pinned under
+  it, and Delete at the left when you edit. Its form uses `FormRow` (`components/FormRow.tsx`: label column at the
+  left, right-aligned and bold; the control, a hint and an error beside it). **Left column:** Name; Upgrades allowed (a
+  tick box); Upgrade until (a `Select` of the allowed qualities, the cutoff); Minimum format score; Upgrade until format
+  score (0: never stop); Minimum format score increment (1 or more); then Custom formats (a table of Custom format and Score,
+  one number field for each format, empty: no score; the list re-sorts by score a second after you stop typing).
+  **Right column:** Qualities, best first: a bordered row for each
+  with a tick box, the name, the members of a group as tags, and at the right a drag handle and a "more" menu. Drag a row by its handle
+  to move it (a line shows where it lands); the handle also takes the Up and Down arrow keys. The menu does the same
+  without a drag: move up, move down, move out of the group, move into a group (`moveChoices()` and `applyMove()`).
+  "Edit groups" swaps the
+  tick boxes for group tools (as in Radarr): a single quality gets a "make group" button (`GroupIcon`); a group shows
+  its icon, a name field, an Ungroup button, and its qualities as dashed rows with their own handles. Drop a quality on
+  the middle of a group to put it in the group; drop it near the top or bottom edge of a group to put it before or after
+  the group. A group that becomes empty goes away. "Done editing groups" brings the tick boxes back. The cutoff is
+  always an allowed row; refusing the cutoff row moves it to the nearest allowed one. The drag logic is in
+  `moveTo()` and `moveMember()` in `acquisitionModel.ts`. A plain line from `summary()` in
+  `acquisitionModel.ts` sits under the columns. "Edit sizes" (next to "Edit groups"; the two exclude each other) swaps the
+  list for one `ProfileSizeRow` per quality, in item order: the name, "Default" or "Custom for this profile", a "Use the
+  default sizes" button, the size slider and three number fields. The profile keeps its own limits for a quality only when they
+  differ from the global ones (`setSize()`, `clearSize()`); they save with the profile, and a refusal from moss shows under
+  the row of the quality it names. Under 1000px the columns stack: settings, qualities, then the scores.
+  Deleting asks first and names the profile.
+- **Formats**: a grid of `SettingsCard`s, A to Z by name, then an "Add format" card. A card shows the name, Clone and
+  Export buttons, a status line (a dot, "N conditions") and a chip for each condition (its name, else its value, from
+  `conditionTitle()`; the full sentence from `describe()` is its tooltip). A required condition is green and a negated
+  one is red. The card opens `FormatModal` (`components/FormatModal.tsx`), the same kind of dialog. Clone opens it as a new
+  format named "<name> - Copy". Export (`ExportDialog`, `components/FormatTransfer.tsx`) shows the format as JSON with
+  Copy and Download. **Left:** Name, then Conditions as cards: the condition's name (else its value) as the card name,
+  chips for the type, the value when a name is set, Negated and Required, a Clone button, then an "Add condition" card. "Add condition" opens a list of types, then
+  `ConditionEditor`, a second dialog with an optional Name (up to 100 characters; it changes no match), the type, the value (text or pattern, a pick, a number or a From/To range, by
+  type), Required and Negated. It changes the format only on Add or Save; Delete shows when you edit. A new format has
+  Import at the left of the footer: it takes pasted JSON (`ImportDialog`, `parseImport()` in `formatModel.ts`) and
+  replaces the name and conditions. A rule line says how the conditions combine: conditions of one type are
+  alternatives, and every type must hold. A refusal from moss names its condition above the list.
+  **Right:** "Try a release": moss parses a release name and says whether the unsaved format matches. Deleting asks
+  first and says the format's score leaves every profile.
+- **Sizes**: a table in one panel. A header row (Quality and title, Size per minute of runtime, Minimum, Preferred,
+  Maximum) sits over one `SizeRow` (`components/SizeRow.tsx`) for each quality, best first, in the same columns, in MB
+  per minute. A "Reset all" button (after a confirm) puts every changed quality back to its default. A line under the
+  table says each limit is per minute; a second line, tagged "Not built yet", says a quality title is for file naming and
+  has no effect until file naming exists. Under each quality name is a Title field (the name is its placeholder; it saves
+  when focus leaves it; empty goes back to the name). The row's reset icon and "Reset all" change sizes only, never titles. Under each name are the size ranges for a 45-minute episode and a 110-minute film. A slider
+  (`SizeSlider`, `components/SizeSlider.tsx`) has three thumbs on one track, 0 to 2000 MB per minute, as on Radarr: Minimum,
+  Preferred and Maximum. The track is a curve, as on Radarr: a size sits at its value to the power 1/1.1, and sizes
+  round to 0.1. The thumbs keep their order. A Preferred or Maximum thumb at the end of the track means no
+  limit. Each thumb takes the arrow keys (one step along the track), Page Up and Down, Home and End. The three number fields show the same values and
+  work as before: a drag fills them, and typing moves the thumbs. Under each field a size per hour ("1.8 GB/h", or
+  "Unlimited") has a tip with the size at 60, 90 and 120 minutes. A drag saves when you let go; typing saves when focus
+  leaves the row. A quiet "Saved" shows; the reset icon is on when the row differs from its default. A wrong value stays
+  in its field with the reason, and nothing is sent. Under 1180px the slider moves to its own line under the name and
+  fields, and the slider column leaves the header. Under 860px the header goes and each field shows its own label.
 - The profile list runs best first on screen and worst first on the wire; `acquisitionModel.ts` does the
-  reversing and the other pure logic (moves, groups, checks that repeat moss's, size reading). Format scores
-  are kept as moss sent them: the editor does not show them yet.
+  reversing and the other pure logic (moves, groups, checks that repeat moss's, size reading, scores as typed).
+  `formatModel.ts` holds the same for custom formats (and export, import and clone).
 
 ## A library's own page
 
@@ -288,10 +335,10 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
 - Pills, progress, rows, tiles: the components in `components/`.
 - Loading bars: `SkeletonBar` (`components/Skeleton.tsx`, styled by `Skeleton.css`). A page's loading
   state keeps its real layout and puts one `SkeletonBar` per value or line; it does not add its own grey bar.
-- Quality profile editor and size row: `ProfileDrawer`, `SizeRow` (`components/`), used by Acquisition.
+- Quality profile editor, custom format editor, editor row, size row and settings card: `ProfileModal`, `ProfileSizeRow`, `FormatModal`, `FormRow`, `SizeRow`, `SettingsCard` (`components/`), used by Acquisition.
 - Form page sections: `FormSection` (`components/FormSection.tsx`), a title and a short line beside the content; Settings
   draws the same layout with its own `set-block` rules.
-- Drawers and confirmations: `Drawer`, `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
+- Drawers and confirmations: `Drawer` (`variant="modal"` makes it a wide centred dialog; `footer` pins buttons under the body), `ConfirmDialog` (page- or drawer-level; `tone="danger"` for a destructive confirm).
 - A list page's root takes `list-page`; its shared rules (states, banner, drawer facts and
   stats, pills, progress cells) live in `components/ListPage.css`, so a new page imports
   nothing from `Libraries.css`.
