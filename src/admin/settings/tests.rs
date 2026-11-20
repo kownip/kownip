@@ -1217,7 +1217,7 @@ async fn get_config_lists_every_setting() {
             .await,
     )
     .await;
-    assert_eq!(items.len(), 53, "got {} settings", items.len());
+    assert_eq!(items.len(), 55, "got {} settings", items.len());
     for key in [
         "KOWNIP_JOBS_WORKERS",
         "KOWNIP_JOBS_DISK_SLOTS",

@@ -387,6 +387,8 @@ impl Service {
             | "KOWNIP_JOBS_MAX_AGE"
             | "KOWNIP_JOBS_LOG_MAX_AGE"
             | "KOWNIP_METADATA_CHANGES_SCHEDULE"
+            | "KOWNIP_METADATA_SWEEP_SCHEDULE"
+            | "KOWNIP_JOBS_PRUNE_SCHEDULE"
             | "KOWNIP_METADATA_TMDB_RATE"
             | "KOWNIP_METADATA_TMDB_BURST"
             | "KOWNIP_METADATA_TMDB_TASK_SHARE" => applier.set_task_setting(r.key(), &r.value),

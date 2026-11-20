@@ -661,6 +661,26 @@ fn registry() -> Vec<Setting> {
         .default_value("24h0m0s")
         .writable(),
         setting(
+            "admin.settings.metadata.sweep_schedule",
+            "Stored title data sweep schedule",
+            "metadata",
+            SettingType::Schedule,
+            "When kownip checks stored provider data for titles that are stale or gone: every so often (24h) or on a cron schedule such as 0 4 * * *, in the server time zone. An interval first runs a minute after start.",
+        )
+        .default_value("24h0m0s")
+        .advanced()
+        .writable(),
+        setting(
+            "admin.settings.jobs.prune_schedule",
+            "Job history prune schedule",
+            "jobs",
+            SettingType::Schedule,
+            "When kownip deletes finished jobs, tasks and log lines that are past the history limits: every so often (1h) or on a cron schedule such as 30 * * * *, in the server time zone.",
+        )
+        .default_value("1h0m0s")
+        .advanced()
+        .writable(),
+        setting(
             "admin.settings.metadata.tmdb_rate",
             "TMDB requests per second",
             "metadata",
@@ -1090,6 +1110,8 @@ fn apply_value(cfg: &mut Config, key: &str, v: &SettingValue) {
         "KOWNIP_SERVER_NAME" => cfg.server_name = text.to_string(),
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE" => cfg.library_scan_schedule = text.to_string(),
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => cfg.metadata_changes_schedule = text.to_string(),
+        "KOWNIP_METADATA_SWEEP_SCHEDULE" => cfg.metadata_sweep_schedule = text.to_string(),
+        "KOWNIP_JOBS_PRUNE_SCHEDULE" => cfg.jobs_prune_schedule = text.to_string(),
         "KOWNIP_SERVER_TIMEZONE" => cfg.timezone = text.to_string(),
         _ => {}
     }
@@ -1257,6 +1279,8 @@ mod tests {
             "KOWNIP_JOBS_MAX_AGE",
             "KOWNIP_JOBS_LOG_MAX_AGE",
             "KOWNIP_METADATA_CHANGES_SCHEDULE",
+            "KOWNIP_METADATA_SWEEP_SCHEDULE",
+            "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
@@ -1296,6 +1320,8 @@ mod tests {
             "KOWNIP_JOBS_MAX_AGE",
             "KOWNIP_JOBS_LOG_MAX_AGE",
             "KOWNIP_METADATA_CHANGES_SCHEDULE",
+            "KOWNIP_METADATA_SWEEP_SCHEDULE",
+            "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",
@@ -1328,6 +1354,12 @@ mod tests {
                 Some(SettingValue::Text("6h0m0s".into())),
             ),
             ("KOWNIP_METADATA_CHANGES_SCHEDULE", "30s", None),
+            (
+                "KOWNIP_METADATA_SWEEP_SCHEDULE",
+                "0 4 * * *",
+                Some(SettingValue::Text("0 4 * * *".into())),
+            ),
+            ("KOWNIP_JOBS_PRUNE_SCHEDULE", "nonsense", None),
             (
                 "KOWNIP_TRANSCODE_MAX_STREAMS",
                 "0",
@@ -1549,6 +1581,8 @@ mod tests {
             "KOWNIP_JOBS_KEEP",
             "KOWNIP_JOBS_MAX_AGE",
             "KOWNIP_JOBS_LOG_MAX_AGE",
+            "KOWNIP_METADATA_SWEEP_SCHEDULE",
+            "KOWNIP_JOBS_PRUNE_SCHEDULE",
             "KOWNIP_METADATA_TMDB_RATE",
             "KOWNIP_METADATA_TMDB_BURST",
             "KOWNIP_METADATA_TMDB_TASK_SHARE",

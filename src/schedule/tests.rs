@@ -143,3 +143,28 @@ fn zone_names_are_checked() {
     assert!(parse_zone("Mars/Base").unwrap_err().contains("time zone"));
     assert_eq!(zone_or_host("Mars/Base"), host_zone());
 }
+
+#[tokio::test]
+async fn a_live_schedule_wakes_its_timer_when_it_changes() {
+    let live = Live::new(
+        Schedule::Every(Duration(crate::timestamp::HOUR.0)),
+        std::sync::Arc::new(ServerZone::default()),
+    );
+    assert!(live.is_interval());
+    let now = Timestamp(1_000_000);
+    assert_eq!(live.next(now), Some(now.add(Duration(crate::timestamp::HOUR.0))));
+    let waiter = {
+        let live = std::sync::Arc::clone(&live);
+        tokio::spawn(async move { live.changed().await })
+    };
+    live.set(Schedule::parse("0 3 * * *", false).expect("cron"));
+    tokio::time::timeout(std::time::Duration::from_secs(2), waiter)
+        .await
+        .expect("woken")
+        .expect("joined");
+    assert!(!live.is_interval());
+    assert!(live.next(now).expect("next").0 > now.0);
+    // A manual schedule has no next run.
+    live.set(Schedule::Manual);
+    assert_eq!(live.next(now), None);
+}

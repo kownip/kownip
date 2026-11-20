@@ -311,3 +311,55 @@ pub fn library_next_run(
 
 #[cfg(test)]
 mod tests;
+
+/// A schedule that can change while a timer waits on it. The timer asks
+/// [`Live::next`] for its next run and listens on [`Live::changed`]; a new
+/// schedule or time zone wakes it to plan again, without a run.
+pub struct Live {
+    schedule: std::sync::Mutex<Schedule>,
+    zone: std::sync::Arc<ServerZone>,
+    replan: tokio::sync::Notify,
+}
+
+impl Live {
+    /// A live schedule on `schedule`, in the server time zone `zone`.
+    pub fn new(schedule: Schedule, zone: std::sync::Arc<ServerZone>) -> std::sync::Arc<Live> {
+        std::sync::Arc::new(Live {
+            schedule: std::sync::Mutex::new(schedule),
+            zone,
+            replan: tokio::sync::Notify::new(),
+        })
+    }
+
+    /// The schedule now.
+    pub fn get(&self) -> Schedule {
+        self.schedule.lock().expect("live schedule").clone()
+    }
+
+    /// Changes the schedule and wakes the timer to plan again.
+    pub fn set(&self, schedule: Schedule) {
+        *self.schedule.lock().expect("live schedule") = schedule;
+        self.replan.notify_one();
+    }
+
+    /// Wakes the timer after the server time zone changed.
+    pub fn zone_changed(&self) {
+        self.replan.notify_one();
+    }
+
+    /// Resolves when the schedule or the time zone changed.
+    pub async fn changed(&self) {
+        self.replan.notified().await;
+    }
+
+    /// The next run after `after`: an interval counts from `after`, a cron
+    /// schedule waits for its next time. `None` for a manual schedule.
+    pub fn next(&self, after: Timestamp) -> Option<Timestamp> {
+        self.get().next_after(after, self.zone.get())
+    }
+
+    /// Whether the schedule is an interval (a cron schedule has no start-up pass).
+    pub fn is_interval(&self) -> bool {
+        matches!(self.get(), Schedule::Every(_))
+    }
+}

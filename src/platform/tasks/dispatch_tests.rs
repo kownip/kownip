@@ -331,7 +331,16 @@ impl Harness {
 
     fn run_prune(&self, policy: impl Fn() -> PrunePolicy + Send + Sync + 'static) {
         let cancel = CancellationToken::new();
-        tokio::spawn(Arc::clone(&self.scheduler).run_prune(cancel.clone(), policy));
+        let schedule = crate::schedule::Live::new(
+            crate::schedule::Schedule::Every(Scheduler::PRUNE_EVERY),
+            Arc::new(crate::schedule::ServerZone::default()),
+        );
+        tokio::spawn(Arc::clone(&self.scheduler).run_prune(
+            cancel.clone(),
+            schedule,
+            |_| {},
+            policy,
+        ));
         if let Ok(mut prunes) = self.prunes.lock() {
             prunes.push(cancel);
         }

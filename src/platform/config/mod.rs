@@ -32,6 +32,13 @@ pub const DEFAULT_TITLE_METADATA_MAX_AGE: Duration = Duration(3600 * HOUR.nanos(
 /// When moss checks the metadata provider for changed titles
 /// (KOWNIP_METADATA_CHANGES_SCHEDULE): every 24 hours.
 pub const DEFAULT_METADATA_CHANGES_SCHEDULE: &str = "24h0m0s";
+
+/// When stored title data is swept for stale entries
+/// (KOWNIP_METADATA_SWEEP_SCHEDULE): every 24 hours.
+pub const DEFAULT_METADATA_SWEEP_SCHEDULE: &str = "24h0m0s";
+
+/// When finished jobs are pruned (KOWNIP_JOBS_PRUNE_SCHEDULE): every hour.
+pub const DEFAULT_JOBS_PRUNE_SCHEDULE: &str = "1h0m0s";
 pub const DEFAULT_TASK_AGE_AFTER: Duration = Duration(6 * HOUR.nanos());
 
 /// Finished jobs kept (KOWNIP_JOBS_KEEP).
@@ -210,6 +217,10 @@ pub struct Config {
     pub task_age_after: Duration,
     /// KOWNIP_METADATA_CHANGES_SCHEDULE: an interval or cron text. Empty means the default.
     pub metadata_changes_schedule: String,
+    /// KOWNIP_METADATA_SWEEP_SCHEDULE: an interval or cron text. Empty means the default.
+    pub metadata_sweep_schedule: String,
+    /// KOWNIP_JOBS_PRUNE_SCHEDULE: an interval or cron text. Empty means the default.
+    pub jobs_prune_schedule: String,
     /// KOWNIP_SERVER_TIMEZONE: an IANA zone name. Empty means the host's zone.
     pub timezone: String,
     /// KOWNIP_METADATA_TMDB_API_KEY or KOWNIP_METADATA_TMDB_API_KEY_FILE; optional.
@@ -301,6 +312,8 @@ impl Default for Config {
             tmdb_task_share: 0,
             task_age_after: Duration::ZERO,
             metadata_changes_schedule: String::new(),
+            metadata_sweep_schedule: String::new(),
+            jobs_prune_schedule: String::new(),
             timezone: String::new(),
             tmdb_api_key: Secret::default(),
             tmdb_base_url: String::new(),
@@ -381,6 +394,8 @@ pub fn load_with(env: &dyn Env) -> Result<Config, Error> {
         server_name: env_str(env, "KOWNIP_SERVER_NAME", ""),
         library_scan_schedule: env_str(env, "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", "manual"),
         metadata_changes_schedule: env_str(env, "KOWNIP_METADATA_CHANGES_SCHEDULE", ""),
+        metadata_sweep_schedule: env_str(env, "KOWNIP_METADATA_SWEEP_SCHEDULE", ""),
+        jobs_prune_schedule: env_str(env, "KOWNIP_JOBS_PRUNE_SCHEDULE", ""),
         timezone: env_str(env, "KOWNIP_SERVER_TIMEZONE", ""),
         metadata_language: env_str(env, "KOWNIP_METADATA_LANGUAGE", "en-US"),
         metadata_country: env_str(env, "KOWNIP_METADATA_COUNTRY", "US"),
@@ -557,6 +572,8 @@ fn load_checked_settings(env: &dyn Env, cfg: &mut Config) -> Result<(), Error> {
         "KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_MODE",
         "KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE",
         "KOWNIP_METADATA_CHANGES_SCHEDULE",
+        "KOWNIP_METADATA_SWEEP_SCHEDULE",
+        "KOWNIP_JOBS_PRUNE_SCHEDULE",
         "KOWNIP_SERVER_TIMEZONE",
     ] {
         let Some(raw) = non_empty(env, key) else {
@@ -732,6 +749,26 @@ impl Config {
                     .expect("the default schedule is valid")
             },
         )
+    }
+
+    /// When stored title data is swept: the setting, or every 24 hours when it
+    /// is empty or unreadable.
+    pub fn sweep_schedule(&self) -> crate::schedule::Schedule {
+        crate::schedule::Schedule::parse(&self.metadata_sweep_schedule, false).unwrap_or_else(
+            |_| {
+                crate::schedule::Schedule::parse(DEFAULT_METADATA_SWEEP_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            },
+        )
+    }
+
+    /// When finished jobs are pruned: the setting, or every hour when it is
+    /// empty or unreadable.
+    pub fn prune_schedule(&self) -> crate::schedule::Schedule {
+        crate::schedule::Schedule::parse(&self.jobs_prune_schedule, false).unwrap_or_else(|_| {
+            crate::schedule::Schedule::parse(DEFAULT_JOBS_PRUNE_SCHEDULE, false)
+                .expect("the default schedule is valid")
+        })
     }
 
     /// The server time zone: the setting, or the host's.
@@ -1082,6 +1119,8 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             SettingValue::Text(d.to_string())
         }
         "KOWNIP_METADATA_CHANGES_SCHEDULE" => SettingValue::Text(cfg.changes_schedule().text()),
+        "KOWNIP_METADATA_SWEEP_SCHEDULE" => SettingValue::Text(cfg.sweep_schedule().text()),
+        "KOWNIP_JOBS_PRUNE_SCHEDULE" => SettingValue::Text(cfg.prune_schedule().text()),
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut ttl = cfg.auth_session_ttl;
             if ttl.nanos() == 0 {

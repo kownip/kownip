@@ -168,15 +168,22 @@ impl Scheduler {
         out
     }
 
-    /// How often [`Scheduler::run_prune`] prunes after its first pass.
+    /// How often [`Scheduler::run_prune`] prunes by default.
     pub const PRUNE_EVERY: Duration = Duration(HOUR.0);
 
     /// Prunes finished jobs, tasks and log lines by the policy, once now and
-    /// then every [`Scheduler::PRUNE_EVERY`], until `cancel` ends. The policy
-    /// is read at each pass, so a settings change applies at the next one.
-    pub async fn run_prune<F>(self: Arc<Self>, cancel: CancellationToken, policy: F)
-    where
+    /// then on `schedule`, until `cancel` ends. `planned` hears of each next
+    /// pass. The policy is read at each pass, so a settings change applies at
+    /// the next one; a new schedule plans the wait again without a pass.
+    pub async fn run_prune<F, P>(
+        self: Arc<Self>,
+        cancel: CancellationToken,
+        schedule: Arc<crate::schedule::Live>,
+        planned: P,
+        policy: F,
+    ) where
         F: Fn() -> super::PrunePolicy + Send + Sync,
+        P: Fn(Timestamp) + Send + Sync,
     {
         loop {
             match self.store().prune(policy()).await {
@@ -196,14 +203,20 @@ impl Scheduler {
                     tracing::warn!(error = %e, "tasks: prune failed");
                 }
             }
-            let at = Timestamp(self.clock().now().0 + Self::PRUNE_EVERY.0 / 1_000_000);
-            let wake = std::sync::Arc::new(tokio::sync::Notify::new());
-            let notify = std::sync::Arc::clone(&wake);
-            let stop = self.clock().at(at, Box::new(move || notify.notify_one()));
-            let notified = wake.notified();
-            tokio::select! {
-                _ = cancel.cancelled() => { stop.stop(); return; }
-                _ = notified => {}
+            // Wait for the next pass; a changed schedule plans the wait again.
+            loop {
+                let now = self.clock().now();
+                let at = schedule.next(now).unwrap_or(now.add(Self::PRUNE_EVERY));
+                planned(at);
+                let wake = std::sync::Arc::new(tokio::sync::Notify::new());
+                let notify = std::sync::Arc::clone(&wake);
+                let stop = self.clock().at(at, Box::new(move || notify.notify_one()));
+                let notified = wake.notified();
+                tokio::select! {
+                    _ = cancel.cancelled() => { stop.stop(); return; }
+                    _ = notified => break,
+                    _ = schedule.changed() => { stop.stop(); }
+                }
             }
         }
     }

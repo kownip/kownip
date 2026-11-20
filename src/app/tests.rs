@@ -867,6 +867,8 @@ async fn a_patch_applies_to_each_applier_group() {
         ("KOWNIP_SEARCH_ONLINE_FOR_USERS", json!("false")),
         ("KOWNIP_SEARCH_ONLINE_PER_MINUTE", json!(3)),
         ("KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE", json!("1h")),
+        ("KOWNIP_METADATA_SWEEP_SCHEDULE", json!("0 4 * * *")),
+        ("KOWNIP_JOBS_PRUNE_SCHEDULE", json!("6h")),
     ] {
         patch.insert(
             key.to_string(),
@@ -882,6 +884,16 @@ async fn a_patch_applies_to_each_applier_group() {
     );
     assert_eq!(app.server_name(), "After");
     assert_eq!(app.library_scan_schedule_default(), "1h0m0s");
+    // The timers take the new schedules.
+    let timers = app.schedules.snapshot();
+    let text = |id: &str| {
+        timers
+            .iter()
+            .find(|t| t.id == id)
+            .map(|t| t.schedule.clone())
+    };
+    assert_eq!(text("metadata.sweep").as_deref(), Some("0 4 * * *"));
+    assert_eq!(text("tasks.prune").as_deref(), Some("6h0m0s"));
     assert_eq!(app.online_policy().per_minute, 3);
     assert!(!app.online_policy().users_allowed);
     app.close().await.expect("close");

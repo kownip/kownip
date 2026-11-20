@@ -662,18 +662,11 @@ impl App {
             true,
         );
         metadata_tasks.set_changes_schedule(cfg.changes_schedule());
-        schedules.register(
-            "metadata.sweep",
-            "Stored title data sweep",
-            &crate::schedule::Schedule::Every(Duration(crate::timestamp::DAY.0)),
-            false,
-        );
-        schedules.register(
-            "tasks.prune",
-            "Job history prune",
-            &crate::schedule::Schedule::Every(tasks::Scheduler::PRUNE_EVERY),
-            false,
-        );
+        let sweep_live = crate::schedule::Live::new(cfg.sweep_schedule(), Arc::clone(&server_zone));
+        let prune_live_schedule =
+            crate::schedule::Live::new(cfg.prune_schedule(), Arc::clone(&server_zone));
+        schedules.register("metadata.sweep", "Stored title data sweep", &sweep_live.get(), false);
+        schedules.register("tasks.prune", "Job history prune", &prune_live_schedule.get(), false);
         {
             let schedules = Arc::clone(&schedules);
             metadata_tasks.set_pass_hook(Arc::new(move || schedules.ran("metadata.changes")));
@@ -706,13 +699,20 @@ impl App {
         let prune_live = Arc::clone(&task_live);
         let prune_run_token = prune_token.clone();
         let prune_schedules = Arc::clone(&schedules);
+        let prune_plan_schedules = Arc::clone(&schedules);
+        let prune_timer = Arc::clone(&prune_live_schedule);
         let prune = tokio::spawn(async move {
             prune_scheduler
-                .run_prune(prune_run_token, move || {
-                    // The policy is read at the start of every pass.
-                    prune_schedules.ran("tasks.prune");
-                    prune_live.prune_policy()
-                })
+                .run_prune(
+                    prune_run_token,
+                    prune_timer,
+                    move |at| prune_plan_schedules.planned("tasks.prune", at),
+                    move || {
+                        // The policy is read at the start of every pass.
+                        prune_schedules.ran("tasks.prune");
+                        prune_live.prune_policy()
+                    },
+                )
                 .await;
         });
 
@@ -774,14 +774,11 @@ impl App {
         // 27. the metadata max age and the title sweep.
         let metadata_max_age = Arc::new(AtomicI64::new(cfg.title_metadata_max_age.nanos()));
         let sweep_token = CancellationToken::new();
-        schedules.planned(
-            "metadata.sweep",
-            Timestamp::now().add(Duration(crate::timestamp::MINUTE.0)),
-        );
         let sweep = start_title_sweep(
             Arc::clone(&service),
             Arc::clone(&metadata_max_age),
             Arc::clone(&schedules),
+            Arc::clone(&sweep_live),
             sweep_token.clone(),
         );
 
@@ -816,6 +813,8 @@ impl App {
             library_scan_schedule: Arc::clone(&library_scan_schedule),
             zone: Arc::clone(&server_zone),
             changes: Arc::clone(&metadata_tasks),
+            sweep: Arc::clone(&sweep_live),
+            prune: Arc::clone(&prune_live_schedule),
             schedules: Arc::clone(&schedules),
             engine: Arc::clone(&engine),
             tmdb: Arc::clone(&provider),
@@ -1134,6 +1133,10 @@ struct SettingsApplier {
     library_scan_schedule: Arc<Live<String>>,
     zone: Arc<crate::schedule::ServerZone>,
     changes: Arc<metadata::Tasks>,
+    /// The title sweep's schedule.
+    sweep: Arc<crate::schedule::Live>,
+    /// The job history prune's schedule.
+    prune: Arc<crate::schedule::Live>,
     schedules: Arc<crate::admin::schedules::Registry>,
     engine: Arc<dyn vodengine::Engine>,
     tmdb: Arc<tmdb::Client>,
@@ -1213,23 +1216,38 @@ impl Applier for SettingsApplier {
             "KOWNIP_SERVER_TIMEZONE" => {
                 self.zone.set(crate::schedule::zone_or_host(value.text()));
                 self.changes.zone_changed();
+                self.sweep.zone_changed();
+                self.prune.zone_changed();
             }
             _ => {}
         }
     }
 
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
-        if key == "KOWNIP_METADATA_CHANGES_SCHEDULE" {
-            let schedule =
-                crate::schedule::Schedule::parse(value.text(), false).unwrap_or_else(|_| {
-                    crate::schedule::Schedule::parse(
-                        config::DEFAULT_METADATA_CHANGES_SCHEDULE,
-                        false,
-                    )
-                    .expect("the default schedule is valid")
+        let timer = match key {
+            "KOWNIP_METADATA_CHANGES_SCHEDULE" => {
+                Some(("metadata.changes", config::DEFAULT_METADATA_CHANGES_SCHEDULE))
+            }
+            "KOWNIP_METADATA_SWEEP_SCHEDULE" => {
+                Some(("metadata.sweep", config::DEFAULT_METADATA_SWEEP_SCHEDULE))
+            }
+            "KOWNIP_JOBS_PRUNE_SCHEDULE" => {
+                Some(("tasks.prune", config::DEFAULT_JOBS_PRUNE_SCHEDULE))
+            }
+            _ => None,
+        };
+        if let Some((id, default)) = timer {
+            let schedule = crate::schedule::Schedule::parse(value.text(), false)
+                .unwrap_or_else(|_| {
+                    crate::schedule::Schedule::parse(default, false)
+                        .expect("the default schedule is valid")
                 });
-            self.schedules.set_schedule("metadata.changes", &schedule);
-            self.changes.set_changes_schedule(schedule);
+            self.schedules.set_schedule(id, &schedule);
+            match id {
+                "metadata.changes" => self.changes.set_changes_schedule(schedule),
+                "metadata.sweep" => self.sweep.set(schedule),
+                _ => self.prune.set(schedule),
+            }
             return;
         }
         self.tasks.set(key, value);
@@ -1413,16 +1431,34 @@ fn start_title_sweep(
     service: Arc<metadata::Service>,
     max_age: Arc<AtomicI64>,
     schedules: Arc<crate::admin::schedules::Registry>,
+    schedule: Arc<crate::schedule::Live>,
     token: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
-        let mut wait = Duration(crate::timestamp::MINUTE.0);
+        // An interval first runs a minute after start; a cron schedule waits
+        // for its first time. After a pass, the schedule decides.
+        let mut first = true;
         loop {
+            let now = Timestamp::now();
+            let at = if first && schedule.is_interval() {
+                now.add(Duration(crate::timestamp::MINUTE.0))
+            } else {
+                schedule
+                    .next(now)
+                    .unwrap_or(now.add(Duration(crate::timestamp::DAY.0)))
+            };
+            schedules.planned("metadata.sweep", at);
+            let wait = Duration(((at.0 - now.0).max(0)) * 1_000_000);
             tokio::select! {
                 _ = token.cancelled() => return,
+                _ = schedule.changed() => {
+                    // A new schedule or time zone: plan again, without a pass.
+                    first = false;
+                    continue;
+                }
                 _ = tokio::time::sleep(wait.std()) => {}
             }
-            wait = Duration(crate::timestamp::DAY.0);
+            first = false;
             let age = Duration(max_age.load(Ordering::Relaxed));
             let swept = service.sweep_titles(age, &token).await;
             schedules.ran("metadata.sweep");
