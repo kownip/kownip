@@ -22,6 +22,13 @@ pub const SEEK_DEBOUNCE: i64 = 250;
 /// A play/pause that reverses the previous one within this (ms) may be dropped.
 pub const TOGGLE_DEBOUNCE: i64 = 1500;
 
+/// How long a stall may last before the room acts, in ms.
+pub const STALL_GRACE: i64 = 2_000;
+/// Long stalls within `REPEAT_WINDOW` that move a member to CatchUp.
+pub const REPEAT_STALLS: usize = 3;
+/// The window for `REPEAT_STALLS`, in ms.
+pub const REPEAT_WINDOW: i64 = 120_000;
+
 /// Who may send play, pause and seek.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -160,6 +167,10 @@ pub struct Member {
     pub own_access: bool,
     /// When the member's current stall started.
     pub stalled_since: Option<Timestamp>,
+    /// The current stall already reached `STALL_GRACE` and was handled.
+    stall_counted: bool,
+    /// When recent stalls reached `STALL_GRACE`.
+    pub long_stalls: Vec<Timestamp>,
 }
 
 /// A member as listed to the room.
@@ -229,6 +240,18 @@ pub enum Command {
         /// The sender's position in ms.
         position_ms: i64,
     },
+    /// The sender's playback stalled.
+    Buffering {
+        /// The sender's position in ms.
+        position_ms: i64,
+    },
+    /// The sender's stall is over.
+    Buffered {
+        /// The sender's position in ms.
+        position_ms: i64,
+    },
+    /// The sender leaves CatchUp and catches up again.
+    RejoinGate,
 }
 
 /// An input to the room.
@@ -350,6 +373,16 @@ pub struct Room {
     last_seek: Option<Timestamp>,
 }
 
+impl Member {
+    /// A stall that is running and has not yet been handled.
+    fn stall_pending(&self) -> bool {
+        self.conn == Conn::Connected
+            && self.gate == Gate::Normal
+            && self.stalled_since.is_some()
+            && !self.stall_counted
+    }
+}
+
 fn ms(d: Duration) -> i64 {
     d.0 / MILLISECOND.0
 }
@@ -431,6 +464,21 @@ impl Room {
                     Command::Seek { position_ms } => {
                         self.controlled(&member, |r| r.seek(now, position_ms))
                     }
+                    Command::Buffering { .. } => self.buffering(now, &member),
+                    Command::Buffered { .. } => {
+                        if let Some(m) = self.members.get_mut(&member) {
+                            m.stalled_since = None;
+                        }
+                        Vec::new()
+                    }
+                    Command::RejoinGate => {
+                        if let Some(m) = self.members.get_mut(&member) {
+                            if m.gate == Gate::CatchUp {
+                                m.gate = Gate::Joining;
+                            }
+                        }
+                        Vec::new()
+                    }
                 }
             }
             Event::Tick => self.tick(now),
@@ -471,12 +519,23 @@ impl Room {
         }
     }
 
-    /// When the actor should next send `Tick`: the gate deadline.
+    /// When the actor should next send `Tick`: the gate deadline or the
+    /// moment a stall reaches `STALL_GRACE`, whichever is first.
     pub fn next_wake(&self) -> Option<Timestamp> {
-        match self.phase {
+        let gate = match self.phase {
             Phase::Waiting { deadline, .. } => Some(deadline),
             _ => None,
-        }
+        };
+        let stall = if self.phase == Phase::Playing {
+            self.members
+                .values()
+                .filter(|m| m.stall_pending())
+                .filter_map(|m| m.stalled_since.map(|t| Timestamp(t.0 + STALL_GRACE)))
+                .min_by_key(|t| t.0)
+        } else {
+            None
+        };
+        [gate, stall].into_iter().flatten().min_by_key(|t| t.0)
     }
 
     /// The members, by join order.
@@ -527,6 +586,11 @@ impl Room {
     fn bump(&mut self, keep_ready: bool) {
         let old = self.rev;
         self.rev += 1;
+        // Stalls belong to one stretch of play; a client still stalled
+        // reports again.
+        for m in self.members.values_mut() {
+            m.stalled_since = None;
+        }
         for m in self.members.values_mut() {
             m.ready_rev = if keep_ready && m.ready_rev == Some(old) {
                 Some(self.rev)
@@ -627,6 +691,8 @@ impl Room {
                         joined_at: now,
                         own_access,
                         stalled_since: None,
+                        stall_counted: false,
+                        long_stalls: Vec::new(),
                     },
                 );
             }
@@ -636,7 +702,10 @@ impl Room {
 
     fn disconnect(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
         match self.members.get_mut(id) {
-            Some(m) if m.conn == Conn::Connected => m.conn = Conn::Away { since: now },
+            Some(m) if m.conn == Conn::Connected => {
+                m.conn = Conn::Away { since: now };
+                m.stalled_since = None;
+            }
             _ => return Vec::new(),
         }
         if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
@@ -668,7 +737,62 @@ impl Room {
         Vec::new()
     }
 
+    fn buffering(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
+        if self.phase != Phase::Playing {
+            return Vec::new();
+        }
+        if let Some(m) = self.members.get_mut(id) {
+            if m.conn == Conn::Connected && m.gate == Gate::Normal && m.stalled_since.is_none() {
+                m.stalled_since = Some(now);
+                m.stall_counted = false;
+            }
+        }
+        Vec::new()
+    }
+
+    fn tick_stalls(&mut self, now: Timestamp) {
+        if self.phase != Phase::Playing {
+            return;
+        }
+        let policy = self.settings.stall_policy;
+        let mut pause = false;
+        for m in self.members.values_mut() {
+            let due =
+                m.stall_pending() && m.stalled_since.is_some_and(|t| now.0 - t.0 >= STALL_GRACE);
+            if !due {
+                continue;
+            }
+            m.stall_counted = true;
+            m.long_stalls.retain(|t| now.0 - t.0 <= REPEAT_WINDOW);
+            m.long_stalls.push(now);
+            match policy {
+                StallPolicy::Never => {}
+                StallPolicy::Always => pause = true,
+                StallPolicy::PauseOnce if m.long_stalls.len() >= REPEAT_STALLS => {
+                    m.gate = Gate::CatchUp;
+                    m.stalled_since = None;
+                }
+                StallPolicy::PauseOnce => pause = true,
+            }
+        }
+        if pause {
+            self.position_ms = self.position_at(now);
+            self.phase = Phase::Waiting {
+                resume: true,
+                deadline: Timestamp(now.0 + self.gate_timeout_ms()),
+            };
+            self.anchor = now;
+            self.last_seek = None;
+            self.bump(false);
+        }
+    }
+
     fn tick(&mut self, now: Timestamp) -> Vec<Out> {
+        self.tick_stalls(now);
+        self.tick_gate(now)
+    }
+
+    fn tick_gate(&mut self, now: Timestamp) -> Vec<Out> {
         let Phase::Waiting { deadline, .. } = self.phase else {
             return Vec::new();
         };

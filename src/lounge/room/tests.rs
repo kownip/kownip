@@ -771,3 +771,211 @@ fn members_are_listed_by_join_order_then_id() {
     let ids: Vec<_> = sim.room.member_views().into_iter().map(|m| m.id).collect();
     assert_eq!(ids, vec!["a", "b", "c"]);
 }
+
+// ---- stalls ----
+
+impl Sim {
+    fn buffering(&mut self, member: &str) -> Vec<Out> {
+        let position_ms = self.room.position_at(self.now);
+        self.cmd(member, Command::Buffering { position_ms })
+    }
+
+    fn buffered(&mut self, member: &str) -> Vec<Out> {
+        let position_ms = self.room.position_at(self.now);
+        self.cmd(member, Command::Buffered { position_ms })
+    }
+
+    /// `member` stalls and stays stalled past the grace; returns the tick's outs.
+    fn long_stall(&mut self, member: &str) -> Vec<Out> {
+        self.buffering(member);
+        self.advance(STALL_GRACE);
+        self.event(Event::Tick)
+    }
+
+    /// Everyone reports ready for the open gate and the lead elapses.
+    fn resume(&mut self, members: &[&str]) {
+        for m in members {
+            self.ready(m);
+        }
+        assert_eq!(self.snap().phase, Phase::Playing);
+        self.advance(2_000);
+    }
+}
+
+fn is_waiting_resume(sim: &Sim) -> bool {
+    matches!(sim.snap().phase, Phase::Waiting { resume: true, .. })
+}
+
+#[test]
+fn short_stall_changes_nothing_in_the_room() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let before = sim.snap();
+    let outs = sim.buffering("b");
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1);
+    assert!(sim.room.member_views()[1].stalled);
+    assert_eq!(
+        sim.room.next_wake(),
+        Some(Timestamp(sim.now.0 + STALL_GRACE))
+    );
+    sim.advance(STALL_GRACE - 1);
+    assert!(sim.event(Event::Tick).is_empty());
+    let outs = sim.buffered("b");
+    assert_eq!(members_outs(&outs), 1);
+    assert!(!sim.room.member_views()[1].stalled);
+    assert_eq!(sim.room.next_wake(), None);
+    sim.advance(5_000);
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.snap(), before);
+}
+
+#[test]
+fn long_stall_pauses_once_at_the_projected_position() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let rev = sim.rev();
+    sim.buffering("b");
+    sim.advance(STALL_GRACE);
+    let projected = sim.room.position_at(sim.now);
+    let outs = sim.event(Event::Tick);
+    assert_eq!(states(&outs), 1);
+    let s = sim.snap();
+    assert_eq!(s.rev, rev + 1);
+    assert_eq!(s.position_ms, projected);
+    assert_eq!(
+        s.phase,
+        Phase::Waiting {
+            resume: true,
+            deadline: Timestamp(sim.now.0 + 5_000)
+        }
+    );
+    assert_eq!(s.waiting_on, vec!["a".to_string(), "b".to_string()]);
+    // The same stall is not handled twice.
+    sim.advance(1_000);
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.rev(), rev + 1);
+}
+
+#[test]
+fn third_long_stall_in_the_window_moves_to_catch_up_without_pausing() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    for _ in 0..2 {
+        sim.long_stall("b");
+        assert!(is_waiting_resume(&sim));
+        sim.resume(&["a", "b"]);
+    }
+    let rev = sim.rev();
+    let outs = sim.long_stall("b");
+    assert_eq!(states(&outs), 0);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::CatchUp);
+    // CatchUp members never stall the room again.
+    sim.buffering("b");
+    assert!(!sim.room.member_views()[1].stalled);
+}
+
+#[test]
+fn stalls_after_a_quiet_window_count_afresh() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    for _ in 0..2 {
+        sim.long_stall("b");
+        sim.resume(&["a", "b"]);
+    }
+    sim.advance(REPEAT_WINDOW);
+    sim.long_stall("b");
+    assert!(is_waiting_resume(&sim));
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Normal);
+    assert_eq!(sim.room.member("b").unwrap().long_stalls.len(), 1);
+}
+
+#[test]
+fn never_policy_does_not_pause() {
+    let mut sim = Sim::with(
+        Settings {
+            stall_policy: StallPolicy::Never,
+            ..Settings::default()
+        },
+        0,
+    );
+    for m in ["a", "b"] {
+        sim.join(m);
+    }
+    sim.ready("a");
+    sim.ready("b");
+    sim.play("a");
+    sim.advance(2_000);
+    let rev = sim.rev();
+    for _ in 0..4 {
+        let outs = sim.long_stall("b");
+        assert_eq!(states(&outs), 0);
+        sim.buffered("b");
+        sim.advance(100);
+    }
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Normal);
+}
+
+#[test]
+fn always_policy_pauses_every_time() {
+    let mut sim = Sim::with(
+        Settings {
+            stall_policy: StallPolicy::Always,
+            ..Settings::default()
+        },
+        0,
+    );
+    for m in ["a", "b"] {
+        sim.join(m);
+    }
+    sim.ready("a");
+    sim.ready("b");
+    sim.play("a");
+    sim.advance(2_000);
+    for _ in 0..4 {
+        sim.long_stall("b");
+        assert!(is_waiting_resume(&sim));
+        sim.resume(&["a", "b"]);
+    }
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Normal);
+}
+
+#[test]
+fn buffering_outside_play_or_normal_is_ignored() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    assert!(sim.buffering("b").is_empty());
+    assert_eq!(sim.room.next_wake(), None);
+
+    sim.play("a");
+    sim.advance(2_000);
+    sim.join("c"); // Joining
+    assert!(sim.buffering("c").is_empty());
+    sim.event(Event::Disconnect { member: "b".into() });
+    assert!(sim.buffering("b").is_empty());
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn a_stall_ends_with_the_playing_stretch() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.buffering("b");
+    sim.pause("a");
+    assert!(!sim.room.member_views()[1].stalled);
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn rejoin_gate_moves_catch_up_to_joining() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.seek("a", 5_000);
+    sim.ready("a");
+    sim.advance(5_000);
+    sim.event(Event::Tick);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::CatchUp);
+    let outs = sim.cmd("b", Command::RejoinGate);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.room.member("b").unwrap().gate, Gate::Joining);
+    assert!(sim.cmd("b", Command::RejoinGate).is_empty());
+    assert!(sim.cmd("a", Command::RejoinGate).is_empty());
+}
