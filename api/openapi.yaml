@@ -3192,9 +3192,9 @@ paths:
       description: |
         Upgrades to a WebSocket. Optional query `code` is the join code.
         Before the upgrade: a request with an `Origin` header must carry the
-        origin of the request's own `Host` (the scheme is `X-Forwarded-Proto`
-        when it is `http` or `https`, else `http`), else 403
-        `forbidden_origin`; a client without `Origin` is allowed.
+        host and port of the request's own `Host` (case-insensitive, scheme
+        ignored, default ports 80 and 443 ignored), else 403
+        `forbidden_origin`; a client without `Origin` (not a browser) is allowed.
         An unknown room is 404 and a wrong `code` counts toward the 5 per
         minute limit of `getLoungeByCode` (429 `rate_limited`).
 

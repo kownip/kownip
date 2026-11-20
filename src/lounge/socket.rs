@@ -43,9 +43,20 @@ const TOO_BIG: u16 = 1009;
 const TRY_AGAIN: u16 = 1013;
 const GOING_AWAY: u16 = 1001;
 
+/// `host[:port]` in lower case, with a default port (80, 443) dropped.
+fn normal_authority(authority: &str) -> String {
+    let lower = authority.to_ascii_lowercase();
+    for default in [":80", ":443"] {
+        if let Some(host) = lower.strip_suffix(default) {
+            return host.to_string();
+        }
+    }
+    lower
+}
+
 /// Whether the request's `Origin` may open a socket: no header (not a
-/// browser) or exactly the origin of the request's own `Host`. The scheme is
-/// `X-Forwarded-Proto` when it names `http` or `https`, else `http`.
+/// browser), or an origin whose host and port equal the request's `Host`
+/// (case-insensitive, default ports ignored, scheme ignored).
 pub fn origin_allowed(headers: &HeaderMap) -> bool {
     let Some(origin) = headers.get(header::ORIGIN) else {
         return true;
@@ -56,14 +67,14 @@ pub fn origin_allowed(headers: &HeaderMap) -> bool {
     let Some(host) = headers.get(header::HOST).and_then(|h| h.to_str().ok()) else {
         return false;
     };
-    let scheme = headers
-        .get("x-forwarded-proto")
-        .and_then(|v| v.to_str().ok())
-        .and_then(|v| v.split(',').next())
-        .map(|v| v.trim().to_ascii_lowercase())
-        .filter(|v| v == "http" || v == "https")
-        .unwrap_or_else(|| "http".to_string());
-    origin.eq_ignore_ascii_case(&format!("{scheme}://{host}"))
+    let Some((scheme, rest)) = origin.split_once("://") else {
+        return false;
+    };
+    if scheme != "http" && scheme != "https" {
+        return false;
+    }
+    let authority = rest.split('/').next().unwrap_or("");
+    !authority.is_empty() && normal_authority(authority) == normal_authority(host)
 }
 
 /// A token bucket: [`MESSAGES_PER_SECOND`] with a burst of the same size.

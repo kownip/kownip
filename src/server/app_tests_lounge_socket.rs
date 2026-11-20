@@ -297,7 +297,7 @@ async fn the_origin_must_be_the_servers_own() {
 }
 
 #[test]
-fn origin_rule_follows_host_and_forwarded_proto() {
+fn origin_rule_compares_host_and_port() {
     let headers = |pairs: &[(&str, &str)]| {
         let mut map = http::HeaderMap::new();
         for (k, v) in pairs {
@@ -308,26 +308,27 @@ fn origin_rule_follows_host_and_forwarded_proto() {
         }
         map
     };
-    assert!(origin_allowed(&headers(&[("host", "moss.lan:8080")])));
-    assert!(origin_allowed(&headers(&[
-        ("host", "moss.lan:8080"),
-        ("origin", "http://moss.lan:8080")
-    ])));
-    assert!(origin_allowed(&headers(&[
-        ("host", "Moss.lan"),
-        ("origin", "https://moss.lan"),
-        ("x-forwarded-proto", "https")
-    ])));
-    for bad in [
-        &[("host", "moss.lan"), ("origin", "https://moss.lan")][..],
-        &[("host", "moss.lan"), ("origin", "http://moss.lan:81")],
-        &[("host", "moss.lan"), ("origin", "http://other.lan")],
-        &[("origin", "http://moss.lan")],
+    for good in [
+        &[("host", "moss.lan:8080")][..],
         &[
-            ("host", "moss.lan"),
-            ("origin", "http://moss.lan"),
-            ("x-forwarded-proto", "https"),
+            ("host", "moss.lan:8080"),
+            ("origin", "http://moss.lan:8080"),
         ],
+        &[("host", "Moss.lan"), ("origin", "https://moss.lan")],
+        &[("host", "moss.lan"), ("origin", "http://MOSS.lan")],
+        &[("host", "moss.lan:443"), ("origin", "https://moss.lan")],
+        &[("host", "moss.lan"), ("origin", "https://moss.lan:443")],
+        &[("host", "moss.lan:80"), ("origin", "https://moss.lan")],
+    ] {
+        assert!(origin_allowed(&headers(good)), "{good:?}");
+    }
+    for bad in [
+        &[("host", "moss.lan"), ("origin", "http://moss.lan:81")][..],
+        &[("host", "moss.lan"), ("origin", "http://other.lan")],
+        &[("host", "moss.lan:8080"), ("origin", "http://moss.lan")],
+        &[("host", "moss.lan"), ("origin", "null")],
+        &[("host", "moss.lan"), ("origin", "ftp://moss.lan")],
+        &[("origin", "http://moss.lan")],
     ] {
         assert!(!origin_allowed(&headers(bad)), "{bad:?}");
     }
