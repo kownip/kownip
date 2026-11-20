@@ -130,7 +130,7 @@ impl Sim {
 
 fn last_snapshot(outs: &[Out]) -> Option<Snapshot> {
     outs.iter().rev().find_map(|o| match o {
-        Out::State(s) => Some(s.clone()),
+        Out::State(s) => Some((**s).clone()),
         _ => None,
     })
 }

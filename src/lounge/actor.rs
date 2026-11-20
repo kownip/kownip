@@ -716,7 +716,7 @@ impl Actor {
         for out in outs {
             match out {
                 Out::State(snapshot) => {
-                    self.snap_tx.send_replace(snapshot);
+                    self.snap_tx.send_replace(*snapshot);
                 }
                 Out::Members(views) => {
                     for (id, c) in &self.conns {

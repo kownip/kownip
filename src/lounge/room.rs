@@ -595,7 +595,7 @@ pub struct NamedUser {
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Out {
     /// Broadcast a new state.
-    State(Snapshot),
+    State(Box<Snapshot>),
     /// Broadcast the member list.
     Members(Vec<MemberView>),
     /// Send the current state to one member only.
@@ -854,7 +854,7 @@ impl Room {
         }
         let after = self.snapshot();
         if after != before {
-            outs.push(Out::State(after));
+            outs.push(Out::State(Box::new(after)));
         }
         let members = self.member_views();
         if members != before_members {
