@@ -2178,3 +2178,19 @@ fn a_cant_play_member_is_cleared_by_in_sync() {
     assert_eq!(sim.room.member("c").unwrap().cant_play, None);
     assert_eq!(sim.gate_of("c"), Gate::Normal);
 }
+
+#[test]
+fn switching_items_clears_cant_play() {
+    let mut sim = Sim::ended_with(&["a", "b"]);
+    sim.cmd(
+        "b",
+        Command::CantPlay {
+            reason: "codec".into(),
+        },
+    );
+    assert!(sim.room.member("b").unwrap().cant_play.is_some());
+    sim.candidate(next_item(&[], true));
+    sim.cmd("a", Command::NextNow);
+    assert_eq!(sim.snap().item_id, "item2");
+    assert!(sim.room.member("b").unwrap().cant_play.is_none());
+}

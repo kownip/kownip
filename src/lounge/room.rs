@@ -1750,6 +1750,7 @@ impl Room {
         let item = up.item;
         for m in self.members.values_mut() {
             m.own_access = !item.no_access.contains(&m.user_id);
+            m.cant_play = None;
         }
         self.item_id = item.item_id;
         self.file_id = item.file_id;
