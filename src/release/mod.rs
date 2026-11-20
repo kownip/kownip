@@ -12,16 +12,29 @@
 //! same), but the code and tables are our own: see `docs/release-choice.md`.
 
 mod episode;
+mod profile;
 mod quality;
+mod reason;
+mod size;
 mod token;
+mod upgrade;
 mod words;
 
 use std::borrow::Cow;
 
 #[cfg(test)]
+mod profile_tests;
+#[cfg(test)]
 mod tests;
 
+pub use profile::{FormatScores, Item, Profile, ProfileError};
 pub use quality::{Modifier, Quality, Source};
+pub use reason::Reason;
+pub use size::{
+    check_size, distance_from_preferred, LimitsError, SizeCheck, SizeLimits,
+    DEFAULT_RUNTIME_MINUTES,
+};
+pub use upgrade::{is_upgrade, Held, Propers};
 
 use episode::SeasonEpisodes;
 use quality::Evidence;

@@ -11,6 +11,7 @@ pub mod hardware;
 pub mod jobsapi;
 pub mod metricshistory;
 pub mod peer;
+pub mod quality;
 pub mod schedules;
 pub mod settings;
 pub mod streams;

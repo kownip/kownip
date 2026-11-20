@@ -3,6 +3,10 @@
 
 use std::fmt;
 
+use serde::{Deserialize, Deserializer, Serialize, Serializer};
+
+use super::size::SizeLimits;
+
 /// Where the video came from.
 #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Default)]
 pub enum Source {
@@ -91,45 +95,112 @@ pub enum Quality {
 impl Quality {
     /// The display name, for example `WEBDL-1080p`.
     pub fn name(self) -> &'static str {
-        use Quality::*;
-        match self {
-            Unknown => "Unknown",
-            Workprint => "WORKPRINT",
-            Cam => "CAM",
-            Telesync => "TELESYNC",
-            Telecine => "TELECINE",
-            Regional => "REGIONAL",
-            DvdScr => "DVDSCR",
-            Sdtv => "SDTV",
-            Dvd => "DVD",
-            DvdR => "DVD-R",
-            WebDl480p => "WEBDL-480p",
-            WebRip480p => "WEBRip-480p",
-            Bluray480p => "Bluray-480p",
-            Bluray576p => "Bluray-576p",
-            Hdtv720p => "HDTV-720p",
-            WebDl720p => "WEBDL-720p",
-            WebRip720p => "WEBRip-720p",
-            Bluray720p => "Bluray-720p",
-            Hdtv1080p => "HDTV-1080p",
-            WebDl1080p => "WEBDL-1080p",
-            WebRip1080p => "WEBRip-1080p",
-            Bluray1080p => "Bluray-1080p",
-            Remux1080p => "Remux-1080p",
-            Hdtv2160p => "HDTV-2160p",
-            WebDl2160p => "WEBDL-2160p",
-            WebRip2160p => "WEBRip-2160p",
-            Bluray2160p => "Bluray-2160p",
-            Remux2160p => "Remux-2160p",
-            BrDisk => "BR-DISK",
-            RawHd => "Raw-HD",
-        }
+        self.row().name
     }
 }
 
 impl fmt::Display for Quality {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         f.write_str(self.name())
+    }
+}
+
+/// One row of the fixed quality list.
+struct Row {
+    quality: Quality,
+    /// The stable text key: lower case, used in stored profiles and the API.
+    key: &'static str,
+    name: &'static str,
+    /// Default size limits in MB per minute: minimum, preferred, maximum.
+    /// `0` for a preferred size or a maximum means none.
+    size: (f64, f64, f64),
+}
+
+macro_rules! rows {
+    ($(($q:ident, $key:literal, $name:literal, $min:literal, $pref:literal, $max:literal)),* $(,)?) => {
+        /// The fixed quality list, worst first. The order is the default rank.
+        const TABLE: [Row; 30] = [
+            $(Row { quality: Quality::$q, key: $key, name: $name, size: ($min, $pref, $max) }),*
+        ];
+    };
+}
+
+rows![
+    (Unknown, "unknown", "Unknown", 0., 0., 0.),
+    (Workprint, "workprint", "WORKPRINT", 0., 0., 0.),
+    (Cam, "cam", "CAM", 0., 0., 0.),
+    (Telesync, "telesync", "TELESYNC", 0., 0., 0.),
+    (Telecine, "telecine", "TELECINE", 0., 0., 0.),
+    (Regional, "regional", "REGIONAL", 0., 0., 0.),
+    (DvdScr, "dvdscr", "DVDSCR", 0., 0., 0.),
+    (Sdtv, "sdtv", "SDTV", 2., 10., 40.),
+    (Dvd, "dvd", "DVD", 2., 15., 60.),
+    (DvdR, "dvd-r", "DVD-R", 5., 0., 0.),
+    (WebDl480p, "webdl-480p", "WEBDL-480p", 2., 10., 40.),
+    (WebRip480p, "webrip-480p", "WEBRip-480p", 2., 10., 40.),
+    (Bluray480p, "bluray-480p", "Bluray-480p", 2., 15., 60.),
+    (Bluray576p, "bluray-576p", "Bluray-576p", 3., 20., 80.),
+    (Hdtv720p, "hdtv-720p", "HDTV-720p", 3., 15., 60.),
+    (WebDl720p, "webdl-720p", "WEBDL-720p", 3., 15., 60.),
+    (WebRip720p, "webrip-720p", "WEBRip-720p", 3., 15., 60.),
+    (Bluray720p, "bluray-720p", "Bluray-720p", 4., 25., 100.),
+    (Hdtv1080p, "hdtv-1080p", "HDTV-1080p", 4., 25., 100.),
+    (WebDl1080p, "webdl-1080p", "WEBDL-1080p", 4., 30., 120.),
+    (WebRip1080p, "webrip-1080p", "WEBRip-1080p", 4., 30., 120.),
+    (Bluray1080p, "bluray-1080p", "Bluray-1080p", 8., 40., 150.),
+    (Remux1080p, "remux-1080p", "Remux-1080p", 20., 100., 0.),
+    (Hdtv2160p, "hdtv-2160p", "HDTV-2160p", 10., 60., 250.),
+    (WebDl2160p, "webdl-2160p", "WEBDL-2160p", 15., 80., 350.),
+    (WebRip2160p, "webrip-2160p", "WEBRip-2160p", 15., 80., 350.),
+    (Bluray2160p, "bluray-2160p", "Bluray-2160p", 20., 100., 400.),
+    (Remux2160p, "remux-2160p", "Remux-2160p", 50., 250., 0.),
+    (BrDisk, "br-disk", "BR-DISK", 0., 0., 0.),
+    (RawHd, "raw-hd", "Raw-HD", 0., 0., 0.),
+];
+
+impl Quality {
+    /// Every quality, worst first.
+    pub fn all() -> impl Iterator<Item = Quality> {
+        TABLE.iter().map(|r| r.quality)
+    }
+
+    fn row(self) -> &'static Row {
+        // The table is in enum order, so the discriminant is the index.
+        &TABLE[self as usize]
+    }
+
+    /// The stable text key, for example `webdl-1080p`.
+    pub fn key(self) -> &'static str {
+        self.row().key
+    }
+
+    /// The quality with this key.
+    pub fn from_key(key: &str) -> Option<Quality> {
+        TABLE.iter().find(|r| r.key == key).map(|r| r.quality)
+    }
+
+    /// The built-in size limits, in MB per minute of runtime.
+    pub fn default_limits(self) -> SizeLimits {
+        let (min, preferred, max) = self.row().size;
+        SizeLimits {
+            min,
+            preferred: (preferred > 0.0).then_some(preferred),
+            max: (max > 0.0).then_some(max),
+        }
+    }
+}
+
+impl Serialize for Quality {
+    fn serialize<S: Serializer>(&self, s: S) -> Result<S::Ok, S::Error> {
+        s.serialize_str(self.key())
+    }
+}
+
+impl<'de> Deserialize<'de> for Quality {
+    fn deserialize<D: Deserializer<'de>>(d: D) -> Result<Quality, D::Error> {
+        let key = String::deserialize(d)?;
+        Quality::from_key(&key)
+            .ok_or_else(|| serde::de::Error::custom(format!("unknown quality `{key}`")))
     }
 }
 

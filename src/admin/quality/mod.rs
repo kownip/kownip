@@ -1,0 +1,243 @@
+//! The quality settings API: the fixed quality list with each quality's size
+//! limits, and the quality profiles.
+//!
+//! Routes (all administrator only):
+//! - `GET /api/v1/admin/qualities`: the list, with limits in effect.
+//! - `PUT /api/v1/admin/qualities/{key}`: set a quality's size limits.
+//! - `DELETE /api/v1/admin/qualities/{key}`: return it to the built-in limits.
+//! - `GET`, `POST /api/v1/admin/quality-profiles`; `GET`, `PUT`, `DELETE
+//!   /api/v1/admin/quality-profiles/{id}`.
+
+pub mod store;
+
+use std::sync::Arc;
+
+use axum::extract::Request;
+use axum::response::Response;
+use http::StatusCode;
+use serde::Serialize;
+
+use self::store::{Error, Store, StoredProfile};
+use crate::platform::api::{self, Failure};
+use crate::release::{Profile, Quality, SizeLimits};
+use crate::server::{add, Level};
+use crate::timestamp::Timestamp;
+
+/// One quality as the list route shows it.
+#[derive(Debug, Serialize)]
+struct QualityBody {
+    key: &'static str,
+    name: &'static str,
+    limits: SizeLimits,
+    defaults: SizeLimits,
+    customized: bool,
+}
+
+/// A profile as the routes show it: its id, then the profile's own fields.
+#[derive(Debug, Serialize)]
+struct ProfileBody<'a> {
+    id: &'a str,
+    #[serde(flatten)]
+    profile: &'a Profile,
+    created_at: Timestamp,
+    updated_at: Timestamp,
+}
+
+fn profile_response(status: StatusCode, stored: &StoredProfile) -> Response {
+    api::write_json(
+        status,
+        &ProfileBody {
+            id: &stored.id,
+            profile: &stored.profile,
+            created_at: stored.created_at,
+            updated_at: stored.updated_at,
+        },
+    )
+}
+
+fn map_error(error: Error) -> Failure {
+    match error {
+        Error::NotFound => api::not_found("not found").into(),
+        Error::NameTaken => api::conflict(
+            "profile_name_taken",
+            "another profile already has that name",
+        )
+        .with_details(serde_json::json!({ "field": "name" }))
+        .into(),
+        other => Failure::internal(other),
+    }
+}
+
+/// Serves the quality routes.
+pub struct Handler {
+    store: Store,
+}
+
+impl Handler {
+    /// A handler over `store`.
+    pub fn new(store: Store) -> Handler {
+        Handler { store }
+    }
+
+    /// Registers the routes on `mux`.
+    pub fn routes(self, mux: &mut api::Mux) {
+        let handler = Arc::new(self);
+        macro_rules! route {
+            ($pattern:literal, $method:ident) => {{
+                let h = Arc::clone(&handler);
+                add(mux, $pattern, Level::Admin, move |request| {
+                    let h = Arc::clone(&h);
+                    async move { api::finish(h.$method(request).await) }
+                });
+            }};
+        }
+        route!("GET /api/v1/admin/qualities", list_qualities);
+        route!("PUT /api/v1/admin/qualities/{key}", put_limits);
+        route!("DELETE /api/v1/admin/qualities/{key}", reset_limits);
+        route!("GET /api/v1/admin/quality-profiles", list_profiles);
+        route!("POST /api/v1/admin/quality-profiles", create_profile);
+        route!("GET /api/v1/admin/quality-profiles/{id}", get_profile);
+        route!("PUT /api/v1/admin/quality-profiles/{id}", put_profile);
+        route!("DELETE /api/v1/admin/quality-profiles/{id}", delete_profile);
+    }
+
+    async fn list_qualities(&self, _request: Request) -> Result<Response, Failure> {
+        let overrides = self.store.size_overrides().await.map_err(map_error)?;
+        let items: Vec<QualityBody> = Quality::all()
+            .map(|q| QualityBody {
+                key: q.key(),
+                name: q.name(),
+                limits: overrides
+                    .get(&q)
+                    .copied()
+                    .unwrap_or_else(|| q.default_limits()),
+                defaults: q.default_limits(),
+                customized: overrides.contains_key(&q),
+            })
+            .collect();
+        Ok(api::write_json(
+            StatusCode::OK,
+            &serde_json::json!({ "items": items }),
+        ))
+    }
+
+    async fn put_limits(&self, request: Request) -> Result<Response, Failure> {
+        let quality = quality_param(&request)?;
+        let limits: SizeLimits = api::decode_json(request).await?;
+        limits.validate().map_err(|e| {
+            Failure::from(
+                api::bad_request("invalid_size_limits", e.text())
+                    .with_details(serde_json::json!({ "field": "limits" })),
+            )
+        })?;
+        // Limits equal to the built-in ones are stored as no change.
+        if limits == quality.default_limits() {
+            self.store.reset_limits(quality).await.map_err(map_error)?;
+        } else {
+            self.store
+                .set_limits(quality, &limits)
+                .await
+                .map_err(map_error)?;
+        }
+        Ok(api::write_json(
+            StatusCode::OK,
+            &QualityBody {
+                key: quality.key(),
+                name: quality.name(),
+                limits,
+                defaults: quality.default_limits(),
+                customized: limits != quality.default_limits(),
+            },
+        ))
+    }
+
+    async fn reset_limits(&self, request: Request) -> Result<Response, Failure> {
+        let quality = quality_param(&request)?;
+        self.store.reset_limits(quality).await.map_err(map_error)?;
+        Ok(no_content())
+    }
+
+    async fn list_profiles(&self, _request: Request) -> Result<Response, Failure> {
+        let stored = self.store.list_profiles().await.map_err(map_error)?;
+        let items: Vec<ProfileBody> = stored
+            .iter()
+            .map(|s| ProfileBody {
+                id: &s.id,
+                profile: &s.profile,
+                created_at: s.created_at,
+                updated_at: s.updated_at,
+            })
+            .collect();
+        Ok(api::write_json(
+            StatusCode::OK,
+            &serde_json::json!({ "items": items }),
+        ))
+    }
+
+    async fn get_profile(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let stored = self.store.get_profile(&id).await.map_err(map_error)?;
+        Ok(profile_response(StatusCode::OK, &stored))
+    }
+
+    async fn create_profile(&self, request: Request) -> Result<Response, Failure> {
+        let profile = read_profile(request).await?;
+        let id = crate::catalog::new_id();
+        let stored = self
+            .store
+            .create_profile(&id, &profile, Timestamp::now())
+            .await
+            .map_err(map_error)?;
+        Ok(profile_response(StatusCode::CREATED, &stored))
+    }
+
+    async fn put_profile(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        let profile = read_profile(request).await?;
+        let stored = self
+            .store
+            .update_profile(&id, &profile, Timestamp::now())
+            .await
+            .map_err(map_error)?;
+        Ok(profile_response(StatusCode::OK, &stored))
+    }
+
+    async fn delete_profile(&self, request: Request) -> Result<Response, Failure> {
+        let id = id_param(&request);
+        self.store.delete_profile(&id).await.map_err(map_error)?;
+        Ok(no_content())
+    }
+}
+
+fn no_content() -> Response {
+    let mut response = Response::new(axum::body::Body::empty());
+    *response.status_mut() = StatusCode::NO_CONTENT;
+    response
+}
+
+fn id_param(request: &Request) -> String {
+    crate::http::path_value(request.extensions(), "id")
+        .unwrap_or_default()
+        .to_string()
+}
+
+fn quality_param(request: &Request) -> Result<Quality, Failure> {
+    let key = crate::http::path_value(request.extensions(), "key").unwrap_or_default();
+    Quality::from_key(key).ok_or_else(|| api::not_found("no such quality").into())
+}
+
+/// Reads and checks a profile from the body. A profile that breaks a rule is
+/// a 400 `invalid_profile` whose `details.reason` is the stable reason code.
+async fn read_profile(request: Request) -> Result<Profile, Failure> {
+    let profile: Profile = api::decode_json(request).await?;
+    profile.validate().map_err(|e| {
+        Failure::from(
+            api::bad_request("invalid_profile", e.to_string())
+                .with_details(serde_json::json!({ "reason": e.code() })),
+        )
+    })?;
+    Ok(profile)
+}
+
+#[cfg(test)]
+mod tests;

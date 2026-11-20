@@ -232,3 +232,14 @@ implementation items. The first four need the release choice work first, because
   Sonarr and Radarr. Also compare with the saved subtitle choices under "Per-user preferences and subtitle styling"
   above, so the languages a user wants and the languages the server fetches use the same settings. Gate: a finding in
   `docs/` with what moss should copy, change or skip, and each provider's terms of use and API limits.
+
+## Quality profiles: follow-ups from item 2
+
+- Block deleting a quality profile that a request or library uses (nothing uses profiles yet, so delete is
+  free today). Return a 409 with the users.
+- `Propers` (prefer and upgrade, do not upgrade, do not prefer) is a parameter of `is_upgrade`. Make it a server
+  setting when the decision engine (item 4) calls it.
+- A repack should replace a file only from the same release group. This needs the group on the held file, so it
+  belongs to item 4.
+- The profile editor in kow does not show format scores (`formats`). They are stored and sent back unchanged
+  until custom formats (item 3) exist.

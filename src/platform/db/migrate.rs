@@ -100,6 +100,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0022_settings_secret_key",
         include_str!("../../../migrations/0022_settings_secret_key.sql"),
     ),
+    (
+        "0023_quality_profiles",
+        include_str!("../../../migrations/0023_quality_profiles.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

@@ -466,6 +466,213 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Schedules" }
+  /api/v1/admin/qualities:
+    get:
+      operationId: listQualities
+      summary: The quality list with size limits
+      description: |
+        The fixed list of qualities, worst first (the order is the default
+        rank). Each has a stable `key`, a display `name`, the size `limits` in
+        effect and the built-in `defaults`. Limits are in MB per minute of
+        runtime. `preferred` and `max` are null when there is none. `customized`
+        is true when an administrator changed the limits.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: The qualities.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/Quality" }
+  /api/v1/admin/qualities/{key}:
+    parameters:
+      - name: key
+        in: path
+        required: true
+        description: The quality key, for example `webdl-1080p`.
+        schema: { type: string }
+    put:
+      operationId: setQualityLimits
+      summary: Set the size limits of a quality
+      description: |
+        Limits equal to the built-in ones are stored as no change. `min` must be
+        0 or more, and not above `preferred` or `max`; `preferred` must not be
+        above `max`. A bad set is `invalid_size_limits`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/SizeLimits" }
+      responses:
+        "200":
+          description: The quality with its new limits.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Quality" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: resetQualityLimits
+      summary: Return a quality to its built-in size limits
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Reset.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/quality-profiles:
+    get:
+      operationId: listQualityProfiles
+      summary: Quality profiles
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "200":
+          description: Every profile, ordered by name.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [items]
+                properties:
+                  items:
+                    type: array
+                    items: { $ref: "#/components/schemas/QualityProfile" }
+    post:
+      operationId: createQualityProfile
+      summary: Create a quality profile
+      description: |
+        A profile that breaks a rule is `invalid_profile`; `error.details.reason`
+        is one of `empty_name`, `no_items`, `empty_item`, `unnamed_group`,
+        `bad_group_name`, `duplicate_quality`, `nothing_allowed`,
+        `cutoff_out_of_range`, `cutoff_not_allowed`, `min_upgrade_below_one`,
+        `score_cutoff_below_min`. A name another profile has (ignoring case) is
+        `profile_name_taken`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QualityProfileInput" }
+      responses:
+        "201":
+          description: The new profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QualityProfile" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "409":
+          $ref: "#/components/responses/ProfileNameTaken"
+  /api/v1/admin/quality-profiles/{id}:
+    parameters:
+      - $ref: "#/components/parameters/Id"
+    get:
+      operationId: getQualityProfile
+      summary: A quality profile
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QualityProfile" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    put:
+      operationId: replaceQualityProfile
+      summary: Replace a quality profile
+      description: Same checks and error codes as `createQualityProfile`.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/QualityProfileInput" }
+      responses:
+        "200":
+          description: The changed profile.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/QualityProfile" }
+        "400":
+          $ref: "#/components/responses/BadRequest"
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+        "409":
+          $ref: "#/components/responses/ProfileNameTaken"
+    delete:
+      operationId: deleteQualityProfile
+      summary: Delete a quality profile
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/admin/transcode/hardware:
     get:
       operationId: getTranscodeHardware
@@ -3524,6 +3731,11 @@ components:
       content:
         application/json:
           schema: { $ref: "#/components/schemas/Error" }
+    ProfileNameTaken:
+      description: Another profile has that name (`profile_name_taken`).
+      content:
+        application/json:
+          schema: { $ref: "#/components/schemas/Error" }
     RoleNameTaken:
       description: Another role has that name (`role_name_taken`).
       content:
@@ -5400,6 +5612,74 @@ components:
         next_run: { type: [string, "null"], format: date-time }
         next_run_reason: { type: string, description: "Why next_run has this value. May be absent." }
         runs_as_task: { type: boolean }
+    SizeLimits:
+      description: Size limits in MB per minute of runtime.
+      type: object
+      required: [min, preferred, max]
+      properties:
+        min: { type: number, minimum: 0, description: "0 means no minimum." }
+        preferred:
+          type: [number, "null"]
+          minimum: 0
+          description: "The size that ranks first among equal releases. Null for none."
+        max:
+          type: [number, "null"]
+          minimum: 0
+          description: "Null means no maximum."
+    Quality:
+      type: object
+      required: [key, name, limits, defaults, customized]
+      properties:
+        key: { type: string, description: "Stable key, for example `webdl-1080p`." }
+        name: { type: string, description: "Display name, for example `WEBDL-1080p`." }
+        limits: { $ref: "#/components/schemas/SizeLimits" }
+        defaults: { $ref: "#/components/schemas/SizeLimits" }
+        customized: { type: boolean }
+    QualityProfileItem:
+      description: |
+        One step of a profile. A step with one quality has no `name`; a group
+        has a name, and its qualities rank the same.
+      type: object
+      required: [qualities, allowed]
+      properties:
+        name: { type: string }
+        qualities:
+          type: array
+          minItems: 1
+          items: { type: string, description: "A quality key." }
+        allowed: { type: boolean }
+    FormatScores:
+      type: object
+      required: [min, cutoff, min_upgrade]
+      properties:
+        min: { type: integer, description: "A release below this score is refused." }
+        cutoff: { type: integer, description: "A file at or above this score is not upgraded. 0 means no cutoff." }
+        min_upgrade: { type: integer, minimum: 1, description: "An upgrade must raise the score by at least this much." }
+    QualityProfileInput:
+      type: object
+      required: [name, items, cutoff, upgrade_allowed]
+      properties:
+        name: { type: string }
+        items:
+          description: The steps, worst first.
+          type: array
+          minItems: 1
+          items: { $ref: "#/components/schemas/QualityProfileItem" }
+        cutoff:
+          type: integer
+          minimum: 0
+          description: The index of the item that is good enough. It must be an allowed item.
+        upgrade_allowed: { type: boolean }
+        formats: { $ref: "#/components/schemas/FormatScores" }
+    QualityProfile:
+      allOf:
+        - $ref: "#/components/schemas/QualityProfileInput"
+        - type: object
+          required: [id, formats, created_at, updated_at]
+          properties:
+            id: { type: string }
+            created_at: { type: string, format: date-time }
+            updated_at: { type: string, format: date-time }
     Streams:
       description: |
         Body of `getStreams`, and the dashboard's `streams` section. `items` is

@@ -428,6 +428,10 @@ impl Server {
         if deps.fs {
             crate::admin::fs::http::Handler::new().routes(&mut mux);
         }
+        crate::admin::quality::Handler::new(crate::admin::quality::store::Store::new(
+            deps.db.clone(),
+        ))
+        .routes(&mut mux);
         if let Some((registry, libraries)) = deps.schedules.clone() {
             crate::admin::schedules::Handler::new(registry, libraries).routes(&mut mux);
         }

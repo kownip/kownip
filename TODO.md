@@ -10,15 +10,9 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 Design and reasons: `docs/release-choice.md` (read it first). Sonarr, Radarr and
 Prowlarr source for reference: `../reference/` (read only). All three are GPL-3.0
 and moss has no license yet: learn the rules from them, but copy no regex, code
-or test file. Item 1 (the release name parser, `src/release/`) is done. Items 2 to 5 are pure functions on text: no network, no download
+or test file. Items 1 and 2 (the release name parser and the quality list, profile and upgrade rules, in `src/release/`, with their admin API in `src/admin/quality/`) are done. Items 3 to 5 are pure functions on text: no network, no download
 client. Request flow and indexer client come last.
 
-- [ ] **2. Quality list, quality profile and upgrade rules.** The fixed quality
-  list (source, resolution, modifier), profile (ordered items and groups, allowed
-  flag, cutoff, upgrade switch), quality sizes in MB per minute of runtime, and
-  the upgrade function with its reason codes (`docs/release-choice.md` section
-  6). Gate: unit tests for ranking and for each upgrade reason code;
-  `make check` green.
 - [ ] **3. Custom formats.** Typed conditions (release title, release group,
   edition, language, source, resolution, modifier, size, year, indexer flag, and
   release type for episodes), `negate`, `required`, the type-grouped match rule,
