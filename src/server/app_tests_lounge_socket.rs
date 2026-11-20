@@ -497,11 +497,7 @@ async fn a_declined_request_is_need_share() {
     assert_eq!(recv(&mut ws).await, Value::Null);
 }
 
-// Ignored until the room's `kick` emits `Out::Removed` (it returns no outputs
-// today, so the kicked device's socket is never told). The fix is in
-// `Room::kick`: return `vec![Out::Removed { user_id: user, reason: "kicked" }]`.
 #[tokio::test]
-#[ignore = "Room::kick emits no Out::Removed yet"]
 async fn a_kick_sends_removed_and_closes() {
     let fx = fixture().await;
     let (mut host, _) = fx.host().await;

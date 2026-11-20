@@ -1533,7 +1533,10 @@ impl Room {
         }
         self.invited.remove(&user);
         self.remove_user(now, &user);
-        Vec::new()
+        vec![Out::Removed {
+            user_id: user,
+            reason: "kicked",
+        }]
     }
 
     fn leave(&mut self, now: Timestamp, sender: &str) -> Vec<Out> {
