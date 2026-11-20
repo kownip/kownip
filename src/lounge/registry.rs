@@ -299,6 +299,25 @@ impl Registry {
         out
     }
 
+    /// The room file `user_id` may play with a room pass: `Some(file_id)` only
+    /// when the room exists, its current item is `item_id`, the user is a
+    /// member holding a pass and the item's library allows sharing.
+    pub async fn pass_allows(
+        &self,
+        lounge_id: &str,
+        user_id: &str,
+        item_id: &str,
+    ) -> Option<String> {
+        let info = self.by_id(lounge_id)?.pass_info(user_id).await?;
+        if info.item_id != item_id || !info.holds_pass {
+            return None;
+        }
+        if !self.shared.deps.shareable(item_id).await {
+            return None;
+        }
+        Some(info.file_id)
+    }
+
     /// The room `user_id` is a member of.
     pub async fn current(&self, user_id: &str) -> Option<RoomHandle> {
         let id = self.shared.store.room_of_user(user_id).await.ok()??;
@@ -333,6 +352,13 @@ impl Registry {
         self.shared.token.cancel();
         self.shared.tracker.close();
         self.shared.tracker.wait().await;
+    }
+}
+
+#[async_trait::async_trait]
+impl crate::playback::start::RoomPasses for Registry {
+    async fn pass_file(&self, lounge_id: &str, user_id: &str, item_id: &str) -> Option<String> {
+        self.pass_allows(lounge_id, user_id, item_id).await
     }
 }
 

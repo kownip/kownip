@@ -174,6 +174,8 @@ pub struct App {
     pub scans: Arc<scan::Starter>,
     /// Probes one file on demand.
     pub scanner: Arc<scan::Scanner>,
+    /// The Lounge Rooms.
+    pub lounges: Arc<crate::lounge::registry::Registry>,
     /// Starts metadata work.
     pub metadata: Arc<metadata::Tasks>,
     /// Rebuilds the search index as a job.
@@ -853,6 +855,25 @@ impl App {
         ));
 
         let reindex = Arc::new(search::tasks::Starter::new(Arc::clone(&scheduler)));
+        let lounge_deps = Arc::new(crate::lounge::catalog_deps::CatalogDeps::new(
+            Arc::clone(&store),
+            Arc::clone(&access_service),
+            Arc::clone(&scanner) as Arc<dyn crate::playback::start::Prober>,
+        ));
+        let lounges = match crate::lounge::registry::Registry::boot(
+            Arc::new(crate::lounge::store::Store::new(database.clone())),
+            lounge_deps,
+            Arc::new(Timestamp::now),
+            CancellationToken::new(),
+        )
+        .await
+        {
+            Ok(lounges) => Arc::new(lounges),
+            Err(e) => {
+                database.close().await;
+                return Err(format!("app: lounges: {e}").into());
+            }
+        };
         let app = Arc::new(App {
             config: cfg,
             log,
@@ -865,6 +886,7 @@ impl App {
             online,
             scans,
             scanner,
+            lounges,
             metadata: metadata_tasks,
             reindex,
             schedules,
@@ -993,6 +1015,7 @@ impl App {
         if let Some(handle) = credits {
             let _ = handle.await;
         }
+        self.lounges.shutdown().await;
         // The scheduler stops before the engine, so no worker is mid-probe.
         if let Some((token, handle)) = scheduler_run {
             token.cancel();

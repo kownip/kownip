@@ -5791,6 +5791,9 @@ components:
         file_id:
           type: string
           description: A specific file of the item. Omit to let kownip choose.
+        lounge:
+          type: string
+          description: A Lounge Room id. Lets a member without library access play the room's current item with a room pass.
         quality:
           type: string
           enum: [original, 1080p, 720p, 480p]

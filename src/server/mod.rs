@@ -759,6 +759,7 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
             Arc::clone(&app.scanner) as Arc<dyn start::Prober>,
             start::DEFAULT_PROBE_TIMEOUT,
         )
+        .with_room_passes(Arc::clone(&app.lounges) as Arc<dyn start::RoomPasses>)
         .with_admission(Arc::clone(&app.transcode_limit) as Arc<dyn start::Admission>)
         .with_ttl_provider({
             let app = Arc::clone(app);
@@ -1574,6 +1575,8 @@ mod app_tests;
 mod app_tests_access;
 #[cfg(test)]
 mod app_tests_enforce;
+#[cfg(test)]
+mod app_tests_lounge;
 #[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]
