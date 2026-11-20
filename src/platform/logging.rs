@@ -79,6 +79,11 @@ pub trait Handle: Send + Sync {
     fn debug_until(&self) -> Option<crate::timestamp::Timestamp> {
         None
     }
+    /// The stored log's paths, counters and retention. `None` when the
+    /// process has no log pipeline (tests, the library).
+    fn status(&self) -> Option<crate::platform::logs::Status> {
+        None
+    }
 }
 
 /// A handle for callers that have no subscriber, such as tests and the

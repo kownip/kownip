@@ -927,9 +927,10 @@ pub(crate) fn query_of(request: &Request) -> Result<Query, Failure> {
     Query::parse(request.uri().query().unwrap_or_default())
 }
 
-/// An internal failure from a store or catalog error.
+/// An internal failure from a store or catalog error. The client sees the
+/// generic 500; the cause goes to the request log.
 pub(crate) fn internal(error: impl std::fmt::Display) -> Failure {
-    Failure::Api(api::Error::new(api::ErrorCode::Internal, error.to_string()))
+    Failure::internal(api::Error::new(api::ErrorCode::Internal, error.to_string()))
 }
 
 /// A task state from a query value, or `invalid_state`.

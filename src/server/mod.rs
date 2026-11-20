@@ -123,6 +123,9 @@ pub struct Deps {
     /// Where API requests and handler panics are logged. `None` writes
     /// through `tracing`.
     pub request_log: Option<Arc<dyn RequestLog>>,
+    /// The stored log and the report; when set, the admin log and
+    /// diagnostics routes are served.
+    pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -508,6 +511,9 @@ impl Server {
         }
         crate::admin::dashboard::Handler::new(dashboard_sources(&deps, jobs.as_ref()))
             .routes(&mut mux);
+        if let Some(diagnostics) = deps.diagnostics.clone() {
+            crate::admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
+        }
 
         // vod serves paths without a prefix. Every /video/ request must carry a
         // valid signed token as its first segment; the mount checks it and
@@ -947,6 +953,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         request_log: Some(Arc::new(AppRequestLog {
             log: Arc::clone(&app.log),
         })),
+        diagnostics: Some(Arc::new(
+            crate::admin::diagnostics::Diagnostics::new(
+                Arc::clone(&app.log_handle),
+                app.db.clone(),
+                crate::app::build_version(),
+                app.started_at,
+            )
+            .with_tasks(Arc::clone(&app.tasks))
+            .with_settings(Arc::clone(&app.settings)),
+        )),
     };
     Server::new(deps)
 }

@@ -25,6 +25,8 @@ pub enum Expected {
     Year,
     /// A duration such as `30s` or `1h`.
     Duration,
+    /// An RFC 3339 time such as `2026-01-02T15:04:05Z`.
+    Time,
     /// A cursor from an earlier page.
     Cursor,
     /// An absolute file system path.

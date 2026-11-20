@@ -169,7 +169,7 @@ pub(super) fn format_line(row: &LogRow) -> String {
 /// Appends `text` with newlines, carriage returns and other control
 /// characters escaped, so one event stays one line and a crafted name cannot
 /// forge a line.
-pub(super) fn escape_into(out: &mut String, text: &str) {
+pub fn escape_into(out: &mut String, text: &str) {
     for c in text.chars() {
         match c {
             '\n' => out.push_str("\\n"),

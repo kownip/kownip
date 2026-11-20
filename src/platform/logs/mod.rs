@@ -17,6 +17,7 @@
 
 mod db;
 mod layer;
+pub mod read;
 pub mod scrub;
 mod textfile;
 mod writer;
@@ -40,7 +41,7 @@ use crate::platform::logging::{Handle, Level};
 use crate::timestamp::{Duration, Timestamp};
 
 pub use layer::StoreLayer;
-pub use textfile::{list_files, LogFile};
+pub use textfile::{escape_into, list_files, LogFile};
 
 /// The target of the request span. stderr never shows it; the stored log
 /// always reads it, whatever the level, so request rows carry their ids.
@@ -233,6 +234,27 @@ pub struct Stats {
     pub dropped: AtomicU64,
     /// Rows deleted by the purge since start.
     pub purged: AtomicU64,
+    /// When the last purge ran (epoch ms) and what it deleted.
+    pub last_purge: Mutex<Option<(i64, PurgeReport)>>,
+}
+
+/// What the admin API shows about the stored log.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct Status {
+    /// `logs.db`; `None` when there is no stored log.
+    pub db_path: Option<PathBuf>,
+    /// The folder of `moss.log`; `None` when there is no text file.
+    pub log_dir: Option<PathBuf>,
+    /// Rows dropped because the channel was full, since start.
+    pub dropped: u64,
+    /// Rows deleted by the purge, since start.
+    pub purged: u64,
+    /// When the last purge ran and what it deleted.
+    pub last_purge: Option<(Timestamp, PurgeReport)>,
+    /// The size cap in bytes and the age per priority in ms.
+    pub retention: Option<Policy>,
+    /// The end of the debug window, if one is set.
+    pub debug_until: Option<Timestamp>,
 }
 
 /// What travels to the writer thread.
@@ -372,6 +394,8 @@ pub struct Levels {
     tx: Option<SyncSender<Msg>>,
     retention: Arc<Retention>,
     stats: Arc<Stats>,
+    db_path: Option<PathBuf>,
+    log_dir: Option<PathBuf>,
 }
 
 impl Levels {
@@ -421,7 +445,32 @@ impl Handle for Levels {
         let tx = self.tx.as_ref()?;
         let (answer, wait) = mpsc::channel();
         send_control(tx, Msg::Purge(answer), StdDuration::from_secs(5)).ok()?;
-        wait.recv_timeout(StdDuration::from_secs(300)).ok()
+        let report = wait.recv_timeout(StdDuration::from_secs(300)).ok()?;
+        *self
+            .stats
+            .last_purge
+            .lock()
+            .unwrap_or_else(|e| e.into_inner()) = Some((Timestamp::now().0, report.clone()));
+        Some(report)
+    }
+
+    fn status(&self) -> Option<Status> {
+        let last_purge = self
+            .stats
+            .last_purge
+            .lock()
+            .unwrap_or_else(|e| e.into_inner())
+            .clone()
+            .map(|(at, report)| (Timestamp(at), report));
+        Some(Status {
+            db_path: self.db_path.clone(),
+            log_dir: self.log_dir.clone(),
+            dropped: self.stats.dropped.load(Ordering::Relaxed),
+            purged: self.stats.purged.load(Ordering::Relaxed),
+            last_purge,
+            retention: Some(self.retention.policy()),
+            debug_until: self.debug_until(),
+        })
     }
 
     fn debug_until(&self) -> Option<Timestamp> {
@@ -495,6 +544,8 @@ const WRITER_THREAD: &str = "moss-logs";
 pub fn build(opts: Options) -> Logging<impl tracing::Subscriber + Send + Sync + 'static> {
     let mut notes = Vec::new();
     let stats = Arc::new(Stats::default());
+    let db_path = opts.db_path.clone();
+    let log_dir = opts.log_dir.clone();
     let retention = Arc::new(Retention::default());
 
     let database = opts.db_path.as_deref().and_then(|path| {
@@ -587,6 +638,8 @@ pub fn build(opts: Options) -> Logging<impl tracing::Subscriber + Send + Sync + 
             tx: tx_out,
             retention,
             stats,
+            db_path,
+            log_dir,
         }),
         guard,
         notes,

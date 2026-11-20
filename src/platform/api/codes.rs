@@ -68,12 +68,13 @@ codes! {
     InvalidPosition = "invalid_position", BAD_REQUEST, "The position is out of range.";
     InvalidPreference = "invalid_preference", BAD_REQUEST, "The preference value is invalid.";
     InvalidPreferences = "invalid_preferences", BAD_REQUEST, "The preferences document is invalid.";
-    InvalidPriority = "invalid_priority", BAD_REQUEST, "The job priority is not one of the allowed values.";
+    InvalidPriority = "invalid_priority", BAD_REQUEST, "The priority is not one of the allowed values.";
     InvalidProfile = "invalid_profile", BAD_REQUEST, "The quality profile is invalid.";
     InvalidQuality = "invalid_quality", BAD_REQUEST, "The quality definition is invalid.";
     InvalidQuery = "invalid_query", BAD_REQUEST, "The search query is invalid.";
     InvalidQueryString = "invalid_query_string", BAD_REQUEST, "The query string is malformed.";
     InvalidReleaseName = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
+    InvalidReport = "invalid_report", BAD_REQUEST, "The report names neither a request nor a job.";
     InvalidRole = "invalid_role", BAD_REQUEST, "The role is invalid.";
     InvalidRootPath = "invalid_root_path", BAD_REQUEST, "The library root path is invalid.";
     InvalidScanInterval = "invalid_scan_interval", BAD_REQUEST, "The scan interval is out of range.";
@@ -85,6 +86,7 @@ codes! {
     InvalidStep = "invalid_step", BAD_REQUEST, "The step is not one of the allowed values.";
     InvalidSubtitle = "invalid_subtitle", BAD_REQUEST, "The subtitle track is invalid.";
     InvalidTag = "invalid_tag", BAD_REQUEST, "The tag filter is too long.";
+    InvalidTime = "invalid_time", BAD_REQUEST, "A time is not an RFC 3339 time, or a needed time window is missing.";
     InvalidTitle = "invalid_title", BAD_REQUEST, "The title is too long.";
     InvalidUser = "invalid_user", BAD_REQUEST, "A user field is invalid.";
     InvalidUsername = "invalid_username", BAD_REQUEST, "The username does not meet the rules.";

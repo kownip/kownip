@@ -992,6 +992,225 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/logs:
+    get:
+      operationId: listLogs
+      summary: Read the stored server log
+      description: |
+        Rows of the stored log (`logs.db`), newest first. Secrets were
+        scrubbed before the rows were stored. Filters combine with AND.
+        Pass `next_cursor` back as `cursor` for the next page; it is null on
+        the last page. A text search (`q`) needs `from`, because it scans
+        rows; `%` and `_` in it are literal.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: level
+          in: query
+          description: Rows at this level or above.
+          schema: { type: string, enum: [trace, debug, info, warn, error] }
+        - name: priority
+          in: query
+          description: Rows with exactly this priority.
+          schema: { type: string, enum: [low, normal, high] }
+        - name: from
+          in: query
+          description: Rows at or after this RFC 3339 time.
+          schema: { type: string, format: date-time }
+        - name: to
+          in: query
+          description: Rows before this RFC 3339 time.
+          schema: { type: string, format: date-time }
+        - name: request_id
+          in: query
+          description: Rows of one request (the `X-Request-Id` the server sent).
+          schema: { type: string, maxLength: 128 }
+        - name: job
+          in: query
+          description: Rows of one job.
+          schema: { type: string, maxLength: 128 }
+        - name: task
+          in: query
+          description: Rows of one task.
+          schema: { type: string, maxLength: 128 }
+        - name: q
+          in: query
+          description: Text in the message or the fields. Needs `from`.
+          schema: { type: string, maxLength: 200 }
+        - name: cursor
+          in: query
+          description: The `next_cursor` of the previous page.
+          schema: { type: string }
+        - name: limit
+          in: query
+          description: Rows per page.
+          schema: { type: integer, minimum: 1, maximum: 500, default: 100 }
+      responses:
+        "200":
+          description: One page of rows.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogPage" }
+        "400":
+          description: |
+            A filter is invalid: `invalid_level`, `invalid_priority`,
+            `invalid_time` (a bad time, or `q` without `from`), `invalid_id`,
+            `invalid_query` (`q` too long), `invalid_cursor` or `invalid_limit`.
+            `error.details` is a `ValidationDetails`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/logs/status:
+    get:
+      operationId: getLogStatus
+      summary: The stored log's size, retention and counters
+      description: |
+        What the Logs settings show: the used size of `logs.db`, the size cap,
+        the age kept per priority, the rows lost to a full queue or the
+        purge since the process started, the last purge, and the end of the
+        debug logging window while it is on. Change the retention through
+        `patchConfig` (`KOWNIP_LOGS_*`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The status.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogStatus" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/logs/files:
+    get:
+      operationId: listLogFiles
+      summary: List the text log files
+      description: |
+        `moss.log` and its rotated files (`moss.log.1` and on), newest first.
+        They hold the same scrubbed lines as the stored log and also work when
+        `logs.db` cannot be read.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The files.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/LogFileList" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/logs/files/{name}:
+    get:
+      operationId: getLogFile
+      summary: Read one text log file
+      description: |
+        The file as `text/plain`. `name` must be one of the names
+        `listLogFiles` returns; any other name is `404 not_found`
+        (`details.resource = "log_file"`).
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: name
+          in: path
+          required: true
+          schema: { type: string }
+        - name: tail
+          in: query
+          description: Only the last lines of the file.
+          schema: { type: integer, minimum: 1, maximum: 10000 }
+        - name: download
+          in: query
+          description: "`1` adds `Content-Disposition: attachment`."
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: The file text.
+          content:
+            text/plain:
+              schema: { type: string }
+        "400":
+          description: "`tail` is out of range (`invalid_limit`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+  /api/v1/admin/diagnostics/report:
+    get:
+      operationId: getDiagnosticsReport
+      summary: Build a troubleshooting report
+      description: |
+        One text report about a request, a job, or both: a summary, the
+        stored log rows of the request, the job's facts and stored job log
+        (with a note when earlier lines were trimmed), the stored log rows
+        of the job, the end of `moss.log`, and system facts (version, OS,
+        database, uptime, retention, counters, and settings changed from
+        the default, with secrets shown only as set or not set).
+
+        With only `request_id`, the job the request started is found
+        through the job's stored request id. Every part is scrubbed again
+        and the home folder is shown as `~`. Log text sits in fenced blocks.
+
+        The JSON answer carries the sections and the whole `text`. With
+        `download=1` the answer is the text as a `text/plain` attachment.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: request_id
+          in: query
+          schema: { type: string, maxLength: 128 }
+        - name: job
+          in: query
+          schema: { type: string, maxLength: 128 }
+        - name: download
+          in: query
+          description: "`1` returns the text as an attachment."
+          schema: { type: string, enum: ["1"] }
+      responses:
+        "200":
+          description: The report.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/DiagnosticsReport" }
+            text/plain:
+              schema: { type: string }
+        "400":
+          description: |
+            Neither `request_id` nor `job` was passed (`invalid_report`), or
+            one is not a valid id (`invalid_id`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          description: "`job` names no job (`not_found`, `details.resource = \"job\"`)."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -4030,6 +4249,112 @@ components:
         image/png: { schema: { type: string, format: binary } }
         image/webp: { schema: { type: string, format: binary } }
   schemas:
+    LogRow:
+      type: object
+      required: [id, time, level, priority, target, message]
+      properties:
+        id: { type: integer, format: int64 }
+        time: { type: string, format: date-time }
+        level: { type: string, enum: [trace, debug, info, warn, error] }
+        priority:
+          type: string
+          enum: [low, normal, high]
+          description: Retention deletes low rows first and high rows last.
+        target: { type: string, description: The source module. }
+        message: { type: string }
+        fields:
+          type: object
+          additionalProperties: { type: string }
+          description: The other fields of the event, as text.
+        request_id: { type: string }
+        client_request_id:
+          type: string
+          description: The `X-Request-Id` the client sent. Never trusted as the id.
+        user_id: { type: string }
+        job_id: { type: string }
+        task_id: { type: string }
+    LogPage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/LogRow" }
+        next_cursor:
+          type: string
+          nullable: true
+    LogStatus:
+      type: object
+      required: [stored, file, used_bytes, max_bytes, max_age_seconds, dropped, purged, last_purge, debug_until]
+      properties:
+        stored: { type: boolean, description: Whether the stored log is on. }
+        file: { type: boolean, description: Whether the text log file is on. }
+        used_bytes: { type: integer, format: int64 }
+        max_bytes: { type: integer, format: int64 }
+        max_age_seconds:
+          type: object
+          required: [low, normal, high]
+          properties:
+            low: { type: integer, format: int64 }
+            normal: { type: integer, format: int64 }
+            high: { type: integer, format: int64 }
+        dropped:
+          type: integer
+          format: int64
+          description: Rows lost to a full queue since the process started.
+        purged:
+          type: integer
+          format: int64
+          description: Rows deleted by the purge since the process started.
+        last_purge:
+          type: object
+          nullable: true
+          required: [at, by_age, by_size, used_bytes]
+          properties:
+            at: { type: string, format: date-time }
+            by_age: { type: integer, format: int64 }
+            by_size: { type: integer, format: int64 }
+            used_bytes: { type: integer, format: int64 }
+        debug_until:
+          type: string
+          format: date-time
+          nullable: true
+          description: The end of the debug logging window; null when it is off.
+    LogFileList:
+      type: object
+      required: [items]
+      properties:
+        items:
+          type: array
+          items:
+            type: object
+            required: [name, size, modified]
+            properties:
+              name: { type: string }
+              size: { type: integer, format: int64 }
+              modified: { type: string, format: date-time }
+    DiagnosticsReport:
+      type: object
+      required: [generated_at, sections, text]
+      properties:
+        request_id: { type: string }
+        job_id: { type: string }
+        generated_at: { type: string, format: date-time }
+        sections:
+          type: array
+          items:
+            type: object
+            required: [id, title, body]
+            properties:
+              id:
+                type: string
+                enum: [summary, request_log, job, job_log, job_app_log, file_tail, system]
+              title: { type: string }
+              body: { type: string, description: Scrubbed text. }
+              note: { type: string }
+        text:
+          type: string
+          description: The whole report as Markdown, the same text `download=1` returns.
     LibraryFilesDeleted:
       type: object
       required: [files_deleted, files_failed, directories_removed]
@@ -4113,7 +4438,7 @@ components:
             cut to 64 characters.
         expected:
           type: string
-          enum: [string, integer, year, duration, cursor, absolute_path, directory, one_of, list, object, path_id]
+          enum: [string, integer, year, duration, time, cursor, absolute_path, directory, one_of, list, object, path_id]
           description: |
             The kind of value the field takes. `one_of` lists the values in
             `allowed`. `path_id` is the id in the request path.
@@ -4163,12 +4488,13 @@ components:
         - `invalid_position` (400): The position is out of range.
         - `invalid_preference` (400): The preference value is invalid.
         - `invalid_preferences` (400): The preferences document is invalid.
-        - `invalid_priority` (400): The job priority is not one of the allowed values.
+        - `invalid_priority` (400): The priority is not one of the allowed values.
         - `invalid_profile` (400): The quality profile is invalid.
         - `invalid_quality` (400): The quality definition is invalid.
         - `invalid_query` (400): The search query is invalid.
         - `invalid_query_string` (400): The query string is malformed.
         - `invalid_release_name` (400): The release name is empty or too long.
+        - `invalid_report` (400): The report names neither a request nor a job.
         - `invalid_role` (400): The role is invalid.
         - `invalid_root_path` (400): The library root path is invalid.
         - `invalid_scan_interval` (400): The scan interval is out of range.
@@ -4180,6 +4506,7 @@ components:
         - `invalid_step` (400): The step is not one of the allowed values.
         - `invalid_subtitle` (400): The subtitle track is invalid.
         - `invalid_tag` (400): The tag filter is too long.
+        - `invalid_time` (400): A time is not an RFC 3339 time, or a needed time window is missing.
         - `invalid_title` (400): The title is too long.
         - `invalid_user` (400): A user field is invalid.
         - `invalid_username` (400): The username does not meet the rules.
@@ -4261,6 +4588,7 @@ components:
         - invalid_query
         - invalid_query_string
         - invalid_release_name
+        - invalid_report
         - invalid_role
         - invalid_root_path
         - invalid_scan_interval
@@ -4272,6 +4600,7 @@ components:
         - invalid_step
         - invalid_subtitle
         - invalid_tag
+        - invalid_time
         - invalid_title
         - invalid_user
         - invalid_username
