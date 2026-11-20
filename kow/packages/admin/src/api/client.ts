@@ -1,12 +1,10 @@
 import { ApiError, request, type components, type paths } from '@kow/shared'
 
-/* `scan_schedule` is in moss's spec (a duration, a cron line, an alias or `manual`) but not yet in the pinned copy.
-   Drop these extensions when the pin moves. */
-export type Library = components['schemas']['Library'] & { scan_schedule?: string }
-export type LibraryCreate = components['schemas']['LibraryCreate'] & { scan_schedule?: string }
-export type LibraryPatch = components['schemas']['LibraryPatch'] & { scan_schedule?: string }
+export type Library = components['schemas']['Library']
+export type LibraryCreate = components['schemas']['LibraryCreate']
+export type LibraryPatch = components['schemas']['LibraryPatch']
 export type DirectoryListing = components['schemas']['DirectoryListing']
-export type LibraryImport = components['schemas']['LibraryImport'] & { scan_schedule?: string }
+export type LibraryImport = components['schemas']['LibraryImport']
 export type LibraryImportPreview = components['schemas']['LibraryImportPreview']
 export type LibraryImportCandidate = LibraryImportPreview['items'][number]
 export type LibraryImportResults = components['schemas']['LibraryImportResult']
@@ -216,10 +214,12 @@ export const deleteCustomFormat = (id: string) =>
 export const testCustomFormats = (input: CustomFormatTestInput) =>
   request<CustomFormatTest>('/api/v1/admin/custom-format-tests', { method: 'POST', body: input })
 
-/* The schedule check (moss `POST /api/v1/admin/schedules/check`). The pinned spec predates it; replace with the
-   generated types when the pin moves. A bad schedule is a 400 whose message says what is wrong. */
+/** What moss says about a valid schedule: the stored text, its kind, the time zone and the next runs. */
+export type ScheduleCheck = OkJson<paths['/api/v1/admin/schedules/check']['post']>
+
+/** Check a schedule text without storing it. A bad text is a 400 whose message says what is wrong. */
 export function checkSchedule(schedule: string, allowManual: boolean) {
-  return request<import('../pages/scheduleModel').ScheduleCheck>('/api/v1/admin/schedules/check', {
+  return request<ScheduleCheck>('/api/v1/admin/schedules/check', {
     method: 'POST',
     body: { schedule, allow_manual: allowManual },
   })

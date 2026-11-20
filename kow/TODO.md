@@ -94,8 +94,6 @@ metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be pat
 - [ ] **Release profiles screen.** After moss item 9: a Release profiles tab on Acquisition, as cards and a dialog
   (terms with scores, required and ignored terms, an "Applies to" choice of movies, shows or both), with a test field. Gate: model and page tests, lint and
   typecheck, a browser check at desktop and 390px, `PAGES.md` and `TOKENS.md` updated.
-- [ ] **Remove the "Not built yet" note** on the Sizes tab (and the `.acq-soon` tag) when moss item 8 (file
-  naming) ships. Gate: the note and its test are gone; the title field still works.
 
 ## Lounge Rooms (synchronized group watching)
 

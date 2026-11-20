@@ -26,11 +26,3 @@ export function describeSchedule(text: string): string {
   if (t === MANUAL_PRESET.value || t === '') return MANUAL_PRESET.label
   return SCHEDULE_PRESETS.find((p) => p.value === t)?.label ?? t
 }
-
-/** What `POST /api/v1/admin/schedules/check` answers for a valid schedule. */
-export interface ScheduleCheck {
-  schedule: string
-  kind: 'interval' | 'cron' | 'manual'
-  time_zone: string
-  next_runs: string[]
-}
