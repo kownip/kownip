@@ -233,28 +233,28 @@ button.hm-hit:hover, button.hm-hit:focus-visible { background: var(--active); }
 .hm-card--all { display: grid; gap: 8px; align-content: start; padding: 0; border: 0; background: none; color: var(--text); font: inherit; text-align: left; cursor: pointer; }
 .hm-disc-box { position: absolute; left: 0; right: 0; top: 0; display: grid; place-items: center; aspect-ratio: 2 / 3; pointer-events: none; }
 .hm-card--wide .hm-disc-box { aspect-ratio: 16 / 9; }
-.hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; scale: 0.92; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
+.hm-disc { position: relative; display: grid; place-items: center; width: 52px; height: 52px; padding: 0; border: 0; border-radius: 50%; color: var(--text); cursor: pointer; pointer-events: auto; opacity: 0; transition: opacity var(--dur-fast) var(--ease-soft), scale var(--dur-base) var(--ease-out), background-color var(--dur-fast) var(--ease-soft); }
 .hm-disc svg { width: 22px; height: 22px; margin-left: 3px; fill: currentColor; stroke: none; }
-:root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; scale: 1; }
-.hm-disc[aria-busy] { opacity: 1; scale: 1; cursor: progress; }
+:root:not([data-input-mode="keyboard"]) .hm-card:has(.hm-art:hover) .hm-disc, :root:not([data-input-mode="keyboard"]) .hm-disc:hover, .hm-disc:focus-visible { opacity: 1; }
+.hm-disc[aria-busy] { opacity: 1; cursor: progress; }
 /* The ring the player shows while it loads (its keyframes), on the disc's edge. */
 .hm-ring { position: absolute; inset: -4px; width: calc(100% + 8px); height: calc(100% + 8px); overflow: visible; animation: pl-spin var(--dur-loop) var(--ease-in-out) infinite; }
 .hm-ring circle { fill: none; stroke-width: 2; stroke-linecap: round; }
 .hm-ring-track { stroke: color-mix(in srgb, var(--text) 22%, transparent); }
 .hm-ring-arc { stroke: var(--text); stroke-dasharray: 3 97; animation: pl-arc var(--dur-loop) var(--ease-in-out) infinite; }
-.hm-disc:hover, .hm-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; }
-.hm-disc:focus-visible { outline: 2px solid var(--text); outline-offset: 2px; }
-@media (hover: none) { .hm-disc { opacity: 0.9; scale: 1; } }
-.hm-art { transition: transform var(--dur-base) var(--ease-soft); }
+.hm-disc:focus-visible { background: var(--accent); color: var(--ground); scale: 1.08; outline: 2px solid var(--text); outline-offset: 2px; }
+@media (hover: none) { .hm-disc { opacity: 0.9; } }
 .hm-art .hm-image-loading { position: absolute; inset: 0; width: 100%; height: 100%; border-radius: 0; }
 .hm-art > .hm-image { position: absolute; inset: 0; opacity: 0; }
 .hm-art > .hm-image[data-ready] { opacity: 1; animation: hm-image-in var(--dur-slow) var(--ease-soft); }
 @keyframes hm-image-in { from { opacity: 0; } }
 :root[data-sheen] .hm-card .hm-art[data-material="tile"]::after { --sheen-light: var(--sheen-rim-poster); }
-.hm-card--wide .hm-art { aspect-ratio: 16 / 9; }
-:root:not([data-input-mode="keyboard"]) .hm-open:hover .hm-art { transform: translateY(-2px); }
+:root[data-sheen] .hm-disc[data-material="control"]::after { --sheen-light: var(--sheen-rim-poster); --sheen-edge: var(--sheen-edge-large); }
+:root[data-sheen] .hm-disc:not(:hover)::after,
+:root[data-sheen] .hm-card:has(.hm-disc:hover) .hm-art[data-material="tile"]::after,
+:root[data-input-mode="keyboard"] .hm-disc::after,
 :root[data-input-mode="keyboard"] .hm-card .hm-art[data-material="tile"]::after { opacity: 0; }
-.hm-open:not(:active) .hm-art { transition-timing-function: var(--ease-elastic); }
+.hm-card--wide .hm-art { aspect-ratio: 16 / 9; }
 /* Pointer presses give way briefly and return smoothly without moving keyboard focus. */
 @media (prefers-reduced-motion: no-preference) {
   .hm .hero-actions .btn { transition: background-color var(--dur-fast) var(--ease-soft), transform var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-out); }
