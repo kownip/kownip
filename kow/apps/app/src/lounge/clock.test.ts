@@ -73,6 +73,16 @@ describe('Clock', () => {
     expect(c.offset).toBe(0)
   })
 
+  it('refresh keeps samples and wants fast pings', () => {
+    const c = new Clock()
+    for (let i = 0; i < 6; i++) feed(c, 100)
+    expect(c.wantsFastPings()).toBe(false)
+    c.refresh()
+    expect(c.ready).toBe(true)
+    expect(c.offset).not.toBe(0)
+    expect(c.wantsFastPings()).toBe(true)
+  })
+
   it('default now is timeOrigin based', () => {
     expect(Math.abs(now() - (performance.timeOrigin + performance.now()))).toBeLessThan(50)
   })

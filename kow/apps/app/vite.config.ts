@@ -23,7 +23,14 @@ export default defineConfig({
     // @kow/shared is consumed as source from packages/, above this app
     fs: { allow: ['../..'] },
     proxy: target
-      ? { '/api': target, '/healthz': target, '/images': target, '/video': target }
+      ? {
+          // ws: the lounge socket lives under /api. changeOrigin stays off so the Host header is
+          // the dev origin: moss matches the socket Origin on host and port.
+          '/api': { target, ws: true },
+          '/healthz': target,
+          '/images': target,
+          '/video': target,
+        }
       : undefined,
   },
   test: {

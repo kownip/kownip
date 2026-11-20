@@ -80,9 +80,9 @@ export class LoungeSocket {
     return true
   }
 
-  // Restart the clock estimate with fast pings (tab visible again, page restored).
-  resetClock(): void {
-    this.opts.clock.reset()
+  // Fast pings with the samples kept (tab visible again, page restored).
+  refreshClock(): void {
+    this.opts.clock.refresh()
     if (this.ws && this.ws.readyState === OPEN) this.ping()
   }
 

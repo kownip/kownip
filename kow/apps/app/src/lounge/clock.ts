@@ -63,7 +63,12 @@ export class Clock {
     return this.wantsFastPings() ? FAST_PING_MS : SLOW_PING_MS
   }
 
-  // Call on reconnect and when the tab becomes visible.
+  // Tab visible again or page restored: keep the samples, ping fast to catch a clock change.
+  refresh(): void {
+    this.fastLeft = READY_SAMPLES
+  }
+
+  // Call on reconnect: the old samples describe another connection.
   reset(): void {
     this.samples = []
     this.best = null

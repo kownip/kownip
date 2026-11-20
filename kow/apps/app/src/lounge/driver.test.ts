@@ -28,9 +28,9 @@ class FakeVideo extends EventTarget {
 
 class FakeSocket implements DriverSocket {
   sent: ClientMsg[] = []
-  resets = 0
+  refreshes = 0
   send(m: ClientMsg) { this.sent.push(m); return true }
-  resetClock() { this.resets++ }
+  refreshClock() { this.refreshes++ }
   of(t: string) { return this.sent.filter((m) => m.t === t) }
 }
 
@@ -139,12 +139,12 @@ describe('Driver effects', () => {
     expect(onPrompt).toHaveBeenLastCalledWith(null)
   })
 
-  it('resets the clock when the tab becomes visible', () => {
+  it('refreshes the clock when the tab becomes visible', () => {
     setup()
     document.dispatchEvent(new Event('visibilitychange'))
-    expect(sock.resets).toBe(1)
+    expect(sock.refreshes).toBe(1)
     window.dispatchEvent(new Event('pageshow'))
-    expect(sock.resets).toBe(2)
+    expect(sock.refreshes).toBe(2)
   })
 })
 

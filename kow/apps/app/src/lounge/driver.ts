@@ -19,7 +19,7 @@ export type StreamKind = 'remux' | 'transcode'
 
 export interface DriverSocket {
   send(msg: ClientMsg): boolean
-  resetClock(): void
+  refreshClock(): void
 }
 
 export interface DriverListeners {
@@ -161,7 +161,7 @@ export class Driver implements EventListenerObject {
   private readonly wake = (): void => {
     if (this.disposed) return
     if (typeof document !== 'undefined' && document.visibilityState === 'hidden') return
-    this.socket.resetClock()
+    this.socket.refreshClock()
     this.run()
   }
 
