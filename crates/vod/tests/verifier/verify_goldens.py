@@ -391,24 +391,29 @@ def _track_samples(reps_by_id, rid, key):
 
 
 def diff_reps_tolerant(expected_reps, actual_reps):
-    """Timing-tolerant comparison. The structure (representations, segment
-    count, init segments, URLs, declared durations) must match exactly. Each
-    track is compared sample by sample across all its segments: same count,
-    sizes, bytes (hash) and key-frame flags, and every dts and pts equal after
-    subtracting ONE constant for the track. Which segment a sample falls in may
-    differ when a track moves against the segment grid, so segment-level
-    sample counts and timestamps are not compared."""
+    """Timing-tolerant comparison for shifted inputs. Returns (diffs, extras).
+
+    The representations, init segments and codecs must match exactly. The
+    segment count, the segment URLs and the declared durations are NOT compared:
+    vod's timeline can be longer than the reference's, so it lists segments of
+    its own (every one of them is read). Each track is compared across all its
+    segments, concatenated: the reference's samples must equal vod's first N
+    samples (same sizes, bytes (hash) and key flags, and dts and pts equal after
+    subtracting ONE constant for the track). vod may have extra samples only
+    after the reference's last one; `extras` maps each track to how many.
+    Which segment a sample falls in may differ, so segment-level counts and
+    timestamps are not compared. Anything else is a difference."""
     diffs = []
+    extras = {}
     exp_by_id = {r["id"]: r for r in expected_reps}
     act_by_id = {r["id"]: r for r in actual_reps}
-    # structure first, with every per-stream field left out
+
     def bare(reps):
         out = []
         for r in reps:
             r = dict(r)
-            r["segments"] = [dict(s, streams={k: {"media_type": v["media_type"]}
-                                              for k, v in s["streams"].items()})
-                             for s in r["segments"]]
+            r["segments"] = []
+            r["segment_count"] = 0
             out.append(r)
         return out
     diffs += diff_reps(bare(expected_reps), bare(actual_reps))
@@ -416,33 +421,40 @@ def diff_reps_tolerant(expected_reps, actual_reps):
         act = act_by_id.get(rid)
         if act is None:
             continue
-        keys = sorted({k for s in exp["segments"] for k in s["streams"]})
-        for key in keys:
+        exp_keys = {k for s in exp["segments"] for k in s["streams"]}
+        act_keys = {k for s in act["segments"] for k in s["streams"]}
+        if exp_keys != act_keys:
+            diffs.append("rep %s streams: expected=%s actual=%s"
+                         % (rid, sorted(exp_keys), sorted(act_keys)))
+        for key in sorted(exp_keys & act_keys):
             e = _track_samples(exp_by_id, rid, key)
             a = _track_samples(act_by_id, rid, key)
             label = "rep %s stream %s" % (rid, key)
             if not e["dts"] and not a["dts"]:
                 diffs.append("%s: no per-sample data in the golden (recapture it)" % label)
                 continue
-            if len(e["dts"]) != len(a["dts"]):
-                diffs.append("%s sample count: expected=%d actual=%d"
-                             % (label, len(e["dts"]), len(a["dts"])))
+            n = len(e["dts"])
+            if len(a["dts"]) < n:
+                diffs.append("%s sample count: expected=%d actual=%d (vod has fewer)"
+                             % (label, n, len(a["dts"])))
                 continue
+            if len(a["dts"]) > n:
+                extras[label] = len(a["dts"]) - n
             for field in ("sizes", "keys", "hashes"):
-                if e[field] != a[field]:
+                if e[field] != a[field][:n]:
                     first = next(i for i, (x, y) in enumerate(zip(e[field], a[field])) if x != y)
                     diffs.append("%s %s differ from sample %d: expected=%r actual=%r"
                                  % (label, field, first, e[field][first], a[field][first]))
             for field in ("dts", "pts"):
                 offset = a[field][0] - e[field][0]
-                bad = [i for i, (x, y) in enumerate(zip(e[field], a[field]))
-                       if abs((y - x) - offset) > TIMING_TOLERANCE_TICKS]
+                bad = [i for i in range(n)
+                       if abs((a[field][i] - e[field][i]) - offset) > TIMING_TOLERANCE_TICKS]
                 if bad:
                     i = bad[0]
                     diffs.append("%s %s: %d samples off the constant offset %d; first is "
                                  "sample %d expected=%d actual=%d"
                                  % (label, field, len(bad), offset, i, e[field][i], a[field][i]))
-    return diffs
+    return diffs, extras
 
 
 def diff_reps(expected_reps, actual_reps):
@@ -509,6 +521,7 @@ def cmd_verify(args):
         return 2
     client = http.Client()
     matched = failed = allowed = tolerant = 0
+    extra_total = extra_inputs = 0
     failures = []
     for path in sorted(goldens):
         with open(path) as f:
@@ -527,11 +540,17 @@ def cmd_verify(args):
             continue
         diffs = diff_reps(golden["representations"], reps)
         if diffs and args.timing_tolerant and input_file in TIMING_TOLERANT_INPUTS:
-            loose = diff_reps_tolerant(golden["representations"], reps)
+            loose, extra = diff_reps_tolerant(golden["representations"], reps)
             if not loose:
                 tolerant += 1
+                note = ""
+                if extra:
+                    extra_total += sum(extra.values())
+                    extra_inputs += 1
+                    note = "; vod has extra samples after the reference's last: " + ", ".join(
+                        "%s +%d" % kv for kv in sorted(extra.items()))
                 print("TIMING %s: same samples, sizes, bytes and key frames; "
-                      "timestamps differ by one constant per track" % label)
+                      "timestamps differ by one constant per track%s" % (label, note))
                 continue
             diffs = loose
         if diffs and input_file in ALLOWED_DEVIATIONS:
@@ -551,6 +570,9 @@ def cmd_verify(args):
     print("")
     print("goldens: byte-identical %d, timing-tolerant %d, failed %d, allowed deviations %d"
           % (matched, tolerant, failed, allowed))
+    if extra_total:
+        print("extra samples after the reference's last: %d in %d outputs"
+              % (extra_total, extra_inputs))
     if failures:
         print("failures:")
         for fl in failures:
