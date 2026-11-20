@@ -241,5 +241,43 @@ implementation items. The first four need the release choice work first, because
   setting when the decision engine (item 4) calls it.
 - A repack should replace a file only from the same release group. This needs the group on the held file, so it
   belongs to item 4.
-- The profile editor in kow does not show format scores (`formats`). They are stored and sent back unchanged
-  until custom formats (item 3) exist.
+
+- Sonarr and Radarr have no badge on a profile or format card. The "failures" in Sonarr's code are those size
+  messages. moss already refuses bad limits with a reason that kow shows in the field.
+
+## Custom formats: follow-ups from item 3
+
+- Deleting a custom format removes its score from every profile with a read-then-update, not one transaction. A
+  profile saved at the same moment can keep a score for a deleted format. Do it in one transaction.
+- The minimum score (`formats.min`) is stored and checked by `Profile::score_allows`, but nothing refuses a
+  release for it yet. The decision engine (item 4) calls it.
+- `Candidate` takes the indexer flags and the size as given. The indexer client (item 6) fills them.
+- No import of formats from Sonarr or Radarr, and no preset formats (for example HDR, Atmos). Add them when
+  people ask.
+- Conditions use the `regex` crate: no look-around, no back-references. A pattern copied from Sonarr may need a
+  rewrite. The editor shows moss's reason for a pattern it refuses.
+
+## Decision engine: follow-ups from item 4
+
+Built in `src/release/decision.rs` (checks), `rank.rs` (order) and `terms.rs` (release profile terms). Pure functions:
+nothing stores release profiles or calls the engine yet.
+
+- **Release profiles have no storage, admin API or kow screen.** `ReleaseProfile` (name, switch, required and ignored
+  terms) is a type with validation only. Add a table, `/api/v1/admin/release-profiles` and an Acquisition tab like
+  Formats. Sonarr also scopes a release profile by tag and by indexer; moss has neither yet.
+- **Disk-only and queue checks are not in the engine:** free space, already imported, queue and history (a recent
+  grab), minimum age, retention, minimum seeders, blocked indexer, maximum size setting, not a sample, not a raw disk
+  image, hardcoded subtitles, wanted language and required indexer flags. Add each with its data source (item 6).
+- **Delay profiles and the pending list** (see `docs/release-choice.md` section 6) are skipped, as the finding says.
+- **Propers and repacks:** the repack-only-from-the-same-group rule still needs the group of the held file (see the
+  item 2 follow-ups). `Context.propers` is a parameter; make it a server setting.
+- **Season packs:** `Release.episode_count` is given by the caller. `resolve` (`src/release/numbering.rs`) counts the
+  episodes a name covers from the guide; item 6 builds the `Guide` from `titles_metadata` and passes the count.
+- **Numbering follow-ups:** scene rules (`SceneRule`) have no source or storage (Sonarr gets them from XEM and its own
+  scene mappings); add a table and an admin screen when a real case needs it. Daily shows (air date) are not mapped to
+  guide episodes. `Context.anime` is a caller flag; the title kind (anime or not) has no stored field yet.
+- **Blocklist is matched by name or info hash only**, for the title the caller passes. Storage and the "failed
+  download adds an entry" flow belong to item 6.
+- **"Try a release" in kow** could call the engine (a test route that returns the rejections). Add it with the
+  release profile screen.
+
