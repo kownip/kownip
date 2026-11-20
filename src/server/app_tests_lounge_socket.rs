@@ -538,3 +538,111 @@ async fn a_closed_socket_leaves_the_member_offline() {
     }
     panic!("the guest never went offline");
 }
+
+/// The value of a sample line in the `/metrics` text, if present.
+fn sample(env: &Env, name: &str) -> Option<f64> {
+    env.app
+        .metrics
+        .render()
+        .lines()
+        .find_map(|l| l.strip_prefix(name)?.strip_prefix(' ')?.parse().ok())
+}
+
+async fn eventually(env: &Env, name: &str, want: f64) {
+    for _ in 0..200 {
+        if sample(env, name) == Some(want) {
+            return;
+        }
+        tokio::time::sleep(Duration::from_millis(25)).await;
+    }
+    panic!(
+        "{name} never reached {want}: {:?}\n{}",
+        sample(env, name),
+        env.app.metrics.render()
+    );
+}
+
+#[tokio::test]
+async fn room_and_device_gauges_follow_create_and_connect() {
+    let fx = fixture().await;
+    eventually(&fx._env, "kownip_lounge_rooms", 1.0).await;
+    eventually(&fx._env, "kownip_lounge_connected_devices", 0.0).await;
+    let (mut host, _) = fx.host().await;
+    eventually(&fx._env, "kownip_lounge_connected_devices", 1.0).await;
+    let mut guest = dial(fx.addr, &fx.room, &fx.guest_token).await;
+    hello(&mut guest, "phone").await;
+    recv_t(&mut guest, "welcome").await;
+    eventually(&fx._env, "kownip_lounge_connected_devices", 2.0).await;
+    guest.close(None).await.unwrap();
+    eventually(&fx._env, "kownip_lounge_connected_devices", 1.0).await;
+    host.close(None).await.unwrap();
+    eventually(&fx._env, "kownip_lounge_connected_devices", 0.0).await;
+}
+
+#[tokio::test]
+async fn reports_while_playing_feed_the_drift_histogram() {
+    let fx = fixture().await;
+    let (mut host, welcome) = fx.host().await;
+    let now = welcome["server_now"].as_i64().unwrap();
+
+    // Paused: a report is not drift.
+    send(&mut host, json!({"t":"report","position_ms":900,"at":now})).await;
+    send(&mut host, json!({"t":"ping","c0":1})).await;
+    recv_t(&mut host, "pong").await;
+    assert_eq!(
+        sample(&fx._env, "kownip_lounge_drift_ms_count"),
+        Some(0.0),
+        "{}",
+        fx._env.app.metrics.render()
+    );
+
+    let rev = welcome["room"]["rev"].as_u64().unwrap();
+    send(&mut host, json!({"t":"play","seen_rev":rev})).await;
+    let mut playing = None;
+    for _ in 0..40 {
+        let state = recv_t(&mut host, "state").await;
+        if state["room"]["phase"] == "waiting" {
+            let r = state["room"]["rev"].as_u64().unwrap();
+            send(&mut host, json!({"t":"ready","rev":r,"position_ms":0})).await;
+        }
+        if state["room"]["phase"] == "playing" {
+            playing = Some(state);
+            break;
+        }
+    }
+    let playing = playing.expect("the room never played");
+    let at = playing["room"]["anchor"].as_i64().unwrap_or(now) + 1000;
+    let expected = playing["room"]["position_ms"].as_i64().unwrap_or(0);
+    // The host is still Joining, so a report is not drift yet.
+    send(
+        &mut host,
+        json!({"t":"report","position_ms":expected,"at":at}),
+    )
+    .await;
+    send(
+        &mut host,
+        json!({"t":"in_sync","position_ms":expected + 1000,"at":at}),
+    )
+    .await;
+    // Two reports: 40 ms and 3000 ms off.
+    send(
+        &mut host,
+        json!({"t":"report","position_ms":expected + 1040,"at":at}),
+    )
+    .await;
+    send(
+        &mut host,
+        json!({"t":"report","position_ms":expected + 4000,"at":at}),
+    )
+    .await;
+    eventually(&fx._env, "kownip_lounge_drift_ms_count", 2.0).await;
+    let text = fx._env.app.metrics.render();
+    assert!(
+        text.contains("kownip_lounge_drift_ms_bucket{le=\"50\"} 1"),
+        "{text}"
+    );
+    assert!(
+        text.contains("kownip_lounge_drift_ms_bucket{le=\"5000\"} 2"),
+        "{text}"
+    );
+}

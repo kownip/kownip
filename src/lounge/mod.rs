@@ -8,6 +8,7 @@ pub mod actor;
 pub mod catalog_deps;
 pub mod deps;
 pub mod http;
+pub mod metrics;
 pub mod names;
 pub mod registry;
 pub mod room;

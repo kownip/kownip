@@ -869,6 +869,7 @@ impl App {
         .await
         {
             Ok(lounges) => {
+                lounges.metrics().register(&registry);
                 scanner.set_lounges(lounges.clone());
                 Arc::new(lounges)
             }

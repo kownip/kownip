@@ -373,7 +373,7 @@ pub enum ClientMsg {
     },
     /// Join the gate again.
     RejoinGate {},
-    /// Drift telemetry (accepted and dropped).
+    /// Drift telemetry.
     Report {
         /// Where.
         position_ms: i64,
@@ -468,12 +468,14 @@ impl ClientMsg {
     }
 
     /// The room command for this frame. `None` for frames the connection
-    /// answers itself (`hello`, `ping`) or drops (`report`).
+    /// answers itself (`hello`, `ping`).
     pub fn into_command(self) -> Option<Command> {
         Some(match self {
-            ClientMsg::Hello { .. } | ClientMsg::Ping { .. } | ClientMsg::Report { .. } => {
-                return None
-            }
+            ClientMsg::Hello { .. } | ClientMsg::Ping { .. } => return None,
+            ClientMsg::Report { position_ms, at } => Command::Report {
+                position_ms,
+                at: Timestamp(at),
+            },
             ClientMsg::Play { seen_rev } => Command::Play { seen_rev },
             ClientMsg::Pause { seen_rev } => Command::Pause {
                 seen_rev,

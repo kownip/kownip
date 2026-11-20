@@ -13,11 +13,11 @@ use tokio_util::task::TaskTracker;
 
 use super::deps::{Clock, Deps};
 use super::room::{
-    Caps, Command, Event, ListEntry, MemberId, MemberView, NextChoice, NextItem, Out, Room,
-    SavedRoom, Snapshot, UserId,
+    Caps, Command, Conn, Event, Gate, ListEntry, MemberId, MemberView, NextChoice, NextItem, Out,
+    Phase, Room, SavedRoom, Snapshot, UserId,
 };
 use super::store::RoomStore;
-use crate::timestamp::Duration;
+use crate::timestamp::{Duration, Timestamp};
 
 /// Events a device may fall behind by before it is dropped (plan 3.10).
 const EVENT_QUEUE: usize = 64;
@@ -343,6 +343,8 @@ struct Actor {
     saved: Fingerprint,
     ended: bool,
     id: String,
+    metrics: Arc<super::metrics::Metrics>,
+    reported_devices: usize,
 }
 
 /// What an actor runs on.
@@ -351,6 +353,7 @@ pub(crate) struct Env {
     pub deps: Arc<dyn Deps>,
     pub clock: Clock,
     pub token: CancellationToken,
+    pub metrics: Arc<super::metrics::Metrics>,
 }
 
 /// Starts the actor for `room` on `tracker`. `ended` is the flag from
@@ -367,6 +370,7 @@ pub(crate) fn spawn(
         deps,
         clock,
         token,
+        metrics,
     } = env;
     let now = clock();
     let saved = room.save(now);
@@ -391,9 +395,14 @@ pub(crate) fn spawn(
         next_gen: 0,
         waiters: HashMap::new(),
         ended: false,
+        metrics: Arc::clone(&metrics),
+        reported_devices: 0,
     };
+    metrics.room_started();
+    let room_id = handle.id.clone();
     tracker.spawn(async move {
         actor.run(ended, token).await;
+        metrics.room_stopped(&room_id);
         on_stop();
     });
     handle
@@ -449,10 +458,30 @@ impl Actor {
                     }
                 }
             }
+            if self.reported_devices != self.conns.len() {
+                self.reported_devices = self.conns.len();
+                self.metrics.set_devices(&self.id, self.reported_devices);
+            }
         }
         if let Err(e) = self.store.delete(&self.id).await {
             tracing::warn!("lounge {}: delete: {e}", self.id);
         }
+    }
+
+    /// Feeds the drift histogram from a `report` of a connected Normal member
+    /// while the room is Playing.
+    fn record_drift(&self, member: &str, position_ms: i64, at: Timestamp) {
+        let Some(m) = self.room.member(member) else {
+            return;
+        };
+        if m.conn != Conn::Connected
+            || m.gate != Gate::Normal
+            || self.room.snapshot().phase != Phase::Playing
+        {
+            return;
+        }
+        self.metrics
+            .observe_drift(position_ms - self.room.position_at(at));
     }
 
     async fn handle_msg(&mut self, msg: Msg) {
@@ -461,6 +490,10 @@ impl Actor {
                 let result = self.connect(req).await;
                 let _ = reply.send(result);
             }
+            Msg::Event(Event::Command {
+                member,
+                command: Command::Report { position_ms, at },
+            }) => self.record_drift(&member, position_ms, at),
             Msg::Event(event) => {
                 if let Some((member, code)) = self.refuse_share(&event).await {
                     if let Some(c) = self.conns.get(&member) {

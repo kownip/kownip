@@ -12,6 +12,7 @@ use tokio_util::task::TaskTracker;
 
 use super::actor::{self, RoomHandle};
 use super::deps::{Clock, Deps};
+use super::metrics::Metrics;
 use super::names;
 use super::room::{Event, ListEntry, Room, RoomInit, SavedMember, Settings, UserId, ROOM_IDLE_END};
 use super::store::{RoomStore, StoreError};
@@ -59,6 +60,7 @@ struct Shared {
     clock: Clock,
     token: CancellationToken,
     tracker: TaskTracker,
+    metrics: Arc<Metrics>,
 }
 
 /// The live rooms.
@@ -122,6 +124,7 @@ impl Registry {
                 clock,
                 token,
                 tracker: TaskTracker::new(),
+                metrics: Arc::new(Metrics::default()),
             }),
         }
     }
@@ -180,6 +183,7 @@ impl Registry {
             deps: self.shared.deps.clone(),
             clock: self.shared.clock.clone(),
             token: self.shared.token.child_token(),
+            metrics: Arc::clone(&self.shared.metrics),
         };
         let handle = actor::spawn(room, ended, env, &self.shared.tracker, move || {
             let mut index = shared.index.lock().expect("lock");
@@ -297,6 +301,11 @@ impl Registry {
             .by_id
             .get(id)
             .cloned()
+    }
+
+    /// The metrics the rooms report to. Call `register` on it to export them.
+    pub fn metrics(&self) -> &Metrics {
+        &self.shared.metrics
     }
 
     /// Every live room, hidden ones included, ordered by id (admin list).

@@ -424,6 +424,13 @@ pub enum Command {
     },
     /// The sender's user leaves the room.
     Leave,
+    /// Drift telemetry. The actor reads it; the room ignores it.
+    Report {
+        /// The sender's position in ms.
+        position_ms: i64,
+        /// The time `position_ms` was measured at.
+        at: Timestamp,
+    },
     /// A joining sender reports it is in sync with the playing room.
     InSync {
         /// The sender's position in ms.
@@ -925,6 +932,7 @@ impl Room {
                         self.share_decision(&member, user_id, allow)
                     }
                     Command::CantPlay { reason } => self.cant_play(now, &member, reason),
+                    Command::Report { .. } => Vec::new(),
                 }
             }
             Event::NextCandidate(candidate) => self.next_candidate(now, candidate),

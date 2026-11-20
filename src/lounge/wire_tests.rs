@@ -2,6 +2,7 @@ use serde_json::{json, Value};
 
 use super::*;
 use crate::lounge::room::{Settings, UpNextView};
+use crate::timestamp::Timestamp;
 
 fn parse(v: Value) -> ClientMsg {
     ClientMsg::parse(&v.to_string()).unwrap_or_else(|e| panic!("{v}: {e}"))
@@ -28,7 +29,10 @@ fn hello_and_ping_have_no_command() {
     assert_eq!(ping.into_command(), None);
     assert_eq!(
         parse(json!({"t":"report","position_ms":1,"at":2})).into_command(),
-        None
+        Some(Command::Report {
+            position_ms: 1,
+            at: Timestamp(2)
+        })
     );
 }
 
