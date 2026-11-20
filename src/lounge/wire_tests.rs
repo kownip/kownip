@@ -208,6 +208,7 @@ fn snapshot() -> Snapshot {
         host: "u1".into(),
         acting_host: None,
         waiting_on: vec![],
+        changed_by: None,
         up_next: None,
     }
 }
@@ -233,6 +234,13 @@ fn room_snapshots_match_the_wire_format() {
     assert_eq!(
         serde_json::to_value(RoomOut::from(&snapshot())).unwrap(),
         room_json()
+    );
+
+    let mut changed = snapshot();
+    changed.changed_by = Some("u1:tv".into());
+    assert_eq!(
+        serde_json::to_value(RoomOut::from(&changed)).unwrap()["changed_by"],
+        "u1:tv"
     );
 
     let mut waiting = snapshot();

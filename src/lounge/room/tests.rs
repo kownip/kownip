@@ -2336,3 +2336,51 @@ fn acting_host_order_keeps_joined_at_after_restore() {
     room.handle(later, Event::Tick);
     assert_eq!(room.snapshot().acting_host.as_deref(), Some("b-dev"));
 }
+
+#[test]
+fn the_snapshot_names_who_changed_playback() {
+    let mut sim = Sim::paused_with(&["a", "b"]);
+    // The settle that ended the first wait was the gate's doing.
+    assert_eq!(sim.snap().changed_by, None);
+
+    // A play by "b" is theirs, even though the gate then passes on its own
+    // (that later change clears the author).
+    sim.cmd(
+        "b",
+        Command::Play {
+            seen_rev: sim.rev(),
+        },
+    );
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("b"));
+    sim.advance(2_000);
+    sim.event(Event::Tick);
+
+    sim.seek("a", 4_000);
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("a"));
+    // The seek opens a gate; both members settle and the gate passes.
+    sim.ready("a");
+    let outs = sim.ready("b");
+    let after = last_snapshot(&outs).expect("a state");
+    assert_eq!(after.changed_by, None, "a gate pass is automatic");
+
+    sim.pause("b");
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("b"));
+    // A rejected command does not claim authorship.
+    let rev = sim.rev();
+    sim.cmd("b", Command::Play { seen_rev: rev - 1 });
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("b"));
+}
+
+#[test]
+fn an_item_end_clears_the_author_and_next_now_sets_it() {
+    let mut sim = Sim::playing_with(&["a"]);
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("a"));
+    sim.advance(DURATION);
+    let outs = sim.event(Event::Tick);
+    assert!(has_out(&outs, |o| matches!(o, Out::NeedNext)));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert_eq!(sim.snap().changed_by, None, "the item ended on its own");
+    sim.candidate(next_item(&[], true));
+    sim.cmd("a", Command::NextNow);
+    assert_eq!(sim.snap().changed_by.as_deref(), Some("a"));
+}

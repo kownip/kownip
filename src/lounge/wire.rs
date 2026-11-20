@@ -91,6 +91,10 @@ pub struct RoomOut {
     pub acting_host: Option<String>,
     /// Members the gate waits for.
     pub waiting_on: Vec<String>,
+    /// The member whose command made the last playback change; absent when
+    /// the room changed on its own.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub changed_by: Option<String>,
     /// The next item.
     #[serde(skip_serializing_if = "Option::is_none")]
     pub up_next: Option<UpNextOut>,
@@ -124,6 +128,7 @@ impl From<&Snapshot> for RoomOut {
             host: s.host.clone(),
             acting_host: s.acting_host.clone(),
             waiting_on: s.waiting_on.clone(),
+            changed_by: s.changed_by.clone(),
             up_next: s.up_next.as_ref().map(|u| UpNextOut {
                 item_id: u.item_id.clone(),
                 at: u.at.map(|t| t.0),

@@ -575,6 +575,9 @@ pub struct Snapshot {
     pub acting_host: Option<MemberId>,
     /// Gate members not yet ready, sorted by id. Empty outside Waiting.
     pub waiting_on: Vec<MemberId>,
+    /// The member whose command made the last playback change; `None` when
+    /// the room changed on its own (gate, stall, item end, up-next switch).
+    pub changed_by: Option<MemberId>,
     /// The next item, once the room knows it.
     pub up_next: Option<UpNextView>,
 }
@@ -673,6 +676,7 @@ pub struct Room {
     created_at: Timestamp,
     members: BTreeMap<MemberId, Member>,
     acting_host: Option<MemberId>,
+    changed_by: Option<MemberId>,
     last_toggle: Option<Toggle>,
     /// When the seek that created the current Waiting was applied.
     last_seek: Option<Timestamp>,
@@ -817,6 +821,7 @@ impl Room {
             created_at: now,
             members: BTreeMap::new(),
             acting_host: None,
+            changed_by: None,
             last_toggle: None,
             last_seek: None,
             pending_prompt: Vec::new(),
@@ -891,7 +896,18 @@ impl Room {
                 if !self.members.contains_key(&member) {
                     return Vec::new();
                 }
-                match command {
+                let author = matches!(
+                    command,
+                    Command::Play { .. }
+                        | Command::Pause { .. }
+                        | Command::Seek { .. }
+                        | Command::NextNow
+                        | Command::CancelNext
+                        | Command::ResumeNow
+                        | Command::WaitFor { .. }
+                );
+                let rev_before = self.rev;
+                let outs = match command {
                     Command::Ready { rev, position_ms } => {
                         self.ready(now, &member, rev, position_ms)
                     }
@@ -942,7 +958,11 @@ impl Room {
                     }
                     Command::CantPlay { reason } => self.cant_play(now, &member, reason),
                     Command::Report { .. } => Vec::new(),
+                };
+                if author && self.rev != rev_before {
+                    self.changed_by = Some(member);
                 }
+                outs
             }
             Event::NextCandidate(candidate) => self.next_candidate(now, candidate),
             Event::Tick => self.tick(now),
@@ -1055,6 +1075,7 @@ impl Room {
             created_at: saved.created_at,
             members,
             acting_host: None,
+            changed_by: None,
             last_toggle: None,
             last_seek: None,
             pending_prompt: Vec::new(),
@@ -1091,6 +1112,7 @@ impl Room {
             host: self.host.clone(),
             acting_host: self.acting_host.clone(),
             waiting_on,
+            changed_by: self.changed_by.clone(),
             up_next: self.up_next.as_ref().map(|u| UpNextView {
                 item_id: u.item.item_id.clone(),
                 at: u.at,
@@ -1357,6 +1379,7 @@ impl Room {
         }
         self.last_seek = None;
         self.waited_for.clear();
+        self.changed_by = None;
         self.bump(true);
     }
 
@@ -1900,6 +1923,7 @@ impl Room {
             };
             self.anchor = now;
             self.last_seek = None;
+            self.changed_by = None;
             self.bump(false);
         }
     }
@@ -1938,6 +1962,7 @@ impl Room {
         self.anchor = now;
         self.last_seek = None;
         self.waited_for.clear();
+        self.changed_by = None;
         self.bump(false);
         vec![Out::NeedNext]
     }
@@ -2055,6 +2080,7 @@ impl Room {
         self.last_seek = None;
         self.last_toggle = None;
         self.waited_for.clear();
+        self.changed_by = None;
         self.bump(false);
     }
 
