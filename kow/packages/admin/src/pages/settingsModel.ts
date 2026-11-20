@@ -9,13 +9,13 @@ export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
 export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
-  { id: 'general', title: 'General', about: 'How KOW looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
-  { id: 'defaults', title: 'General', about: 'How moss reads and organises your libraries.' },
+  { id: 'general', title: 'General', about: 'How kownip looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
+  { id: 'defaults', title: 'General', about: 'How kownip reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
-  { id: 'metadata', title: 'Metadata', about: 'Where moss looks up titles, and the keys it uses. Secrets are never sent to KOW; it only says whether one is configured.' },
-  { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast moss may ask TMDB.' },
-  { id: 'transcoding', title: 'Transcoding', about: 'How moss runs FFmpeg and cuts segments.' },
-  { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of KOW does not yet recognise.' },
+  { id: 'metadata', title: 'Metadata', about: 'Where kownip looks up titles, and the keys it uses. Secrets are never sent to kownip; it only says whether one is configured.' },
+  { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast kownip may ask TMDB.' },
+  { id: 'transcoding', title: 'Transcoding', about: 'How kownip runs FFmpeg and cuts segments.' },
+  { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of kownip does not yet recognise.' },
 ]
 
 const RENAMED: [RegExp, string][] = [
@@ -38,6 +38,13 @@ export function settingsKey(key: string): string {
     if (from.test(name)) return `KOWNIP_${name.replace(from, to)}`
   }
   return `KOWNIP_${name}`
+}
+
+/** The registry name of a setting, shown as its key: `KOWNIP_PLAYBACK_LINK_TTL` is `admin.settings.playback.link_ttl`.
+    The first word is the settings page; the rest keeps its underscores. */
+export function dotKeyOf(key: string): string {
+  const [page, ...rest] = settingsKey(key).replace(/^KOWNIP_/, '').toLowerCase().split('_')
+  return ['admin.settings', page, rest.join('_')].filter(Boolean).join('.')
 }
 
 /** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
@@ -72,7 +79,8 @@ const PAGE_WORD = /^(SERVER_(?!NAME$)|ACCOUNTS_|METADATA_(?=T[MV]DB_)|PLAYBACK_(
 /** Settings whose key does not read well as a sentence. Everything else is made from its key. */
 const LABELS: Record<string, string> = {
   KOWNIP_METADATA_PROVIDER: 'Metadata Server',
-  KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL: 'Library Scan Interval',
+  KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE: 'Library Scan Schedule',
+  KOWNIP_SERVER_TIMEZONE: 'Time Zone',
   KOWNIP_JOBS_WORKERS: 'Background Workers',
   KOWNIP_JOBS_DISK_SLOTS: 'Disk Tasks at Once',
   KOWNIP_JOBS_CPU_SLOTS: 'CPU Tasks at Once',
@@ -86,6 +94,7 @@ const LABELS: Record<string, string> = {
   KOWNIP_TRANSCODE_HWACCEL_DECODE: 'Hardware Decode',
   KOWNIP_TRANSCODE_HWACCEL_MAX_SESSIONS: 'Hardware Sessions',
   KOWNIP_TRANSCODE_HWACCEL_PREFER: 'Prefer',
+  KOWNIP_METADATA_CHANGES_SCHEDULE: 'Metadata Change Check Schedule',
   KOWNIP_METADATA_TMDB_RATE: 'TMDB Requests per Second',
   KOWNIP_METADATA_TMDB_BURST: 'TMDB Burst Size',
   KOWNIP_METADATA_TMDB_TASK_SHARE: 'TMDB Share for Background Lookups (%)',
@@ -154,7 +163,7 @@ export const keyShownFor = (key: string, provider: string): boolean =>
 export function secretState(setting: Pick<ServerSetting, 'set' | 'source'>): { label: string; tone: 'positive' | 'neutral'; title?: string } {
   if (!setting.set) return { label: 'Not set', tone: 'neutral' }
   if (setting.source === 'stored') return { label: 'Configured', tone: 'positive' }
-  return { label: 'Default', tone: 'positive', title: setting.source === 'env' ? 'Set in the environment when moss started' : 'The key that comes with moss' }
+  return { label: 'Default', tone: 'positive', title: setting.source === 'env' ? 'Set in the environment when kownip started' : 'The key that comes with kownip' }
 }
 
 export const draftOf = (setting: ServerSetting) => String(setting.value ?? '')

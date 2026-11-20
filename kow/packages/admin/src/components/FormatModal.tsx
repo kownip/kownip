@@ -347,7 +347,7 @@ function TryRelease({ draft }: { draft: Draft }) {
   return (
     <section className="drawer-section format-try" aria-label="Try a release">
       <h3>Try a release</h3>
-      <p className="drawer-note">Type a release name to see what moss reads from it and whether this format matches.</p>
+      <p className="drawer-note">Type a release name to see what kownip reads from it and whether this format matches.</p>
       <form className="format-try-form" onSubmit={run}>
         <label className="sr" htmlFor={inputId}>Release name</label>
         <TextInput id={inputId} value={name} onChange={(e) => setName(e.target.value)} placeholder="The.Movie.2020.1080p.BluRay.x264-GRP" autoComplete="off" spellCheck={false} />

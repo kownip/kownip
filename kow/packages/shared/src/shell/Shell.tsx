@@ -582,7 +582,7 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
       <header className={`topbar${props.barClassName ? ` ${props.barClassName}` : ''}`} data-material="bar">
         <a className="brand" href={props.brandHref} aria-label={props.brandLabel}>
           <KowMark />
-          <span className="wm">KOW</span>
+          <span className="wm">kownip</span>
         </a>
         {props.middle}
         <div className="h-actions">

@@ -178,28 +178,28 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
       case 'library_busy':
         return 'A job is running for this library. Cancel it before removing the library.'
       case 'invalid_name':
-        return 'moss refused that name. Keep it under 200 characters.'
+        return 'kownip refused that name. Keep it under 200 characters.'
       case 'invalid_scan_interval':
         return 'That scan interval is not valid.'
       case 'not_found':
         return op === 'delete'
           ? 'That library no longer exists.'
           : op === 'title'
-            ? 'moss has no stored record for that title.'
+            ? 'kownip has no stored record for that title.'
             : op === 'retry'
-              ? 'That task is gone. moss deletes a task once it succeeds.'
-              : 'moss could not find that library or job.'
+              ? 'That task is gone. kownip deletes a task once it succeeds.'
+              : 'kownip could not find that library or job.'
       case 'files_not_writable':
         return "Kownip can't delete files in that folder. Remove the library without deleting its files."
       case 'unsafe_root':
         return 'That folder is too broad to delete files from. Remove the library without deleting its files.'
       case 'shutting_down':
-        return 'moss is shutting down. Try again once it is back.'
+        return 'kownip is shutting down. Try again once it is back.'
       default:
-        return `moss refused the request (${error.code}).`
+        return `kownip refused the request (${error.code}).`
     }
   }
-  return "Couldn't reach moss. Is it running?"
+  return "Couldn't reach kownip. Is it running?"
 }
 
 /** Libraries and jobs change with every mutation; the per-library latest scan changes with most. */

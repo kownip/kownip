@@ -3,7 +3,8 @@ import { ApiError, Preview, Checkbox, Segmented } from '@kow/shared'
 import { scanLibrary, type Library, type LibraryImportPreview, type LibraryImportResults } from '../api/client'
 import { useCreateLibrary, useDetectFolder, useImportLibraries } from '../api/hooks'
 import { FolderPicker } from './FolderPicker'
-import { INTERVAL_OPTIONS } from './librariesModel'
+import { describeSchedule } from './scheduleModel'
+import { ScheduleInput } from '../components/ScheduleInput'
 import {
   DEFAULT_OPTIONS,
   foundText,
@@ -106,7 +107,8 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
   const [kind, setKind] = useState<Kind>('movies')
   const [edits, setEdits] = useState<Record<string, RowEdit>>({})
   const [options, setOptions] = useState<ImportOptions>(DEFAULT_OPTIONS)
-  const [scanIntervalS, setScanIntervalS] = useState(21600)
+  const [scanSchedule, setScanSchedule] = useState('6h')
+  const [scheduleOk, setScheduleOk] = useState(true)
   const [scanAfter, setScanAfter] = useState(true)
   const [advanced, setAdvanced] = useState(false)
   const [formError, setFormError] = useState<string>()
@@ -142,6 +144,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
       if (!trimmed) return 'Give the library a name.'
       if (trimmed.length > 200) return 'Keep the name under 200 characters.'
     }
+    if (id === 'options' && !scheduleOk) return 'Fix the scan schedule first.'
     if (id === 'libraries' && chosen.length === 0) return 'Choose at least one folder to add.'
     return undefined
   }
@@ -209,7 +212,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
       }
     }
     if (mode === 'multi') {
-      doImport.mutate(importRequest(rows, options, scanIntervalS), {
+      doImport.mutate(importRequest(rows, options, scanSchedule), {
         onSuccess: async (res) => {
           const created = res.results.filter((r) => r.status === 'created')
           if (scanAfter) await Promise.allSettled(created.flatMap((r) => (r.library ? [scanLibrary(r.library.id)] : [])))
@@ -219,7 +222,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
       })
       return
     }
-    create.mutate({ name: name.trim(), kind, root_path: folder, scan_interval_s: scanIntervalS }, { onSuccess: onCreated })
+    create.mutate({ name: name.trim(), kind, root_path: folder, scan_schedule: scanSchedule }, { onSuccess: onCreated })
   }
 
   const rowEdit = (path: string, change: RowEdit) => setEdits((m) => ({ ...m, [path]: { ...m[path], ...change } }))
@@ -236,7 +239,7 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
     details: name.trim() ? `${name.trim()} · ${kindWord(kind)}` : undefined,
     libraries: rows.length ? `${chosen.length} of ${rows.length} folders` : undefined,
     access: reached > steps.indexOf('access') ? 'Everyone' : undefined,
-    options: INTERVAL_OPTIONS.find(([seconds]) => seconds === scanIntervalS)?.[1],
+    options: describeSchedule(scanSchedule),
   }
 
   if (results) {
@@ -510,15 +513,16 @@ export function CreateLibraryWizard({ onClose, onCreated, onImported }: CreateLi
                 </div>
                 {!advanced ? (
                   <>
-                    <label className="wiz-field">
-                      <span>Scan interval</span>
-                      <select value={scanIntervalS} onChange={(e) => { setScanIntervalS(Number(e.target.value)); edit() }}>
-                        {INTERVAL_OPTIONS.map(([seconds, label]) => (
-                          <option key={seconds} value={seconds}>{label}</option>
-                        ))}
-                      </select>
+                    <div className="wiz-field">
+                      <span>Scan schedule</span>
+                      <ScheduleInput
+                        label="Scan schedule"
+                        allowManual
+                        value={scanSchedule}
+                        onChange={(text, valid) => { setScanSchedule(text); setScheduleOk(valid); edit() }}
+                      />
                       <span className="field-hint">How often Kownip looks for new files. Manual means only when you start a scan.</span>
-                    </label>
+                    </div>
                     {mode === 'multi' && (
                       <Checkbox label="Scan each new library right away" checked={scanAfter} onChange={(e) => setScanAfter(e.target.checked)} />
                     )}

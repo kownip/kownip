@@ -290,9 +290,9 @@ export function refusalFor(error: unknown): Problem {
     }
     if (error.code === 'unknown_format') return { field: 'scores', text: 'A format with a score no longer exists. Close the editor and open it again.' }
     if (error.code === 'invalid_size_limits') return { text: error.message }
-    return { text: `moss refused the change (${error.code}).` }
+    return { text: `kownip refused the change (${error.code}).` }
   }
-  return { text: "Couldn't reach moss. Is it running?" }
+  return { text: "Couldn't reach kownip. Is it running?" }
 }
 
 /** A short plain description of what the profile does, shown under the editor. */

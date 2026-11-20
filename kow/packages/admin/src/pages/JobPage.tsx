@@ -10,7 +10,7 @@ import type { LogTarget } from '../api/logStream'
 import { Dash, JobPill } from './LibraryStatus'
 import { Progress } from '../components/JobProgress'
 import { duration, hms, isMetadataResult, isScanResult, when } from './librariesModel'
-import { KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStart, formatElapsed, jobTitle, type JobRow } from './jobsModel'
+import { KIND_WORD, PRIORITY_LABEL, elapsedSeconds, jobStart, formatElapsed, jobTarget, jobTitle, type JobRow } from './jobsModel'
 import './pages.css'
 import '../components/ListPage.css'
 import './Libraries.css'
@@ -118,7 +118,7 @@ function Log({ jobId, running }: { jobId: string; running: boolean }) {
   const dropped = logs.data?.dropped ?? 0
   return (
     <>
-      {dropped > 0 && <p className="drawer-note">{num(dropped)} older lines fell out of moss's log for this job.</p>}
+      {dropped > 0 && <p className="drawer-note">{num(dropped)} older lines fell out of kownip's log for this job.</p>}
       <ol
         ref={list}
         className="job-log"
@@ -192,14 +192,14 @@ export function JobPage() {
       {failed && (
         <div className="banner" role="alert">
           <ErrorIcon />
-          <span>Couldn't load this job. Is moss running?</span>
+          <span>Couldn't load this job. Is kownip running?</span>
           <button className="btn" type="button" onClick={() => void jobQ.refetch()}>Retry</button>
         </div>
       )}
 
       {notFound ? (
         <p className="empty">
-          <span>There is no job with this id. moss prunes finished jobs after a while.</span>
+          <span>There is no job with this id. kownip prunes finished jobs after a while.</span>
           <Link className="btn" to="/jobs">Back to jobs</Link>
         </p>
       ) : loading && !failed ? (
@@ -211,11 +211,11 @@ export function JobPage() {
               <div><dt>State</dt><dd><JobPill job={job} /></dd></div>
               <div><dt>Kind</dt><dd>{KIND_WORD[job.kind]}</dd></div>
               <div><dt>Priority</dt><dd>{PRIORITY_LABEL[job.priority] ?? job.priority}</dd></div>
-              <div><dt>Created by</dt><dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? 'moss'}</dd></div>
+              <div><dt>Created by</dt><dd className={job.created_by ? 'mono' : undefined}>{job.created_by ?? 'kownip'}</dd></div>
               <div><dt>Created</dt><dd>{when(job.created_at, now)}</dd></div>
               <div>
                 <dt>Library</dt>
-                <dd>{library ? <AppLink to={libraryPath(library.id)}>{library.name}</AppLink> : job.kind === 'reindex' ? 'All libraries' : 'Removed library'}</dd>
+                <dd>{library ? <AppLink to={libraryPath(library.id)}>{library.name}</AppLink> : job.kind === 'reindex' ? 'All libraries' : jobTarget(job, undefined)}</dd>
               </div>
               {library && <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>}
               <div><dt>{job.started_at ? 'Started' : 'Queued'}</dt><dd>{when(jobStart(job), now)}</dd></div>
@@ -287,14 +287,14 @@ export function JobPage() {
             <PageSection title="Progress">
               {job.progress
                 ? <Progress job={job} library={library?.name ?? 'Library'} />
-                : <p className="drawer-note">No progress reported yet. moss reports it as the job runs.</p>}
+                : <p className="drawer-note">No progress reported yet. kownip reports it as the job runs.</p>}
             </PageSection>
           )}
 
           <PageSection title="Result">
             {!job.result ? (
               <p className="drawer-note">
-                {running ? 'No result yet. moss reports it when the job ends.' : 'This job reported no result.'}
+                {running ? 'No result yet. kownip reports it when the job ends.' : 'This job reported no result.'}
               </p>
             ) : isScanResult(job.result) ? (
               <div className="stats">

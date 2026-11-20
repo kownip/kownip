@@ -798,7 +798,7 @@ export function TopBar() {
   const navigate = useNavigate()
   return (
     <Bar>
-      <a className="hm-brand" href="#/" aria-label="KOW home"><KowMark /><span className="wm">KOW</span></a>
+      <a className="hm-brand" href="#/" aria-label="kownip home"><KowMark /><span className="wm">kownip</span></a>
       <TopNav />
       <div className="hm-tools">
         <WatchPartyButton />

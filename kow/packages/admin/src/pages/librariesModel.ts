@@ -28,6 +28,14 @@ export const INTERVAL_OPTIONS: [number, string][] = [
   [86400, '24 h'],
 ]
 
+/** The schedule text of a library: its `scan_schedule`, or the interval as a duration for a moss that predates it. */
+export function scheduleOf(lib: Pick<Library, 'scan_interval_s' | 'scan_schedule'>): string {
+  if (lib.scan_schedule) return lib.scan_schedule
+  const n = lib.scan_interval_s
+  if (n <= 0) return 'manual'
+  return n % 3600 === 0 ? `${n / 3600}h` : n % 60 === 0 ? `${n / 60}m` : `${n}s`
+}
+
 /** Scan interval from seconds. 0 means manual only (API.md). */
 export function formatInterval(seconds: number): string {
   if (seconds <= 0) return 'Manual'

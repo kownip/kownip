@@ -1,6 +1,6 @@
-# KOW
+# kownip
 
-**K**ownip **O**perations **W**ebportal. A web app for managing the moss media
+The kownip web app. It manages the kownip media
 server and its server-side data (library, formats, metadata), in the style of
 sonarr, radarr and seerr. It is one web app served at `/app/`: the viewing screens
 (browse, title detail, player) and, under `/app/#/admin/`, the admin portal for the
@@ -9,7 +9,7 @@ opens an admin route.
 
 ## Status
 
-Early. The admin portal has an app shell, a typed moss API client, and the Dashboard,
+Early. The admin portal has an app shell, a typed kownip API client, and the Dashboard,
 Libraries (with library items), Jobs (with job detail), Settings, Users and API docs pages.
 Inspector, Policy, Acquisition and Logs are placeholders. The client has sign-in, Home, library and
 title pages, search, preferences and the player. Open work: `TODO.md` and `docs/backlog.md`.
@@ -39,7 +39,7 @@ All from the repo root. Lint is `npm run lint`; regenerate API types with `npm r
 - `apps/app/`: the web app, served at `/app/`; it mounts the admin portal at `/app/#/admin/`
 - `packages/admin/`: the admin portal, loaded by the app as a separate chunk
 - `packages/shared/`: components, tokens, styles and sign-in shared by the app and the portal
-- `api/`: the pinned moss OpenAPI spec
+- `api/`: the pinned kownip OpenAPI spec
 - `design/`: approved prototypes
 
 ## Contributing
@@ -57,7 +57,7 @@ it, so Claude Code picks up the same rules.
 
 Supported non-Safari browsers, including Chrome and Firefox, use HLS.js through
 Media Source Extensions. Safari and iOS browsers keep native HLS; browsers without HLS.js
-support also use the native path. Codec capabilities sent to moss are probed
+support also use the native path. Codec capabilities sent to the server are probed
 against the selected transport (MP4/MSE for HLS.js, native HLS otherwise).
 Non-HLS demo clips play directly in the video element. Subtitle documents are
-still drawn by Kow with the viewer's Preferences styles.
+still drawn by kownip with the viewer's Preferences styles.

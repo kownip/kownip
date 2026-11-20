@@ -74,8 +74,18 @@ export const FILTER_GROUPS: JobFilter[][] = [
 export const matchesFilter = (job: Job, filter: JobFilter) =>
   filter === 'all' || job.kind === filter || jobStateKey(job.state) === filter
 
-export const jobTitle = (row: JobRow) =>
-  `${KIND_WORD[row.job.kind]} · ${row.library?.name ?? 'Removed library'}`
+/** A provider job (`changes:tmdb`) is keyed by the provider, not a library. */
+export const providerOf = (job: Job): string | undefined =>
+  job.key.startsWith('changes:') ? job.key.slice('changes:'.length) : undefined
+
+/** What a job runs on: its library, "TMDB changes" for a provider job, else a removed library. */
+export function jobTarget(job: Job, library: Library | undefined): string {
+  if (library) return library.name
+  const provider = providerOf(job)
+  return provider ? `${provider.toUpperCase()} changes` : 'Removed library'
+}
+
+export const jobTitle = (row: JobRow) => `${KIND_WORD[row.job.kind]} · ${jobTarget(row.job, row.library)}`
 
 /** When a job started; a queued job has not, so it shows when it was queued. */
 export const jobStart = (job: Job): string => job.started_at ?? job.created_at

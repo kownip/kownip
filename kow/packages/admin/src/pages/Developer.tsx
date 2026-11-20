@@ -24,7 +24,7 @@ function Row({ name, desc, meta, children }: { name: string; desc: string; meta?
 function ApiRows() {
   return (
     <Row name="OpenAPI specification" desc="Download the spec to generate a client or import it into another tool." meta="GET /openapi.yaml · /openapi.json">
-      <span className="dev-needs">Needs moss <code>/openapi.yaml</code></span>
+      <span className="dev-needs">Needs kownip <code>/openapi.yaml</code></span>
       <button type="button" className="btn" disabled><DownloadIcon /> YAML</button>
       <button type="button" className="btn" disabled><DownloadIcon /> JSON</button>
       <button type="button" className="btn text" disabled>Copy link</button>
@@ -45,7 +45,7 @@ function DiagnosticsRows() {
   const value = String(setting?.value ?? setting?.default ?? 'info')
   return (
     <Row name="Log level" desc="How much moss writes to its log. Debug is detailed and noisy; go back to Info when you are done.">
-      {setting && !setting.writable && <span className="dev-needs">moss does not allow changing this here.</span>}
+      {setting && !setting.writable && <span className="dev-needs">kownip does not allow changing this here.</span>}
       {error && <span className="dev-error" role="alert">{error}</span>}
       <Segmented
         label="Log level"
@@ -54,7 +54,7 @@ function DiagnosticsRows() {
         disabled={!setting?.writable || patch.isPending}
         onChange={(label) => {
           setError(undefined)
-          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: () => setError('moss refused the change.') })
+          patch.mutate({ [LOG_KEY]: label.toLowerCase() }, { onError: () => setError('kownip refused the change.') })
         }}
       />
     </Row>
@@ -62,7 +62,7 @@ function DiagnosticsRows() {
 }
 
 const SECTIONS = [
-  { id: 'api', title: 'API', about: 'moss serves its own API reference, so it always matches the version that is running.', rows: <ApiRows /> },
+  { id: 'api', title: 'API', about: 'kownip serves its own API reference, so it always matches the version that is running.', rows: <ApiRows /> },
   { id: 'diagnostics', title: 'Diagnostics', about: 'Help for finding out what went wrong.', rows: <DiagnosticsRows /> },
 ]
 

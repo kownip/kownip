@@ -5,7 +5,7 @@ import { type ActivityEvent, type Dashboard as DashboardData, type Job, type Lib
 import { useDashboard } from '../api/hooks'
 import { ProgressBar } from '../components/ProgressBar'
 import { Rows } from '../components/Rows'
-import { jobStateKey, jobStateLabel, KIND_WORD, progressView } from './jobsModel'
+import { jobStateKey, jobStateLabel, jobTarget, KIND_WORD, progressView } from './jobsModel'
 import { formatBytes } from './librariesModel'
 import './pages.css'
 import './Dashboard.css'
@@ -58,8 +58,7 @@ function progressOf(job: Job) {
 function jobName(job: Job, libraries: Library[] | undefined): string {
   if (job.kind === 'reindex') return KIND_WORD.reindex // runs on the whole server, not a library
   if (!libraries) return `${KIND_WORD[job.kind]} · ${job.key}`
-  const name = libraries.find((l) => l.id === job.key)?.name ?? 'Removed library'
-  return `${KIND_WORD[job.kind]} · ${name}`
+  return `${KIND_WORD[job.kind]} · ${jobTarget(job, libraries.find((l) => l.id === job.key))}`
 }
 
 function pillClass(state: Job['state']): string {
@@ -291,7 +290,7 @@ function jobSummary(job: Job): string {
 }
 
 function Activity({ items, dropped }: { items: ActivityEvent[]; dropped: number }) {
-  if (items.length === 0) return <p className="dash-calm">No activity since moss last started.</p>
+  if (items.length === 0) return <p className="dash-calm">No activity since kownip last started.</p>
   const hidden = items.length - ACTIVITY_ROWS
   return (
     <>
@@ -318,12 +317,12 @@ const WAITING: { name: string; section: string }[] = [
 function NotAvailable() {
   return (
     <Surface as="section" variant="pending" className="dash-na" aria-labelledby="dash-na-title">
-      <h2 id="dash-na-title" className="dash-heading">Not available from moss yet</h2>
+      <h2 id="dash-na-title" className="dash-heading">Not available from kownip yet</h2>
       <Rows>
         {WAITING.map((w) => (
           <li key={w.name}>
             <span>{w.name}</span>
-            <span className="dash-muted">MOSS-REQUESTS.md, section {w.section}</span>
+            <span className="dash-muted">Not available yet</span>
           </li>
         ))}
       </Rows>
@@ -333,7 +332,7 @@ function NotAvailable() {
 
 function Resources({ data }: { data: NonNullable<DashboardData['resources']> }) {
   const { memory, data_dir: disk } = data
-  if (!memory && !disk) return <p className="dash-calm">Moss sent no figures.</p>
+  if (!memory && !disk) return <p className="dash-calm">The server sent no figures.</p>
   return (
     <dl className="dash-figures">
       {memory && (
@@ -463,7 +462,7 @@ export function Dashboard() {
             </span>
             <dl className="dash-facts">
               <div>
-                <dt>Moss</dt>
+                <dt>Server</dt>
                 <dd>{data.server.version}</dd>
               </div>
               <div>

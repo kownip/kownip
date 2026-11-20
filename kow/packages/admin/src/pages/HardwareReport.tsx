@@ -44,9 +44,9 @@ export function HardwareReport({ watching }: { watching: boolean }) {
 
   let note: string | undefined
   if (q.isPending) note = 'Checking this machine…'
-  else if (q.isError || !body) note = "Couldn't read the encoder report from moss."
+  else if (q.isError || !body) note = "Couldn't read the encoder report from kownip."
   else if (!body.enabled) note = 'Transcoding is off, so there is nothing to probe.'
-  else if (body.backends.length === 0) note = 'Probing this machine. This takes a few seconds after moss starts.'
+  else if (body.backends.length === 0) note = 'Probing this machine. This takes a few seconds after kownip starts.'
 
   const found = usableBackends(body?.backends)
   return (

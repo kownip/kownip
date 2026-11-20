@@ -311,14 +311,14 @@ export function ApiDocs({ spec = openapiDoc }: { spec?: OpenApiDoc }) {
 
       <div className="api-head">
         <div className="api-head-line">
-          <span className="api-head-name">{spec.info?.title ?? 'moss API'}</span>
+          <span className="api-head-name">{spec.info?.title ?? 'kownip API'}</span>
           {spec.info?.version && <span className="api-head-version">v{spec.info.version}</span>}
           {servers.map((server) => (
             <code key={server.url} className="api-head-server">{server.url}</code>
           ))}
         </div>
         <p className="api-head-note">
-          The pinned moss contract (<code>api/moss-openapi.yaml</code>, see <code>api/PIN.md</code>).
+          The pinned kownip contract (<code>api/moss-openapi.yaml</code>, see <code>api/PIN.md</code>).
           Regenerate this page's data with <code>npm run gen:docs</code>.
         </p>
       </div>

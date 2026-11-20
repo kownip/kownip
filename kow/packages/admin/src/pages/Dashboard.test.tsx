@@ -183,8 +183,8 @@ test('totals are four figures and the rest of moss waits in one dashed panel', a
   expect(within(tile('Not probed')).getByText('0')).toBeInTheDocument()
   expect(within(tile('Not matched')).getByText('0')).toBeInTheDocument()
   expect(within(tile('Running jobs')).getByText('0')).toBeInTheDocument()
-  const na = region('Not available from moss yet')
-  expect(within(na).getByText('Server load (CPU and bandwidth)').closest('li')).toHaveTextContent('MOSS-REQUESTS.md, section 9')
+  const na = region('Not available from kownip yet')
+  expect(within(na).getByText('Server load (CPU and bandwidth)').closest('li')).toHaveTextContent('Not available yet')
   // sections moss did not send leave no panel behind
   expect(screen.queryByRole('region', { name: 'Playing now' })).not.toBeInTheDocument()
   expect(screen.queryByRole('region', { name: 'Resources' })).not.toBeInTheDocument()

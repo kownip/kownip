@@ -35,4 +35,4 @@ export function useToast(): ShowToast {
 }
 
 /** The text a mock action shows. Nothing is sent to moss. */
-export const mockMessage = (action: string) => `${action}: mock action in this prototype, nothing was sent to moss.`
+export const mockMessage = (action: string) => `${action}: mock action in this prototype, nothing was sent to kownip.`

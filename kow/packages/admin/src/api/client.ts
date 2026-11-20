@@ -1,10 +1,12 @@
 import { ApiError, request, type components, type paths } from '@kow/shared'
 
-export type Library = components['schemas']['Library']
-export type LibraryCreate = components['schemas']['LibraryCreate']
-export type LibraryPatch = components['schemas']['LibraryPatch']
+/* `scan_schedule` is in moss's spec (a duration, a cron line, an alias or `manual`) but not yet in the pinned copy.
+   Drop these extensions when the pin moves. */
+export type Library = components['schemas']['Library'] & { scan_schedule?: string }
+export type LibraryCreate = components['schemas']['LibraryCreate'] & { scan_schedule?: string }
+export type LibraryPatch = components['schemas']['LibraryPatch'] & { scan_schedule?: string }
 export type DirectoryListing = components['schemas']['DirectoryListing']
-export type LibraryImport = components['schemas']['LibraryImport']
+export type LibraryImport = components['schemas']['LibraryImport'] & { scan_schedule?: string }
 export type LibraryImportPreview = components['schemas']['LibraryImportPreview']
 export type LibraryImportCandidate = LibraryImportPreview['items'][number]
 export type LibraryImportResults = components['schemas']['LibraryImportResult']
@@ -60,7 +62,7 @@ export type LibraryCounts = NonNullable<Dashboard['library_counts']>[number]
 /* Server settings (`getConfig` and `patchConfig` in moss 0.16). The pinned spec predates them, so the
    shapes are written out here from moss's api/openapi.yaml. Replace these with the generated types
    when the pin moves; that move also renames the job states and makes some job fields optional. */
-export type SettingType = 'integer' | 'string' | 'duration' | 'enum' | 'path' | 'secret'
+export type SettingType = 'integer' | 'string' | 'duration' | 'schedule' | 'enum' | 'path' | 'secret'
 export type SettingValue = number | string
 export interface ServerSetting {
   key: string
@@ -213,3 +215,12 @@ export const deleteCustomFormat = (id: string) =>
   request<undefined>(`${FORMATS}/${encodeURIComponent(id)}`, { method: 'DELETE' })
 export const testCustomFormats = (input: CustomFormatTestInput) =>
   request<CustomFormatTest>('/api/v1/admin/custom-format-tests', { method: 'POST', body: input })
+
+/* The schedule check (moss `POST /api/v1/admin/schedules/check`). The pinned spec predates it; replace with the
+   generated types when the pin moves. A bad schedule is a 400 whose message says what is wrong. */
+export function checkSchedule(schedule: string, allowManual: boolean) {
+  return request<import('../pages/scheduleModel').ScheduleCheck>('/api/v1/admin/schedules/check', {
+    method: 'POST',
+    body: { schedule, allow_manual: allowManual },
+  })
+}

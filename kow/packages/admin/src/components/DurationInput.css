@@ -1,0 +1,6 @@
+:where(html[data-app="admin"]) {
+/* A number and a unit side by side. */
+.duration-input { display: inline-flex; align-items: center; gap: 8px; min-width: 0; }
+.duration-input .kow-input { width: 88px; text-align: right; }
+.duration-input .kow-select { width: 120px; }
+}

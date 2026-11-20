@@ -44,9 +44,9 @@ export const finalName = (row: Row, options: ImportOptions) =>
   `${options.prefix}${row.name.trim()}${options.suffix}`.trim()
 
 /** The request for the selected rows. A row with an empty name is left to moss to refuse, so the admin sees why. */
-export function importRequest(rows: Row[], options: ImportOptions, scanIntervalS: number): LibraryImport {
+export function importRequest(rows: Row[], options: ImportOptions, scanSchedule: string): LibraryImport {
   return {
-    scan_interval_s: scanIntervalS,
+    scan_schedule: scanSchedule,
     items: rows
       .filter((r) => r.selected)
       .map((r) => ({ name: finalName(r, options), kind: r.kind, root_path: r.candidate.root_path })),

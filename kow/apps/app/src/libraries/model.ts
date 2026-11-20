@@ -32,7 +32,7 @@ export const serverOf = () => LOCAL
 export function useServers(): Server[] {
   const info = useQuery({ queryKey: ['server-info'], queryFn: () => request<components['schemas']['ServerInfo']>('/api/v1/server'), staleTime: 300_000 })
   const host = new URL(getConfig().apiBase || '/', window.location.href).host
-  return [{ id: LOCAL, name: info.data?.name || 'moss', host, version: info.data?.version, online: true }]
+  return [{ id: LOCAL, name: info.data?.name || 'kownip', host, version: info.data?.version, online: true }]
 }
 
 /** Library ids pinned to Browse, kept in this browser. moss has no key for them yet (`MOSS-REQUESTS.md`). */

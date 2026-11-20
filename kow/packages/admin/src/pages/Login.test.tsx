@@ -161,7 +161,7 @@ const fillSetup = async (over: Partial<Record<string, string>> = {}) => {
 test('a server with no accounts sends the login page to setup', async () => {
   moss({ 'GET /api/v1/auth/me': unauthenticated, 'GET /api/v1/auth/setup': setupNeeded })
   renderAt('/login')
-  expect(await screen.findByRole('heading', { name: 'Set up KOW' })).toBeInTheDocument()
+  expect(await screen.findByRole('heading', { name: 'Set up kownip' })).toBeInTheDocument()
 })
 
 test('setup is closed once an account exists', async () => {

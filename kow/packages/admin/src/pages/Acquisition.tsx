@@ -57,7 +57,7 @@ export function Acquisition() {
       for (const quality of customized) await resetLimits.mutateAsync(quality.key)
       toast('Reset every size to its default.')
     } catch {
-      toast("Couldn't reset every size. Is moss running?")
+      toast("Couldn't reset every size. Is kownip running?")
     }
     setResettingAll(false)
   }
@@ -67,7 +67,7 @@ export function Acquisition() {
   const retry = () => { void qualitiesQ.refetch(); void profilesQ.refetch() }
 
   const lead = area === 'profiles'
-    ? 'A profile says which qualities moss accepts and when a better file replaces the one you have.'
+    ? 'A profile says which qualities kownip accepts and when a better file replaces the one you have.'
     : area === 'formats'
       ? 'A custom format tests a release name, its size and its other facts. A profile gives each format a score.'
       : 'Size limits reject a release that is too small or too large for its quality.'
@@ -92,7 +92,7 @@ export function Acquisition() {
         <Surface variant="panel" aria-label="Acquisition">
           <div className="err" role="alert">
             <ErrorIcon />
-            <span>Couldn't load quality profiles. Is moss running?</span>
+            <span>Couldn't load quality profiles. Is kownip running?</span>
             <button className="btn text" type="button" onClick={retry}>Retry</button>
           </div>
         </Surface>
@@ -205,7 +205,7 @@ export function Acquisition() {
                   ))}
                 </ul>
               </Surface>
-              <p className="acq-sizes-help">Each limit is for one minute. moss multiplies it by the runtime of the film or episode.</p>
+              <p className="acq-sizes-help">Each limit is for one minute. kownip multiplies it by the runtime of the film or episode.</p>
               <p className="acq-sizes-help acq-not-built" role="note">
                 <span className="acq-soon">Not built yet</span> A title is the name of the quality in file names. File naming is not built yet, so a title has no effect.
               </p>

@@ -35,7 +35,7 @@ beforeEach(() => {
     setting({ key: 'KOWNIP_PLAYBACK_AUDIO_DEFAULT_LANGUAGE', type: 'string', value: 'none' }),
     setting({ key: 'KOWNIP_PLAYBACK_SUBTITLE_DEFAULT_LANGUAGE', type: 'string', value: 'none' }),
     setting({ key: 'KOWNIP_PLAYBACK_RESUME_MAX_PERCENT', value: 90 }),
-    setting({ key: 'KOWNIP_LIBRARIES_DEFAULT_SCAN_INTERVAL', type: 'string', value: 'manual', advanced: false }),
+    setting({ key: 'KOWNIP_LIBRARIES_DEFAULT_SCAN_SCHEDULE', type: 'string', value: 'manual', advanced: false }),
     setting({ key: 'KOWNIP_SEARCH_ONLINE_FOR_USERS', type: 'enum', value: 'false', options: ['false', 'true'], advanced: false }),
     setting({ key: 'KOWNIP_ACCOUNTS_COOKIE_SECURE', type: 'string', value: 'true', writable: false }),
   ]
@@ -81,6 +81,15 @@ test('with Advanced off only basic rows and their tabs show', async () => {
   expect(tabs.map((t) => t.textContent)).toEqual(['General'])
   expect(screen.getByRole('switch', { name: 'Advanced' }).getAttribute('aria-checked')).toBe('false')
   expect(screen.queryByRole('tab', { name: 'Playback' })).toBeNull()
+})
+
+test('the dotted key shows only while Advanced is on', async () => {
+  mount(() => json({ items }), '/playback')
+  await screen.findAllByRole('tab')
+  expect(screen.queryByText('admin.settings.transcode.max_streams')).toBeNull()
+  expect(screen.queryByText('KOWNIP_TRANSCODE_MAX_STREAMS')).toBeNull()
+  fireEvent.click(screen.getByRole('switch', { name: 'Advanced' }))
+  expect(await screen.findByText('admin.settings.playback.link_ttl')).toBeTruthy()
 })
 
 test('turning Advanced on shows every tab and marks advanced rows', async () => {
@@ -171,7 +180,7 @@ test('a valid change is sent alone, then shown as saved with a reset', async () 
   fireEvent.blur(input)
   await waitFor(() => expect(patched).toEqual({ KOWNIP_JOBS_WORKERS: 4 }))
   expect(await screen.findByText('Saved')).toBeTruthy()
-  expect(screen.queryByText('Set in KOW')).toBeNull()
+  expect(screen.queryByText('Set in kownip')).toBeNull()
   fireEvent.click(screen.getByRole('button', { name: 'Reset Background Workers' }))
   await waitFor(() => expect(patched).toEqual({ KOWNIP_JOBS_WORKERS: null }))
 })
@@ -241,7 +250,7 @@ test('a loopback refusal explains where to change settings', async () => {
 
 test('a failed load offers a retry', async () => {
   mount(() => json({ error: { code: 'x', message: 'x' } }, 500))
-  expect(await screen.findByText("Couldn't load settings. Is moss running?")).toBeTruthy()
+  expect(await screen.findByText("Couldn't load settings. Is kownip running?")).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeTruthy()
 })
 
@@ -573,7 +582,7 @@ test('the Library settings view has the General and Metadata tabs only, under th
   expect(screen.getByRole('heading', { name: 'Library' })).toBeTruthy()
   // the title row's Settings button is pressed here, and is the way back
   expect(screen.getByRole('button', { name: 'Settings' }).getAttribute('aria-pressed')).toBe('true')
-  expect(screen.getByText('Library Scan Interval')).toBeTruthy()
+  expect(screen.getByText('Library Scan Schedule')).toBeTruthy()
   fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
   expect(screen.getByRole('heading', { name: 'Search' })).toBeTruthy()
   expect(screen.getByText('Search Online for Users')).toBeTruthy()
@@ -583,7 +592,7 @@ test('the Library settings view has the General and Metadata tabs only, under th
   expect(screen.queryByText('Background Workers')).toBeNull()
 })
 
-test.each([['libraries', 'General', 'Library Scan Interval'], ['metadata', 'Metadata', 'Metadata Language']])(
+test.each([['libraries', 'General', 'Library Scan Schedule'], ['metadata', 'Metadata', 'Metadata Language']])(
   'an old /settings?area=%s link lands on the Library settings %s tab',
   async (area, tab, row) => {
     localStorage.setItem('kow.settings.advanced', '1')

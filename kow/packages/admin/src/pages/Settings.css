@@ -27,6 +27,7 @@
 
 .settings-page .set-control { position: relative; display: flex; align-items: center; justify-content: flex-end; gap: 10px; min-width: 0; }
 .settings-page .set-control .kow-input { width: 168px; text-align: right; }
+.settings-page .set-control .duration-input .kow-input { width: 88px; }
 .settings-page .set-readonly { max-width: 280px; color: var(--muted); font-family: var(--mono); font-size: var(--fs-sm); overflow-wrap: anywhere; text-align: right; }
 /* A key field: the pill and its button, or the password field with Save and Cancel. */
 .settings-page .set-secret { display: flex; align-items: center; justify-content: flex-end; gap: 8px; min-width: 0; }
@@ -93,6 +94,7 @@
   .settings-page .set-row { grid-template-columns: minmax(0, 1fr); gap: 12px; padding: 16px 16px; }
   .settings-page .set-control { justify-content: flex-start; flex-wrap: wrap; }
   .settings-page .set-control .kow-input { flex: 1 1 140px; width: auto; text-align: left; }
+  .settings-page .set-control .duration-input .kow-input { flex: 0 0 88px; }
   .settings-page .set-readonly { text-align: left; max-width: none; }
   .settings-page .set-secret { flex-wrap: wrap; justify-content: flex-start; }
   .settings-page .set-secret .kow-input { flex: 1 1 100%; width: auto; }

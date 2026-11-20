@@ -52,12 +52,12 @@ export function useHeaderSearch(): { middle: ReactNode; actions: ReactNode; sear
   const middle = (
     <div className="hsearch" role="search">
           <label className="hs-field">
-            <span className="sr">Search KOW</span>
+            <span className="sr">Search kownip</span>
             <SearchIcon />
             <input
               ref={input}
               type="search"
-              placeholder="Search KOW"
+              placeholder="Search kownip"
               autoComplete="off"
               aria-keyshortcuts="/"
               value={query}
@@ -87,7 +87,7 @@ export function useHeaderSearch(): { middle: ReactNode; actions: ReactNode; sear
         </div>
   )
   const actions = (
-    <button ref={toggle} className="icon-btn search-toggle" type="button" aria-label="Search KOW" onClick={focusSearch}>
+    <button ref={toggle} className="icon-btn search-toggle" type="button" aria-label="Search kownip" onClick={focusSearch}>
           <SearchIcon />
         </button>
   )

@@ -59,6 +59,10 @@ function stub(
     vi.fn(async (url: string, init?: RequestInit) => {
       const path = String(url).split('?')[0] ?? ''
       const method = init?.method ?? 'GET'
+      if (method === 'POST' && path === '/api/v1/admin/schedules/check') {
+        const text = String(JSON.parse(String(init?.body)).schedule)
+        return json({ schedule: text, kind: 'interval', time_zone: 'UTC', next_runs: [] })
+      }
       const handler = handlers[`${method} ${path}`] ?? (method === 'GET' ? routes[path] : undefined)
       return handler?.() ?? notFound()
     }),
@@ -231,8 +235,8 @@ test('changes in expanded details save and the row actions target that library',
   fireEvent.click(rowOf('Films'))
 
   const details = within(await screen.findByRole('group', { name: 'Films details' }))
-  fireEvent.click(details.getByRole('button', { name: 'Scan interval: 6 h' }))
-  fireEvent.click(screen.getByRole('menuitemradio', { name: '1 h' }))
+  fireEvent.click(details.getByRole('button', { name: 'Scan schedule: Every 6 hours' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every hour' }))
   const metadata = details.getByRole('switch', { name: 'Automatically look up metadata' })
   await waitFor(() => expect(screen.getByText('Library saved.')).toBeInTheDocument())
   await waitFor(() => expect(metadata).toBeEnabled())
@@ -241,7 +245,7 @@ test('changes in expanded details save and the row actions target that library',
   expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([url, init]) => [
     url, JSON.parse(String(init?.body)),
   ])).toEqual([
-    ['/api/v1/libraries/a', { scan_interval_s: 3600 }],
+    ['/api/v1/libraries/a', { scan_schedule: '1h' }],
     ['/api/v1/libraries/a', { auto_metadata: false }],
   ])
 
@@ -268,10 +272,10 @@ test('the edit drawer holds only the editable form, with no details, counts, job
 
   const dialog = await screen.findByRole('dialog', { name: 'Edit Films' })
   expect(within(dialog).getByLabelText('Name')).toHaveValue('Films')
-  expect(within(dialog).getByLabelText(/Scan interval/)).toHaveValue('21600')
+  expect(within(dialog).getByRole('button', { name: 'Scan schedule: Every 6 hours' })).toBeInTheDocument()
   expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
   expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
-  expect(within(dialog).getByText(/moss fixes the kind and root path at creation/)).toBeInTheDocument()
+  expect(within(dialog).getByText(/kownip fixes the kind and root path at creation/)).toBeInTheDocument()
   expect(within(dialog).getByRole('button', { name: 'Save' })).toBeInTheDocument()
 
   expect(within(dialog).queryByRole('heading', { name: 'Details' })).toBeNull()
@@ -1178,7 +1182,8 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   expect(within(dialog).getByLabelText('Kind')).toHaveAttribute('readonly')
   expect(within(dialog).getByLabelText('Root path')).toHaveAttribute('readonly')
   fireEvent.change(within(dialog).getByLabelText('Name'), { target: { value: 'Films renamed' } })
-  fireEvent.change(within(dialog).getByLabelText(/Scan interval/), { target: { value: '86400' } })
+  fireEvent.click(within(dialog).getByRole('button', { name: 'Scan schedule: Every 6 hours' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: 'Every day at midnight' }))
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
 
   await waitFor(() => expect(vi.mocked(fetch).mock.calls.some(([, init]) => init?.method === 'PATCH')).toBe(true))
@@ -1187,7 +1192,7 @@ test('the edit form PATCHes the name and interval and leaves kind and root path 
   // The PATCH is one body with every editable field, leaving a library's auto_metadata untouched.
   const patch = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'PATCH')
   expect(JSON.parse(String(patch?.[1]?.body))).toEqual({
-    name: 'Films renamed', scan_interval_s: 86400, auto_metadata: true,
+    name: 'Films renamed', scan_schedule: '@daily', auto_metadata: true,
   })
 })
 
@@ -1225,7 +1230,7 @@ test('the metadata switch starts from the library and saves new true and false v
   expect(metadataSwitch(dialog)).not.toBeChecked()
   fireEvent.click(within(dialog).getByRole('button', { name: 'Save' }))
   await screen.findByText('Library saved.')
-  expect(patchBody(0)).toEqual({ name: 'Films', scan_interval_s: 21600, auto_metadata: false })
+  expect(patchBody(0)).toEqual({ name: 'Films', scan_schedule: '6h', auto_metadata: false })
 
   first.unmount()
   renderLibraries()
@@ -1239,7 +1244,7 @@ test('the metadata switch starts from the library and saves new true and false v
   expect(metadataSwitch(again)).toBeChecked()
   fireEvent.click(within(again).getByRole('button', { name: 'Save' }))
   await screen.findByText('Library saved.')
-  expect(patchBody(1)).toEqual({ name: 'Home videos', scan_interval_s: 21600, auto_metadata: true })
+  expect(patchBody(1)).toEqual({ name: 'Home videos', scan_schedule: '6h', auto_metadata: true })
 })
 
 test('a running job marks its library as running and shows progress', async () => {
@@ -1260,7 +1265,7 @@ test('a running job marks its library as running and shows progress', async () =
 test('moss unreachable on first load shows an error with a retry', async () => {
   vi.stubGlobal('fetch', vi.fn(async () => { throw new TypeError('network') }))
   renderLibraries()
-  expect(await screen.findByText("Couldn't load libraries. Is moss running?")).toBeInTheDocument()
+  expect(await screen.findByText("Couldn't load libraries. Is kownip running?")).toBeInTheDocument()
   expect(screen.getByRole('button', { name: 'Retry' })).toBeInTheDocument()
 })
 
@@ -1311,7 +1316,10 @@ async function walkAddForm(dialog: HTMLElement, values: { name?: string; kind?: 
   if (values.kind) fireEvent.click(within(dialog).getByRole('radio', { name: new RegExp(values.kind) }))
   next(dialog)
   next(dialog)
-  if (values.interval !== undefined) fireEvent.change(within(dialog).getByLabelText(/Scan interval/), { target: { value: values.interval } })
+  if (values.interval !== undefined) {
+    fireEvent.click(within(dialog).getByRole('button', { name: 'Scan schedule: Every 6 hours' }))
+    fireEvent.click(screen.getByRole('menuitemradio', { name: values.interval }))
+  }
 }
 const lastPost = () => {
   const call = vi.mocked(fetch).mock.calls.find(([, init]) => init?.method === 'POST')
@@ -1334,14 +1342,14 @@ test('adding a library posts it to moss, closes the form and confirms', async ()
   expect(await screen.findByText(/No libraries yet/)).toBeInTheDocument()
   fireEvent.click(screen.getByRole('button', { name: 'Add your first library' }))
   const dialog = screen.getByRole('dialog', { name: 'Add library' })
-  await walkAddForm(dialog, { name: '  Documentaries  ', interval: '86400' })
+  await walkAddForm(dialog, { name: '  Documentaries  ', interval: 'Every day at midnight' })
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add library' }))
   await waitFor(() => expect(posted).toBe(true))
   expect(lastPost()).toEqual({
     name: 'Documentaries',
     kind: 'shows',
     root_path: '/srv/media/documentaries',
-    scan_interval_s: 86400,
+    scan_schedule: '@daily',
   })
   await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
   expect(await screen.findByText('Added Documentaries.')).toBeInTheDocument()
@@ -1493,7 +1501,7 @@ test('stepper checks only the steps before the current one', async () => {
 })
 
 test('importing a folder of libraries sends the chosen ones, renamed, and starts their scans', async () => {
-  let body: { items: { name: string; kind: string; root_path: string }[]; scan_interval_s: number } | undefined
+  let body: { items: { name: string; kind: string; root_path: string }[]; scan_schedule: string } | undefined
   let scanned = false
   stub(
     {
@@ -1521,7 +1529,7 @@ test('importing a folder of libraries sends the chosen ones, renamed, and starts
   next(dialog)
   fireEvent.click(within(dialog).getByRole('button', { name: 'Add 1 library' }))
   await within(dialog).findByText('Added 1 library')
-  expect(body).toEqual({ scan_interval_s: 21600, items: [{ name: 'TV Shows', kind: 'shows', root_path: '/mnt/media/tv' }] })
+  expect(body).toEqual({ scan_schedule: '6h', items: [{ name: 'TV Shows', kind: 'shows', root_path: '/mnt/media/tv' }] })
   await waitFor(() => expect(scanned).toBe(true))
 })
 

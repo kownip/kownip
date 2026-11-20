@@ -44,6 +44,13 @@ Relates to "Adding multiple themes". Same blockers.
   real low-end phone before adopting.
 - **Quality picker, audio and subtitle menus, shortcuts, fullscreen, PiP, autoplay** (DISCUSSION H5, after v1).
 - **Preferences storage** for `playback` moves from `localStorage` to moss's document once the helper lands.
+- **Lounge Rooms: smooth sync (speed correction)** (decided 2026-11-20, not in v1). A personal preference
+  (`lounge.smoothSync`, switch in the room menu) that closes drift under 2 s by playing up to 10% faster or slower
+  (pitch kept): full 10% while the drift is 0.5 s or more, then `rate = 1 + 0.2 × drift` below that, held at least
+  3 s, released under 40 ms. Engines without reliable speed control (Safari native HLS) never use it. Without it, v1
+  allows up to ±2 s of drift and fixes 2 s or more by buffering ahead and landing. Plan:
+  `../moss/docs/lounge-rooms.md` (5.3). Gate: two Chrome tabs, one slowed by 1.5 s, are back within 100 ms in 20 s
+  with no audible pitch change, and a Safari member never changes speed.
 
 ## Client
 

@@ -26,8 +26,8 @@ interface ProfileModalProps {
 }
 
 const LIMITS: { name: keyof ScoreLimits; label: string; hint: string }[] = [
-  { name: 'min', label: 'Minimum format score', hint: 'moss refuses a release with a lower score.' },
-  { name: 'cutoff', label: 'Upgrade until format score', hint: 'Once a release reaches this score, moss stops looking for a better one. 0: never stop.' },
+  { name: 'min', label: 'Minimum format score', hint: 'kownip refuses a release with a lower score.' },
+  { name: 'cutoff', label: 'Upgrade until format score', hint: 'Once a release reaches this score, kownip stops looking for a better one. 0: never stop.' },
   { name: 'minUpgrade', label: 'Minimum format score increment', hint: 'A better release must add at least this much score to count as an upgrade. 1 or more.' },
 ]
 
@@ -272,7 +272,7 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
               />
             </FormRow>
 
-            <FormRow label="Upgrade until" id={cutoffId} hint="Once a file reaches this quality, moss stops looking for a better quality.">
+            <FormRow label="Upgrade until" id={cutoffId} hint="Once a file reaches this quality, kownip stops looking for a better quality.">
               <Select field name="Upgrade until" value={cutoffValue} items={cutoffChoices} />
             </FormRow>
 
@@ -333,7 +333,7 @@ export function ProfileModal({ profile, clone, qualities, formats = [], onClose,
                 ? 'Set the size limits of this profile for a quality. A quality you leave alone uses the default sizes from the Sizes tab.'
                 : grouping
                   ? 'Drag a quality by its handle. Drop it in a group to rank it the same as the others there.'
-                  : 'A quality higher in the list is better. Qualities in one group rank the same. moss accepts only the ticked qualities.'}
+                  : 'A quality higher in the list is better. Qualities in one group rank the same. kownip accepts only the ticked qualities.'}
               error={itemsProblem ?? sizesProblem}
             >
               <div className="quality-tools">

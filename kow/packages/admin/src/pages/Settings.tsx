@@ -16,9 +16,12 @@ import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
 import { useParams, useSearchParams } from 'react-router'
 import { Navigate, useNavigate } from '../router'
+import { ScheduleInput } from '../components/ScheduleInput'
+import { DurationInput } from '../components/DurationInput'
 import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
 import { LIBRARY_SETTINGS } from '../components/navItems'
-import { AREAS, areaOf, LIBRARY_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
+import { durationSeconds } from './durationModel'
+import { AREAS, areaOf, LIBRARY_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, dotKeyOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
@@ -39,16 +42,18 @@ function refusal(error: unknown): { text: string; loopback: boolean } {
   if (error instanceof ApiError) {
     if (error.code === 'loopback_only') return { text: '', loopback: true }
     const reason = (error.details as { reason?: string } | undefined)?.reason
-    if (error.code === 'invalid_value') return { text: reason ?? 'moss refused that value.', loopback: false }
-    if (error.code === 'invalid_setting') return { text: 'moss does not allow changing this setting.', loopback: false }
-    return { text: `moss refused the change (${error.code}).`, loopback: false }
+    if (error.code === 'invalid_value') return { text: reason ?? 'kownip refused that value.', loopback: false }
+    if (error.code === 'invalid_setting') return { text: 'kownip does not allow changing this setting.', loopback: false }
+    return { text: `kownip refused the change (${error.code}).`, loopback: false }
   }
-  return { text: "Couldn't reach moss. Is it running?", loopback: false }
+  return { text: "Couldn't reach kownip. Is it running?", loopback: false }
 }
 
 interface RowProps {
   setting: ServerSetting
   advanced: boolean
+  /** The Advanced switch is on: show the setting's key. */
+  showKey: boolean
   saving: boolean
   saved: boolean
   error?: string
@@ -67,7 +72,7 @@ const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_AP
 const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
 const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
 
-function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid, options }: RowProps) {
+function SettingRow({ setting, advanced, showKey, saving, saved, error, onSave, onInvalid, options }: RowProps) {
   const labelId = useId()
   const hintId = useId()
   const [draft, setDraft] = useState(draftOf(setting))
@@ -178,6 +183,33 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
         onChange={(value) => onSave(setting.key, value)}
       />
     )
+  } else if (setting.type === 'schedule') {
+    // moss checks the text; only a schedule it accepts, and that differs from the stored one, is saved.
+    control = (
+      <ScheduleInput
+        value={draftOf(setting)}
+        label={label}
+        disabled={saving}
+        onChange={(text, valid) => { if (valid && text !== draftOf(setting)) onSave(setting.key, text) }}
+      />
+    )
+  } else if (setting.type === 'duration' && durationSeconds(draftOf(setting)) !== undefined) {
+    control = (
+      <DurationInput
+        value={draftOf(setting)}
+        label={label}
+        labelledBy={labelId}
+        describedBy={hintId}
+        invalid={!!error}
+        disabled={saving}
+        onCommit={(text) => {
+          const parsed = parseDraft(setting, text)
+          if (!parsed.ok) onInvalid(setting.key, parsed.message)
+          else onSave(setting.key, parsed.value)
+        }}
+        onInvalid={(message) => onInvalid(setting.key, message)}
+      />
+    )
   } else {
     control = (
       <TextInput
@@ -217,7 +249,7 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
           </span>
         )}
         <span className="set-meta" id={hintId}>
-          <code>{setting.key}</code>
+          {showKey && <code>{dotKeyOf(setting.key)}</code>}
           {SOURCE_LABEL[setting.source] && <span className="set-source" data-source={setting.source}>{SOURCE_LABEL[setting.source]}</span>}
           {setting.writable && hasDefault && setting.source !== 'default' && <span>Default {String(setting.default)}</span>}
           {setting.restart_required && <span>Restart needed</span>}
@@ -438,6 +470,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                     key={setting.key}
                     setting={setting}
                     advanced={isAdvanced(setting)}
+            showKey={advanced}
                     saving={savingKey === setting.key}
                     saved={savedKey === setting.key}
                     error={errors[setting.key]}
@@ -462,6 +495,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
             key={setting.key}
             setting={setting}
             advanced={isAdvanced(setting)}
+            showKey={advanced}
             saving={savingKey === setting.key}
             saved={savedKey === setting.key}
             error={errors[setting.key]}
@@ -498,7 +532,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
       {loopback && (
         <div className="banner" role="alert">
           <ErrorIcon />
-          <span>moss only accepts changes from the machine it runs on until accounts exist. Open KOW there to change settings.</span>
+          <span>kownip only accepts changes from the machine it runs on until accounts exist. Open the admin portal there to change settings.</span>
         </div>
       )}
 
@@ -512,7 +546,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
         <Surface variant="panel" aria-label="Settings">
           <div className="err" role="alert">
             <ErrorIcon />
-            <span>Couldn't load settings. Is moss running?</span>
+            <span>Couldn't load settings. Is kownip running?</span>
             <button className="btn text" type="button" onClick={() => void settingsQ.refetch()}>Retry</button>
           </div>
         </Surface>
@@ -605,7 +639,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                 <div className="set-block">
                   <div className="set-intro">
                     <h2>API keys</h2>
-                    <p>Only the keys the chosen metadata server uses are listed. moss may come with a shared TMDB key; bring your own to avoid sharing its rate limit. TVDB needs a key of your own. A key is stored on the server and is never shown again.</p>
+                    <p>Only the keys the chosen metadata server uses are listed. kownip may come with a shared TMDB key; bring your own to avoid sharing its rate limit. TVDB needs a key of your own. A key is stored on the server and is never shown again.</p>
                   </div>
                   {rowsPanel(keyRows)}
                 </div>
@@ -614,7 +648,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                 <div className="set-block">
                   <div className="set-intro">
                     <h2>Language and region</h2>
-                    <p>The language and country titles are looked up in, and how moss talks to the metadata servers.</p>
+                    <p>The language and country titles are looked up in, and how kownip talks to the metadata servers.</p>
                   </div>
                   {rowsPanel(open.rows.filter((r) => !isProvider(r) && !isApiKey(r) && !isSearch(r)))}
                 </div>
@@ -632,7 +666,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                 <div className="set-block">
                   <div className="set-intro">
                     <h2>Server</h2>
-                    <p>The server's name, address, and where moss keeps its data.</p>
+                    <p>The server's name, address, and where kownip keeps its data.</p>
                   </div>
                   {rowsPanel(open.rows.filter((r) => !isStartup(r)))}
                 </div>
@@ -650,7 +684,7 @@ function SettingsPage({ title, areas, library = false }: { title: string; areas:
                 <div className="set-block" ref={setHardwareEl} onMouseEnter={enterHardware}>
                   <div className="set-intro">
                     <h2>Hardware Acceleration</h2>
-                    <p>Encode on the GPU instead of the CPU. moss probes this machine when it starts and fills in what works. A change applies to streams that start afterwards; ones already playing keep their encoder.</p>
+                    <p>Encode on the GPU instead of the CPU. kownip probes this machine when it starts and fills in what works. A change applies to streams that start afterwards; ones already playing keep their encoder.</p>
                     {notice}
                   </div>
                   {hardwareBlock(open.rows.filter(isHardware))}

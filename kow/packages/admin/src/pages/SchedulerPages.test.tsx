@@ -161,7 +161,7 @@ test('queue load failure can recover to its empty state', async () => {
   expect(alert).toHaveTextContent("Couldn't refresh the queue.")
   failing = false
   fireEvent.click(within(alert).getByRole('button', { name: 'Retry' }))
-  expect(await screen.findByText('moss reported no worker slots.')).toBeInTheDocument()
+  expect(await screen.findByText('kownip reported no worker slots.')).toBeInTheDocument()
   expect(screen.getByText('No tasks are running.')).toBeInTheDocument()
 })
 

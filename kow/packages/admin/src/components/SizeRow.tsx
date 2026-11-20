@@ -50,7 +50,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
       { key: quality.key, limits },
       {
         onSuccess: () => setStamp(true),
-        onError: () => setError(`Couldn't save ${quality.name}. Is moss running?`),
+        onError: () => setError(`Couldn't save ${quality.name}. Is kownip running?`),
       },
     )
   }
@@ -61,7 +61,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
       { key: quality.key, title },
       {
         onSuccess: () => setStamp(true),
-        onError: () => setError(`Couldn't save the title of ${quality.name}. Is moss running?`),
+        onError: () => setError(`Couldn't save the title of ${quality.name}. Is kownip running?`),
       },
     )
   }
@@ -87,7 +87,7 @@ export function SizeRow({ quality, onSaved }: { quality: Quality; onSaved: (mess
   const doReset = () =>
     reset.mutate(quality.key, {
       onSuccess: () => onSaved(`Reset ${quality.name} to its default sizes.`),
-      onError: () => setError(`Couldn't reset ${quality.name}. Is moss running?`),
+      onError: () => setError(`Couldn't reset ${quality.name}. Is kownip running?`),
     })
 
   const tipId = useId()

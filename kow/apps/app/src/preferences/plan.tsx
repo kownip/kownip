@@ -143,7 +143,7 @@ export const APPEARANCE: Tab[] = [
   {
     id: 'theme',
     label: 'Theme',
-    about: 'Colors, text and the overall look of KOW on this device.',
+    about: 'Colors, text and the overall look of kownip on this device.',
     groups: [
       {
         title: 'Color',
@@ -158,7 +158,7 @@ export const APPEARANCE: Tab[] = [
       {
         title: 'Text',
         rows: [
-          choice('font', 'Font', 'The typeface used across KOW.', ['System', 'Inter', 'Dyslexia-friendly'], 'Inter'),
+          choice('font', 'Font', 'The typeface used across kownip.', ['System', 'Inter', 'Dyslexia-friendly'], 'Inter'),
           choice('text-size', 'Text size', 'Scales all text in the app.', ['Small', 'Default', 'Large'], 'Default'),
         ],
       },

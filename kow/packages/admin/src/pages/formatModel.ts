@@ -173,9 +173,9 @@ export function refusalFor(error: unknown): Problem {
       if (typeof details?.condition === 'number') return { field: 'conditions', index: details.condition, text: error.message.replace(/^Condition \d+ /, '') }
       return { field: 'conditions', text: error.message }
     }
-    return { text: `moss refused the change (${error.code}).` }
+    return { text: `kownip refused the change (${error.code}).` }
   }
-  return { text: "Couldn't reach moss. Is it running?" }
+  return { text: "Couldn't reach kownip. Is it running?" }
 }
 
 /** One condition as a short phrase: `Release title matches dts (must match)`. */

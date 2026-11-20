@@ -129,7 +129,7 @@ test('opening a job navigates to its page and shows the log with the level as a 
 test('an empty list says moss has run nothing, and a failed load offers Retry', async () => {
   standard({ 'GET /api/v1/jobs': () => json({ items: [] }) })
   renderJobs()
-  expect(await screen.findByText(/No jobs since moss started/)).toBeInTheDocument()
+  expect(await screen.findByText(/No jobs since kownip started/)).toBeInTheDocument()
   cleanup()
   standard({ 'GET /api/v1/jobs': () => json({ error: { code: 'x', message: 'x' } }, 500) })
   renderJobs()

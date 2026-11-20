@@ -377,7 +377,7 @@ export function Libraries() {
         <div className="banner" role="alert">
           <ErrorIcon />
           <span>
-            Can't reach moss.{lastGood ? ` Last success ${hms(lastGood)}.` : ''} Showing that data, which is now stale.
+            Can't reach kownip.{lastGood ? ` Last success ${hms(lastGood)}.` : ''} Showing that data, which is now stale.
           </span>
           <button className="btn" type="button" onClick={retry}>Retry</button>
         </div>
@@ -513,7 +513,7 @@ export function Libraries() {
         <section aria-label="Libraries">
           <div className="err" role="alert">
             <ErrorIcon />
-            <span>Couldn't load libraries. Is moss running?</span>
+            <span>Couldn't load libraries. Is kownip running?</span>
             <button className="btn text" type="button" onClick={retry}>Retry</button>
           </div>
         </section>

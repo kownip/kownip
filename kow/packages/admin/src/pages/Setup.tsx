@@ -61,7 +61,7 @@ export function Setup() {
   }
 
   return (
-    <AuthCard title="Set up KOW" lead="This server has no accounts yet. Create the first administrator.">
+    <AuthCard title="Set up kownip" lead="This server has no accounts yet. Create the first administrator.">
       <form className="auth-form" onSubmit={submit}>
         <AuthField label="Username" name="username" autoComplete="username" autoCapitalize="none" spellCheck={false} required value={form.username} onChange={set('username')} />
         <AuthField label="Display name" name="display_name" autoComplete="name" value={form.display_name} onChange={set('display_name')} />

@@ -88,7 +88,7 @@ export function LiveLogPanel({
       </div>
       {stream.dropped > 0 && <p className="drawer-note">{stream.dropped.toLocaleString('en-GB')} older lines were trimmed before this stream began.</p>}
       {lines.length === 0 ? (
-        <p className="drawer-note">{stream.status === 'failed' ? 'moss refused the stream.' : 'No lines yet. Running tasks write here as they work.'}</p>
+        <p className="drawer-note">{stream.status === 'failed' ? 'kownip refused the stream.' : 'No lines yet. Running tasks write here as they work.'}</p>
       ) : (
         <ol
           ref={list}

@@ -39,7 +39,7 @@ export function Queue() {
         {data && (
           <>
           <PageSection title="Workers">
-            {workers ? <WorkerSlots lane={workers} tasks={data.running_tasks} /> : <p className="drawer-note">moss reported no worker slots.</p>}
+            {workers ? <WorkerSlots lane={workers} tasks={data.running_tasks} /> : <p className="drawer-note">kownip reported no worker slots.</p>}
           </PageSection>
 
           {otherLanes.length > 0 && (

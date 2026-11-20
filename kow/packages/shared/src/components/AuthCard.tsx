@@ -12,7 +12,7 @@ export function AuthCard({ title, lead, children }: { title: string; lead?: stri
       <main className="auth">
         <div className="auth-brand">
           <KowMark />
-          <span className="wm">KOW</span>
+          <span className="wm">kownip</span>
         </div>
         <Surface as="section" className="auth-card" aria-labelledby="auth-title">
           <h1 id="auth-title">{title}</h1>

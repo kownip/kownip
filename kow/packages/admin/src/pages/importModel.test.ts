@@ -34,8 +34,8 @@ test('the request holds only selected rows, named with the prefix and suffix', (
     rowFor(cand({ name: 'skip', root_path: '/mnt/media/skip' }), { selected: false }, options),
   ]
   expect(finalName(rows[0]!, options)).toBe('Starr tv (4K)')
-  expect(importRequest(rows, options, 3600)).toEqual({
-    scan_interval_s: 3600,
+  expect(importRequest(rows, options, '1h')).toEqual({
+    scan_schedule: '1h',
     items: [{ name: 'Starr tv (4K)', kind: 'shows', root_path: '/mnt/media/tv' }],
   })
 })

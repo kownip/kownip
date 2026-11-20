@@ -55,7 +55,7 @@ export function PlayButton({ itemId, label }: { itemId: string; label: string })
             onLoadedMetadata={(e) => { e.currentTarget.currentTime = stream.from / 1000 }}
             onError={() => {
               setStream(undefined)
-              setProblem('This browser cannot play the stream here yet. Safari and iOS can; others need the KOW player.')
+              setProblem('This browser cannot play the stream here yet. Safari and iOS can; others need the kownip player.')
             }} />
         </>
       )}

@@ -404,7 +404,7 @@ test('hovering the Home hero does not show the keyboard hint, but focusing it do
   try {
     fireEvent.pointerOver(hero)
     expect(hint).not.toHaveBeenCalled()
-    const nav = screen.getByRole('link', { name: 'KOW home' })
+    const nav = screen.getByRole('link', { name: 'kownip home' })
     nav.focus()
     fireEvent.keyDown(nav, { key: 'ArrowDown' })
     expect(hint).toHaveBeenCalledTimes(1)
@@ -434,7 +434,7 @@ test('stepping through the focused hero does not restart its hint', async () => 
   const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
   document.addEventListener('kow:poster-hint', hint)
   try {
-    const nav = screen.getByRole('link', { name: 'KOW home' })
+    const nav = screen.getByRole('link', { name: 'kownip home' })
     nav.focus()
     events.length = 0
     fireEvent.keyDown(nav, { key: 'ArrowDown' })
@@ -478,7 +478,7 @@ test('Up and Down move through title page sections and episodes', async () => {
   const first = document.querySelector<HTMLElement>('.td-pick')!
   const hero = document.querySelector<HTMLElement>('.hero')!
   const action = hero.querySelector<HTMLElement>('.hero-actions button')!
-  const nav = screen.getByRole('link', { name: 'KOW home' })
+  const nav = screen.getByRole('link', { name: 'kownip home' })
   const back = screen.getByRole('button', { name: 'Back' })
   const stop = document.querySelector<HTMLElement>('.hero-stop')!
   nav.focus()
@@ -942,7 +942,7 @@ test('Up and Down move between the navigation, hero, actions and rows', async ()
   document.addEventListener('kow:poster-hint', hint, { once: true })
   const hero = await screen.findByRole('region', { name: /Resume|Featured/ })
   const action = within(hero).getAllByRole('button')[0]!
-  const nav = screen.getByRole('link', { name: 'KOW home' })
+  const nav = screen.getByRole('link', { name: 'kownip home' })
   nav.focus()
   fireEvent.keyDown(nav, { key: 'ArrowDown' })
   expect(hero).toHaveFocus()
@@ -974,7 +974,7 @@ test('ultrawide Home skips the backdrop but keeps its buttons in keyboard naviga
   const shelf = await home()
   const hero = await screen.findByRole('region', { name: /Resume.*Ashfall Tapes/i })
   const card = await shelf('Continue watching').findByRole('button', { name: /^Ashfall Tapes/ })
-  const nav = screen.getByRole('link', { name: 'KOW home' })
+  const nav = screen.getByRole('link', { name: 'kownip home' })
   const action = within(hero).getByRole('button', { name: /^Resume/ })
   expect(within(hero).getAllByRole('button').every((button) => button.tabIndex === 0)).toBe(true)
   nav.focus()
@@ -1037,7 +1037,7 @@ test('moving from the Home hero to its buttons dismisses the hint', async () => 
   const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
   document.addEventListener('kow:poster-hint', hint)
   try {
-    const nav = screen.getByRole('link', { name: 'KOW home' })
+    const nav = screen.getByRole('link', { name: 'kownip home' })
     nav.focus()
     fireEvent.keyDown(nav, { key: 'ArrowDown' })
     fireEvent.keyDown(hero, { key: 'ArrowDown' })
@@ -1053,7 +1053,7 @@ test('scrolling pointer events cannot dismiss the hint after quickly entering th
   const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
   document.addEventListener('kow:poster-hint', hint)
   try {
-    screen.getByRole('link', { name: 'KOW home' }).focus()
+    screen.getByRole('link', { name: 'kownip home' }).focus()
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
     fireEvent.keyDown(hero, { key: 'ArrowDown' })
     fireEvent.keyDown(document.activeElement!, { key: 'ArrowDown' })
@@ -1072,7 +1072,7 @@ test('entering Home hero buttons from navigation dismisses any hint', async () =
   const hint = (event: Event) => events.push((event as CustomEvent<unknown>).detail)
   document.addEventListener('kow:poster-hint', hint)
   try {
-    screen.getByRole('link', { name: 'KOW home' }).focus()
+    screen.getByRole('link', { name: 'kownip home' }).focus()
     action.focus()
     expect(events.at(-1)).toBe(false)
   } finally { document.removeEventListener('kow:poster-hint', hint) }

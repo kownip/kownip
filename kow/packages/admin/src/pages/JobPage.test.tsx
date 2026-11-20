@@ -182,7 +182,7 @@ test('the log notes lines that dropped out of moss ring', async () => {
   serve('j-scan', scanJob, { items: [{ seq: 2, time: ago(1), level: 'info', message: 'scan: finished' }], next: 2, dropped: 3 })
   renderJob('/jobs/j-scan')
 
-  expect(await screen.findByText(/3 older lines fell out of moss's log/)).toBeInTheDocument()
+  expect(await screen.findByText(/3 older lines fell out of kownip's log/)).toBeInTheDocument()
 })
 
 test('an empty log and a failing log each say so', async () => {

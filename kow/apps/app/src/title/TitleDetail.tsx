@@ -277,7 +277,7 @@ function EpisodeRow({ ep, progress, eyebrow, selected, descriptionOpen, onToggle
                 <SubtitleMenu choices={subtitleChoices(file)} current={subtitle} onPick={selectSubtitle} />
               </span>
             </div>
-            <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}{needsTranscode(file) && <span className="td-transcode" title="This browser cannot play the file as it is, so moss converts it while you watch. It starts a little slower and uses the server's CPU."> · Transcodes to play</span>}</p>{ep.overview && <button type="button" className="td-description-toggle" aria-label={descriptionOpen ? 'Show less description' : 'Show full description'} aria-expanded={descriptionOpen} aria-controls={`description-${ep.id}`} onClick={toggleDescription}><ChevronIcon /></button>}</div>
+            <div className="td-foot"><p className="td-specs">{specLine(file) || ' '}{needsTranscode(file) && <span className="td-transcode" title="This browser cannot play the file as it is, so kownip converts it while you watch. It starts a little slower and uses the server's CPU."> · Transcodes to play</span>}</p>{ep.overview && <button type="button" className="td-description-toggle" aria-label={descriptionOpen ? 'Show less description' : 'Show full description'} aria-expanded={descriptionOpen} aria-controls={`description-${ep.id}`} onClick={toggleDescription}><ChevronIcon /></button>}</div>
           </div>
         </div>
       </div>

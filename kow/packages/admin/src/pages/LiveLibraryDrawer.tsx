@@ -2,7 +2,8 @@ import { useId, useState, type FormEvent } from 'react'
 import type { Library } from '../api/client'
 import { mutationMessage, useUpdateLibrary } from '../api/hooks'
 import { Drawer } from '@kow/shared'
-import { INTERVAL_OPTIONS, KIND_LABEL } from './librariesModel'
+import { ScheduleInput } from '../components/ScheduleInput'
+import { KIND_LABEL, scheduleOf } from './librariesModel'
 import '../components/ListPage.css'
 
 interface LibraryEditDrawerProps {
@@ -17,7 +18,8 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
   const noteId = useId()
   const [saved, setSaved] = useState(false)
   const [name, setName] = useState(library.name)
-  const [scanIntervalS, setScanIntervalS] = useState(library.scan_interval_s)
+  const [scanSchedule, setScanSchedule] = useState(scheduleOf(library))
+  const [scheduleOk, setScheduleOk] = useState(true)
   const [autoMetadata, setAutoMetadata] = useState(library.auto_metadata)
   const [formError, setFormError] = useState<string>()
 
@@ -41,9 +43,13 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
       setFormError('Keep the name under 200 characters.')
       return
     }
+    if (!scheduleOk) {
+      setFormError('Fix the scan schedule first.')
+      return
+    }
     setFormError(undefined)
     update.mutate(
-      { id: library.id, patch: { name: trimmed, scan_interval_s: scanIntervalS, auto_metadata: autoMetadata } },
+      { id: library.id, patch: { name: trimmed, scan_schedule: scanSchedule, auto_metadata: autoMetadata } },
       { onSuccess: () => setSaved(true) },
     )
   }
@@ -62,17 +68,15 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
               data-autofocus
             />
           </label>
-          <label>
-            <span>Scan interval</span>
-            <select
-              value={scanIntervalS}
-              onChange={(e) => { setScanIntervalS(Number(e.target.value)); clearErrors() }}
-            >
-              {INTERVAL_OPTIONS.map(([seconds, label]) => (
-                <option key={seconds} value={seconds}>{label}</option>
-              ))}
-            </select>
-          </label>
+          <div className="edit-field">
+            <span>Scan schedule</span>
+            <ScheduleInput
+              label="Scan schedule"
+              allowManual
+              value={scanSchedule}
+              onChange={(text, valid) => { setScanSchedule(text); setScheduleOk(valid); clearErrors() }}
+            />
+          </div>
           <label>
             <input
               type="checkbox"
@@ -92,7 +96,7 @@ export function LibraryEditDrawer({ library, onClose }: LibraryEditDrawerProps) 
               <input value={library.root_path} readOnly aria-describedby={noteId} />
             </label>
             <span className="field-hint" id={noteId}>
-              moss fixes the kind and root path at creation. To change them, remove the library and add it again.
+              kownip fixes the kind and root path at creation. To change them, remove the library and add it again.
             </span>
           </div>
           {error && <p className="form-error" role="alert">{error}</p>}

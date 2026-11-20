@@ -40,7 +40,7 @@ export function SettingsGeneral() {
           <li className="set-row">
             <div className="set-text">
               <span className="set-name" id={themeId}>Theme</span>
-              <span className="set-desc">The look of KOW in this browser.</span>
+              <span className="set-desc">The look of kownip in this browser.</span>
             </div>
             <div className="set-control">
               <ChoiceList
@@ -77,8 +77,8 @@ export function SettingsGeneral() {
           <li className="set-row">
             <div className="set-text">
               <span className="set-name" id={urlId}>External URL</span>
-              <span className="set-desc">The address people use to reach this server from outside, such as https://kownip.example.com. Links KOW shows or copies will use it.</span>
-              <span className="set-meta">Waiting on a moss setting for it.</span>
+              <span className="set-desc">The address people use to reach this server from outside, such as https://kownip.example.com. Links kownip shows or copies will use it.</span>
+              <span className="set-meta">Waiting on a server setting for it.</span>
             </div>
             <div className="set-control">
               <TextInput aria-labelledby={urlId} placeholder="https://kownip.example.com" spellCheck={false} autoComplete="off" value="" disabled onChange={() => undefined} />
@@ -93,7 +93,7 @@ export function SettingsGeneral() {
           <li className="set-row">
             <div className="set-text">
               <span className="set-name" id={refreshId}>Refresh interval</span>
-              <span className="set-desc">How often lists and the dashboard check moss for changes. A running job's log still updates live.</span>
+              <span className="set-desc">How often lists and the dashboard check kownip for changes. A running job's log still updates live.</span>
             </div>
             <div className="set-control">
               <Segmented

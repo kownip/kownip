@@ -33,7 +33,7 @@ export function ExportDialog({ format, onClose, onCopied }: { format: CustomForm
         </>
       }
     >
-      <p className="drawer-note">Copy this text, then use Import on a format in any moss to add it.</p>
+      <p className="drawer-note">Copy this text, then use Import on a format in any kownip server to add it.</p>
       <textarea className="kow-input format-json" aria-label="Format as JSON" readOnly value={text} rows={16} spellCheck={false} onFocus={(e) => e.currentTarget.select()} />
     </Drawer>
   )

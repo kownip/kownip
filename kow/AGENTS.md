@@ -1,82 +1,72 @@
 # Notes for agents working in this repo
 
-Also read `../AGENTS.md` first: it holds the rules shared by all kownip projects (subagents, delegation, browser tools, commits).
+Also read `/Users/littlerandom/development/kownip/AGENTS.md`: it holds the rules shared by all kownip projects. It points to notes (delegation, git/worktrees/commits) to read when the task needs them.
 
 ## Project overview
 
-KOW (Kownip Operations Webportal) is the web front end for the moss media server. It is one
-web app, served at `/app/`. The **client** screens are where people watch: browse, title detail,
-player. The **admin portal** (`/app/#/admin/`) manages the server and its data (library, formats,
-metadata, users), in the style of sonarr, radarr and seerr, and is for the person running the
-server. The portal is its own package, loaded by the app as a lazy chunk. Both are thin clients of
-moss and share components, tokens and sign-in through `packages/shared`. Both are built: the client has sign-in, Home, library and title pages, search,
-preferences and the player (hls.js, jassub); the admin portal has its pages. See README.md.
+KOW (Kownip Operations Webportal) is the web front end for the moss media server, served at
+`/app/`. The **client** screens are where people watch: sign-in, Home, library, title, search,
+preferences, player (hls.js, jassub). The **admin portal** (`/app/#/admin/`) manages the server
+and its data, in the style of sonarr, radarr and seerr. It is its own package, loaded by the app as
+a lazy chunk. Both are thin clients of moss and share components, tokens and sign-in through
+`packages/shared`. See README.md.
 
-## Work queue
-
-- `TODO.md` is the queue of work that needs doing, in order, each item with its gate. Delete an item when it is done,
-  verified, committed and merged.
-- `docs/backlog.md` holds known work that is not important yet; items move to `TODO.md` when they become next.
-- `docs/decisions.md` keeps the design decisions that outlive a task. There is no `PLAN.md`.
+Work queue: `TODO.md` and `docs/backlog.md` (flow in the git notes). `docs/decisions.md` keeps the
+design decisions that outlive a task.
 
 ## Layout
 
-An npm workspace rooted here. Install and run from the repo root (Node 22, npm).
+An npm workspace rooted here (Node 22, npm). Install and run from the repo root.
 
-- `apps/app/`: the web app, `@kow/app` (React, TypeScript, Vite, plain CSS), served at `/app/`,
-  builds to `dist/app/`. It owns the entry point, `public/config.json` (the runtime config:
-  `apiBase`, default `""` for same origin), the sign-in page and the routes. Home is the landing
-  screen. Browse, title detail and the player are built here, never in the admin package.
-- `packages/admin/`: `@kow/admin`, the admin portal, consumed as source (no build step) like
-  shared. `src/index.ts` exports `AdminRoutes`, which the app mounts at `admin/*` with a dynamic
-  `import()`. Everything admin-only lives here: pages, `DataTable`, `Toolbar`, `Pagination`,
-  `Rows`, `PasswordDrawer`, the typed endpoint functions in `src/api/client.ts`. Its pages name
-  routes without the mount point (`/jobs/7`); import `Link`, `NavLink`, `Navigate`,
-  `useNavigate` and `useLocation` from `src/router.tsx`, which add and strip `/admin`. Use
-  react-router's own for a path outside the portal (the sign-in page).
-- `packages/shared/`: `@kow/shared`, consumed as source (no build step). `src/index.ts` is the
-  only public surface. It holds the tokens (`src/tokens/`, `kow.css` and `themes/`), the
-  material recipe (`src/materials/`), icons, fonts, base styles (`styles.css`, which apps
-  import), the primitive components (`Surface`, `Panel`, `Drawer`, `Menu`, `Fields`, ...), the
-  hooks, the sign-in pieces (`Login`, `RequireAuth`, `AuthCard`, `api/auth.tsx`) and the moss
-  request base and generated `schema.d.ts`.
-- `api/`: the pinned moss OpenAPI spec (`moss-openapi.yaml`, never edit, see `PIN.md`).
-- `design/`: approved prototypes. The Inter font in `packages/shared/src/assets/fonts` is a
-  copy of the one under `design/library-glass/fonts`.
+- `apps/app/` (`@kow/app`): React, TypeScript, Vite, plain CSS. Owns the entry point,
+  `public/config.json` (runtime config: `apiBase`, default `""` for same origin), the sign-in
+  page and the routes. Browse, title detail and the player are built here, never in admin.
+- `packages/admin/` (`@kow/admin`): the admin portal, consumed as source. `src/index.ts` exports
+  `AdminRoutes`, which the app mounts at `admin/*` with a dynamic `import()`. Its pages name routes
+  without the mount point (`/jobs/7`): import `Link`, `NavLink`, `Navigate`, `useNavigate` and
+  `useLocation` from `src/router.tsx`, which add and strip `/admin`. Use react-router's own for a
+  path outside the portal (the sign-in page).
+- `packages/shared/` (`@kow/shared`): consumed as source. `src/index.ts` is the only public
+  surface: tokens, material recipe, icons, fonts, base styles, primitive components, hooks,
+  sign-in pieces and the moss request base with generated `schema.d.ts`.
+- `api/`: the pinned moss OpenAPI spec. Never edit `moss-openapi.yaml`. Change moss, re-copy it
+  (see `PIN.md`), then run `npm run gen:api`.
+- `design/`: approved prototypes. The Inter font in `packages/shared/src/assets/fonts` is a copy
+  of the one under `design/library-glass/fonts`.
 - `dist/`: build output, not committed.
 
-The app uses the hash router and `base: './'`, so a route lives after the `#`
-(`/app/#/title/123`, `/app/#/admin/jobs/7`) and moss serves the bundle as static files.
+The app uses the hash router and Vite `base: './'`: a route lives after the `#`
+(`/app/#/title/123`, `/app/#/admin/jobs/7`), moss serves the bundle as static files, and `dist/`
+works under any path.
 
-Boundaries, enforced by eslint (`no-restricted-imports`) and the package graph: the app reaches
-`@kow/admin` only through a dynamic `import()` (a static import would put the portal in the main
-bundle), and admin never imports the app; both import shared only through `@kow/shared` (and
-`@kow/shared/styles.css`), never a file under it; shared never imports the app or admin. Put a
-component in shared when the app and admin both need it, and until then keep it where it is used.
+Boundaries (eslint `no-restricted-imports` in `eslint.config.js`, plus the package graph): the app
+reaches `@kow/admin` only through a dynamic `import()` (a static import would put the portal in the
+main bundle). Admin never imports the app. Both import shared only through `@kow/shared` (and
+`@kow/shared/styles.css`), never a file under it. Shared never imports the app or admin. Put a
+component in shared when the app and admin both need it. Until then keep it where it is used.
 
 ## Build, test, run
 
-Run all of these from the repo root (Node 22, npm; run `npm install` first). Each fans out to
-every workspace that has the script; `-w @kow/admin` (or `@kow/app`, `@kow/shared`) picks one.
+Run from the repo root (`npm install` first). Each command fans out to every workspace that has the
+script; `-w @kow/admin` (or `@kow/app`, `@kow/shared`) picks one.
 
-- Build: `npm run build` (`tsc -b && vite build` for the app, output `dist/app/`, with the admin portal as a separate chunk)
+- Build: `npm run build` (`tsc -b && vite build`; output `dist/app/`, admin as a separate chunk)
 - Test: `npm test` (`vitest run`)
 - Lint: `npm run lint`
 - Typecheck: `npm run typecheck`
-- Dev server: `npm run dev` (the app on port 5174; the portal is at `/#/admin`)
+- Dev server: `npm run dev` (app on port 5174; portal at `/#/admin`)
 - Local development sign-in: username `admin`, password `password12341234`.
 - Regenerate API types from the pinned spec: `npm run gen:api` (writes `packages/shared/src/api/schema.d.ts`)
 
 TypeScript is held at 6.0.x and eslint at 9.x because typescript-eslint and
-eslint-plugin-jsx-a11y do not yet support TypeScript 7 or eslint 10. The router is a
-hash router and Vite `base` is `./`, so `dist/` works under any path.
-
-## Git worktrees
-
-Common worktree rules (which tools to use, where worktrees live, closing) are
-in `../AGENTS.md`; nothing project-specific.
+eslint-plugin-jsx-a11y do not yet support TypeScript 7 or eslint 10.
 
 ## Project-specific rules
+
+- No playback features without asking the user.
+- Text for people (code comments, docs, UI labels, notes, errors, help) must be short, clear and
+  unambiguous. Use the `asd-ste100` skill (`/Users/littlerandom/development/kownip/.agents/skills/asd-ste100/SKILL.md`). Keep facts
+  and caveats unchanged.
 
 The Libraries page defines how KOW pages look and behave. Before building or changing a
 page, read `PAGES.md` (the page recipe) and `TOKENS.md` (the design tokens and
@@ -113,5 +103,3 @@ components), and open `packages/admin/src/pages/Libraries.tsx` as the reference.
   drawn to match the neighbours.
 - Keep `TOKENS.md` and `PAGES.md` current: when a page changes a shared pattern, update the
   doc in the same commit.
-
-<!-- Conventions, things not to touch, gotchas, and decisions already made. -->

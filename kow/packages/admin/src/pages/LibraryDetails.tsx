@@ -1,8 +1,10 @@
 import type { Job, LibraryCounts } from '../api/client'
 import { isActiveState, useUpdateLibrary } from '../api/hooks'
-import { PencilIcon, RefreshIcon, ScanIcon, Select, Switch, type MenuEntry } from '@kow/shared'
+import { PencilIcon, RefreshIcon, ScanIcon, Switch } from '@kow/shared'
 import { Dash } from './LibraryStatus'
-import { INTERVAL_OPTIONS, KIND_LABEL, formatBytes, formatInterval, isScanResult, when, type LibraryRow } from './librariesModel'
+import { KIND_LABEL, formatBytes, isScanResult, scheduleOf, when, type LibraryRow } from './librariesModel'
+import { describeSchedule } from './scheduleModel'
+import { ScheduleInput } from '../components/ScheduleInput'
 import './LibraryDetails.css'
 
 const num = (n: number) => n.toLocaleString('en-GB')
@@ -65,14 +67,6 @@ export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefre
         stat('Unmatched', counts?.unmatched),
         stat('Not probed', counts?.unprobed),
       ]
-  const intervals: MenuEntry[] = INTERVAL_OPTIONS.map(([seconds, label]) => ({
-    label,
-    checked: seconds === lib.scan_interval_s,
-    onSelect: () => {
-      if (seconds !== lib.scan_interval_s) update.mutate({ id: lib.id, patch: { scan_interval_s: seconds } })
-    },
-  }))
-
   return (
     <div className="lib-details" role="group" aria-label={`${lib.name} details`}>
       <dl className="facts">
@@ -81,7 +75,7 @@ export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefre
         <div><dt>Storage</dt><dd>{lib.storage_type}</dd></div>
         <div><dt>Added</dt><dd>{when(lib.created_at, now)}</dd></div>
         <div><dt>Last scan</dt><dd>{lib.last_scan_at ? when(lib.last_scan_at, now) : 'Never'}</dd></div>
-        <div><dt>Scan interval</dt><dd>{formatInterval(lib.scan_interval_s)}</dd></div>
+        <div><dt>Scan schedule</dt><dd>{describeSchedule(scheduleOf(lib))}</dd></div>
       </dl>
       <div className="stats">{stats}</div>
       {notes.length > 0 && (
@@ -90,7 +84,13 @@ export function LibraryDetails({ row, counts, jobs, now, onOpen, onScan, onRefre
         </ul>
       )}
       <div className="lib-quick">
-        <Select name="Scan interval" value={formatInterval(lib.scan_interval_s)} items={intervals} disabled={update.isPending} />
+        <ScheduleInput
+          label="Scan schedule"
+          allowManual
+          value={scheduleOf(lib)}
+          disabled={update.isPending}
+          onChange={(text, valid) => { if (valid && text !== scheduleOf(lib)) update.mutate({ id: lib.id, patch: { scan_schedule: text } }) }}
+        />
         <Switch
           label="Automatically look up metadata"
           checked={lib.auto_metadata}

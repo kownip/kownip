@@ -313,7 +313,7 @@ test('each limit shows a size per hour, with 60, 90 and 120 minutes in its tip',
   expect(within(row).getByText(/^Unlimited/)).toBeTruthy()
   expect(within(row).getByText('120 min: 5.9 GB')).toBeTruthy()
   expect(within(row).getByText('No limit for any runtime')).toBeTruthy()
-  expect(screen.getByText(/moss multiplies it by the runtime/)).toBeTruthy()
+  expect(screen.getByText(/kownip multiplies it by the runtime/)).toBeTruthy()
 })
 
 test('Reset all asks first, then puts every changed size back', async () => {

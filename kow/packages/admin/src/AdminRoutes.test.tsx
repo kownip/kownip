@@ -90,7 +90,7 @@ test('choosing a mock action closes the menu and shows a toast', () => {
   fireEvent.click(screen.getByRole('menuitem', { name: 'Clear cache' }))
   expect(screen.queryByRole('menu')).toBeNull()
   expect(screen.getByRole('status')).toHaveTextContent(
-    'Clear cache: mock action in this prototype, nothing was sent to moss.',
+    'Clear cache: mock action in this prototype, nothing was sent to kownip.',
   )
 })
 
