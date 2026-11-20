@@ -1157,7 +1157,11 @@ fn kind_name(kind: &str) -> &'static str {
 /// the lowest `rel_path`. The store already returns the list in `rel_path`
 /// order, so the first probed empty-edition file wins; if every eligible file
 /// has an edition, the first probed file wins.
-fn choose_file(files: &[VideoFile], file_id: &str, probeable: bool) -> Result<VideoFile, Failure> {
+pub(crate) fn choose_file(
+    files: &[VideoFile],
+    file_id: &str,
+    probeable: bool,
+) -> Result<VideoFile, Failure> {
     if !file_id.is_empty() {
         for file in files {
             if file.id != file_id {

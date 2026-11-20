@@ -32,6 +32,9 @@ pub trait Deps: Send + Sync {
 
     /// The next episode after `item_id` in series order.
     async fn next_item(&self, item_id: &str) -> Option<ItemFile>;
+
+    /// Whether the item's library allows Lounge Room sharing.
+    async fn shareable(&self, item_id: &str) -> bool;
 }
 
 /// A scriptable [`Deps`] for tests.
@@ -49,6 +52,7 @@ pub mod fake {
         denied: Mutex<HashSet<(String, String)>>,
         files: Mutex<HashMap<String, ItemFile>>,
         next: Mutex<HashMap<String, ItemFile>>,
+        unshareable: Mutex<HashSet<String>>,
     }
 
     impl FakeDeps {
@@ -58,6 +62,11 @@ pub mod fake {
                 .lock()
                 .expect("lock")
                 .insert((user.into(), item.into()));
+        }
+
+        /// Turns sharing of `item` off.
+        pub fn forbid_sharing(&self, item: &str) {
+            self.unshareable.lock().expect("lock").insert(item.into());
         }
 
         /// Sets the episode that follows `item`.
@@ -97,6 +106,10 @@ pub mod fake {
 
         async fn next_item(&self, item_id: &str) -> Option<ItemFile> {
             self.next.lock().expect("lock").get(item_id).cloned()
+        }
+
+        async fn shareable(&self, item_id: &str) -> bool {
+            !self.unshareable.lock().expect("lock").contains(item_id)
         }
     }
 }

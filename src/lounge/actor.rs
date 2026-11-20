@@ -13,8 +13,8 @@ use tokio_util::task::TaskTracker;
 
 use super::deps::{Clock, Deps};
 use super::room::{
-    Caps, Command, Event, ListEntry, MemberId, MemberView, NextItem, Out, Room, SavedRoom,
-    Snapshot, UserId,
+    Caps, Command, Event, ListEntry, MemberId, MemberView, NextChoice, NextItem, Out, Room,
+    SavedRoom, Snapshot, UserId,
 };
 use super::store::RoomStore;
 use crate::timestamp::Duration;
@@ -47,6 +47,9 @@ pub enum ServerEvent {
         users: Vec<UserId>,
         /// The item.
         item_id: String,
+        /// Whether the item's library allows sharing. When false the host
+        /// cannot share it and the prompt can only be declined.
+        shareable: bool,
     },
     /// The user was removed from the room; the connection closes.
     Removed(&'static str),
@@ -111,6 +114,21 @@ enum Msg {
         own_access: bool,
         reply: oneshot::Sender<Option<ListEntry>>,
     },
+    PassCheck {
+        user_id: UserId,
+        reply: oneshot::Sender<Option<PassInfo>>,
+    },
+}
+
+/// What a room says about one user's room pass.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PassInfo {
+    /// The room's current item.
+    pub item_id: String,
+    /// The room's current file.
+    pub file_id: String,
+    /// The user is a member and holds a pass for the current item.
+    pub holds_pass: bool,
 }
 
 struct Parts {
@@ -178,6 +196,18 @@ impl RoomHandle {
         let msg = Msg::List {
             user_id: user_id.to_string(),
             own_access,
+            reply,
+        };
+        self.tx.send(msg).await.ok()?;
+        rx.await.ok().flatten()
+    }
+
+    /// The room's current item and file, and whether `user_id` is a member
+    /// holding a room pass. `None` when the room has stopped.
+    pub async fn pass_info(&self, user_id: &str) -> Option<PassInfo> {
+        let (reply, rx) = oneshot::channel();
+        let msg = Msg::PassCheck {
+            user_id: user_id.to_string(),
             reply,
         };
         self.tx.send(msg).await.ok()?;
@@ -412,7 +442,15 @@ impl Actor {
                 let result = self.connect(req).await;
                 let _ = reply.send(result);
             }
-            Msg::Event(event) => self.process(Work::Event(event)).await,
+            Msg::Event(event) => {
+                if let Some((member, code)) = self.refuse_share(&event).await {
+                    if let Some(c) = self.conns.get(&member) {
+                        let _ = c.tx.try_send(ServerEvent::Error(code));
+                    }
+                    return;
+                }
+                self.process(Work::Event(event)).await;
+            }
             Msg::Disconnect { member, gen } => {
                 if self.conns.get(&member).is_some_and(|c| c.gen == gen) {
                     self.conns.remove(&member);
@@ -425,6 +463,11 @@ impl Actor {
                 name,
                 reply,
             } => {
+                let item = self.room.snapshot().item_id;
+                if !self.deps.shareable(&item).await {
+                    let _ = reply.send(JoinOutcome::Denied);
+                    return;
+                }
                 self.waiters.entry(user_id.clone()).or_default().push(reply);
                 self.process(Work::Event(Event::JoinRequest { user_id, name }))
                     .await;
@@ -436,6 +479,47 @@ impl Actor {
             } => {
                 let _ = reply.send(self.room.list_entry(&user_id, own_access));
             }
+            Msg::PassCheck { user_id, reply } => {
+                let snap = self.room.snapshot();
+                let member = self
+                    .room
+                    .member_views()
+                    .iter()
+                    .any(|m| m.user_id == user_id);
+                let _ = reply.send(Some(PassInfo {
+                    item_id: snap.item_id,
+                    file_id: snap.file_id,
+                    holds_pass: member && self.room.has_pass(&user_id),
+                }));
+            }
+        }
+    }
+
+    /// For a command that would share an item the library does not allow
+    /// sharing, the sender and the error code.
+    async fn refuse_share(&self, event: &Event) -> Option<(MemberId, &'static str)> {
+        let Event::Command { member, command } = event else {
+            return None;
+        };
+        let item = match command {
+            Command::Share { .. } | Command::ShareDecision { allow: true, .. } => {
+                self.room.snapshot().item_id
+            }
+            Command::NextDecision {
+                choice: NextChoice::Share,
+            } => {
+                let current = self.room.snapshot().item_id;
+                match self.deps.next_item(&current).await {
+                    Some(next) => next.item_id,
+                    None => return None,
+                }
+            }
+            _ => return None,
+        };
+        if self.deps.shareable(&item).await {
+            None
+        } else {
+            Some((member.clone(), "not_shareable"))
         }
     }
 
@@ -499,7 +583,7 @@ impl Actor {
                     continue;
                 }
             };
-            self.route(outs, &mut queue);
+            self.route(outs, &mut queue).await;
             if self.ended {
                 self.waiters.clear();
                 return;
@@ -542,7 +626,7 @@ impl Actor {
 
     /// Delivers the room's outputs. A device whose queue is full is dropped
     /// and the room is told it disconnected.
-    fn route(&mut self, outs: Vec<Out>, queue: &mut VecDeque<Work>) {
+    async fn route(&mut self, outs: Vec<Out>, queue: &mut VecDeque<Work>) {
         let mut slow: Vec<MemberId> = Vec::new();
         for out in outs {
             match out {
@@ -570,10 +654,12 @@ impl Actor {
                     users,
                     item_id,
                 } => {
+                    let shareable = self.deps.shareable(&item_id).await;
                     let ev = ServerEvent::SharePrompt {
                         kind,
                         users,
                         item_id,
+                        shareable,
                     };
                     self.send_to_hosts(ev, &mut slow);
                 }

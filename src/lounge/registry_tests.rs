@@ -276,6 +276,30 @@ async fn a_join_request_is_approved_by_the_host() {
 }
 
 #[tokio::test(start_paused = true)]
+async fn sharing_a_non_shareable_item_is_refused() {
+    let fx = fixture();
+    fx.deps.deny("u2", "item");
+    fx.deps.forbid_sharing("item");
+    let room = make(&fx, "u1").await;
+    let mut a = room.connect(req("a", "u1")).await.expect("a");
+    a.send(Command::Share {
+        user_ids: vec!["u2".into()],
+    })
+    .await;
+    expect(&mut a, |e| {
+        matches!(e, ServerEvent::Error("not_shareable")).then_some(())
+    })
+    .await;
+    assert_eq!(
+        room.connect(req("b", "u2")).await.err(),
+        Some(JoinError::NeedShare),
+        "no pass was granted"
+    );
+    // A join request is denied without a prompt.
+    assert_eq!(room.request_join("u2", "u2").await, JoinOutcome::Denied);
+}
+
+#[tokio::test(start_paused = true)]
 async fn a_join_request_without_an_answer_is_denied() {
     let fx = fixture();
     fx.deps.deny("u2", "item");

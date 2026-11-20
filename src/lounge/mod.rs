@@ -5,6 +5,7 @@
 //! (stalls, persistence, transport) drive it with events.
 
 pub mod actor;
+pub mod catalog_deps;
 pub mod deps;
 pub mod names;
 pub mod registry;
