@@ -463,7 +463,7 @@ impl Registry {
     pub fn new() -> Registry {
         let requests = Arc::new(FamilyVec::new(
             Desc::new(
-                "moss_http_requests_total",
+                "kownip_http_requests_total",
                 "HTTP requests served, by method, route pattern and status code.",
                 "counter",
                 &["method", "route", "code"],
@@ -472,7 +472,7 @@ impl Registry {
         ));
         let duration = Arc::new(FamilyVec::new(
             Desc::new(
-                "moss_http_request_duration_seconds",
+                "kownip_http_request_duration_seconds",
                 "HTTP request duration in seconds, by route pattern.",
                 "histogram",
                 &["route"],
@@ -480,7 +480,7 @@ impl Registry {
             || Histogram::new(HTTP_BUCKETS),
         ));
         let in_flight = Arc::new(Gauge::new(Desc::new(
-            "moss_http_requests_in_flight",
+            "kownip_http_requests_in_flight",
             "HTTP requests being served.",
             "gauge",
             &[],
@@ -505,13 +505,13 @@ impl Registry {
             |name: &str| FamilyVec::new(Desc::new(name, "", "counter", &[]), Counter::default);
         Registry {
             collectors: Mutex::new(HashMap::new()),
-            http_requests: Arc::new(placeholder("moss_http_requests_total")),
+            http_requests: Arc::new(placeholder("kownip_http_requests_total")),
             http_duration: Arc::new(FamilyVec::new(
-                Desc::new("moss_http_request_duration_seconds", "", "histogram", &[]),
+                Desc::new("kownip_http_request_duration_seconds", "", "histogram", &[]),
                 || Histogram::new(&[]),
             )),
             http_in_flight: Arc::new(Gauge::new(Desc::new(
-                "moss_http_requests_in_flight",
+                "kownip_http_requests_in_flight",
                 "",
                 "gauge",
                 &[],

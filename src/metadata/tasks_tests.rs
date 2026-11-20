@@ -1284,7 +1284,11 @@ async fn run_timed_follows_a_changed_interval_without_a_pass() {
     f.wait_armed(Duration(24 * HOUR.0)).await;
     f.m.set_changes_schedule(crate::schedule::Schedule::Every(Duration(HOUR.0)));
     f.wait_armed(Duration(HOUR.0)).await;
-    assert_eq!(f.changes_job_count().await, 1, "a new interval starts no pass");
+    assert_eq!(
+        f.changes_job_count().await,
+        1,
+        "a new interval starts no pass"
+    );
     cancel.cancel();
     let _ = tokio::time::timeout(WAIT, handle).await;
     f.stop().await;

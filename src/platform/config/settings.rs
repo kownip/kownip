@@ -858,8 +858,8 @@ impl Setting {
                 Ok(SettingValue::Text(d.to_string()))
             }
             SettingType::Schedule => {
-                let schedule = crate::schedule::Schedule::parse(raw, self.allow_manual)
-                    .map_err(Error::msg)?;
+                let schedule =
+                    crate::schedule::Schedule::parse(raw, self.allow_manual).map_err(Error::msg)?;
                 Ok(SettingValue::Text(schedule.text()))
             }
             SettingType::Enum => {

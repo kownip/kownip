@@ -766,7 +766,9 @@ async fn create_library_scan_schedule() {
 
 #[tokio::test]
 async fn create_library_default_scan_schedule() {
-    let env = lib_env(|handler, _dir| handler.with_default_scan_schedule(Arc::new(|| "1h".to_string()))).await;
+    let env =
+        lib_env(|handler, _dir| handler.with_default_scan_schedule(Arc::new(|| "1h".to_string())))
+            .await;
 
     // Omitted takes the default; an explicit 0 still means manual scans.
     let root = tempfile::tempdir().expect("root");

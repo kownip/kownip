@@ -284,7 +284,13 @@ pub fn library_due(schedule: &Schedule, id: &str, last: Timestamp, now: Timestam
 
 /// When a library's next scan starts, by the same rule as [`library_due`]. A
 /// library that is due now is reported at `now`. `None` for a manual library.
-pub fn library_next_run(schedule: &Schedule, id: &str, last: Timestamp, now: Timestamp, tz: Tz) -> Option<Timestamp> {
+pub fn library_next_run(
+    schedule: &Schedule,
+    id: &str,
+    last: Timestamp,
+    now: Timestamp,
+    tz: Tz,
+) -> Option<Timestamp> {
     match schedule {
         Schedule::Manual => None,
         Schedule::Every(every) => {

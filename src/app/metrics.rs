@@ -38,18 +38,18 @@ pub struct TaskHooks {
 /// and how long each waited in the queue.
 pub fn record_tasks(registry: &Arc<Registry>) -> TaskHooks {
     let total = registry.new_counter_vec(
-        "moss_tasks_total",
+        "kownip_tasks_total",
         "Task attempts ended, by kind and outcome.",
         &["kind", "outcome"],
     );
     let duration = registry.new_histogram_vec(
-        "moss_task_duration_seconds",
+        "kownip_task_duration_seconds",
         "Task attempt duration in seconds, by kind.",
         &TASK_BUCKETS,
         &["kind"],
     );
     let wait = registry.new_histogram_vec(
-        "moss_task_queue_wait_seconds",
+        "kownip_task_queue_wait_seconds",
         "Time a task waited from eligible to started, in seconds, by kind.",
         &TASK_BUCKETS,
         &["kind"],
@@ -73,7 +73,7 @@ pub fn record_tasks(registry: &Arc<Registry>) -> TaskHooks {
 pub fn register_lane_gauges(registry: &Arc<Registry>, scheduler: Arc<Scheduler>) {
     let used_scheduler = Arc::clone(&scheduler);
     registry.new_gauge_func(
-        "moss_task_lane_used",
+        "kownip_task_lane_used",
         "Task slots in use, by lane.",
         "lane",
         move || {
@@ -85,7 +85,7 @@ pub fn register_lane_gauges(registry: &Arc<Registry>, scheduler: Arc<Scheduler>)
         },
     );
     registry.new_gauge_func(
-        "moss_task_lane_capacity",
+        "kownip_task_lane_capacity",
         "Task slots available, by lane.",
         "lane",
         move || {
@@ -110,19 +110,19 @@ pub struct TranscodeMetrics {
 
 /// Registers the transcode metrics.
 pub fn record_transcodes(registry: &Arc<Registry>) -> TranscodeMetrics {
-    let active = registry.new_gauge("moss_transcodes_active", "Transcode runs active in vod.");
+    let active = registry.new_gauge("kownip_transcodes_active", "Transcode runs active in vod.");
     let rejections = registry.new_counter_vec(
-        "moss_transcode_rejections_total",
+        "kownip_transcode_rejections_total",
         "Transcode requests refused by an admission cap.",
         &[],
     );
     let failures = registry.new_counter_vec(
-        "moss_transcode_failures_total",
+        "kownip_transcode_failures_total",
         "Transcode runs that ended with an error.",
         &[],
     );
     let runs = registry.new_counter_vec(
-        "moss_transcode_runs_total",
+        "kownip_transcode_runs_total",
         "Transcode runs started, by encoder (software or a hardware backend).",
         &["encoder"],
     );
@@ -162,11 +162,11 @@ pub fn record_transcodes(registry: &Arc<Registry>) -> TranscodeMetrics {
     }
 }
 
-/// Registers `moss_media_bytes_sent_total` and returns the counter the
+/// Registers `kownip_media_bytes_sent_total` and returns the counter the
 /// `/video/` handler writes through.
 pub fn record_media_bytes(registry: &Arc<Registry>) -> Arc<mediabytes::Counter> {
     let sent = registry.new_counter_vec(
-        "moss_media_bytes_sent_total",
+        "kownip_media_bytes_sent_total",
         "Media bytes written to clients on /video/.",
         &[],
     );
@@ -174,12 +174,12 @@ pub fn record_media_bytes(registry: &Arc<Registry>) -> Arc<mediabytes::Counter> 
     mediabytes::Counter::new(Some(Arc::new(move |n: u64| adder.add(n))))
 }
 
-/// Registers `moss_process_cpu_seconds_total` and returns the setter the
+/// Registers `kownip_process_cpu_seconds_total` and returns the setter the
 /// metrics history sampler feeds with the cumulative CPU of the moss process
 /// tree.
 pub fn record_process_cpu(registry: &Arc<Registry>) -> CpuSetter {
     let cpu_seconds = registry.new_float_counter(
-        "moss_process_cpu_seconds_total",
+        "kownip_process_cpu_seconds_total",
         "CPU seconds used by the kownip process and its live child processes.",
     );
     Arc::new(move |total: Duration| cpu_seconds.set(total.0 as f64 / 1e9))

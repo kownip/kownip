@@ -1,17 +1,33 @@
 use super::*;
 
 fn ms(rfc: &str) -> Timestamp {
-    Timestamp(DateTime::parse_from_rfc3339(rfc).expect("time").timestamp_millis())
+    Timestamp(
+        DateTime::parse_from_rfc3339(rfc)
+            .expect("time")
+            .timestamp_millis(),
+    )
 }
 
 #[test]
 fn reads_intervals_cron_and_shortcuts() {
     assert_eq!(Schedule::parse("6h", false).unwrap().text(), "6h0m0s");
-    assert_eq!(Schedule::parse("0  3 * * *", false).unwrap().text(), "0 3 * * *");
+    assert_eq!(
+        Schedule::parse("0  3 * * *", false).unwrap().text(),
+        "0 3 * * *"
+    );
     assert_eq!(Schedule::parse("@Daily", false).unwrap().text(), "@daily");
-    assert_eq!(Schedule::parse("@midnight", false).unwrap().text(), "@daily");
-    assert_eq!(Schedule::parse("*/15 * * * mon-fri", false).unwrap().text(), "*/15 * * * mon-fri");
-    assert!(matches!(Schedule::parse("manual", true), Ok(Schedule::Manual)));
+    assert_eq!(
+        Schedule::parse("@midnight", false).unwrap().text(),
+        "@daily"
+    );
+    assert_eq!(
+        Schedule::parse("*/15 * * * mon-fri", false).unwrap().text(),
+        "*/15 * * * mon-fri"
+    );
+    assert!(matches!(
+        Schedule::parse("manual", true),
+        Ok(Schedule::Manual)
+    ));
     assert!(matches!(Schedule::parse("", true), Ok(Schedule::Manual)));
 }
 
@@ -41,9 +57,14 @@ fn cron_runs_in_the_zone() {
     let s = Schedule::parse("0 3 * * *", false).unwrap();
     let after = ms("2026-06-01T00:00:00Z");
     // 03:00 in New York in June is 07:00 UTC.
-    let ny = s.next_after(after, "America/New_York".parse().unwrap()).unwrap();
+    let ny = s
+        .next_after(after, "America/New_York".parse().unwrap())
+        .unwrap();
     assert_eq!(ny, ms("2026-06-01T07:00:00Z"));
-    assert_eq!(s.next_after(after, Tz::UTC).unwrap(), ms("2026-06-01T03:00:00Z"));
+    assert_eq!(
+        s.next_after(after, Tz::UTC).unwrap(),
+        ms("2026-06-01T03:00:00Z")
+    );
     let runs = s.next_runs(after, Tz::UTC, 3);
     assert_eq!(runs.len(), 3);
     assert_eq!(runs[2], ms("2026-06-03T03:00:00Z"));
@@ -64,10 +85,25 @@ fn stagger_is_stable_and_bounded() {
 fn an_interval_library_is_due_after_its_interval() {
     let s = Schedule::parse("1h", false).unwrap();
     let last = ms("2026-06-01T00:00:00Z");
-    assert!(library_due(&s, "a", Timestamp::ZERO, last, Tz::UTC), "never scanned");
-    assert!(!library_due(&s, "a", last, last.add(Duration(30 * MINUTE.0)), Tz::UTC));
+    assert!(
+        library_due(&s, "a", Timestamp::ZERO, last, Tz::UTC),
+        "never scanned"
+    );
+    assert!(!library_due(
+        &s,
+        "a",
+        last,
+        last.add(Duration(30 * MINUTE.0)),
+        Tz::UTC
+    ));
     // One interval plus the stagger window has passed.
-    assert!(library_due(&s, "a", last, last.add(Duration(80 * MINUTE.0)), Tz::UTC));
+    assert!(library_due(
+        &s,
+        "a",
+        last,
+        last.add(Duration(80 * MINUTE.0)),
+        Tz::UTC
+    ));
 }
 
 #[test]
@@ -76,11 +112,29 @@ fn a_cron_library_skips_a_missed_slot() {
     let last = ms("2026-06-01T03:05:00Z");
     let off = stagger("a", STAGGER_MAX);
     let slot = ms("2026-06-02T03:00:00Z").add(off);
-    assert!(!library_due(&s, "a", last, slot.sub(Duration(SECOND.0)), Tz::UTC), "before the slot");
-    assert!(library_due(&s, "a", last, slot.add(Duration(30 * SECOND.0)), Tz::UTC), "in the slot");
-    assert!(!library_due(&s, "a", last, slot.add(Duration(10 * MINUTE.0)), Tz::UTC), "missed, so skipped");
-    assert!(!library_due(&s, "a", slot, slot.add(Duration(30 * SECOND.0)), Tz::UTC), "already scanned");
-    assert!(!library_due(&Schedule::Manual, "a", Timestamp::ZERO, slot, Tz::UTC));
+    assert!(
+        !library_due(&s, "a", last, slot.sub(Duration(SECOND.0)), Tz::UTC),
+        "before the slot"
+    );
+    assert!(
+        library_due(&s, "a", last, slot.add(Duration(30 * SECOND.0)), Tz::UTC),
+        "in the slot"
+    );
+    assert!(
+        !library_due(&s, "a", last, slot.add(Duration(10 * MINUTE.0)), Tz::UTC),
+        "missed, so skipped"
+    );
+    assert!(
+        !library_due(&s, "a", slot, slot.add(Duration(30 * SECOND.0)), Tz::UTC),
+        "already scanned"
+    );
+    assert!(!library_due(
+        &Schedule::Manual,
+        "a",
+        Timestamp::ZERO,
+        slot,
+        Tz::UTC
+    ));
 }
 
 #[test]

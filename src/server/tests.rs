@@ -1495,13 +1495,13 @@ async fn metrics_endpoint() {
     );
     let out = String::from_utf8_lossy(&metrics.body).to_string();
     for want in [
-        r#"moss_http_requests_total{method="GET",route="GET /healthz",code="200"} 2"#,
-        r#"moss_http_requests_total{method="GET",route="GET /api/v1/libraries",code="200"} 1"#,
-        r#"moss_http_requests_total{method="GET",route="GET /api/v1/libraries/{id}",code="404"} 1"#,
-        r#"moss_http_request_duration_seconds_count{route="GET /healthz"} 2"#,
-        r#"# TYPE moss_http_request_duration_seconds histogram"#,
+        r#"kownip_http_requests_total{method="GET",route="GET /healthz",code="200"} 2"#,
+        r#"kownip_http_requests_total{method="GET",route="GET /api/v1/libraries",code="200"} 1"#,
+        r#"kownip_http_requests_total{method="GET",route="GET /api/v1/libraries/{id}",code="404"} 1"#,
+        r#"kownip_http_request_duration_seconds_count{route="GET /healthz"} 2"#,
+        r#"# TYPE kownip_http_request_duration_seconds histogram"#,
         // The scrape itself is in flight, so the gauge reads 1 here.
-        r#"moss_http_requests_in_flight 1"#,
+        r#"kownip_http_requests_in_flight 1"#,
     ] {
         assert!(
             out.contains(&format!("{want}\n")),

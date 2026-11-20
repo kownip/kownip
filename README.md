@@ -1,4 +1,4 @@
-# moss
+# kownip
 
 kownip is the media server and API for libraries, metadata, accounts, playback,
 and watch state. It is a single Rust package: the library in `src/`, the server

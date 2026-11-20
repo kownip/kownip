@@ -83,7 +83,13 @@ impl Registry {
     }
 
     /// Adds a server timer on `schedule`. Until it reports, `next_run` is null.
-    pub fn register(&self, id: &str, label: &str, schedule: &crate::schedule::Schedule, runs_as_task: bool) {
+    pub fn register(
+        &self,
+        id: &str,
+        label: &str,
+        schedule: &crate::schedule::Schedule,
+        runs_as_task: bool,
+    ) {
         let entry = Schedule {
             id: id.to_string(),
             label: label.to_string(),
@@ -292,7 +298,11 @@ impl Handler {
         let mut items = self.registry.snapshot();
         let mut libraries = self.libraries.list_libraries().await?;
         libraries.sort_by(|a, b| a.name.cmp(&b.name).then_with(|| a.id.cmp(&b.id)));
-        items.extend(libraries.iter().map(|lib| scan_schedule(lib, now, self.registry.zone())));
+        items.extend(
+            libraries
+                .iter()
+                .map(|lib| scan_schedule(lib, now, self.registry.zone())),
+        );
         Ok(items)
     }
 

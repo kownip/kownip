@@ -127,7 +127,9 @@ impl Library {
             }
         }
         match self.scan_interval_s {
-            n if n > 0 => Schedule::Every(crate::timestamp::Duration(n * crate::timestamp::SECOND.0)),
+            n if n > 0 => {
+                Schedule::Every(crate::timestamp::Duration(n * crate::timestamp::SECOND.0))
+            }
             _ => Schedule::Manual,
         }
     }

@@ -726,10 +726,12 @@ impl Config {
     /// When the metadata provider is checked for changes: the setting, or
     /// every 24 hours when it is empty or unreadable.
     pub fn changes_schedule(&self) -> crate::schedule::Schedule {
-        crate::schedule::Schedule::parse(&self.metadata_changes_schedule, false).unwrap_or_else(|_| {
-            crate::schedule::Schedule::parse(DEFAULT_METADATA_CHANGES_SCHEDULE, false)
-                .expect("the default schedule is valid")
-        })
+        crate::schedule::Schedule::parse(&self.metadata_changes_schedule, false).unwrap_or_else(
+            |_| {
+                crate::schedule::Schedule::parse(DEFAULT_METADATA_CHANGES_SCHEDULE, false)
+                    .expect("the default schedule is valid")
+            },
+        )
     }
 
     /// The server time zone: the setting, or the host's.
@@ -1079,9 +1081,7 @@ pub(crate) fn config_value(cfg: &Config, key: &str) -> SettingValue {
             }
             SettingValue::Text(d.to_string())
         }
-        "KOWNIP_METADATA_CHANGES_SCHEDULE" => {
-            SettingValue::Text(cfg.changes_schedule().text())
-        }
+        "KOWNIP_METADATA_CHANGES_SCHEDULE" => SettingValue::Text(cfg.changes_schedule().text()),
         "KOWNIP_ACCOUNTS_SESSION_TTL" => {
             let mut ttl = cfg.auth_session_ttl;
             if ttl.nanos() == 0 {

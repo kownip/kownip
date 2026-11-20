@@ -210,7 +210,8 @@ impl Handler {
                 .into())
             }
         }
-        let schedule = match resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)? {
+        let schedule = match resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)?
+        {
             Some(schedule) => schedule,
             None => self
                 .default_scan_schedule
@@ -297,7 +298,9 @@ impl Handler {
             }
             patch.name = Some(name);
         }
-        if let Some(schedule) = resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)? {
+        if let Some(schedule) =
+            resolve_schedule(body.scan_schedule.as_deref(), body.scan_interval_s)?
+        {
             patch.scan_interval_s = Some(schedule.every_seconds());
             patch.scan_schedule = Some(schedule.text());
         }

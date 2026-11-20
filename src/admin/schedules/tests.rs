@@ -101,8 +101,18 @@ impl LibraryLister for Libs {
 #[tokio::test]
 async fn items_list_server_timers_then_libraries_by_name() {
     let reg = Arc::new(Registry::with_clock(Arc::new(|| ts(50))));
-    reg.register("metadata.sweep", "Sweep", &Plan::Every(Duration(24 * HOUR.0)), false);
-    reg.register("metadata.changes", "Changes", &Plan::Every(Duration(24 * HOUR.0)), true);
+    reg.register(
+        "metadata.sweep",
+        "Sweep",
+        &Plan::Every(Duration(24 * HOUR.0)),
+        false,
+    );
+    reg.register(
+        "metadata.changes",
+        "Changes",
+        &Plan::Every(Duration(24 * HOUR.0)),
+        true,
+    );
     let libs = Libs(vec![
         lib("b", "Shows", 0, Timestamp(0)),
         lib("a", "Films", 60, Timestamp(0)),

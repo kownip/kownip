@@ -504,9 +504,9 @@ fn record_transcodes() {
 
     let out = scrape(&registry);
     for want in [
-        "moss_transcodes_active 0\n",
-        "moss_transcode_rejections_total 2\n",
-        "moss_transcode_failures_total 1\n",
+        "kownip_transcodes_active 0\n",
+        "kownip_transcode_rejections_total 2\n",
+        "kownip_transcode_failures_total 1\n",
     ] {
         assert!(out.contains(want), "metrics lack {want:?}:\n{out}");
     }
@@ -523,7 +523,7 @@ fn record_media_bytes() {
     assert_eq!(media.total(), 1536);
     let out = scrape(&registry);
     assert!(
-        out.contains("moss_media_bytes_sent_total 1536\n"),
+        out.contains("kownip_media_bytes_sent_total 1536\n"),
         "metrics lack the media byte total:\n{out}"
     );
 }
@@ -553,8 +553,8 @@ fn transcode_runs_by_encoder() {
     }
     let out = scrape(&registry);
     for want in [
-        "moss_transcode_runs_total{encoder=\"qsv\"} 1",
-        "moss_transcode_runs_total{encoder=\"software\"} 1",
+        "kownip_transcode_runs_total{encoder=\"qsv\"} 1",
+        "kownip_transcode_runs_total{encoder=\"software\"} 1",
     ] {
         assert!(out.contains(want), "missing {want:?} in:\n{out}");
     }
@@ -581,12 +581,12 @@ fn record_tasks_counts_outcomes_duration_and_queue_wait() {
 
     let out = scrape(&registry);
     for want in [
-        "moss_tasks_total{kind=\"probe\",outcome=\"succeeded\"} 2\n",
-        "moss_tasks_total{kind=\"probe\",outcome=\"failed\"} 1\n",
-        "moss_tasks_total{kind=\"metadata.movie\",outcome=\"retried\"} 1\n",
-        "moss_task_duration_seconds_count{kind=\"probe\"} 3\n",
-        "moss_task_queue_wait_seconds_count{kind=\"probe\"} 1\n",
-        "moss_task_queue_wait_seconds_sum{kind=\"probe\"} 3\n",
+        "kownip_tasks_total{kind=\"probe\",outcome=\"succeeded\"} 2\n",
+        "kownip_tasks_total{kind=\"probe\",outcome=\"failed\"} 1\n",
+        "kownip_tasks_total{kind=\"metadata.movie\",outcome=\"retried\"} 1\n",
+        "kownip_task_duration_seconds_count{kind=\"probe\"} 3\n",
+        "kownip_task_queue_wait_seconds_count{kind=\"probe\"} 1\n",
+        "kownip_task_queue_wait_seconds_sum{kind=\"probe\"} 3\n",
     ] {
         assert!(out.contains(want), "metrics lack {want:?}:\n{out}");
     }
@@ -598,11 +598,11 @@ async fn app_exports_lane_usage_and_capacity() {
     let env = new_env(Secret::default()).await;
     let out = scrape(&env.app.metrics);
     for want in [
-        "# TYPE moss_task_lane_used gauge",
-        "moss_task_lane_used{lane=\"workers\"} ",
-        "moss_task_lane_capacity{lane=\"disk\"} 4\n",
-        "moss_task_lane_capacity{lane=\"tmdb\"} 1\n",
-        "# TYPE moss_tasks_total counter",
+        "# TYPE kownip_task_lane_used gauge",
+        "kownip_task_lane_used{lane=\"workers\"} ",
+        "kownip_task_lane_capacity{lane=\"disk\"} 4\n",
+        "kownip_task_lane_capacity{lane=\"tmdb\"} 1\n",
+        "# TYPE kownip_tasks_total counter",
     ] {
         assert!(out.contains(want), "metrics lack {want:?}:\n{out}");
     }

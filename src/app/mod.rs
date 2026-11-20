@@ -653,10 +653,14 @@ impl App {
         // goroutine runs it while `app.New` is still constructing the server,
         // so the job exists before the first request (the parity recording's
         // metrics scrape already holds its metrics).
-        let schedules = Arc::new(
-            crate::admin::schedules::Registry::new().with_zone(Arc::clone(&server_zone)),
+        let schedules =
+            Arc::new(crate::admin::schedules::Registry::new().with_zone(Arc::clone(&server_zone)));
+        schedules.register(
+            "metadata.changes",
+            "Metadata changes feed",
+            &cfg.changes_schedule(),
+            true,
         );
-        schedules.register("metadata.changes", "Metadata changes feed", &cfg.changes_schedule(), true);
         metadata_tasks.set_changes_schedule(cfg.changes_schedule());
         schedules.register(
             "metadata.sweep",
@@ -676,7 +680,9 @@ impl App {
         }
         {
             let schedules = Arc::clone(&schedules);
-            metadata_tasks.set_plan_hook(Arc::new(move |at| schedules.planned("metadata.changes", at)));
+            metadata_tasks.set_plan_hook(Arc::new(move |at| {
+                schedules.planned("metadata.changes", at)
+            }));
         }
         let timed = Arc::clone(&metadata_tasks);
         timed.start_changes_now().await;
@@ -1214,10 +1220,13 @@ impl Applier for SettingsApplier {
 
     fn set_task_setting(&self, key: &str, value: &SettingValue) {
         if key == "KOWNIP_METADATA_CHANGES_SCHEDULE" {
-            let schedule = crate::schedule::Schedule::parse(value.text(), false)
-                .unwrap_or_else(|_| {
-                    crate::schedule::Schedule::parse(config::DEFAULT_METADATA_CHANGES_SCHEDULE, false)
-                        .expect("the default schedule is valid")
+            let schedule =
+                crate::schedule::Schedule::parse(value.text(), false).unwrap_or_else(|_| {
+                    crate::schedule::Schedule::parse(
+                        config::DEFAULT_METADATA_CHANGES_SCHEDULE,
+                        false,
+                    )
+                    .expect("the default schedule is valid")
                 });
             self.schedules.set_schedule("metadata.changes", &schedule);
             self.changes.set_changes_schedule(schedule);
