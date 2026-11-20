@@ -2,14 +2,15 @@ import type { ServerSetting, SettingValue } from '../api/client'
 
 /** moss lists its settings and grows the list, so KOW reads the list and only decides where a key is
     shown. A server key (name, address, data) is shown under General. A key it does not know lands in `maintenance`, with a label made from its name. */
-export type SettingArea = 'general' | 'libraries' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'maintenance'
+export type SettingArea = 'general' | 'defaults' | 'playback' | 'metadata' | 'tasks' | 'transcoding' | 'maintenance'
 
 /** The areas shown on the Playback page rather than under Settings. */
 export const PLAYBACK_AREAS: SettingArea[] = ['playback', 'transcoding']
+export const LIBRARY_AREAS: readonly SettingArea[] = ['defaults', 'metadata']
 
 export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'general', title: 'General', about: 'How KOW looks and behaves in this browser, then the server\'s own name and where it keeps things.' },
-  { id: 'libraries', title: 'Libraries', about: 'How moss reads and organises your libraries.' },
+  { id: 'defaults', title: 'General', about: 'How moss reads and organises your libraries.' },
   { id: 'playback', title: 'Playback', about: 'Limits on streams and viewers, and how long a playback link stays valid.' },
   { id: 'metadata', title: 'Metadata', about: 'Where moss looks up titles, and the keys it uses. Secrets are never sent to KOW; it only says whether one is configured.' },
   { id: 'tasks', title: 'Tasks', about: 'How many background tasks run at once, how long finished jobs and their logs are kept, and how fast moss may ask TMDB.' },
@@ -17,10 +18,32 @@ export const AREAS: { id: SettingArea; title: string; about: string }[] = [
   { id: 'maintenance', title: 'Maintenance', about: 'Other settings this version of KOW does not yet recognise.' },
 ]
 
+const RENAMED: [RegExp, string][] = [
+  [/^LIBRARY_/, 'LIBRARIES_DEFAULT_'],
+  [/^(TASK|JOB)_/, 'JOBS_'],
+  [/^(T[MV]DB)_/, 'METADATA_$1_'],
+  [/^(SUBTITLE|AUDIO|RESUME)_/, 'PLAYBACK_$1_'],
+  [/^HWACCEL/, 'TRANSCODE_HWACCEL'],
+  [/^(SEGMENT|FFMPEG)_/, 'TRANSCODE_$1_'],
+  [/^(HTTP|DATA|DB|WEB|LOG)_/, 'SERVER_$1_'],
+  [/^(SESSION|COOKIE|SETUP)_/, 'ACCOUNTS_$1_'],
+  [/^SIGNING_/, 'PLAYBACK_SIGNING_'],
+]
+
+/** Use the current spelling to group and label settings from either server version. */
+export function settingsKey(key: string): string {
+  if (!key.startsWith('MOSS_')) return key
+  const name = key.slice('MOSS_'.length)
+  for (const [from, to] of RENAMED) {
+    if (from.test(name)) return `KOWNIP_${name.replace(from, to)}`
+  }
+  return `KOWNIP_${name}`
+}
+
 /** Which tab a moss key is shown in. `KOWNIP_` is stripped first; the first word left is moss's settings page. An unknown key goes to `maintenance`. */
 export function areaOf(setting: Pick<ServerSetting, 'key'>): SettingArea {
-  const name = setting.key.replace(/^KOWNIP_/, '')
-  if (name.startsWith('LIBRARIES_')) return 'libraries'
+  const name = settingsKey(setting.key).replace(/^KOWNIP_/, '')
+  if (name.startsWith('LIBRARIES_')) return 'defaults'
   if (/^(PLAYBACK_SIGNING_|ACCOUNTS_COOKIE_|ACCOUNTS_SETUP_)/.test(name)) return 'general'
   if (/^(TRANSCODE_MAX_STREAMS|TRANSCODE_WORK_DIR)$/.test(name) || /^(PLAYBACK_|ACCOUNTS_SESSION_)/.test(name)) return 'playback'
   if (/^METADATA_TMDB_(RATE|BURST|TASK_SHARE)$/.test(name) || name.startsWith('JOBS_')) return 'tasks'
@@ -35,7 +58,7 @@ export const BASIC_KEYS: ReadonlySet<string> = new Set(['KOWNIP_METADATA_PROVIDE
 
 /** moss's `advanced` flag wins when it sends one; otherwise a key is advanced unless it is in BASIC_KEYS. */
 export const isAdvanced = (setting: Pick<ServerSetting, 'key' | 'advanced'>): boolean =>
-  setting.advanced ?? !BASIC_KEYS.has(setting.key)
+  setting.advanced ?? !BASIC_KEYS.has(settingsKey(setting.key))
 
 const WORDS: Record<string, string> = {
   TTL: 'TTL', DB: 'database', DSN: 'DSN', HTTP: 'HTTP', TMDB: 'TMDB', TVDB: 'TVDB', API: 'API', FFMPEG: 'FFmpeg',
@@ -70,6 +93,7 @@ const LABELS: Record<string, string> = {
 
 /** `KOWNIP_JOBS_WORKERS` becomes "Background Workers"; a key without a label is spelled out ("Job log entries"). */
 export function settingLabel(key: string): string {
+  key = settingsKey(key)
   const known = LABELS[key]
   if (known) return known
   return titleCase(key.replace(/^KOWNIP_/, '').replace(PAGE_WORD, '').split('_').map((w) => WORDS[w] ?? w.toLowerCase()).join(' '))

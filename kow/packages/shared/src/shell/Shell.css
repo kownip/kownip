@@ -40,7 +40,9 @@
 .side-rail-list a { -webkit-user-drag: none; }
 /* The current page is one capsule that slides down the side rail to the chosen tab, as the phone bar's slides across. */
 .side-rail-pill { display: block; position: absolute; top: 0; left: 0; width: calc(100% - var(--pad) - 12px); height: var(--pill-h, 0); border: 1px solid var(--mat-side-rail-line); border-radius: var(--mat-side-rail-radius); background: var(--mat-chrome-live, rgba(255, 255, 255, 0.14)) var(--mat-chrome-solid, var(--mat-side-rail-fallback)); box-shadow: inset 0 1px 0 var(--mat-side-rail-edge); translate: var(--pad) var(--pill-y, 0); opacity: var(--pill-on, 0); scale: 1; pointer-events: none; }
-.side-rail[data-ready] .side-rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), height var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
+/* On a page in a destination's list the capsule takes that link's own box (set by the shell), not the full width of a destination. */
+.side-rail[data-sub] .side-rail-pill { width: var(--pill-w); translate: var(--pill-x) var(--pill-y, 0); }
+.side-rail[data-ready] .side-rail-pill { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out), height var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
 .side-rail[data-scrolling] .side-rail-pill { transition: none !important; }
 .side-rail[data-ready][data-folding] .side-rail-pill { transition: height var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft), scale var(--dur-base) var(--ease-elastic), background-color var(--dur-base) var(--ease-soft), box-shadow var(--dur-base) var(--ease-soft); }
 .side-rail:not([data-scrub]):has(a[data-to][aria-current="page"]:active) .side-rail-pill { scale: 0.96; }
@@ -55,8 +57,11 @@
 .app[data-side-rail="open"] .side-rail-list .lbl { display: block; font-size: clamp(var(--fs-xs), calc((var(--side-rail-w-open) - var(--pad) - 52px - var(--icon)) / var(--len, 12) / 0.56), var(--fs-base)); font-weight: 500; white-space: nowrap; }
 .app[data-side-rail="open"] .side-rail-list .tip { display: none; }
 .side-rail-sub { display: none; }
-.app[data-side-rail="open"] .side-rail-sub { display: grid; grid-template-rows: 1fr; margin: 2px 12px 4px calc(var(--pad) + 22px); transition: grid-template-rows var(--dur-slow) var(--ease-in-out), margin var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
+.app[data-side-rail="open"] .side-rail-sub { display: grid; grid-template-rows: 1fr; margin: 2px 12px 4px calc(var(--pad) + 22px); transition: grid-template-rows var(--dur-slow) var(--ease-in-out), margin-block var(--dur-slow) var(--ease-in-out), opacity var(--dur-base) var(--ease-soft); }
 .side-rail-sub-in { min-height: 0; overflow: hidden; padding-left: 10px; border-left: 1px solid var(--glass-line); }
+/* Clipped only while the list opens or closes, so the keyboard ring is never cut off at rest (as the preferences tab strip does).
+   Opening waits out the transition before it stops clipping; closing clips at once. */
+.app[data-side-rail="open"] .side-rail-sub:not([data-folded]) .side-rail-sub-in { overflow: visible; transition: overflow 0s var(--dur-slow) allow-discrete; }
 /* A folded sub-list closes upward to nothing, taking its margins with it. */
 .app[data-side-rail="open"] .side-rail-sub[data-folded] { grid-template-rows: 0fr; margin-top: 0; margin-bottom: 0; opacity: 0; }
 .app[data-side-rail="open"] .side-rail-list li.gap { width: calc(100% - var(--pad) - 12px); margin-left: var(--pad); margin-right: 12px; }

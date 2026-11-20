@@ -66,7 +66,7 @@ export function MetadataServerRow({ setting, saving, saved, error, onSave }: Pro
   }, [])
 
   return (
-    <li className="set-row set-provider" data-writable={setting.writable || undefined}>
+    <li className="set-row set-provider" data-key={setting.key} data-writable={setting.writable || undefined}>
       <div className="set-text">
         <span className="set-name" id={labelId}>{settingLabel(setting.key)}</span>
         <span className="set-desc">{setting.description}</span>

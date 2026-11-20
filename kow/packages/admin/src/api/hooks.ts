@@ -204,9 +204,9 @@ export function mutationMessage(error: unknown, op: MutationOp): string {
 
 /** Libraries and jobs change with every mutation; the per-library latest scan changes with most. */
 function invalidateLibraryData(queryClient: QueryClient, libraryId: string) {
-  void queryClient.invalidateQueries({ queryKey: ['libraries'] })
   void queryClient.invalidateQueries({ queryKey: ['jobs'] })
   void queryClient.invalidateQueries({ queryKey: ['scan', libraryId] })
+  return queryClient.invalidateQueries({ queryKey: ['libraries'] })
 }
 
 /** What a start route's 202 says. `promoted` means a job of that kind was already active and was raised, not
@@ -315,7 +315,7 @@ export function useUpdateLibrary() {
       updateLibrary(id, patch),
     onSuccess: (library) => {
       toast('Library saved.')
-      invalidateLibraryData(queryClient, library.id)
+      return invalidateLibraryData(queryClient, library.id)
     },
     onError: (error) => toast(mutationMessage(error, 'update')),
   })
@@ -456,7 +456,7 @@ export function usePatchSettings() {
     onSuccess: (settings, patch) => {
       queryClient.setQueryData(['settings'], settings)
       // A hardware setting changes which encoder new streams get, and a new device is probed again.
-      if (Object.keys(patch).some((k) => k.startsWith('KOWNIP_TRANSCODE_HWACCEL'))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
+      if (Object.keys(patch).some((k) => /^(KOWNIP_TRANSCODE_|MOSS_)HWACCEL/.test(k))) void queryClient.invalidateQueries({ queryKey: ['transcode-hardware'] })
     },
   })
 }

@@ -25,12 +25,15 @@ function endOnInput(transition: ReturnType<Document['startViewTransition']>) {
   })
 }
 
-/** Move between two pages that share the shell (header and side rail) by swiping the side rail: forward pushes it
+/** `cross` is a move within one area where the new page fades in as the old one fades out, both on screen together (the
+    browser's own crossfade of the page; the side rail is not photographed). `fade` is out first, then in.
+
+    Move between two pages that share the shell (header and side rail) by swiping the side rail: forward pushes it
     left, back pushes it right, while the page swipes in the same direction. The browser animates the
     side rail as a view transition, and `data-slide` on `<html>` picks the
     direction for the CSS in `Shell.css`. The router commits synchronously (`useTransitions={false}`) so the new page
     is in the DOM for the browser's "after" snapshot. Without view transitions it just navigates. */
-export async function slideTo(navigate: NavigateFunction, to: string | number, direction: 'forward' | 'back' | 'fade' = 'forward', preload?: () => Promise<unknown>) {
+export async function slideTo(navigate: NavigateFunction, to: string | number, direction: 'forward' | 'back' | 'fade' | 'cross' = 'forward', preload?: () => Promise<unknown>) {
   // A lazy page must be loaded first, or the transition would capture its loading fallback.
   if (preload) await preload().catch(() => undefined)
   // A number steps through history, which the browser applies later: fade, since there is nothing to photograph.

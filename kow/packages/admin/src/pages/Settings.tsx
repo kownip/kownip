@@ -14,9 +14,11 @@ import {
 } from '@kow/shared'
 import { type ServerSetting, type SettingValue } from '../api/client'
 import { usePatchSettings, useSettings, useTranscodeHardware } from '../api/hooks'
-import { useSearchParams } from 'react-router'
+import { useParams, useSearchParams } from 'react-router'
 import { Navigate, useNavigate } from '../router'
-import { AREAS, areaOf, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState } from './settingsModel'
+import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
+import { LIBRARY_SETTINGS } from '../components/navItems'
+import { AREAS, areaOf, LIBRARY_AREAS, KEY_HELP, keyShownFor, OPTION_LABELS, PLAYBACK_AREAS, PROVIDED_KEYS, type SettingArea, draftOf, isAdvanced, parseDraft, settingLabel, SOURCE_LABEL, secretState, settingsKey } from './settingsModel'
 import { SettingsGeneral } from './SettingsGeneral'
 import { HardwareAdvice } from './HardwareAdvice'
 import { MetadataServerRow } from './MetadataServerRow'
@@ -57,20 +59,21 @@ interface RowProps {
 }
 
 /** The hardware acceleration keys, shown in their own section of the Transcoding tab. */
-const isHardware = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('KOWNIP_TRANSCODE_HWACCEL')
-const isTracks = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_PLAYBACK_(AUDIO_|SUBTITLE_)/.test(s.key)
-const isResume = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('KOWNIP_PLAYBACK_RESUME_')
-const isProvider = (s: Pick<ServerSetting, 'key'>) => s.key === 'KOWNIP_METADATA_PROVIDER'
-const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_API_KEY$/.test(s.key)
-const isSearch = (s: Pick<ServerSetting, 'key'>) => s.key.startsWith('KOWNIP_SEARCH_')
-const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(s.key)
+const isHardware = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_TRANSCODE_HWACCEL')
+const isTracks = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_PLAYBACK_(AUDIO_|SUBTITLE_)/.test(settingsKey(s.key))
+const isResume = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_PLAYBACK_RESUME_')
+const isProvider = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key) === 'KOWNIP_METADATA_PROVIDER'
+const isApiKey = (s: Pick<ServerSetting, 'key'>) => /^KOWNIP_METADATA_T[MV]DB_API_KEY$/.test(settingsKey(s.key))
+const isSearch = (s: Pick<ServerSetting, 'key'>) => settingsKey(s.key).startsWith('KOWNIP_SEARCH_')
+const isStartup = (s: Pick<ServerSetting, 'key'>) => /^(KOWNIP_ACCOUNTS_COOKIE_|KOWNIP_ACCOUNTS_SETUP_)/.test(settingsKey(s.key))
 
 function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid, options }: RowProps) {
   const labelId = useId()
   const hintId = useId()
   const [draft, setDraft] = useState(draftOf(setting))
   const typing = useRef(false)
-  const label = settingLabel(setting.key)
+  const key = settingsKey(setting.key)
+  const label = settingLabel(key)
 
   // A fresh value from moss replaces the draft, unless the person is in the middle of typing.
   useEffect(() => {
@@ -93,7 +96,7 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
   const [entering, setEntering] = useState(false)
   // A key moss may ship its own of: "Use provided" or "Bring your own". Choosing "Bring your own" opens the field before
   // anything is stored, so the choice is held here until a key is saved or the person goes back.
-  const provided = setting.type === 'secret' && setting.writable && PROVIDED_KEYS.has(setting.key)
+  const provided = setting.type === 'secret' && setting.writable && PROVIDED_KEYS.has(key)
   const [picking, setPicking] = useState(false)
   const own = provided && (setting.source === 'stored' || picking)
   const state = secretState(setting)
@@ -115,7 +118,7 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
     cancelSecret()
     if (setting.source === 'stored') onSave(setting.key, null)
   }
-  const help = KEY_HELP[setting.key]
+  const help = KEY_HELP[key]
 
   const secretForm = (
     <form className="set-secret" onSubmit={(e) => { e.preventDefault(); sendSecret() }}>
@@ -169,7 +172,7 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
       <Segmented
         label={label}
         options={(options ?? setting.options)!}
-        labels={OPTION_LABELS[setting.key]}
+        labels={OPTION_LABELS[key]}
         value={draftOf(setting)}
         disabled={saving}
         onChange={(value) => onSave(setting.key, value)}
@@ -241,18 +244,29 @@ function SettingRow({ setting, advanced, saving, saved, error, onSave, onInvalid
   )
 }
 
-/** The server settings, without the areas that live on the Playback page. */
-const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id))
+const SETTINGS_AREAS = AREAS.map((a) => a.id).filter((id) => !PLAYBACK_AREAS.includes(id) && !LIBRARY_AREAS.includes(id))
 
-export function Settings() {
-  // An old link to the Playback or Transcoding tab goes to its new page.
+function areaPath(area: SettingArea, params: URLSearchParams) {
+  const next = new URLSearchParams(params)
+  next.delete('area')
+  if (LIBRARY_AREAS.includes(area)) {
+    return `${LIBRARY_SETTINGS}/${area}${next.size ? `?${next}` : ''}`
+  }
+  next.set('area', area)
+  return `${PLAYBACK_AREAS.includes(area) ? '/playback' : '/settings'}?${next}`
+}
+
+export function Settings({ scope = 'server' }: { scope?: 'server' | 'library' }) {
   const [params] = useSearchParams()
-  const area = params.get('area')
-  if (area && PLAYBACK_AREAS.includes(area as SettingArea)) return <Navigate to={`/playback?area=${area}`} replace />
+  if (scope === 'library') return <SettingsPage title="Library" areas={LIBRARY_AREAS} library />
+  const area = params.get('area')?.toLowerCase()
+  if (area === 'libraries' || area === 'defaults') return <Navigate to={areaPath('defaults', params)} replace />
+  if (area === 'metadata' || area === 'playback' || area === 'transcoding') {
+    return <Navigate to={areaPath(area, params)} replace />
+  }
   return <SettingsPage title="Settings" areas={SETTINGS_AREAS} />
 }
 
-/** Playback and Transcoding: their own page in the side rail, with its own tab strip. */
 /** The environment variable of a server setting's registry name: `admin.settings.playback.link_ttl` is
     `KOWNIP_PLAYBACK_LINK_TTL`. */
 export function envKeyOf(name: string): string {
@@ -263,7 +277,7 @@ export function PlaybackSettings() {
   return <SettingsPage title="Playback" areas={PLAYBACK_AREAS} />
 }
 
-function SettingsPage({ title, areas }: { title: string; areas: readonly SettingArea[] }) {
+function SettingsPage({ title, areas, library = false }: { title: string; areas: readonly SettingArea[]; library?: boolean }) {
   const settingsQ = useSettings()
   const patch = usePatchSettings()
   const [errors, setErrors] = useState<Record<string, string>>({})
@@ -272,6 +286,12 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
   const [loopback, setLoopback] = useState(false)
   const [params, setParams] = useSearchParams()
   const navigate = useNavigate()
+  const routeArea = useParams().area
+  const wanted = library ? routeArea : params.get('area')
+  const chooseArea = (id: string) => {
+    if (library) navigate(`${LIBRARY_SETTINGS}/${id}`, { replace: true })
+    else setParams({ area: id }, { replace: true })
+  }
 
   // The "Saved" stamp stays for a moment. Saving another key replaces it and restarts the wait.
   useEffect(() => {
@@ -285,26 +305,26 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
   const sections = useMemo(
     () => AREAS.filter((a) => areas.includes(a.id)).map((area) => ({
       ...area,
-      rows: (items ?? []).filter((s) => s.key !== 'KOWNIP_SERVER_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
-    })).filter((area) => area.id === 'general' || area.rows.length > 0),
-    [items, advanced, areas],
+      rows: (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL' && areaOf(s) === area.id && (advanced || !isAdvanced(s))),
+    })).filter((area) => library || area.id === 'general' || area.rows.length > 0),
+    [items, advanced, areas, library],
   )
   // A link from search names a setting (`?setting=admin.settings.playback.link_ttl`). Its tab opens, Advanced
   // goes on when the setting is one, a setting of the other page moves there, and the row is tinted for a moment.
   const targetName = params.get('setting')
-  const target = targetName ? items?.find((s) => s.key === envKeyOf(targetName)) : undefined
+  const target = targetName ? items?.find((s) => settingsKey(s.key) === envKeyOf(targetName)) : undefined
   useEffect(() => {
     if (!target) return
     const area = areaOf(target)
     if (!areas.includes(area)) {
-      navigate(`${PLAYBACK_AREAS.includes(area) ? '/playback' : '/settings'}?${new URLSearchParams({ area, setting: targetName! })}`, { replace: true })
+      navigate(areaPath(area, params), { replace: true })
       return
     }
     if (isAdvanced(target) && !advanced) setAdvanced(true)
-    if (params.get('area') !== area) setParams({ area, setting: targetName! }, { replace: true })
-  }, [target, areas, advanced, params, setParams, setAdvanced, navigate, targetName])
-  const openIndex = Math.max(0, sections.findIndex((g) => g.id === params.get('area')))
-  const open = sections.find((g) => g.id === params.get('area')) ?? sections[0]
+    if (wanted !== area) navigate(areaPath(area, params), { replace: true })
+  }, [target, areas, advanced, params, setAdvanced, navigate, wanted])
+  const openIndex = Math.max(0, sections.findIndex((g) => g.id === wanted))
+  const open = sections[openIndex]
   // Only the Transcoding tab shows the probe report, so only it asks moss for it.
   // After a hardware change the report is asked for again for a minute: a new device is probed in the background.
   const [watching, setWatching] = useState(false)
@@ -316,7 +336,9 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
   const hardwareQ = useTranscodeHardware(open?.id === 'transcoding', watching)
   // A suggestion about the saved choice. It appears the first time the pointer enters the hardware section, once for
   // each visit to the tab, and stays until it is closed or says something new.
-  const advice = advise(hardwareQ.data?.backends, String(items?.find((s) => s.key === 'KOWNIP_TRANSCODE_HWACCEL')?.value ?? 'none'))
+  const hwSetting = items?.find((s) => settingsKey(s.key) === 'KOWNIP_TRANSCODE_HWACCEL')
+  const hwKey = hwSetting?.key ?? 'KOWNIP_TRANSCODE_HWACCEL'
+  const advice = advise(hardwareQ.data?.backends, String(hwSetting?.value ?? 'none'))
   const [visit, setVisit] = useState({ tab: open?.id, seen: false })
   if (visit.tab !== open?.id) setVisit({ tab: open?.id, seen: false })
   const [dismissed, setDismissed] = useState<string>()
@@ -333,12 +355,11 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
   // Switching Advanced off hides the tab you were on and shows the first one. The address follows, or
   // switching it on again would jump back to the tab that was hidden. Not before the settings have loaded:
   // until then only General exists, and a link to another tab must survive.
-  const wanted = params.get('area')
   useEffect(() => {
-    if (items && wanted && open && open.id !== wanted && !target) setParams({ area: open.id }, { replace: true })
-  }, [items, wanted, open, setParams, target])
+    if (items && wanted && open && open.id !== wanted && !target) navigate(areaPath(open.id, params), { replace: true })
+  }, [items, wanted, open, navigate, params, target])
   // The Spotlight points at the row once its tab is open; closing it drops `setting` from the address.
-  const lit = target && open?.id === areaOf(target) ? target : undefined
+  const lit = open?.rows.find((row) => row === target)
   const findRow = useCallback(() => Array.from(document.querySelectorAll<HTMLElement>('.set-row[data-key]')).find((el) => el.dataset.key === lit?.key) ?? null, [lit?.key])
   useEffect(() => { findRow()?.scrollIntoView?.({ block: 'center' }) }, [findRow, items, advanced, open?.id])
   const closeSpot = useCallback(() => setParams((p) => { const next = new URLSearchParams(p); next.delete('setting'); return next }, { replace: true }), [setParams])
@@ -346,7 +367,7 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
   const [last, setLast] = useState({ index: openIndex, dir: undefined as 'fwd' | 'back' | undefined })
   if (last.index !== openIndex) setLast({ index: openIndex, dir: openIndex > last.index ? 'fwd' : 'back' })
   const dir = last.dir
-  const visibleItems = (items ?? []).filter((s) => s.key !== 'KOWNIP_SERVER_LOG_LEVEL')
+  const visibleItems = (items ?? []).filter((s) => settingsKey(s.key) !== 'KOWNIP_SERVER_LOG_LEVEL')
   const changeable = visibleItems.filter((s) => s.writable).length
 
   const setError = (key: string, message: string | undefined) =>
@@ -375,10 +396,10 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
     })
   }
 
-  const switchHardware = (next: boolean, start: string | undefined) => save('KOWNIP_TRANSCODE_HWACCEL', next ? (start ?? 'none') : 'none')
+  const switchHardware = (next: boolean, start: string | undefined) => save(hwKey, next ? (start ?? 'none') : 'none')
 
   const hardwareBlock = (rows: ServerSetting[]) => {
-    const mode = String(items?.find((s) => s.key === 'KOWNIP_TRANSCODE_HWACCEL')?.value ?? 'none')
+    const mode = String(hwSetting?.value ?? 'none')
     const on = hardwareOn(mode)
     const backends = hardwareQ.data?.backends
     const start = defaultBackend(backends)
@@ -400,7 +421,7 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
                 <Switch
                   label={on ? 'On' : 'Off'}
                   checked={on}
-                  disabled={savingKey === 'KOWNIP_TRANSCODE_HWACCEL' || (!on && (hardwareQ.isPending || nothingUsable))}
+                  disabled={savingKey === hwKey || (!on && (hardwareQ.isPending || nothingUsable))}
                   onChange={(next) => switchHardware(next, start)}
                 />
               </div>
@@ -422,7 +443,7 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
                     error={errors[setting.key]}
                     onSave={save}
                     onInvalid={setError}
-                    options={setting.key === 'KOWNIP_TRANSCODE_HWACCEL' ? backendChoices(backends, mode) : undefined}
+                    options={setting.key === hwKey ? backendChoices(backends, mode) : undefined}
                   />
                 ))}
               </ul>
@@ -454,7 +475,7 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
 
   // Only the keys of the chosen metadata server are offered; Hybrid offers both.
   const provider = String(items?.find(isProvider)?.value ?? 'tmdb')
-  const keyRows = open?.id === 'metadata' ? open.rows.filter((r) => isApiKey(r) && keyShownFor(r.key, provider)) : []
+  const keyRows = open?.id === 'metadata' ? open.rows.filter((r) => isApiKey(r) && keyShownFor(settingsKey(r.key), provider)) : []
 
   const loading = settingsQ.isPending
   const failed = settingsQ.isError && !settingsQ.data
@@ -464,6 +485,7 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
       {lit && <Spotlight target={findRow} label={`Setting: ${settingLabel(lit.key)}`} title={settingLabel(lit.key)} mark onClose={closeSpot}>{lit.description}</Spotlight>}
       <div className="title-row">
         <h1>{title}</h1>
+        {library && <LibrarySettingsToggle open />}
       </div>
       <div className="set-leadrow">
         <p className="set-lead">
@@ -501,7 +523,7 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
               label={`${title} areas`}
               tabs={sections.map((g) => ({ id: g.id, label: g.title }))}
               value={open?.id ?? ''}
-              onChange={(id) => setParams({ area: id }, { replace: true })}
+              onChange={chooseArea}
             />
           </div>
           {open && (
@@ -515,7 +537,16 @@ function SettingsPage({ title, areas }: { title: string; areas: readonly Setting
             >
               {/* Each intro sits beside its own content in a block, so a sticky intro can only travel
                   within its block and two intros never overlap. */}
-              {(open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
+              {library && open.rows.length === 0 && (
+                <div className="set-block">
+                  <div className="set-intro">
+                    <h2>{open.title}</h2>
+                    <p>{open.about}</p>
+                  </div>
+                  <p className="set-empty">{advanced ? 'No settings here.' : 'Turn on Advanced to see more settings.'}</p>
+                </div>
+              )}
+              {!(library && open.rows.length === 0) && (open.id !== 'metadata' && open.id !== 'playback' || open.rows.some((r) =>
                 open.id === 'metadata' ? isProvider(r) : !isTracks(r) && !isResume(r)
               )) && <div className="set-block" ref={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? setHardwareEl : undefined} onMouseEnter={open.id === 'transcoding' && !open.rows.some((r) => !isHardware(r)) ? enterHardware : undefined}>
                 <div className="set-intro">

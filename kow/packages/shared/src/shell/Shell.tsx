@@ -26,6 +26,8 @@ export interface ShellItem {
   sub?: ReactNode
   /** Folds `sub` away (it unfolds again when false). The page decides, usually from the route. */
   folded?: boolean
+  /** Pressing the destination from one of its own pages goes to it, instead of folding `sub`. */
+  leaveSub?: boolean
 }
 
 export interface ShellProps {
@@ -35,6 +37,8 @@ export interface ShellProps {
   exit?: { href: string; label: string; onSelect?: (source?: 'keyboard') => void }
   /** Escape activates the exit when no menu or dialog is open. */
   exitOnEscape?: boolean
+  /** Pages are keyed by route so each fades in. Where several routes are one page (tabs in the path), this maps them to one key so the page stays and its tabs animate. */
+  pageKey?: (pathname: string) => string
   /** Where the mark and name in the header go. */
   brandHref: string
   brandLabel: string
@@ -334,7 +338,11 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
     const placeCapsule = () => {
       if (bar.hasAttribute('data-scrub')) return // the lens is being dragged: it rests on the page when it is let go
       // A tab hidden on the phone keeps its aria-current but has no box, so take the first visible one.
-      const current = Array.from(bar.querySelectorAll<HTMLElement>('a[aria-current="page"]')).find((el) => el.offsetWidth > 0)
+      // The capsule rests on the innermost current link: a page in a destination's own list, not the destination itself,
+      // which keeps only its colour. Links in a list come after their destination, so the last one wins.
+      const visible = Array.from(bar.querySelectorAll<HTMLElement>('a[aria-current="page"]')).filter((el) => el.offsetWidth > 0)
+      const current = visible.find((el) => el.closest('.side-rail-sub')) ?? visible[0]
+      if (current) bar.toggleAttribute('data-sub', !!current.closest('.side-rail-sub'))
       if (!current) {
         bar.style.setProperty('--pill-on', '0')
         return
@@ -448,7 +456,7 @@ function SideRail({ groups, exit, primary, morePath, open, onToggle }: Pick<Shel
                   aria-label={item.label}
                   onClick={(event) => {
                     // On the destination or anywhere inside it (a library under Browse), pressing it folds its list instead of leaving the page.
-                    if (item.to === pathname || (item.sub && pathname.startsWith(`${item.to}/`))) {
+                    if (item.to === pathname || (item.sub && !item.leaveSub && pathname.startsWith(`${item.to}/`))) {
                       if (event.metaKey || event.ctrlKey || event.shiftKey) return
                       event.preventDefault()
                       if (item.sub) { const next = new Set(collapsed); if (!next.delete(item.to)) next.add(item.to); setFold({ path: pathname, set: next }) }
@@ -585,7 +593,7 @@ export function Shell(props: ShellProps & { children?: ReactNode }) {
       <SideRail groups={props.groups} exit={props.exit} primary={props.primary} morePath={props.morePath} open={sidebar.open} onToggle={sidebar.toggle} />
       <main className="canvas" ref={canvas} tabIndex={-1}>
         {/* keyed by route so each page fades in instead of switching abruptly */}
-        <div className="page" key={pathname}>
+        <div className="page" key={props.pageKey ? props.pageKey(pathname) : pathname}>
           {props.children ?? <Outlet />}
         </div>
       </main>

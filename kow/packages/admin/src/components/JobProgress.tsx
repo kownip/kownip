@@ -1,0 +1,22 @@
+import { Dash } from '../pages/LibraryStatus'
+import { progressView } from '../pages/jobsModel'
+import type { Job } from '../api/client'
+import { ProgressBar } from './ProgressBar'
+
+/** The running job's own progress: the walk in words, then the task counters, or nothing yet. */
+export function Progress({ job, library }: { job: Job | undefined; library: string }) {
+  if (!job) return <Dash />
+  const v = progressView(job)
+  if (!v) return <Dash />
+  if (v.bar) {
+    return (
+      <ProgressBar
+        key={job.id}
+        done={v.bar.done}
+        total={v.bar.total}
+        label={`${library} ${job.kind === 'scan' ? 'scan' : 'metadata'} progress`}
+      />
+    )
+  }
+  return <span className="live-walk">{v.text}</span>
+}

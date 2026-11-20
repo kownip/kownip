@@ -1,0 +1,350 @@
+<!doctype html>
+<html lang="en" data-theme="dark">
+<head>
+<meta charset="utf-8">
+<meta name="viewport" content="width=device-width, initial-scale=1">
+<title>Library settings: mock-up of options 1 to 4</title>
+<link rel="stylesheet" href="../../packages/shared/src/tokens/kow.css">
+<style>
+@font-face { font-family: "Inter"; src: url("../library-glass/fonts/inter-latin-wght-normal.woff2") format("woff2"); font-weight: 100 900; font-display: swap; }
+* { box-sizing: border-box; }
+[hidden] { display: none !important; }
+html, body { margin: 0; height: 100%; background: #000; color: var(--text); font: 16.5px/24px var(--font); font-feature-settings: "tnum" 1; }
+button { font: inherit; color: inherit; cursor: pointer; }
+:focus-visible { outline: 2px solid #fff; outline-offset: 2px; }
+
+/* backdrop: three blurred fields, as in the real app */
+.backdrop { position: fixed; inset: 0; z-index: 0; overflow: hidden; pointer-events: none; }
+.backdrop i { position: absolute; border-radius: 50%; width: 900px; height: 640px; filter: blur(220px); }
+.backdrop i:nth-child(1) { left: -8%; top: -16%; background: var(--backdrop-1); }
+.backdrop i:nth-child(2) { right: -10%; top: 20%; width: 800px; height: 600px; background: var(--backdrop-2); }
+.backdrop i:nth-child(3) { left: 22%; bottom: -26%; background: var(--backdrop-3); }
+
+/* ---- the mock-up's own switcher (not part of the product) ---- */
+.switch { position: fixed; z-index: 50; top: 0; left: 0; right: 0; height: 56px; display: flex; align-items: center; gap: 16px; padding: 0 var(--pad); background: #0b0b0b; border-bottom: 1px solid var(--surface-line); }
+.switch b { font-size: var(--fs-xs); letter-spacing: .08em; text-transform: uppercase; color: var(--faint); font-weight: 600; }
+.switch .opts { display: flex; gap: 6px; }
+.switch button { height: 34px; padding: 0 14px; border-radius: var(--radius-control); border: 1px solid var(--surface-line); background: transparent; font-size: var(--fs-sm); transition: background var(--dur-fast), color var(--dur-fast); }
+.switch button:hover { background: var(--active); }
+.switch button[aria-pressed="true"] { background: #fff; color: #000; border-color: #fff; }
+.switch .note { color: var(--muted); font-size: var(--fs-sm); margin-left: auto; max-width: 56ch; text-align: right; }
+
+/* ---- shell ---- */
+.shell { position: fixed; z-index: 1; inset: 56px 0 0 0; display: grid; grid-template-columns: var(--side-rail-w-open) 1fr; grid-template-rows: var(--header-h) 1fr; }
+.header { grid-column: 1 / -1; display: flex; align-items: center; gap: 16px; padding: 0 var(--pad); margin: 8px 10px 0; height: 56px; border-radius: var(--radius-chrome); background: var(--glass-bar); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); }
+.header .mark { font-weight: 700; letter-spacing: .12em; }
+.header .search { margin-left: 24px; flex: 0 1 420px; height: 36px; border-radius: var(--radius-control); background: var(--glass); border: 1px solid var(--glass-line); color: var(--faint); display: flex; align-items: center; padding: 0 16px; font-size: var(--fs-sm); }
+
+/* rail: boxless, the current item is one glass capsule */
+.rail { position: relative; padding: 12px 0 0; margin-top: 8px; border-right: 1px solid var(--glass-line); overflow: auto; }
+.rail ul { list-style: none; margin: 0; padding: 0; position: relative; display: flex; flex-direction: column; gap: 6px; }
+.rail li.gap { height: 1px; margin: 8px 24px; background: var(--glass-line); }
+.pill { position: absolute; left: var(--pad); width: calc(100% - var(--pad) - 12px); height: 44px; top: 0; translate: 0 var(--y, 0px); border-radius: var(--radius-chrome); border: 1px solid var(--glass-line); background: rgba(255,255,255,.14); box-shadow: inset 0 1px 0 var(--glass-edge); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); pointer-events: none; }
+.rail[data-ready] .pill { transition: translate var(--dur-slow) var(--ease-in-out); }
+.item { position: relative; display: flex; align-items: center; gap: 12px; height: 44px; margin: 0 12px 0 var(--pad); padding: 0 13px; border: 1px solid transparent; border-radius: var(--radius-chrome); color: var(--muted); font-weight: 500; font-size: var(--fs-base); text-align: left; background: none; width: calc(100% - var(--pad) - 12px); transition: color var(--dur-fast) var(--ease-soft), background var(--dur-fast); }
+.item:hover:not([aria-current]) { color: var(--text); background: var(--glass); border-color: var(--glass-line); }
+.item[aria-current] { color: var(--accent); }
+.item svg.ic { width: 20px; height: 20px; fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linecap: round; stroke-linejoin: round; flex: none; }
+.item .lbl { flex: 1; text-align: left; }
+
+/* the gear: lives only on the current item. Hover = a hairline ring and a quarter turn, never a glass fill. */
+.rail li { position: relative; }
+.gear { position: absolute; right: 19px; top: 22px; translate: 0 -50%; width: 32px; height: 32px; display: grid; place-items: center; padding: 0; border: 0; border-radius: 50%; background: none; color: var(--muted); box-shadow: inset 0 0 0 1px transparent; transition: color var(--dur-fast) var(--ease-soft), box-shadow var(--dur-fast) var(--ease-soft), scale var(--dur-fast) var(--ease-out); }
+.gear svg { width: 22px; height: 22px; overflow: visible; }
+.gear .teeth { fill: none; stroke: currentColor; stroke-width: 1.5; stroke-linejoin: round; transition: rotate var(--dur-slow) var(--ease-out); transform-origin: 12px 12px; }
+.gear .hole { fill: none; stroke: currentColor; stroke-width: 1.5; }
+.gear .core { fill: currentColor; transform-origin: 12px 12px; scale: 0; transition: scale var(--dur-base) var(--ease-soft); }
+.gear:hover { color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.55); }
+.gear:hover .teeth { rotate: 22deg; }
+.gear:active { scale: .9; }
+.gear[aria-pressed="true"], .gear[aria-expanded="true"] { color: var(--accent); }
+.gear[aria-pressed="true"] .core, .gear[aria-expanded="true"] .core { scale: 1; transition: scale var(--dur-base) var(--ease-overshoot) 380ms; } /* fills in after the spin */
+.gear[aria-pressed="true"]:hover, .gear[aria-expanded="true"]:hover { box-shadow: inset 0 0 0 1px color-mix(in srgb, var(--accent) 70%, transparent); }
+
+/* accordion sub-list (like .side-rail-sub in the real shell): a guide line, no glass */
+.sub { display: grid; grid-template-rows: 0fr; margin: 0 12px 0 calc(var(--pad) + 22px); transition: grid-template-rows var(--dur-slow) var(--ease-in-out), margin var(--dur-slow) var(--ease-in-out); }
+.sub[data-open="true"] { grid-template-rows: 1fr; margin-top: 2px; margin-bottom: 4px; }
+.sub-in { min-height: 0; overflow: hidden; position: relative; padding-left: 10px; border-left: 1px solid var(--glass-line); }
+.sub-in .notch { position: absolute; left: -1px; top: 0; width: 2px; height: 36px; background: var(--accent); border-radius: 2px; translate: 0 var(--ny, 0px); transition: translate var(--dur-slow) var(--ease-in-out); }
+.subitem { display: flex; align-items: center; height: 36px; width: 100%; padding: 0 12px; border: 0; border-radius: var(--radius-item); background: none; color: var(--muted); font-size: var(--fs-md); text-align: left; box-shadow: inset 0 0 0 1px transparent; transition: color var(--dur-fast), box-shadow var(--dur-fast); }
+.subitem:hover, .subitem.echo { color: var(--text); box-shadow: inset 0 0 0 1px rgba(255,255,255,.28); }
+.subitem[aria-current] { color: var(--accent); font-weight: 500; }
+
+/* ---- page ---- */
+.canvas { overflow: auto; padding: 8px var(--pad) 48px; }
+.page { max-width: 1000px; margin: 0 auto; }
+.titlerow { display: flex; align-items: center; gap: 14px; padding: 18px 0 8px; }
+.titlerow h1 { margin: 0; font-size: var(--fs-title); line-height: 32px; font-weight: 600; letter-spacing: -.01em; }
+.titlerow .count { color: var(--faint); font-size: var(--fs-sm); }
+.crumb { color: var(--faint); font-size: var(--fs-sm); }
+.titlerow .push { margin-left: auto; display: flex; gap: 10px; }
+.btn { display: inline-flex; align-items: center; gap: 8px; height: var(--control-height); padding: 0 16px; border-radius: var(--radius-control); border: 1px solid var(--glass-line); background: var(--glass); box-shadow: inset 0 1px 0 var(--glass-edge); font-size: var(--fs-sm); font-weight: 500; transition: background var(--dur-fast), color var(--dur-fast); }
+.btn:hover { background: var(--glass-select-hover); }
+.btn.primary { background: #fff; color: #000; border-color: #fff; box-shadow: none; }
+.btn .gear-mini { width: 18px; height: 18px; overflow: visible; }
+.btn .gear-mini .teeth { fill: none; stroke: currentColor; stroke-width: 1.6; stroke-linejoin: round; transform-origin: 12px 12px; }
+.btn .gear-mini .hole { fill: none; stroke: currentColor; stroke-width: 1.6; }
+.btn .gear-mini .core { fill: currentColor; transform-origin: 12px 12px; scale: 0; transition: scale var(--dur-base) var(--ease-overshoot) 380ms; }
+.btn[aria-pressed="true"] { color: var(--accent); border-color: color-mix(in srgb, var(--accent) 55%, transparent); }
+.btn[aria-pressed="true"] .core { scale: 1; }
+
+/* tab strip: the real kow Tabs (packages/shared/src/components/Tabs.css): a glass capsule with one lit capsule that slides under the chosen tab */
+.tabs { position: relative; display: flex; gap: 2px; width: max-content; max-width: 100%; margin: 12px 0 18px; padding: 5px; border-radius: 999px; background: var(--glass); -webkit-backdrop-filter: var(--glass-blur); backdrop-filter: var(--glass-blur); border: 1px solid var(--glass-line); box-shadow: inset 0 1px 0 var(--glass-edge); user-select: none; }
+.tabs .bar { position: absolute; top: 5px; bottom: 5px; left: 0; width: var(--tab-w, 0); border: 1px solid var(--glass-edge); border-radius: 999px; background: rgba(255,255,255,.16); box-shadow: inset 0 1px 0 var(--glass-edge); translate: var(--tab-x, 0) 0; pointer-events: none; }
+.tabs[data-ready] .bar { transition: translate var(--dur-slow) var(--ease-in-out), width var(--dur-slow) var(--ease-in-out); }
+.tabs [role="tab"] { position: relative; flex: none; height: 40px; padding: 0 18px; border: 1px solid transparent; border-radius: 999px; background: transparent; color: var(--muted); font: inherit; font-size: var(--fs-md); font-weight: 500; transition: color var(--dur-base) var(--ease-soft); }
+.tabs [role="tab"]:hover, .tabs [role="tab"][aria-selected="true"], .tabs [role="tab"].echo { color: var(--text); }
+.tabs [role="tab"]:focus-visible { outline: 0; box-shadow: 0 0 0 2px var(--text); }
+
+/* content surfaces: quiet, no blur */
+.surface { border-radius: var(--radius-panel); border: 1px solid var(--surface-line); box-shadow: inset 0 1px 0 var(--surface-edge); background: linear-gradient(var(--surface-fill), var(--surface-fill)), var(--surface-base); overflow: hidden; }
+.view { animation: in var(--dur-slow) var(--ease-out) both; }
+@keyframes in { from { opacity: 0; translate: 0 8px; } }
+.libs { list-style: none; margin: 0; padding: 0; }
+.lib { display: grid; grid-template-columns: 44px 1fr auto auto; align-items: center; gap: 16px; padding: 14px 22px; }
+.lib + .lib { border-top: 1px solid var(--surface-line); }
+.lib .ico { width: 44px; height: 44px; border-radius: var(--radius-tile); background: var(--active); display: grid; place-items: center; color: var(--muted); font-weight: 600; }
+.lib .name { font-weight: 500; }
+.lib .meta { color: var(--faint); font-size: var(--fs-sm); }
+.pillc { display: inline-block; padding: 1px 10px; border-radius: var(--radius-control); font-size: var(--fs-xs); font-weight: 500; background: var(--pill-neutral-bg); color: var(--pill-neutral-ink); }
+.pillc.ok { background: var(--pill-positive-bg); color: var(--pill-positive-ink); }
+.pillc.warn { background: var(--pill-warning-bg); color: var(--pill-warning-ink); }
+.lead { margin: 0 0 22px; color: var(--faint); font-size: var(--fs-md); max-width: 62ch; }
+.block { display: grid; grid-template-columns: minmax(0, 250px) minmax(0, 1fr); gap: 32px; margin-bottom: 28px; }
+.block h2 { margin: 0 0 6px; font-size: var(--fs-lg); font-weight: 600; }
+.block p { margin: 0; color: var(--faint); font-size: var(--fs-sm); line-height: 21px; }
+.row { display: grid; grid-template-columns: 1fr auto; align-items: center; gap: 12px 28px; padding: 16px 22px; }
+.row + .row { border-top: 1px solid var(--surface-line); }
+.row .n { font-weight: 500; }
+.row .d { color: var(--muted); font-size: var(--fs-sm); line-height: 21px; }
+.row .k { color: var(--faint); font-size: var(--fs-xs); font-family: var(--mono); margin-top: 2px; display: block; }
+.field { min-width: 168px; height: 34px; padding: 0 14px; display: inline-flex; align-items: center; justify-content: space-between; gap: 10px; border-radius: var(--radius-item); border: 1px solid var(--control); background: rgba(0,0,0,.35); font-size: var(--fs-sm); }
+.field.mono { font-family: var(--mono); }
+.sw { width: 44px; height: 26px; border-radius: 99px; border: 0; padding: 0; background: #3a3a3a; position: relative; transition: background var(--dur-base); }
+.sw::after { content: ""; position: absolute; top: 3px; left: 3px; width: 20px; height: 20px; border-radius: 50%; background: #fff; transition: translate var(--dur-base) var(--ease-overshoot); }
+.sw[aria-checked="true"] { background: var(--accent); }
+.sw[aria-checked="true"]::after { translate: 18px 0; }
+.empty { padding: 48px; text-align: center; color: var(--faint); }
+@media (max-width: 1100px) { .block { grid-template-columns: 1fr; gap: 12px; } }
+@media (prefers-reduced-motion: reduce) { * { transition-duration: 1ms !important; animation: none !important; } }
+</style>
+</head>
+<body>
+<div class="backdrop"><i></i><i></i><i></i></div>
+
+<div class="switch">
+  <b>Mock-up</b>
+  <div class="opts" id="opts"></div>
+  <span class="note" id="note"></span>
+</div>
+
+<div class="shell" id="shell">
+  <header class="header"><span class="mark">KOW</span><span class="search">Search KOW</span></header>
+  <nav class="rail" aria-label="Main"><ul id="railList"><span class="pill" id="pill"></span></ul></nav>
+  <main class="canvas"><div class="page">
+    <div class="titlerow">
+      <div>
+        <div class="crumb" id="crumb" hidden>Library</div>
+        <h1 id="title">Library</h1>
+      </div>
+      <span class="count" id="count">4 libraries</span>
+      <div class="push"><button class="btn" id="setBtn" aria-pressed="false" data-show="2" hidden>
+        <svg class="gear-mini" viewBox="0 0 24 24" data-gear></svg><span>Settings</span></button>
+        <button class="btn primary" id="addBtn">Add library</button></div>
+    </div>
+    <div class="tabs" id="tabs" role="tablist"><span class="bar" id="bar"></span></div>
+    <div id="body"></div>
+  </div></main>
+</div>
+
+<script>
+const $ = (s, r = document) => r.querySelector(s)
+const OPTS = {
+  1: ['1. Tab strip', 'A tab strip on the Library page. No change to the rail.'],
+  2: ['2. Gear + button', 'Gear on the current rail item and a Settings button on the page. Both open one settings view.'],
+  3: ['3. Accordion', 'The gear is the chevron. It opens the tabs under Library in the rail.'],
+  4: ['4. Accordion + tabs', 'Option 3 plus a tab strip. Rail and strip are one control; hover one, the other echoes.'],
+}
+const state = { opt: 1, tab: 'libs', settings: false, accordion: false, page: 'library' }
+
+/* ---- icons ---- */
+const IC = {
+  dashboard: 'M4 4h7v7H4zM13 4h7v4h-7zM13 11h7v9h-7zM4 14h7v6H4z',
+  library: 'M4 6a2 2 0 0 1 2-2h12a2 2 0 0 1 2 2v12a2 2 0 0 1-2 2H6a2 2 0 0 1-2-2zM4 9h16M9 9v11',
+  acquisition: 'M12 4v11m0 0-4-4m4 4 4-4M5 19h14',
+  users: 'M9 11a3.5 3.5 0 1 0 0-7 3.5 3.5 0 0 0 0 7zM3 20c0-3.3 2.7-6 6-6s6 2.7 6 6M16 5a3.5 3.5 0 0 1 0 6M18 14c1.8.7 3 2.4 3 4.4',
+  settings: 'M4 7h9M17 7h3M4 17h3M11 17h9M15 4v6M9 14v6',
+  jobs: 'M5 6h14M5 12h14M5 18h9',
+  developer: 'M8 8l-4 4 4 4M16 8l4 4-4 4M13.5 5l-3 14',
+}
+const NAV = [
+  [['dashboard', 'Dashboard'], ['library', 'Library'], ['acquisition', 'Acquisition']],
+  [['users', 'Users'], ['settings', 'Settings']],
+  [['jobs', 'Jobs'], ['developer', 'Developer']],
+]
+/* an eight-tooth gear outline, centred on 12,12 */
+function gearSvg(inner) {
+  const pts = []
+  for (let k = 0; k < 8; k++) {
+    for (const [da, r] of [[-17, 7.6], [-10, 10], [10, 10], [17, 7.6]]) {
+      const a = ((k * 45 + da - 90) * Math.PI) / 180
+      pts.push((12 + r * Math.cos(a)).toFixed(2) + ',' + (12 + r * Math.sin(a)).toFixed(2))
+    }
+  }
+  return `<path class="teeth" d="M${pts.join('L')}Z"/><circle class="hole" cx="12" cy="12" r="3.4"/><circle class="core" cx="12" cy="12" r="3.4"/>`
+}
+document.querySelectorAll('[data-gear]').forEach((s) => (s.innerHTML = gearSvg()))
+
+/* ---- rail ---- */
+const list = $('#railList')
+NAV.forEach((group, gi) => {
+  if (gi) list.insertAdjacentHTML('beforeend', '<li class="gap"></li>')
+  group.forEach(([id, label]) => {
+    const li = document.createElement('li')
+    li.innerHTML = `<button class="item" data-page="${id}"><svg class="ic" viewBox="0 0 24 24"><path d="${IC[id]}"/></svg><span class="lbl">${label}</span></button>`
+    if (id === 'library') {
+      li.innerHTML += `<button class="gear" id="gear" aria-label="Library settings"><svg viewBox="0 0 24 24">${gearSvg()}</svg></button>
+      <div class="sub" id="sub"><div class="sub-in"><span class="notch" id="notch"></span>
+        <button class="subitem" data-tab="libs">Libraries</button>
+        <button class="subitem" data-tab="scan">Scan rules</button>
+        <button class="subitem" data-tab="meta">Metadata</button></div></div>`
+    }
+    list.appendChild(li)
+  })
+})
+
+/* ---- tabs ---- */
+const TABS = { libs: 'Libraries', scan: 'Scan rules', meta: 'Metadata' }
+Object.entries(TABS).forEach(([id, label]) => {
+  const b = document.createElement('button')
+  b.setAttribute('role', 'tab'); b.dataset.tab = id; b.textContent = label
+  $('#tabs').insertBefore(b, $('#bar'))
+})
+
+/* ---- body views ---- */
+const sw = (on) => `<button class="sw" role="switch" aria-checked="${on}"></button>`
+const fld = (t, mono) => `<span class="field${mono ? ' mono' : ''}">${t}${mono ? '' : '<span style="opacity:.6">▾</span>'}</span>`
+const rows = (r) => `<div class="surface">${r.map(([n, d, k, c]) => `<div class="row"><div><div class="n">${n}</div><div class="d">${d}</div><span class="k">${k}</span></div><div>${c}</div></div>`).join('')}</div>`
+const VIEWS = {
+  libs: `<div class="surface view"><ul class="libs">${[['M', 'Movies', '1,284 titles', 'Scanned 12 min ago', 'ok', 'Ready'], ['T', 'TV', '312 shows', 'Scanned 12 min ago', 'ok', 'Ready'], ['A', 'Anime', '96 shows', 'Scanning 41%', 'warn', 'Scanning'], ['V', 'Music Videos', '540 titles', 'Scanned 2 days ago', 'ok', 'Ready']]
+    .map(([i, n, c, s, k, p]) => `<li class="lib"><span class="ico">${i}</span><div><div class="name">${n}</div><div class="meta">${c} · ${s}</div></div><span class="pillc ${k}">${p}</span><span class="meta">⋯</span></li>`).join('')}</ul></div>`,
+  scan: `<div class="view"><p class="lead">How moss reads and organises your libraries.</p>
+    <div class="block"><div><h2>Scanning</h2><p>When moss looks for new files.</p></div>${rows([
+      ['Scan interval', 'How often moss scans each library.', 'MOSS_LIBRARY_SCAN_INTERVAL', fld('Every 6 hours')],
+      ['Watch for changes', 'Scan a folder when a file in it changes.', 'MOSS_LIBRARY_WATCH', sw(true)],
+      ['Ignore patterns', 'File names moss skips.', 'MOSS_LIBRARY_IGNORE', fld('*.sample.*, .DS_Store', true)],
+    ])}</div>
+    <div class="block"><div><h2>Removed files</h2><p>What moss does when a file is gone.</p></div>${rows([
+      ['Keep missing titles', 'Keep a title for 30 days after its file is gone.', 'MOSS_LIBRARY_KEEP_MISSING', sw(false)],
+    ])}</div></div>`,
+  meta: `<div class="view"><p class="lead">Where moss looks up titles, and the keys it uses. KOW never sees a secret.</p>
+    <div class="block"><div><h2>Lookup</h2><p>The source and language of title data.</p></div>${rows([
+      ['Provider', 'Where moss gets title data.', 'MOSS_METADATA_PROVIDER', fld('TMDB')],
+      ['Language', 'The language of titles and summaries.', 'MOSS_METADATA_LANGUAGE', fld('en-US')],
+      ['Refresh after', 'Look up a title again after this time.', 'MOSS_METADATA_REFRESH_DAYS', fld('30 days')],
+    ])}</div>
+    <div class="block"><div><h2>Keys</h2><p>Secrets stay on the server.</p></div>${rows([
+      ['TMDB API key', 'Needed to look up titles.', 'MOSS_TMDB_API_KEY', '<span class="pillc ok">Configured</span>'],
+      ['Artwork source', 'Where posters and backdrops come from.', 'MOSS_ARTWORK_SOURCE', fld('TMDB, then local')],
+    ])}</div></div>`,
+}
+const OTHER = (n) => `<div class="surface empty">${n} page (not part of this mock-up)</div>`
+
+/* ---- state -> DOM ---- */
+function view() {
+  if (state.opt === 2) return state.settings ? state.tab : 'libs'
+  return state.tab
+}
+function spin(...els) {
+  els.forEach((el) => el?.animate([{ rotate: '0deg' }, { rotate: '360deg' }], { duration: 760, easing: 'cubic-bezier(.32,.72,0,1)' }))
+}
+function update(animate = true) {
+  const o = state.opt, v = view()
+  $('#note').textContent = OPTS[o][1]
+  $('#opts').querySelectorAll('button').forEach((b) => b.setAttribute('aria-pressed', String(+b.dataset.o === o)))
+  // rail
+  document.querySelectorAll('.item').forEach((b) => (b.dataset.page === state.page ? b.setAttribute('aria-current', 'page') : b.removeAttribute('aria-current')))
+  const lib = state.page === 'library'
+  const g = $('#gear'); g.hidden = !(lib && o >= 2 && o <= 4)
+  const gearOn = o === 2 ? state.settings : state.accordion
+  g.setAttribute(o === 2 ? 'aria-pressed' : 'aria-expanded', String(gearOn))
+  g.removeAttribute(o === 2 ? 'aria-expanded' : 'aria-pressed')
+  const sub = $('#sub'); sub.dataset.open = String(lib && (o === 3 || o === 4) && state.accordion)
+  sub.hidden = !(o === 3 || o === 4)
+  const names = ['libs', 'scan', 'meta']
+  sub.querySelectorAll('.subitem').forEach((b) => (b.dataset.tab === v ? b.setAttribute('aria-current', 'true') : b.removeAttribute('aria-current')))
+  $('#notch').style.setProperty('--ny', names.indexOf(v) * 36 + 'px')
+  // pill position
+  const cur = document.querySelector('.item[aria-current]')
+  $('#pill').style.setProperty('--y', cur.closest('li').offsetTop + 'px')
+  // header
+  const inSettings = o === 2 && state.settings && lib
+  $('#title').textContent = state.page === 'library' ? (inSettings ? 'Library settings' : 'Library') : cur.textContent
+  $('#crumb').hidden = !inSettings
+  $('#count').hidden = !lib || inSettings || v !== 'libs'
+  $('#addBtn').hidden = !lib || v !== 'libs'
+  const sb = $('#setBtn'); sb.hidden = !(o === 2 && lib); sb.setAttribute('aria-pressed', String(state.settings))
+  // tabs
+  const showTabs = lib && (o === 1 || o === 4 || (o === 2 && state.settings))
+  $('#tabs').hidden = !showTabs
+  $('#tabs').querySelectorAll('button').forEach((b) => {
+    b.hidden = o === 2 && b.dataset.tab === 'libs'
+    b.setAttribute('aria-selected', String(b.dataset.tab === v))
+  })
+  requestAnimationFrame(() => {
+    const t = $('#tabs button[aria-selected="true"]')
+    if (t && showTabs) { $('#tabs').style.setProperty('--tab-x', t.offsetLeft + 'px'); $('#tabs').style.setProperty('--tab-w', t.offsetWidth + 'px'); requestAnimationFrame(() => $('#tabs').setAttribute('data-ready', '')) }
+  })
+  // body
+  const key = lib ? v : state.page
+  if ($('#body').dataset.k !== key) {
+    $('#body').dataset.k = key
+    $('#body').innerHTML = lib ? VIEWS[v] : OTHER(cur.textContent)
+    $('#body').querySelectorAll('.sw').forEach((s) => s.addEventListener('click', () => s.setAttribute('aria-checked', String(s.getAttribute('aria-checked') !== 'true'))))
+  }
+}
+
+/* ---- events ---- */
+$('#opts').innerHTML = Object.entries(OPTS).map(([k, [l]]) => `<button data-o="${k}" aria-pressed="false">${l}</button>`).join('') +
+  '<button data-o="5" id="five" aria-pressed="false">5. Opus ideas ↗</button>'
+$('#opts').addEventListener('click', (e) => {
+  const b = e.target.closest('button'); if (!b) return
+  if (b.dataset.o === '5') { location.href = 'option5/'; return }
+  Object.assign(state, { opt: +b.dataset.o, settings: false, accordion: false, tab: 'libs', page: 'library' })
+  $('#body').dataset.k = ''
+  update()
+})
+$('#gear').addEventListener('click', () => {
+  if (state.opt === 2) { state.settings = !state.settings; state.tab = state.tab === 'libs' ? 'scan' : state.tab; spin($('#gear .teeth'), $('#setBtn .teeth')) }
+  else { state.accordion = !state.accordion; spin($('#gear .teeth')) }
+  update()
+})
+$('#setBtn').addEventListener('click', () => {
+  state.settings = !state.settings; if (state.tab === 'libs') state.tab = 'scan'
+  spin($('#gear .teeth'), $('#setBtn .teeth')); update()
+})
+$('#railList').addEventListener('click', (e) => {
+  const it = e.target.closest('.item'); if (it) {
+    state.page = it.dataset.page
+    if (state.page === 'library' && it.dataset.page === 'library') { state.settings = false; if (state.opt !== 2) state.tab = 'libs' }
+    update()
+  }
+  const si = e.target.closest('.subitem'); if (si) { state.tab = si.dataset.tab; update() }
+})
+$('#tabs').addEventListener('click', (e) => { const b = e.target.closest('button[data-tab]'); if (b) { state.tab = b.dataset.tab; update() } })
+// option 4: hovering one half echoes the other
+const echo = (tab, on) => {
+  if (state.opt !== 4) return
+  document.querySelectorAll(`.subitem[data-tab="${tab}"], #tabs button[data-tab="${tab}"]`).forEach((n) => n.classList.toggle('echo', on))
+}
+document.addEventListener('mouseover', (e) => { const n = e.target.closest('.subitem, #tabs button[data-tab]'); if (n) echo(n.dataset.tab, true) })
+document.addEventListener('mouseout', (e) => { const n = e.target.closest('.subitem, #tabs button[data-tab]'); if (n) echo(n.dataset.tab, false) })
+window.addEventListener('resize', () => update())
+const start = +new URLSearchParams(location.search).get('opt') || 1
+state.opt = start
+if (new URLSearchParams(location.search).has('open')) { state.accordion = true; state.settings = true; state.tab = 'scan' }
+update()
+requestAnimationFrame(() => requestAnimationFrame(() => $('.rail').setAttribute('data-ready', '')))
+</script>
+</body>
+</html>

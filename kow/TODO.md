@@ -62,3 +62,24 @@ file**. Nothing here is history; `git log` is. Not-yet-important work lives in
 - [ ] **Pages after the one-app move** (Phase 4) and the **library page**
   (`apps/app/src/libraries/LibraryPage.tsx`, built 2026-11-13, never checked): look
   at them at desktop and 390px. Gate: checked, with defects fixed or listed here.
+
+## 3. Library settings, expandable library rows, settings box
+
+Design: mock-up in `design/admin-library-settings/` (option 4 for the rail and tab strip, option 5A for the expandable
+rows). Take these in order; each step builds on the one before. moss has one `root_path` per library and no per-library
+metadata provider; only `name`, `scan_interval_s` and `auto_metadata` can be patched.
+
+- [ ] **Healthy state.** Add `healthy` to `StatusKind`: nothing queued, running or paused for the library, no failed
+  files in its last scan, and `unmatched` and `unprobed` both 0. If counts are unavailable, keep "Scanned". Add
+  `StateCheckIcon` so the shape carries the meaning. Gate: `librariesModel` tests for every
+  transition; state-pill render test; lint and typecheck.
+- [ ] **Settings box.** `SettingsBox` on the `Preview` shell: a section rail on the left (its own look, not the shell
+  rail), content on the right, one Done button. Sections: **General** (name, scan interval), **Folders** (the single
+  `root_path`, read-only, with a note that a change means delete and recreate) and **Metadata** (automatic metadata
+  switch; no provider picker until moss has one). Fields save on change with the "Saved" stamp the Settings page uses.
+  Add multi-folder libraries and per-library metadata provider to `MOSS-REQUESTS.md`. Delete `LibraryEditDrawer`. Gate:
+  tests for section switching, saving through `useUpdateLibrary`, Escape and focus return; lint and typecheck; browser
+  check at 390px and desktop.
+- [ ] **Docs.** `GLOSSARY.md`: Settings box, Library details, Healthy, Library settings. Update `PAGES.md` (Libraries
+  page and the settings view), `TOKENS.md` and `MOTION.md` (gear, hover ring token) and `docs/decisions.md` (why the
+  defaults live in Library settings). Gate: each doc matches the code that shipped in the steps above.

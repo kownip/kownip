@@ -62,13 +62,11 @@ test('shows one area at a time under tabs, with secrets and read-only rows', asy
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Libraries', 'Metadata', 'Tasks', 'Maintenance'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Tasks', 'Maintenance'])
   // the server's own settings are on General, which is the tab that opens
   expect(screen.getByText('Data Folder')).toBeTruthy()
   expect(screen.getByText('data')).toBeTruthy()
   expect(screen.queryByRole('textbox', { name: 'Data Folder' })).toBeNull()
-  fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
-  expect(screen.getByText('Default')).toBeTruthy()
   await openTasks()
   expect(screen.getByText('Background Workers')).toBeTruthy()
   // a key KOW has no area for still shows, under Maintenance, with a label made from its name
@@ -80,7 +78,7 @@ test('shows one area at a time under tabs, with secrets and read-only rows', asy
 test('with Advanced off only basic rows and their tabs show', async () => {
   mount(() => json({ items }))
   const tabs = await screen.findAllByRole('tab')
-  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Libraries', 'Metadata'])
+  expect(tabs.map((t) => t.textContent)).toEqual(['General'])
   expect(screen.getByRole('switch', { name: 'Advanced' }).getAttribute('aria-checked')).toBe('false')
   expect(screen.queryByRole('tab', { name: 'Playback' })).toBeNull()
 })
@@ -142,7 +140,7 @@ test('arrow keys move between tabs', async () => {
   mount(() => json({ items }))
   const first = await screen.findByRole('tab', { name: 'General' })
   fireEvent.keyDown(first, { key: 'ArrowRight' })
-  expect(screen.getByRole('tab', { name: 'Libraries' }).getAttribute('aria-selected')).toBe('true')
+  expect(screen.getByRole('tab', { name: 'Tasks' }).getAttribute('aria-selected')).toBe('true')
 })
 
 test('a negative worker count is refused before moss is asked', async () => {
@@ -184,8 +182,7 @@ test('an enum saves when a choice is picked', async () => {
   mount((_url, init) => {
     if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
     return json({ items })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
   fireEvent.click(await screen.findByRole('radio', { name: 'true' }))
   await waitFor(() => expect(patched).toEqual({ KOWNIP_SEARCH_ONLINE_FOR_USERS: 'true' }))
 })
@@ -193,15 +190,7 @@ test('an enum saves when a choice is picked', async () => {
 test('settings are grouped by purpose and log level stays on Developer', async () => {
   localStorage.setItem('kow.settings.advanced', '1')
   mount(() => json({ items }))
-  fireEvent.click(await screen.findByRole('tab', { name: 'Libraries' }))
-  expect(screen.getByText('Library Scan Interval')).toBeTruthy()
-  fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
-  expect(screen.getByRole('heading', { name: 'Search' })).toBeTruthy()
-  expect(screen.getByText('Search Online for Users')).toBeTruthy()
-  expect(screen.getByText('Metadata Language')).toBeTruthy()
-  expect(screen.getByText('Metadata Country')).toBeTruthy()
-  fireEvent.click(screen.getByRole('tab', { name: 'General' }))
-  expect(screen.getByRole('heading', { name: 'Sign-in and setup' })).toBeTruthy()
+  expect(await screen.findByRole('heading', { name: 'Sign-in and setup' })).toBeTruthy()
   expect(screen.getByText('Cookie Secure')).toBeTruthy()
   await openMaintenance()
   expect(screen.queryByText('Log Level')).toBeNull()
@@ -449,8 +438,8 @@ test('the metadata server is picked from labelled choices, with each one explain
   mount((_url, init) => {
     if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
     return json({ items: providerItems() })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   expect(screen.getByText('Metadata Server')).toBeTruthy()
   for (const name of ['TMDB', 'TVDB', 'Hybrid']) expect(screen.getByRole('radio', { name })).toBeTruthy()
   const toggle = screen.getByRole('button', { name: 'Show how each server works' })
@@ -467,8 +456,8 @@ test('the metadata server is picked from labelled choices, with each one explain
 test('only the key of the chosen metadata server is offered, and Hybrid offers both', async () => {
   const cases: [string, string[]][] = [['tmdb', ['TMDB API Key']], ['tvdb', ['TVDB API Key']], ['hybrid', ['TMDB API Key', 'TVDB API Key']]]
   for (const [provider, shown] of cases) {
-    mount(() => json({ items: providerItems(provider) }))
-    fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+    mount(() => json({ items: providerItems(provider) }), '/library/settings/metadata')
+    await screen.findByRole('tab', { name: 'Metadata', selected: true })
     for (const name of ['TMDB API Key', 'TVDB API Key']) {
       expect(screen.queryByText(name) !== null, `${name} under ${provider}`).toBe(shown.includes(name))
     }
@@ -481,8 +470,8 @@ test('the TMDB key is the one that comes with moss, or your own', async () => {
   mount((_url, init) => {
     if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
     return json({ items: providerItems('tmdb') })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   expect(screen.getByText('Default')).toBeTruthy()
   expect((screen.getByRole('radio', { name: 'Use provided' }) as HTMLInputElement).checked).toBe(true)
   expect(screen.queryByPlaceholderText('Paste your key')).toBeNull()
@@ -499,8 +488,8 @@ test('going back to the provided TMDB key from your own removes the stored one',
   mount((_url, init) => {
     if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
     return json({ items: providerItems('tmdb', { source: 'stored' }) })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   expect((screen.getByRole('radio', { name: 'Bring your own' }) as HTMLInputElement).checked).toBe(true)
   expect(screen.getByText('Configured')).toBeTruthy()
   fireEvent.click(screen.getByRole('radio', { name: 'Use provided' }))
@@ -512,8 +501,8 @@ test('backing out of Bring your own sends nothing', async () => {
   mount((_url, init) => {
     if (init?.method === 'PATCH') sent = true
     return json({ items: providerItems('tmdb') })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   fireEvent.click(screen.getByRole('radio', { name: 'Bring your own' }))
   fireEvent.click(screen.getByRole('button', { name: 'Cancel' }))
   expect(screen.queryByPlaceholderText('Paste your key')).toBeNull()
@@ -526,8 +515,8 @@ test('a TVDB key is added in a password field and never shown again', async () =
   mount((_url, init) => {
     if (init?.method === 'PATCH') patched = JSON.parse(String(init.body))
     return json({ items: providerItems('tvdb') })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   expect(screen.getByText('Not set')).toBeTruthy()
   fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
   const field = screen.getByPlaceholderText('Paste your key') as HTMLInputElement
@@ -540,8 +529,8 @@ test('a TVDB key is added in a password field and never shown again', async () =
 })
 
 test('a TVDB key already in the environment reads Default', async () => {
-  mount(() => json({ items: providerItems('tvdb').map((s: Record<string, unknown>) => s.key === 'KOWNIP_METADATA_TVDB_API_KEY' ? { ...s, set: true, source: 'env' as const } : s) }))
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  mount(() => json({ items: providerItems('tvdb').map((s: Record<string, unknown>) => s.key === 'KOWNIP_METADATA_TVDB_API_KEY' ? { ...s, set: true, source: 'env' as const } : s) }), '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   expect(screen.getByText('Default')).toBeTruthy()
   expect(screen.getByRole('button', { name: 'Replace' })).toBeTruthy()
 })
@@ -551,8 +540,8 @@ test('an empty key is refused before anything is sent', async () => {
   mount((_url, init) => {
     if (init?.method === 'PATCH') sent = true
     return json({ items: providerItems('tvdb') })
-  })
-  fireEvent.click(await screen.findByRole('tab', { name: 'Metadata' }))
+  }, '/library/settings/metadata')
+  await screen.findByRole('tab', { name: 'Metadata', selected: true })
   fireEvent.click(screen.getByRole('button', { name: 'Add key' }))
   fireEvent.click(screen.getByRole('button', { name: 'Save' }))
   expect(await screen.findByText('Paste the key first.')).toBeTruthy()
@@ -574,4 +563,44 @@ test('a link to a playback setting moves to the Playback page', async () => {
   mount(() => json({ items }), '/settings?setting=admin.settings.playback.link_ttl')
   expect(await screen.findByRole('dialog', { name: /^Setting: / })).toBeTruthy()
   expect(document.querySelector('[data-key="KOWNIP_PLAYBACK_LINK_TTL"]')).toBeTruthy()
+})
+
+test('the Library settings view has the General and Metadata tabs only, under the Library title', async () => {
+  localStorage.setItem('kow.settings.advanced', '1')
+  mount(() => json({ items }), '/library/settings')
+  const tabs = await screen.findAllByRole('tab')
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Metadata'])
+  expect(screen.getByRole('heading', { name: 'Library' })).toBeTruthy()
+  // the title row's Settings button is pressed here, and is the way back
+  expect(screen.getByRole('button', { name: 'Settings' }).getAttribute('aria-pressed')).toBe('true')
+  expect(screen.getByText('Library Scan Interval')).toBeTruthy()
+  fireEvent.click(screen.getByRole('tab', { name: 'Metadata' }))
+  expect(screen.getByRole('heading', { name: 'Search' })).toBeTruthy()
+  expect(screen.getByText('Search Online for Users')).toBeTruthy()
+  expect(screen.getByText('Metadata Language')).toBeTruthy()
+  expect(screen.getByText('Metadata Country')).toBeTruthy()
+  expect(screen.getByText('Default')).toBeTruthy()
+  expect(screen.queryByText('Background Workers')).toBeNull()
+})
+
+test.each([['libraries', 'General', 'Library Scan Interval'], ['metadata', 'Metadata', 'Metadata Language']])(
+  'an old /settings?area=%s link lands on the Library settings %s tab',
+  async (area, tab, row) => {
+    localStorage.setItem('kow.settings.advanced', '1')
+    mount(() => json({ items }), `/settings?area=${area}`)
+    const selected = await screen.findByRole('tab', { name: tab })
+    expect(selected.getAttribute('aria-selected')).toBe('true')
+    expect(screen.getByText(row)).toBeTruthy()
+    expect(screen.getByRole('heading', { name: 'Library' })).toBeTruthy()
+  },
+)
+
+test('a link from search opens a Library settings tab and points at the named row', async () => {
+  Element.prototype.scrollIntoView = vi.fn()
+  mount(() => json({ items }), '/settings?area=metadata&setting=admin.settings.metadata.language')
+  expect(await screen.findByRole('dialog', { name: 'Setting: Metadata Language' })).toBeTruthy()
+  expect(screen.getByRole('heading', { name: 'Library' })).toBeTruthy()
+  expect(screen.getByRole('tab', { name: 'Metadata', selected: true })).toBeTruthy()
+  expect(screen.getByRole('switch', { name: 'Advanced' })).toHaveAttribute('aria-checked', 'true')
+  expect(document.querySelector('[data-key="KOWNIP_METADATA_LANGUAGE"][data-spot-target]')).toBeTruthy()
 })

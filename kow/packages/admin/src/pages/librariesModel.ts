@@ -1,5 +1,4 @@
-import type { Job, Library, LibraryCounts } from '../api/client'
-import { progressView } from './jobsModel'
+import type { Job, Library } from '../api/client'
 
 export type ScanResult = Extract<NonNullable<Job['result']>, { added: number }>
 export type MetadataResult = Extract<NonNullable<Job['result']>, { matched: number }>
@@ -15,72 +14,6 @@ export interface LibraryRow {
 
 /** What a library holds, in the words the table uses. moss calls a show library `shows`. */
 export const KIND_LABEL: Record<Library['kind'], string> = { movies: 'Movies', shows: 'Shows' }
-
-/** Every column the unified table can sort by; the actions column has none. */
-export type SortKey =
-  | 'name'
-  | 'kind'
-  | 'items'
-  | 'seasons'
-  | 'episodes'
-  | 'size'
-  | 'unmatched'
-  | 'unprobed'
-  | 'added'
-  | 'last'
-  | 'progress'
-  | 'state'
-
-/** The table opens sorted here; DataTable owns the live sort. */
-export const DEFAULT_SORT: { key: SortKey; dir: 'asc' | 'desc' } = { key: 'name', dir: 'asc' }
-
-/** Issues come first when sorting ascending, so the table opens on the rows that need a look. */
-const STATE_RANK: Record<StatusKind, number> = { running: 0, failed: 1, new: 2, ok: 3 }
-
-/** The running job's own percentage, or nothing when there is no job to measure. */
-function progressPct(job: Job | undefined): number | undefined {
-  if (!job) return undefined
-  const v = progressView(job)
-  if (!v) return undefined
-  if (!v.bar) return 0
-  return v.bar.total > 0 ? v.bar.done / v.bar.total : 0
-}
-
-/** A row's value in a column. `undefined` is the dashes: no counts, no scan, no job, no data. */
-export function librarySortValue(row: LibraryRow, counts: Map<string, LibraryCounts>, key: SortKey) {
-  const c = counts.get(row.lib.id)
-  switch (key) {
-    case 'name':
-      return row.lib.name.toLowerCase()
-    case 'kind':
-      return KIND_LABEL[row.lib.kind]
-    case 'items':
-      return row.lib.kind === 'movies' ? c?.movies : c?.series
-    case 'episodes':
-      return row.lib.kind === 'shows' ? c?.episodes : undefined
-    case 'unmatched':
-      return c?.unmatched
-    case 'unprobed':
-      return c?.unprobed
-    case 'seasons':
-      return row.lib.kind === 'shows' ? c?.seasons : undefined
-    case 'size':
-      return c?.size_bytes
-    case 'added': {
-      const t = Date.parse(row.lib.created_at)
-      return Number.isNaN(t) ? undefined : t
-    }
-    case 'last': {
-      if (!row.lib.last_scan_at) return undefined
-      const t = Date.parse(row.lib.last_scan_at)
-      return Number.isNaN(t) ? undefined : t
-    }
-    case 'progress':
-      return progressPct(row.running)
-    case 'state':
-      return STATE_RANK[row.kind]
-  }
-}
 
 /** Narrow a job result by its shape; the drawer reads counts from the matching variant. */
 export const isScanResult = (r: Job['result']): r is ScanResult => !!r && 'added' in r

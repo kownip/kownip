@@ -1,5 +1,5 @@
 import { afterEach, beforeEach, expect, test, vi } from 'vitest'
-import { act, cleanup, fireEvent, render, screen, within } from '@testing-library/react'
+import { act, cleanup, fireEvent, render, screen, waitFor, within } from '@testing-library/react'
 import { QueryClient, QueryClientProvider } from '@tanstack/react-query'
 import { MemoryRouter, Route, Routes } from 'react-router'
 import { AdminPages } from './AdminRoutes'
@@ -158,4 +158,51 @@ test('the side rail starts with a way back to where you came from', () => {
   renderAt('/library')
   const nav = screen.getByRole('navigation', { name: 'Main' })
   expect(within(nav).getByRole('link', { name: 'Back to Home' })).toHaveAttribute('href', '#/')
+})
+
+/* The Library settings button: on the Library page's title row; the rail's Library item unfolds its tabs. */
+const settingItems = [
+  { key: 'MOSS_LIBRARY_SCAN_INTERVAL', type: 'string', value: 'manual', source: 'default', writable: true, restart_required: false, description: 'x' },
+  { key: 'MOSS_METADATA_LANGUAGE', type: 'string', value: 'en-US', source: 'default', writable: false, restart_required: false, description: 'x' },
+]
+function stubSettings() {
+  localStorage.setItem('kow.settings.advanced', '1') // the keys above carry no `advanced: false`
+  vi.stubGlobal('fetch', vi.fn(async (url: string) =>
+    new Response(JSON.stringify(String(url).includes('/admin/config') ? { items: settingItems } : { items: [], dropped: 0 }), { status: 200 })))
+}
+const settingsButton = () => screen.getByRole('button', { name: 'Settings' })
+const sub = () => document.querySelector('.side-rail-sub') as HTMLElement
+
+test('the rail has no gear, and the Library item unfolds its tabs while you are on Library', async () => {
+  renderAt('/library')
+  expect(document.querySelector('.side-rail-trailing')).toBeNull()
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
+  await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
+  expect(within(sub()).getAllByRole('link').map((l) => l.textContent)).toEqual(['General', 'Metadata'])
+  cleanup()
+  renderAt('/dashboard')
+  expect(screen.queryByRole('button', { name: 'Settings' })).toBeNull()
+})
+
+test('the settings button opens the Library settings view and closes it again', async () => {
+  stubSettings()
+  renderAt('/library')
+  fireEvent.click(settingsButton())
+  const tabs = await screen.findAllByRole('tab')
+  expect(tabs.map((t) => t.textContent)).toEqual(['General', 'Metadata'])
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'true')
+  await waitFor(() => expect(sub()).not.toHaveAttribute('data-folded'))
+  fireEvent.click(settingsButton())
+  await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(0))
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
+})
+
+test('pressing Library in the side rail from the settings view goes back to the table', async () => {
+  stubSettings()
+  renderAt('/library/settings/metadata')
+  await screen.findAllByRole('tab')
+  const link = within(screen.getByRole('navigation', { name: 'Main' })).getByRole('link', { name: 'Library' })
+  fireEvent.click(link)
+  await waitFor(() => expect(screen.queryAllByRole('tab')).toHaveLength(0))
+  expect(settingsButton()).toHaveAttribute('aria-pressed', 'false')
 })

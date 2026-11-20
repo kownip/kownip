@@ -47,15 +47,13 @@ key and where the value comes from on the left, and the control on the right (un
   time the pointer enters the section, or on a touch screen when the section scrolls into view.
 - Controls come from `components/Fields` (`TextInput`, `Segmented`, `Switch`, `ChoiceList`). Read-only
   and secret rows show the value or "Configured" and have no control.
-- Tabs, in order: **General** (KOW's own preferences, stored per browser, not in moss: Appearance with
-  Theme and Reduce transparency, then Refresh with the refresh interval), then **Libraries**,
-  **Playback**, **Metadata**, **Tasks**, **Transcoding**, **Server**, **Maintenance** (moss's settings). A tab
-  with no visible rows is not shown. Which tab a moss key lands in is decided in `settingsModel.ts`;
-  an unknown key goes to Maintenance and counts as advanced. Time format, table density and a reset of
-  saved table layouts are a later task, not part of General yet.
+- **Settings** has **General**, **Tasks**, and **Maintenance**. General includes browser preferences
+  and server settings. **Playback** has **Playback** and **Transcoding**. **Library settings** has
+  **General** and **Metadata**, with routes under `/library/settings/`. Library keeps both tabs
+  visible. Settings and Playback hide tabs with no visible rows. `settingsModel.ts` assigns keys
+  to tabs. Unknown keys go to Maintenance and count as advanced.
 - **Advanced switch:** at the far right of the tab row (under the tabs on a phone), saved per browser.
-  Off, only basic rows show and Transcoding, Server and Maintenance are usually hidden. On, every tab and
-  row shows, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
+  Off, only basic rows show. On, all rows show, and each advanced row is marked: its label in the small size, italic, in `--faint`, with a
   small "Advanced" tag so the signal is not colour alone. moss's own `advanced` flag decides (built in
   moss, `GET /admin/config` items carry `advanced`); until the pin includes it, `settingsModel.ts` holds the list of basic keys.
 - **Theme** is a single-select row in General, Appearance. It sets `data-theme` on `<html>`. Only Glass
@@ -69,11 +67,16 @@ key and where the value comes from on the left, and the control on the right (un
 
 ## A library's own page
 
-The portal has no page for a library's contents: the Libraries page's "Open library", a row click or Enter, and the
-Dashboard and job-page library links all go to the app's library page (`/library/:id`, built in `apps/app`). An old
-`/admin/libraries/:id` address redirects there. Use `AppLink` and `libraryPath` from `router.tsx` for such a link; the
-portal's own `Link` would add `/admin`. Row menu actions that stay in the portal (info, edit, scan, remove) are
-unchanged.
+The Library page uses accordion cards. Each card shows a chevron, a library icon, the name,
+the path, an item count, and the scan state. Select a card or press Enter to expand its details.
+Only one card opens at a time. The
+details show library facts, counts, and status notes. Changes to scan interval and automatic
+metadata save immediately. The details also offer Scan library, Refresh metadata, Open library,
+and a pencil to edit the library. In select mode, a row click toggles selection.
+
+Open library in the details or row menu goes to the app's library page (`/library/:id`). Dashboard
+and job-page library links go there too. The old `/admin/libraries/:id` address redirects there.
+Use `AppLink` and `libraryPath` from `router.tsx` for these links.
 
 ## Job pages
 
@@ -275,9 +278,8 @@ tooltip shows while it is narrow (persisted as `kow.rail`).
   in select mode) and `plainClickOpens` (a click opens the row at any width unless select mode is on,
   when it toggles). Select mode is page state, entered by a long press or the toolbar's select-mode
   button and left by the close/× control or Escape, so deselecting the last row does not leave it.
-  Libraries shows one slim row per
-  library on a phone: name, last scan, and the `⋯` menu. On a phone the `ToolGroup float` selection
-  actions are a glass pill above the bottom nav, and the table settings button is hidden.
+  Library cards stack their count and state below the name and path on a phone. The
+  `ToolGroup float` selection actions sit above the bottom navigation.
 - Browse (`apps/app/src/libraries/`): `AppShell` is the client frame (Back to app, Search, Browse with its
   library tree in `ShellItem.sub`, wide side rail only). A fold is `FoldToggle`, a state word is `Pill`, a row of
   recent titles is `PosterStrip` (use `focusable` for keyboard navigation), and `PosterArt` is the shared

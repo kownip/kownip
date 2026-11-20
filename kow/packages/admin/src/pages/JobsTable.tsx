@@ -6,7 +6,7 @@ import type { TablePrefsController } from '../components/tablePrefs'
 import { Dash, JobPill } from './LibraryStatus'
 import { duration, when } from './librariesModel'
 import type { Job } from '../api/client'
-import { Progress } from './LiveLibraryTable'
+import { Progress } from '../components/JobProgress'
 import {
   KIND_WORD,
   elapsedSeconds,

@@ -1,0 +1,12 @@
+:where(html[data-app="admin"]) {
+/* The details under an expanded library row. The facts and the count wells reuse the list page's .facts and .stats. */
+.lib-details { display: grid; gap: 14px; padding: 14px 18px 18px; white-space: normal; user-select: text; -webkit-user-select: text; }
+.list-page .lib-details .facts { grid-template-columns: repeat(auto-fill, minmax(min(100%, 240px), 1fr)); gap: 8px 24px; }
+.list-page .lib-details .facts div { grid-template-columns: 96px minmax(0, 1fr); }
+.list-page .lib-details .stats { grid-template-columns: repeat(auto-fit, minmax(110px, 1fr)); }
+.list-page .lib-details .stats > div:last-child:nth-child(odd) { grid-column: auto; }
+.lib-status-notes { margin: 0; padding-inline-start: 20px; color: var(--muted); font-size: var(--fs-sm); }
+.lib-quick { display: flex; flex-wrap: wrap; align-items: center; gap: 12px 24px; }
+.lib-actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px; }
+.lib-actions .btn svg { width: var(--icon); height: var(--icon); flex: none; }
+}

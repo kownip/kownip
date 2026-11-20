@@ -32,6 +32,8 @@ export function AdminPages() {
         <Route index element={<Navigate to="/dashboard" replace />} />
         <Route path="dashboard" element={<Dashboard />} />
         <Route path="library" element={<Libraries />} />
+        <Route path="library/settings" element={<Navigate to="/library/settings/defaults" replace />} />
+        <Route path="library/settings/:area" element={<Settings scope="library" />} />
         <Route path="libraries" element={<Navigate to="/library" replace />} />
         {/* A library's page is the app's; an old portal link goes there. */}
         <Route path="libraries/:id" element={<ToLibrary />} />

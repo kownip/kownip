@@ -84,14 +84,12 @@ const failedScan = scanJob('b', {
   ...okResult, added: 2, failed: [{ path: 'Dune (2021).mkv', message: 'failed to identify the file format' }],
 })
 
-const table = () => screen.getByRole('table', { name: 'Libraries' })
-/** The row whose Library cell is this name. The name is plain text; the row itself is the control. */
-const rowOf = (name: string) => within(table()).getByText(name).closest('tr')!
-const nameCell = (name: string) => within(rowOf(name)).getAllByRole('cell')[0]!
+const libraryList = () => screen.getByRole('list', { name: 'Libraries' })
+const rowOf = (name: string) => within(libraryList()).getByText(name, { selector: '.nm' }).closest('button')!
 const selectedIds = () =>
-  within(table()).getAllByRole('row').slice(1)
-    .filter((row) => row.hasAttribute('data-selected'))
-    .map((row) => row.querySelector('.nm')?.textContent)
+  within(libraryList()).getAllByRole('listitem')
+    .filter((card) => card.hasAttribute('data-selected'))
+    .map((card) => card.querySelector('.nm')?.textContent)
 const bulkButton = (name: string | RegExp) =>
   within(screen.getByRole('toolbar', { name: 'Library actions' })).getByRole('button', { name })
 /** Enter select mode through the toolbar, without selecting anything. */
@@ -118,134 +116,21 @@ function standard() {
   })
 }
 
-test('one table holds Movies and Shows with live counts, sizes and dashes for what does not apply', async () => {
+test('library cards show the kind icon, path, count, and scan state in name order', async () => {
   standard()
   renderLibraries()
-
   await screen.findByText('Films')
-  expect(screen.getAllByRole('table')).toHaveLength(1)
-  const table = screen.getByRole('table', { name: 'Libraries' })
-  expect(within(table).getByRole('columnheader', { name: 'Kind' })).toBeInTheDocument()
-  expect(within(table).getByRole('columnheader', { name: 'Items' })).toBeInTheDocument()
-  expect(within(table).getByRole('columnheader', { name: 'Progress' })).toBeInTheDocument()
-  expect(screen.queryByRole('button', { name: /Stacked/ })).toBeNull()
-  expect(screen.queryByRole('tab')).toBeNull()
 
-  // Seasons, Episodes, Unmatched and Not probed start hidden; this test is about their values.
-  fireEvent.click(screen.getByRole('button', { name: 'Table settings' }))
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Show all columns' }))
-  fireEvent.click(document.body)
-
+  const names = within(libraryList()).getAllByRole('listitem').map((item) => item.querySelector('.nm')?.textContent)
+  expect(names).toEqual(['Films', 'Home videos', 'Series'])
   const films = rowOf('Films')
-  expect(within(films).getByText('Movies')).toBeInTheDocument()
-  expect(within(films).getByText('1,284')).toBeInTheDocument()
-  expect(within(films).queryByText('1,400')).toBeNull()
-  expect(within(films).getByText('12')).toBeInTheDocument()
-  expect(within(films).getByText('3')).toBeInTheDocument()
-  expect(within(films).getByText('4.5 GB')).toBeInTheDocument()
-  expect(within(films).getByTitle('moss counts seasons only for show libraries')).toBeInTheDocument()
-  expect(within(films).getByTitle('moss counts episodes only for show libraries')).toBeInTheDocument()
-
-  const series = rowOf('Series')
-  expect(within(series).getByText('Shows')).toBeInTheDocument()
-  expect(within(series).getByText('142')).toBeInTheDocument()
-  expect(within(series).getByText('9,870')).toBeInTheDocument()
-  expect(within(series).getByText('7')).toBeInTheDocument()
-  expect(within(series).getByText('11')).toBeInTheDocument()
-  expect(within(series).getByText('1.5 TB')).toBeInTheDocument()
-
-  const home = rowOf('Home videos')
-  expect(within(home).getByText('Not scanned yet')).toBeInTheDocument()
-  expect(within(home).getByText('Movies')).toBeInTheDocument()
-
-  expect(screen.getByText('3 libraries')).toBeInTheDocument()
-  expect(screen.getByRole('button', { name: 'Filter libraries' })).toBeInTheDocument()
-})
-
-test('the column headers sort, ascending first and then the other way', async () => {
-  standard()
-  renderLibraries()
-  await screen.findByText('Films')
-
-  const table = screen.getByRole('table', { name: 'Libraries' })
-  const rows = () =>
-    within(table).getAllByRole('row').slice(1).map((row) => row.querySelector('.nm')?.textContent)
-  const header = (name: string) => within(table).getByRole('columnheader', { name })
-
-  expect(header('Library')).toHaveAttribute('aria-sort', 'ascending')
-  expect(header('Date added')).toBeInTheDocument()
-  expect(within(table).getAllByText(/(Dec 31, 2025|Jan 1, 2026)/).length).toBeGreaterThan(0)
-  expect(rows()).toEqual(['Films', 'Home videos', 'Series'])
-
-  fireEvent.click(within(header('Library')).getByRole('button', { name: 'Library' }))
-  expect(header('Library')).toHaveAttribute('aria-sort', 'descending')
-  expect(rows()).toEqual(['Series', 'Home videos', 'Films'])
-
-  fireEvent.click(within(header('Kind')).getByRole('button', { name: 'Kind' }))
-  expect(header('Kind')).toHaveAttribute('aria-sort', 'ascending')
-  expect(header('Library')).toHaveAttribute('aria-sort', 'none')
-  expect(rows()).toEqual(['Films', 'Home videos', 'Series'])
-
-  fireEvent.click(within(header('Kind')).getByRole('button', { name: 'Kind' }))
-  expect(header('Kind')).toHaveAttribute('aria-sort', 'descending')
-  expect(rows()).toEqual(['Series', 'Films', 'Home videos'])
-})
-
-test('Table settings keeps the checklist open, applies several toggles and remembers them', async () => {
-  standard()
-  const first = renderLibraries()
-  await screen.findByText('Films')
-
-  const header = (name: string) => within(screen.getByRole('table', { name: 'Libraries' }))
-    .queryByRole('columnheader', { name })
-  expect(header('Kind')).toBeInTheDocument()
-
-  fireEvent.click(screen.getByRole('button', { name: 'Table settings' }))
-  const menu = screen.getByRole('menu', { name: 'Table settings' })
-  // Group labels are presentational, not menuitems.
-  expect(within(menu).getByText('Columns')).toHaveAttribute('role', 'presentation')
-  const kind = within(menu).getByRole('menuitemcheckbox', { name: 'Kind' })
-  const items = within(menu).getByRole('menuitemcheckbox', { name: 'Items' })
-
-  // A visible column is a highlighted row, not a tick; aria-checked carries the state.
-  expect(kind).toHaveAttribute('aria-checked', 'true')
-  expect(kind).toHaveClass('selected')
-  expect(kind.querySelector('.check')).toBeNull()
-
-  fireEvent.click(kind)
-  expect(header('Kind')).toBeNull()
-  expect(screen.getByRole('menu', { name: 'Table settings' })).toBeInTheDocument()
-  expect(kind).toHaveAttribute('aria-checked', 'false')
-  expect(kind).not.toHaveClass('selected')
-
-  fireEvent.click(items)
-  expect(header('Items')).toBeNull()
-  expect(screen.getByRole('table', { name: 'Libraries' }).querySelectorAll('td.kind')).toHaveLength(0)
-  expect(screen.getByRole('menu', { name: 'Table settings' })).toBeInTheDocument()
-  expect(items).toHaveFocus()
-  expect(items).toHaveAttribute('aria-checked', 'false')
-
-  // The trigger reads the changed state out loud, not only the panel.
-  const busy = screen.getByRole('button', { name: /^Table settings: 6 of 11 columns hidden/ })
-  expect(busy).toHaveClass('on')
-  expect(busy).not.toHaveAttribute('title')
-  expect(busy.querySelector('.tip')).toHaveTextContent('Table settings: 6 of 11 columns hidden')
-
-  fireEvent.click(document.body)
-  expect(screen.queryByRole('menu')).toBeNull()
-
-  first.unmount()
-  renderLibraries()
-  await screen.findByText('Films')
-  expect(header('Kind')).toBeNull()
-  expect(header('Items')).toBeNull()
-
-  fireEvent.click(screen.getByRole('button', { name: /^Table settings/ }))
-  fireEvent.click(screen.getByRole('menuitem', { name: 'Show all columns' }))
-  expect(header('Kind')).toBeInTheDocument()
-  expect(header('Items')).toBeInTheDocument()
-  // Every column on is a change from the defaults (four start hidden), so the marker stays.
-  expect(screen.getByRole('button', { name: 'Table settings: 0 of 11 columns hidden' })).toHaveClass('on')
+  expect(films.querySelector('.library-card-glyph svg')).toBeInTheDocument()
+  expect(within(films).getByText('/media/a')).toBeInTheDocument()
+  expect(within(films).getByText('1,284 movies')).toBeInTheDocument()
+  expect(within(films).getByText('Scanned')).toBeInTheDocument()
+  expect(within(rowOf('Series')).getByText('142 shows')).toBeInTheDocument()
+  expect(within(rowOf('Home videos')).getByText('Not scanned yet')).toBeInTheDocument()
+  expect(screen.queryByRole('table', { name: 'Libraries' })).toBeNull()
 })
 
 test('the filter icon narrows by kind or state and shows the active filter', async () => {
@@ -289,9 +174,9 @@ test('the filter icon narrows by kind or state and shows the active filter', asy
 
   choose(/^Failed files \(1\)/)
   expect(screen.getByRole('button', { name: 'Filter: Failed files' })).toBeInTheDocument()
-  const table = screen.getByRole('table', { name: 'Libraries' })
-  expect(within(table).getByText('Series')).toBeInTheDocument()
-  expect(within(table).queryByText('Films')).toBeNull()
+  const list = libraryList()
+  expect(within(list).getByText('Series')).toBeInTheDocument()
+  expect(within(list).queryByText('Films')).toBeNull()
   expect(screen.getByText('1 of 3 libraries')).toBeInTheDocument()
 
   choose(/^All libraries/)
@@ -308,41 +193,70 @@ test('a filter with no matching library shows one empty message', async () => {
   fireEvent.click(screen.getByRole('button', { name: 'Filter libraries' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^Running \(0\)/ }))
   expect(screen.getByText('No library matches this view.')).toBeInTheDocument()
-  expect(screen.queryByRole('table')).toBeNull()
+  expect(screen.queryByRole('list', { name: 'Libraries' })).toBeNull()
   expect(screen.queryByText(/No movies libraries/)).toBeNull()
 })
 
-test('Get info opens a read-only drawer with details and counts, not an edit form or remove action', async () => {
+test('expanded details show facts, library counts, and status notes', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Series')
-  fireEvent.click(screen.getByRole('button', { name: 'Actions for Series' }))
-  fireEvent.click(within(screen.getByRole('menu', { name: 'Actions for Series' })).getByRole('menuitem', { name: 'Get info…' }))
+  fireEvent.click(rowOf('Series'))
 
-  const dialog = await screen.findByRole('dialog', { name: 'Series' })
-  expect(within(dialog).getByRole('heading', { name: 'Details' })).toBeInTheDocument()
-  expect(within(dialog).getByRole('heading', { name: 'Counts' })).toBeInTheDocument()
-  expect(within(dialog).getByText('Shows')).toBeInTheDocument()
-  expect(within(dialog).getByText('/media/b')).toBeInTheDocument()
-  expect(within(dialog).getByText('6 h')).toBeInTheDocument()
-  expect(within(dialog).getByText('Created')).toBeInTheDocument()
-  expect(within(dialog).getByText('Storage type')).toBeInTheDocument()
-  expect(within(dialog).getByText('local')).toBeInTheDocument()
-  expect(within(dialog).getByText('142')).toBeInTheDocument()
-  expect(within(dialog).getByText('9,870')).toBeInTheDocument()
-  expect(within(dialog).getByText('9,900')).toBeInTheDocument()
-  expect(within(dialog).getByText('7')).toBeInTheDocument()
-  expect(within(dialog).getByText('5')).toBeInTheDocument()
-  expect(within(dialog).getByText('11')).toBeInTheDocument()
-  expect(within(dialog).getByText('1.5 TB')).toBeInTheDocument()
+  const details = await screen.findByRole('group', { name: 'Series details' })
+  expect(rowOf('Series').closest('li')).toHaveAttribute('data-material', 'panel')
+  expect(details.closest('li')).toBe(rowOf('Series').closest('li'))
+  expect(details.closest('li')).not.toBe(rowOf('Films').closest('li'))
+  for (const text of [
+    'Shows', '/media/b', 'Added', 'Storage', 'local', '142', '9,870', '9,900', '7', '5', '11', '1.5 TB',
+    'The last scan failed to process 1 file.', '7 items have no metadata match.', '5 files need probing.',
+  ]) {
+    expect(within(details).getByText(text)).toBeInTheDocument()
+  }
+})
 
-  // Read-only: no form controls, no edit or remove paths, and no failed-files/jobs duplication.
-  expect(within(dialog).queryByRole('textbox')).toBeNull()
-  expect(within(dialog).queryByRole('combobox')).toBeNull()
-  expect(within(dialog).queryByRole('button', { name: 'Save' })).toBeNull()
-  expect(within(dialog).queryByRole('button', { name: 'Remove library' })).toBeNull()
-  expect(within(dialog).queryByRole('heading', { name: 'Failed files' })).toBeNull()
-  expect(within(dialog).queryByRole('heading', { name: 'Jobs' })).toBeNull()
+test('changes in expanded details save and the row actions target that library', async () => {
+  const films = lib('a', 'Films')
+  stub({
+    '/api/v1/libraries': () => json({ items: [films] }),
+    '/api/v1/jobs': () => json({ items: [] }),
+    '/api/v1/admin/dashboard': () => json(dashboard()),
+  }, {
+    'PATCH /api/v1/libraries/a': () => json(films),
+    'POST /api/v1/libraries/a/scan': () => json({ id: 'scan', promoted: false }),
+    'POST /api/v1/libraries/a/metadata/refresh': () => json({ id: 'metadata', promoted: false }),
+  })
+  renderLibraries()
+  await screen.findByText('Films')
+  fireEvent.click(rowOf('Films'))
+
+  const details = within(await screen.findByRole('group', { name: 'Films details' }))
+  fireEvent.click(details.getByRole('button', { name: 'Scan interval: 6 h' }))
+  fireEvent.click(screen.getByRole('menuitemradio', { name: '1 h' }))
+  const metadata = details.getByRole('switch', { name: 'Automatically look up metadata' })
+  await waitFor(() => expect(screen.getByText('Library saved.')).toBeInTheDocument())
+  await waitFor(() => expect(metadata).toBeEnabled())
+  fireEvent.click(metadata)
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH')).toHaveLength(2))
+  expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'PATCH').map(([url, init]) => [
+    url, JSON.parse(String(init?.body)),
+  ])).toEqual([
+    ['/api/v1/libraries/a', { scan_interval_s: 3600 }],
+    ['/api/v1/libraries/a', { auto_metadata: false }],
+  ])
+
+  fireEvent.click(details.getByRole('button', { name: 'Scan library' }))
+  fireEvent.click(details.getByRole('button', { name: 'Refresh metadata' }))
+  await waitFor(() => expect(vi.mocked(fetch).mock.calls.filter(([, init]) => init?.method === 'POST').map(([url]) => url)).toEqual([
+    '/api/v1/libraries/a/scan', '/api/v1/libraries/a/metadata/refresh',
+  ]))
+
+  fireEvent.click(details.getByRole('button', { name: 'Edit Films' }))
+  const drawer = await screen.findByRole('dialog', { name: 'Edit Films' })
+  fireEvent.keyDown(drawer, { key: 'Escape' })
+  await waitFor(() => expect(screen.queryByRole('dialog')).toBeNull())
+  fireEvent.click(details.getByRole('button', { name: 'Open library' }))
+  expect(screen.getByTestId('where')).toHaveTextContent('/library/a')
 })
 
 test('the edit drawer holds only the editable form, with no details, counts, jobs or remove section', async () => {
@@ -370,22 +284,28 @@ test('the edit drawer holds only the editable form, with no details, counts, job
   expect(dialog.querySelectorAll('.drawer-section')).toHaveLength(1)
 })
 
-test('outside select mode a plain row click opens the library page, and Enter opens it too', async () => {
+test('pointer and keyboard clicks toggle one expanded library at a time', async () => {
   standard()
-  const first = renderLibraries()
-  await screen.findByText('Films')
-
-  // A click on the row opens the library page; it does not select.
-  fireEvent.click(nameCell('Home videos'))
-  await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/library\/\w+/))
-  first.unmount()
-
   renderLibraries()
   await screen.findByText('Films')
+
+  fireEvent.click(rowOf('Home videos'))
+  expect(rowOf('Home videos')).toHaveAttribute('aria-expanded', 'true')
+  expect(rowOf('Home videos')).not.toHaveAttribute('aria-pressed', 'true')
+  await screen.findByRole('group', { name: 'Home videos details' })
+
   const row = rowOf('Films')
   row.focus()
-  fireEvent.keyDown(row, { key: 'Enter' })
-  await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/library\/\w+/))
+  fireEvent.click(row, { detail: 0 })
+  expect(rowOf('Home videos')).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('group', { name: 'Home videos details' })).toBeNull()
+  expect(row).toHaveAttribute('aria-expanded', 'true')
+  await screen.findByRole('group', { name: 'Films details' })
+
+  fireEvent.click(row, { detail: 0 })
+  expect(row).toHaveAttribute('aria-expanded', 'false')
+  expect(screen.queryByRole('group', { name: 'Films details' })).toBeNull()
+  expect(row).toHaveFocus()
 })
 
 test('in select mode a click toggles a row and Space toggles the focused row', async () => {
@@ -394,26 +314,24 @@ test('in select mode a click toggles a row and Space toggles the focused row', a
   await screen.findByText('Films')
 
   enterSelectMode()
-  expect(rowOf('Films')).not.toHaveAttribute('data-selected')
-  fireEvent.click(nameCell('Films'))
-  expect(rowOf('Films')).toHaveAttribute('data-selected')
-  expect(within(rowOf('Films')).getByText('Selected')).toBeInTheDocument()
+  expect(rowOf('Films')).not.toHaveAttribute('aria-pressed', 'true')
+  fireEvent.click(rowOf('Films'))
+  expect(rowOf('Films')).toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByText('1 selected')).toBeInTheDocument()
 
-  fireEvent.click(nameCell('Films'))
-  expect(rowOf('Films')).not.toHaveAttribute('data-selected')
-  expect(within(rowOf('Films')).queryByText('Selected')).toBeNull()
+  fireEvent.click(rowOf('Films'))
+  expect(rowOf('Films')).not.toHaveAttribute('aria-pressed', 'true')
   expect(screen.getByText('0 selected')).toBeInTheDocument()
   // Deselecting the last row does not leave the mode.
   expect(bulkButton('Select all 3 libraries')).toBeInTheDocument()
 
   const row = rowOf('Films')
   row.focus()
-  fireEvent.keyDown(row, { key: ' ' })
-  expect(rowOf('Films')).toHaveAttribute('data-selected')
-  // Enter is still the open action, even in select mode.
+  fireEvent.click(row, { detail: 0 })
+  expect(rowOf('Films')).toHaveAttribute('aria-pressed', 'true')
   fireEvent.keyDown(row, { key: 'Enter' })
-  await waitFor(() => expect(screen.getByTestId('where').textContent).toMatch(/^\/library\/\w+/))
+  expect(row).toHaveAttribute('aria-expanded', 'true')
+  expect(row).toHaveAttribute('aria-pressed', 'true')
 })
 
 test('shift-click selects the visible range from the last plain click', async () => {
@@ -422,19 +340,19 @@ test('shift-click selects the visible range from the last plain click', async ()
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
+  fireEvent.click(rowOf('Films'))
   // Shift-clicking the anchor row itself keeps it selected rather than toggling it off.
-  fireEvent.click(nameCell('Films'), { shiftKey: true })
+  fireEvent.click(rowOf('Films'), { shiftKey: true })
   expect(selectedIds()).toEqual(['Films'])
 
   // A shift-click from the anchor adds every row up to the target.
-  fireEvent.click(nameCell('Series'), { shiftKey: true })
+  fireEvent.click(rowOf('Series'), { shiftKey: true })
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
 
   // The anchor stays put on a shift-click; a plain click elsewhere starts a new range.
-  fireEvent.click(nameCell('Home videos'))
+  fireEvent.click(rowOf('Home videos'))
   expect(selectedIds()).toEqual(['Films', 'Series'])
-  fireEvent.click(nameCell('Films'), { shiftKey: true })
+  fireEvent.click(rowOf('Films'), { shiftKey: true })
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
 })
 
@@ -445,9 +363,9 @@ test('a shift-click with no anchor starts the range for the next shift-click', a
 
   enterSelectMode()
   // No plain click first: the shift-click toggles and becomes the anchor, so a second one extends.
-  fireEvent.click(nameCell('Films'), { shiftKey: true })
+  fireEvent.click(rowOf('Films'), { shiftKey: true })
   expect(selectedIds()).toEqual(['Films'])
-  fireEvent.click(nameCell('Series'), { shiftKey: true })
+  fireEvent.click(rowOf('Series'), { shiftKey: true })
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
 })
 
@@ -515,7 +433,7 @@ test('the clear control leaves select mode and clears the selection, and Escape 
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
+  fireEvent.click(rowOf('Films'))
   expect(selectedIds()).toEqual(['Films'])
   fireEvent.click(bulkButton('Clear selection'))
   expect(selectedIds()).toEqual([])
@@ -531,9 +449,9 @@ test('the clear control leaves select mode and clears the selection, and Escape 
 
   // Escape leaves the mode, but a menu gets the key first and the mode stays.
   enterSelectMode()
-  fireEvent.click(screen.getByRole('button', { name: 'Table settings' }))
-  expect(screen.getByRole('menu', { name: 'Table settings' })).toBeInTheDocument()
-  fireEvent.keyDown(screen.getByRole('menu', { name: 'Table settings' }), { key: 'Escape' })
+  fireEvent.click(screen.getByRole('button', { name: 'Filter libraries' }))
+  expect(screen.getByRole('menu', { name: 'Filter libraries' })).toBeInTheDocument()
+  fireEvent.keyDown(screen.getByRole('menu', { name: 'Filter libraries' }), { key: 'Escape' })
   expect(screen.queryByRole('menu')).toBeNull()
   expect(bulkButton('Select all 3 libraries')).toBeInTheDocument()
 
@@ -542,7 +460,7 @@ test('the clear control leaves select mode and clears the selection, and Escape 
   expect(screen.queryByRole('button', { name: /^Scan/ })).toBeNull()
 })
 
-test('a filter or search prunes the selection and sorting does not', async () => {
+test('a filter or search prunes the selection', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
@@ -550,9 +468,6 @@ test('a filter or search prunes the selection and sorting does not', async () =>
   enterSelectMode()
   fireEvent.click(bulkButton('Select all 3 libraries'))
   expect(selectedIds()).toEqual(['Films', 'Home videos', 'Series'])
-
-  fireEvent.click(screen.getByRole('table', { name: 'Libraries' }).querySelector('thead button')!)
-  expect(selectedIds()).toHaveLength(3)
 
   fireEvent.click(screen.getByRole('button', { name: 'Filter libraries' }))
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^Failed files \(1\)/ }))
@@ -580,7 +495,7 @@ test('the toolbar leads with the count, then the action groups, each divided onc
   const selectMode = bulkButton('Select mode')
   const add = within(toolbar).getByRole('button', { name: 'Add library' })
   const filter = within(toolbar).getByRole('button', { name: 'Filter libraries' })
-  const settings = within(toolbar).getByRole('button', { name: 'Table settings' })
+  expect(within(toolbar).queryByRole('button', { name: 'Table settings' })).toBeNull()
   const actions = within(toolbar).getByRole('button', { name: 'Actions' })
 
   const follows = (first: Element, second: Element) =>
@@ -588,8 +503,7 @@ test('the toolbar leads with the count, then the action groups, each divided onc
   expect(follows(count, selectMode)).toBe(true)
   expect(follows(selectMode, add)).toBe(true)
   expect(follows(add, filter)).toBe(true)
-  expect(follows(filter, settings)).toBe(true)
-  expect(follows(settings, actions)).toBe(true)
+  expect(follows(filter, actions)).toBe(true)
 
   // Only between groups that both have something in them: no orphan divider with no selection.
   const dividers = () => toolbar.querySelectorAll('.tool-divider')
@@ -626,7 +540,7 @@ test('the toolbar shows bulk actions only in select mode, disabled with nothing 
   expect(within(toolbar).getByRole('button', { name: 'Remove 0 selected libraries' })).toBeDisabled()
   expect(within(toolbar).getByText('0 selected')).toBeInTheDocument()
 
-  fireEvent.click(nameCell('Films'))
+  fireEvent.click(rowOf('Films'))
   expect(within(toolbar).getByRole('button', { name: 'Scan 1 selected library' })).toBeEnabled()
   expect(within(toolbar).getByRole('button', { name: 'Refresh metadata for 1 selected library' })).toBeEnabled()
   expect(within(toolbar).getByRole('button', { name: 'Remove 1 selected library' })).toBeEnabled()
@@ -677,7 +591,6 @@ test('the toolbar icons carry a quiet tip that matches their accessible name, no
   hasTip(button('Select mode'), 'Select mode')
   hasTip(button('Add library'), 'Add library')
   hasTip(button('Filter libraries'), 'Filter libraries')
-  hasTip(button('Table settings'), 'Table settings')
   hasTip(button('Actions'), 'Actions')
 
   fireEvent.click(button('Select mode'))
@@ -694,11 +607,6 @@ test('the toolbar icons carry a quiet tip that matches their accessible name, no
   fireEvent.click(screen.getByRole('menuitemradio', { name: /^Movies \(2\)/ }))
   hasTip(button('Filter: Movies'), 'Filter: Movies')
   hasTip(button('Scan 2 selected libraries'), 'Scan 2 selected libraries')
-
-  fireEvent.click(button('Table settings'))
-  fireEvent.click(within(screen.getByRole('menu', { name: 'Table settings' })).getByRole('menuitemcheckbox', { name: 'Kind' }))
-  fireEvent.click(document.body)
-  hasTip(button('Table settings: 5 of 11 columns hidden'), 'Table settings: 5 of 11 columns hidden')
 })
 
 test('double-click opens the edit drawer without navigating or toggling the selection twice', async () => {
@@ -707,13 +615,13 @@ test('double-click opens the edit drawer without navigating or toggling the sele
   await screen.findByText('Films')
 
   enterSelectMode()
-  const cell = nameCell('Films')
+  const cell = rowOf('Films')
   fireEvent.click(cell, { detail: 1 })
   fireEvent.click(cell, { detail: 2 })
   fireEvent.doubleClick(rowOf('Films'))
 
   expect(await screen.findByRole('dialog', { name: 'Edit Films' })).toBeInTheDocument()
-  expect(screen.getByRole('table', { name: 'Libraries' })).toBeInTheDocument()
+  expect(libraryList()).toBeInTheDocument()
   expect(screen.queryByRole('heading', { name: 'Films', level: 1 })).toBeNull()
   // The first click of the double-click selected the row once; the second did not undo it.
   expect(selectedIds()).toEqual(['Films'])
@@ -752,8 +660,8 @@ test('bulk scan posts one request per selected library and one summary toast', a
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
-  fireEvent.click(nameCell('Series'), { shiftKey: true })
+  fireEvent.click(rowOf('Films'))
+  fireEvent.click(rowOf('Series'), { shiftKey: true })
   fireEvent.click(bulkButton('Scan 3 selected libraries'))
 
   await waitFor(() => expect(posted.sort()).toEqual(['a', 'b', 'c']))
@@ -784,7 +692,7 @@ test('a second bulk Scan click while the batch is pending posts nothing more', a
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
+  fireEvent.click(rowOf('Films'))
   const scan = bulkButton('Scan 1 selected library')
   fireEvent.click(scan)
   await waitFor(() => expect(posted).toEqual(['a']))
@@ -835,8 +743,8 @@ test('bulk metadata refresh posts once per selected library', async () => {
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
-  fireEvent.click(nameCell('Series'), { shiftKey: true })
+  fireEvent.click(rowOf('Films'))
+  fireEvent.click(rowOf('Series'), { shiftKey: true })
   fireEvent.click(bulkButton('Refresh metadata for 3 selected libraries'))
 
   await waitFor(() => expect(posted.sort()).toEqual(['a', 'b', 'c']))
@@ -859,8 +767,8 @@ test('the remove dialog lists the selected names and Cancel deletes nothing', as
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
-  fireEvent.click(nameCell('Home videos'), { shiftKey: true })
+  fireEvent.click(rowOf('Films'))
+  fireEvent.click(rowOf('Home videos'), { shiftKey: true })
   fireEvent.click(bulkButton('Remove 2 selected libraries'))
 
   const dialog = await screen.findByRole('alertdialog', { name: 'Remove 2 libraries?' })
@@ -899,7 +807,7 @@ test('a row menu on a multi-selection offers only the actions that apply to all 
   ])
 })
 
-test('the row menu lists its actions in order with one divider before Get info', async () => {
+test('the row menu lists its actions in order with one divider before Edit library', async () => {
   standard()
   renderLibraries()
   await screen.findByText('Films')
@@ -914,15 +822,11 @@ test('the row menu lists its actions in order with one divider before Get info',
     'Scan library',
     'Refresh metadata',
     'separator',
-    'Get info…',
     'Edit library',
     'Remove library',
   ])
 
-  fireEvent.click(within(menu).getByRole('menuitem', { name: 'Get info…' }))
-  const dialog = await screen.findByRole('dialog', { name: 'Films' })
-  expect(within(dialog).getByText('/media/a')).toBeInTheDocument()
-  expect(screen.getByRole('table', { name: 'Libraries' }).querySelector('tr[data-selected]')).toBeNull()
+  expect(rowOf('Films')).toHaveAttribute('aria-expanded', 'false')
 })
 
 test('a running job adds Cancel job before the divider and leaves the rest of the menu in place', async () => {
@@ -949,7 +853,6 @@ test('a running job adds Cancel job before the divider and leaves the rest of th
     'Refresh metadata',
     'Cancel job',
     'separator',
-    'Get info…',
     'Edit library',
     'Remove library',
   ])
@@ -994,7 +897,7 @@ test('confirming removes only the selected libraries and clears the selection', 
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
+  fireEvent.click(rowOf('Films'))
   const remove = bulkButton('Remove 1 selected library')
   remove.focus()
   fireEvent.click(remove)
@@ -1044,8 +947,8 @@ test('a busy library stays named in the dialog with its reason and only it stays
   await screen.findByText('Films')
 
   enterSelectMode()
-  fireEvent.click(nameCell('Films'))
-  fireEvent.click(nameCell('Series'))
+  fireEvent.click(rowOf('Films'))
+  fireEvent.click(rowOf('Series'))
   fireEvent.click(bulkButton('Remove 2 selected libraries'))
   fireEvent.click(within(await screen.findByRole('alertdialog')).getByRole('button', { name: 'Remove 2 libraries' }))
 
@@ -1053,7 +956,7 @@ test('a busy library stays named in the dialog with its reason and only it stays
   expect(within(dialog).getByRole('alert')).toHaveTextContent('A job is running for this library. Cancel it before removing the library.')
   expect(within(dialog).getAllByText('Series').length).toBeGreaterThan(0)
   expect(await screen.findByText(/Removed 1 library\. 1 library failed: A job is running/)).toBeInTheDocument()
-  expect(rowOf('Series')).toHaveAttribute('data-selected')
+  expect(rowOf('Series')).toHaveAttribute('aria-pressed', 'true')
 
   // Retrying from the open dialog removes the one that was left.
   fireEvent.click(within(dialog).getByRole('button', { name: 'Remove 1 library' }))

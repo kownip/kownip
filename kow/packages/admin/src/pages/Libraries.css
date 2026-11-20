@@ -105,49 +105,4 @@
   .list-page .panel.activity, .list-page .panel.jobs { grid-column: 1 / -1; }
 }
 
-/* Live libraries: one flat table for every kind, fed by moss. The table sits on the page ground
-   with no card, the header band is closed by one hairline, and the rows are hairlines too. The
-   two bottom panels have no glass of their own. */
-
-.list-page .live-table td.dim, .list-page .live-table td.last { color: var(--muted); }
-.list-page .live-table td.kind { color: var(--muted); }
-.list-page .live-table .meta2-scan { display: block; color: var(--faint); }
-
-/* Column widths now live on the DataTable column definitions (one source of truth). */
-
-/* progress: a line of text while walking, a real x of y bar while probing or matching */
-
-
-/* The twelve-column table becomes the two-line card list before the Library column gets squeezed. */
-@media (max-width: 1320px) {
-  .list-page .live-table td[data-label]:not(.state):not(.live-progress) { display: none; }
-  .list-page .live-table td.live-progress { display: flex; align-items: center; justify-content: space-between; gap: 12px; grid-column: 1 / -1; grid-row: 3; }
-  .list-page .live-table td.live-progress:has(.dash) { display: none; }
-  .list-page .live-table td.live-progress::before { content: attr(data-label); margin: 0; color: var(--faint); font-size: var(--fs-sm); }
-  .list-page .live-table td.live-progress .bar-l { flex: 1; }
-  .list-page .live-table td.live-progress .live-bar { flex: 1; }
-  .list-page .live-table td.name { grid-column: 1; grid-row: 1; }
-  .list-page .live-table td.state { grid-column: 2; grid-row: 1; align-self: start; justify-self: end; }
-  .list-page .live-table td.act { grid-column: 2; grid-row: 2; justify-self: end; }
-  .list-page .live-table .meta2 { display: block; margin-top: 4px; color: var(--muted); font-size: var(--fs-sm); }
-}
-
-/* Phone: a library is one slim row: its name, the last scan under it, and the ⋯ menu at the right.
-   Everything else (path, counts, state, progress) is in the drawer and the wide table. Pressing and
-   holding a row selects it (DataTable's longPressSelect), so the card must not start a text
-   selection or the system callout. */
-@media (max-width: 860px) {
-  .list-page .dt-scroll { margin: 0 -8px; }
-  .list-page .live-table tbody tr { align-items: center; gap: 0 8px; padding: 10px 2px 10px 12px; -webkit-touch-callout: none; user-select: none; -webkit-user-select: none; }
-  .list-page .live-table td.name { grid-row: 1; }
-  .list-page .live-table td.name .nm { font-size: var(--fs-lg); line-height: 24px; }
-  .list-page .live-table td.name .p, .list-page .live-table .meta2-sum { display: none; }
-  .list-page .live-table .meta2 { margin-top: 0; font-size: var(--fs-md); line-height: 20px; }
-  .list-page .live-table td.state, .list-page .live-table td.live-progress { display: none; }
-  .list-page .live-table td.act { grid-row: 1; align-self: center; }
-}
-
-/* Phone: a library's activity and jobs live in its drawer, so the page ends with the list. */
-@media (max-width: 860px) {
-}
 }

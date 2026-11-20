@@ -1,5 +1,5 @@
 import { Link } from '../router'
-import { Progress } from './LiveLibraryTable'
+import { Progress } from '../components/JobProgress'
 import { elapsedSeconds, formatElapsed, jobTitle, type JobRow } from './jobsModel'
 import './RunningJobs.css'
 

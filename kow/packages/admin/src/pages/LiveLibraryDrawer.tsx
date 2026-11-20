@@ -1,86 +1,9 @@
 import { useId, useState, type FormEvent } from 'react'
-import type { Job, Library, LibraryCounts } from '../api/client'
+import type { Library } from '../api/client'
 import { mutationMessage, useUpdateLibrary } from '../api/hooks'
 import { Drawer } from '@kow/shared'
-import { Dash, StatusPill } from './LibraryStatus'
-import {
-  formatBytes,
-  formatInterval,
-  INTERVAL_OPTIONS,
-  KIND_LABEL,
-  statusOf,
-  when,
-} from './librariesModel'
+import { INTERVAL_OPTIONS, KIND_LABEL } from './librariesModel'
 import '../components/ListPage.css'
-
-const num = (n: number) => n.toLocaleString('en-GB')
-const NO_COUNTS = 'Counts are unavailable right now.'
-
-interface LibraryInfoDrawerProps {
-  library: Library
-  jobs: Job[]
-  /** The latest finished scan for this library, when one exists. */
-  scan: Job | undefined
-  counts: LibraryCounts | undefined
-  now: Date
-  onClose: () => void
-}
-
-/** Read-only information about a library: the facts moss knows and the counts it reports. Failed
-    files and jobs are already in the page's Activity panel, so they are not repeated here. */
-export function LibraryInfoDrawer({ library, jobs, scan, counts, now, onClose }: LibraryInfoDrawerProps) {
-  const state = statusOf(library, jobs, scan)
-  const running = jobs.find((j) => j.key === library.id && j.state === 'running')
-
-  const stat = (label: string, value: number | undefined, text = value === undefined ? '' : num(value)) => (
-    <div key={label} data-material="well">
-      <span className="s-label">{label}</span>
-      <span className="s-value">
-        {value === undefined ? <Dash title={NO_COUNTS} /> : text}
-      </span>
-    </div>
-  )
-  const stats = library.kind === 'movies'
-    ? [
-        stat('Movies', counts?.movies),
-        stat('Files', counts?.files),
-        stat('Size', counts?.size_bytes, counts?.size_bytes === undefined ? '' : formatBytes(counts.size_bytes)),
-        stat('Unmatched', counts?.unmatched),
-        stat('Not probed', counts?.unprobed),
-      ]
-    : [
-        stat('Series', counts?.series),
-        stat('Seasons', counts?.seasons),
-        stat('Episodes', counts?.episodes),
-        stat('Files', counts?.files),
-        stat('Size', counts?.size_bytes, counts?.size_bytes === undefined ? '' : formatBytes(counts.size_bytes)),
-        stat('Unmatched', counts?.unmatched),
-        stat('Not probed', counts?.unprobed),
-      ]
-
-  return (
-    <Drawer title={library.name} onClose={onClose}>
-      <section className="drawer-section">
-        <h3>Details</h3>
-        <dl className="facts">
-          <div><dt>Kind</dt><dd>{KIND_LABEL[library.kind]}</dd></div>
-          <div><dt>Root path</dt><dd className="mono">{library.root_path}</dd></div>
-          <div><dt>Scan interval</dt><dd>{formatInterval(library.scan_interval_s)}</dd></div>
-          <div><dt>Last scan</dt><dd>{library.last_scan_at ? when(library.last_scan_at, now) : 'Never'}</dd></div>
-          <div><dt>Created</dt><dd>{when(library.created_at, now)}</dd></div>
-          <div><dt>Storage type</dt><dd>{library.storage_type}</dd></div>
-          <div><dt>State</dt><dd><StatusPill kind={state} job={running} /></dd></div>
-        </dl>
-      </section>
-
-      <section className="drawer-section">
-        <h3>Counts</h3>
-        <div className="stats">{stats}</div>
-        {!counts && <p className="drawer-note">{NO_COUNTS}</p>}
-      </section>
-    </Drawer>
-  )
-}
 
 interface LibraryEditDrawerProps {
   library: Library

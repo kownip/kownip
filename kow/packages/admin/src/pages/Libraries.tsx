@@ -26,7 +26,6 @@ import {
   DotsIcon,
   ErrorIcon,
   FilterIcon,
-  GearIcon,
   RefreshIcon,
   ScanIcon,
   SelectAllIcon,
@@ -39,11 +38,12 @@ import {
   useToast,
 } from '@kow/shared'
 import { Tip, Toolbar, ToolDivider, ToolGroup } from '../components/Toolbar'
-import { localStorageTablePrefs, useTablePrefs } from '../components/tablePrefs'
+import { Pagination } from '../components/Pagination'
 import { useGlobalSearch } from '../hooks/useGlobalSearch'
 import { CreateLibraryWizard } from './CreateLibraryWizard'
-import { LibraryEditDrawer, LibraryInfoDrawer } from './LiveLibraryDrawer'
-import { LIBRARY_COLUMNS, LiveLibraryTable } from './LiveLibraryTable'
+import { LibrarySettingsToggle } from '../components/LibrarySettingsToggle'
+import { LibraryEditDrawer } from './LiveLibraryDrawer'
+import { LibraryCards } from './LibraryCards'
 import {
   hms,
   lastFinishedScan,
@@ -58,10 +58,6 @@ import './Libraries.css'
 /** Libraries on a page: a comfortable list to scan, with a pager when there are more. */
 const LIBRARY_PAGE_SIZES = [10, 25, 50, 100, 'all'] as const
 type LibraryPageSize = (typeof LIBRARY_PAGE_SIZES)[number]
-
-/** One prefs key per table; the page owns the instance so the gear menu and the table agree. */
-const TABLE_STORE = localStorageTablePrefs('kow.libraries.table')
-const DEFAULT_HIDDEN = LIBRARY_COLUMNS.filter((column) => column.defaultHidden).map((column) => column.id)
 
 /** One active filter at a time. Kind and state are separate choices for now; saved filters come later. */
 type FilterId = 'all' | Library['kind'] | StatusKind
@@ -82,9 +78,6 @@ const FILTER_GROUPS: FilterId[][] = [
 
 const libraryCount = (n: number) => `${n} ${n === 1 ? 'library' : 'libraries'}`
 
-/** The page opens one drawer at a time: read-only info, or the edit form. Removing is a dialog. */
-type DrawerMode = 'info' | 'edit'
-
 export function Libraries() {
   const toast = useToast()
   const { query } = useGlobalSearch()
@@ -103,13 +96,9 @@ export function Libraries() {
   const refreshSelected = useRefreshLibrariesMetadata()
   const removeSelected = useDeleteLibraries()
   const cancel = useCancelJob()
-  const tablePrefs = useTablePrefs(TABLE_STORE, DEFAULT_HIDDEN)
   const [filter, setFilter] = useState<FilterId>('all')
-  // Which page of libraries shows, and how many there are: the table owns the rows, the toolbar's arrows turn the page.
   const [page, setPage] = useState(0)
   const [pageSize, setPageSize] = useState<LibraryPageSize>(10)
-  const [pages, setPages] = useState(1)
-  const here = Math.min(page, pages - 1)
   const sizeItems: MenuEntry[] = LIBRARY_PAGE_SIZES.map((size) => ({
     label: size === 'all' ? 'Unlimited' : `${size} per page`,
     checked: size === pageSize,
@@ -119,16 +108,14 @@ export function Libraries() {
     },
   }))
   const [selection, setSelection] = useState<ReadonlySet<string>>(() => new Set())
-  const [open, setOpen] = useState<{ id: string; mode: DrawerMode } | null>(null)
+  const [editId, setEditId] = useState<string | null>(null)
   const [adding, setAdding] = useState(false)
   const [removeTargets, setRemoveTargets] = useState<string[]>([])
   const [removeScope, setRemoveScope] = useState<'one' | 'many'>('many')
   const [removeFailures, setRemoveFailures] = useState<BulkFailure[]>([])
   const [deleteFiles, setDeleteFiles] = useState(false)
-  /** The row a shift range starts from, and the displayed order the table last reported. */
+  /** The first card in a selection range. */
   const anchor = useRef<string | undefined>(undefined)
-  const order = useRef<string[]>([])
-  const rememberOrder = useCallback((ids: string[]) => { order.current = ids }, [])
   /** Where focus lands after a bulk remove, whose opener unmounts with the selection. */
   const selectAll = useRef<HTMLButtonElement>(null)
 
@@ -147,12 +134,14 @@ export function Libraries() {
   const matchesFilter = (r: LibraryRow) =>
     filter === 'all' ||
     (filter === 'movies' || filter === 'shows' ? r.lib.kind === filter : r.kind === filter)
-  const shown = searched.filter(matchesFilter)
-  const openRow = open ? rows.find((r) => r.lib.id === open.id) : undefined
+  const shown = searched.filter(matchesFilter).sort((a, b) => a.lib.name.toLowerCase().localeCompare(b.lib.name.toLowerCase()))
+  const pages = pageSize === 'all' ? 1 : Math.max(1, Math.ceil(shown.length / pageSize))
+  const here = Math.min(page, pages - 1)
+  const pageRows = pageSize === 'all' ? shown : shown.slice(here * pageSize, (here + 1) * pageSize)
+  const order = pageRows.map((row) => row.lib.id)
+  const editing = libs.find((lib) => lib.id === editId)
 
-  // Selection is only ever a visible set. Search and filter prune it; sorting does not, because the
-  // ids stay the same and only their order changes. Adjusting it during render (the documented
-  // "state derived from the view" pattern) commits the prune before the new rows paint.
+  // Search and filters remove hidden cards from the selection before the new view appears.
   const visibleKey = shown.map((r) => r.lib.id).join('\u0001')
   const [view, setView] = useState(visibleKey)
   if (view !== visibleKey) {
@@ -181,8 +170,8 @@ export function Libraries() {
 
   const selectRow = (id: string, modifiers: { shift: boolean; meta: boolean; ctrl: boolean }) => {
     const from = modifiers.shift ? anchor.current : undefined
-    const start = from === undefined ? -1 : order.current.indexOf(from)
-    const end = order.current.indexOf(id)
+    const start = from === undefined ? -1 : order.indexOf(from)
+    const end = order.indexOf(id)
     const ranged = from !== undefined && start >= 0 && end >= 0
     setSelection((previous) => {
       const next = new Set(previous)
@@ -192,7 +181,7 @@ export function Libraries() {
         // remove it. A plain click is the toggle.
         const [first, last] = start < end ? [start, end] : [end, start]
         for (let index = first; index <= last; index += 1) {
-          const rowId = order.current[index]
+          const rowId = order[index]
           if (rowId !== undefined) next.add(rowId)
         }
         return next
@@ -251,9 +240,8 @@ export function Libraries() {
   }, [selecting, clearSelection])
 
   const selectedIds = () => {
-    // Follow the order on screen (the table sorts), and fall back to the API order for any row the
-    // table has not reported yet.
-    const ordered = order.current.filter((id) => selection.has(id))
+    // Put selected cards on this page first.
+    const ordered = order.filter((id) => selection.has(id))
     const seen = new Set(ordered)
     return [...ordered, ...shown.filter((r) => selection.has(r.lib.id) && !seen.has(r.lib.id)).map((r) => r.lib.id)]
   }
@@ -333,28 +321,7 @@ export function Libraries() {
     filter === 'all'
       ? libraryCount(shown.length)
       : `${shown.length} of ${searched.length} ${searched.length === 1 ? 'library' : 'libraries'}`
-  const columnChoices = LIBRARY_COLUMNS.filter((column) => column.hideable !== false)
-  const hiddenColumns = columnChoices.filter((column) => tablePrefs.isHidden(column.id)).length
-  const columnItems: MenuEntry[] = [
-    { group: 'Columns' },
-    ...columnChoices.map((column) => ({
-      label: column.header,
-      checked: !tablePrefs.isHidden(column.id),
-      onSelect: () => tablePrefs.toggle(column.id),
-    })),
-    'separator',
-    { label: 'Show all columns', onSelect: tablePrefs.showAll },
-  ]
-  // The marker is for a table that differs from its defaults, not for one that starts with columns hidden.
-  const customised = columnChoices.some((column) => tablePrefs.isHidden(column.id) !== DEFAULT_HIDDEN.includes(column.id))
-  const settingsLabel = !customised
-    ? 'Table settings'
-    : `Table settings: ${hiddenColumns} of ${columnChoices.length} columns hidden`
   const filterLabel = filter === 'all' ? 'Filter libraries' : `Filter: ${FILTER_LABEL[filter]}`
-
-  const pick = (id: string, mode: DrawerMode) => {
-    setOpen({ id, mode })
-  }
 
   const selectedWord = `${selectedCount} ${selectedCount === 1 ? 'selected library' : 'selected libraries'}`
   const bulkAction = (label: string) => `${label} ${selectedWord}`
@@ -374,41 +341,26 @@ export function Libraries() {
     ? 'Delete library and files'
     : removeSingle ? 'Remove library' : `Remove ${removeWord}`
 
-  const table = (items: LibraryRow[], skeleton = false) => (
-    <LiveLibraryTable
+  const cards = (items: LibraryRow[], loading = false) => (
+    <LibraryCards
       rows={items}
+      jobs={jobs}
       counts={counts}
       now={now}
       selectedIds={selection}
-      prefs={tablePrefs}
-      loading={skeleton}
-      onRowSelect={selectRow}
-      onRowLongPress={longPressRow}
+      loading={loading}
+      onSelect={selectRow}
+      onLongPress={longPressRow}
       selecting={selecting}
-      onOrderChange={rememberOrder}
-      pageSize={skeleton || pageSize === 'all' ? undefined : pageSize}
-      pagerExtra={skeleton ? undefined : (
-        <Menu
-          label="Libraries per page"
-          triggerClassName="pager-size"
-          triggerTitle="Libraries per page"
-          selection="single"
-          items={sizeItems}
-        >
-          {pageSize === 'all' ? 'Unlimited' : `${pageSize} per page`}
-        </Menu>
-      )}
-      page={page}
-      onPageChange={setPage}
-      onPagesChange={setPages}
-      onOpen={(id) => openInApp(libraryPath(id))}
-      onInfo={(id) => pick(id, 'info')}
-      onEdit={(id) => pick(id, 'edit')}
-      onRemove={(id) => openRemove([id], 'one')}
-      onScan={(id) => scan.mutate(id)}
-      onRefreshMetadata={(id) => refreshMetadata.mutate(id)}
-      onCancel={(jobId) => cancel.mutate(jobId)}
-      // These only run from the row menu's click handlers; the ref they touch is never read in render.
+      actions={{
+        onOpen: (id) => openInApp(libraryPath(id)),
+        onEdit: setEditId,
+        onRemove: (id) => openRemove([id], 'one'),
+        onScan: (id) => scan.mutate(id),
+        onRefreshMetadata: (id) => refreshMetadata.mutate(id),
+        onCancel: (id) => cancel.mutate(id),
+      }}
+      // The menu calls these handlers after a user selects an action.
       // eslint-disable-next-line react-hooks/refs
       bulk={{ onScan: scanSelection, onRefreshMetadata: refreshSelection, onRemove: () => openRemove(selectedIds(), 'many') }}
     />
@@ -418,6 +370,7 @@ export function Libraries() {
     <div className="list-page page-head">
       <div className="title-row">
         <h1>Library</h1>
+        <LibrarySettingsToggle open={false} />
       </div>
 
       {stale && (
@@ -537,18 +490,6 @@ export function Libraries() {
             <FilterIcon />
           </Menu>
           <Menu
-            label="Table settings"
-            triggerClassName={`icon-btn table-settings-btn${customised ? ' on' : ''}`}
-            triggerLabel={settingsLabel}
-            triggerTip={settingsLabel}
-            triggerTipEnd
-            selection="multiple"
-            items={columnItems}
-            closeOnSelect={false}
-          >
-            <GearIcon />
-          </Menu>
-          <Menu
             label="Actions"
             triggerClassName="icon-btn page-actions-btn"
             triggerLabel="Actions"
@@ -567,7 +508,7 @@ export function Libraries() {
       </Toolbar>
 
       {loading ? (
-        table([], true)
+        cards([], true)
       ) : failed ? (
         <section aria-label="Libraries">
           <div className="err" role="alert">
@@ -588,23 +529,22 @@ export function Libraries() {
       ) : shown.length === 0 ? (
         <p className="live-none" role="status">No library matches this view.</p>
       ) : (
-        table(shown)
+        <>
+          {cards(pageRows)}
+          <div className="pager-row">
+            {pageSize !== 'all' && (
+              <Pagination label="Libraries pages" page={here + 1} pages={pages} hasPrev={here > 0} hasNext={here < pages - 1}
+                onPrev={() => setPage(here - 1)} onNext={() => setPage(here + 1)}
+              />
+            )}
+            <Menu label="Libraries per page" triggerClassName="pager-size" triggerTitle="Libraries per page" selection="single" items={sizeItems}>
+              {pageSize === 'all' ? 'Unlimited' : `${pageSize} per page`}
+            </Menu>
+          </div>
+        </>
       )}
 
-      {openRow && open?.mode === 'info' && (
-        <LibraryInfoDrawer
-          library={openRow.lib}
-          jobs={jobs}
-          scan={openRow.scan}
-          counts={counts.get(openRow.lib.id)}
-          now={now}
-          onClose={() => setOpen(null)}
-        />
-      )}
-
-      {openRow && open?.mode === 'edit' && (
-        <LibraryEditDrawer library={openRow.lib} onClose={() => setOpen(null)} />
-      )}
+      {editing && <LibraryEditDrawer library={editing} onClose={() => setEditId(null)} />}
 
       {removeTargets.length > 0 && (
         <ConfirmDialog

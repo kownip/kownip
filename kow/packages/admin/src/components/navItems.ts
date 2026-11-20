@@ -37,3 +37,7 @@ export const isMorePath = (pathname: string, primary: ReadonlySet<string>) =>
   NAV_GROUPS.flat().some(
     (item) => !primary.has(item.to) && (pathname === item.to || pathname.startsWith(`${item.to}/`)),
   )
+
+/** The Library page, and the settings view its gear opens. */
+export const LIBRARY_PATH = '/library'
+export const LIBRARY_SETTINGS = '/library/settings'
