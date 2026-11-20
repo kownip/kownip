@@ -111,6 +111,9 @@ pub struct Library {
     pub scan_schedule: String,
     /// The automatic metadata-lookup switch.
     pub auto_metadata: bool,
+    /// Whether Lounge Room members may watch this library's titles through a
+    /// room pass.
+    pub lounge_sharing: bool,
     /// When the library was last scanned; zero if never.
     pub last_scan_at: Timestamp,
     /// When the library was created.

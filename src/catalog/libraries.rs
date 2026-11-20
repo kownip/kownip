@@ -275,15 +275,17 @@ impl Handler {
             && body.scan_interval_s.is_none()
             && body.scan_schedule.is_none()
             && body.auto_metadata.is_none()
+            && body.lounge_sharing.is_none()
         {
             return Err(api::bad_request(
                 "empty_patch",
-                "patch must set name, scan_schedule or auto_metadata",
+                "patch must set name, scan_schedule, auto_metadata or lounge_sharing",
             )
             .into());
         }
         let mut patch = LibraryPatch {
             auto_metadata: body.auto_metadata,
+            lounge_sharing: body.lounge_sharing,
             ..LibraryPatch::default()
         };
         if let Some(name) = &body.name {
@@ -435,6 +437,7 @@ struct PatchRequest {
     scan_interval_s: Option<i64>,
     scan_schedule: Option<String>,
     auto_metadata: Option<bool>,
+    lounge_sharing: Option<bool>,
 }
 
 #[derive(Serialize)]
@@ -470,6 +473,7 @@ pub(crate) struct LibraryJson {
     last_scan_at: Timestamp,
     created_at: Timestamp,
     auto_metadata: bool,
+    lounge_sharing: bool,
     can_delete_files: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     counts: Option<CountsJson>,
@@ -489,6 +493,7 @@ pub(crate) fn to_json(library: &Library, counts: Option<&LibraryCounts>) -> Libr
         last_scan_at: library.last_scan_at,
         created_at: library.created_at,
         auto_metadata: library.auto_metadata,
+        lounge_sharing: library.lounge_sharing,
         can_delete_files: can_delete_files(&library.root_path),
         counts: None,
         size_bytes: None,

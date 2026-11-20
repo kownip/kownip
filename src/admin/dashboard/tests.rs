@@ -35,6 +35,7 @@ fn library(id: &str, name: &str, kind: &str, root: &str) -> Library {
         root_path: root.to_string(),
         scan_interval_s: 0,
         scan_schedule: String::new(),
+        lounge_sharing: true,
         auto_metadata: false,
         last_scan_at: Timestamp::ZERO,
         created_at: Timestamp(1_700_000_000_000),

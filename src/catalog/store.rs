@@ -8,7 +8,7 @@ use super::*;
 use crate::platform::db::{self, Db, DbRef, Tx};
 use crate::timestamp::Timestamp;
 
-const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata";
+const LIBRARY_COLS: &str = "id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, lounge_sharing";
 
 const MOVIE_COLS: &str = "id, library_id, title, sort_title, year, match_status, added_at, updated_at, \
     original_title, original_language, release_date, runtime_s, status, overview, tagline, homepage, \
@@ -169,6 +169,7 @@ impl Store {
         }
         library.created_at = Timestamp(self.now());
         library.auto_metadata = true;
+        library.lounge_sharing = true;
         let refs = self.index_refs(&[IndexRef {
             kind: INDEX_LIBRARY.to_string(),
             id: library.id.clone(),
@@ -177,8 +178,8 @@ impl Store {
         let mut tx = self.db.begin().await?;
         tx.execute(
             tx.query(
-                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata) \
-                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1)",
+                "INSERT INTO libraries (id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, last_scan_at, created_at, auto_metadata, lounge_sharing) \
+                 VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 1, 1)",
             )
             .bind(library.id.clone())
             .bind(library.name.clone())
@@ -260,6 +261,10 @@ impl Store {
             sets.push("auto_metadata = ?");
             // The column is an INTEGER 0/1, as Go wrote it.
             args.push(db::Value::I64(i64::from(auto)));
+        }
+        if let Some(share) = patch.lounge_sharing {
+            sets.push("lounge_sharing = ?");
+            args.push(db::Value::I64(i64::from(share)));
         }
         if !sets.is_empty() {
             let query = format!("UPDATE libraries SET {} WHERE id = ?", sets.join(", "));
@@ -1934,6 +1939,7 @@ fn scan_library(row: &db::Row) -> Result<Library> {
         scan_interval_s: row.get("scan_interval_s")?,
         scan_schedule: row.get("scan_schedule")?,
         auto_metadata: row.get::<i64>("auto_metadata")? != 0,
+        lounge_sharing: row.get::<i64>("lounge_sharing")? != 0,
         last_scan_at: Timestamp(row.get::<Option<i64>>("last_scan_at")?.unwrap_or(0)),
         created_at: Timestamp(row.get("created_at")?),
     })
@@ -2366,6 +2372,8 @@ pub struct LibraryPatch {
     pub scan_schedule: Option<String>,
     /// A new automatic-lookup switch.
     pub auto_metadata: Option<bool>,
+    /// A new Lounge Room sharing switch.
+    pub lounge_sharing: Option<bool>,
 }
 
 /// What [`Store::delete_library`] removed.

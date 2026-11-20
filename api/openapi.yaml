@@ -4363,7 +4363,7 @@ components:
       description: Pass as `cursor` for the next page; null on the last page.
     Library:
       type: object
-      required: [id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, created_at, can_delete_files, auto_metadata]
+      required: [id, name, kind, storage_type, root_path, scan_interval_s, scan_schedule, created_at, can_delete_files, auto_metadata, lounge_sharing]
       properties:
         id: { type: string }
         name: { type: string }
@@ -4388,6 +4388,9 @@ components:
           description: |
             Whether a scan hands the titles it creates to the metadata lookup.
             Off, new titles stay unmatched until an admin refreshes metadata.
+        lounge_sharing:
+          type: boolean
+          description: Members of a Lounge Room may watch this library's titles through a room pass.
         can_delete_files:
           type: boolean
           description: |
@@ -4543,6 +4546,7 @@ components:
         scan_interval_s: { $ref: "#/components/schemas/ScanInterval" }
         scan_schedule: { $ref: "#/components/schemas/ScanSchedule" }
         auto_metadata: { type: boolean }
+        lounge_sharing: { type: boolean }
     ScanSchedule:
       type: string
       description: |

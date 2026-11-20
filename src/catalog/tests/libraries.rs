@@ -803,6 +803,30 @@ async fn create_library_default_scan_schedule() {
 }
 
 #[tokio::test]
+async fn patch_library_lounge_sharing_switch() {
+    let env = new_test_server().await;
+    let mut lib = library("", "Films", KIND_MOVIES, "/media/films", 3600);
+    env.store.create_library(&mut lib).await.expect("library");
+    assert!(lib.lounge_sharing, "a new library shares");
+    let target = format!("/api/v1/libraries/{}", lib.id);
+
+    let reply = env.get(&target).await;
+    assert_eq!(reply.json()["lounge_sharing"], true);
+    let reply = env
+        .call(
+            Method::PATCH,
+            &target,
+            Some(serde_json::json!({"lounge_sharing": false})),
+        )
+        .await;
+    assert_eq!(reply.status, 200, "{}", reply.text());
+    assert_eq!(reply.json()["lounge_sharing"], false);
+    assert_eq!(reply.json()["auto_metadata"], true);
+    let stored = env.store.get_library(&lib.id).await.expect("stored");
+    assert!(!stored.lounge_sharing, "want sharing off");
+}
+
+#[tokio::test]
 async fn patch_library_auto_metadata_switch() {
     let env = new_test_server().await;
     let mut lib = library("", "Films", KIND_MOVIES, "/media/films", 3600);
