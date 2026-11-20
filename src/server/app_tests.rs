@@ -121,6 +121,11 @@ pub(crate) async fn sign_in(env: &Env, username: &str, admin: bool) -> String {
 }
 
 impl Env {
+    /// The app's router, to serve on a real listener.
+    pub(crate) fn router(&self) -> axum::routing::Router {
+        self.router.clone()
+    }
+
     pub(crate) async fn sign_in(&mut self, username: &str, admin: bool) -> String {
         sign_in(self, username, admin).await
     }
@@ -423,6 +428,12 @@ async fn routes() {
         "POST /api/v1/admin/naming/test",
         "POST /api/v1/admin/libraries/{id}/rename-preview",
         "POST /api/v1/admin/libraries/{id}/rename",
+        "POST /api/v1/lounges",
+        "GET /api/v1/lounges",
+        "GET /api/v1/lounges/current",
+        "GET /api/v1/lounges/by-code/{code}",
+        "GET /api/v1/lounges/{id}/ws",
+        "GET /api/v1/admin/lounges",
     ]
     .iter()
     .map(|route| (*route).to_string())

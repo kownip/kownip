@@ -1602,6 +1602,8 @@ mod app_tests_lounge;
 #[cfg(test)]
 mod app_tests_lounge_api;
 #[cfg(test)]
+mod app_tests_lounge_socket;
+#[cfg(test)]
 mod app_tests_online;
 #[cfg(test)]
 mod search_tests;
