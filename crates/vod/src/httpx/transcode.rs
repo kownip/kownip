@@ -157,7 +157,10 @@ impl Engine {
         let burn = transcode_burn_track(asset, sp.burn_subtitle)?;
         let audio_pos = audio.as_ref().map_or(-1, |t| t.container_index);
         let burn_pos = burn.as_ref().map_or(-1, |t| t.container_index);
-        let total_ms = super::track_set_duration_millis(std::slice::from_ref(&video));
+        let covered: Vec<_> = std::iter::once(video.clone())
+            .chain(audio.clone())
+            .collect();
+        let total_ms = super::track_set_end_millis(&covered);
         if total_ms == 0 {
             return Err(super::not_found(
                 "the selected video stream has no duration",
@@ -238,7 +241,7 @@ impl Engine {
         let Some(audio) = audio else {
             return Err(super::not_found("the selected audio stream does not exist"));
         };
-        let total_ms = super::track_set_duration_millis(std::slice::from_ref(&audio));
+        let total_ms = super::track_set_end_millis(std::slice::from_ref(&audio));
         if total_ms == 0 {
             return Err(super::not_found(
                 "the selected audio stream has no duration",

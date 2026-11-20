@@ -169,3 +169,43 @@ fn transcode_end_to_end() {
     );
     let _ = Arc::new(engine);
 }
+
+/// Durations (EXTINF) of a media playlist, in seconds.
+fn extinf(playlist: &[u8]) -> Vec<f64> {
+    String::from_utf8_lossy(playlist)
+        .lines()
+        .filter_map(|l| l.strip_prefix("#EXTINF:"))
+        .map(|v| v.trim_end_matches(',').parse().unwrap())
+        .collect()
+}
+
+/// A video that starts 5 s in (an empty edit) must have a transcode playlist
+/// that covers the same timeline as the remux: the same total and the same
+/// number of segments. It used to cover only the video's own 5 s.
+#[test]
+fn transcode_playlist_covers_a_late_starting_video() {
+    let Some(ffmpeg) = ffmpeg() else { return };
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/editlist");
+    if !root.join("nonzero_start.mp4").is_file() {
+        return;
+    }
+    let engine = new(Options {
+        root: root.to_string_lossy().into_owned(),
+        transcode: TranscodeOptions {
+            ffmpeg_path: ffmpeg,
+            storage: STORAGE_MEMORY.into(),
+            ..Default::default()
+        },
+        ..Default::default()
+    })
+    .unwrap();
+    let remux = extinf(&get_ok(&engine, "/hls/nonzero_start.mp4/index.m3u8"));
+    let transcode = extinf(&get_ok(
+        &engine,
+        "/hls/nonzero_start.mp4/index-v1-a1-qh720r4000.m3u8",
+    ));
+    assert_eq!(transcode.len(), remux.len(), "{transcode:?} vs {remux:?}");
+    let (r, t): (f64, f64) = (remux.iter().sum(), transcode.iter().sum());
+    assert!((r - t).abs() < 0.001, "remux {r} s, transcode {t} s");
+    assert!(r > 9.9, "the timeline includes the 5 s lead-in: {r}");
+}

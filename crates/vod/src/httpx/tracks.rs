@@ -258,6 +258,25 @@ pub fn track_set_duration_millis(tracks: &[media::Track]) -> u64 {
         .unwrap_or(0)
 }
 
+/// The end of the timeline of a set of tracks: the latest point any track
+/// reaches, counting the time before its first frame (an empty edit, or a late
+/// start). Unlike `track_set_duration_millis`, a video that starts 5 s in and
+/// lasts 5 s ends at 10 s.
+pub fn track_set_end_millis(tracks: &[media::Track]) -> u64 {
+    tracks
+        .iter()
+        .map(|t| {
+            media::rescale_time(
+                t.first_frame_time_offset
+                    .wrapping_add(t.total_frames_duration),
+                t.media_info.timescale,
+                1000,
+            )
+        })
+        .max()
+        .unwrap_or(0)
+}
+
 /// Synthesize the single-clip timeline used by local-file manifests.
 pub fn clip_timing(duration_millis: u64) -> media::ClipTiming {
     let total = duration_millis as u32;
