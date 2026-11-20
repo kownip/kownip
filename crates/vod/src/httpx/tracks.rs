@@ -277,6 +277,33 @@ pub fn track_set_end_millis(tracks: &[media::Track]) -> u64 {
         .unwrap_or(0)
 }
 
+/// The total the segment grid is built from: the end of the set, but not past
+/// the last nominal segment that has a frame starting in it. A track moved
+/// later by less than a frame can end just after a segment boundary without
+/// any frame starting there; a segment with no frame would be empty, yet
+/// declared. A frame that does start in the tail keeps its segment.
+pub fn timeline_total_millis(segment_ms: u64, tracks: &[media::Track]) -> u64 {
+    let end = track_set_end_millis(tracks);
+    if segment_ms == 0 {
+        return end;
+    }
+    let last_start = tracks
+        .iter()
+        .filter(|t| !t.frames.is_empty())
+        .map(|t| {
+            let start = t
+                .first_frame_time_offset
+                .wrapping_add(t.total_frames_duration)
+                .wrapping_sub(t.frames.last().map_or(0, |f| f.duration as u64));
+            media::rescale_time(start, t.media_info.timescale, 1000)
+        })
+        .max();
+    match last_start {
+        Some(start) => end.min((start / segment_ms + 1) * segment_ms),
+        None => end,
+    }
+}
+
 /// Synthesize the single-clip timeline used by local-file manifests.
 pub fn clip_timing(duration_millis: u64) -> media::ClipTiming {
     let total = duration_millis as u32;
