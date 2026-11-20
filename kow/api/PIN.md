@@ -5,7 +5,7 @@
 `api/sync.sh`.
 
 - `info.version`: 0.40.0
-- moss commit: `d29661798c70ddf9b9c8ff7ce2f0768e9cd2e713` (`docs(api): rename metric names in spec examples to kownip`)
+- moss commit: `2e22e2c927bea55c0e157a3f95de3f7cbf3d9019` (`feat: schedule settings for the title sweep and the job history prune`)
 - Copied: 2026-11-20, from a clean working tree (no uncommitted changes under `api/`)
 - Method: `api/sync.sh` copies the file and rewrites this record, as leaned in C2 of `DISCUSSION.md`.
 

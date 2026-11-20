@@ -3199,6 +3199,10 @@ export interface components {
             KOWNIP_JOBS_LOG_MAX_AGE?: string | null;
             /** @description When kownip asks the metadata provider which titles changed and refreshes them, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 3 * * *`. An interval also runs at start when overdue; a missed cron time is skipped. */
             KOWNIP_METADATA_CHANGES_SCHEDULE?: string | null;
+            /** @description When kownip checks stored provider data for stale or removed titles, as an interval such as `24h` (at least `1m`) or a cron schedule such as `0 4 * * *`. An interval first runs a minute after start. */
+            KOWNIP_METADATA_SWEEP_SCHEDULE?: string | null;
+            /** @description When kownip deletes finished jobs, tasks and log lines past the history limits, as an interval such as `1h` (at least `1m`) or a cron schedule such as `30 * * * *`. */
+            KOWNIP_JOBS_PRUNE_SCHEDULE?: string | null;
             /** @description Requests per second sent to TMDB. */
             KOWNIP_METADATA_TMDB_RATE?: number | null;
             /** @description Requests that may go to TMDB at once. */
