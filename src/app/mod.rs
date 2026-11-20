@@ -849,6 +849,7 @@ impl App {
             Arc::clone(&log_handle),
             Arc::clone(&settings_service),
             Arc::clone(&schedules),
+            crate::admin::issues::Store::new(database.clone()),
             logs_token.clone(),
         );
 
@@ -1455,6 +1456,7 @@ fn start_logs_maintenance(
     handle: Arc<dyn logging::Handle>,
     settings: Arc<Settings>,
     schedules: Arc<crate::admin::schedules::Registry>,
+    issues: crate::admin::issues::Store,
     token: CancellationToken,
 ) -> tokio::task::JoinHandle<()> {
     tokio::spawn(async move {
@@ -1484,6 +1486,11 @@ fn start_logs_maintenance(
             if now >= next_purge {
                 let purge = Arc::clone(&handle);
                 let _ = tokio::task::spawn_blocking(move || purge.purge()).await;
+                // Resolved issues go after a month; open ones stay.
+                let before = Timestamp(now.0 - crate::admin::issues::RESOLVED_MAX_AGE_MS);
+                if let Err(e) = issues.purge_resolved(before).await {
+                    tracing::warn!(error = %e, "issues: purge failed");
+                }
                 schedules.ran("logs.purge");
                 next_purge = Timestamp::now().add(Duration(crate::timestamp::HOUR.0));
                 schedules.planned("logs.purge", next_purge);

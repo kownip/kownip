@@ -1211,6 +1211,210 @@ paths:
           content:
             application/json:
               schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/issues:
+    post:
+      operationId: sendIssue
+      summary: Send an error to the admin
+      description: |
+        Any signed-in user sends an error they met to the admin as an issue.
+        The server builds the troubleshooting report itself (the same text as
+        `getDiagnosticsReport`, scrubbed, with a "Sent by" section first) and
+        keeps it as a snapshot, so the issue outlives the stored log.
+
+        `request_id` is the `X-Request-Id` moss sent with the failed
+        response. A user may send only for a request they made; an admin may
+        send for any request. `client` is shown to the admin and never
+        trusted.
+
+        A second send for the same request while its issue is open updates
+        that issue (the note is added) and answers 200 with
+        `updated: true`. Each user may send 10 issues per hour. At most 500
+        issues are kept; when the list is full, the oldest resolved issues
+        make room, and with none resolved the send is refused
+        (`429 issues_full`).
+      tags: [user]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema: { $ref: "#/components/schemas/IssueSend" }
+      responses:
+        "201":
+          description: A new issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueSent" }
+        "200":
+          description: The open issue for the same request was updated.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssueSent" }
+        "400":
+          description: |
+            `invalid_json`, `invalid_id` (`request_id` missing or not a valid
+            id), `invalid_note` (over 1000 characters) or `invalid_client` (a
+            `client` field over 300 characters). `error.details` is a
+            `ValidationDetails`.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "404":
+          description: |
+            No stored request with this id was made by the user
+            (`not_found`, `details.resource = "request"`).
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "429":
+          description: |
+            `rate_limited` with `Retry-After` (10 sends per hour), or
+            `issues_full` (an admin must resolve or delete issues first).
+          headers:
+            Retry-After:
+              schema: { type: integer }
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+  /api/v1/admin/issues:
+    get:
+      operationId: listIssues
+      summary: List issues
+      description: |
+        Issues users sent, newest first, without their reports. Pass
+        `next_cursor` back as `cursor` for the next page.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      parameters:
+        - name: status
+          in: query
+          schema: { type: string, enum: [open, resolved, all], default: open }
+        - name: cursor
+          in: query
+          schema: { type: string }
+        - name: limit
+          in: query
+          schema: { type: integer, minimum: 1, maximum: 200, default: 50 }
+      responses:
+        "200":
+          description: One page.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/IssuePage" }
+        "400":
+          description: "`invalid_state`, `invalid_cursor` or `invalid_limit`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/issues/summary:
+    get:
+      operationId: getIssueSummary
+      summary: Count issues, for the portal badge
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The counts.
+          content:
+            application/json:
+              schema:
+                type: object
+                required: [open, total]
+                properties:
+                  open: { type: integer }
+                  total: { type: integer }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+  /api/v1/admin/issues/{id}:
+    parameters:
+      - name: id
+        in: path
+        required: true
+        schema: { type: string }
+    get:
+      operationId: getIssue
+      summary: Read one issue with its report
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "200":
+          description: The issue.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    patch:
+      operationId: patchIssue
+      summary: Resolve or reopen an issue
+      description: Resolved issues are deleted 30 days after they were resolved.
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      requestBody:
+        required: true
+        content:
+          application/json:
+            schema:
+              type: object
+              additionalProperties: false
+              required: [status]
+              properties:
+                status: { type: string, enum: [open, resolved] }
+      responses:
+        "200":
+          description: The issue after the change.
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Issue" }
+        "400":
+          description: "`invalid_json` or `invalid_state`."
+          content:
+            application/json:
+              schema: { $ref: "#/components/schemas/Error" }
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
+    delete:
+      operationId: deleteIssue
+      summary: Delete an issue
+      tags: [admin]
+      security:
+        - bearerAuth: []
+        - cookieAuth: []
+      responses:
+        "204":
+          description: Deleted.
+        "401":
+          $ref: "#/components/responses/Unauthenticated"
+        "403":
+          $ref: "#/components/responses/Forbidden"
+        "404":
+          $ref: "#/components/responses/NotFound"
   /api/v1/libraries:
     get:
       operationId: listLibraries
@@ -4249,6 +4453,61 @@ components:
         image/png: { schema: { type: string, format: binary } }
         image/webp: { schema: { type: string, format: binary } }
   schemas:
+    IssueSend:
+      type: object
+      additionalProperties: false
+      required: [request_id]
+      properties:
+        request_id: { type: string, maxLength: 128 }
+        note: { type: string, maxLength: 1000 }
+        client:
+          type: object
+          additionalProperties: false
+          description: What the browser says about itself. Shown only.
+          properties:
+            build: { type: string, maxLength: 300 }
+            route: { type: string, maxLength: 300 }
+            user_agent: { type: string, maxLength: 300 }
+            message: { type: string, maxLength: 300, description: The error message kow showed. }
+    IssueSent:
+      type: object
+      required: [id, updated]
+      properties:
+        id: { type: string }
+        updated:
+          type: boolean
+          description: True when the open issue for the same request was updated.
+    Issue:
+      type: object
+      required: [id, created_at, updated_at, reporter_id, reporter_name, request_id, job_id, code, status, title, note, resolved_at, resolved_by]
+      properties:
+        id: { type: string }
+        created_at: { type: string, format: date-time }
+        updated_at: { type: string, format: date-time }
+        reporter_id:
+          type: string
+          nullable: true
+          description: Null once the user is deleted.
+        reporter_name: { type: string }
+        request_id: { type: string, nullable: true }
+        job_id: { type: string, nullable: true }
+        code: { type: string, description: The error code of the request, or `unknown`. }
+        status: { type: string, enum: [open, resolved] }
+        title: { type: string }
+        note: { type: string }
+        report:
+          type: string
+          description: The report snapshot. Left out of the list.
+        resolved_at: { type: string, format: date-time, nullable: true }
+        resolved_by: { type: string, nullable: true }
+    IssuePage:
+      type: object
+      required: [items, next_cursor]
+      properties:
+        items:
+          type: array
+          items: { $ref: "#/components/schemas/Issue" }
+        next_cursor: { type: string, nullable: true }
     LogRow:
       type: object
       required: [id, time, level, priority, target, message]
@@ -4348,7 +4607,8 @@ components:
             properties:
               id:
                 type: string
-                enum: [summary, request_log, job, job_log, job_app_log, file_tail, system]
+                description: "`sender` is only in an issue's report."
+                enum: [sender, summary, request_log, job, job_log, job_app_log, file_tail, system]
               title: { type: string }
               body: { type: string, description: Scrubbed text. }
               note: { type: string }
@@ -4468,6 +4728,7 @@ components:
         - `empty_patch` (400): The patch sets no field.
         - `invalid_access` (400): A replace request left out a required list.
         - `invalid_after` (400): The `after` value is not a non-negative integer.
+        - `invalid_client` (400): A field of the client info is too long.
         - `invalid_client_name` (400): The client name is too long.
         - `invalid_collection_id` (400): The collection filter is too long.
         - `invalid_cursor` (400): The pagination cursor is malformed.
@@ -4483,6 +4744,7 @@ components:
         - `invalid_limit` (400): The page size is out of range.
         - `invalid_min_items` (400): min_items is out of range.
         - `invalid_name` (400): The name is empty or too long.
+        - `invalid_note` (400): The note is too long.
         - `invalid_password` (400): The new password does not meet the rules.
         - `invalid_path` (400): The path is missing or invalid.
         - `invalid_position` (400): The position is out of range.
@@ -4549,6 +4811,7 @@ components:
         - `body_too_large` (413): The request body is too large.
         - `cannot_play` (422): No playback plan fits the file and client.
         - `probe_failed` (422): The file could not be probed.
+        - `issues_full` (429): The issue list is full until an admin resolves or deletes issues.
         - `rate_limited` (429): Too many requests; wait for Retry-After.
         - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
         - `internal` (500): An internal error; the cause is in the server log.
@@ -4562,6 +4825,7 @@ components:
         - empty_patch
         - invalid_access
         - invalid_after
+        - invalid_client
         - invalid_client_name
         - invalid_collection_id
         - invalid_cursor
@@ -4577,6 +4841,7 @@ components:
         - invalid_limit
         - invalid_min_items
         - invalid_name
+        - invalid_note
         - invalid_password
         - invalid_path
         - invalid_position
@@ -4643,6 +4908,7 @@ components:
         - body_too_large
         - cannot_play
         - probe_failed
+        - issues_full
         - rate_limited
         - too_many_attempts
         - internal

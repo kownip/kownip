@@ -9,6 +9,7 @@ pub mod dashboard;
 pub mod diagnostics;
 pub mod fs;
 pub mod hardware;
+pub mod issues;
 pub mod jobsapi;
 pub mod metricshistory;
 pub mod peer;

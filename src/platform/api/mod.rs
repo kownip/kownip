@@ -224,6 +224,8 @@ pub fn write_error(failure: Failure) -> Response {
         },
     };
     let mut response = write_json(error.status, &body);
+    // The request log names the code the client saw.
+    response.extensions_mut().insert(error.code);
     if let Some(cause) = internal_cause {
         response.extensions_mut().insert(cause);
     }

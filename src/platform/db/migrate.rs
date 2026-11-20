@@ -116,6 +116,10 @@ pub const MIGRATIONS: &[(&str, &str)] = &[
         "0026_jobs_request_id",
         include_str!("../../../migrations/0026_jobs_request_id.sql"),
     ),
+    (
+        "0027_issues",
+        include_str!("../../../migrations/0027_issues.sql"),
+    ),
 ];
 
 const CREATE_MIGRATIONS_TABLE: &str = "CREATE TABLE IF NOT EXISTS schema_migrations (\n\tversion    TEXT PRIMARY KEY,\n\tapplied_at TEXT NOT NULL\n)";

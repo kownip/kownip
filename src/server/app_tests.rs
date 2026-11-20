@@ -45,11 +45,12 @@ impl RequestLog for TestRequestLog {
         method: &str,
         path: &str,
         status: u16,
+        code: Option<&str>,
         duration_ms: i64,
     ) {
         self.log.info(
             "api request",
-            &api_request_attrs(ids, method, path, status, duration_ms),
+            &api_request_attrs(ids, method, path, status, code, duration_ms),
         );
     }
 
@@ -432,6 +433,12 @@ async fn routes() {
         "GET /api/v1/admin/logs/files",
         "GET /api/v1/admin/logs/files/{name}",
         "GET /api/v1/admin/diagnostics/report",
+        "POST /api/v1/issues",
+        "GET /api/v1/admin/issues",
+        "GET /api/v1/admin/issues/summary",
+        "GET /api/v1/admin/issues/{id}",
+        "PATCH /api/v1/admin/issues/{id}",
+        "DELETE /api/v1/admin/issues/{id}",
     ]
     .iter()
     .map(|route| (*route).to_string())

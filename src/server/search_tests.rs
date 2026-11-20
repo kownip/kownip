@@ -215,6 +215,7 @@ async fn search_server(providers: Option<Vec<Arc<dyn OnlineProvider>>>) -> TestS
         library_scan_interval: None,
         request_log: None,
         diagnostics: None,
+        issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
     };

@@ -48,6 +48,7 @@ codes! {
     EmptyPatch = "empty_patch", BAD_REQUEST, "The patch sets no field.";
     InvalidAccess = "invalid_access", BAD_REQUEST, "A replace request left out a required list.";
     InvalidAfter = "invalid_after", BAD_REQUEST, "The `after` value is not a non-negative integer.";
+    InvalidClient = "invalid_client", BAD_REQUEST, "A field of the client info is too long.";
     InvalidClientName = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
     InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
     InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
@@ -63,6 +64,7 @@ codes! {
     InvalidLimit = "invalid_limit", BAD_REQUEST, "The page size is out of range.";
     InvalidMinItems = "invalid_min_items", BAD_REQUEST, "min_items is out of range.";
     InvalidName = "invalid_name", BAD_REQUEST, "The name is empty or too long.";
+    InvalidNote = "invalid_note", BAD_REQUEST, "The note is too long.";
     InvalidPassword = "invalid_password", BAD_REQUEST, "The new password does not meet the rules.";
     InvalidPath = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
     InvalidPosition = "invalid_position", BAD_REQUEST, "The position is out of range.";
@@ -136,6 +138,7 @@ codes! {
     CannotPlay = "cannot_play", UNPROCESSABLE_ENTITY, "No playback plan fits the file and client.";
     ProbeFailed = "probe_failed", UNPROCESSABLE_ENTITY, "The file could not be probed.";
     // 429
+    IssuesFull = "issues_full", TOO_MANY_REQUESTS, "The issue list is full until an admin resolves or deletes issues.";
     RateLimited = "rate_limited", TOO_MANY_REQUESTS, "Too many requests; wait for Retry-After.";
     TooManyAttempts = "too_many_attempts", TOO_MANY_REQUESTS, "Too many failed sign-ins; wait for Retry-After.";
     // 500

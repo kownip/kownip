@@ -486,6 +486,12 @@ async fn test_deps() -> DepsFixture {
     let users_for_fixture = Arc::clone(&users);
     let store_for_hardware: Arc<dyn crate::vodengine::Engine> =
         Arc::new(FakeVodEngine) as Arc<dyn crate::vodengine::Engine>;
+    let diagnostics = Arc::new(crate::admin::diagnostics::Diagnostics::new(
+        Arc::new(crate::platform::logging::Memory::new()),
+        db.db().clone(),
+        "test".to_string(),
+        Timestamp::now(),
+    ));
     let deps = Deps {
         playback: Some(playback),
         progress: Some(progress),
@@ -542,11 +548,10 @@ async fn test_deps() -> DepsFixture {
         ),
         library_scan_interval: Some(Arc::new(|| 0)),
         request_log: None,
-        diagnostics: Some(Arc::new(crate::admin::diagnostics::Diagnostics::new(
-            Arc::new(crate::platform::logging::Memory::new()),
-            db.db().clone(),
-            "test".to_string(),
-            Timestamp::now(),
+        diagnostics: Some(Arc::clone(&diagnostics)),
+        issues: Some(Arc::new(crate::admin::issues::Service::new(
+            crate::admin::issues::Store::new(db.db().clone()),
+            Arc::clone(&diagnostics),
         ))),
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
@@ -622,6 +627,7 @@ async fn test_server(secure_cookie: bool) -> TestServer {
         library_scan_interval: None,
         request_log: None,
         diagnostics: None,
+        issues: None,
         version: "test".to_string(),
         metrics: Arc::new(Registry::new()),
     };

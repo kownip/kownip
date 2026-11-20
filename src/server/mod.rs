@@ -126,6 +126,8 @@ pub struct Deps {
     /// The stored log and the report; when set, the admin log and
     /// diagnostics routes are served.
     pub diagnostics: Option<Arc<crate::admin::diagnostics::Diagnostics>>,
+    /// Issues users sent; when set, the issue routes are served.
+    pub issues: Option<Arc<crate::admin::issues::Service>>,
 }
 
 /// The process log the request middleware writes through. Go logged both
@@ -135,7 +137,16 @@ pub struct Deps {
 /// `X-Request-Id`, which is logged as `client_request_id` and nothing else.
 pub trait RequestLog: Send + Sync {
     /// One `/api/` request, after the response.
-    fn api_request(&self, ids: &RequestId, method: &str, path: &str, status: u16, duration_ms: i64);
+    /// `code` is the error code the response sent, if any.
+    fn api_request(
+        &self,
+        ids: &RequestId,
+        method: &str,
+        path: &str,
+        status: u16,
+        code: Option<&str>,
+        duration_ms: i64,
+    );
     /// A handler that panicked, answered with the JSON 500.
     fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str);
     /// The cause of an internal 500, which the response did not carry. Go's
@@ -167,6 +178,7 @@ impl RequestLog for TracingRequestLog {
         method: &str,
         path: &str,
         status: u16,
+        code: Option<&str>,
         duration_ms: i64,
     ) {
         // Failed and slow requests are warnings, so a `warn` level stores
@@ -178,6 +190,7 @@ impl RequestLog for TracingRequestLog {
                 method = %method,
                 path = %path,
                 status = status,
+                code,
                 duration_ms,
                 priority = crate::platform::logs::priority::NORMAL,
                 "api request"
@@ -189,6 +202,7 @@ impl RequestLog for TracingRequestLog {
                 method = %method,
                 path = %path,
                 status = status,
+                code,
                 duration_ms,
                 priority = crate::platform::logs::priority::NORMAL,
                 "api request"
@@ -514,6 +528,9 @@ impl Server {
         if let Some(diagnostics) = deps.diagnostics.clone() {
             crate::admin::diagnostics::http::Handler::new(diagnostics).routes(&mut mux);
         }
+        if let Some(issues) = deps.issues.clone() {
+            crate::admin::issues::http::Handler::new(issues).routes(&mut mux);
+        }
 
         // vod serves paths without a prefix. Every /video/ request must carry a
         // valid signed token as its first segment; the mount checks it and
@@ -648,7 +665,11 @@ async fn access_log(
     if let Some(cause) = cause {
         log.internal_error(&ids, method.as_str(), uri.path(), &cause);
     }
-    log.api_request(&ids, method.as_str(), uri.path(), status, duration_ms);
+    let code = response
+        .extensions()
+        .get::<api::ErrorCode>()
+        .map(|code| code.as_str());
+    log.api_request(&ids, method.as_str(), uri.path(), status, code, duration_ms);
     response
 }
 
@@ -897,6 +918,16 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
     let busy: Arc<dyn crate::catalog::libraries::Busy> =
         Arc::clone(app) as Arc<dyn crate::catalog::libraries::Busy>;
 
+    let diagnostics = Arc::new(
+        crate::admin::diagnostics::Diagnostics::new(
+            Arc::clone(&app.log_handle),
+            app.db.clone(),
+            crate::app::build_version(),
+            app.started_at,
+        )
+        .with_tasks(Arc::clone(&app.tasks))
+        .with_settings(Arc::clone(&app.settings)),
+    );
     let deps = Deps {
         db: app.db.clone(),
         users: Arc::clone(&app.users),
@@ -953,16 +984,11 @@ pub async fn from_app(app: &Arc<crate::app::App>) -> Server {
         request_log: Some(Arc::new(AppRequestLog {
             log: Arc::clone(&app.log),
         })),
-        diagnostics: Some(Arc::new(
-            crate::admin::diagnostics::Diagnostics::new(
-                Arc::clone(&app.log_handle),
-                app.db.clone(),
-                crate::app::build_version(),
-                app.started_at,
-            )
-            .with_tasks(Arc::clone(&app.tasks))
-            .with_settings(Arc::clone(&app.settings)),
-        )),
+        issues: Some(Arc::new(crate::admin::issues::Service::new(
+            crate::admin::issues::Store::new(app.db.clone()),
+            Arc::clone(&diagnostics),
+        ))),
+        diagnostics: Some(diagnostics),
     };
     Server::new(deps)
 }
@@ -979,11 +1005,12 @@ impl RequestLog for AppRequestLog {
         method: &str,
         path: &str,
         status: u16,
+        code: Option<&str>,
         duration_ms: i64,
     ) {
         self.log.info(
             "api request",
-            &api_request_attrs(ids, method, path, status, duration_ms),
+            &api_request_attrs(ids, method, path, status, code, duration_ms),
         );
     }
 
@@ -1012,6 +1039,7 @@ pub(crate) fn api_request_attrs(
     method: &str,
     path: &str,
     status: u16,
+    code: Option<&str>,
     duration_ms: i64,
 ) -> Vec<(&'static str, String)> {
     let mut attrs = id_attrs(ids);
@@ -1019,8 +1047,11 @@ pub(crate) fn api_request_attrs(
         ("method", method.to_string()),
         ("path", path.to_string()),
         ("status", status.to_string()),
-        ("duration_ms", duration_ms.to_string()),
     ]);
+    if let Some(code) = code {
+        attrs.push(("code", code.to_string()));
+    }
+    attrs.push(("duration_ms", duration_ms.to_string()));
     attrs
 }
 

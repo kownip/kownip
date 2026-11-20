@@ -37,7 +37,7 @@ async fn access_log(request: Request, next: Next) -> Response {
         return response;
     }
     let ids = requestid::current().unwrap_or_default();
-    log.api_request(&ids, method.as_str(), uri.path(), status, duration_ms);
+    log.api_request(&ids, method.as_str(), uri.path(), status, None, duration_ms);
     response
 }
 

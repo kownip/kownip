@@ -256,32 +256,56 @@ pub fn job_text(job: &Job) -> String {
     out
 }
 
+/// The request line of a request: what it was and how it ended.
+#[derive(Debug, Clone, Default, PartialEq, Eq)]
+pub struct RequestLine {
+    /// The HTTP method.
+    pub method: String,
+    /// The path, without the query.
+    pub path: String,
+    /// The status sent.
+    pub status: String,
+    /// The error code sent, if any.
+    pub code: Option<String>,
+    /// How long it took.
+    pub duration_ms: String,
+    /// Who made it.
+    pub user_id: Option<String>,
+}
+
+/// The `api request` line among a request's rows.
+pub fn request_line(rows: &[StoredRow]) -> Option<RequestLine> {
+    let row = rows.iter().find(|row| row.message == "api request")?;
+    let field = |name: &str| {
+        row.fields.as_ref().and_then(|f| f.get(name)).map(|v| {
+            v.as_str()
+                .map(str::to_string)
+                .unwrap_or_else(|| v.to_string())
+        })
+    };
+    Some(RequestLine {
+        method: field("method").unwrap_or_default(),
+        path: field("path").unwrap_or_default(),
+        status: field("status").unwrap_or_default(),
+        code: field("code").filter(|c| !c.is_empty()),
+        duration_ms: field("duration_ms").unwrap_or_default(),
+        user_id: row.user_id.clone(),
+    })
+}
+
 /// The summary: what the request did and the first error it logged.
 pub fn summary_text(request_rows: &[StoredRow], job: Option<&Job>) -> String {
     let mut out = String::new();
-    let request = request_rows
-        .iter()
-        .find(|row| row.target == logs::REQUEST_TARGET || row.message == "api request");
-    if let Some(row) = request {
-        let field = |name: &str| {
-            row.fields
-                .as_ref()
-                .and_then(|f| f.get(name))
-                .map(|v| {
-                    v.as_str()
-                        .map(str::to_string)
-                        .unwrap_or_else(|| v.to_string())
-                })
-                .unwrap_or_default()
-        };
+    if let Some(request) = request_line(request_rows) {
         let mut line = format!(
-            "request: {} {} -> {} in {} ms",
-            field("method"),
-            field("path"),
-            field("status"),
-            field("duration_ms")
+            "request: {} {} -> {}",
+            request.method, request.path, request.status
         );
-        if let Some(user) = &row.user_id {
+        if let Some(code) = &request.code {
+            let _ = write!(line, " {code}");
+        }
+        let _ = write!(line, " in {} ms", request.duration_ms);
+        if let Some(user) = &request.user_id {
             let _ = write!(line, " (user {user})");
         }
         escape_into(&mut out, &line);
