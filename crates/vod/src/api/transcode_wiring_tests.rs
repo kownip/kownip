@@ -209,3 +209,29 @@ fn transcode_playlist_covers_a_late_starting_video() {
     assert!((r - t).abs() < 0.001, "remux {r} s, transcode {t} s");
     assert!(r > 9.9, "the timeline includes the 5 s lead-in: {r}");
 }
+
+/// With the B-frame delay undone, the audio ends later than its own length.
+/// The playlist must reach that end, so the last segment is declared as long
+/// as the audio that is cut into it (it used to declare 0.021 s for 0.064 s).
+#[test]
+fn hls_playlist_reaches_the_shifted_audio_end() {
+    let root = std::path::Path::new(env!("CARGO_MANIFEST_DIR")).join("tests/corpus/files");
+    if !root.join("avc_aac_negcts.mp4").is_file() {
+        return;
+    }
+    let engine = new(Options {
+        root: root.to_string_lossy().into_owned(),
+        ..Default::default()
+    })
+    .unwrap();
+    let playlist = extinf(&get_ok(&engine, "/hls/avc_aac_negcts.mp4/index.m3u8"));
+    let total: f64 = playlist.iter().sum();
+    // 564 AAC frames of 1024 samples at 48 kHz.
+    let audio_end = 564.0 * 1024.0 / 48000.0;
+    assert!(
+        total >= audio_end - 0.001,
+        "playlist {total} s, audio ends at {audio_end} s"
+    );
+    let last = *playlist.last().unwrap();
+    assert!(last > 0.05, "last segment declared {last} s: {playlist:?}");
+}

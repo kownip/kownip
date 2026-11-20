@@ -37,7 +37,7 @@ impl Engine {
         };
         let durations = crate::segment::estimate_for_set(
             &self.segment_conf,
-            super::clip_timing(super::track_set_duration_millis(&tracks)),
+            super::clip_timing(super::track_set_end_millis(&tracks)),
             false,
             0,
             seq,
@@ -275,7 +275,7 @@ impl Engine {
                 )
             })
             .collect();
-            let total = super::track_set_duration_millis(&tracks);
+            let total = super::track_set_end_millis(&tracks);
             let total = if total == 0 {
                 asset.duration_millis
             } else {
@@ -479,7 +479,7 @@ impl Engine {
         else {
             return (0, 0);
         };
-        let total = super::track_set_duration_millis(&tracks);
+        let total = super::track_set_end_millis(&tracks);
         let grid = if hls_segments_aligned(route, &tracks) {
             key_frame_grid(&asset.tracks)
         } else {
@@ -510,7 +510,7 @@ impl Engine {
         };
         let (start, end) = self
             .segment_range(
-                super::track_set_duration_millis(&tracks),
+                super::track_set_end_millis(&tracks),
                 tokens.segment_index,
                 grid,
             )
@@ -776,7 +776,7 @@ impl Engine {
         let total = if subtitle_only && grid_tracks.is_empty() {
             asset.duration_millis
         } else {
-            super::track_set_duration_millis(&grid_tracks)
+            super::track_set_end_millis(&grid_tracks)
         };
         let grid = if container == ContainerFormat::Fmp4 {
             key_frame_grid(&asset.tracks)
@@ -868,7 +868,7 @@ impl Engine {
                 })
                 .map_or(-1, |i| i as i32)
         };
-        let mut duration = super::track_set_duration_millis(&tracks);
+        let mut duration = super::track_set_end_millis(&tracks);
         if duration == 0
             && tracks
                 .iter()
@@ -887,7 +887,7 @@ impl Engine {
                 })
                 .cloned()
                 .collect();
-            duration = super::track_set_duration_millis(&av);
+            duration = super::track_set_end_millis(&av);
             if duration == 0 {
                 let av: Vec<_> = asset
                     .tracks
@@ -898,7 +898,7 @@ impl Engine {
                     })
                     .cloned()
                     .collect();
-                duration = super::track_set_duration_millis(&av);
+                duration = super::track_set_end_millis(&av);
             }
             if duration == 0 {
                 duration = asset.duration_millis;
@@ -941,7 +941,7 @@ impl Engine {
             .expect("segment has tokens")
             .segment_index;
         let (start, end) = self
-            .segment_range(super::track_set_duration_millis(&tracks), index, None)
+            .segment_range(super::track_set_end_millis(&tracks), index, None)
             .ok_or_else(|| {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
@@ -1053,7 +1053,7 @@ impl Engine {
             .expect("webm fragment has tokens")
             .segment_index;
         let (start, end) = self
-            .segment_range(super::track_set_duration_millis(&tracks), index, None)
+            .segment_range(super::track_set_end_millis(&tracks), index, None)
             .ok_or_else(|| {
                 super::not_found("no matching streams were found, probably invalid segment index")
             })?;
