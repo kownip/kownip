@@ -24,7 +24,11 @@ info:
     also need an administrator and answer 403 `forbidden` otherwise.
 
     **Conventions.** Everything under `/api/v1/` is JSON. Errors use the
-    `Error` body; clients branch on `error.code`, never on `message`. Lists
+    `Error` body; clients branch on `error.code`, never on `message`. The
+    codes are the `ErrorCode` enum. Every response except `/video/` media
+    carries an `X-Request-Id` header (`components.headers.XRequestId`), and
+    an error body repeats it as `error.request_id`. A wrong method under
+    `/api/` is a JSON 404 `not_found`, not a 405. Lists
     are `{"items": [...]}` and are `[]`, never `null`. Pagination is cursor
     based. Ids are opaque UUID strings. Within v1 only additive changes are
     made, except the ones the changelog below lists.
@@ -3914,6 +3918,14 @@ components:
       in: query
       description: Only movies in this collection. Series never match.
       schema: { type: string }
+  headers:
+    XRequestId:
+      description: |
+        The id the server gave this request. Every response carries it except
+        `/video/` media. The server makes its own id: an `X-Request-Id` the
+        client sends is never used as the id (it is only logged as
+        `client_request_id`).
+      schema: { type: string, pattern: "^[0-9a-f]{32}$" }
   responses:
     BadRequest:
       description: |
@@ -4046,7 +4058,8 @@ components:
     Error:
       description: |
         Every non-2xx JSON response. Internal errors are `internal` with a
-        generic message; details stay in the server log.
+        generic message; details stay in the server log, found by
+        `request_id`.
       type: object
       required: [error]
       properties:
@@ -4055,13 +4068,215 @@ components:
           required: [code, message]
           properties:
             code:
-              type: string
+              $ref: "#/components/schemas/ErrorCode"
               description: Stable and machine-readable. Branch on this.
             message:
               type: string
               description: For people. Not stable.
             details:
-              description: Extra body for some codes, such as the running job.
+              description: |
+                Extra body for some codes, such as the running job. For
+                `not_found` it names the missing resource:
+                `{"resource": "library", "id": "..."}`. A path no route serves
+                is `{"resource": "endpoint"}` with no `id`.
+            request_id:
+              type: string
+              description: |
+                The id the server gave this request, the same as the
+                `X-Request-Id` response header. Quote it when reporting a
+                problem. Present on errors written while serving a request;
+                do not assume it is always there.
+    # BEGIN generated ErrorCode: run `UPDATE_SPEC=1 cargo test spec_error_codes`
+    ErrorCode:
+      type: string
+      description: |
+        Every `error.code` the server sends, with the status it comes with.
+        Generated from `src/platform/api/codes.rs`.
+
+        - `empty_patch` (400): The patch sets no field.
+        - `invalid_access` (400): A replace request left out a required list.
+        - `invalid_after` (400): The `after` value is not a non-negative integer.
+        - `invalid_client_name` (400): The client name is too long.
+        - `invalid_collection_id` (400): The collection filter is too long.
+        - `invalid_cursor` (400): The pagination cursor is malformed.
+        - `invalid_format` (400): The custom format is invalid.
+        - `invalid_genre` (400): The genre filter is too long.
+        - `invalid_id` (400): The id in the body does not match the path.
+        - `invalid_items` (400): The import holds too few or too many folders.
+        - `invalid_json` (400): The JSON body is malformed or has unknown fields.
+        - `invalid_kind` (400): The kind is not one of the allowed values.
+        - `invalid_last_event_id` (400): Last-Event-ID is not a non-negative integer.
+        - `invalid_level` (400): The log level is not one of the allowed values.
+        - `invalid_library_id` (400): The library filter is invalid.
+        - `invalid_limit` (400): The page size is out of range.
+        - `invalid_min_items` (400): min_items is out of range.
+        - `invalid_name` (400): The name is empty or too long.
+        - `invalid_password` (400): The new password does not meet the rules.
+        - `invalid_path` (400): The path is missing or invalid.
+        - `invalid_position` (400): The position is out of range.
+        - `invalid_preference` (400): The preference value is invalid.
+        - `invalid_preferences` (400): The preferences document is invalid.
+        - `invalid_priority` (400): The job priority is not one of the allowed values.
+        - `invalid_profile` (400): The quality profile is invalid.
+        - `invalid_quality` (400): The quality definition is invalid.
+        - `invalid_query` (400): The search query is invalid.
+        - `invalid_query_string` (400): The query string is malformed.
+        - `invalid_release_name` (400): The release name is empty or too long.
+        - `invalid_role` (400): The role is invalid.
+        - `invalid_root_path` (400): The library root path is invalid.
+        - `invalid_scan_interval` (400): The scan interval is out of range.
+        - `invalid_season` (400): The season is not a number.
+        - `invalid_setting` (400): The settings request is invalid.
+        - `invalid_size_limits` (400): The size limits are invalid.
+        - `invalid_sort` (400): The sort order is not one of the allowed values.
+        - `invalid_state` (400): The state filter is not one of the allowed values.
+        - `invalid_step` (400): The step is not one of the allowed values.
+        - `invalid_subtitle` (400): The subtitle track is invalid.
+        - `invalid_tag` (400): The tag filter is too long.
+        - `invalid_title` (400): The title is too long.
+        - `invalid_user` (400): A user field is invalid.
+        - `invalid_username` (400): The username does not meet the rules.
+        - `invalid_value` (400): A setting value is invalid.
+        - `invalid_window` (400): The time window is not a positive duration.
+        - `invalid_year` (400): The year is not a four-digit year.
+        - `not_a_directory` (400): The path is not a directory.
+        - `too_many_shortcuts` (400): The user keeps the most shortcuts allowed.
+        - `unknown_format` (400): A score names a custom format that does not exist.
+        - `unsafe_root` (400): Files are not deleted from the top of a disk.
+        - `invalid_credentials` (401): The username or password is wrong.
+        - `unauthenticated` (401): No valid session was sent.
+        - `files_not_writable` (403): The server cannot write to the library folder.
+        - `forbidden` (403): The operation needs an administrator.
+        - `loopback_only` (403): The operation is open only from a loopback address.
+        - `online_search_disabled` (403): Online search is turned off for users.
+        - `permission_denied` (403): The server may not read the path.
+        - `file_not_found` (404): The file does not belong to the item.
+        - `no_preference` (404): Nothing is stored for the preference.
+        - `no_progress` (404): No progress is stored for the item.
+        - `not_found` (404): The resource does not exist; `details` names it.
+        - `path_not_found` (404): The directory does not exist.
+        - `unknown_preference` (404): No preference has that name.
+        - `already_running` (409): The same job is already running.
+        - `already_set_up` (409): An administrator already exists.
+        - `format_name_taken` (409): Another custom format has that name.
+        - `job_inactive` (409): The task's job was canceled or failed.
+        - `last_admin` (409): The change would leave no enabled administrator.
+        - `library_busy` (409): A scan or metadata refresh holds the library.
+        - `library_exists` (409): Another library uses this root path.
+        - `no_playable_file` (409): The item has no file to play.
+        - `not_failed` (409): The task is not failed.
+        - `not_in_library` (409): No library holds the title.
+        - `not_paused` (409): The job is not paused.
+        - `not_probed` (409): The file has not been probed.
+        - `not_running` (409): The job is no longer active.
+        - `profile_name_taken` (409): Another profile has that name.
+        - `role_name_taken` (409): Another role has that name.
+        - `username_taken` (409): Another user has that username.
+        - `body_too_large` (413): The request body is too large.
+        - `cannot_play` (422): No playback plan fits the file and client.
+        - `probe_failed` (422): The file could not be probed.
+        - `rate_limited` (429): Too many requests; wait for Retry-After.
+        - `too_many_attempts` (429): Too many failed sign-ins; wait for Retry-After.
+        - `internal` (500): An internal error; the cause is in the server log.
+        - `not_implemented` (501): The feature is not configured on this server.
+        - `provider_error` (502): No metadata provider answered.
+        - `no_providers` (503): No metadata provider is configured.
+        - `probe_timeout` (503): Probing the file took too long.
+        - `transcode_busy` (503): Transcoding is at capacity.
+        - `unhealthy` (503): The database is unreachable.
+      enum:
+        - empty_patch
+        - invalid_access
+        - invalid_after
+        - invalid_client_name
+        - invalid_collection_id
+        - invalid_cursor
+        - invalid_format
+        - invalid_genre
+        - invalid_id
+        - invalid_items
+        - invalid_json
+        - invalid_kind
+        - invalid_last_event_id
+        - invalid_level
+        - invalid_library_id
+        - invalid_limit
+        - invalid_min_items
+        - invalid_name
+        - invalid_password
+        - invalid_path
+        - invalid_position
+        - invalid_preference
+        - invalid_preferences
+        - invalid_priority
+        - invalid_profile
+        - invalid_quality
+        - invalid_query
+        - invalid_query_string
+        - invalid_release_name
+        - invalid_role
+        - invalid_root_path
+        - invalid_scan_interval
+        - invalid_season
+        - invalid_setting
+        - invalid_size_limits
+        - invalid_sort
+        - invalid_state
+        - invalid_step
+        - invalid_subtitle
+        - invalid_tag
+        - invalid_title
+        - invalid_user
+        - invalid_username
+        - invalid_value
+        - invalid_window
+        - invalid_year
+        - not_a_directory
+        - too_many_shortcuts
+        - unknown_format
+        - unsafe_root
+        - invalid_credentials
+        - unauthenticated
+        - files_not_writable
+        - forbidden
+        - loopback_only
+        - online_search_disabled
+        - permission_denied
+        - file_not_found
+        - no_preference
+        - no_progress
+        - not_found
+        - path_not_found
+        - unknown_preference
+        - already_running
+        - already_set_up
+        - format_name_taken
+        - job_inactive
+        - last_admin
+        - library_busy
+        - library_exists
+        - no_playable_file
+        - not_failed
+        - not_in_library
+        - not_paused
+        - not_probed
+        - not_running
+        - profile_name_taken
+        - role_name_taken
+        - username_taken
+        - body_too_large
+        - cannot_play
+        - probe_failed
+        - rate_limited
+        - too_many_attempts
+        - internal
+        - not_implemented
+        - provider_error
+        - no_providers
+        - probe_timeout
+        - transcode_busy
+        - unhealthy
+    # END generated ErrorCode
     User:
       type: object
       required: [id, username, display_name, is_admin]

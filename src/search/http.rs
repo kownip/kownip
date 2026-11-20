@@ -295,11 +295,11 @@ impl Handler {
         let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
         let text = values.get("q").unwrap_or_default().to_string();
         if text.trim().is_empty() {
-            return Err(api::bad_request("invalid_query", "q is required").into());
+            return Err(api::bad_request(api::ErrorCode::InvalidQuery, "q is required").into());
         }
         if text.chars().count() > MAX_QUERY_LEN {
             return Err(api::bad_request(
-                "invalid_query",
+                api::ErrorCode::InvalidQuery,
                 format!("q must be at most {MAX_QUERY_LEN} characters"),
             )
             .into());
@@ -311,7 +311,7 @@ impl Handler {
                     Ok(n) if (1..=MAX_LIMIT).contains(&n) => limit = n,
                     _ => {
                         return Err(api::bad_request(
-                            "invalid_limit",
+                            api::ErrorCode::InvalidLimit,
                             format!("limit must be between 1 and {MAX_LIMIT}"),
                         )
                         .into())
@@ -342,7 +342,11 @@ impl Handler {
         if let Some(raw) = values.get("cursor") {
             if !raw.is_empty() {
                 let Some(cursor) = decode_cursor(raw) else {
-                    return Err(api::bad_request("invalid_cursor", "cursor is malformed").into());
+                    return Err(api::bad_request(
+                        api::ErrorCode::InvalidCursor,
+                        "cursor is malformed",
+                    )
+                    .into());
                 };
                 q.after = Some(cursor);
             }
@@ -481,14 +485,16 @@ impl Handler {
 
     async fn get_title(&self, request: Request) -> Result<Response, Failure> {
         let Some(titles) = &self.titles else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let id = crate::http::path_value(request.extensions(), "id")
             .unwrap_or_default()
             .to_string();
         let t = match titles.get_title_metadata(&id).await {
             Ok(t) => t,
-            Err(catalog::Error::NotFound) => return Err(api::not_found("title not found").into()),
+            Err(catalog::Error::NotFound) => {
+                return Err(api::not_found("title", &id, "title not found").into())
+            }
             Err(e) => return Err(Failure::internal(e)),
         };
         let links = titles.title_links(&t.id).await.map_err(Failure::internal)?;

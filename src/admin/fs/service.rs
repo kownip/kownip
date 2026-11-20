@@ -4,8 +4,6 @@
 use std::io::ErrorKind;
 use std::path::{Path, PathBuf};
 
-use http::StatusCode;
-
 use crate::platform::api::{self, Failure};
 
 /// The default cap on the entries of one listing.
@@ -53,13 +51,13 @@ impl Service {
     pub fn list(&self, p: &str) -> Result<Listing, Failure> {
         if p.contains('\0') {
             return Err(Failure::Api(api::bad_request(
-                "invalid_path",
+                api::ErrorCode::InvalidPath,
                 "path contains a NUL byte",
             )));
         }
         if !Path::new(p).is_absolute() {
             return Err(Failure::Api(api::bad_request(
-                "invalid_path",
+                api::ErrorCode::InvalidPath,
                 "path must be absolute",
             )));
         }
@@ -71,8 +69,7 @@ impl Service {
         let resolved = resolved.to_string_lossy().into_owned();
         if !meta.is_dir() {
             return Err(Failure::Api(api::error(
-                StatusCode::BAD_REQUEST,
-                "not_a_directory",
+                api::ErrorCode::NotADirectory,
                 format!("{resolved} is not a directory"),
             )));
         }
@@ -150,18 +147,15 @@ pub fn parent_of(resolved: &str) -> Option<String> {
 pub(crate) fn path_error(p: &str, error: std::io::Error) -> Failure {
     match error.kind() {
         ErrorKind::NotFound => Failure::Api(api::error(
-            StatusCode::NOT_FOUND,
-            "path_not_found",
+            api::ErrorCode::PathNotFound,
             format!("no such directory: {p}"),
         )),
         ErrorKind::PermissionDenied => Failure::Api(api::error(
-            StatusCode::FORBIDDEN,
-            "permission_denied",
+            api::ErrorCode::PermissionDenied,
             format!("permission denied: {p}"),
         )),
         ErrorKind::NotADirectory => Failure::Api(api::error(
-            StatusCode::BAD_REQUEST,
-            "not_a_directory",
+            api::ErrorCode::NotADirectory,
             format!("{p} is not a directory"),
         )),
         _ => Failure::internal(super::super::settings::Error::new(format!(

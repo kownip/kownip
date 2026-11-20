@@ -1,0 +1,168 @@
+//! The registry of error codes. Every `error.code` the API sends is one
+//! variant here, with its default status and a one-line meaning. The spec's
+//! `ErrorCode` enum is generated from this list (see the tests).
+
+use ::http::StatusCode;
+
+macro_rules! codes {
+    ($($variant:ident = $slug:literal, $status:ident, $meaning:literal;)*) => {
+        /// A stable, machine-readable error code. Clients branch on its slug.
+        #[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+        pub enum ErrorCode {
+            $(
+                #[doc = $meaning]
+                $variant,
+            )*
+        }
+
+        impl ErrorCode {
+            /// Every code, in registry order.
+            pub const ALL: &'static [ErrorCode] = &[$(ErrorCode::$variant,)*];
+
+            /// The slug sent as `error.code`.
+            pub const fn as_str(self) -> &'static str {
+                match self {
+                    $(ErrorCode::$variant => $slug,)*
+                }
+            }
+
+            /// The status this code is sent with.
+            pub const fn status(self) -> StatusCode {
+                match self {
+                    $(ErrorCode::$variant => StatusCode::$status,)*
+                }
+            }
+
+            /// What the code means, in one line.
+            pub const fn meaning(self) -> &'static str {
+                match self {
+                    $(ErrorCode::$variant => $meaning,)*
+                }
+            }
+        }
+    };
+}
+
+codes! {
+    // 400
+    EmptyPatch = "empty_patch", BAD_REQUEST, "The patch sets no field.";
+    InvalidAccess = "invalid_access", BAD_REQUEST, "A replace request left out a required list.";
+    InvalidAfter = "invalid_after", BAD_REQUEST, "The `after` value is not a non-negative integer.";
+    InvalidClientName = "invalid_client_name", BAD_REQUEST, "The client name is too long.";
+    InvalidCollectionId = "invalid_collection_id", BAD_REQUEST, "The collection filter is too long.";
+    InvalidCursor = "invalid_cursor", BAD_REQUEST, "The pagination cursor is malformed.";
+    InvalidFormat = "invalid_format", BAD_REQUEST, "The custom format is invalid.";
+    InvalidGenre = "invalid_genre", BAD_REQUEST, "The genre filter is too long.";
+    InvalidId = "invalid_id", BAD_REQUEST, "The id in the body does not match the path.";
+    InvalidItems = "invalid_items", BAD_REQUEST, "The import holds too few or too many folders.";
+    InvalidJson = "invalid_json", BAD_REQUEST, "The JSON body is malformed or has unknown fields.";
+    InvalidKind = "invalid_kind", BAD_REQUEST, "The kind is not one of the allowed values.";
+    InvalidLastEventId = "invalid_last_event_id", BAD_REQUEST, "Last-Event-ID is not a non-negative integer.";
+    InvalidLevel = "invalid_level", BAD_REQUEST, "The log level is not one of the allowed values.";
+    InvalidLibraryId = "invalid_library_id", BAD_REQUEST, "The library filter is invalid.";
+    InvalidLimit = "invalid_limit", BAD_REQUEST, "The page size is out of range.";
+    InvalidMinItems = "invalid_min_items", BAD_REQUEST, "min_items is out of range.";
+    InvalidName = "invalid_name", BAD_REQUEST, "The name is empty or too long.";
+    InvalidPassword = "invalid_password", BAD_REQUEST, "The new password does not meet the rules.";
+    InvalidPath = "invalid_path", BAD_REQUEST, "The path is missing or invalid.";
+    InvalidPosition = "invalid_position", BAD_REQUEST, "The position is out of range.";
+    InvalidPreference = "invalid_preference", BAD_REQUEST, "The preference value is invalid.";
+    InvalidPreferences = "invalid_preferences", BAD_REQUEST, "The preferences document is invalid.";
+    InvalidPriority = "invalid_priority", BAD_REQUEST, "The job priority is not one of the allowed values.";
+    InvalidProfile = "invalid_profile", BAD_REQUEST, "The quality profile is invalid.";
+    InvalidQuality = "invalid_quality", BAD_REQUEST, "The quality definition is invalid.";
+    InvalidQuery = "invalid_query", BAD_REQUEST, "The search query is invalid.";
+    InvalidQueryString = "invalid_query_string", BAD_REQUEST, "The query string is malformed.";
+    InvalidReleaseName = "invalid_release_name", BAD_REQUEST, "The release name is empty or too long.";
+    InvalidRole = "invalid_role", BAD_REQUEST, "The role is invalid.";
+    InvalidRootPath = "invalid_root_path", BAD_REQUEST, "The library root path is invalid.";
+    InvalidScanInterval = "invalid_scan_interval", BAD_REQUEST, "The scan interval is out of range.";
+    InvalidSeason = "invalid_season", BAD_REQUEST, "The season is not a number.";
+    InvalidSetting = "invalid_setting", BAD_REQUEST, "The settings request is invalid.";
+    InvalidSizeLimits = "invalid_size_limits", BAD_REQUEST, "The size limits are invalid.";
+    InvalidSort = "invalid_sort", BAD_REQUEST, "The sort order is not one of the allowed values.";
+    InvalidState = "invalid_state", BAD_REQUEST, "The state filter is not one of the allowed values.";
+    InvalidStep = "invalid_step", BAD_REQUEST, "The step is not one of the allowed values.";
+    InvalidSubtitle = "invalid_subtitle", BAD_REQUEST, "The subtitle track is invalid.";
+    InvalidTag = "invalid_tag", BAD_REQUEST, "The tag filter is too long.";
+    InvalidTitle = "invalid_title", BAD_REQUEST, "The title is too long.";
+    InvalidUser = "invalid_user", BAD_REQUEST, "A user field is invalid.";
+    InvalidUsername = "invalid_username", BAD_REQUEST, "The username does not meet the rules.";
+    InvalidValue = "invalid_value", BAD_REQUEST, "A setting value is invalid.";
+    InvalidWindow = "invalid_window", BAD_REQUEST, "The time window is not a positive duration.";
+    InvalidYear = "invalid_year", BAD_REQUEST, "The year is not a four-digit year.";
+    NotADirectory = "not_a_directory", BAD_REQUEST, "The path is not a directory.";
+    TooManyShortcuts = "too_many_shortcuts", BAD_REQUEST, "The user keeps the most shortcuts allowed.";
+    UnknownFormat = "unknown_format", BAD_REQUEST, "A score names a custom format that does not exist.";
+    UnsafeRoot = "unsafe_root", BAD_REQUEST, "Files are not deleted from the top of a disk.";
+    // 401
+    InvalidCredentials = "invalid_credentials", UNAUTHORIZED, "The username or password is wrong.";
+    Unauthenticated = "unauthenticated", UNAUTHORIZED, "No valid session was sent.";
+    // 403
+    FilesNotWritable = "files_not_writable", FORBIDDEN, "The server cannot write to the library folder.";
+    Forbidden = "forbidden", FORBIDDEN, "The operation needs an administrator.";
+    LoopbackOnly = "loopback_only", FORBIDDEN, "The operation is open only from a loopback address.";
+    OnlineSearchDisabled = "online_search_disabled", FORBIDDEN, "Online search is turned off for users.";
+    PermissionDenied = "permission_denied", FORBIDDEN, "The server may not read the path.";
+    // 404
+    FileNotFound = "file_not_found", NOT_FOUND, "The file does not belong to the item.";
+    NoPreference = "no_preference", NOT_FOUND, "Nothing is stored for the preference.";
+    NoProgress = "no_progress", NOT_FOUND, "No progress is stored for the item.";
+    NotFound = "not_found", NOT_FOUND, "The resource does not exist; `details` names it.";
+    PathNotFound = "path_not_found", NOT_FOUND, "The directory does not exist.";
+    UnknownPreference = "unknown_preference", NOT_FOUND, "No preference has that name.";
+    // 409
+    AlreadyRunning = "already_running", CONFLICT, "The same job is already running.";
+    AlreadySetUp = "already_set_up", CONFLICT, "An administrator already exists.";
+    FormatNameTaken = "format_name_taken", CONFLICT, "Another custom format has that name.";
+    JobInactive = "job_inactive", CONFLICT, "The task's job was canceled or failed.";
+    LastAdmin = "last_admin", CONFLICT, "The change would leave no enabled administrator.";
+    LibraryBusy = "library_busy", CONFLICT, "A scan or metadata refresh holds the library.";
+    LibraryExists = "library_exists", CONFLICT, "Another library uses this root path.";
+    NoPlayableFile = "no_playable_file", CONFLICT, "The item has no file to play.";
+    NotFailed = "not_failed", CONFLICT, "The task is not failed.";
+    NotInLibrary = "not_in_library", CONFLICT, "No library holds the title.";
+    NotPaused = "not_paused", CONFLICT, "The job is not paused.";
+    NotProbed = "not_probed", CONFLICT, "The file has not been probed.";
+    NotRunning = "not_running", CONFLICT, "The job is no longer active.";
+    ProfileNameTaken = "profile_name_taken", CONFLICT, "Another profile has that name.";
+    RoleNameTaken = "role_name_taken", CONFLICT, "Another role has that name.";
+    UsernameTaken = "username_taken", CONFLICT, "Another user has that username.";
+    // 413
+    BodyTooLarge = "body_too_large", PAYLOAD_TOO_LARGE, "The request body is too large.";
+    // 422
+    CannotPlay = "cannot_play", UNPROCESSABLE_ENTITY, "No playback plan fits the file and client.";
+    ProbeFailed = "probe_failed", UNPROCESSABLE_ENTITY, "The file could not be probed.";
+    // 429
+    RateLimited = "rate_limited", TOO_MANY_REQUESTS, "Too many requests; wait for Retry-After.";
+    TooManyAttempts = "too_many_attempts", TOO_MANY_REQUESTS, "Too many failed sign-ins; wait for Retry-After.";
+    // 500
+    Internal = "internal", INTERNAL_SERVER_ERROR, "An internal error; the cause is in the server log.";
+    // 501
+    NotImplemented = "not_implemented", NOT_IMPLEMENTED, "The feature is not configured on this server.";
+    // 502
+    ProviderError = "provider_error", BAD_GATEWAY, "No metadata provider answered.";
+    // 503
+    NoProviders = "no_providers", SERVICE_UNAVAILABLE, "No metadata provider is configured.";
+    ProbeTimeout = "probe_timeout", SERVICE_UNAVAILABLE, "Probing the file took too long.";
+    TranscodeBusy = "transcode_busy", SERVICE_UNAVAILABLE, "Transcoding is at capacity.";
+    Unhealthy = "unhealthy", SERVICE_UNAVAILABLE, "The database is unreachable.";
+}
+
+impl std::fmt::Display for ErrorCode {
+    fn fmt(&self, f: &mut std::fmt::Formatter<'_>) -> std::fmt::Result {
+        f.write_str(self.as_str())
+    }
+}
+
+impl PartialEq<&str> for ErrorCode {
+    fn eq(&self, other: &&str) -> bool {
+        self.as_str() == *other
+    }
+}
+
+impl PartialEq<str> for ErrorCode {
+    fn eq(&self, other: &str) -> bool {
+        self.as_str() == other
+    }
+}

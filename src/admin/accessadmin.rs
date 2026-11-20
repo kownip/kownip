@@ -256,21 +256,31 @@ struct LibraryAccessBody {
 /// Rejects a replace request that omits a list, so a typo cannot wipe the
 /// existing grants.
 fn missing(field: &str) -> Failure {
-    api::bad_request("invalid_access", format!("{field} is required"))
-        .with_details(serde_json::json!({ "field": field }))
-        .into()
+    api::bad_request(
+        api::ErrorCode::InvalidAccess,
+        format!("{field} is required"),
+    )
+    .with_details(serde_json::json!({ "field": field }))
+    .into()
 }
 
 /// Turns an access error into its API error; anything else is internal.
 fn map_error(error: access::Error) -> Failure {
     match &error {
-        access::Error::NotFound => api::not_found("not found").into(),
-        access::Error::NameTaken => {
-            api::conflict("role_name_taken", "that role name is already in use").into()
+        access::Error::NotFound { resource, id } => {
+            // Go's message; `details` names the resource.
+            api::not_found(resource, id, "not found").into()
         }
-        access::Error::InvalidName(message) => api::bad_request("invalid_role", message.clone())
-            .with_details(serde_json::json!({ "field": "name" }))
-            .into(),
+        access::Error::NameTaken => api::conflict(
+            api::ErrorCode::RoleNameTaken,
+            "that role name is already in use",
+        )
+        .into(),
+        access::Error::InvalidName(message) => {
+            api::bad_request(api::ErrorCode::InvalidRole, message.clone())
+                .with_details(serde_json::json!({ "field": "name" }))
+                .into()
+        }
         _ => Failure::internal(error),
     }
 }

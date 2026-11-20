@@ -981,7 +981,7 @@ async fn transcode_work_dir_refuses_library_root() {
         );
         let error = app.settings.patch(patch).await.expect_err("accepted");
         let code = match &error {
-            crate::platform::api::Failure::Api(e) => e.code.clone(),
+            crate::platform::api::Failure::Api(e) => e.code,
             other => panic!("not an API error: {other}"),
         };
         assert_eq!(code, "invalid_value", "work dir inside a library root");

@@ -64,8 +64,7 @@ impl Handler {
         // is open, like the rest of the read API.
         if !peer::request_is_loopback(&request) {
             return api::write_error(Failure::Api(api::error(
-                StatusCode::FORBIDDEN,
-                "loopback_only",
+                api::ErrorCode::LoopbackOnly,
                 "settings can be changed only from a loopback address until accounts exist",
             )));
         }

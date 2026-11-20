@@ -850,7 +850,13 @@ async fn login_failures_are_identical_and_limited() {
         assert_eq!(response.status, 401);
         assert_eq!(response.error_code(), "invalid_credentials");
         assert!(session_cookie(&response).is_none());
-        bodies.push(response.body);
+        // Each request has its own id; the rest of the body must match.
+        let mut body = response.json();
+        body["error"]
+            .as_object_mut()
+            .expect("error object")
+            .remove("request_id");
+        bodies.push(body);
     }
     assert_eq!(bodies[0], bodies[1]);
     assert_eq!(bodies[0], bodies[2]);
@@ -1098,6 +1104,26 @@ async fn api_fallback_and_unknown_routes() {
         .await;
     assert_eq!(wrong_method.status, 405);
     assert!(wrong_method.header(header::ALLOW).contains("GET"));
+
+    // Every answer carries a request id: the JSON one in the body too, the
+    // plain-text 404 and 405 in the header only.
+    let request_id = header::HeaderName::from_static("x-request-id");
+    let id = fallback.header(request_id.clone());
+    assert_eq!(id.len(), 32, "{id:?}");
+    assert_eq!(fallback.json()["error"]["request_id"], id.as_str());
+    assert_eq!(
+        fallback.json()["error"]["details"],
+        serde_json::json!({"resource": "endpoint"})
+    );
+    for plain in [&unknown, &wrong_method] {
+        assert_eq!(plain.header(request_id.clone()).len(), 32);
+    }
+    // A wrong method under /api/ is the JSON 404, not a 405.
+    let api_wrong_method = server
+        .call(Method::DELETE, "/api/v1/server", None, None, None)
+        .await;
+    assert_eq!(api_wrong_method.status, 404);
+    assert_eq!(api_wrong_method.error_code(), "not_found");
 }
 
 #[tokio::test]
@@ -1676,6 +1702,8 @@ async fn video_is_mounted_without_its_prefix() {
         "video:/hls/abc/master.m3u8",
         "vod saw the path without /video and the token"
     );
+    // Media requests skip the request id: there are many per playback.
+    assert!(response.headers.get("x-request-id").is_none());
 }
 
 /// `/video` answers only to a valid signed token for the file in the path.

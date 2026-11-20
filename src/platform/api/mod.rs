@@ -1,8 +1,10 @@
 //! What every HTTP feature shares: the error envelope, JSON responses, request
 //! decoding and a route registry. Port of `internal/platform/api`.
 
+pub mod codes;
 pub mod conditional;
 pub mod query;
+pub mod requestid;
 
 use std::fmt;
 
@@ -14,6 +16,7 @@ use serde::de::DeserializeOwned;
 use serde::Serialize;
 use thiserror::Error as ThisError;
 
+pub use codes::ErrorCode;
 pub use conditional::{revalidate_version, write_conditional_json, Revalidate};
 pub use query::{bad_query_string, Query};
 
@@ -28,7 +31,7 @@ pub struct Error {
     /// The HTTP status.
     pub status: StatusCode,
     /// The stable, machine-readable code.
-    pub code: String,
+    pub code: ErrorCode,
     /// The human-readable message.
     pub message: String,
     /// Optional extra body, for example the job that is already running.
@@ -41,11 +44,11 @@ pub struct Error {
 }
 
 impl Error {
-    /// A new error.
-    pub fn new(status: StatusCode, code: &str, message: impl Into<String>) -> Error {
+    /// A new error with the code's status.
+    pub fn new(code: ErrorCode, message: impl Into<String>) -> Error {
         Error {
-            status,
-            code: code.to_string(),
+            status: code.status(),
+            code,
             message: message.into(),
             details: None,
             retry_after: None,
@@ -66,24 +69,52 @@ impl Error {
     }
 }
 
-/// An error with `status` and `code`.
-pub fn error(status: StatusCode, code: &str, message: impl Into<String>) -> Error {
-    Error::new(status, code, message)
+/// An error with `code`, sent with the code's status.
+pub fn error(code: ErrorCode, message: impl Into<String>) -> Error {
+    Error::new(code, message)
 }
 
 /// A 400 with `code`.
-pub fn bad_request(code: &str, message: impl Into<String>) -> Error {
-    Error::new(StatusCode::BAD_REQUEST, code, message)
-}
-
-/// A 404 `not_found`.
-pub fn not_found(message: impl Into<String>) -> Error {
-    Error::new(StatusCode::NOT_FOUND, "not_found", message)
+pub fn bad_request(code: ErrorCode, message: impl Into<String>) -> Error {
+    debug_assert_eq!(
+        code.status(),
+        StatusCode::BAD_REQUEST,
+        "{code} is not a 400"
+    );
+    Error::new(code, message)
 }
 
 /// A 409 with `code`.
-pub fn conflict(code: &str, message: impl Into<String>) -> Error {
-    Error::new(StatusCode::CONFLICT, code, message)
+pub fn conflict(code: ErrorCode, message: impl Into<String>) -> Error {
+    debug_assert_eq!(code.status(), StatusCode::CONFLICT, "{code} is not a 409");
+    Error::new(code, message)
+}
+
+/// A 404 `not_found` for one resource. `details` is
+/// `{ "resource": <kind>, "id": <id> }`, so a client can tell which lookup
+/// failed.
+pub fn not_found(resource: &'static str, id: &str, message: impl Into<String>) -> Error {
+    Error::new(ErrorCode::NotFound, message).with_details(NotFoundDetails {
+        resource,
+        id: Some(id),
+    })
+}
+
+/// A 404 `not_found` for a path no route serves. `details` is
+/// `{ "resource": "endpoint" }`.
+pub fn no_endpoint() -> Error {
+    Error::new(ErrorCode::NotFound, "no such endpoint").with_details(NotFoundDetails {
+        resource: "endpoint",
+        id: None,
+    })
+}
+
+/// The `details` of a `not_found`.
+#[derive(Serialize)]
+struct NotFoundDetails<'a> {
+    resource: &'static str,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    id: Option<&'a str>,
 }
 
 /// What a handler returns when it fails: a client-facing [`Error`], or an
@@ -133,10 +164,12 @@ struct ErrorBody {
 
 #[derive(Serialize)]
 struct ErrorDetail {
-    code: String,
+    code: &'static str,
     message: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     details: Option<Box<serde_json::value::RawValue>>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    request_id: Option<String>,
 }
 
 /// Writes `value` as the response body with the given status, through the
@@ -167,33 +200,30 @@ where
 }
 
 /// Writes the standard error body. A [`Failure::Api`] keeps its status and code;
-/// anything else is an internal error whose details stay in the log.
+/// anything else is an internal error whose details stay in the log. The body
+/// carries the id of the current request, when there is one.
 pub fn write_error(failure: Failure) -> Response {
-    let mut internal_cause: Option<String> = None;
+    let mut internal_cause: Option<InternalCause> = None;
     let error = match failure {
         Failure::Api(error) => error,
         Failure::Internal(cause) => {
-            // Go's `api.WriteError(w, log, err)` logged the cause through the
-            // app's logger. The response carries it in an extension instead,
-            // so the server's request log can report it per request.
-            internal_cause = Some(cause.to_string());
-            Error::new(
-                StatusCode::INTERNAL_SERVER_ERROR,
-                "internal",
-                "internal error",
-            )
+            // The response carries the cause in an extension, so the server's
+            // request log can report it per request.
+            internal_cause = Some(InternalCause::of(cause.as_ref()));
+            Error::new(ErrorCode::Internal, "internal error")
         }
     };
     let body = ErrorBody {
         error: ErrorDetail {
-            code: error.code,
+            code: error.code.as_str(),
             message: error.message,
             details: error.details,
+            request_id: requestid::current_id(),
         },
     };
     let mut response = write_json(error.status, &body);
     if let Some(cause) = internal_cause {
-        response.extensions_mut().insert(InternalCause(cause));
+        response.extensions_mut().insert(cause);
     }
     if let Some(seconds) = error.retry_after {
         if let Ok(value) = HeaderValue::from_str(&seconds.to_string()) {
@@ -204,9 +234,44 @@ pub fn write_error(failure: Failure) -> Response {
 }
 
 /// The cause behind an internal 500, carried on the response so the server's
-/// request log can report what the client must not see.
-#[derive(Debug, Clone)]
-pub struct InternalCause(pub String);
+/// request log can report what the client must not see. `chain` is the error
+/// and each `source()` below it, outermost first.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct InternalCause {
+    /// The messages of the error chain, outermost first.
+    pub chain: Vec<String>,
+}
+
+impl InternalCause {
+    /// Walks `error` and its sources.
+    pub fn of(error: &(dyn std::error::Error + 'static)) -> InternalCause {
+        let mut chain = vec![error.to_string()];
+        let mut next = error.source();
+        while let Some(source) = next {
+            chain.push(source.to_string());
+            next = source.source();
+        }
+        InternalCause { chain }
+    }
+}
+
+impl fmt::Display for InternalCause {
+    /// The chain joined with `": "`. A source whose text the message above it
+    /// already holds is skipped, so `thiserror`'s `"{0}"` wrappers do not
+    /// repeat it.
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        let mut previous: Option<&str> = None;
+        for part in &self.chain {
+            match previous {
+                None => f.write_str(part)?,
+                Some(above) if above.contains(part.as_str()) => continue,
+                Some(_) => write!(f, ": {part}")?,
+            }
+            previous = Some(part);
+        }
+        Ok(())
+    }
+}
 
 /// Adapts a handler result to a response, as `api.Handle` adapts a handler
 /// that returns an error.
@@ -227,7 +292,7 @@ where
     let body = read_body(request.into_body()).await?;
     let text = std::str::from_utf8(&body).map_err(|e| {
         Failure::Api(bad_request(
-            "invalid_json",
+            ErrorCode::InvalidJson,
             format!("invalid JSON body: {e}"),
         ))
     })?;
@@ -241,20 +306,20 @@ where
     })
     .map_err(|e| {
         Failure::Api(bad_request(
-            "invalid_json",
+            ErrorCode::InvalidJson,
             format!("invalid JSON body: {e}"),
         ))
     })?;
     if let Some(path) = unknown {
         return Err(Failure::Api(bad_request(
-            "invalid_json",
+            ErrorCode::InvalidJson,
             format!("invalid JSON body: unknown field {path:?}"),
         )));
     }
     deserializer.end().map_err(|e| {
         tracing::debug!(error = %e, "api: extra JSON value");
         Failure::Api(bad_request(
-            "invalid_json",
+            ErrorCode::InvalidJson,
             "request body must hold a single JSON value",
         ))
     })?;
@@ -279,8 +344,7 @@ async fn read_body(body: Body) -> Result<Vec<u8>, Failure> {
         if let Some(data) = frame.data_ref() {
             if out.len() + data.len() > MAX_BODY_BYTES {
                 return Err(Failure::Api(error(
-                    StatusCode::PAYLOAD_TOO_LARGE,
-                    "body_too_large",
+                    ErrorCode::BodyTooLarge,
                     format!("request body exceeds {MAX_BODY_BYTES} bytes"),
                 )));
             }

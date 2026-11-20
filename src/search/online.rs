@@ -515,16 +515,16 @@ struct OnlineResponse {
 impl Handler {
     pub(crate) async fn search_online(&self, request: Request) -> Result<Response, Failure> {
         let Some(online) = &self.online else {
-            return Err(api::not_found("no such endpoint").into());
+            return Err(api::no_endpoint().into());
         };
         let values = QueryString::parse(request.uri().query().unwrap_or_default())?;
         let text = values.get("q").unwrap_or_default().trim().to_string();
         if fold(&text).is_empty() {
-            return Err(api::bad_request("invalid_query", "q is required").into());
+            return Err(api::bad_request(api::ErrorCode::InvalidQuery, "q is required").into());
         }
         if text.chars().count() > MAX_QUERY_LEN {
             return Err(api::bad_request(
-                "invalid_query",
+                api::ErrorCode::InvalidQuery,
                 format!("q must be at most {MAX_QUERY_LEN} characters"),
             )
             .into());
@@ -537,7 +537,7 @@ impl Handler {
                     let k = k.trim();
                     if k != KIND_MOVIE && k != KIND_SERIES {
                         return Err(api::bad_request(
-                            "invalid_kind",
+                            api::ErrorCode::InvalidKind,
                             "kind must be movie or series",
                         )
                         .into());
@@ -554,28 +554,24 @@ impl Handler {
                 match raw.parse::<i64>() {
                     Ok(n) if (1800..=2200).contains(&n) => year = n,
                     _ => {
-                        return Err(
-                            api::bad_request("invalid_year", "year must be a 4-digit year").into(),
+                        return Err(api::bad_request(
+                            api::ErrorCode::InvalidYear,
+                            "year must be a 4-digit year",
                         )
+                        .into())
                     }
                 }
             }
         }
         let Some(user) = identity::user_from(request.extensions()).cloned() else {
-            return Err(api::error(
-                StatusCode::UNAUTHORIZED,
-                "unauthenticated",
-                "sign in required",
-            )
-            .into());
+            return Err(api::error(api::ErrorCode::Unauthenticated, "sign in required").into());
         };
 
         let answer = online.search(&user, &text, &kinds, year).await;
         match &answer.error {
             Some(OnlineError::RateLimited(wait)) => {
                 return Err(api::error(
-                    StatusCode::TOO_MANY_REQUESTS,
-                    "rate_limited",
+                    api::ErrorCode::RateLimited,
                     "too many online searches; try again later",
                 )
                 .with_retry_after(wait / 1000 + 1)
@@ -583,24 +579,21 @@ impl Handler {
             }
             Some(OnlineError::Forbidden) => {
                 return Err(api::error(
-                    StatusCode::FORBIDDEN,
-                    "online_search_disabled",
+                    api::ErrorCode::OnlineSearchDisabled,
                     "online search is turned off for users",
                 )
                 .into())
             }
             Some(OnlineError::NoProviders) => {
                 return Err(api::error(
-                    StatusCode::SERVICE_UNAVAILABLE,
-                    "no_providers",
+                    api::ErrorCode::NoProviders,
                     "no metadata provider is configured",
                 )
                 .into())
             }
             Some(OnlineError::AllFailed) => {
                 return Err(api::error(
-                    StatusCode::BAD_GATEWAY,
-                    "provider_error",
+                    api::ErrorCode::ProviderError,
                     "no metadata provider answered",
                 )
                 .with_details(&answer.providers)

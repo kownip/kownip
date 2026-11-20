@@ -301,8 +301,7 @@ fn known(key: &str) -> std::result::Result<usize, api::Failure> {
     let key = resolve(key);
     max_bytes(&key).ok_or_else(|| {
         api::Failure::Api(api::error(
-            StatusCode::NOT_FOUND,
-            "unknown_preference",
+            api::ErrorCode::UnknownPreference,
             format!("no preference named {key:?}"),
         ))
     })
@@ -313,13 +312,13 @@ fn known(key: &str) -> std::result::Result<usize, api::Failure> {
 fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> {
     if value.is_empty() {
         return Err(api::Failure::Api(api::bad_request(
-            "invalid_preference",
+            api::ErrorCode::InvalidPreference,
             "value is required",
         )));
     }
     if value.len() > limit {
         return Err(api::Failure::Api(api::bad_request(
-            "invalid_preference",
+            api::ErrorCode::InvalidPreference,
             format!("value exceeds {limit} bytes"),
         )));
     }
@@ -328,7 +327,7 @@ fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> 
         Ok(serde_json::Value::Object(object)) => object,
         _ => {
             return Err(api::Failure::Api(api::bad_request(
-                "invalid_preference",
+                api::ErrorCode::InvalidPreference,
                 "value must be a JSON object",
             )))
         }
@@ -340,7 +339,7 @@ fn validate(value: &str, limit: usize) -> std::result::Result<(), api::Failure> 
     };
     if !version_ok {
         return Err(api::Failure::Api(api::bad_request(
-            "invalid_preference",
+            api::ErrorCode::InvalidPreference,
             "value must have a whole-number version of at least 1",
         )));
     }
@@ -406,8 +405,7 @@ impl Handler {
             Ok(entry) => entry,
             Err(Error::NotFound) => {
                 return Err(api::Failure::Api(api::error(
-                    StatusCode::NOT_FOUND,
-                    "no_preference",
+                    api::ErrorCode::NoPreference,
                     format!("nothing stored for {key:?}"),
                 )))
             }
@@ -436,7 +434,10 @@ impl Handler {
         let limit = known(&key)?;
         let body: PutBody = decode(body)?;
         let value = body.value.ok_or_else(|| {
-            api::Failure::Api(api::bad_request("invalid_preference", "value is required"))
+            api::Failure::Api(api::bad_request(
+                api::ErrorCode::InvalidPreference,
+                "value is required",
+            ))
         })?;
         validate(value.get(), limit)?;
         let compacted = compact(value.get());
@@ -510,7 +511,7 @@ struct PreferenceJsonError(String);
 fn decode<T: serde::de::DeserializeOwned>(body: Vec<u8>) -> std::result::Result<T, api::Failure> {
     let text = std::str::from_utf8(&body).map_err(|e| {
         api::Failure::Api(api::bad_request(
-            "invalid_json",
+            api::ErrorCode::InvalidJson,
             format!("invalid JSON body: {e}"),
         ))
     })?;
@@ -523,13 +524,13 @@ fn decode<T: serde::de::DeserializeOwned>(body: Vec<u8>) -> std::result::Result<
     })
     .map_err(|e| {
         api::Failure::Api(api::bad_request(
-            "invalid_json",
+            api::ErrorCode::InvalidJson,
             format!("invalid JSON body: {e}"),
         ))
     })?;
     if let Some(path) = unknown {
         return Err(api::Failure::Api(api::bad_request(
-            "invalid_json",
+            api::ErrorCode::InvalidJson,
             format!("invalid JSON body: unknown field {path:?}"),
         )));
     }

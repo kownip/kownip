@@ -475,13 +475,13 @@ pub fn parse_count(query: &Query, name: &str) -> Result<usize, Failure> {
     }
     let n: i64 = raw.parse().map_err(|_| {
         api::bad_request(
-            "invalid_limit",
+            api::ErrorCode::InvalidLimit,
             format!("{name} must be between 0 and {MAX_COUNT}"),
         )
     })?;
     if !(0..=MAX_COUNT as i64).contains(&n) {
         return Err(Failure::Api(api::bad_request(
-            "invalid_limit",
+            api::ErrorCode::InvalidLimit,
             format!("{name} must be between 0 and {MAX_COUNT}"),
         )));
     }

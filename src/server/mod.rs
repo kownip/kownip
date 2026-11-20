@@ -21,6 +21,7 @@ use http::{header, HeaderValue, StatusCode};
 use serde::{Deserialize, Serialize};
 
 use crate::accounts::{auth, preferences, users};
+use crate::platform::api::requestid::RequestId;
 use crate::platform::api::{self, Failure};
 use crate::platform::db::Db;
 use crate::platform::identity;
@@ -126,15 +127,18 @@ pub struct Deps {
 
 /// The process log the request middleware writes through. Go logged both
 /// through the app's `*slog.Logger`.
+///
+/// Every method gets the request's ids: the server-made id, and the client's
+/// `X-Request-Id`, which is logged as `client_request_id` and nothing else.
 pub trait RequestLog: Send + Sync {
     /// One `/api/` request, after the response.
-    fn api_request(&self, method: &str, path: &str, status: u16, duration_ms: i64);
+    fn api_request(&self, ids: &RequestId, method: &str, path: &str, status: u16, duration_ms: i64);
     /// A handler that panicked, answered with the JSON 500.
-    fn handler_panic(&self, method: &str, path: &str, panic: &str);
+    fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str);
     /// The cause of an internal 500, which the response did not carry. Go's
     /// `api.WriteError` logged it through the app's logger.
-    fn internal_error(&self, method: &str, path: &str, cause: &str) {
-        let _ = (method, path, cause);
+    fn internal_error(&self, ids: &RequestId, method: &str, path: &str, cause: &str) {
+        let _ = (ids, method, path, cause);
     }
     /// Whether [`RequestLog::api_request`] or [`RequestLog::internal_error`]
     /// would record anything. [`access_log`] builds its labels only when it
@@ -148,8 +152,17 @@ pub trait RequestLog: Send + Sync {
 pub struct TracingRequestLog;
 
 impl RequestLog for TracingRequestLog {
-    fn api_request(&self, method: &str, path: &str, status: u16, duration_ms: i64) {
+    fn api_request(
+        &self,
+        ids: &RequestId,
+        method: &str,
+        path: &str,
+        status: u16,
+        duration_ms: i64,
+    ) {
         tracing::info!(
+            request_id = %ids.id,
+            client_request_id = ids.client.as_deref(),
             method = %method,
             path = %path,
             status = status,
@@ -158,12 +171,24 @@ impl RequestLog for TracingRequestLog {
         );
     }
 
-    fn handler_panic(&self, method: &str, path: &str, panic: &str) {
-        tracing::error!(method = %method, path = %path, panic = %panic, "handler panic");
+    fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str) {
+        tracing::error!(
+            request_id = %ids.id,
+            method = %method,
+            path = %path,
+            panic = %panic,
+            "handler panic"
+        );
     }
 
-    fn internal_error(&self, method: &str, path: &str, cause: &str) {
-        tracing::error!(method = %method, path = %path, error = %cause, "api: internal error");
+    fn internal_error(&self, ids: &RequestId, method: &str, path: &str, cause: &str) {
+        tracing::error!(
+            request_id = %ids.id,
+            method = %method,
+            path = %path,
+            error = %cause,
+            "api: internal error"
+        );
     }
 
     fn wants_api_log(&self) -> bool {
@@ -469,9 +494,11 @@ impl Server {
         // registered without KOWNIP_SERVER_WEB_DIR.
         webapp::mount(&mut mux, &deps.web_dir);
 
-        // Anything else under /api/ is a JSON 404, never an HTML page.
+        // Anything else under /api/ is a JSON 404, never an HTML page. The
+        // pattern takes every method, so a wrong method under /api/ is this
+        // JSON 404 too, never the router's plain-text 405.
         add(&mut mux, "/api/", Level::Public, |_request| async move {
-            api::finish(Err(Failure::Api(api::not_found("no such endpoint"))))
+            api::finish(Err(Failure::Api(api::no_endpoint())))
         });
 
         Server {
@@ -497,8 +524,11 @@ impl Server {
         let state = AuthState {
             auth: Arc::clone(&self.auth),
         };
-        // The order is Go's: metrics outermost, so a panic answered with a 500
-        // is counted; then the recoverer; then the access log; then the gate.
+        // `.layer` wraps inside-out, so the last one is outermost. The request
+        // id is outermost, so the metrics, the recoverer, the access log and
+        // the gate all run inside it and see the id. Then Go's order: metrics,
+        // so a panic answered with a 500 is counted; the recoverer; the access
+        // log; the gate.
         self.mux
             .router()
             .layer(axum::middleware::from_fn_with_state(state, authenticate))
@@ -514,6 +544,7 @@ impl Server {
                 Arc::clone(&self.metrics),
                 crate::platform::metrics::http::track,
             ))
+            .layer(axum::middleware::from_fn(api::requestid::assign))
     }
 }
 
@@ -538,15 +569,8 @@ async fn recoverer(
                 .map(|s| (*s).to_string())
                 .or_else(|| payload.downcast_ref::<String>().cloned())
                 .unwrap_or_else(|| "panic".to_string());
-            log.handler_panic(&method, &path, &message);
-            api::write_error(
-                api::error(
-                    StatusCode::INTERNAL_SERVER_ERROR,
-                    "internal",
-                    "internal error",
-                )
-                .into(),
-            )
+            log.handler_panic(&current_ids(), &method, &path, &message);
+            api::write_error(api::error(api::ErrorCode::Internal, "internal error").into())
         }
     }
 }
@@ -571,16 +595,24 @@ async fn access_log(
     let method = request.method().as_str().to_string();
     let started = std::time::Instant::now();
     let response = next.run(request).await;
+    let ids = current_ids();
     if let Some(cause) = response.extensions().get::<api::InternalCause>() {
-        log.internal_error(&method, &path, &cause.0);
+        log.internal_error(&ids, &method, &path, &cause.to_string());
     }
     log.api_request(
+        &ids,
         &method,
         &path,
         response.status().as_u16(),
         started.elapsed().as_millis() as i64,
     );
     response
+}
+
+/// The ids of the request this task serves. Empty outside the request id
+/// middleware.
+fn current_ids() -> RequestId {
+    api::requestid::current().unwrap_or_default()
 }
 
 impl std::fmt::Debug for Server {
@@ -888,37 +920,96 @@ struct AppRequestLog {
 }
 
 impl RequestLog for AppRequestLog {
-    fn api_request(&self, method: &str, path: &str, status: u16, duration_ms: i64) {
+    fn api_request(
+        &self,
+        ids: &RequestId,
+        method: &str,
+        path: &str,
+        status: u16,
+        duration_ms: i64,
+    ) {
         self.log.info(
             "api request",
-            &[
-                ("method", method.to_string()),
-                ("path", path.to_string()),
-                ("status", status.to_string()),
-                ("duration_ms", duration_ms.to_string()),
-            ],
+            &api_request_attrs(ids, method, path, status, duration_ms),
         );
     }
 
-    fn handler_panic(&self, method: &str, path: &str, panic: &str) {
+    fn handler_panic(&self, ids: &RequestId, method: &str, path: &str, panic: &str) {
         self.log.error(
             "handler panic",
-            &[
-                ("method", method.to_string()),
-                ("path", path.to_string()),
-                ("panic", panic.to_string()),
-            ],
+            &handler_panic_attrs(ids, method, path, panic),
         );
     }
 
-    fn internal_error(&self, _method: &str, _path: &str, cause: &str) {
-        self.log
-            .error("api: internal error", &[("error", cause.to_string())]);
+    fn internal_error(&self, ids: &RequestId, method: &str, path: &str, cause: &str) {
+        self.log.error(
+            "api: internal error",
+            &internal_error_attrs(ids, method, path, cause),
+        );
     }
 
     fn wants_api_log(&self) -> bool {
         self.log.enabled(tracing::Level::INFO) || self.log.enabled(tracing::Level::ERROR)
     }
+}
+
+/// The fields of an `api request` line.
+pub(crate) fn api_request_attrs(
+    ids: &RequestId,
+    method: &str,
+    path: &str,
+    status: u16,
+    duration_ms: i64,
+) -> Vec<(&'static str, String)> {
+    let mut attrs = id_attrs(ids);
+    attrs.extend([
+        ("method", method.to_string()),
+        ("path", path.to_string()),
+        ("status", status.to_string()),
+        ("duration_ms", duration_ms.to_string()),
+    ]);
+    attrs
+}
+
+/// The fields of a `handler panic` line.
+pub(crate) fn handler_panic_attrs(
+    ids: &RequestId,
+    method: &str,
+    path: &str,
+    panic: &str,
+) -> Vec<(&'static str, String)> {
+    let mut attrs = id_attrs(ids);
+    attrs.extend([
+        ("method", method.to_string()),
+        ("path", path.to_string()),
+        ("panic", panic.to_string()),
+    ]);
+    attrs
+}
+
+/// The fields of an `api: internal error` line.
+pub(crate) fn internal_error_attrs(
+    ids: &RequestId,
+    method: &str,
+    path: &str,
+    cause: &str,
+) -> Vec<(&'static str, String)> {
+    let mut attrs = id_attrs(ids);
+    attrs.extend([
+        ("method", method.to_string()),
+        ("path", path.to_string()),
+        ("error", cause.to_string()),
+    ]);
+    attrs
+}
+
+/// `request_id`, and `client_request_id` when the client sent one.
+fn id_attrs(ids: &RequestId) -> Vec<(&'static str, String)> {
+    let mut attrs = vec![("request_id", ids.id.clone())];
+    if let Some(client) = &ids.client {
+        attrs.push(("client_request_id", client.clone()));
+    }
+    attrs
 }
 
 /// The playback start's view of the engine: the one conversation it has with
@@ -997,8 +1088,7 @@ async fn require(State(level): State<Level>, request: Request, next: Next) -> Re
         Level::User => {
             if user.is_none() {
                 Some(Failure::Api(api::error(
-                    StatusCode::UNAUTHORIZED,
-                    "unauthenticated",
+                    api::ErrorCode::Unauthenticated,
                     "sign in required",
                 )))
             } else {
@@ -1007,13 +1097,11 @@ async fn require(State(level): State<Level>, request: Request, next: Next) -> Re
         }
         Level::Admin => match user {
             None => Some(Failure::Api(api::error(
-                StatusCode::UNAUTHORIZED,
-                "unauthenticated",
+                api::ErrorCode::Unauthenticated,
                 "sign in required",
             ))),
             Some(user) if !user.is_admin => Some(Failure::Api(api::error(
-                StatusCode::FORBIDDEN,
-                "forbidden",
+                api::ErrorCode::Forbidden,
                 "administrator access required",
             ))),
             Some(_) => None,
@@ -1093,8 +1181,7 @@ async fn health(db: &Db) -> Response {
                 tracing::error!(error = %e, "health check: database");
             }
             api::finish(Err(api::error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "unhealthy",
+                api::ErrorCode::Unhealthy,
                 "database unavailable",
             )
             .into()))
@@ -1217,8 +1304,7 @@ async fn login(service: &auth::Service, request: Request) -> Response {
         )),
         Err(auth::Error::Users(users::Error::InvalidCredentials)) => api::write_error(
             api::error(
-                StatusCode::UNAUTHORIZED,
-                "invalid_credentials",
+                api::ErrorCode::InvalidCredentials,
                 "invalid username or password",
             )
             .into(),
@@ -1244,8 +1330,7 @@ fn me(_service: &auth::Service, request: Request) -> Response {
     match identity::user_from(request.extensions()) {
         Some(user) => api::write_json(StatusCode::OK, &user_body_from_identity(user)),
         None => api::finish(Err(api::error(
-            StatusCode::UNAUTHORIZED,
-            "unauthenticated",
+            api::ErrorCode::Unauthenticated,
             "sign in required",
         )
         .into())),
@@ -1276,25 +1361,19 @@ async fn password(service: &auth::Service, request: Request) -> Response {
             wait,
             "too many failed attempts; try again later",
         )),
-        Err(auth::Error::Users(users::Error::NotFound)) => api::write_error(
-            api::error(
-                StatusCode::UNAUTHORIZED,
-                "unauthenticated",
-                "sign in required",
-            )
-            .into(),
-        ),
+        Err(auth::Error::Users(users::Error::NotFound)) => {
+            api::write_error(api::error(api::ErrorCode::Unauthenticated, "sign in required").into())
+        }
         Err(auth::Error::Users(users::Error::InvalidCredentials)) => api::write_error(
             api::error(
-                StatusCode::UNAUTHORIZED,
-                "invalid_credentials",
+                api::ErrorCode::InvalidCredentials,
                 "the current password is wrong",
             )
             .into(),
         ),
-        Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => {
-            api::write_error(api::bad_request("invalid_password", e.to_string()).into())
-        }
+        Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => api::write_error(
+            api::bad_request(api::ErrorCode::InvalidPassword, e.to_string()).into(),
+        ),
         Err(e) => api::finish(Err(Failure::internal(e))),
     }
 }
@@ -1475,14 +1554,18 @@ async fn setup(service: &auth::Service, request: Request) -> Response {
             )
         }
         Err(auth::Error::AlreadySetUp) => api::write_error(
-            api::conflict("already_set_up", "an administrator already exists").into(),
+            api::conflict(
+                api::ErrorCode::AlreadySetUp,
+                "an administrator already exists",
+            )
+            .into(),
         ),
-        Err(auth::Error::Users(e @ users::Error::InvalidUsername(_))) => {
-            api::write_error(api::bad_request("invalid_username", e.to_string()).into())
-        }
-        Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => {
-            api::write_error(api::bad_request("invalid_password", e.to_string()).into())
-        }
+        Err(auth::Error::Users(e @ users::Error::InvalidUsername(_))) => api::write_error(
+            api::bad_request(api::ErrorCode::InvalidUsername, e.to_string()).into(),
+        ),
+        Err(auth::Error::Users(e @ users::Error::InvalidPassword(_))) => api::write_error(
+            api::bad_request(api::ErrorCode::InvalidPassword, e.to_string()).into(),
+        ),
         Err(e) => api::finish(Err(Failure::internal(e))),
     }
 }
@@ -1550,8 +1633,7 @@ fn path_param(request: &Request, name: &str) -> String {
 
 fn unauthenticated() -> Response {
     api::finish(Err(api::error(
-        StatusCode::UNAUTHORIZED,
-        "unauthenticated",
+        api::ErrorCode::Unauthenticated,
         "sign in required",
     )
     .into()))

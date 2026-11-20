@@ -54,7 +54,7 @@ async fn role_crud_and_membership() {
     assert_eq!(renamed.name, "writers");
     assert!(matches!(
         service.rename_role("missing", "other").await,
-        Err(Error::NotFound)
+        Err(Error::NotFound { .. })
     ));
 
     service
@@ -67,13 +67,14 @@ async fn role_crud_and_membership() {
     );
     assert!(matches!(
         service.set_user_roles("missing", &[]).await,
-        Err(Error::NotFound)
+        Err(Error::NotFound { .. })
     ));
+    // The error names the missing role, not the user.
     assert!(matches!(
         service
             .set_user_roles(&alice.id, &["missing".to_string()])
             .await,
-        Err(Error::NotFound)
+        Err(Error::NotFound { resource: "role", ref id }) if id == "missing"
     ));
 
     let grants = service.all_grants().await.expect("grants");
@@ -89,7 +90,7 @@ async fn role_crud_and_membership() {
     service.delete_role(&role.id).await.expect("delete");
     assert!(matches!(
         service.delete_role(&role.id).await,
-        Err(Error::NotFound)
+        Err(Error::NotFound { .. })
     ));
     assert!(service
         .user_roles(&alice.id)
@@ -154,13 +155,13 @@ async fn library_grants_decide_visibility() {
     // Unknown ids change nothing.
     assert!(matches!(
         service.set_library_access("missing", &[], &[]).await,
-        Err(Error::NotFound)
+        Err(Error::NotFound { .. })
     ));
     assert!(matches!(
         service
             .set_library_access("lib-a", &[], &["missing".to_string()])
             .await,
-        Err(Error::NotFound)
+        Err(Error::NotFound { .. })
     ));
     // A disabled user sees none.
     users.set_disabled(&alice.id, true).await.expect("disable");

@@ -709,22 +709,24 @@ impl Handler {
         let mut body: StartRequest = api::decode_json(request).await?;
 
         let Some(profile) = body.profile.take() else {
-            return Err(api::bad_request("invalid_profile", "profile is required").into());
+            return Err(
+                api::bad_request(api::ErrorCode::InvalidProfile, "profile is required").into(),
+            );
         };
         profile
             .validate()
-            .map_err(|e| api::bad_request("invalid_profile", e.to_string()))?;
+            .map_err(|e| api::bad_request(api::ErrorCode::InvalidProfile, e.to_string()))?;
         body.preferences
             .validate()
-            .map_err(|e| api::bad_request("invalid_preferences", e.to_string()))?;
+            .map_err(|e| api::bad_request(api::ErrorCode::InvalidPreferences, e.to_string()))?;
         let quality = selection::parse_quality(&body.quality)
-            .map_err(|e| api::bad_request("invalid_quality", e.to_string()))?;
+            .map_err(|e| api::bad_request(api::ErrorCode::InvalidQuality, e.to_string()))?;
         let mut burn = 0;
         if let Some(requested) = body.burn_subtitle {
             burn = requested;
             if burn < 1 {
                 return Err(api::bad_request(
-                    "invalid_subtitle",
+                    api::ErrorCode::InvalidSubtitle,
                     "burn_subtitle must be a subtitle track number",
                 )
                 .into());
@@ -733,7 +735,7 @@ impl Handler {
         if let Some(requested) = body.subtitle_track {
             if requested < 1 || body.burn_subtitle.is_some() {
                 return Err(api::bad_request(
-                    "invalid_subtitle",
+                    api::ErrorCode::InvalidSubtitle,
                     "subtitle_track must be a subtitle track number and cannot be combined with burn_subtitle",
                 )
                 .into());
@@ -744,7 +746,7 @@ impl Handler {
         let client_name = body.client_name.trim().to_string();
         if client_name.chars().count() > MAX_CLIENT_NAME {
             return Err(api::bad_request(
-                "invalid_client_name",
+                api::ErrorCode::InvalidClientName,
                 format!("client_name must be at most {MAX_CLIENT_NAME} characters"),
             )
             .into());
@@ -756,7 +758,9 @@ impl Handler {
         let mut held = self.held().await?;
         let item = match held.item_files(self.items.as_ref(), &item_id).await {
             Ok(item) => item,
-            Err(catalog::Error::NotFound) => return Err(api::not_found("item not found").into()),
+            Err(catalog::Error::NotFound) => {
+                return Err(api::not_found("item", &item_id, "item not found").into())
+            }
             Err(e) => {
                 return Err(Failure::internal(StartError(format!(
                     "item {item_id}: {e}"
@@ -776,11 +780,11 @@ impl Handler {
                         .await
                         .map_err(|e| Failure::internal(StartError(e.to_string())))?;
                     if !visible {
-                        return Err(api::not_found("item not found").into());
+                        return Err(api::not_found("item", &item_id, "item not found").into());
                     }
                 }
                 Err(catalog::Error::NotFound) => {
-                    return Err(api::not_found("item not found").into())
+                    return Err(api::not_found("item", &item_id, "item not found").into())
                 }
                 Err(e) => {
                     return Err(Failure::internal(StartError(format!(
@@ -791,7 +795,7 @@ impl Handler {
         }
         if item.files.is_empty() {
             return Err(api::conflict(
-                "no_playable_file",
+                api::ErrorCode::NoPlayableFile,
                 format!("{} has no files", kind_name(&item.owner_kind)),
             )
             .into());
@@ -855,7 +859,7 @@ impl Handler {
         let selection = match answers.selection {
             Ok(selection) => selection,
             Err(selection::Error::InvalidSubtitle(e)) => {
-                return Err(api::bad_request("invalid_subtitle", e).into())
+                return Err(api::bad_request(api::ErrorCode::InvalidSubtitle, e).into())
             }
             Err(selection::Error::CannotPlay(e)) => return Err(cannot_play(&e).into()),
             // Profile and preference validation already happened above, so this
@@ -878,7 +882,7 @@ impl Handler {
         let location = match location {
             Ok(location) => location,
             Err(e) if e.is(&crate::vodengine::ERR_NOT_FOUND) => {
-                return Err(api::not_found("file not found").into())
+                return Err(api::not_found("file", &file.id, "file not found").into())
             }
             Err(e)
                 if e.is(&crate::vodengine::ERR_UNSUPPORTED_FORMAT)
@@ -1054,15 +1058,13 @@ impl Handler {
             Ok(Ok(_)) | Ok(Err(_)) => {
                 tracing::warn!(file = %file.id, "start: probe failed");
                 Err(api::error(
-                    StatusCode::UNPROCESSABLE_ENTITY,
-                    "probe_failed",
+                    api::ErrorCode::ProbeFailed,
                     format!("failed to probe file {}", file.id),
                 )
                 .into())
             }
             Err(_elapsed) => Err(api::error(
-                StatusCode::SERVICE_UNAVAILABLE,
-                "probe_timeout",
+                api::ErrorCode::ProbeTimeout,
                 format!("probing file {} took too long; try again", file.id),
             )
             .into()),
@@ -1165,7 +1167,7 @@ fn choose_file(files: &[VideoFile], file_id: &str, probeable: bool) -> Result<Vi
             }
             if !probed(file) && !probeable {
                 return Err(api::conflict(
-                    "not_probed",
+                    api::ErrorCode::NotProbed,
                     format!("file {} has not been probed", file.id),
                 )
                 .into());
@@ -1173,8 +1175,7 @@ fn choose_file(files: &[VideoFile], file_id: &str, probeable: bool) -> Result<Vi
             return Ok(file.clone());
         }
         return Err(api::error(
-            StatusCode::NOT_FOUND,
-            "file_not_found",
+            api::ErrorCode::FileNotFound,
             format!("file {file_id} not found"),
         )
         .into());
@@ -1204,12 +1205,12 @@ fn choose_file(files: &[VideoFile], file_id: &str, probeable: bool) -> Result<Vi
         return Ok(file.clone());
     }
     if !probeable {
-        return Err(api::conflict("not_probed", "no file has been probed").into());
+        return Err(api::conflict(api::ErrorCode::NotProbed, "no file has been probed").into());
     }
     if let Some(file) = plain_unprobed.or(first_unprobed) {
         return Ok(file.clone());
     }
-    Err(api::conflict("not_probed", "no file has been probed").into())
+    Err(api::conflict(api::ErrorCode::NotProbed, "no file has been probed").into())
 }
 
 /// Whether the file has usable probe data. `media_info` is stored as JSON, so a
@@ -1280,11 +1281,9 @@ fn cannot_play(cannot: &selection::CannotPlayError) -> Error {
     } else {
         cannot.message.clone()
     };
-    api::error(StatusCode::UNPROCESSABLE_ENTITY, "cannot_play", message).with_details(
-        CannotPlayDetails {
-            reasons: &cannot.reasons,
-        },
-    )
+    api::error(api::ErrorCode::CannotPlay, message).with_details(CannotPlayDetails {
+        reasons: &cannot.reasons,
+    })
 }
 
 /// The 503 for a start over an admission cap. `Retry-After` and
@@ -1296,13 +1295,9 @@ fn transcode_busy(retry_after: Duration) -> Error {
     if seconds < 1 {
         seconds = 1;
     }
-    api::error(
-        StatusCode::SERVICE_UNAVAILABLE,
-        "transcode_busy",
-        "transcoding is at capacity",
-    )
-    .with_retry_after(seconds)
-    .with_details(serde_json::json!({ "retry_after_s": seconds }))
+    api::error(api::ErrorCode::TranscodeBusy, "transcoding is at capacity")
+        .with_retry_after(seconds)
+        .with_details(serde_json::json!({ "retry_after_s": seconds }))
 }
 
 /// Go's `path.Dir`.

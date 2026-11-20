@@ -182,11 +182,11 @@ impl Handler {
         let values = Query::parse(request.uri().query().unwrap_or_default())?;
         let q = values.get("q").unwrap_or_default().trim().to_string();
         if q.is_empty() {
-            return Err(api::bad_request("invalid_query", "q is required").into());
+            return Err(api::bad_request(api::ErrorCode::InvalidQuery, "q is required").into());
         }
         if q.chars().count() > MAX_QUERY_LEN {
             return Err(api::bad_request(
-                "invalid_query",
+                api::ErrorCode::InvalidQuery,
                 format!("q must be at most {MAX_QUERY_LEN} characters"),
             )
             .into());
@@ -198,7 +198,7 @@ impl Handler {
                     Ok(n) if (1..=MAX_LIMIT).contains(&n) => limit = n,
                     _ => {
                         return Err(api::bad_request(
-                            "invalid_limit",
+                            api::ErrorCode::InvalidLimit,
                             format!("limit must be between 1 and {MAX_LIMIT}"),
                         )
                         .into())

@@ -224,8 +224,11 @@ impl Service {
 
         if patch.is_empty() {
             return Err(Failure::Api(
-                api::bad_request("invalid_setting", "at least one setting is required")
-                    .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
+                api::bad_request(
+                    api::ErrorCode::InvalidSetting,
+                    "at least one setting is required",
+                )
+                .with_details(serde_json::json!({ "keys": Vec::<String>::new() })),
             ));
         }
 
@@ -240,7 +243,7 @@ impl Service {
             if patch.contains_key(&setting.key) && *key != setting.key {
                 return Err(Failure::Api(
                     api::bad_request(
-                        "invalid_setting",
+                        api::ErrorCode::InvalidSetting,
                         format!("{key} and {} name the same setting", setting.key),
                     )
                     .with_details(serde_json::json!({ "key": key })),
@@ -398,7 +401,7 @@ impl Service {
 fn not_writable(key: &str) -> Failure {
     Failure::Api(
         api::bad_request(
-            "invalid_setting",
+            api::ErrorCode::InvalidSetting,
             format!("{key} is not a writable setting"),
         )
         .with_details(serde_json::json!({ "key": key })),
@@ -459,7 +462,7 @@ fn parse_change(setting: &Setting, raw: &RawValue) -> Result<Change, Failure> {
 }
 
 fn invalid_value(key: &str, reason: &str) -> api::Error {
-    api::bad_request("invalid_value", format!("{key}: {reason}"))
+    api::bad_request(api::ErrorCode::InvalidValue, format!("{key}: {reason}"))
         .with_details(serde_json::json!({ "key": key, "reason": reason }))
 }
 

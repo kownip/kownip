@@ -51,7 +51,7 @@ pub fn parse_query(values: &Query) -> Result<StepQuery, Failure> {
                 Ok(d) if steps().contains(&d) => step = d,
                 _ => {
                     return Err(Failure::Api(api::bad_request(
-                        "invalid_step",
+                        api::ErrorCode::InvalidStep,
                         "step must be one of 10s, 30s, 1m, 5m",
                     )))
                 }
@@ -66,7 +66,7 @@ pub fn parse_query(values: &Query) -> Result<StepQuery, Failure> {
                 Ok(d) if d.0 > 0 => window = d,
                 _ => {
                     return Err(Failure::Api(api::bad_request(
-                        "invalid_window",
+                        api::ErrorCode::InvalidWindow,
                         "window must be a positive duration such as 1h",
                     )))
                 }

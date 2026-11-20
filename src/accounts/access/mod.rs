@@ -27,9 +27,15 @@ pub struct Role {
 /// An access error.
 #[derive(Debug, Error)]
 pub enum Error {
-    /// A role, user or library that does not exist.
-    #[error("access: not found")]
-    NotFound,
+    /// A role, user or library that does not exist: `resource` is `role`,
+    /// `user` or `library`.
+    #[error("access: {resource} {id:?} not found")]
+    NotFound {
+        /// The kind of the missing row.
+        resource: &'static str,
+        /// Its id.
+        id: String,
+    },
     /// A role name another role uses.
     #[error("access: role name taken")]
     NameTaken,
@@ -137,7 +143,7 @@ impl Store {
             Ok(n) => n,
         };
         if n == 0 {
-            return Err(Error::NotFound);
+            return Err(not_found("roles", id));
         }
         let row = self
             .db
@@ -158,7 +164,7 @@ impl Store {
             )
             .await?;
         if n == 0 {
-            return Err(Error::NotFound);
+            return Err(not_found("roles", id));
         }
         for statement in [
             "DELETE FROM user_roles WHERE role_id = ?",
@@ -192,7 +198,7 @@ impl Store {
             .await?;
         match row {
             Some(_) => Ok(()),
-            None => Err(Error::NotFound),
+            None => Err(not_found(table, id)),
         }
     }
 
@@ -418,13 +424,27 @@ async fn column_on(db: &mut db::DbRef<'_>, query: &str, args: Vec<String>) -> Re
     Ok(out)
 }
 
+/// [`Error::NotFound`] for row `id` of `table`.
+fn not_found(table: &str, id: &str) -> Error {
+    let resource = match table {
+        "users" => "user",
+        "roles" => "role",
+        "libraries" => "library",
+        _ => "row",
+    };
+    Error::NotFound {
+        resource,
+        id: id.to_string(),
+    }
+}
+
 /// Returns [`Error::NotFound`] unless every id exists in `table`.
 async fn require_all(tx: &mut db::Tx, table: &str, ids: &[String]) -> Result<()> {
     for id in ids {
         let query = format!("SELECT 1 FROM {table} WHERE id = ?");
         let row = tx.fetch_optional(tx.query(&query).bind(id.clone())).await?;
         if row.is_none() {
-            return Err(Error::NotFound);
+            return Err(not_found(table, id));
         }
     }
     Ok(())
