@@ -946,6 +946,9 @@ fn buffering_outside_play_or_normal_is_ignored() {
     assert!(sim.buffering("c").is_empty());
     sim.event(Event::Disconnect { member: "b".into() });
     assert!(sim.buffering("b").is_empty());
+    // c's join prompt is the only wake left; let it expire.
+    sim.advance(JOIN_PROMPT);
+    sim.event(Event::Tick);
     assert_eq!(sim.room.next_wake(), None);
 }
 
@@ -1342,4 +1345,175 @@ fn the_last_own_access_member_leaving_ends_the_room() {
     assert!(sim.play("p").is_empty());
     assert!(sim.event(Event::Tick).is_empty());
     assert_eq!(sim.room.next_wake(), None);
+}
+
+// ---- late joiners ----
+
+fn last_prompt(outs: &[Out]) -> Option<Vec<MemberId>> {
+    outs.iter().rev().find_map(|o| match o {
+        Out::JoinPrompt { members } => Some(members.clone()),
+        _ => None,
+    })
+}
+
+fn has_error(outs: &[Out], code: &str) -> bool {
+    outs.iter()
+        .any(|o| matches!(o, Out::Error { code: c, .. } if *c == code))
+}
+
+impl Sim {
+    fn in_sync(&mut self, member: &str, offset: i64) -> Vec<Out> {
+        let at = self.now;
+        let position_ms = self.room.position_at(at) + offset;
+        self.cmd(member, Command::InSync { position_ms, at })
+    }
+
+    fn gate_of(&self, member: &str) -> Gate {
+        self.room.member(member).unwrap().gate
+    }
+}
+
+#[test]
+fn a_late_joiner_gets_the_prompt_and_the_room_does_not_change() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let rev = sim.rev();
+    let outs = sim.join("c");
+    assert_eq!(last_prompt(&outs), Some(vec!["c".to_string()]));
+    assert_eq!(states(&outs), 0);
+    assert_eq!(sim.rev(), rev);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+}
+
+#[test]
+fn in_sync_within_tolerance_makes_the_joiner_normal_and_withdraws_the_prompt() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    sim.advance(1_000);
+    let outs = sim.in_sync("c", 400);
+    assert_eq!(sim.gate_of("c"), Gate::Normal);
+    assert!(outs.iter().any(|o| matches!(o, Out::Members(_))));
+    assert_eq!(last_prompt(&outs), Some(Vec::new()));
+}
+
+#[test]
+fn in_sync_off_by_600_ms_is_resynced() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    let outs = sim.in_sync("c", 600);
+    assert_eq!(sim.gate_of("c"), Gate::Joining);
+    assert!(outs
+        .iter()
+        .any(|o| matches!(o, Out::Resync { member } if member == "c")));
+}
+
+#[test]
+fn a_short_reconnect_gets_no_prompt_and_a_long_one_does() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.drop_member("b");
+    sim.advance(10_000);
+    let outs = sim.join("b");
+    assert_eq!(last_prompt(&outs), None);
+    assert_eq!(sim.gate_of("b"), Gate::Joining);
+
+    sim.in_sync("b", 0);
+    sim.drop_member("b");
+    sim.advance(40_000);
+    let outs = sim.join("b");
+    assert_eq!(last_prompt(&outs), Some(vec!["b".to_string()]));
+}
+
+#[test]
+fn restarting_makes_a_joiner_without_a_prompt() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    let outs = sim.cmd("b", Command::Restarting);
+    assert_eq!(sim.gate_of("b"), Gate::Joining);
+    assert_eq!(last_prompt(&outs), None);
+}
+
+#[test]
+fn rejoin_gate_opens_the_prompt() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.room.members.get_mut("b").unwrap().gate = Gate::CatchUp;
+    let outs = sim.cmd("b", Command::RejoinGate);
+    assert_eq!(last_prompt(&outs), Some(vec!["b".to_string()]));
+}
+
+#[test]
+fn the_prompt_expires_after_ten_seconds() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    let wake = sim.room.next_wake().unwrap();
+    assert_eq!(wake.0, sim.now.0 + JOIN_PROMPT);
+    sim.advance(JOIN_PROMPT);
+    let outs = sim.event(Event::Tick);
+    assert_eq!(last_prompt(&outs), Some(Vec::new()));
+    assert_eq!(sim.gate_of("c"), Gate::Joining);
+}
+
+#[test]
+fn wait_for_opens_a_thirty_second_gate_with_the_joiner_in_it() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    let at = sim.room.position_at(sim.now);
+    let rev = sim.rev();
+    let outs = sim.cmd("a", Command::WaitFor { member: "c".into() });
+    let snap = sim.snap();
+    assert_eq!(
+        snap.phase,
+        Phase::Waiting {
+            resume: true,
+            deadline: Timestamp(sim.now.0 + JOIN_WAIT_TIMEOUT)
+        }
+    );
+    assert_eq!(snap.position_ms, at);
+    assert_eq!(snap.rev, rev + 1);
+    assert!(snap.waiting_on.contains(&"c".to_string()));
+    assert_eq!(last_prompt(&outs), Some(Vec::new()));
+
+    sim.ready("a");
+    sim.ready("b");
+    assert!(matches!(sim.snap().phase, Phase::Waiting { .. }));
+    sim.ready("c");
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.gate_of("c"), Gate::Normal);
+}
+
+#[test]
+fn a_joiner_not_ready_at_the_deadline_stays_joining_and_the_room_plays() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    sim.cmd("a", Command::WaitFor { member: "c".into() });
+    sim.ready("a");
+    sim.ready("b");
+    sim.advance(JOIN_WAIT_TIMEOUT);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.gate_of("c"), Gate::Joining);
+    assert!(sim.room.waited_for.is_empty());
+}
+
+#[test]
+fn resume_now_ends_the_gate_and_laggards_become_joining() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    sim.cmd("a", Command::WaitFor { member: "c".into() });
+    sim.ready("a");
+    sim.cmd("a", Command::ResumeNow);
+    assert_eq!(sim.snap().phase, Phase::Playing);
+    assert_eq!(sim.gate_of("b"), Gate::Joining);
+    assert_eq!(sim.gate_of("c"), Gate::Joining);
+    assert_eq!(sim.gate_of("a"), Gate::Normal);
+}
+
+#[test]
+fn only_a_host_may_wait_for_a_joiner_or_resume() {
+    let mut sim = Sim::playing_with(&["a", "b"]);
+    sim.join("c");
+    let outs = sim.cmd("b", Command::WaitFor { member: "c".into() });
+    assert!(has_error(&outs, "not_allowed"));
+    let outs = sim.cmd("a", Command::WaitFor { member: "b".into() });
+    assert!(has_error(&outs, "not_eligible"));
+    let outs = sim.cmd("b", Command::ResumeNow);
+    assert!(has_error(&outs, "not_allowed"));
+    assert_eq!(sim.snap().phase, Phase::Playing);
 }

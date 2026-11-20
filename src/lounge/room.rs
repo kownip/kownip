@@ -31,6 +31,12 @@ pub const REPEAT_WINDOW: i64 = 120_000;
 
 /// How long the host (or the acting host) must be away before the role moves, in ms.
 pub const HANDOFF_DELAY: i64 = 5_000;
+/// A reconnect after at least this long (ms) away shows the join prompt.
+pub const AWAY_GRACE: i64 = 30_000;
+/// How long the join prompt stays open, in ms.
+pub const JOIN_PROMPT: i64 = 10_000;
+/// The gate deadline when the host waits for a joiner, in ms.
+pub const JOIN_WAIT_TIMEOUT: i64 = 30_000;
 /// Stands for "never seen" when a host has no device in the room.
 const NEVER_SEEN: i64 = i64::MIN / 2;
 
@@ -274,6 +280,22 @@ pub enum Command {
     },
     /// The sender's user leaves the room.
     Leave,
+    /// A joining sender reports it is in sync with the playing room.
+    InSync {
+        /// The sender's position in ms.
+        position_ms: i64,
+        /// The time `position_ms` was measured at.
+        at: Timestamp,
+    },
+    /// The sender's stream restarts; it becomes a joiner without a prompt.
+    Restarting,
+    /// A host device asks the room to wait for a joiner.
+    WaitFor {
+        /// The joiner to wait for.
+        member: MemberId,
+    },
+    /// A host device ends the gate now.
+    ResumeNow,
 }
 
 /// An input to the room.
@@ -359,6 +381,11 @@ pub enum Out {
         /// Why.
         reason: &'static str,
     },
+    /// The members the host is asked to wait for; empty closes the prompt.
+    JoinPrompt {
+        /// The joiners.
+        members: Vec<MemberId>,
+    },
     /// Reject a command.
     Error {
         /// Recipient.
@@ -398,6 +425,10 @@ pub struct Room {
     last_toggle: Option<Toggle>,
     /// When the seek that created the current Waiting was applied.
     last_seek: Option<Timestamp>,
+    /// Joiners the host may wait for, with when each prompt expires.
+    pending_prompt: Vec<(MemberId, Timestamp)>,
+    /// Joiners the host chose to wait for in the current gate.
+    waited_for: Vec<MemberId>,
 }
 
 impl Member {
@@ -437,6 +468,8 @@ impl Room {
             acting_host: None,
             last_toggle: None,
             last_seek: None,
+            pending_prompt: Vec::new(),
+            waited_for: Vec::new(),
         }
     }
 
@@ -449,6 +482,7 @@ impl Room {
         }
         let before = self.snapshot();
         let before_members = self.member_views();
+        let before_prompt = self.prompt_ids();
         let mut outs = self.apply(now, event);
         if self.phase != Phase::Ended {
             self.update_acting(now);
@@ -460,6 +494,11 @@ impl Room {
         let members = self.member_views();
         if members != before_members {
             outs.push(Out::Members(members));
+        }
+        self.prune_prompts();
+        let prompt = self.prompt_ids();
+        if prompt != before_prompt {
+            outs.push(Out::JoinPrompt { members: prompt });
         }
         outs
     }
@@ -514,10 +553,15 @@ impl Room {
                         if let Some(m) = self.members.get_mut(&member) {
                             if m.gate == Gate::CatchUp {
                                 m.gate = Gate::Joining;
+                                self.add_prompt(now, &member);
                             }
                         }
                         Vec::new()
                     }
+                    Command::InSync { position_ms, at } => self.in_sync(&member, position_ms, at),
+                    Command::Restarting => self.restarting(now, &member),
+                    Command::WaitFor { member: target } => self.wait_for(now, &member, &target),
+                    Command::ResumeNow => self.resume_now(now, &member),
                 }
             }
             Event::Tick => self.tick(now),
@@ -574,7 +618,12 @@ impl Room {
         } else {
             None
         };
-        [gate, stall, self.handoff_wake()]
+        let prompt = self
+            .pending_prompt
+            .iter()
+            .map(|(_, at)| *at)
+            .min_by_key(|t| t.0);
+        [gate, stall, prompt, self.handoff_wake()]
             .into_iter()
             .flatten()
             .min_by_key(|t| t.0)
@@ -695,9 +744,48 @@ impl Room {
     }
 
     fn gate_members(&self) -> impl Iterator<Item = &Member> {
-        self.members
-            .values()
-            .filter(|m| m.conn == Conn::Connected && m.gate == Gate::Normal)
+        self.members.values().filter(|m| {
+            m.conn == Conn::Connected
+                && (m.gate == Gate::Normal
+                    || (m.gate == Gate::Joining && self.waited_for.contains(&m.id)))
+        })
+    }
+
+    /// Moves every gate member that is Normal and not ready to `to`.
+    fn demote_laggards(&mut self, to: Gate) {
+        let rev = self.rev;
+        let ids: Vec<MemberId> = self
+            .gate_members()
+            .filter(|m| m.gate == Gate::Normal && m.ready_rev != Some(rev))
+            .map(|m| m.id.clone())
+            .collect();
+        for id in ids {
+            if let Some(m) = self.members.get_mut(&id) {
+                m.gate = to;
+            }
+        }
+    }
+
+    fn prompt_ids(&self) -> Vec<MemberId> {
+        self.pending_prompt
+            .iter()
+            .map(|(id, _)| id.clone())
+            .collect()
+    }
+
+    /// Drops prompt entries whose member left or is no longer Joining.
+    fn prune_prompts(&mut self) {
+        let members = &self.members;
+        self.pending_prompt
+            .retain(|(id, _)| members.get(id).is_some_and(|m| m.gate == Gate::Joining));
+    }
+
+    /// Opens the join prompt for a joiner while the room plays.
+    fn add_prompt(&mut self, now: Timestamp, id: &str) {
+        if self.phase == Phase::Playing && !self.pending_prompt.iter().any(|(p, _)| p == id) {
+            self.pending_prompt
+                .push((id.to_string(), Timestamp(now.0 + JOIN_PROMPT)));
+        }
     }
 
     fn gate_satisfied(&self) -> bool {
@@ -742,6 +830,7 @@ impl Room {
             self.anchor = now;
         }
         self.last_seek = None;
+        self.waited_for.clear();
         self.bump(true);
     }
 
@@ -798,8 +887,11 @@ impl Room {
         caps: Caps,
         own_access: bool,
     ) -> Vec<Out> {
-        match self.members.get_mut(&id) {
+        let key = id.clone();
+        let prompt = match self.members.get_mut(&id) {
             Some(m) => {
+                let long_away =
+                    matches!(m.conn, Conn::Away { since } if now.0 - since.0 >= AWAY_GRACE);
                 m.conn = Conn::Connected;
                 m.gate = Gate::Joining;
                 m.ready_rev = None;
@@ -807,6 +899,7 @@ impl Room {
                 m.caps = caps;
                 m.own_access = own_access;
                 m.stalled_since = None;
+                long_away
             }
             None => {
                 self.members.insert(
@@ -827,7 +920,11 @@ impl Room {
                         long_stalls: Vec::new(),
                     },
                 );
+                true
             }
+        };
+        if prompt {
+            self.add_prompt(now, &key);
         }
         Vec::new()
     }
@@ -1014,6 +1111,7 @@ impl Room {
     }
 
     fn tick(&mut self, now: Timestamp) -> Vec<Out> {
+        self.pending_prompt.retain(|(_, at)| now < *at);
         self.tick_stalls(now);
         self.tick_gate(now)
     }
@@ -1025,13 +1123,79 @@ impl Room {
         if now < deadline {
             return Vec::new();
         }
-        let rev = self.rev;
-        for m in self.members.values_mut() {
-            if m.conn == Conn::Connected && m.gate == Gate::Normal && m.ready_rev != Some(rev) {
-                m.gate = Gate::CatchUp;
-            }
-        }
+        self.demote_laggards(Gate::CatchUp);
         self.pass_gate(now);
+        Vec::new()
+    }
+
+    fn in_sync(&mut self, id: &str, position_ms: i64, at: Timestamp) -> Vec<Out> {
+        if self.phase != Phase::Playing {
+            return Vec::new();
+        }
+        let expected = self.position_at(at);
+        let Some(m) = self.members.get_mut(id) else {
+            return Vec::new();
+        };
+        if m.gate != Gate::Joining {
+            return Vec::new();
+        }
+        if (position_ms - expected).abs() <= READY_TOLERANCE_MS {
+            m.gate = Gate::Normal;
+            Vec::new()
+        } else {
+            vec![Out::Resync {
+                member: id.to_string(),
+            }]
+        }
+    }
+
+    fn restarting(&mut self, now: Timestamp, id: &str) -> Vec<Out> {
+        if let Some(m) = self.members.get_mut(id) {
+            m.gate = Gate::Joining;
+            m.ready_rev = None;
+            m.stalled_since = None;
+        }
+        if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
+            self.pass_gate(now);
+        }
+        Vec::new()
+    }
+
+    fn wait_for(&mut self, now: Timestamp, sender: &str, target: &str) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let eligible = self.phase == Phase::Playing
+            && self.pending_prompt.iter().any(|(id, _)| id == target)
+            && self
+                .members
+                .get(target)
+                .is_some_and(|m| m.gate == Gate::Joining);
+        if !eligible {
+            return Self::error(sender, "not_eligible");
+        }
+        self.position_ms = self.position_at(now);
+        self.phase = Phase::Waiting {
+            resume: true,
+            deadline: Timestamp(now.0 + JOIN_WAIT_TIMEOUT),
+        };
+        self.anchor = now;
+        self.last_seek = None;
+        self.bump(false);
+        self.waited_for.push(target.to_string());
+        self.pending_prompt.retain(|(id, _)| id != target);
+        Vec::new()
+    }
+
+    fn resume_now(&mut self, now: Timestamp, sender: &str) -> Vec<Out> {
+        if !self.is_host(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let Phase::Waiting { resume, .. } = self.phase else {
+            return Vec::new();
+        };
+        self.demote_laggards(Gate::Joining);
+        self.start_or_hold(now, resume);
         Vec::new()
     }
 
