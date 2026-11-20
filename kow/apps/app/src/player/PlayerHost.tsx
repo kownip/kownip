@@ -18,6 +18,7 @@ import { Subtitles } from './subtitles/Subtitles'
 import { ManifestSubtitles } from './subtitles/ManifestSubtitles'
 import { fraction, nextSpeed, stamp } from './time'
 import { TransportContext } from './transport'
+import { useLounge } from '../lounge/useLounge'
 import './PlayerHost.css'
 
 const IDLE_MS = 3000
@@ -251,6 +252,9 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
   const idle = useRef<number>(0)
   const cast = useCast(video)
   const make = useContext(TransportContext)
+  const lounge = useLounge()
+  const reportFailure = useRef(lounge?.reportFailure)
+  useEffect(() => { reportFailure.current = lounge?.reportFailure })
   // The transport only reads the ref when a command runs, never during render.
   // eslint-disable-next-line react-hooks/refs
   const transport = useMemo(() => make(() => video.current), [make])
@@ -406,10 +410,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
             setQuality('1080p')
             return
           }
-          setFailed({ message: code === 'probe_failed' ? 'Failed to probe this file. Try again.'
+          const message = code === 'probe_failed' ? 'Failed to probe this file. Try again.'
             : code === 'probe_timeout' ? 'Probing this file is taking too long. Try again in a moment.'
             : err instanceof ApiError && code === 'cannot_play' ? err.message
-            : "The server didn't start the stream. Check that it is reachable." })
+            : "The server didn't start the stream. Check that it is reachable."
+          setFailed({ message })
+          reportFailure.current?.(message)
           return
         }
         setQuality(was.quality)
@@ -424,12 +430,12 @@ function Player({ session, full, onMinimize, onStop, onExpand, onLoading }: Play
 
   const save = useCallback(() => {
     const el = video.current
-    if (!el || demo || !el.duration || !el.currentTime) return
+    if (!el || demo || lounge?.passOnly || !el.duration || !el.currentTime) return
     void saveProgress(session.id, Math.round(el.currentTime * 1000), Math.round(el.duration * 1000)).then(() => {
       void queryClient.invalidateQueries({ queryKey: ['progress', session.id] })
       void queryClient.invalidateQueries({ queryKey: ['series-progress'] })
     }).catch(() => {})
-  }, [session.id, demo, queryClient])
+  }, [session.id, demo, queryClient, lounge?.passOnly])
 
   // Save while it plays, and drop the stream when this unmounts: a removed <video> can keep fetching until it is collected.
   useEffect(() => {

@@ -1,0 +1,31 @@
+import { createContext, useContext } from 'react'
+import type { ClientMsg, Member, Room, ServerMsg } from './protocol'
+
+type SharePrompt = Extract<ServerMsg, { t: 'share_prompt' }>
+
+export interface Lounge {
+  room: Room | null
+  members: Member[]
+  memberId: number | null
+  /** How far this member is off the room, in ms (positive: behind). Null when no prompt is open. */
+  drift: number | null
+  joinPrompt: Member[] | null
+  sharePrompt: SharePrompt | null
+  /** Set when the room ended or removed this member. */
+  closed: { kind: 'removed' | 'ended'; reason: string } | null
+  mutedFallback: boolean
+  cannotSync: boolean
+  passOnly: boolean
+  send(msg: ClientMsg): void
+  answerPrompt(a: 'sync' | 'stay'): void
+  dismissJoinPrompt(): void
+  dismissSharePrompt(): void
+  /** Call inside a tap: retries play and unmutes. */
+  userGesture(): void
+  reportFailure(reason: string): void
+}
+
+export const LoungeContext = createContext<Lounge | null>(null)
+
+/** The room this page is in, or null in solo playback. */
+export const useLounge = (): Lounge | null => useContext(LoungeContext)

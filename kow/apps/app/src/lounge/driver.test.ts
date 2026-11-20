@@ -1,0 +1,317 @@
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest'
+import { Clock } from './clock'
+import { Driver, type DriverSocket } from './driver'
+import { createLoungeTransport } from './loungeTransport'
+import type { ClientMsg, Member, Room } from './protocol'
+
+class FakeVideo extends EventTarget {
+  paused = true
+  currentTime = 0
+  duration = 600
+  readyState = 4
+  seeking = false
+  muted = false
+  error: { code: number; message: string } | null = null
+  buffered = { length: 1, start: () => 0, end: () => 600 }
+  playRejects: ('NotAllowedError' | 'ok')[] = []
+  playCalls: number[] = []
+  pause = vi.fn(() => { this.paused = true; this.dispatchEvent(new Event('pause')) })
+  play = vi.fn((): Promise<void> => {
+    this.playCalls.push(Date.now())
+    if (this.playRejects.shift() === 'NotAllowedError') return Promise.reject(new DOMException('', 'NotAllowedError'))
+    this.paused = false
+    this.dispatchEvent(new Event('play'))
+    this.dispatchEvent(new Event('playing'))
+    return Promise.resolve()
+  })
+}
+
+class FakeSocket implements DriverSocket {
+  sent: ClientMsg[] = []
+  resets = 0
+  send(m: ClientMsg) { this.sent.push(m); return true }
+  resetClock() { this.resets++ }
+  of(t: string) { return this.sent.filter((m) => m.t === t) }
+}
+
+const settings = { name: 'r', control: 'everyone', stall_policy: 'pause_once', auto_next: false, access: 'open', max_members: 8, gate_timeout_ms: 1000 } as const
+const room = (o: Partial<Room> = {}): Room => ({
+  rev: 3, name: 'r', item_id: 1, file_id: 1, phase: 'paused', position_ms: 10_000, anchor: 0,
+  settings: { ...settings }, host: 7, waiting_on: [], ...o,
+})
+const member = (o: Partial<Member> = {}): Member => ({ id: 1, user_id: 7, name: 'a', connected: true, gate: 'normal', stalled: false, own_access: true, ...o })
+
+let vid: FakeVideo, sock: FakeSocket, clock: Clock, driver: Driver
+
+const readyClock = () => {
+  const c = new Clock(() => Date.now())
+  for (let i = 0; i < 5; i++) c.sample(1000, 1010, 1010, 1020) // offset 0
+  return c
+}
+const setup = (members: Member[] = [member()]) => {
+  vid = new FakeVideo()
+  sock = new FakeSocket()
+  clock = readyClock()
+  driver = new Driver(sock, clock)
+  driver.attach(() => vid as unknown as HTMLVideoElement)
+  driver.handle({ t: 'members', members })
+}
+const welcome = (r: Room) => driver.handle({ t: 'welcome', member_id: 1, server_now: Date.now(), room: r })
+const state = (r: Room) => driver.handle({ t: 'state', room: r })
+
+beforeEach(() => {
+  vi.useFakeTimers()
+  vi.setSystemTime(1_000_000)
+  vi.stubGlobal('requestAnimationFrame', (cb: () => void) => setTimeout(cb, 16) as unknown as number)
+  vi.stubGlobal('cancelAnimationFrame', (id: number) => clearTimeout(id))
+})
+afterEach(() => {
+  driver?.dispose()
+  vi.useRealTimers()
+  vi.unstubAllGlobals()
+})
+
+describe('Driver effects', () => {
+  it('pauses and seeks to the room position, and does not send the pause as a command', () => {
+    setup()
+    vid.paused = false
+    vid.currentTime = 50
+    welcome(room())
+    expect(vid.pause).toHaveBeenCalled()
+    expect(vid.currentTime).toBe(10)
+    expect(driver.expected('pause')).toBe(true)
+    expect(sock.of('pause')).toHaveLength(0)
+    expect(sock.of('play')).toHaveLength(0)
+    expect(sock.of('seek')).toHaveLength(0)
+  })
+
+  it('sends ready once the player has settled', () => {
+    setup()
+    vid.currentTime = 10
+    welcome(room())
+    expect(sock.of('ready')).toEqual([{ t: 'ready', rev: 3, position_ms: 10_000 }])
+  })
+
+  it('does not step before the clock is ready', () => {
+    setup()
+    driver.dispose()
+    vid = new FakeVideo()
+    driver = new Driver(sock, new Clock(() => Date.now()))
+    driver.attach(() => vid as unknown as HTMLVideoElement)
+    vid.currentTime = 50
+    welcome(room())
+    expect(vid.currentTime).toBe(50)
+  })
+
+  it('calls play within 20 ms of the start instant minus the play delay', () => {
+    setup()
+    vid.currentTime = 10
+    const anchor = Date.now() + 2000
+    welcome(room({ phase: 'playing', anchor }))
+    expect(vid.play).not.toHaveBeenCalled()
+    vi.advanceTimersByTime(2100)
+    expect(vid.playCalls).toHaveLength(1)
+    const target = anchor - driver.playDelayMs
+    expect(vid.playCalls[0]! - target).toBeGreaterThanOrEqual(0)
+    expect(vid.playCalls[0]! - target).toBeLessThanOrEqual(20)
+  })
+
+  it('cancels a scheduled play when it pauses', () => {
+    setup()
+    vid.currentTime = 10
+    welcome(room({ phase: 'playing', anchor: Date.now() + 2000 }))
+    state(room({ rev: 4, phase: 'paused' }))
+    vi.advanceTimersByTime(3000)
+    expect(vid.play).not.toHaveBeenCalled()
+  })
+
+  it('sends the drift prompt to the listener and takes the answer', () => {
+    setup()
+    const onPrompt = vi.fn()
+    driver.listeners.onPrompt = onPrompt
+    vid.paused = false
+    vid.currentTime = 100
+    const anchor = Date.now()
+    welcome(room({ phase: 'playing', position_ms: 100_000 + 9000, anchor, rev: 9 }))
+    vi.advanceTimersByTime(3600)
+    expect(onPrompt).toHaveBeenCalledWith(expect.any(Number))
+    driver.answerPrompt('stay')
+    expect(onPrompt).toHaveBeenLastCalledWith(null)
+  })
+
+  it('resets the clock when the tab becomes visible', () => {
+    setup()
+    document.dispatchEvent(new Event('visibilitychange'))
+    expect(sock.resets).toBe(1)
+    window.dispatchEvent(new Event('pageshow'))
+    expect(sock.resets).toBe(2)
+  })
+})
+
+describe('Driver autoplay', () => {
+  it('falls back to muted play and tells the listener', async () => {
+    setup()
+    const onMuted = vi.fn()
+    driver.listeners.onMutedFallback = onMuted
+    vid.playRejects = ['NotAllowedError', 'ok']
+    await driver.startPlay()
+    expect(vid.muted).toBe(true)
+    expect(onMuted).toHaveBeenCalled()
+    expect(driver.mutedFallback).toBe(true)
+  })
+
+  it('reports cannot-sync, holds ready, and retries inside a gesture', async () => {
+    setup()
+    const onCannot = vi.fn()
+    driver.listeners.onCannotSync = onCannot
+    vid.playRejects = ['NotAllowedError', 'NotAllowedError']
+    await driver.startPlay()
+    expect(onCannot).toHaveBeenCalled()
+    vid.currentTime = 10
+    vid.paused = true
+    welcome(room())
+    expect(sock.of('ready')).toHaveLength(0)
+    await driver.userGesture() // room is paused: plays, then pauses
+    expect(driver.cannotSync).toBe(false)
+    expect(vid.pause).toHaveBeenCalled()
+    vi.advanceTimersByTime(600)
+    expect(sock.of('ready')).toHaveLength(1)
+  })
+})
+
+describe('Driver stalls and failures', () => {
+  const playing = () => {
+    setup()
+    vid.paused = false
+    vid.currentTime = 100
+    vid.dispatchEvent(new Event('loadeddata'))
+    welcome(room({ phase: 'playing', position_ms: 100_000, anchor: Date.now() }))
+  }
+
+  it('sends buffering after 500 ms and buffered on recovery', () => {
+    playing()
+    vid.readyState = 1
+    vid.dispatchEvent(new Event('waiting'))
+    vi.advanceTimersByTime(499)
+    expect(sock.of('buffering')).toHaveLength(0)
+    vi.advanceTimersByTime(3)
+    expect(sock.of('buffering')).toHaveLength(1)
+    vid.readyState = 4
+    vid.dispatchEvent(new Event('canplay'))
+    vi.advanceTimersByTime(600)
+    expect(sock.of('buffered')).toHaveLength(1)
+  })
+
+  it('ignores a short wait', () => {
+    playing()
+    vid.readyState = 1
+    vid.dispatchEvent(new Event('waiting'))
+    vi.advanceTimersByTime(300)
+    vid.readyState = 4
+    vid.dispatchEvent(new Event('playing'))
+    vi.advanceTimersByTime(2000)
+    expect(sock.of('buffering')).toHaveLength(0)
+    expect(sock.of('buffered')).toHaveLength(0)
+  })
+
+  it('sends restarting once when the stream reloads after the first load', () => {
+    setup()
+    vid.dispatchEvent(new Event('loadstart'))
+    expect(sock.of('restarting')).toHaveLength(0)
+    vid.dispatchEvent(new Event('loadeddata'))
+    vid.dispatchEvent(new Event('emptied'))
+    vid.dispatchEvent(new Event('loadstart'))
+    expect(sock.of('restarting')).toHaveLength(1)
+  })
+
+  it('sends cant_play on an element error and on reportFailure', () => {
+    setup()
+    vid.error = { code: 4, message: '' }
+    vid.dispatchEvent(new Event('error'))
+    expect(sock.of('cant_play')).toHaveLength(1)
+    driver.reportFailure('nope')
+    expect(sock.of('cant_play')[1]).toEqual({ t: 'cant_play', reason: 'nope' })
+  })
+
+  it('reports every 5 s while playing', () => {
+    playing()
+    vi.advanceTimersByTime(5000)
+    expect(sock.of('report')).toHaveLength(1)
+    vi.advanceTimersByTime(5000)
+    expect(sock.of('report')).toHaveLength(2)
+    vid.paused = true
+    vi.advanceTimersByTime(5000)
+    expect(sock.of('report')).toHaveLength(2)
+  })
+
+  it('averages seek times per stream kind', () => {
+    setup()
+    expect(driver.seekEstimateMs).toBe(3000)
+    driver.setStreamKind('transcode')
+    expect(driver.seekEstimateMs).toBe(8000)
+  })
+})
+
+describe('lounge transport', () => {
+  const make = (members?: Member[]) => {
+    setup(members)
+    return createLoungeTransport(driver)(() => vid as unknown as HTMLVideoElement)
+  }
+
+  it('user play sends play with seen_rev and plays locally', async () => {
+    const t = make()
+    welcome(room())
+    await t.play('user')
+    expect(sock.of('play')).toEqual([{ t: 'play', seen_rev: 3 }])
+    expect(vid.play).toHaveBeenCalled()
+  })
+
+  it('user pause, seek and skip send and apply', () => {
+    const t = make()
+    welcome(room({ phase: 'playing', anchor: Date.now() - 1 }))
+    vid.paused = false
+    vid.currentTime = 10
+    t.pause('user')
+    expect(sock.of('pause')).toEqual([{ t: 'pause', seen_rev: 3 }])
+    expect(vid.pause).toHaveBeenCalled()
+    t.seek(30, 'user')
+    expect(sock.of('seek')).toEqual([{ t: 'seek', position_ms: 30_000 }])
+    expect(vid.currentTime).toBe(30)
+    expect(t.skip(10, 'user')).toBe(40)
+    vid.currentTime = 595
+    expect(t.skip(10, 'user')).toBe(600)
+    expect(sock.of('seek')).toHaveLength(3)
+  })
+
+  it('auto calls do nothing', async () => {
+    const t = make()
+    welcome(room())
+    const calls = vid.play.mock.calls.length
+    await expect(t.play('auto')).resolves.toBeUndefined()
+    t.pause('auto')
+    t.seek(5, 'auto')
+    expect(sock.sent.filter((m) => ['play', 'pause', 'seek'].includes(m.t))).toHaveLength(0)
+    expect(vid.play.mock.calls.length).toBe(calls)
+    expect(vid.currentTime).not.toBe(5)
+  })
+
+  it('host-only control blocks a member who is not the host', async () => {
+    const t = make([member({ id: 1, user_id: 8 })])
+    welcome(room({ settings: { ...settings, control: 'host' } }))
+    await t.play('user')
+    t.pause('user')
+    t.seek(5, 'user')
+    expect(sock.sent.filter((m) => ['play', 'pause', 'seek'].includes(m.t))).toHaveLength(0)
+    expect(vid.play).not.toHaveBeenCalled()
+  })
+
+  it('host-only control allows the host and the acting host', async () => {
+    const t = make([member({ id: 1, user_id: 7 })])
+    welcome(room({ settings: { ...settings, control: 'host' } }))
+    await t.play('user')
+    expect(sock.of('play')).toHaveLength(1)
+    state(room({ rev: 4, host: 99, acting_host: 1, settings: { ...settings, control: 'host' } }))
+    t.pause('user')
+    expect(sock.of('pause')).toHaveLength(1)
+  })
+})
