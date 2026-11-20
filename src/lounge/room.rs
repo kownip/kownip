@@ -29,6 +29,11 @@ pub const REPEAT_STALLS: usize = 3;
 /// The window for `REPEAT_STALLS`, in ms.
 pub const REPEAT_WINDOW: i64 = 120_000;
 
+/// How long the host (or the acting host) must be away before the role moves, in ms.
+pub const HANDOFF_DELAY: i64 = 5_000;
+/// Stands for "never seen" when a host has no device in the room.
+const NEVER_SEEN: i64 = i64::MIN / 2;
+
 /// Who may send play, pause and seek.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
 pub enum Control {
@@ -252,6 +257,23 @@ pub enum Command {
     },
     /// The sender leaves CatchUp and catches up again.
     RejoinGate,
+    /// The acting host gives the acting role to another member.
+    TransferActing {
+        /// The new acting host.
+        member: MemberId,
+    },
+    /// A host device makes another user the host for good.
+    Transfer {
+        /// A device of the new host.
+        member: MemberId,
+    },
+    /// Removes every device of the target's user.
+    Kick {
+        /// A device of the user to remove.
+        member: MemberId,
+    },
+    /// The sender's user leaves the room.
+    Leave,
 }
 
 /// An input to the room.
@@ -331,6 +353,11 @@ pub enum Out {
     Resync {
         /// Recipient.
         member: MemberId,
+    },
+    /// The room ended; no further events apply.
+    Ended {
+        /// Why.
+        reason: &'static str,
     },
     /// Reject a command.
     Error {
@@ -417,9 +444,15 @@ impl Room {
     /// `State` when the snapshot changed, then `Members` when the member
     /// list changed.
     pub fn handle(&mut self, now: Timestamp, event: Event) -> Vec<Out> {
+        if self.phase == Phase::Ended {
+            return Vec::new();
+        }
         let before = self.snapshot();
         let before_members = self.member_views();
         let mut outs = self.apply(now, event);
+        if self.phase != Phase::Ended {
+            self.update_acting(now);
+        }
         let after = self.snapshot();
         if after != before {
             outs.push(Out::State(after));
@@ -471,6 +504,12 @@ impl Room {
                         }
                         Vec::new()
                     }
+                    Command::TransferActing { member: target } => {
+                        self.transfer_acting(&member, &target)
+                    }
+                    Command::Transfer { member: target } => self.transfer(&member, &target),
+                    Command::Kick { member: target } => self.kick(now, &member, &target),
+                    Command::Leave => self.leave(now, &member),
                     Command::RejoinGate => {
                         if let Some(m) = self.members.get_mut(&member) {
                             if m.gate == Gate::CatchUp {
@@ -535,7 +574,10 @@ impl Room {
         } else {
             None
         };
-        [gate, stall].into_iter().flatten().min_by_key(|t| t.0)
+        [gate, stall, self.handoff_wake()]
+            .into_iter()
+            .flatten()
+            .min_by_key(|t| t.0)
     }
 
     /// The members, by join order.
@@ -561,6 +603,96 @@ impl Room {
     }
 
     // ---- helpers ----
+
+    fn qualifies(&self, m: &Member) -> bool {
+        m.conn == Conn::Connected && m.own_access && m.user_id != self.host
+    }
+
+    fn first_qualifying(&self) -> Option<MemberId> {
+        self.members
+            .values()
+            .filter(|m| self.qualifies(m))
+            .min_by(|a, b| (a.joined_at.0, &a.id).cmp(&(b.joined_at.0, &b.id)))
+            .map(|m| m.id.clone())
+    }
+
+    /// `None` while any device of the host is connected; otherwise when the
+    /// host was last seen.
+    fn host_gone_since(&self) -> Option<i64> {
+        let mut latest = NEVER_SEEN;
+        for m in self.members.values().filter(|m| m.user_id == self.host) {
+            match m.conn {
+                Conn::Connected => return None,
+                Conn::Away { since } => latest = latest.max(since.0),
+            }
+        }
+        Some(latest)
+    }
+
+    fn handoff_wake(&self) -> Option<Timestamp> {
+        let gone = self.host_gone_since()?;
+        match &self.acting_host {
+            None => self
+                .first_qualifying()
+                .map(|_| Timestamp(gone + HANDOFF_DELAY)),
+            Some(id) => match self.members.get(id).map(|m| m.conn) {
+                Some(Conn::Away { since }) => Some(Timestamp(since.0 + HANDOFF_DELAY)),
+                _ => None,
+            },
+        }
+    }
+
+    /// Moves or clears the acting host with the host's presence.
+    fn update_acting(&mut self, now: Timestamp) {
+        let Some(gone) = self.host_gone_since() else {
+            if self.acting_host.take().is_some() {
+                self.bump(true);
+            }
+            return;
+        };
+        let next = match &self.acting_host {
+            None if now.0 - gone >= HANDOFF_DELAY => self.first_qualifying(),
+            None => return,
+            Some(id) => match self.members.get(id).map(|m| m.conn) {
+                Some(Conn::Connected) => return,
+                Some(Conn::Away { since }) if now.0 - since.0 < HANDOFF_DELAY => return,
+                _ => self.first_qualifying(),
+            },
+        };
+        if next != self.acting_host {
+            self.acting_host = next;
+            self.bump(true);
+        }
+    }
+
+    fn is_host_user(&self, member: &str) -> bool {
+        self.members
+            .get(member)
+            .is_some_and(|m| m.user_id == self.host)
+    }
+
+    fn error(member: &str, code: &'static str) -> Vec<Out> {
+        vec![Out::Error {
+            member: member.to_string(),
+            code,
+        }]
+    }
+
+    /// Removes every member of `user`; clears the acting role if it was theirs.
+    fn remove_user(&mut self, now: Timestamp, user: &str) {
+        self.members.retain(|_, m| m.user_id != user);
+        if self
+            .acting_host
+            .as_ref()
+            .is_some_and(|a| !self.members.contains_key(a))
+        {
+            self.acting_host = None;
+            self.bump(true);
+        }
+        if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
+            self.pass_gate(now);
+        }
+    }
 
     fn gate_members(&self) -> impl Iterator<Item = &Member> {
         self.members
@@ -735,6 +867,100 @@ impl Room {
             self.pass_gate(now);
         }
         Vec::new()
+    }
+
+    fn transfer_acting(&mut self, sender: &str, target: &str) -> Vec<Out> {
+        if self.acting_host.as_deref() != Some(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        if !self.members.get(target).is_some_and(|m| self.qualifies(m)) {
+            return Self::error(sender, "not_eligible");
+        }
+        if self.acting_host.as_deref() != Some(target) {
+            self.acting_host = Some(target.to_string());
+            self.bump(true);
+        }
+        Vec::new()
+    }
+
+    fn transfer(&mut self, sender: &str, target: &str) -> Vec<Out> {
+        if !self.is_host_user(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let Some(user) = self
+            .members
+            .get(target)
+            .filter(|m| m.own_access && m.user_id != self.host)
+            .map(|m| m.user_id.clone())
+        else {
+            return Self::error(sender, "not_eligible");
+        };
+        self.host = user;
+        self.acting_host = None;
+        self.bump(true);
+        Vec::new()
+    }
+
+    fn kick(&mut self, now: Timestamp, sender: &str, target: &str) -> Vec<Out> {
+        let host_device = self.is_host_user(sender);
+        if !host_device && self.acting_host.as_deref() != Some(sender) {
+            return Self::error(sender, "not_allowed");
+        }
+        let Some(user) = self.members.get(target).map(|m| m.user_id.clone()) else {
+            return Self::error(sender, "not_eligible");
+        };
+        let sender_user = self.members.get(sender).map(|m| m.user_id.as_str());
+        if sender_user == Some(user.as_str()) || (user == self.host && !host_device) {
+            return Self::error(sender, "not_allowed");
+        }
+        self.remove_user(now, &user);
+        Vec::new()
+    }
+
+    fn leave(&mut self, now: Timestamp, sender: &str) -> Vec<Out> {
+        let Some(user) = self.members.get(sender).map(|m| m.user_id.clone()) else {
+            return Vec::new();
+        };
+        if user != self.host {
+            self.remove_user(now, &user);
+            return Vec::new();
+        }
+        let successor = self
+            .acting_host
+            .as_ref()
+            .and_then(|a| self.members.get(a))
+            .map(|m| m.user_id.clone())
+            .or_else(|| self.earliest_owner(true))
+            .or_else(|| self.earliest_owner(false));
+        self.members.retain(|_, m| m.user_id != user);
+        self.acting_host = None;
+        match successor {
+            Some(next) => {
+                self.host = next;
+                self.bump(true);
+                if matches!(self.phase, Phase::Waiting { .. }) && self.gate_satisfied() {
+                    self.pass_gate(now);
+                }
+                Vec::new()
+            }
+            None => {
+                self.phase = Phase::Ended;
+                self.bump(false);
+                vec![Out::Ended { reason: "no_host" }]
+            }
+        }
+    }
+
+    /// The user of the earliest-joined member with own access, optionally
+    /// only among connected members. Call after the leaver is removed from
+    /// consideration by `user != host`.
+    fn earliest_owner(&self, connected_only: bool) -> Option<UserId> {
+        self.members
+            .values()
+            .filter(|m| m.own_access && m.user_id != self.host)
+            .filter(|m| !connected_only || m.conn == Conn::Connected)
+            .min_by(|a, b| (a.joined_at.0, &a.id).cmp(&(b.joined_at.0, &b.id)))
+            .map(|m| m.user_id.clone())
     }
 
     fn buffering(&mut self, now: Timestamp, id: &str) -> Vec<Out> {

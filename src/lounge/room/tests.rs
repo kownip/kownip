@@ -618,18 +618,11 @@ fn host_control_rejects_other_members() {
 
 #[test]
 fn acting_host_may_control() {
-    let mut sim = Sim::with(
-        Settings {
-            control: Control::Host,
-            ..Settings::default()
-        },
-        0,
-    );
-    sim.join("a");
-    sim.join("b");
-    sim.ready("a");
-    sim.ready("b");
-    sim.room.acting_host = Some("b".into());
+    let mut sim = host_room(Control::Host);
+    sim.event(Event::Disconnect { member: "a".into() });
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.snap().acting_host.as_deref(), Some("b"));
     assert_eq!(states(&sim.play("b")), 1);
 }
 
@@ -978,4 +971,375 @@ fn rejoin_gate_moves_catch_up_to_joining() {
     assert_eq!(sim.room.member("b").unwrap().gate, Gate::Joining);
     assert!(sim.cmd("b", Command::RejoinGate).is_empty());
     assert!(sim.cmd("a", Command::RejoinGate).is_empty());
+}
+
+// ---- hosts ----
+
+impl Sim {
+    fn join_as(&mut self, member: &str, user: &str, own_access: bool) -> Vec<Out> {
+        self.event(Event::Join {
+            member: member.into(),
+            user_id: user.into(),
+            name: member.into(),
+            caps: Caps { rate: true },
+            own_access,
+        })
+    }
+
+    fn drop_member(&mut self, member: &str) {
+        self.event(Event::Disconnect {
+            member: member.into(),
+        });
+    }
+
+    fn acting(&self) -> Option<String> {
+        self.snap().acting_host
+    }
+}
+
+/// Host "a" (user u-host), then b, c, each joined 10 ms apart, all ready.
+fn host_room(control: Control) -> Sim {
+    let mut sim = Sim::with(
+        Settings {
+            control,
+            ..Settings::default()
+        },
+        0,
+    );
+    for m in ["a", "b", "c"] {
+        sim.join(m);
+        sim.advance(10);
+    }
+    for m in ["a", "b", "c"] {
+        sim.ready(m);
+    }
+    assert_eq!(sim.snap().phase, Phase::Paused);
+    sim
+}
+
+#[test]
+fn a_short_host_drop_hands_nothing_over() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    let since = sim.now;
+    assert_eq!(
+        sim.room.next_wake(),
+        Some(Timestamp(since.0 + HANDOFF_DELAY))
+    );
+    sim.advance(3_000);
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.acting(), None);
+}
+
+#[test]
+fn a_long_host_drop_makes_the_first_joined_member_acting_host() {
+    let mut sim = host_room(Control::Host);
+    assert!(matches!(
+        sim.seek("b", 1_000).as_slice(),
+        [Out::Error {
+            code: "not_allowed",
+            ..
+        }]
+    ));
+    sim.drop_member("a");
+    sim.advance(10_000);
+    let rev = sim.rev();
+    let outs = sim.event(Event::Tick);
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    assert_eq!(sim.rev(), rev + 1);
+    assert_eq!(sim.room.next_wake(), None);
+    assert_eq!(states(&sim.seek("b", 1_000)), 1);
+    assert!(matches!(
+        sim.seek("c", 2_000).as_slice(),
+        [Out::Error {
+            code: "not_allowed",
+            ..
+        }]
+    ));
+}
+
+#[test]
+fn pass_only_members_are_skipped() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(10);
+    sim.join_as("b", "b", false);
+    sim.advance(10);
+    sim.join("c");
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+}
+
+#[test]
+fn nobody_qualifying_leaves_no_acting_host_and_no_wake() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.join_as("b", "b", false);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting(), None);
+    assert_eq!(sim.room.next_wake(), None);
+}
+
+#[test]
+fn the_acting_host_dropping_passes_the_role_on() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    sim.drop_member("b");
+    sim.advance(4_999);
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    sim.advance(1);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+    sim.drop_member("c");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting(), None);
+}
+
+#[test]
+fn the_host_returning_clears_the_acting_host_at_once() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    let rev = sim.rev();
+    let outs = sim.join("a");
+    assert_eq!(sim.acting(), None);
+    assert_eq!(sim.rev(), rev + 1);
+    assert_eq!(states(&outs), 1);
+}
+
+#[test]
+fn a_second_host_device_keeps_the_host_present() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(10);
+    sim.join_as("a2", "u-host", true);
+    sim.advance(10);
+    sim.join("b");
+    sim.drop_member("a");
+    sim.advance(60_000);
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.acting(), None);
+    sim.drop_member("a2");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+}
+
+#[test]
+fn transfer_acting_needs_the_acting_host_and_an_eligible_target() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(10);
+    sim.join("b");
+    sim.join("c");
+    sim.join_as("d", "d", false);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+
+    let to = |m: &str| Command::TransferActing { member: m.into() };
+    assert_eq!(
+        sim.cmd("c", to("c")),
+        vec![Out::Error {
+            member: "c".into(),
+            code: "not_allowed"
+        }]
+    );
+    assert_eq!(
+        sim.cmd("b", to("d")),
+        vec![Out::Error {
+            member: "b".into(),
+            code: "not_eligible"
+        }]
+    );
+    assert_eq!(
+        sim.cmd("b", to("a")),
+        vec![Out::Error {
+            member: "b".into(),
+            code: "not_eligible"
+        }]
+    );
+    let rev = sim.rev();
+    let outs = sim.cmd("b", to("c"));
+    assert_eq!(states(&outs), 1);
+    assert_eq!(sim.acting().as_deref(), Some("c"));
+    assert_eq!(sim.rev(), rev + 1);
+}
+
+#[test]
+fn kick_follows_the_host_rules() {
+    let mut sim = host_room(Control::Everyone);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let kick = |m: &str| Command::Kick { member: m.into() };
+    assert_eq!(
+        sim.cmd("b", kick("a")),
+        vec![Out::Error {
+            member: "b".into(),
+            code: "not_allowed"
+        }]
+    );
+    assert!(matches!(
+        sim.cmd("c", kick("b")).as_slice(),
+        [Out::Error {
+            code: "not_allowed",
+            ..
+        }]
+    ));
+    let outs = sim.cmd("b", kick("c"));
+    assert_eq!(members_outs(&outs), 1);
+    assert!(sim.room.member("c").is_none());
+
+    // The host kicks the acting host: both the member and the role go.
+    sim.join("a");
+    assert_eq!(sim.acting(), None);
+    let outs = sim.cmd("a", kick("b"));
+    assert_eq!(members_outs(&outs), 1);
+    assert!(sim.room.member("b").is_none());
+}
+
+#[test]
+fn kick_re_checks_the_gate() {
+    let mut sim = host_room(Control::Everyone);
+    sim.seek("a", 1_000);
+    sim.ready("a");
+    sim.ready("b");
+    assert_eq!(sim.snap().waiting_on, vec!["c".to_string()]);
+    let outs = sim.cmd("a", Command::Kick { member: "c".into() });
+    assert_eq!(states(&outs), 1);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(sim.snap().phase, Phase::Paused);
+}
+
+#[test]
+fn transfer_makes_another_user_host_for_good() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.join("b");
+    sim.join_as("p", "p", false);
+    let to = |m: &str| Command::Transfer { member: m.into() };
+    assert!(matches!(
+        sim.cmd("b", to("b")).as_slice(),
+        [Out::Error {
+            code: "not_allowed",
+            ..
+        }]
+    ));
+    assert!(matches!(
+        sim.cmd("a", to("p")).as_slice(),
+        [Out::Error {
+            code: "not_eligible",
+            ..
+        }]
+    ));
+    assert!(matches!(
+        sim.cmd("a", to("a")).as_slice(),
+        [Out::Error {
+            code: "not_eligible",
+            ..
+        }]
+    ));
+    let rev = sim.rev();
+    let outs = sim.cmd("a", to("b"));
+    assert_eq!(states(&outs), 1);
+    let s = sim.snap();
+    assert_eq!((s.host.as_str(), s.rev), ("b", rev + 1));
+    assert_eq!(s.acting_host, None);
+    // The old host dropping no longer matters; the new host dropping does.
+    sim.drop_member("a");
+    sim.advance(60_000);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting(), None);
+    sim.drop_member("b");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting(), None); // a is Away, p has only a pass
+    sim.join("a");
+    assert_eq!(sim.snap().host, "b");
+    sim.drop_member("b");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("a"));
+}
+
+#[test]
+fn host_leaving_hands_over_to_the_acting_hosts_user() {
+    let mut sim = host_room(Control::Host);
+    sim.drop_member("a");
+    sim.advance(HANDOFF_DELAY);
+    sim.event(Event::Tick);
+    assert_eq!(sim.acting().as_deref(), Some("b"));
+    let rev = sim.rev();
+    let outs = sim.cmd("a", Command::Leave);
+    assert_eq!(states(&outs), 1);
+    assert_eq!(members_outs(&outs), 1);
+    let s = sim.snap();
+    assert_eq!(s.host, "b");
+    assert_eq!(s.acting_host, None);
+    assert_eq!(s.rev, rev + 1);
+    assert!(sim.room.member("a").is_none());
+}
+
+#[test]
+fn host_leaving_without_an_acting_host_prefers_connected_members() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(10);
+    sim.join("b");
+    sim.advance(10);
+    sim.join("c");
+    sim.drop_member("b");
+    sim.cmd("a", Command::Leave);
+    assert_eq!(sim.snap().host, "c");
+
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.advance(10);
+    sim.join_as("b", "b", false);
+    sim.advance(10);
+    sim.join("c");
+    sim.drop_member("c");
+    sim.cmd("a", Command::Leave);
+    assert_eq!(sim.snap().host, "c");
+}
+
+#[test]
+fn a_non_host_leaving_removes_all_their_devices() {
+    let mut sim = Sim::paused_with(&["a"]);
+    sim.join_as("b1", "b", true);
+    sim.join_as("b2", "b", true);
+    let rev = sim.rev();
+    let outs = sim.cmd("b1", Command::Leave);
+    assert_eq!(members_outs(&outs), 1);
+    assert_eq!(states(&outs), 0);
+    assert_eq!(sim.rev(), rev);
+    assert!(sim.room.member("b1").is_none() && sim.room.member("b2").is_none());
+}
+
+#[test]
+fn the_last_own_access_member_leaving_ends_the_room() {
+    let mut sim = Sim::new();
+    sim.join("a");
+    sim.join_as("p", "p", false);
+    let outs = sim.cmd("a", Command::Leave);
+    assert!(outs.contains(&Out::Ended { reason: "no_host" }));
+    assert_eq!(sim.snap().phase, Phase::Ended);
+    assert!(sim.join("z").is_empty());
+    assert!(sim.play("p").is_empty());
+    assert!(sim.event(Event::Tick).is_empty());
+    assert_eq!(sim.room.next_wake(), None);
 }
