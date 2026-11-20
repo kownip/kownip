@@ -193,3 +193,42 @@ Built (spec 0.34.0; `src/platform/tasks/`). Open, from `task-scheduler.md`:
   a group or TVDB by). Gate: a request makes the guide and thumbnails appear
   without a library.
   Deferred by the user (2026-11-19): request flow comes soon, not now.
+
+## Download sources and subtitle fetching
+
+Parked 2026-11-19: the first work is release choice and automation (`../TODO.md`), which touches nothing outside moss.
+These items reach external services. Each is a study with no moss code; if a study says to build, it adds its own
+implementation items. The first four need the release choice work first, because they take the releases it picks.
+
+- **InfiniDysk as a dependency for on-demand NZB downloads.** Check: where the crate is published and its license; its
+  public API (embeddable library, or only a binary?); whether it serves byte ranges, so that vod can read a file that is
+  only partly downloaded; Usenet provider settings, retries and cache limits; how it fits libraries, scan and the task
+  scheduler (`src/platform/tasks/`); the new dependencies it adds. Gate: a short finding in `docs/` that says use it,
+  do not use it, or use it behind a feature flag, with the reasons.
+- **SABnzbd and Usenet post-processing.** Read the SABnzbd source and docs (NZBGet is a second reference). Cover:
+  NZB and articles (fetch, retention, missing articles, backup servers, yEnc); PAR2 repair and dead releases; unpacking
+  (split RAR, stored or compressed, password, 7z, ZIP, obfuscated names, junk files); which steps can run while the
+  download is in progress, and whether a file in stored RAR volumes can be read by byte range so vod can play it early
+  (check what InfiniDysk already does first); queue, priority, retry and failure reporting (compare with the Sonarr and
+  Radarr blocklist); the client API that Sonarr and Radarr call (add, status, history, remove). Gate: a finding in
+  `docs/` that lists what moss does itself, what a dependency does, and what an external SABnzbd does.
+- **rqbit for on-demand torrent downloads.** Check the `librqbit` crate in the same way as InfiniDysk: license and
+  release state; embedding; adding a magnet link or `.torrent` file at run time; byte ranges of a file that is still
+  downloading; piece choice for in-order reads and seeks; limits and settings (peers, speed, disk cache, storage path,
+  DHT, trackers); fit with libraries, scan and the task scheduler; new dependencies. Both this and InfiniDysk need one
+  moss part: a source that supplies a partly downloaded file to vod. The finding says whether one shared interface can
+  serve both. Gate: a finding in `docs/` with a decision and reasons.
+- **A full torrent client.** Compare qBittorrent, Transmission and Deluge with the embedded rqbit. Needs: seeding and
+  ratio rules, private trackers, categories and labels, moving or hardlinking finished files, queues and speed limits,
+  the RPC or web API that Sonarr and Radarr use, running in the same container as moss or beside it, and sequential
+  download with reads of an incomplete file. Decide: rqbit only; an external client through its API; or both behind one
+  interface. Gate: a finding in `docs/` with a table of options against these needs, written with the rqbit finding.
+- **Bazarr subtitle request flow.** Read the Bazarr source and docs. Cover, in request order: wanted subtitles
+  (language profiles and order, cutoff, forced, hearing impaired, "only if missing"; compare with the tracks moss
+  already reads); providers (search by hash, IDs or release name; accounts, limits, failures, disabling after errors);
+  scoring and choice (hash match, group, source, resolution, codec, year, episode; minimum score); sync and fixes
+  (timing against audio, encoding, HI tags, translation); storage and upgrade (Bazarr saves beside the video, which
+  conflicts with the rule that library metadata never goes inside a library root, see `../AGENTS.md`); the link to
+  Sonarr and Radarr. Also compare with the saved subtitle choices under "Per-user preferences and subtitle styling"
+  above, so the languages a user wants and the languages the server fetches use the same settings. Gate: a finding in
+  `docs/` with what moss should copy, change or skip, and each provider's terms of use and API limits.
